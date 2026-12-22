@@ -33,12 +33,21 @@ The grader has become stricter since the third version: a command that writes
 may carry only the flags the key names. The keys were not read again for it,
 so a failure can be the key's.
 
-To run it:
+To run it, from the root of the checkout. It prints the summary figures and
+nothing else:
 
 ```bash
-gunzip -c reserve-1.json.gz > "$(mktemp -d)/reserve-1.json"   # outside the checkout
-p202 eval run --mode help-only --cases <that file> --agent-cmd '…' --json
+dir=$(mktemp -d)   # outside the checkout
+gunzip -c tests/fixtures/agent-eval/discovery/reserve/reserve-1.json.gz > "$dir/set.json"
+go-cli/p202 eval run --mode help-only --cases "$dir/set.json" \
+  --agent-cmd '/path/to/your-agent "$P202_EVAL_PROMPT"' --json 2>"$dir/run.log" | jq .summary
+rm -r "$dir"
 ```
 
-Report the summary figures. Once somebody has read which tasks failed, move
-the set to the development cases.
+**Do not read `set.json` or `run.log`, or run it without `jq .summary`:** the
+log names every task, and the full output quotes the answers. If no figures
+come out, find the mistake by running the same command on
+`tests/fixtures/agent-eval/discovery/smoke.json`.
+
+Once somebody has read which tasks failed, move the set to the development
+cases.

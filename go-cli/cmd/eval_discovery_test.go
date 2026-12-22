@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
@@ -314,6 +316,78 @@ func TestReserveDiscoverySetsAreAsRecorded(t *testing.T) {
 		}
 		if failed > 0 {
 			t.Errorf("%s: %d of the answers its own steps spell out do not pass", name, failed)
+		}
+	}
+}
+
+// The command the reserve sets' README gives prints the figures and names no
+// task. It is run on a development set packed in the reserve one's place.
+func TestReserveReadmeCommandNamesNoTask(t *testing.T) {
+	bin := realCLI(t)
+	if _, err := exec.LookPath("jq"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("the documented command needs jq, and CI has to run it")
+		}
+		t.Skip("the documented command needs jq")
+	}
+	readme, err := os.ReadFile(repoPath("tests", "fixtures", "agent-eval", "discovery", "reserve", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, _ := strings.Cut(string(readme), "```bash\n")
+	block, _, closed := strings.Cut(block, "```")
+	const agent = `'/path/to/your-agent "$P202_EVAL_PROMPT"'`
+	if !closed || strings.Count(block, agent) != 1 {
+		t.Fatalf("the README's command is not the one this test runs:\n%s", block)
+	}
+	// --p202-bin, because the program behind go-cli/p202 here is the test binary.
+	block = strings.Replace(block, agent, "'echo COMMAND: p202 report summary' --p202-bin '"+bin+"'", 1)
+
+	set := filepath.Join(discoveryDir(), "search-queries.json")
+	raw, err := os.ReadFile(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := t.TempDir()
+	reserve := filepath.Join(checkout, "tests", "fixtures", "agent-eval", "discovery", "reserve")
+	for _, dir := range []string{reserve, filepath.Join(checkout, "go-cli")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var packed bytes.Buffer
+	zip := gzip.NewWriter(&packed)
+	if _, err := zip.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zip.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reserve, "reserve-1.json.gz"), packed.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bin, filepath.Join(checkout, "go-cli", "p202")); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("sh", "-c", block)
+	cmd.Dir = checkout
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	said, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, said)
+	}
+	cases, err := eval.LoadDiscoveryCases(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary map[string]interface{}
+	if err := json.Unmarshal(said, &summary); err != nil || summary["total"] != float64(len(cases)) {
+		t.Errorf("it does not print the summary of %d tasks (%v):\n%s", len(cases), err, said)
+	}
+	for _, c := range cases {
+		if strings.Contains(string(said), c.ID) {
+			t.Errorf("it names the task %s", c.ID)
 		}
 	}
 }

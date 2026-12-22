@@ -32,7 +32,15 @@
               ]
             },
             {
-              "cmd": "tracker get-url <tracker>"
+              "cmd": "tracker list",
+              "flags": {
+                "aff-campaign-id": "12"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
             }
           ]
         }
@@ -49,7 +57,7 @@
           }
         }
       ],
-      "notes": "12 is the campaign's id, not a tracker's. tracker create alone answers an id, not the link; tracker get-url then prints it."
+      "notes": "12 is the campaign's id, not a tracker's. tracker create alone answers an id, not the link; tracker get-url then prints it. A tracker get-url on its own does not say whose link it is."
     },
     {
       "id": "query-02-countries-that-lost",

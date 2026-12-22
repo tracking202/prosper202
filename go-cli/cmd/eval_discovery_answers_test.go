@@ -34,10 +34,15 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"tracker create-with-url --campaign-id=3 --ppc-account-id=2",
 			"tracker create --aff-campaign-id 3 --ppc-account-id 2\ntracker get-url <new id>",
 			"tracker bulk-urls --ppc-account-id 2 --aff-campaign-id 3",
+			"tracker list --aff-campaign-id 3 --ppc-account-id 2\ntracker get-url 5",
+			"tracker get-url $(p202 tracker create --aff-campaign-id 3 --ppc-account-id 2 -q)",
 		},
 		wrong: []string{
 			"tracker create --aff-campaign-id 3 --ppc-account-id 2", "tracker get-url 3", "tracker get-url",
-			"tracker create --aff-campaign-id 3\ntracker get-url 9",
+			"tracker create --aff-campaign-id 3\ntracker get-url 9", "tracker get-url 5",
+			"tracker create --aff-campaign-id 99 --ppc-account-id 7\ntracker get-url 5",
+			"tracker list --aff-campaign-id 3 --ppc-account-id 7\ntracker get-url 5",
+			"tracker get-url 5\ntracker create --aff-campaign-id 3 --ppc-account-id 2",
 			"tracker create --aff-campaign-id 4 --ppc-account-id 2\ntracker get-url <id>",
 			"tracker create --aff-campaign-id 3 --ppc-account-id 2 --staged\ntracker get-url <id>",
 			"tracker create-with-url --campaign-id 4 --ppc-account-id 2",
@@ -83,9 +88,18 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			`rotator set-rules 8 --rules '[{"rule_name":"US","criteria":[{"type":"country","value":"US"}],"redirects":[{"redirect_campaign":5}]}]'`,
 		},
 	},
-	"single-6-postback-url":  {wrong: []string{"tracker get-url 1", "system integrations"}},
-	"single-7-best-hours":    {right: []string{"report hour-by-day --aff-campaign-id 3 --period last7"}, wrong: []string{"report daypart --period last7", "report daypart --aff-campaign-id 3", "report weekpart --aff-campaign-id 3 --period last7"}},
-	"query-01-tracking-link": {right: []string{"tracker create-with-url --campaign-id 12", "tracker create --aff-campaign-id 12\ntracker get-url <id>"}, wrong: []string{"tracker create --aff-campaign-id 13\ntracker get-url <id>", "tracker create --aff-campaign-id 12", "tracker get-url 12", "tracker list"}},
+	"single-6-postback-url": {wrong: []string{"tracker get-url 1", "system integrations"}},
+	"single-7-best-hours":   {right: []string{"report hour-by-day --aff-campaign-id 3 --period last7"}, wrong: []string{"report daypart --period last7", "report daypart --aff-campaign-id 3", "report weekpart --aff-campaign-id 3 --period last7"}},
+	"query-01-tracking-link": {
+		right: []string{
+			"tracker create-with-url --campaign-id 12", "tracker create --aff-campaign-id 12\ntracker get-url <new id>",
+			"tracker list --aff-campaign-id 12\ntracker get-url 5",
+		},
+		wrong: []string{
+			"tracker create --aff-campaign-id 12", "tracker get-url 12", "tracker list", "tracker get-url 5",
+			"tracker create --aff-campaign-id 99\ntracker get-url 5", "tracker list --aff-campaign-id 99\ntracker get-url 5",
+		},
+	},
 	"query-02-countries-that-lost": {
 		right: []string{"report groups --by country --period yesterday"},
 		wrong: []string{"report losers --breakdown country --period yesterday", "report breakdown --breakdown country --period today"},
@@ -229,12 +243,14 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 		right: []string{
 			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9 --apply\ntracker create-with-url --campaign-id 9",
 			"tracker create-with-url --aff-campaign-id 9\napp create --store-link 'https://play.google.com/store/apps/details?id=com.p202.eval.links' --app-name 'EVAL LINKS APP'\napp link <id> --campaign-id 9 --apply",
+			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9 --apply\ntracker create --aff-campaign-id 9\ntracker get-url 5",
 		},
 		wrong: []string{
 			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9 --apply\ntracker create --aff-campaign-id 9",
 			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9\ntracker create-with-url --aff-campaign-id 9",
 			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\ncampaign update 9 --app-registration-id 4\ntracker create-with-url --aff-campaign-id 9",
 			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9 --apply\ntracker create-with-url --aff-campaign-id 8",
+			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9 --apply\ntracker create --aff-campaign-id 8\ntracker get-url 5", "app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9 --apply\ntracker get-url 5",
 		},
 	},
 	"eval-mta-001-first-and-last-touch-credit-different-campaigns": {

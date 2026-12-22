@@ -21,7 +21,7 @@ type answer struct {
 
 // answerLine is a line of the reply contract, as agents write it: perhaps a
 // list item, numbered or in bold.
-var answerLine = regexp.MustCompile(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_` + "`" + `]*(COMMAND|NONE|FRICTION)(?:\s+\d+)?[*_` + "`" + `]*:[*_]*\s*(.*)$`)
+var answerLine = regexp.MustCompile(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?([*_` + "`" + `]*)(COMMAND|NONE|FRICTION)(?:\s+\d+)?([*_` + "`" + `]*:[*_]*)\s*(.*)$`)
 
 // answeredMax bounds the commands read from one reply. The longest course
 // plan is seven; a reply past this is not an answer to one task.
@@ -39,8 +39,11 @@ func readAnswer(g *Grammar, reply string) answer {
 		if m == nil {
 			continue
 		}
-		value := strings.TrimSpace(m[2])
-		switch m[1] {
+		value := strings.TrimSpace(m[4])
+		if m[3] == ":" { // the marks before the label close after the value
+			value = closeMarks(m[1], value)
+		}
+		switch m[2] {
 		case "NONE":
 			a.none = append(a.none, value)
 			continue
@@ -74,6 +77,27 @@ func readAnswer(g *Grammar, reply string) answer {
 		}
 	}
 	return a
+}
+
+var markRun = regexp.MustCompile("`+|\\*+|_+")
+
+// closeMarks takes off a value the marks opened before its label, as in
+// **COMMAND: p202 …**, and what is written after them.
+func closeMarks(open, value string) string {
+	runs := markRun.FindAllString(open, -1)
+	slices.Reverse(runs)
+	for _, run := range runs {
+		if rest, ok := strings.CutPrefix(value, run); ok { // `COMMAND:` p202 …
+			value = rest
+		} else if len(run) == 1 && run != "`" {
+			// A lone _ or * is also a character of a command.
+			value = strings.TrimSuffix(value, run)
+		} else if end := strings.Index(value, run); end > 0 {
+			value = value[:end]
+		}
+		value = strings.TrimSpace(value)
+	}
+	return value
 }
 
 // unquoteMarkdown takes the command out of the backticks around it, each on a
