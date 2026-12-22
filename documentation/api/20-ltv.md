@@ -1073,7 +1073,7 @@ Use **Setup → Offer Pools** when one account runs several businesses. A custom
 
 **Manual** ranks eligible offers by priority, from 100 down to 1. A priority of zero leaves the offer out. **Automatic** ignores priority. It considers recent paid orders, purchase sequences from the source business, estimated margin and customer visits in the last 90 days. **Hybrid** combines the two. A curated offer can win before sales accumulate. Scores are ranking values. Confidence labels describe evidence strength and do not predict a conversion percentage.
 
-Automatic and hybrid rankings read purchase sequences from the ledger at the time of selection. They do not wait for a daily refresh. When an offer test checks a delivery, purchases in the assignment second count as outcomes and cannot influence that selection.
+When previewing or delivering an offer, automatic and hybrid rankings read purchase sequences from the ledger at the time of selection. They do not wait for a daily refresh. A comparison reads the sequences from the last daily refresh, so after a recent sale it can name a different offer than a preview does. When an offer test checks a delivery, purchases in the assignment second count as outcomes and cannot influence that selection.
 
 The sales window covers 180 days. Tracked goals without a payable sale never count as purchases. Itemized orders can supply evidence for a linked product or exact SKU when campaign sales are unavailable. The value adjustment uses net sales per order and the configured margin. Refunds and linked reversals offset payments by the same customer in the same known currency. A linked reversal affects campaign sales only when its original sale also falls within the sales window. Unrelated adjustments are ignored. Two orders with missing currency codes cannot offset each other. A customer with a positive balance in any currency counts once. When eligible offers have different, mixed or missing currencies, the ranking skips monetary adjustments for all of them. In that case both `why.estimated_profit` and `why.currency` are null. With no evidence or qualifying priority the result is empty.
 
@@ -1086,10 +1086,17 @@ Both Setup and campaign-data permission are required. Read and preview use `ltv:
 | Method | Path | Effect |
 | --- | --- | --- |
 | GET | `/ltv/offer-pools` | Read `data.revision`, `data.policy` and the catalog of campaigns, categories, products and plans |
+| POST | `/ltv/offer-pools/compare` | Compare saved and optional draft `policy` across a page. With `limit` 1–20 (default 10), pass the same draft, `revision` and last `next_after` as `after` until null. Sum the page distributions. A 409 requires a fresh comparison. No impression is logged. |
 | POST | `/ltv/offer-pools/preview` | Validate a full `policy` or omit it to use saved settings. Add `customer_id` to simulate and optionally `pool` to select a source |
 | PUT | `/ltv/offer-pools` | Publish a complete `policy` and the `revision` read earlier. A stale revision returns 409. Reload and reconcile the changes |
 | GET | `/ltv/customers/42/next-offer?pool=studio` | Read one eligible offer or `data: null` |
 | POST | `/ltv/customers/42/next-offer/impression` | Send the same `pool` and delivered `campaign_id` once. An ineligible offer returns 422 |
+
+The comparison counts a customer as `changed` when the campaign ID or source pool ID differs, including a pool change when neither side offers a campaign. `evidence.visited_campaigns` counts visits to distinct campaigns during the 90-day pool lookback. When the legacy recommender supplies a choice, `evidence.legacy_selection` gives its basis, any applicable lookback and the last engagement time when available.
+
+The cohort API returns 422 if the catalog exceeds 60,000 live campaigns or 16 MiB of combined campaign names and URLs. Draft validation also has a limit of 60,000 categories and 60,000 products. The customer and pool preview can inspect an individual decision.
+
+A customer whose history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads, returns 422 with the customer's ID. Use a smaller page to inspect earlier customers, or pass that ID as `after` with the same revision to continue without evaluating that customer.
 
 For example, edit the IDs using the account catalog and submit this draft to the preview endpoint.
 

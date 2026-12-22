@@ -511,6 +511,9 @@ var reviewPlanUpdateCmd = &cobra.Command{
 			return err
 		}
 		if plan == nil {
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			current, err := c.Get(reviewPlanEndpoint+"/"+id, nil)
 			if err != nil {
 				return hintReviewPlanError(err)

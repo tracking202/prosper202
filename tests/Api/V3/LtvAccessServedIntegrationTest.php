@@ -302,6 +302,12 @@ final class LtvAccessServedIntegrationTest extends TestCase
         );
         self::assertSame(200, $status, $context);
         self::assertSame(0, $result['data']['revision']);
+        foreach (['read' => 200, '990582' => 403] as $key => $expected) {
+            [$status, , $context] = self::call(
+                'POST', '/ltv/offer-pools/compare', self::$keys[$key], ['policy' => $policy]
+            );
+            self::assertSame($expected, $status, $context);
+        }
         [$status, , $context] = self::call('PUT', '/ltv/offer-pools', self::$keys[self::ALL], $body);
         self::assertSame(200, $status, $context);
         [$status, , $context] = self::call('PUT', '/ltv/offer-pools', self::$keys[self::ALL], $body);

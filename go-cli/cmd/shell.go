@@ -153,6 +153,9 @@ func runInteractive(state *shell.State) error {
 // If jsonOutput is set, emits JSONL (one JSON object per command). Returns
 // an error if any command fails and stopOnError is true.
 func runBatch(commands []string, state *shell.State, stopOnError bool) error {
+	if err := refuseExecScriptProfileChange(commands); err != nil {
+		return err
+	}
 	var failures []error // every failed command's error, built-ins included
 	activeProfile := currentProfileName()
 	ran := 0 // commands that ran before the current one, built-ins included
@@ -182,7 +185,7 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 				if !jsonOutput {
 					fmt.Fprintf(os.Stderr, "Error [%s]: %v\n", cmdStr, builtinErr)
 				}
-				if stopOnError {
+				if stopOnError || api.IsTargetRefusal(builtinErr) {
 					return batchStopped(fmt.Errorf("stopped on error: %w", builtinErr), builtinErr, commands[i:], ran)
 				}
 			}
@@ -205,7 +208,7 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 				printOutput(output) // partial output produced before the error
 				fmt.Fprintf(os.Stderr, "Error [%s]: %v\n", cmdStr, err)
 			}
-			if stopOnError {
+			if stopOnError || api.IsTargetRefusal(err) {
 				return batchStopped(fmt.Errorf("stopped on error: %w", err), err, commands[i:], ran)
 			}
 			continue
@@ -424,6 +427,9 @@ func switchProfile(name string) (string, error) {
 	if name == "" {
 		return "", validationError("profile name is required")
 	}
+	if err := refuseExecProfileChange(name, ""); err != nil {
+		return "", err
+	}
 
 	cfg, err := configpkg.Load()
 	if err != nil {
@@ -500,6 +506,10 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	// it would only propose. PersistentPreRunE reads this variable on every
 	// Execute(), so it has to be restored like the others.
 	savedStaged := stagedWrites
+	savedTarget, outer, savedMCP := taskTarget, sessionTarget, mcpToolRun
+	if savedTarget != "" {
+		sessionTarget = savedTarget
+	}
 	// The command path the top-level error envelope and its hint name.
 	// PersistentPreRunE re-stamps this for every inner command, so without
 	// restoring it a failing `p202 shell` reports the LAST command the batch
@@ -553,6 +563,8 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	groupName = savedGroup
 	stagedWrites = savedStaged
 	api.SetStagedMode(savedStaged)
+	taskTarget, sessionTarget, mcpToolRun = savedTarget, outer, savedMCP
+	_ = configureTaskTarget()
 	configpkg.SetActiveOverride(sessionOverride)
 
 	if cmdErr != nil {
@@ -650,6 +662,9 @@ func init() {
 // same command again" for a 429) is right for the command and wrong for the
 // batch, whose earlier commands would run a second time (CLAUDE.md #13).
 func batchStopped(stopped, err error, rest []string, ran int) error {
+	if api.IsTargetRefusal(err) {
+		return fmt.Errorf("%d earlier command(s) completed, later commands not attempted: %w", ran, stopped)
+	}
 	if ran == 0 {
 		return stopped
 	}
