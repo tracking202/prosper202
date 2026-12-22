@@ -98,6 +98,7 @@ API version and feature detection.
 | `sync_features` | object | Booleans for supported sync capabilities: `diff`, `sync_plan`, `async_jobs`, `incremental`, `prune`, `force_update`, `server_fk_remap`. |
 | `features.api_key_scopes` | boolean | Scoped API keys can be minted (the `scope` column exists — fresh installs and 1.9.75+). Scope *enforcement* always runs; unscoped keys are full-access. See [API Key Scopes](00-api-integrations.md#api-key-scopes). |
 | `features.create_idempotency` | boolean | `Idempotency-Key` honored on single POST creates across the operator surface (retries replay instead of duplicating). |
+| `features.setup_templates` | boolean | `GET /setup/templates`, and `template` and `ppc_network` in `POST /campaigns/setup`. See [Setup templates](27-setup.md#setup-templates--get-setuptemplates). |
 | `features.delete_dry_run` | boolean | `?dry_run=1` on DELETE previews the delete without performing it; unsupported endpoints reject rather than fall through. See [Delete Dry-Run](00-api-integrations.md#delete-dry-run). |
 | `features.response_sanitization` | boolean | Visitor-authored strings (keyword/city/region/ISP/browser/platform/device names) are stripped of control and bidirectional characters and length-capped at serialization. |
 | `features.staged_writes` | boolean | `?staged=1` on an operator-surface write records it as a proposal with a server-issued change id; `/staged-changes` lists, applies, and discards, with validation re-run at apply time. See [Staged Writes](00-api-integrations.md#staged-writes). |

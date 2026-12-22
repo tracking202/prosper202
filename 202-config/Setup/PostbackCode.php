@@ -52,7 +52,7 @@ final class PostbackCode
         return [
             'simple' => [
                 'pixel' => '<img height="1" width="1" border="0" style="display: none;" src="' . $root . 'gpx.php?amount=' . $amount . '&subid=' . $subid . $t . '" />',
-                'postback_url' => $root . 'gpb.php?amount=' . $amount . '&subid=' . $subid . $t,
+                'postback_url' => self::postbackUrl($root, $amount, $subid, $token),
             ],
             'advanced' => [
                 'pixel' => '<img height="1" width="1" border="0" style="display: none;" src="' . $root . 'gpx.php?amount=' . $amount . '&cid=' . $campaignId . '&subid=' . $subid . $t . '" />',
@@ -63,6 +63,18 @@ final class PostbackCode
                 'iframe' => '<iframe height="1" width="1" border="0" style="display: none;" frameborder="0" scrolling="no" src="' . $root . 'upx.php?amount=' . $amount . '&subid=' . $subid . $t . '" seamless></iframe>',
             ],
         ];
+    }
+
+    /**
+     * The server-to-server postback URL, with the network's own id for the
+     * conversion as `txid` when there is one: a second postback with the same
+     * id is then the same conversion.
+     */
+    public static function postbackUrl(string $root, string $amount, string $subid, string $token, string $transactionId = ''): string
+    {
+        return $root . 'gpb.php?amount=' . $amount . '&subid=' . $subid
+            . ($transactionId === '' ? '' : '&txid=' . $transactionId)
+            . \Prosper202\Conversion\PostbackAuth\PostbackToken::queryPart($token);
     }
 
     /**

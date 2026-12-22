@@ -223,8 +223,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "Only the figures given change; report_bids reads them for every later answer.",
 		Words: []string{"save unit economics", "set gross margin", "set churn rate", "set order value", "campaign economics"}},
 	{Name: "campaign_setup", Command: []string{"campaign", "setup"}, Title: "Set up a campaign and its link", Kind: mcpCreate,
-		Note:  "Each part is an id or a new one's fields, never both. dry_run shows what would be created.",
-		Words: []string{"set up a whole campaign", "campaign with its landing page and link", "launch a new offer", "campaign setup wizard"}},
+		Note:  "Each part is an id or a new one's fields, never both. source_template (google, meta, tiktok, taboola, outbrain) and network_template (clickbank, everflow, affise, cake, crakrevenue, clickdealer, mylead, cpalead, adcombo) fill in what is left out; the answer's link is for the ad and its postback URL for the network. dry_run shows what would be created.",
+		Words: []string{"set up a whole campaign", "campaign with its landing page and link", "launch a new offer", "campaign setup wizard", "campaign from a template"}},
+	// The setup area is not one an AI connection's key reaches.
+	{Name: "campaign_templates", Command: []string{"campaign", "templates"}, Title: "Ad platform and network templates", Kind: mcpRead, NotHosted: true,
+		Words: []string{"ad platform tokens", "url macros for an ad network", "affiliate network postback macros", "setup templates"}},
 
 	// Maxx, the landing page optimizer (/maxx): sites and experiments at Maxx, reached with the install's
 	// Prosper202 customer API key. Every write reaches Maxx (OpenWorld) and previews with dry_run.

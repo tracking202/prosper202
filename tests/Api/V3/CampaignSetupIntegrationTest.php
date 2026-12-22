@@ -82,6 +82,8 @@ final class CampaignSetupIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         self::$db->query('DROP TRIGGER IF EXISTS setup_fails');
+        self::$db->query('DELETE v FROM 202_ppc_network_variables v JOIN 202_ppc_networks n ON n.ppc_network_id = v.ppc_network_id'
+            . ' WHERE n.user_id IN (' . self::ME . ', ' . self::OTHER . ')');
         foreach (self::TABLES as $table) {
             self::$db->query("DELETE FROM $table WHERE user_id IN (" . self::ME . ', ' . self::OTHER . ')');
         }
@@ -118,6 +120,7 @@ final class CampaignSetupIntegrationTest extends TestCase
         foreach (self::TABLES as $table) {
             $counts[$table] = (int) self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . self::ME)->fetch_row()[0];
         }
+        $counts['variables'] = (int) self::$db->query('SELECT COUNT(*) FROM 202_ppc_network_variables')->fetch_row()[0];
 
         return $counts;
     }
@@ -195,7 +198,8 @@ final class CampaignSetupIntegrationTest extends TestCase
     /** @return array<string, array{string}> */
     public static function tables(): array
     {
-        return ['category' => ['202_aff_networks'], 'account' => ['202_ppc_accounts'], 'campaign' => ['202_aff_campaigns'],
+        return ['category' => ['202_aff_networks'], 'traffic source' => ['202_ppc_networks'], 'traffic source variable' => ['202_ppc_network_variables'],
+            'account' => ['202_ppc_accounts'], 'campaign' => ['202_aff_campaigns'],
             'landing page' => ['202_landing_pages'], 'tracker' => ['202_trackers']];
     }
 
@@ -204,9 +208,12 @@ final class CampaignSetupIntegrationTest extends TestCase
     {
         $before = self::counts();
         $changes = array_map(self::changes(...), self::ENTITIES);
+        $body = self::allNew();
+        unset($body['ppc_account']['ppc_network_id']);
+        $body['ppc_network'] = ['ppc_network_name' => 'New source', 'variables' => [['name' => 'Ad', 'parameter' => 'ad', 'placeholder' => '{ad}']]];
         self::$db->query("CREATE TRIGGER setup_fails AFTER INSERT ON $table FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'planted'");
         try {
-            $this->setUpCampaign(self::allNew());
+            $this->setUpCampaign($body);
             self::fail("a failed insert into $table was answered as a setup");
         } catch (\mysqli_sql_exception $e) {
             self::assertSame('planted', $e->getMessage());
@@ -215,7 +222,7 @@ final class CampaignSetupIntegrationTest extends TestCase
             self::$db->query('DROP TRIGGER IF EXISTS setup_fails');
         }
         self::assertSame($changes, array_map(self::changes(...), self::ENTITIES), 'and no change record');
-        self::assertCount(5, $this->setUpCampaign(self::allNew())['created'], 'and the same request then makes all five');
+        self::assertCount(6, $this->setUpCampaign($body)['created'], 'and the same request then makes all six');
     }
 
     /** @return list<array<string, mixed>> the change feed of one kind of record */

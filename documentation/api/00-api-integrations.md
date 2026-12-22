@@ -82,7 +82,7 @@ Scope grammar (comma-separated tokens):
 `read,stage` is the propose-only shape for an agent: it can read everything
 and stage writes, but a person's key performs them.
 
-Areas: `campaigns`, `aff-networks`, `ppc-networks`, `ppc-accounts`,
+Areas: `campaigns`, `setup`, `aff-networks`, `ppc-networks`, `ppc-accounts`,
 `trackers`, `landing-pages`, `text-ads`, `forecast-events`, `clicks`,
 `conversions`, `reports`, `spend-ledger`, `ltv`, `rotators`, `attribution`, `apps`, `users`,
 `system`, `sync` (the `changes` and `audit` routes fall under `sync`),

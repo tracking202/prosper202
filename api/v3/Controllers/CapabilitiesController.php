@@ -271,6 +271,10 @@ class CapabilitiesController
                     // account, offer, landing page and tracker in one
                     // transaction, with its link; ?dry_run=1.
                     'campaign_setup' => true,
+                    // GET /setup/templates, and `template` and `ppc_network` of
+                    // POST /campaigns/setup: a traffic source with its tokens
+                    // and the network's postback URL.
+                    'setup_templates' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

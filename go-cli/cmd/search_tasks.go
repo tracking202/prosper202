@@ -70,6 +70,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"add a campaign", "new campaign", "add an offer"}},
 	{Run: "p202 campaign setup",
 		Phrases: []string{"set up a whole campaign", "campaign with its landing page and link in one go"}},
+	{Run: "p202 campaign templates", Pages: []string{"Setup › Start from a Template"},
+		Phrases: []string{"ad platform tokens", "tracking macros for an ad platform", "network postback macros", "campaign template"}},
 	{Run: "p202 campaign clone",
 		Phrases: []string{"duplicate a campaign", "copy a campaign", "copy an offer", "same campaign with another name"}},
 	{Run: "p202 landing-page create",

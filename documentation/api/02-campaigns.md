@@ -82,16 +82,19 @@ link. Each part is the id of one of yours, or an object with the fields its own
 | Part | A new one is | Required |
 | ---- | ------------ | -------- |
 | `aff_network` | a category (`POST /aff-networks`) | With a new campaign |
-| `ppc_account` | a traffic source account (`POST /ppc-accounts`), on a traffic source you already have | No |
+| `ppc_network` | a traffic source (`POST /ppc-networks`), with its `variables`, a list of up to 50 as `POST /ppc-networks/{id}/variables` takes one | No |
+| `ppc_account` | a traffic source account (`POST /ppc-accounts`), on `ppc_network`, or on the traffic source its own `ppc_network_id` names | With `ppc_network` |
 | `campaign` | a campaign (`POST /campaigns`) | Yes |
 | `landing_page` | a simple landing page (`POST /landing-pages`); without it the link is direct | No |
 | `tracker` | the tracker (`POST /trackers`): `click_cpc` or `click_cpa`, `click_cloaking`, `text_ad_id`. Always new, never an id | No |
 
 The setup fills in the ids that join the parts, so a part that sends one
-(`campaign.aff_network_id`, `landing_page.aff_campaign_id`, the tracker's) is a
-`422`. A landing page named by id must be one of the campaign's, and a category
-sent beside a campaign's id must be the campaign's own. A refused field is
-named by its part: `landing_page.landing_page_url`.
+(`campaign.aff_network_id`, `landing_page.aff_campaign_id`, the tracker's, and
+`ppc_account.ppc_network_id` beside `ppc_network`) is a `422`. A landing page
+named by id must be one of the campaign's, and a category sent beside a
+campaign's id must be the campaign's own. A refused field is named by its part:
+`landing_page.landing_page_url`. A new traffic source of a name you have already
+is a `422` naming that one's id.
 
 Everything new is created in one transaction: a failure in any part leaves
 nothing behind. Send an `Idempotency-Key` so a retry after a lost answer
@@ -128,10 +131,50 @@ gives. It makes the records and rolls them back, so it finds everything the
 setup would refuse. `?staged=1` records it as a proposal with that preview.
 
 The role needs `access_to_setup_section`. The key needs write scope on
-`campaigns` and on each kind of record it creates (`aff-networks`,
+`campaigns` and on each kind of record it creates (`aff-networks`, `ppc-networks`,
 `ppc-accounts`, `landing-pages`, `trackers`), or stage scope on each to
-propose it; the [AI agent limits](32-agent-guard.md) check each kind too. Since 1.9.82, advertised as
-`features.campaign_setup`.
+propose it; the [AI agent limits](32-agent-guard.md) check each kind too. Sending
+`ppc_network.variables` also needs the role's `remove_traffic_source`, as the
+variables routes do. Since 1.9.82, advertised as `features.campaign_setup`.
+
+### From a template
+
+`template` names an ad platform, a network or both by their `key` in
+[`GET /setup/templates`](27-setup.md#setup-templates--get-setuptemplates), and fills in what you leave out:
+
+- `source`: the traffic source with that platform's tokens as its variables, and
+  an account on it.
+- `network`: the category, and `[[subid]]` in the network's parameter of each
+  offer URL that does not carry it. Affise's page does not name its parameter,
+  so put `[[subid]]` in the URL yourself; without it the setup is a `422`.
+
+```bash
+curl -X POST "https://your-domain.com/api/v3/campaigns/setup" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Idempotency-Key: spring-template" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "template": {"source": "taboola", "network": "clickbank"},
+    "campaign": {"aff_campaign_name": "Offer", "aff_campaign_url": "https://hop.clickbank.net/?affiliate=me&vendor=them", "aff_campaign_payout": 40}
+  }'
+```
+
+What you send wins: a part you name is used as it is, and a field you send is
+left alone. A traffic source, category or account that the template would make
+and you have already (by the template's name; for the account, the only one on
+the traffic source) is used unchanged and listed in `reused`. When you have more
+than one, the setup is a `422` that names their ids, so you can send the one you
+mean. The key needs the scope for each part the template fills in, whether or
+not it turns out to be there.
+
+The answer adds:
+
+- `template`: `source`, `network`, `missing_variables` (tokens a traffic source
+  that was there does not have) and `warnings`.
+- `postback`: `url` to give the network, its `notes`, and `auth_mode` and
+  `recovered` as `GET /conversions/postback-code` answers them. `incomplete`
+  says why the URL has no token: a preview, a proposal applied later, or a key
+  without `conversions:write`. `null` without a network.
 
 ## Clone a Campaign
 

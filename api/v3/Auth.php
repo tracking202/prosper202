@@ -237,6 +237,7 @@ final readonly class Auth
      */
     public const KNOWN_SCOPE_AREAS = [
         'campaigns',
+        'setup',
         'aff-networks',
         'ppc-networks',
         'ppc-accounts',

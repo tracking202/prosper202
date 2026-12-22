@@ -142,6 +142,20 @@ final class LinkAssistant
     }
 
     /**
+     * [[subid]] in the query parameter $param of $url: `action` and `previous`
+     * as suggest() has them (a parameter that holds [[subid]] already is
+     * `replace` with it as `previous`). Null when the query cannot be read.
+     *
+     * @return array{url: string, action: string, previous: ?string}|null
+     */
+    public static function placeParameter(string $url, string $param): ?array
+    {
+        $placed = self::placeQuery($url, $param);
+
+        return $placed === null ? null : ['url' => $placed[0], 'action' => $placed[1], 'previous' => $placed[2]];
+    }
+
+    /**
      * The pattern must start in the link's own host or path (a `\?...`
      * pattern at the query's start), not in a parameter value or fragment
      * that names another site.

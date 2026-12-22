@@ -28,6 +28,7 @@ record links only to the caller's own records
 
 | Page | API | CLI | |
 | ---- | --- | --- | - |
+| Start from a Template | `GET /setup/templates`, `POST /campaigns/setup` (`template`) | `p202 campaign templates`, `p202 campaign setup --source-template … --network-template …` | ✅ |
 | Traffic Sources: sources and accounts | `/ppc-networks`, `/ppc-accounts` | `p202 ppc-network …`, `p202 ppc-account …` | ✅ |
 | Traffic Sources: Add ChatGPT Ads; Get Links' ChatGPT Ads pair | `POST /ppc-networks/chatgpt-ads`, `GET /trackers/{id}/url` (`chatgpt_ads`) | `p202 ppc-network add-chatgpt-ads`, `p202 tracker get-url` | ✅ |
 | Traffic Sources: an account's pixels, a source's custom variables | `/ppc-accounts/{id}/pixels`, `/ppc-networks/{id}/variables` ([Setup API](../api/27-setup.md)) | `p202 ppc-account pixel list\|create\|update\|delete`, `p202 ppc-network variable list\|create\|update\|delete` | ✅ |
