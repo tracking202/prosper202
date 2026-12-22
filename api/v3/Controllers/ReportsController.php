@@ -23,12 +23,12 @@ use Api\V3\Support\TimeBound;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\Http\UnlistedProxySighting;
 use Prosper202\DataEngine\IpAddressSql;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\Report\ClientReport\ClientReport;
 use Prosper202\Report\ClientReport\ClientReportHtml;
@@ -427,8 +427,8 @@ class ReportsController
     /** Read the shared report totals, with the public summary's extra figures when requested. */
     private function readSummary(array $params, bool $includeDetails): array
     {
-        [$where, $binds, $types] = $this->filtered($params);
-        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types) : [];
+        [$where, $binds, $types, $shown] = $this->filtered($params);
+        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types, $shown) : [];
         $ledger = $this->ledger($params);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -440,7 +440,7 @@ class ReportsController
 
         $sql = "SELECT
                 " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             $whereClause";
 
@@ -502,16 +502,18 @@ class ReportsController
      * @return array{unique_visitors: int, identified_visitors: int, unidentified_clicks: int,
      *     total_conversions: int, total_refunds: int, total_refund_amount: float, refund_rate: float}
      */
-    private function visitorsAndRefunds(array $where, array $binds, string $types): array
+    private function visitorsAndRefunds(array $where, array $binds, string $types, ShowRows $shown): array
     {
         $whereClause = 'WHERE ' . implode(' AND ', $where);
+        // A repeat visit counted for its outcomes alone is no click.
+        $clicked = $shown->isPlain() ? '' : 'de.clicks > 0 AND ';
         $stmt = $this->prepare(
             "SELECT
-                COUNT(DISTINCT CASE WHEN cv.visitor_key IS NOT NULL THEN COALESCE(iv.alias_of, cv.visitor_key) END)
+                COUNT(DISTINCT CASE WHEN {$clicked}cv.visitor_key IS NOT NULL THEN COALESCE(iv.alias_of, cv.visitor_key) END)
                     as identified_visitors,
-                COALESCE(SUM(cv.visitor_key IS NOT NULL), 0) as identified_clicks,
-                COALESCE(SUM(cv.visitor_key IS NULL), 0) as unidentified_clicks
-            FROM 202_dataengine de
+                COALESCE(SUM({$clicked}cv.visitor_key IS NOT NULL), 0) as identified_clicks,
+                COALESCE(SUM({$clicked}cv.visitor_key IS NULL), 0) as unidentified_clicks
+            FROM {$shown->table()} de
             LEFT JOIN 202_clicks_visitor cv ON cv.click_id = de.click_id AND cv.user_id = de.user_id
             LEFT JOIN 202_identity_visitors iv ON iv.visitor_key = cv.visitor_key AND iv.user_id = de.user_id
             $whereClause"
@@ -527,15 +529,15 @@ class ReportsController
         $goal = "'" . ConversionSource::GOAL->value . "'";
         $sales = "SUM(l.reverses_conv_id IS NULL AND l.source <> $goal)";
         $refundedSales = "COUNT(DISTINCT CASE WHEN $refund AND rt.source <> $goal THEN l.reverses_conv_id END)";
-        $ledgerWhereClause = $whereClause . ' AND ' . LedgerReportSql::countedPredicate('l');
+        $ledgerWhereClause = $whereClause . ' AND ' . $shown->counted('l');
         $stmt = $this->prepare(
             "SELECT
                 COALESCE($conversions, 0) as total_conversions,
                 COALESCE($refunds, 0) as total_refunds,
                 COALESCE(-SUM(CASE WHEN $refund THEN l.click_payout ELSE 0 END), 0) as total_refund_amount,
                 CASE WHEN $sales > 0 THEN $refundedSales / $sales * 100 ELSE 0 END as refund_rate
-            FROM 202_dataengine de
-            INNER JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id
+            FROM {$shown->table()} de
+            {$shown->logs('INNER', 'l')}
             LEFT JOIN 202_conversion_logs rt ON rt.conv_id = l.reverses_conv_id AND rt.click_id = l.click_id
                 AND rt.user_id = l.user_id
             $ledgerWhereClause"
@@ -576,15 +578,15 @@ class ReportsController
      */
     public function firstOrderAmounts(array $params, string $currency): array
     {
-        [$where, $binds, $types] = $this->filtered($params);
+        [$where, $binds, $types, $shown] = $this->filtered($params);
         $whereClause = 'WHERE ' . implode(' AND ', $where);
-        $counted = LedgerReportSql::countedPredicate('l');
+        $counted = $shown->counted('l');
         $purchase = 'l.reverses_conv_id IS NULL AND l.click_payout >= 0';
         $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
             ? 'l.explicit_zero_payout' : '0';
         $stmt = $this->prepare(
             "WITH window_clicks AS (
-                SELECT de.click_id, de.user_id, de.income, de.leads FROM 202_dataengine de $whereClause
+                SELECT de.click_id, de.user_id, de.income, de.leads FROM {$shown->table()} de $whereClause
             ), parts AS (
                 SELECT ld.income, ld.leads, l.conv_id, l.reverses_conv_id, l.click_payout, l.currency,
                     target.superseded_reason, $explicitZero AS explicit_zero,
@@ -592,9 +594,9 @@ class ReportsController
                     FIRST_VALUE(l.source) OVER sale_order AS first_source,
                     COALESCE(SUM(l.click_payout) OVER (PARTITION BY ld.click_id, ld.user_id), 0) AS ledger_total
                 FROM window_clicks ld
-                LEFT JOIN 202_conversion_logs l ON l.click_id = ld.click_id AND l.user_id = ld.user_id AND $counted
+                {$shown->logs('LEFT', 'l', 'ld')} AND $counted
                 LEFT JOIN 202_conversion_logs target ON target.conv_id = l.reverses_conv_id
-                    AND target.click_id = ld.click_id AND target.user_id = ld.user_id
+                    AND target.click_id = l.click_id AND target.user_id = ld.user_id
                 WINDOW sale_order AS (PARTITION BY ld.click_id, ld.user_id
                     ORDER BY ($purchase) DESC, l.conv_time, l.conv_id)
             )
@@ -640,20 +642,22 @@ class ReportsController
      */
     public function salesBySource(array $params): array
     {
-        [$where, $binds, $types] = $this->filtered($params);
-        $counted = LedgerReportSql::countedPredicate('l');
+        [$where, $binds, $types, $shown] = $this->filtered($params);
+        $counted = $shown->counted('l');
+        $counts = $shown->outcomeClick('l.click_id');
         $stmt = $this->prepare(
             "SELECT COALESCE(de.ppc_network_id, 0) AS id,
                 COALESCE(SUM(GREATEST(COALESCE(lc.sales, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
                 COALESCE(SUM(lc.refund_amount), 0) AS refund_amount
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             LEFT JOIN (
-                SELECT l.click_id, l.user_id,
+                SELECT $counts AS click_id, l.user_id,
                     SUM(l.reverses_conv_id IS NULL) AS sales,
                     -SUM(CASE WHEN l.reverses_conv_id IS NOT NULL THEN l.click_payout ELSE 0 END) AS refund_amount
                 FROM 202_conversion_logs l
+                {$shown->outcomeJoin('l.click_id', 'l.user_id')}
                 WHERE l.user_id = ? AND l.deleted = 0 AND $counted
-                GROUP BY l.click_id, l.user_id
+                GROUP BY $counts, l.user_id
             ) lc ON lc.click_id = de.click_id AND lc.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
             GROUP BY COALESCE(de.ppc_network_id, 0)'
@@ -856,16 +860,17 @@ class ReportsController
         $sortDir = self::sortDirection($params, 'DESC');
         $funnel = GoalFunnel::fromParam(new Connection($this->db), $this->userId, $params['goals'] ?? null);
 
-        [$where, $binds, $types] = $this->filtered($params);
+        [$where, $binds, $types, $shown] = $this->filtered($params);
         $goalTotals = $funnel === null
             ? null
-            : $this->goalTotals($funnel, 'WHERE ' . implode(' AND ', $where), $binds, $types);
+            : $this->goalTotals($funnel, 'WHERE ' . implode(' AND ', $where), $binds, $types, $shown);
         $ledger = $this->ledger($params);
         $rows = $this->dimensionRows(
             $breakdownType,
             $where,
             $binds,
             $types,
+            $shown,
             $ledger,
             "$sortBy $sortDir",
             // One row past the page says whether rows remain (`truncated`).
@@ -953,7 +958,7 @@ class ReportsController
             ]);
         }
 
-        [$where, $binds, $types] = $this->filtered($params);
+        [$where, $binds, $types, $shown] = $this->filtered($params);
         $ledger = $this->ledger($params);
 
         // The account's totals over the same clicks: the prior every row
@@ -961,7 +966,7 @@ class ReportsController
         $sum = self::summed($ledger);
         $totalSql = "SELECT
                 " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             WHERE " . implode(' AND ', $where);
         $stmt = $this->prepare($totalSql);
@@ -1018,6 +1023,7 @@ class ReportsController
                 $where,
                 $binds,
                 $types,
+                $shown,
                 $ledger,
                 'total_cost DESC',
                 PageRows::fetchLimit(self::WASTE_MAX_ROWS),
@@ -1056,7 +1062,7 @@ class ReportsController
             }
             if ($truncated && $searchBreakdown) {
                 $keys = WasteFixes::exactKeys($scored);
-                [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
+                [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $shown, $rows, $keys);
                 $keptKeys += $pastTheCut;
             }
         }
@@ -1142,12 +1148,12 @@ class ReportsController
             }
         }
 
-        [$where, $binds, $types] = $this->filtered(['show' => 'all'] + $params);
+        [$where, $binds, $types, $shown] = $this->filtered(['show' => 'all'] + $params);
         $bd = self::BREAKDOWNS[$breakdownType];
         $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
         $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
         $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS converted_name, SUM(de.leads) AS converted
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             " . self::dimensionJoin($breakdownType) . '
             WHERE ' . implode(' AND ', $where) . "
             GROUP BY $group
@@ -1221,11 +1227,11 @@ class ReportsController
             return null;
         }
         $filters = array_diff_key($params, array_flip([...ReportFilter::WINDOW, ...self::WASTE_PARAMS]));
-        [$where, $binds, $types] = $this->filtered($filters);
+        [$where, $binds, $types, $shown] = $this->filtered($filters);
         $where[] = 'de.click_time >= ?';
         $where[] = 'de.click_time < ?';
         $where[] = 'de.leads > 0';
-        $where[] = LedgerReportSql::countedPredicate('cl');
+        $where[] = $shown->counted('cl');
         array_push($binds, $cohortTo - self::WASTE_HISTORY_DAYS * 86400, $cohortTo);
         $types .= 'ii';
         $hourly = LagCurve::HOURLY_DAYS * 86400;
@@ -1240,9 +1246,8 @@ class ReportsController
                     ELSE $dailyFrom + FLOOR(lag_seconds / 86400) END AS lag_bucket
                 FROM (
                     SELECT GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag_seconds
-                    FROM 202_dataengine de
-                    INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
-                        AND cl.reverses_conv_id IS NULL
+                    FROM {$shown->table()} de
+                    {$shown->logs('INNER', 'cl')} AND cl.reverses_conv_id IS NULL
                     WHERE " . implode(' AND ', $where) . '
                     GROUP BY de.click_id, de.click_time
                 ) lags
@@ -1337,6 +1342,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
+        ShowRows $shown,
         array $read,
         array $keys
     ): array {
@@ -1347,7 +1353,7 @@ class ReportsController
         $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
         $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
         $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS veto_name
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             " . self::dimensionJoin($breakdownType) . '
             WHERE ' . implode(' AND ', $where) . "
             GROUP BY $group
@@ -1450,6 +1456,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
+        ShowRows $shown,
         ?LedgerCost $ledger,
         string $orderBy,
         int $fetch,
@@ -1465,7 +1472,7 @@ class ReportsController
             [$funnelTypes, $funnelBinds] = $funnel->joinBinds();
             $binds = [...$funnelBinds, ...$binds];
             $types = $funnelTypes . $types;
-            $funnelJoin = $funnel->join();
+            $funnelJoin = $funnel->join($shown);
             $funnelSelect = ",\n                " . $funnel->select();
         }
         if ($ledger !== null) {
@@ -1489,7 +1496,7 @@ class ReportsController
                 $idSql as id,
                 $nameSql as name,$extraSelect
                 " . self::metricsSelect($sum) . $funnelSelect . "$moreSelect
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             $join
             $funnelJoin
@@ -1540,13 +1547,13 @@ class ReportsController
      * @param list<int|string> $binds the WHERE's
      * @return array{total_clicks: int, goals: list<array<string, int|float>>}
      */
-    private function goalTotals(GoalFunnel $funnel, string $whereClause, array $binds, string $types): array
+    private function goalTotals(GoalFunnel $funnel, string $whereClause, array $binds, string $types, ShowRows $shown): array
     {
         [$funnelTypes, $funnelBinds] = $funnel->joinBinds();
         $sql = "SELECT COALESCE(SUM(de.clicks), 0) as total_clicks,
                 " . $funnel->select() . "
-            FROM 202_dataengine de
-            " . $funnel->join() . "
+            FROM {$shown->table()} de
+            " . $funnel->join($shown) . "
             $whereClause";
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $funnelTypes . $types, ...$funnelBinds, ...$binds);
@@ -1609,7 +1616,7 @@ class ReportsController
         $sortBy = self::sortField($params, 'name', ['name', ...self::METRIC_FIELDS]);
         $sortDir = self::sortDirection($params, $sortBy === 'name' ? 'ASC' : 'DESC');
 
-        [$where, $binds, $types] = $this->filtered($params);
+        [$where, $binds, $types, $shown] = $this->filtered($params);
         $ledger = $this->ledger($params);
         $cost = $ledger?->costSql() ?? 'de.cost';
         if ($ledger !== null) {
@@ -1661,7 +1668,7 @@ class ReportsController
             FROM (SELECT ' . implode(', ', $select) . ',
                     SUM(de.clicks) AS clicks, SUM(de.click_out) AS click_out, SUM(de.leads) AS leads,
                     SUM(de.income) AS income, SUM(' . $cost . ') AS cost
-                FROM 202_dataengine de
+                FROM ' . $shown->table() . ' de
                 ' . implode("\n                ", $joins) . '
                 ' . ($ledger?->join ?? '') . '
                 WHERE ' . implode(' AND ', $where) . '
@@ -1887,7 +1894,7 @@ class ReportsController
         }
 
         $timezone = $this->accountTimezone();
-        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -1927,15 +1934,12 @@ class ReportsController
         $currency = null;
         $clickLedger = '';
         if ($trackRevenue) {
-            $counted = LedgerReportSql::countedPredicate('cl');
-            $clickLedger = "FROM 202_conversion_logs cl
-                             WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
-                               AND cl.click_payout <> 0 AND $counted";
+            $clickLedger = $shown->logsOf('cl') . ' AND cl.click_payout <> 0 AND ' . $shown->counted('cl');
         }
         if ($includeRevenueEvidence) {
             // A committed ledger change can precede the dataengine refresh. Verify the
             // subtotal and currency per click before different rows can offset each other.
-            $counted = LedgerReportSql::countedPredicate('cl');
+            $counted = $shown->counted('cl');
             $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
                 ? ' OR cl.explicit_zero_payout = 1'
                 : '';
@@ -1944,10 +1948,9 @@ class ReportsController
                 SELECT CASE WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
                     AND SUM(cl.click_payout <> 0 AND COALESCE(cl.currency, '') <> ?) = 0
                     THEN 1 ELSE 2 END
-                FROM 202_conversion_logs cl
-                WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                {$shown->logsOf('cl')}
                   AND (cl.click_payout <> 0 $explicitZero) AND $counted
-                GROUP BY cl.click_id, cl.user_id
+                GROUP BY cl.user_id
             ), CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE 2 END)) AS revenue_status,";
             $binds = [$currency, ...$binds];
             $types = 's' . $types;
@@ -1960,7 +1963,7 @@ class ReportsController
                    WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
                     AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                     AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
-                   $clickLedger GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
+                   $clickLedger GROUP BY cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
                    AS window_unverified_revenue,";
             $binds = [$currency, ...$binds];
             $types = 's' . $types;
@@ -1970,7 +1973,7 @@ class ReportsController
                 $groupSelect
                 $trackedRevenue
                 " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             $groupJoin
             $whereClause
@@ -2213,7 +2216,7 @@ class ReportsController
      */
     private function lateSalesHours(array $filters, int $from, int $to, string $timezone): array
     {
-        [$where, $binds, $types] = $this->filtered($filters, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($filters, $timezone);
         $where[] = 'de.click_time >= ?';
         $where[] = 'de.click_time <= ?';
         array_push($binds, $from, $to);
@@ -2224,7 +2227,7 @@ class ReportsController
         // account tie is read where it stands (AccountScopedJoinTest).
         $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
                 DATE_FORMAT($local, '%Y-%m-%d') AS day, FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
             GROUP BY source_id, source_name, day, hour');
@@ -2250,7 +2253,7 @@ class ReportsController
      */
     private function lateSalesHistoryClicks(array $filters, int $from, int $to): array
     {
-        [$where, $binds, $types] = $this->filtered($filters);
+        [$where, $binds, $types, $shown] = $this->filtered($filters);
         $where[] = 'de.click_time >= ?';
         $where[] = 'de.click_time < ?';
         array_push($binds, $from, $to);
@@ -2258,7 +2261,7 @@ class ReportsController
 
         $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
                 SUM(de.clicks) AS clicks, SUM(de.leads) AS sales, SUM(de.income) AS income
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
             GROUP BY source_id, source_name');
@@ -2286,11 +2289,11 @@ class ReportsController
      */
     private function lateSalesLags(array $filters, int $from, int $to, int $horizon): array
     {
-        [$where, $binds, $types] = $this->filtered($filters);
+        [$where, $binds, $types, $shown] = $this->filtered($filters);
         $where[] = 'de.click_time >= ?';
         $where[] = 'de.click_time < ?';
         $where[] = 'de.leads > 0';
-        $where[] = LedgerReportSql::countedPredicate('cl');
+        $where[] = $shown->counted('cl');
         array_push($binds, $from, $to);
         $types .= 'ii';
         // One row per converted click, at one level so the account tie and
@@ -2299,9 +2302,8 @@ class ReportsController
         // the counts by source and bucket are kept.
         $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
                 GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag_seconds
-            FROM 202_dataengine de
-            INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
-                AND cl.reverses_conv_id IS NULL
+            FROM {$shown->table()} de
+            {$shown->logs('INNER', 'cl')} AND cl.reverses_conv_id IS NULL
             LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
             GROUP BY de.click_id, de.click_time, ref.ppc_network_id, ref.ppc_network_name');
@@ -2343,7 +2345,7 @@ class ReportsController
 
         $timezone = $this->accountTimezone();
 
-        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -2358,7 +2360,7 @@ class ReportsController
         $sql = "SELECT
                 HOUR(" . LocalTime::datetimeSql('de.click_time', $timezone) . ") as hour_of_day,
                 " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             $whereClause
             GROUP BY hour_of_day";
@@ -2403,7 +2405,7 @@ class ReportsController
 
         $timezone = $this->accountTimezone();
 
-        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -2417,7 +2419,7 @@ class ReportsController
         $sql = "SELECT
                 WEEKDAY(" . LocalTime::datetimeSql('de.click_time', $timezone) . ") as day_of_week,
                 " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             $whereClause
             GROUP BY day_of_week";
@@ -2630,7 +2632,7 @@ class ReportsController
         if (array_filter($filters, static fn (mixed $v): bool => $v !== '' && $v !== null) === []) {
             return $ofAccount;
         }
-        [$where, $binds, $types] = $this->filtered($params);
+        [$where, $binds, $types, $shown] = $this->filtered($params);
 
         return RevenueCurrencies::forAnswer(RevenueCurrencies::othersOfReportRows(
             new \Prosper202\Database\Connection($this->db),
@@ -2638,7 +2640,8 @@ class ReportsController
             $currency,
             $where,
             $binds,
-            $types
+            $types,
+            $shown
         ));
     }
 
@@ -2652,10 +2655,10 @@ class ReportsController
      */
     private function saleValueSpread(array $window, string $timezone): ?float
     {
-        [$where, $binds, $types] = $this->filtered($window, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($window, $timezone);
         $where[] = 'de.leads > 0';
-        $stmt = $this->prepare('SELECT COUNT(*) AS sales, SUM(de.income) AS total, SUM(de.income * de.income) AS squares
-            FROM 202_dataengine de WHERE ' . implode(' AND ', $where));
+        $stmt = $this->prepare("SELECT COUNT(*) AS sales, SUM(de.income) AS total, SUM(de.income * de.income) AS squares
+            FROM {$shown->table()} de WHERE " . implode(' AND ', $where));
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Client report sale values query failed');
         $row = $this->fetchAll($stmt, 'Client report sale values query failed')[0] ?? null;
@@ -2766,10 +2769,14 @@ class ReportsController
 
         $timezone = $this->accountTimezone();
         $currency = $this->accountCurrency();
-        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
+        if (!$shown->isPlain()) {
+            // The model scores clicks: a row that is an outcome and no click is none.
+            $where[] = 'de.clicks > 0';
+        }
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
-        $stmt = $this->prepare("SELECT COUNT(*) AS clicks FROM 202_dataengine de $whereClause");
+        $stmt = $this->prepare("SELECT COUNT(*) AS clicks FROM {$shown->table()} de $whereClause");
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Bot click count failed');
         $counted = $this->fetchAll($stmt, 'Bot click count failed');
@@ -2835,7 +2842,7 @@ class ReportsController
                 uc.utm_campaign,
                 kw.keyword,
                 EXISTS (SELECT 1 FROM 202_clicks_ad_ids ai WHERE ai.click_id = de.click_id) AS has_click_id
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             LEFT JOIN 202_ips bip ON bip.ip_id = de.ip_id
             " . IpAddressSql::join('bip', 'bi6') . "
@@ -2977,7 +2984,7 @@ class ReportsController
             $params['time_to'] = (string) $to;
         }
 
-        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -3002,7 +3009,7 @@ class ReportsController
                 MAX(CASE WHEN $cost > 0 THEN de.click_time END) as last_cost_at,
                 MAX(CASE WHEN de.click_out > 0 THEN de.click_time END) as last_click_through_at,
                 MAX(CASE WHEN de.clicks > 0 THEN de.click_time END) as last_click_at
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             WHERE " . implode(' AND ', $where) . "
             GROUP BY day_of_week, hour_of_day";
@@ -3151,7 +3158,7 @@ class ReportsController
         }
         $earlier = ['time_from' => (string) max(0, $since), 'time_to' => (string) max(0, $until)]
             + array_diff_key($params, array_flip(ReportFilter::WINDOW));
-        [$where, $binds, $types] = $this->filtered($earlier, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($earlier, $timezone);
         $ledger = $this->ledger($earlier, $timezone);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -3170,7 +3177,7 @@ class ReportsController
                 MAX(CASE WHEN $cost > 0 THEN 1 ELSE 0 END) as cost_$purpose,
                 MAX(CASE WHEN de.click_out > 0 THEN 1 ELSE 0 END) as click_through_$purpose,
                 MAX(CASE WHEN de.clicks > 0 THEN 1 ELSE 0 END) as click_$purpose
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             WHERE " . implode(' AND ', $where) . $group);
         $this->bind($stmt, $types, ...$binds);
@@ -3237,7 +3244,7 @@ class ReportsController
             return [$shares, $late];
         }
 
-        [$where, $binds, $types] = $this->filtered($filters, $timezone);
+        [$where, $binds, $types, $shown] = $this->filtered($filters, $timezone);
         $where[] = 'de.click_time >= ?';
         $where[] = 'de.click_time <= ?';
         array_push($binds, $recentFrom, $recentTo);
@@ -3246,7 +3253,7 @@ class ReportsController
         $day = $sameEveryDay ? '0' : "WEEKDAY($local)";
         $stmt = $this->prepare("SELECT $day AS day_of_week, HOUR($local) AS hour_of_day,
                 FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             WHERE " . implode(' AND ', $where) . '
             GROUP BY hour, day_of_week, hour_of_day');
         $this->bind($stmt, $types, ...$binds);
@@ -3346,7 +3353,7 @@ class ReportsController
         $this->execute($stmt, 'Rotator rules lookup failed');
         $rules = $this->fetchAll($stmt, 'Rotator rules lookup failed');
 
-        [$where, $binds, $types] = $this->filtered($params);
+        [$where, $binds, $types, $shown] = $this->filtered($params);
         $where[] = 'de.rotator_id = ?';
         $binds[] = $rotatorId;
         $types .= 'i';
@@ -3363,7 +3370,7 @@ class ReportsController
         // two rows keyed 0 below, the second overwriting the first.
         $stmt = $this->prepare(
             'SELECT COALESCE(de.rule_id, 0) AS rule_id, ' . self::metricsSelect($sum)
-            . " FROM 202_dataengine de $whereClause GROUP BY COALESCE(de.rule_id, 0)"
+            . " FROM {$shown->table()} de $whereClause GROUP BY COALESCE(de.rule_id, 0)"
         );
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Rotator stats query failed');
@@ -3372,7 +3379,7 @@ class ReportsController
             $byRule[(int) ($row['rule_id'] ?? 0)] = self::typedMetrics($row);
         }
 
-        $stmt = $this->prepare('SELECT ' . self::metricsSelect($sum) . " FROM 202_dataengine de $whereClause");
+        $stmt = $this->prepare('SELECT ' . self::metricsSelect($sum) . " FROM {$shown->table()} de $whereClause");
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Rotator stats query failed');
         $totals = self::typedMetrics($this->fetchAll($stmt, 'Rotator stats query failed')[0] ?? []);
@@ -3598,11 +3605,11 @@ class ReportsController
         array $curves,
         int $now
     ): array {
-        [$where, $binds, $types] = $this->filtered($filters);
+        [$where, $binds, $types, $shown] = $this->filtered($filters);
         $ledger = $this->ledger($filters);
-        $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $currency);
-        $arrived = $this->geoArrived($level, $where, $binds, $types, $ledger, $curves, $now);
-        $basis = $this->geoCostBasis($where, $binds, $types, $ledger);
+        $rows = $this->geoRows($level, $where, $binds, $types, $shown, $ledger, $currency);
+        $arrived = $this->geoArrived($level, $where, $binds, $types, $shown, $ledger, $curves, $now);
+        $basis = $this->geoCostBasis($where, $binds, $types, $shown, $ledger);
 
         $placed = [];
         $unverifiedRevenue = false;
@@ -3623,7 +3630,7 @@ class ReportsController
 
         $judged = null;
         $because = null;
-        $dispersion = $this->geoDispersion($level, $filters, $where, $binds, $types, $ledger, $placed, $curves, $now);
+        $dispersion = $this->geoDispersion($level, $filters, $where, $binds, $types, $shown, $ledger, $placed, $curves, $now);
         try {
             if ($basis['on_sales_share'] >= self::GEO_ON_SALES_REFUSE) {
                 throw new GeoConfidenceException(null, 'Most of this cost is recorded only on clicks with a sale, as a'
@@ -3697,6 +3704,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
+        ShowRows $shown,
         ?LedgerCost $ledger,
         array $placed,
         array $curves,
@@ -3736,7 +3744,7 @@ class ReportsController
         $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id,
                 FLOOR(de.click_time / $bucket) AS bucket, SUM($cost) AS cost, SUM(de.leads) AS sales,
                 SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             $regionJoin
             WHERE " . implode(' AND ', $where) . '
@@ -3816,6 +3824,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
+        ShowRows $shown,
         ?LedgerCost $ledger,
         array $curves,
         int $now
@@ -3846,7 +3855,7 @@ class ReportsController
         $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id, ref.ppc_network_id AS source_id,
                 CASE WHEN $age < $hourly THEN FLOOR($age / 3600) ELSE $dailyFrom + FLOOR($age / 86400) END AS bucket,
                 SUM($cost) AS cost, SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             $regionJoin
@@ -3930,7 +3939,7 @@ class ReportsController
      * @param list<int|string> $binds
      * @return array<string, mixed>
      */
-    private function geoCostBasis(array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    private function geoCostBasis(array $where, array $binds, string $types, ShowRows $shown, ?LedgerCost $ledger): array
     {
         $cost = $ledger?->costSql() ?? 'de.cost';
         $fromLedger = $ledger?->fromLedgerSql() ?? '0';
@@ -3949,7 +3958,7 @@ class ReportsController
                 SUM(CASE WHEN $own THEN de.clicks ELSE 0 END) AS priced_clicks,
                 MIN(CASE WHEN $own THEN ROUND(de.cost / de.clicks, 5) END) AS low_cpc,
                 MAX(CASE WHEN $own THEN ROUND(de.cost / de.clicks, 5) END) AS high_cpc
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             LEFT JOIN 202_ppc_accounts ref ON de.ppc_account_id = ref.ppc_account_id AND ref.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
@@ -4127,6 +4136,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
+        ShowRows $shown,
         ?LedgerCost $ledger,
         string $revenueCurrency
     ): array {
@@ -4160,7 +4170,7 @@ class ReportsController
             ['cost', 'leads', 'income']
         );
 
-        $counted = LedgerReportSql::countedPredicate('cl');
+        $counted = $shown->counted('cl');
         // A zero net payment can still include counted sales and refunds.
         // Compare each click's complete counted money to the reported income.
         $revenueEvidence = "MAX(COALESCE((SELECT CASE
@@ -4168,10 +4178,9 @@ class ReportsController
                  AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                  AND MIN(COALESCE(cl.currency, '')) = ?
                  THEN 0 ELSE 1 END
-                FROM 202_conversion_logs cl
-                WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                {$shown->logsOf('cl')}
                   AND cl.click_payout <> 0 AND $counted
-                GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue,";
+                GROUP BY cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue,";
         $binds = [$revenueCurrency, ...$binds];
         $types = 's' . $types;
 
@@ -4180,8 +4189,7 @@ class ReportsController
         // Whether a reversal counts is a value over the click's own reversals,
         // so the rows read are chosen by the tied WHERE alone.
         $refunded = 'SUM(CASE WHEN de.leads > 0 AND de.income <= 0 AND (SELECT MAX('
-            . LedgerReportSql::countedPredicate('rv') . ') FROM 202_conversion_logs rv'
-            . ' WHERE rv.click_id = de.click_id AND rv.user_id = de.user_id AND rv.reverses_conv_id IS NOT NULL) = 1'
+            . $shown->counted('rl') . ') ' . $shown->logsOf('rl') . ' AND rl.reverses_conv_id IS NOT NULL) = 1'
             . ' THEN de.leads ELSE 0 END)';
         $sql = "SELECT
                 ref.{$lv['id']} AS id,
@@ -4191,7 +4199,7 @@ class ReportsController
                 $region
                 " . self::metricsSelect($sum) . ",
                 $refunded AS refunded_sales
-            FROM 202_dataengine de
+            FROM {$shown->table()} de
             {$ledger?->join}
             LEFT JOIN {$lv['table']} ref ON de.{$lv['id']} = ref.{$lv['id']}
             $countryJoin
@@ -4402,7 +4410,8 @@ class ReportsController
      *
      * @param ?string $timezone the account's timezone when the caller has
      *   already read it; otherwise it is read only if a bound needs it
-     * @return array{0: list<string>, 1: list<int|string>, 2: string} WHERE terms, binds, bind types
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: ShowRows} WHERE terms, binds, bind types,
+     *   and what the report reads as 202_dataengine `de`
      */
     private function filtered(array $params, ?string $timezone = null): array
     {
@@ -4416,8 +4425,9 @@ class ReportsController
             $binds,
             $types
         );
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
 
-        return [$where, $binds, $types];
+        return [$where, $binds, $types, $shown];
     }
 
     /**

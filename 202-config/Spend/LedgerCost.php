@@ -481,11 +481,16 @@ final class LedgerCost
         }
     }
 
-    /** The cost of one row of 202_dataengine (the report's alias for it), for SUM(). */
+    /**
+     * The cost of one row of 202_dataengine (the report's alias for it), for
+     * SUM(). A row that counts no click (ShowRows) costs nothing where the
+     * ad's spend is known: its click carries that share where it is counted.
+     */
     public function costSql(): string
     {
         return $this->join === '' ? $this->row . '.cost'
-            : 'COALESCE(' . self::ALIAS . '.spend / ' . self::ALIAS . '.clicks, ' . $this->row . '.cost)';
+            : 'COALESCE(' . self::ALIAS . '.spend / ' . self::ALIAS . '.clicks * (' . $this->row . '.clicks > 0), '
+                . $this->row . '.cost)';
     }
 
     /** 1 where costSql() reads a click's cost from the ledger, 0 where from its own CPC. */

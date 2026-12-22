@@ -1024,6 +1024,17 @@ function RunSecondsCronjob()
                 . ' ("Re-click backfill failed: ...").<br>';
         }
 
+        // Where the outcomes of the repeat visits recorded before 1.9.82
+        // count (Prosper202\Click\RepeatVisitBackfill). A no-op once done.
+        try {
+            (new \Prosper202\Click\RepeatVisitBackfill(new \Prosper202\Database\Connection($db)))
+                ->run(time() + \Prosper202\Click\RepeatVisitBackfill::RUN_SECONDS);
+        } catch (\Throwable $e) {
+            error_log('Repeat visit backfill failed: ' . $e->getMessage());
+            echo 'Repeat visit backfill: this run stopped early and the next one goes on from there; the server\'s'
+                . ' error log says why ("Repeat visit backfill failed: ...").<br>';
+        }
+
         // Multi-touch attribution: drain the conversion outbox into
         // journeys and credits (202-cronjobs/attribution-worker.php is
         // the same run for deployments that schedule it on its own; the

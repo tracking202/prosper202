@@ -7,6 +7,7 @@ namespace Tracking202\Report;
 use mysqli;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\DataEngine\UserPrefFilters;
 use Prosper202\Rotator\RuleOrder;
 
@@ -82,16 +83,21 @@ final class RotatorBreakdown
         // through one of its rotators, by the rotator and the rule it
         // matched (0: no rule matched, the rotator's default). A re-clicked
         // click counts once, at its latest visit, under the route it holds.
+        // A repeat visit's outcomes are where every report counts them.
+        $shown = ShowRows::of($this->conn, $userId, [$show]);
         $stmt = $this->conn->prepareRead(
             'SELECT counted.rotator_id, counted.rule_id, counted.clicks, counted.leads, counted.income, counted.cost'
             . ' FROM (SELECT c.user_id, cr.rotator_id, cr.rule_id,'
-            . ' COUNT(*) AS clicks, SUM(c.click_lead) AS leads,'
-            . ' SUM(c.click_payout * c.click_lead) AS income, SUM(c.click_cpc) AS cost'
-            . ' FROM 202_clicks AS c'
+            . ' SUM(' . $shown->column('clicks', '1', 'c') . ') AS clicks,'
+            . ' SUM(' . $shown->column('leads', 'c.click_lead', 'c') . ') AS leads,'
+            . ' SUM(' . $shown->column('income', 'c.click_payout * c.click_lead', 'c') . ') AS income,'
+            . ' SUM(' . $shown->column('cost', 'c.click_cpc', 'c') . ') AS cost'
+            . ' FROM 202_clicks AS c ' . $shown->columnJoin('c')
             . ' INNER JOIN 202_clicks_rotator AS cr ON cr.click_id = c.click_id'
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ?'
             . ' AND ' . LatestVisit::isLatest('c')
-            . UserPrefFilters::showFilter($show, 'c.')
+            . ($shown->isPlain() ? UserPrefFilters::showFilter($show, 'c.')
+                : ' AND ' . $shown->column('click_filtered', 'c.click_filtered', 'c') . ' = ' . ($show === 'filtered' ? '1' : '0'))
             . ' GROUP BY c.user_id, cr.rotator_id, cr.rule_id) AS counted'
             . ' INNER JOIN 202_rotators AS ro ON ro.id = counted.rotator_id AND ro.user_id = counted.user_id'
         );

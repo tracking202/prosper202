@@ -101,6 +101,8 @@ final class ClickRetention
         '202_identity_observations',
         '202_clicks_visitor',
         '202_clicks_filter_reason',
+        '202_repeat_visit_outcomes',
+        '202_repeat_visit_superseded',
         '202_purlink_exit_order',
         '202_purlink_pixel_fires',
         '202_clicks_publisher',
@@ -128,6 +130,8 @@ final class ClickRetention
         '202_attribution_rollup_dirty_clicks' => 'rollup marks: resolving a click that is gone marks the hours of the journeys that still hold it',
         '202_attribution_backfill' => 'next_click_id and through_click_id are the ledger backfill\'s cursor, not a click\'s row',
         '202_reclick_backfill' => 'next_click_id and through_click_id are the re-click backfill\'s cursor,'
+            . ' not a click\'s row',
+        '202_repeat_visit_backfill' => 'next_click_id and through_click_id are the repeat visits\' backfill\'s cursor,'
             . ' not a click\'s row',
         '202_ipqs_progress' => 'cursor_click_id is IPQualityScore scoring\'s cursor, not a click\'s row',
         '202_identity_merges' => 'a merge of two visitors, with the click that proved it: the visitors stay merged, and the row goes with its account',
@@ -359,8 +363,10 @@ final class ClickRetention
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        $left = [];
+        $deleted = $this->conn->transaction(function () use ($ids, $in, $types, &$left): array {
             $this->preserveLegacyPurchaseStanding($ids, $in, $types);
+            $left = RepeatVisitOutcomes::leftBehindBy($this->conn, $ids);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -372,6 +378,11 @@ final class ClickRetention
 
             return $rows;
         });
+        foreach ($left as $clickId) {
+            RepeatVisitOutcomes::refreshOrQueue($this->conn, $clickId, 'click deletion');
+        }
+
+        return $deleted;
     }
 
     /**

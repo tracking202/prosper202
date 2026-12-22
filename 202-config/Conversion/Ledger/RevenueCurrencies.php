@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 
 /**
  * The revenue of a period that is not in the account's currency, by the
@@ -89,7 +90,8 @@ final class RevenueCurrencies
      * report's WHERE over its rows (202_dataengine as `de`, the account and
      * the window among the terms), so a report filtered to some campaigns,
      * sources or anything else it filters by is told of their revenue
-     * alone, never of the rest of the account's. The period is the report
+     * alone, never of the rest of the account's; $shown is what the report
+     * reads its rows from. The period is the report
      * rows' click time, as the report's totals count it.
      *
      * @param list<string> $where
@@ -102,8 +104,10 @@ final class RevenueCurrencies
         string $accountCurrency,
         array $where,
         array $binds,
-        string $types
+        string $types,
+        ?ShowRows $shown = null
     ): array {
+        $shown ??= ShowRows::plain();
         if ($where === []) {
             throw new \InvalidArgumentException('A report\'s rows are selected by its account at least');
         }
@@ -111,11 +115,10 @@ final class RevenueCurrencies
         if ($currencies === []) {
             return [];
         }
-        $counted = LedgerReportSql::countedPredicate('cl');
+        $counted = $shown->counted('cl');
         $sql = 'SELECT cl.currency, SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS conversions,'
             . ' SUM(IF(' . $counted . ', cl.click_payout, 0)) AS amount'
-            . ' FROM 202_dataengine de'
-            . ' INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id'
+            . ' FROM ' . $shown->table() . ' de ' . $shown->logs('INNER', 'cl')
             . ' AND cl.currency IN (' . implode(', ', array_fill(0, count($currencies), '?')) . ')'
             . ' WHERE ' . implode(' AND ', $where)
             . " GROUP BY cl.currency ORDER BY cl.currency = '', cl.currency";

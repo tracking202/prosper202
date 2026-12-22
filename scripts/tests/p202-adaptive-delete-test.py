@@ -64,6 +64,16 @@ class AdaptiveDeletionTest(unittest.TestCase):
         self.assertLess(sql.index(delete), sql.index("STRAIGHT_JOIN `202_clicks` x"))
         self.assertIn("202_offer_decisions", m.REQUIRED_TABLES)
 
+    def test_clicks_whose_repeat_visits_went_are_queued_with_the_deletion(self):
+        sql = m.batch_sql(7, 100, 10)
+        read = sql.index("SELECT rv.click_id FROM p202_delete_batch b")
+        gone = sql.index("STRAIGHT_JOIN `202_repeat_visit_outcomes` x")
+        queued = sql.index("INSERT INTO 202_dirty_hours")
+        self.assertLess(read, gone)
+        self.assertLess(gone, queued)
+        self.assertLess(queued, sql.index("COMMIT;"))
+        self.assertIn("202_dirty_hours", m.REQUIRED_TABLES)
+
     def test_cutoff_is_pacific_midnight(self):
         self.assertEqual(1735718400, m.cutoff_time("2025-01-01", "America/Los_Angeles"))
         self.assertEqual(1735689600, m.cutoff_time("2025-01-01", "UTC"))

@@ -1220,6 +1220,25 @@ if (!function_exists('_upgrade_withhold_unconsented_analytics')) {
     }
 }
 
+if (!function_exists('_upgrade_repeat_visit_backfill_mark')) {
+    /** RepeatVisitBackfill's marker; none on an install with no filter reason recorded. */
+    function _upgrade_repeat_visit_backfill_mark(): bool
+    {
+        $newest = _upgrade_query(\Prosper202\Click\RepeatVisitBackfill::NEWEST_REASON_SQL);
+        $row = $newest instanceof \mysqli_result ? $newest->fetch_assoc() : null;
+        if (!is_array($row) || !array_key_exists('newest', $row)) {
+            return false;
+        }
+        $id = $row['newest'];
+        if ($id === null) {
+            return true;
+        }
+
+        return preg_match('/\A[1-9]\d*\z/', (string) $id) === 1
+            && _upgrade_query(\Prosper202\Click\RepeatVisitBackfill::markSql((int) $id)) !== false;
+    }
+}
+
 if (!function_exists('_upgrade_reclick_backfill_mark')) {
     /**
      * ReClickBackfill's marker: the newest click, read by a statement of its
@@ -1840,6 +1859,19 @@ if (!function_exists('_upgrade_measurement_tables')) {
                         $ok = false;
                         _upgrade_note('failed to mark the pre-upgrade conversions'
                             . ' for the attribution backfill');
+                    }
+                    break;
+                }
+            }
+        }
+
+        // The repeat visits recorded before 1.9.82 (Prosper202\Click\RepeatVisitBackfill), the same way.
+        if ($ok) {
+            foreach ($definitions as $definition) {
+                if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::REPEAT_VISIT_BACKFILL) {
+                    if (!_upgrade_repeat_visit_backfill_mark()) {
+                        $ok = false;
+                        _upgrade_note('failed to mark the repeat visits recorded before 1.9.82 for their backfill');
                     }
                     break;
                 }
@@ -6152,6 +6184,11 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // Where the outcomes of a repeat visit count in the real-only
+                // reports, and the cron job's walk over the ones already there.
+                \Prosper202\Database\Tables\ClickTables::repeatVisitOutcomes(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitSuperseded(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitBackfill(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

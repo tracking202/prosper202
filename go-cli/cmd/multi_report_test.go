@@ -780,7 +780,7 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 	body := functionBody("private function readSummary(")
 	// readSummary() selects metricsSelect(), whose default sums are SUM(de.<column>)
 	// (the spend ledger, when it has a part, only replaces cost's).
-	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, "FROM 202_dataengine de")
+	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, "FROM {$shown->table()} de")
 	if sqlStart < 0 || sqlEnd < sqlStart || !strings.Contains(body[sqlStart:sqlEnd], "self::metricsSelect(") {
 		t.Fatal("readSummary()'s SELECT is not metricsSelect() where this test reads it")
 	}

@@ -44,8 +44,9 @@ final class LedgerClicks
      * The ledger's part in a page over [$from, $to] of $userId's clicks, or
      * null when it has none there. A page reading every account's clicks
      * ($userId null, DataScope) is costed at CPC: the ledger is an account's.
+     * $shown is what the page's `show` reads.
      */
-    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to): ?self
+    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ?ShowRows $shown = null): ?self
     {
         if ($userId === null || $userId <= 0) {
             return null;
@@ -63,11 +64,11 @@ final class LedgerClicks
         if ($ledger->join === '') {
             // No click carries a ledger ad: every cost is the CPC, and the
             // page says only how far the spend reaches and what is unallocated.
-            return new self($ledger, self::TABLE, $currency);
+            return new self($ledger, self::table(null, $shown), $currency);
         }
 
         $columns = implode(', ', array_map(static fn (string $c): string => 'de.' . $c, self::COLUMNS));
-        $table = '(SELECT ' . $columns . ', ' . $ledger->costSql() . ' AS cost FROM ' . self::TABLE . ' AS de '
+        $table = '(SELECT ' . $columns . ', ' . $ledger->costSql() . ' AS cost FROM ' . self::table(null, $shown) . ' AS de '
             . self::inline($db, $ledger->join, $ledger->types, $ledger->binds)
             . ' WHERE de.user_id = ' . $userId
             . ' AND de.click_time >= ' . $from . ' AND de.click_time <= ' . $to . ')';
@@ -75,10 +76,10 @@ final class LedgerClicks
         return new self($ledger, $table, $currency);
     }
 
-    /** What a page reads in place of 202_dataengine: the table itself without a ledger. */
-    public static function table(?self $ledger): string
+    /** What a page reads in place of 202_dataengine: what its `show` reads without a ledger. */
+    public static function table(?self $ledger, ?ShowRows $shown = null): string
     {
-        return $ledger === null ? self::TABLE : $ledger->table;
+        return $ledger === null ? ($shown ?? ShowRows::plain())->table() : $ledger->table;
     }
 
     /**

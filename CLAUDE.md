@@ -509,7 +509,9 @@ A denormalized copy needs both halves: every re-derivation writes every
 column it derives (`ClickRollupSql::refreshedColumns()`,
 `ClickRollupSqlTest`), and every writer of the source queues the copies
 (`RollupRefresh`). When adding a column to a derived table or a writer to
-its source, find the other half. Stale rows heal only when re-rolled.
+its source, find the other half. Stale rows heal only when re-rolled. A
+report narrowed by `show` reads `ShowRows::table()`, where a repeat visit's
+outcomes are on the real click (`ReportRowsAreReadThroughShowRowsTest`).
 
 ### 32. A shortcut that returns early skips the work the old path did after
 When a change makes a function skip code it used to run (an early return, a

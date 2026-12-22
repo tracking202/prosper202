@@ -7,8 +7,8 @@ namespace Api\V3\Support;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Setup\LandingPageSplitTest;
 
 /**
@@ -37,7 +37,7 @@ use Prosper202\Setup\LandingPageSplitTest;
  *
  * @phpstan-type Version array{id?: int, name: string, weight: int, key: string}
  * @phpstan-type Sql array{where: list<string>, binds: list<int|string>, types: string}
- * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql, set_at: ?int, weights_known: bool}
+ * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', join: string, where: list<string>, binds: list<int|string>, types: string, in: Sql, set_at: ?int, weights_known: bool}
  */
 final class SplitTestVersions
 {
@@ -50,8 +50,8 @@ final class SplitTestVersions
      * names its sales). The reports' `leads` stays 1 on a click whose sale
      * was refunded in full, which is a sale a version did not make.
      */
-    private const KEPT_SALE = '(de.leads > 0 AND (de.income > 0 OR NOT EXISTS (SELECT 1 FROM 202_conversion_logs r'
-        . ' WHERE r.click_id = de.click_id AND r.user_id = de.user_id AND r.reverses_conv_id IS NOT NULL AND %s)))';
+    private const KEPT_SALE = '(de.leads > 0 AND (de.income > 0 OR NOT EXISTS (SELECT 1 %s'
+        . ' AND r.reverses_conv_id IS NOT NULL AND %s)))';
 
     public function __construct(
         private readonly \mysqli $db,
@@ -103,7 +103,7 @@ final class SplitTestVersions
             'versions' => $versions,
             'group' => 'LOWER(c4.c4)',
             'key_type' => 's',
-            'from' => '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
+            'join' => ' JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
             'where' => ['de.landing_page_id = ?'],
             'binds' => [$landingPageId],
             'types' => 'i',
@@ -198,7 +198,7 @@ final class SplitTestVersions
             'versions' => $versions,
             'group' => 'de.rule_redirect_id',
             'key_type' => 'i',
-            'from' => '202_dataengine de',
+            'join' => '',
             'where' => ['de.rotator_id = ?', 'de.rule_id = ?'],
             'binds' => [$rotatorId, $ruleId],
             'types' => 'ii',
@@ -208,10 +208,10 @@ final class SplitTestVersions
         ];
     }
 
-    /** The SQL of a click that converted and kept a sale (KEPT_SALE), on 202_dataengine `de`. */
-    public static function keptSale(): string
+    /** The SQL of a click that converted and kept a sale (KEPT_SALE), on the clicks `de` read from $shown. */
+    public static function keptSale(ShowRows $shown): string
     {
-        return sprintf(self::KEPT_SALE, LedgerReportSql::countedPredicate('r'));
+        return sprintf(self::KEPT_SALE, $shown->logsOf('r'), $shown->counted('r'));
     }
 
     /**
@@ -232,12 +232,14 @@ final class SplitTestVersions
     /**
      * The account's clicks, narrowed by the window and the reports' filters
      * (ReportFilter), `show` being `real` unless asked, since a filtered or
-     * bot click is no visitor a version won or lost. $own are the answer's
+     * bot click is no visitor a version won or lost. Nor is an outcome of a
+     * repeat visit with no real click to count on (ShowRows): it is left out,
+     * since a version's sales are counted per visitor. $own are the answer's
      * own parameters, which are no filter.
      *
      * @param array<string, mixed> $params already through rejectUnknown()
      * @param list<string> $own
-     * @return array{0: list<string>, 1: list<int|string>, 2: string}
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: ShowRows} the fourth is what `de` is read from
      */
     public function clicks(array $params, array $own): array
     {
@@ -249,8 +251,12 @@ final class SplitTestVersions
         $binds = [$this->userId];
         $types = 'i';
         ReportFilter::apply($params, fn (): string => $this->accountTimezone(), $where, $binds, $types);
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
+        if (!$shown->isPlain()) {
+            $where[] = 'de.clicks > 0';
+        }
 
-        return [$where, $binds, $types];
+        return [$where, $binds, $types, $shown];
     }
 
     /**
@@ -263,7 +269,7 @@ final class SplitTestVersions
      * @param list<string> $keys never none
      * @return array{0: string, 1: list<string>, 2: list<int|string>, 3: string}
      */
-    public function testedClicks(array $t, array $where, array $binds, string $types, array $keys): array
+    public function testedClicks(array $t, ShowRows $shown, array $where, array $binds, string $types, array $keys): array
     {
         if ($keys === []) {
             throw new \LogicException('No version to narrow the clicks to');
@@ -271,7 +277,7 @@ final class SplitTestVersions
         $values = $t['key_type'] === 'i' ? array_map('intval', $keys) : $keys;
 
         return [
-            $t['from'],
+            $shown->table() . ' de' . $t['join'],
             [...$where, $t['group'] . ' IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')'],
             [...$binds, ...$values],
             $types . str_repeat($t['key_type'], count($keys)),

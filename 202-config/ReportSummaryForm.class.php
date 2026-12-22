@@ -604,13 +604,15 @@ class ReportSummaryForm extends ReportBasicForm
 		$user_id_query = $dataUserId === null ? " != '0' " : " = '" . $dataUserId . "' ";
         // The clicks costed from the spend ledger, as the REST reports cost
         // them; 202_dataengine itself when the ledger has nothing here.
+        $shown = \Prosper202\DataEngine\ShowRows::forPage($db, $dataUserId, (string) ($user_row['user_pref_show'] ?? ''));
         $this->spendLedger = \Prosper202\DataEngine\LedgerClicks::forPage(
             $db,
             $dataUserId,
             (int) $this->getStartTime(),
-            (int) $this->getEndTime()
+            (int) $this->getEndTime(),
+            $shown
         );
-        $clicks = \Prosper202\DataEngine\LedgerClicks::table($this->spendLedger);
+        $clicks = \Prosper202\DataEngine\LedgerClicks::table($this->spendLedger, $shown);
 
 		$info_sql = '';
 		//select regular setup
@@ -1002,7 +1004,7 @@ class ReportSummaryForm extends ReportBasicForm
 			$clickScope = "s.user_id" . $user_id_query
 				. " AND s.click_time >= " . (int) $this->getStartTime()
 				. " AND s.click_time <= " . (int) $this->getEndTime();
-			$info_sql .= "LEFT OUTER JOIN " . \Prosper202\Conversion\Ledger\LedgerReportSql::partsTable($clickScope) . " AS lcp ON (2c.click_id = lcp.click_id)";
+			$info_sql .= "LEFT OUTER JOIN " . \Prosper202\Conversion\Ledger\LedgerReportSql::partsTable($clickScope, $shown) . " AS lcp ON (2c.click_id = lcp.click_id)";
 		}
 
 		if ($this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PUBLISHERS)) {

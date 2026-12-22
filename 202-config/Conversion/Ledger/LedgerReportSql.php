@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\DataEngine\ShowRows;
+
 /**
  * The ledger's "which rows count" in SQL, for reports that group income by
  * what generated it (Group Overview's Transaction ID, Goal / source and
@@ -67,14 +69,20 @@ final class LedgerReportSql
      *
      * `$clickScope` is inlined: callers pass SQL they built from integers
      * and fixed text only.
+     *
+     * With $shown narrowed to real or filtered clicks, click_id is the click
+     * the row counts on there.
      */
-    public static function partsTable(string $clickScope): string
+    public static function partsTable(string $clickScope, ?ShowRows $shown = null): string
     {
+        $shown ??= ShowRows::plain();
+        if (!$shown->isPlain()) {
+            return self::partsCountedOn($clickScope, $shown);
+        }
         $later = "NOT EXISTS (SELECT 1 FROM 202_conversion_logs lx WHERE lx.click_id = lp.click_id AND lx.conv_id > lp.conv_id"
             . " AND lx.reverses_conv_id IS NULL AND lx.deleted = 0 AND lx.payable = 1"
             . " AND (lx.superseded_reason IS NULL OR lx.superseded_reason = ''))";
-        $goalId = "IF(lp.source = '" . ConversionSource::GOAL->value . "' AND lp.source_ref REGEXP '^goal:[0-9]+:[0-9]+\$',"
-            . " CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(lp.source_ref, ':', 2), ':', -1) AS UNSIGNED), 0)";
+        $goalId = self::goalIdSql();
 
         return '(SELECT lp.conv_id, lp.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
             . " $goalId AS goal_id, lg.name AS goal_name,"
@@ -84,6 +92,26 @@ final class LedgerReportSql
             . ' WHERE lp.click_id IN (SELECT s.click_id FROM 202_dataengine s WHERE ' . $clickScope . ')'
             . ' AND ' . self::countedPredicate('lp')
             . ')';
+    }
+
+    private static function partsCountedOn(string $clickScope, ShowRows $shown): string
+    {
+        $goalId = self::goalIdSql();
+        $later = 'NOT EXISTS (SELECT 1 ' . $shown->logsOf('lx', 's') . ' AND lx.conv_id > lp.conv_id'
+            . ' AND lx.reverses_conv_id IS NULL AND ' . $shown->counted('lx') . ')';
+
+        return '(SELECT lp.conv_id, s.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
+            . " $goalId AS goal_id, lg.name AS goal_name,"
+            . " IF(lp.reverses_conv_id IS NULL AND $later, 1, 0) AS primary_part"
+            . ' FROM 202_dataengine s ' . $shown->logs('INNER', 'lp', 's')
+            . " LEFT JOIN 202_goals lg ON lg.goal_id = $goalId AND lg.user_id = lp.user_id"
+            . ' WHERE ' . $clickScope . ' AND ' . $shown->counted('lp') . ')';
+    }
+
+    private static function goalIdSql(): string
+    {
+        return "IF(lp.source = '" . ConversionSource::GOAL->value . "' AND lp.source_ref REGEXP '^goal:[0-9]+:[0-9]+\$',"
+            . " CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(lp.source_ref, ':', 2), ':', -1) AS UNSIGNED), 0)";
     }
 
     private static function alias(string $alias): void

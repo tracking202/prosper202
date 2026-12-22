@@ -11,7 +11,7 @@ use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Stats\PriceTestAnalysis;
 
 /**
@@ -158,7 +158,7 @@ final class PriceTestsController
      */
     private function answer(array $t, array $params, array $settings): array
     {
-        [$where, $binds, $types, $countedFrom, $in] = $this->scope($t, $params);
+        [$where, $binds, $types, $countedFrom, $in, $shown] = $this->scope($t, $params);
 
         $tested = array_values(array_filter($t['versions'], static fn (array $v): bool => $v['weight'] > 0));
         if ($settings['prices'] !== null && count($settings['prices']) !== count($tested)) {
@@ -168,7 +168,7 @@ final class PriceTestsController
         }
         $reports = new ReportsController($this->db, $this->userId);
         $currency = $reports->accountCurrency();
-        $figures = $this->figures($t, $in, null, $currency);
+        $figures = $this->figures($t, $in, $shown, null, $currency);
         $moneyNote = null;
         foreach ($tested as $v) {
             if (!empty($figures[$v['key']]['money_unverified'])) {
@@ -221,7 +221,7 @@ final class PriceTestsController
         // The pace is the tested versions' own, as the split test's is.
         $testedKeys = array_column(array_filter($versions, static fn (array $v): bool => $v['tested']), 'key');
         [$first, $end, $recent] = $this->versions()->span(
-            $testedKeys === [] ? null : $this->versions()->testedClicks($t, $where, $binds, $types, array_values($testedKeys)),
+            $testedKeys === [] ? null : $this->versions()->testedClicks($t, $shown, $where, $binds, $types, array_values($testedKeys)),
             $params,
             $countedFrom
         );
@@ -263,6 +263,7 @@ final class PriceTestsController
             $answer['segments'] = $this->segments(
                 $t,
                 $in,
+                $shown,
                 $testedRows,
                 $figures,
                 $currency,
@@ -340,6 +341,7 @@ final class PriceTestsController
     private function segments(
         array $t,
         array $in,
+        ShowRows $shown,
         array $tested,
         array $overallFigures,
         string $currency,
@@ -353,7 +355,7 @@ final class PriceTestsController
         if ($sql === null) {
             throw new \LogicException("No breakdown $segment");
         }
-        $figures = $this->figures($t, $in, $sql, $currency);
+        $figures = $this->figures($t, $in, $shown, $sql, $currency);
         // A group is the tested versions' clicks in it: a version sent no
         // visitors (weight 0) is in no verdict, so it sizes no group.
         $testedKeys = array_flip(array_column($tested, 'key'));
@@ -486,11 +488,11 @@ final class PriceTestsController
      *
      * @param array<string, mixed> $t
      * @param array<string, mixed> $params
-     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: int|null, 4: array{where: list<string>, binds: list<int|string>, types: string}}
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: int|null, 4: array{where: list<string>, binds: list<int|string>, types: string}, 5: ShowRows}
      */
     private function scope(array $t, array $params): array
     {
-        [$where, $binds, $types] = $this->versions()->clicks($params, self::OWN_PARAMS);
+        [$where, $binds, $types, $shown] = $this->versions()->clicks($params, self::OWN_PARAMS);
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
@@ -506,7 +508,7 @@ final class PriceTestsController
             'types' => $types . $t['in']['types'],
         ];
 
-        return [$where, $binds, $types, $countedFrom, $in];
+        return [$where, $binds, $types, $countedFrom, $in, $shown];
     }
 
     /**
@@ -519,7 +521,7 @@ final class PriceTestsController
      * @param array{join: string, id: string, name: string}|null $segment
      * @return array<string, array<string, mixed>>
      */
-    private function figures(array $t, array $in, ?array $segment, string $currency): array
+    private function figures(array $t, array $in, ShowRows $shown, ?array $segment, string $currency): array
     {
         $group = $t['group'];
         $select = "$group AS version_key";
@@ -533,7 +535,7 @@ final class PriceTestsController
             $join = ' ' . $segment['join'];
         }
         $where = implode(' AND ', $in['where']);
-        $counted = LedgerReportSql::countedPredicate('l');
+        $counted = $shown->counted('l');
         // Keep one row per click observation. Verify its income and refund amounts
         // alongside the totals so a concurrent ledger update cannot mix snapshots.
         // gross_squares: each buyer's sale before refunds (its net income
@@ -552,8 +554,8 @@ final class PriceTestsController
                             OR MAX(IF(l.click_payout <> 0 AND COALESCE(l.currency, '') <> ?, 1, 0))) AS money_unverified,
                            MAX(IF(l.reverses_conv_id IS NOT NULL AND l.click_payout <> 0
                                   AND COALESCE(l.currency, '') <> ?, 1, 0)) AS refund_unverified
-                      FROM {$t['from']}$join
-                      LEFT JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id AND $counted
+                      FROM {$shown->table()} de{$t['join']}$join
+                      {$shown->logs('LEFT', 'l')} AND $counted
                      WHERE $where
                      GROUP BY $groupBy, de.click_id, de.click_time, de.leads, de.income
                ) click_figures GROUP BY $rollup"

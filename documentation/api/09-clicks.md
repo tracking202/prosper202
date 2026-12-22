@@ -252,6 +252,8 @@ Each row (`data[]`) carries:
 | `source_ref`, `linked_to` | what that is, resolved: a goal and its version (`Goal "Level 3" v2`), a revenue upload and its file, the conversion a reversal nets, or the API key that wrote the row (named by when it was created — the reference is a digest, never the key) |
 | `match_method`, `match_method_label` | how the row's click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id` (the landing-page script's visitor id), `same_ip` (a guess from the visitor's address) or `unknown` (recorded before 1.9.79); see [Conversions](10-conversions.md#how-each-conversions-click-was-found) |
 | `event_name`, `transaction_id`, `reverses_conv_id` | the event that reached a goal, the network's id, and the sale a reversal reverses |
+| `moved_to_click_id` | on a repeat visit, the visitor's real click a `show=real` report counts the row on; `null` when it counts here |
+| `replaced_in_real_by` | the conversion that replaces this one in a `show=real` report, once a repeat visit's outcomes are combined with the real click's |
 | `currency`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
 
 `click` holds the click's value as the reports show it (`click_payout`,
@@ -263,6 +265,12 @@ click's own figure until its next conversion carries it in as a
 `legacy_baseline` row. `value_currency` is the currency of the rows that
 count when they share one, and `mixed_currencies` is true when they do not:
 the value then adds amounts in more than one currency, unconverted.
+
+A `show=real` report counts the outcomes of a click filtered as a repeat visit
+on the visitor's real click ([Repeat visits](11-reports.md#common-query-parameters)).
+`click.outcomes_moved_to` names it, and on the real click
+`outcomes_moved_from` lists the repeat visits. The click's own `lead` and
+`click_payout` do not change.
 
 A stored row is never a duplicate: a repeat of a conversion is answered as
 one and not recorded. The endpoint needs read scope on both `clicks` and

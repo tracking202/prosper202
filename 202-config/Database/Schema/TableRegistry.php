@@ -72,6 +72,9 @@ final class TableRegistry
     public const string PURLINK_PIXEL_FIRES = '202_purlink_pixel_fires';
     public const string RECLICK_BACKFILL = '202_reclick_backfill';
     public const string CLICKS_FILTER_REASON = '202_clicks_filter_reason';
+    public const string REPEAT_VISIT_OUTCOMES = '202_repeat_visit_outcomes';
+    public const string REPEAT_VISIT_SUPERSEDED = '202_repeat_visit_superseded';
+    public const string REPEAT_VISIT_BACKFILL = '202_repeat_visit_backfill';
     public const string CLICKS_PUBLISHER = '202_clicks_publisher';
     public const string CLICKS_AD_IDS = '202_clicks_ad_ids';
 

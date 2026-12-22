@@ -9,6 +9,7 @@ use Prosper202\DataEngine\GroupedReportDefinition;
 use Prosper202\DataEngine\GroupedReportRegistry;
 use Prosper202\DataEngine\HtmlReportFormatter;
 use Prosper202\DataEngine\LedgerClicks;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\DataEngine\ReportView;
 use Prosper202\DataEngine\MetricsSql;
 use Prosper202\DataEngine\ReportTotals;
@@ -50,9 +51,13 @@ class DataEngine
     /** @var array{int, int}|null */
     private ?array $overviewWindow = null;
 
-    /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to" */
+    /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to-show" */
     private array $ledgers = [];
     private ?LedgerClicks $ledgerShown = null;
+    /** @var array<string, ShowRows> what each `show` reads */
+    private array $shown = [];
+    /** The `show` the report's filters were built with; null until they are. */
+    private ?string $show = null;
 
     public function isDatabaseConnected(): bool
     {
@@ -103,21 +108,29 @@ class DataEngine
     /**
      * What this request's reports read in place of 202_dataengine over
      * [$from, $to]: the table itself, or its clicks costed from the spend
-     * ledger (LedgerClicks), as the REST reports cost them.
+     * ledger (LedgerClicks), with the outcomes of repeat visits where the
+     * page's `show` counts them (ShowRows), as the REST reports read them.
      */
     private function clickTable(int|string $from, int|string $to): string
     {
         $from = (int) $from;
         $to = (int) $to;
-        $key = $from . '-' . $to;
+        if (self::$db instanceof mysqli) {
+            $show = $this->show ?? $this->showPreference();
+            $shown = $this->shown[$show] ??= ShowRows::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $show);
+        } else {
+            $show = '';
+            $shown = ShowRows::plain();
+        }
+        $key = $from . '-' . $to . '-' . $show;
         if (!array_key_exists($key, $this->ledgers)) {
             $this->ledgers[$key] = self::$db instanceof mysqli
-                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to)
+                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to, $shown)
                 : null;
         }
         $this->ledgerShown = $this->ledgers[$key] ?? $this->ledgerShown;
 
-        return LedgerClicks::table($this->ledgers[$key]);
+        return LedgerClicks::table($this->ledgers[$key], $shown);
     }
 
     /**
@@ -380,6 +393,7 @@ class DataEngine
         // Fix #2: a missing pref row (brand-new account) should degrade
         // gracefully, not 500.  Build filters from an empty row → all defaults.
         $user_row = ReportView::apply($user_result->fetch_assoc() ?: [], $_SESSION['user_id']);
+        $this->show = (string) ($user_row['user_pref_show'] ?? 'all');
 
         // The keyword, referer and IP filters are subqueries over the stored
         // values (TextFilterSql); their text is quoted through this
@@ -398,6 +412,12 @@ class DataEngine
 
     public function getAccountOverviewFilters(): string
     {
+        return UserPrefFilters::showFilter($this->showPreference());
+    }
+
+    /** The view's `user_pref_show`. */
+    private function showPreference(): string
+    {
         if (!self::$db instanceof mysqli) {
             throw new Exception('Database connection not available');
         }
@@ -411,7 +431,7 @@ class DataEngine
         // Fix #2: no pref row (brand-new account) → degrade to default ('all').
         $user_row = ReportView::apply($user_result->fetch_assoc() ?: [], $_SESSION['user_id']);
 
-        return UserPrefFilters::showFilter((string) ($user_row['user_pref_show'] ?? 'all'));
+        return $this->show = (string) ($user_row['user_pref_show'] ?? 'all');
     }
 
     /**
@@ -977,6 +997,7 @@ ORDER BY 2st.ppc_network_id, name,
                 throw new QueryException($failure);
             }
         }
+        \Prosper202\Click\RepeatVisitOutcomes::rolledUp(new Connection($db), $clickId);
 
         return true;
     }
@@ -1007,6 +1028,20 @@ ORDER BY 2st.ppc_network_id, name,
             }
 
             $this->getSummary($value('click_time_from'), $value('click_time_to'), $snippet);
+
+            // One click's failure keeps this hour for the next run, and holds up no other hour.
+            $failed = (new \Prosper202\Click\RepeatVisitOutcomes(new Connection($db)))->refreshRange(
+                (int) $delayed_row['user_id'],
+                (int) $delayed_row['click_time_from'],
+                (int) $delayed_row['click_time_to']
+            );
+            if ($failed !== []) {
+                $first = array_key_first($failed);
+                error_log('DataEngine dirty hour ' . (int) $delayed_row['id'] . ': where the outcomes of '
+                    . count($failed) . ' repeat visits or real clicks count was not worked out, the first click '
+                    . $first . ': ' . $failed[$first] . '; the next run tries the hour again');
+                continue;
+            }
 
             // Left unmarked, the hour is rolled up again next run.
             if (!$db->query("UPDATE 202_dirty_hours set processed='1', deleted='1' where id=" . $delayed_row['id'])) {

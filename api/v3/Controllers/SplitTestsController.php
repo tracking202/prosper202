@@ -10,7 +10,7 @@ use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Stats\SplitTestAnalysis;
 
@@ -154,7 +154,7 @@ final class SplitTestsController
     public function landingPageVersions(int $landingPageId, array $params, string $metric): array
     {
         $t = $this->versions()->landingPage($landingPageId);
-        [$where, $binds, $types] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
+        [$where, $binds, $types, $shown] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
@@ -165,16 +165,17 @@ final class SplitTestsController
             $binds[] = $countedFrom;
             $types .= 'i';
         }
-        $converted = $metric === 'conversions' ? SplitTestVersions::keptSale() : 'de.click_out > 0';
+        $converted = $metric === 'conversions' ? SplitTestVersions::keptSale($shown) : 'de.click_out > 0';
         $rows = $this->versionRows(
             $t['group'],
-            $t['from'],
+            $t['join'],
+            $shown,
             [...$where, ...$t['in']['where']],
             [...$binds, ...$t['in']['binds']],
             $types . $t['in']['types'],
             $converted
         );
-        $outside = $this->count('202_dataengine de', $where, $binds, $types) - array_sum(array_column($rows, 'visitors'));
+        $outside = $this->count($shown->table() . ' de', $where, $binds, $types) - array_sum(array_column($rows, 'visitors'));
 
         $versions = [];
         foreach ($t['versions'] as $variant) {
@@ -189,7 +190,7 @@ final class SplitTestsController
             'counted_from' => $countedFrom,
             'weights_known' => $t['weights_known'],
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
-                $t, $where, $binds, $types, array_column($tested, 'key')
+                $t, $shown, $where, $binds, $types, array_column($tested, 'key')
             ),
         ];
     }
@@ -222,11 +223,11 @@ final class SplitTestsController
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
     {
         $t = $this->versions()->rotatorRule($rotatorId, $ruleId);
-        [$where, $binds, $types] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
+        [$where, $binds, $types, $shown] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
-        $rows = $this->versionRows($t['group'], $t['from'], $where, $binds, $types, SplitTestVersions::keptSale());
+        $rows = $this->versionRows($t['group'], $t['join'], $shown, $where, $binds, $types, SplitTestVersions::keptSale($shown));
 
         $versions = [];
         foreach ($t['versions'] as $d) {
@@ -240,7 +241,7 @@ final class SplitTestsController
             'counted_from' => null,
             'weights_known' => $t['weights_known'],
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
-                $t, $where, $binds, $types, array_column($tested, 'key')
+                $t, $shown, $where, $binds, $types, array_column($tested, 'key')
             ),
         ];
     }
@@ -264,11 +265,11 @@ final class SplitTestsController
      * @return array<string, array{visitors: int, conversions: int, revenue: float, revenue_squares: float,
      *     currency_min: ?string, currency_max: ?string}>
      */
-    private function versionRows(string $key, string $from, array $where, array $binds, string $types, string $converted): array
+    private function versionRows(string $key, string $join, ShowRows $shown, array $where, array $binds, string $types, string $converted): array
     {
         // Keep the per-click rollup grain. A nonzero amount without matching
         // ledger evidence, or a click combining currencies, has no usable unit.
-        $counted = LedgerReportSql::countedPredicate('cl');
+        $counted = $shown->counted('cl');
         $stmt = $this->prepare(
             "SELECT version_key, COUNT(*) AS visitors, SUM(converted) AS conversions,
                     SUM(income) AS revenue, SUM(income * income) AS revenue_squares,
@@ -281,10 +282,9 @@ final class SplitTestsController
                                  OR MIN(COALESCE(cl.currency, '')) <> MAX(COALESCE(cl.currency, '')) THEN ''
                                ELSE MIN(COALESCE(cl.currency, ''))
                            END
-                           FROM 202_conversion_logs cl
-                           WHERE cl.user_id = de.user_id AND cl.click_id = de.click_id
+                           {$shown->logsOf('cl')}
                              AND cl.click_payout <> 0 AND $counted) AS income_currency
-                    FROM $from WHERE " . implode(' AND ', $where) . "
+                    FROM {$shown->table()} de$join WHERE " . implode(' AND ', $where) . "
                ) click_figures GROUP BY version_key"
         );
         $this->bind($stmt, $types, ...$binds);

@@ -173,7 +173,19 @@ class ClicksController
         $binds = [$this->userId];
         $types = 'i';
 
-        ReportFilter::apply($params, fn (): string => $this->accountTimezone(), $where, $binds, $types, self::FILTER_COLUMNS);
+        $shown = \Prosper202\DataEngine\ShowRows::of(
+            new \Prosper202\Database\Connection($this->db),
+            $this->userId,
+            ReportFilter::shows($params)
+        );
+        ReportFilter::apply(
+            $params,
+            fn (): string => $this->accountTimezone(),
+            $where,
+            $binds,
+            $types,
+            ['click_filtered' => $shown->clickFiltered('c')] + self::FILTER_COLUMNS
+        );
 
         foreach (['click_lead', 'click_bot'] as $flag) {
             if (array_key_exists($flag, $params)) {
