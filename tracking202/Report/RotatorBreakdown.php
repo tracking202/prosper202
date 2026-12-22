@@ -9,6 +9,7 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\UserPrefFilters;
 use Prosper202\Rotator\RuleOrder;
+use Prosper202\Spend\ClickRowCost;
 
 /**
  * The figures of Overview › Rotator Breakdown: each of an account's
@@ -30,9 +31,11 @@ use Prosper202\Rotator\RuleOrder;
  *    missing from the report.
  *
  * The money is the classic page's: income is the payout of the clicks that
- * converted, cost their CPC. Payout is income per lead, as the Analyze
- * reports compute it; the classic page selected one campaign's payout
- * outside the GROUP BY, which is whichever row the server read first.
+ * converted, cost what GET /rotators/{id}/stats costs them: their CPC, or
+ * what the spend ledger has billed for them (ClickRowCost). Payout is
+ * income per lead, as the Analyze reports compute it; the classic page
+ * selected one campaign's payout outside the GROUP BY, which is whichever
+ * row the server read first.
  *
  * Every rule is listed, a rule with no clicks at zero; a rule since deleted
  * that still has clicks in the window is listed after them, flagged, so the
@@ -41,6 +44,9 @@ use Prosper202\Rotator\RuleOrder;
 final class RotatorBreakdown
 {
     private readonly Connection $conn;
+
+    /** How rotators() last costed its clicks. */
+    private ?ClickRowCost $cost = null;
 
     public function __construct(mysqli $db)
     {
@@ -59,6 +65,7 @@ final class RotatorBreakdown
      */
     public function rotators(int $userId, int $from, int $to, string $show): array
     {
+        $this->cost = null;
         $stmt = $this->conn->prepareRead('SELECT id, name FROM 202_rotators WHERE user_id = ? ORDER BY id ASC');
         $this->conn->bind($stmt, 'i', [$userId]);
         $rotators = $this->conn->fetchAll($stmt);
@@ -78,6 +85,8 @@ final class RotatorBreakdown
             $rulesByRotator[(int) $rule['rotator_id']][(int) $rule['id']] = (string) $rule['rule_name'];
         }
 
+        $cost = $this->cost = ClickRowCost::forWindow($this->conn, $userId, $from, $to);
+
         // One pass over the window: every click of the account that went
         // through one of its rotators, by the rotator and the rule it
         // matched (0: no rule matched, the rotator's default). A re-clicked
@@ -86,8 +95,8 @@ final class RotatorBreakdown
             'SELECT counted.rotator_id, counted.rule_id, counted.clicks, counted.leads, counted.income, counted.cost'
             . ' FROM (SELECT c.user_id, cr.rotator_id, cr.rule_id,'
             . ' COUNT(*) AS clicks, SUM(c.click_lead) AS leads,'
-            . ' SUM(c.click_payout * c.click_lead) AS income, SUM(c.click_cpc) AS cost'
-            . ' FROM 202_clicks AS c'
+            . ' SUM(c.click_payout * c.click_lead) AS income, SUM(' . $cost->costSql() . ') AS cost'
+            . ' FROM 202_clicks AS c' . $cost->join()
             . ' INNER JOIN 202_clicks_rotator AS cr ON cr.click_id = c.click_id'
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ?'
             . ' AND ' . LatestVisit::isLatest('c')
@@ -95,7 +104,7 @@ final class RotatorBreakdown
             . ' GROUP BY c.user_id, cr.rotator_id, cr.rule_id) AS counted'
             . ' INNER JOIN 202_rotators AS ro ON ro.id = counted.rotator_id AND ro.user_id = counted.user_id'
         );
-        $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
+        $this->conn->bind($stmt, $cost->types() . 'iii', [...$cost->binds(), $userId, $from, $to]);
         $byRule = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $byRule[(int) $row['rotator_id']][(int) $row['rule_id']] = self::figures($row);
@@ -126,6 +135,17 @@ final class RotatorBreakdown
         }
 
         return $out;
+    }
+
+    /**
+     * What the page says beside rotators()'s figures when the spend ledger
+     * has a part in them (LedgerCost::meta()); null when it has none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function spendLedger(string $timezone): ?array
+    {
+        return $this->cost?->meta($timezone);
     }
 
     /** @return array{clicks: int, leads: int, income: float, cost: float} */

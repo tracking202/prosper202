@@ -97,6 +97,12 @@ time with its offset). Anything else is a `422` with the list: `period=0`
 and `period=last7d` used to answer over all time as though they were the
 window asked for.
 
+**A breakdown's `spend`**, and the `cac` and `ltv_cac` worked out from it, is
+the cost of the dimension's clicks in the window as the reports cost them: a
+click's share of what the platform billed where the
+[spend ledger](11-reports.md#cost-from-the-spend-ledger) has its ad and hour,
+its CPC otherwise. The answer then carries `spend_ledger`, as a report does.
+
 **Custom-field filters** (the same four reads): up to three `cf.<key>=value`,
 or `cf.<key>.min=` / `cf.<key>.max=` for a number or date field. A key that
 is not a field is a `422` naming it (`cf.nope`).
