@@ -172,11 +172,12 @@ func TestRotatorDestinationMultiCountryValue(t *testing.T) {
 func TestTrackerTestAndCheckNameAnUnreachableLinkWithoutItsValues(t *testing.T) {
 	deadSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	dead := strings.TrimPrefix(deadSrv.URL, "http://")
-	deadSrv.Close()
 	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"data":{"direct_url":"http://staging:pass-word@` + dead + `/tracking202/redirect/dl.php?t202id=7&c1=value-1"}}`))
 	}))
 	defer srv.Close()
+	// Closed only now: a server started after it could be given its port.
+	deadSrv.Close()
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
 	writeTestConfig(t, tmp, srv.URL, "test-key")
