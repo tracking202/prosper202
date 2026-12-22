@@ -9,8 +9,8 @@ use Tests\Support\SourceScan;
 
 /**
  * A read of one click's row, by its id or its public id, is not cached,
- * anywhere in the served tree. memcache_mysql_fetch_assoc() keeps a row three minutes under
- * its SQL, and a click's row changes under it: a redirector re-click keeps
+ * anywhere in the served tree. p202PreparedRow() and memcache_mysql_fetch_assoc() keep a row
+ * three minutes under its SQL, and a click's row changes under it: a redirector re-click keeps
  * the click's public id and rewrites where it goes, so cl.php sent the
  * visitor to the offer before while the click recorded the new one
  * (measured with memcached running), and off.php and offrtr.php rewrite the
@@ -21,13 +21,14 @@ use Tests\Support\SourceScan;
  * chosen any of them, or the string itself) names a click's id when one of
  * them holds click_id_public, `click_id =` or `click_id IN`; such a call
  * passes
- * 0, caching off. A cached call whose SQL the scan cannot find is refused by
+ * 0, caching off (for a prepared read, its minutes). A cached call whose SQL the scan cannot find is refused by
  * name.
  */
 final class ClickKeyedReadsAreUncachedTest extends TestCase
 {
     /** The reads the scan finds today: a floor, so a scan that sees none fails. */
     private const KNOWN = [
+        '202-config/connect2.php' => 1,
         'tracking202/redirect/off.php' => 1,
         'tracking202/redirect/offrtr.php' => 2,
         'tracking202/redirect/pci.php' => 1,
@@ -107,6 +108,14 @@ final class ClickKeyedReadsAreUncachedTest extends TestCase
                 . "\$r = memcache_mysql_fetch_assoc(\$db, \$sql);",
             [[2, false, true]],
         ];
+        yield 'a prepared read, cached by default' => [
+            "<?php \$sql = 'SELECT a FROM t WHERE click_id = ?';\n\$r = p202PreparedRow(\$db, \$sql, [\$id]);",
+            [[2, true, true]],
+        ];
+        yield 'a prepared read of the rows, for no minutes' => [
+            "<?php \$sql = 'SELECT a FROM t WHERE click_id = ?';\n\$r = \\p202PreparedRows(\$db, \$sql, [\$id], 0);",
+            [[2, true, false]],
+        ];
         yield 'SQL the scan cannot find' => ['<?php $r = memcache_mysql_fetch_assoc($db, build());', [[1, null, true]]];
         yield 'the older form, cached' => [
             "<?php \$sql = 'SELECT a WHERE click_id_public = 1';\n\$r = memcache_mysql_fetch_assoc(\$sql);",
@@ -161,8 +170,13 @@ final class ClickKeyedReadsAreUncachedTest extends TestCase
         ));
         $out = [];
         foreach ($code as $i => $t) {
-            $call = $t->is(T_STRING)
-                && in_array($t->text, ['memcache_mysql_fetch_assoc', 'foreach_memcache_mysql_fetch_assoc'], true)
+            // How far after the SQL the argument that turns caching off stands.
+            $switch = [
+                'memcache_mysql_fetch_assoc' => 1, 'foreach_memcache_mysql_fetch_assoc' => 1,
+                'p202PreparedRow' => 2, 'p202PreparedRows' => 2,
+            ][ltrim($t->text, '\\')] ?? 0;
+            $call = $t->is([T_STRING, T_NAME_FULLY_QUALIFIED])
+                && $switch !== 0
                 && ($code[$i + 1] ?? null)?->text === '('
                 && !($code[$i - 1] ?? null)?->is(T_FUNCTION);
             if (!$call) {
@@ -170,9 +184,9 @@ final class ClickKeyedReadsAreUncachedTest extends TestCase
             }
             $arguments = self::arguments($code, $i + 1);
             // ($db, $sql, $allowCaching) or the older ($sql, $allowCaching)
-            $offset = count($arguments[0]) === 1 && $arguments[0][0]->text === '$db' ? 1 : 0;
+            $offset = $switch === 2 || (count($arguments[0]) === 1 && $arguments[0][0]->text === '$db') ? 1 : 0;
             $sql = $arguments[$offset] ?? [];
-            $caching = $arguments[$offset + 1] ?? null;
+            $caching = $arguments[$offset + $switch] ?? null;
             $cached = $caching === null || array_map(static fn (\PhpToken $a): string => $a->text, $caching) !== ['0'];
             $text = null;
             if (count($sql) === 1 && $sql[0]->is(T_VARIABLE)) {

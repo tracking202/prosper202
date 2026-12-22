@@ -44,7 +44,7 @@ final class CacheKeyNamespaceTest extends TestCase
         '202-config/connect.php' => 'connects the client; no key',
         '202-config/connect2.php' => 'connects the client; the user-agent parse and bot verdict take cacheNamespace()',
         '202-config/functions-db.php' => 'memcache_get()/memcache_set(), the caller\'s key; no caller in the served tree',
-        '202-config/functions-shared.php' => 'getCache()/setCache(), the caller\'s key; p202CachedRead() takes systemHash()',
+        '202-config/functions-shared.php' => 'getCache()/setCache(), the caller\'s key; p202ThroughCache() takes systemHash()',
         '202-config/requirements.php' => 'whether the extension is loaded; no key',
         'api/v3/Controllers/AdministrationController.php' => 'whether the server answers; no key',
         'tracking202/redirect/dl.php' => self::BY_SYSTEM_HASH,
@@ -61,7 +61,7 @@ final class CacheKeyNamespaceTest extends TestCase
         'tracking202/redirect/lp.php' => [3, self::SETUP_URL],
         'tracking202/redirect/off.php' => [4, self::SETUP_URL],
         '202-account/account.php' => [6, 'the account\'s settings for the redirects, Setup values no upgrade changes'],
-        '202-config/functions-shared.php' => [1, 'p202CachedRead(): rows of the SQL that keys it, for minutes'],
+        '202-config/functions-shared.php' => [1, 'p202ThroughCache(): rows of the SQL that keys it, for minutes'],
         '202-config/Lpo/ClickContext.php' => [1, 'the Landing Page Optimizer settings read, for three minutes;'
             . ' lpo_ctx_pref_cache_bust() removes the entry by the same key'],
         '202-config/Repository/LookupRepositoryFactory.php' => [1, 'cacheNamespace() itself'],
