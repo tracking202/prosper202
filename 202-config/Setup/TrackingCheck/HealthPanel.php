@@ -25,9 +25,10 @@ final class HealthPanel
         'test' => 'Tracking check',
     ];
     private const STEP_NAMES = [
+        TrackingCheck::URL_STEP => 'Read the URL',
         'click' => 'Click the tracking link',
         'click_recorded' => 'Save the click',
-        'postback' => 'Call the postback URL',
+        'postback' => 'Call the postback or pixel',
         'conversion' => 'Record the conversion',
     ];
 
@@ -48,10 +49,44 @@ final class HealthPanel
         $problem = $check['domain_problem'] === null ? '' : p202_flash('warn', 'This server could not reach its own tracking domain '
             . $check['domain'] . ', so it checked itself directly. ' . $check['domain_problem']);
 
+        $url = $check['url'] ?? null;
+        $works = $url === null ? 'Your tracking works: the test click and its conversion were recorded.' : 'The test conversion was recorded through this URL.';
+
         return p202_flash($passed ? 'ok' : 'bad', $passed
-            ? 'Your tracking works: the test click and its conversion were recorded. They are kept out of your reports.'
+            ? $works . ' They are kept out of your reports.'
             : 'The test stopped at "' . self::STEP_NAMES[$check['failed_step']] . '".')
-            . $problem . self::rows($check['steps'], self::STEP_NAMES);
+            . $problem . self::rows($check['steps'], self::STEP_NAMES)
+            . ($url === null ? '' : self::received($check, $url));
+    }
+
+    /**
+     * The row the test left, and what to look at in the URL.
+     *
+     * @param array<string, mixed> $check
+     * @param array<string, mixed> $url
+     */
+    private static function received(array $check, array $url): string
+    {
+        $html = '';
+        if ($url['received'] !== null) {
+            $evidence = $check['evidence'];
+            $cells = [
+                'Endpoint' => $url['endpoint'] . '.php',
+                'Result' => str_replace('_', ' ', $url['received']['outcome']),
+                'Click' => (string) $evidence['click_id'],
+                'Conversion' => (string) ($evidence['conversion_id'] ?? 'none'),
+                'Amount' => $evidence['conversion_amount'] === null ? 'none'
+                    : trim(number_format((float) $evidence['conversion_amount'], 2) . ' ' . $evidence['conversion_currency']),
+            ];
+            $html .= '<div class="table-responsive mb-3"><table class="table table-sm mb-0"><thead><tr><th>'
+                . implode('</th><th>', array_keys($cells)) . '</th></tr></thead><tbody><tr><td>'
+                . implode('</td><td>', array_map(self::e(...), $cells)) . '</td></tr></tbody></table></div>';
+        }
+        if ($url['notes'] !== []) {
+            $html .= '<ul class="small text-secondary mb-0"><li>' . implode('</li><li>', array_map(self::e(...), $url['notes'])) . '</li></ul>';
+        }
+
+        return $html;
     }
 
     /**

@@ -23,7 +23,8 @@ var setupCmd = &cobra.Command{
 	Short: "Is tracking working on this install",
 	Long: "  p202 setup health    the latest click, postback and conversion, the cron job, the postback\n" +
 		"                       queue and the tracking domain, in one answer; nothing is sent\n" +
-		"  p202 setup check     records a test click and conversion and reads both back",
+		"  p202 setup check     records a test click and conversion and reads both back; with --url,\n" +
+		"                       through the postback or pixel URL you gave a network",
 }
 
 type trackingCheckStep struct {
@@ -38,6 +39,8 @@ func hintTrackingCheckError(c *api.Client, err error) error {
 		switch {
 		case apiErr.Status == 404 && !c.SupportsCapability("features", "tracking_check") && c.CapabilitiesError() == nil:
 			return withHint(err, "This server has no tracking check (capabilities features.tracking_check): upgrade Prosper202, or follow one tracker's link with `p202 conversion simulate`.")
+		case apiErr.Status == 422 && apiErr.FieldErrors["url"] != "":
+			return withHint(err, "Pass a postback or pixel URL of this install, as `p202 conversion postback-url` or `p202 conversion pixel` prints it, with your network's macros in it and in single quotes.")
 		case apiErr.Status == 429 && apiErr.RetryAfter > 0:
 			return withHint(err, "Nothing was recorded. Wait %d seconds, then run `p202 setup check` again; `p202 setup health` shows the last check now.", apiErr.RetryAfter)
 		case apiErr.Status == 403 && strings.Contains(apiErr.Message, "scope"):
@@ -105,9 +108,13 @@ var setupTrackingCheckCmd = &cobra.Command{
 		"The records belong to a test account that no report, export or destination reads. Nothing is\n" +
 		"sent to an ad platform, a webhook or a network, and the test offer is never opened.\n" +
 		"The command exits 0 whatever was found: read `status` and `failed_step` under --json.\n" +
+		"With --url the conversion is reported through the postback or pixel URL you gave a network,\n" +
+		"filled in as the network would (its macros replaced, its token as pasted). The URL's own\n" +
+		"host is not opened: the request goes to this install, and `url.notes` says when they differ.\n\n" +
 		"An account may run 6 checks a minute. To follow one of your own trackers instead, with a\n" +
 		"conversion your reports do count, use `p202 conversion simulate`.",
 	Example: "  p202 setup check\n" +
+		"  p202 setup check --url 'https://track.example.com/tracking202/static/gpb.php?amount={payout}&subid={aff_sub}'\n" +
 		"  p202 setup check --json",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -115,11 +122,16 @@ var setupTrackingCheckCmd = &cobra.Command{
 			return validationError("--staged cannot apply to `setup check`: its click and conversion are recorded at once").
 				WithHint("Run it without --staged.")
 		}
+		body := map[string]interface{}{}
+		if cmd.Flags().Changed("url") {
+			pasted, _ := cmd.Flags().GetString("url")
+			body["url"] = pasted
+		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
-		data, err := c.Post(trackingCheckEndpoint, map[string]interface{}{})
+		data, err := c.Post(trackingCheckEndpoint, body)
 		if err != nil {
 			return hintTrackingCheckError(c, err)
 		}
@@ -132,6 +144,16 @@ var setupTrackingCheckCmd = &cobra.Command{
 				Steps         []trackingCheckStep `json:"steps"`
 				Domain        string              `json:"domain"`
 				DomainProblem *string             `json:"domain_problem"`
+				Evidence      struct {
+					ClickID      *int64       `json:"click_id"`
+					ConversionID *int64       `json:"conversion_id"`
+					Amount       *json.Number `json:"conversion_amount"`
+					Currency     *string      `json:"conversion_currency"`
+				} `json:"evidence"`
+				URL *struct {
+					Endpoint string   `json:"endpoint"`
+					Notes    []string `json:"notes"`
+				} `json:"url"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(data, &check); err != nil || check.Data.Status == "" {
@@ -139,6 +161,18 @@ var setupTrackingCheckCmd = &cobra.Command{
 		}
 		fmt.Printf("Tracking check: %s\n", check.Data.Status)
 		printTrackingSteps(check.Data.Steps)
+		if e := check.Data.Evidence; e.ConversionID != nil && e.ClickID != nil && e.Amount != nil {
+			currency := ""
+			if e.Currency != nil {
+				currency = " " + *e.Currency
+			}
+			fmt.Printf("Recorded: conversion %d on click %d, %s%s\n", *e.ConversionID, *e.ClickID, *e.Amount, currency)
+		}
+		if check.Data.URL != nil {
+			for _, note := range check.Data.URL.Notes {
+				fmt.Printf("Note: %s\n", note)
+			}
+		}
 		if check.Data.DomainProblem != nil {
 			fmt.Printf("This server could not reach its own tracking domain %s, so it checked itself directly: %s\n",
 				check.Data.Domain, *check.Data.DomainProblem)
@@ -148,6 +182,7 @@ var setupTrackingCheckCmd = &cobra.Command{
 }
 
 func init() {
+	setupTrackingCheckCmd.Flags().String("url", "", "Test the postback or pixel URL you gave a network")
 	setupCmd.AddCommand(setupHealthCmd, setupTrackingCheckCmd)
 	rootCmd.AddCommand(setupCmd)
 }

@@ -539,6 +539,36 @@ module.exports = {
     },
 
     {
+      name: 'Postback / Pixel: a test conversion goes through the pasted URL',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        await app.goto(SETUP + 'get_postback.php');
+        await ui.fill({ '#subid_value': '{aff_sub}' });
+        await ui.until(async () => /subid=\{aff_sub\}/.test(await ui.text('#unsecure_postback')), { describe: 'the postback URL to follow the sub id' });
+        const pasted = (await ui.text('#unsecure_postback')).trim();
+        const ledger = () => Number(db.value('SELECT COUNT(*) FROM 202_conversion_logs WHERE user_id > 8000000'));
+        const before = ledger();
+        const send = async (url) => {
+          await ui.fill({ '#test-conversion-url': url });
+          await ui.page.evaluate(() => { document.querySelector('#test-conversion-result').textContent = ''; });
+          await ui.click('#test-conversion button[type="submit"]');
+          await ui.page.waitForSelector('#test-conversion-result .alert, #test-conversion-result [role="alert"], #test-conversion-result [role="status"], #test-conversion-result li', { timeout: 30000 });
+          return ui.text('#test-conversion-result');
+        };
+
+        const said = await send(pasted);
+        expect.match(said, /The test conversion was recorded through this URL/, 'the page\'s own postback URL works');
+        expect.ok(await ui.exists('#test-conversion-result table'), 'and the row it left is shown');
+        expect.eq(ledger(), before + 1, 'the conversion is in the ledger, under a test account');
+        await checks.baseline(ctx);
+
+        expect.match(await send(pasted.replace('{aff_sub}', '')), /The URL gives no SubID/, 'a URL with no SubID is named, not tried');
+        expect.match(await send('https://example.com/pixel'), /This is not a postback or pixel URL/, 'and another address is refused');
+        expect.eq(ledger(), before + 1, 'neither recorded anything');
+      },
+    },
+
+    {
       name: 'Nothing broke along the way',
       async run(ctx) {
         const { expect, session } = ctx;

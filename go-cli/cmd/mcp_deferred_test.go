@@ -124,7 +124,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 125,550 when 1.9.81 merged into offer pools, bringing it to 125,456.
 	// With offer experiments the catalogue measures 136,084 characters.
 	// Raised to 137,150 for tracking_health and tracking_check, bringing it to 137,072.
-	const budget = 137150
+	// Raised to 137,250 for tracking_check's url, bringing it to 137,201.
+	const budget = 137250
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

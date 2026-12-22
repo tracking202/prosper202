@@ -12,6 +12,7 @@ use Api\V3\Support\TrackingBaseLookup;
 use Api\V3\Support\TrackingCheckLimit;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
+use Prosper202\Setup\TrackingCheck\TestUrl;
 use Prosper202\Setup\TrackingCheck\TrackingCheck;
 use Prosper202\Setup\TrackingCheck\TrackingHealth;
 
@@ -19,7 +20,8 @@ use Prosper202\Setup\TrackingCheck\TrackingHealth;
  * "Is my tracking working?": GET /setup/tracking-check reads what the
  * account's records say (TrackingHealth); POST /setup/tracking-check runs a
  * test click, postback and conversion through this install's own public
- * endpoints (TrackingCheck). A check that fails is an answer, not an error.
+ * endpoints (TrackingCheck), or through the postback or pixel URL in `url`.
+ * A check that fails is an answer, not an error.
  */
 final class TrackingCheckController
 {
@@ -61,12 +63,21 @@ final class TrackingCheckController
     public function run(array $payload, TrackingCheckLimit $limit, array $params = []): array
     {
         self::refuseQuery($params);
-        PayloadKeys::refuseUnknown($payload, [], 'a tracking check');
+        PayloadKeys::refuseUnknown($payload, ['url'], 'a tracking check');
+        $url = null;
+        if (array_key_exists('url', $payload)) {
+            $url = is_string($payload['url']) ? TestUrl::parse($payload['url']) : 'A postback or pixel URL, as text.';
+            if (!$url instanceof TestUrl) {
+                throw new ValidationException('The URL cannot be tested', ['url' => $url]);
+            }
+        }
         require_once dirname(__DIR__, 3) . '/202-config/version.php';
-        $limit->take();
+        if ($url?->problem() === null) { // one no network could fill in records nothing
+            $limit->take();
+        }
         $requests = $this->requests ?? new InstallRequests($this->trackingDomain(), $_SERVER, dirname(__DIR__, 3));
         try {
-            return ['data' => (new TrackingCheck($this->db, $requests, PROSPER202_VERSION))->run($this->userId)];
+            return ['data' => (new TrackingCheck($this->db, $requests, PROSPER202_VERSION))->run($this->userId, $url)];
         } catch (\RangeException $e) {
             throw new ConflictException($e->getMessage());
         }

@@ -7,7 +7,7 @@ the web UI:
 | Method | Path | The Setup page |
 | ------ | ---- | -------------- |
 | `GET` | `/setup/tracking-check` | Help › Is my tracking working? |
-| `POST` | `/setup/tracking-check` | Help › Run a test |
+| `POST` | `/setup/tracking-check` | Help › Run a test; with `url`, Postback / Pixel › Send a test conversion |
 | `GET` | `/landing-pages/{id}/code` | Get LP Code (simple and advanced) |
 | `POST` | `/landing-pages/{id}/check` | Get LP Code's "Check my page": whether the page at the saved URL carries its code |
 | `GET` | `/{resource}/{id}/uses` | Where an offer, network, traffic source or account, landing page or text ad is used |
@@ -73,6 +73,26 @@ is a warning, not a failure: some hosts cannot reach their own public address.
 **Evidence.** `evidence` lists the install id, version, click, transaction and
 conversion ids, the postback mode and the last cron run. It is not signed: it is
 the install's own statement, for someone who can look the records up.
+
+**Your network's URL.** `POST` with `{"url": "…"}` reports the test conversion
+through the postback or pixel URL you gave a network (`gpb.php`, `gpx.php` or
+`upx.php`, or the image or iframe tag). Prosper202 fills it in as the network
+would:
+
+| In the URL | Sent |
+| ---------- | ---- |
+| `subid` or `sid` with a macro | the test click's SubID |
+| `subid` empty or missing | a postback fails at `url`; a pixel is sent with the click's cookie, and `url.notes` says it relies on it |
+| `subid` with a fixed number, or `[[subid]]` | nothing: the check fails at `url` |
+| `amount` with a macro | 1.00; a fixed amount is sent as it is, and an empty one pays the test campaign's payout, which is 0 |
+| a transaction id name (`txid`, `order_id`, …) with a macro | the test's own id |
+| `p202_token` | as pasted, so a missing or rotated token fails as it will for the network |
+| anything else | nothing; `url.not_sent` lists it |
+
+The URL's own host is never requested: the call goes to this install, and
+`url.notes` says when the host is not your tracking domain. `url.received` is
+what the postback log holds for it. The result is not stored as the account's
+latest check, so a wrong URL does not make Help say tracking is broken.
 
 **Who may run it.** The key needs `setup:write` and `:write` on each kind of
 record the check makes: `aff-networks`, `campaigns`, `trackers`, `clicks` and

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Api\V3;
 
+use Api\V3\Support\TrackingCheckLimit;
 use PHPUnit\Framework\TestCase;
 use Prosper202\AgentGuard\Policy;
 use Prosper202\Database\DataSeeder;
@@ -253,6 +254,75 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::q('UPDATE 202_trackers SET aff_campaign_id = 0 WHERE user_id = ' . self::TEST_ACCOUNT);
         [$status, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
         self::assertSame([200, 'passed'], [$status, $body['data']['status'] ?? null], 'a broken fixture is made again: ' . $raw . $this->serverLog());
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: string, 3: ?string, 4: ?float, 5: string}> mode, URL ({root}, {token}), overall, failed step, amount, a word the answer holds */
+    public static function pastedUrls(): array
+    {
+        return [
+            'the network\'s postback' => ['token', '{root}gpb.php?amount={payout}&subid={aff_sub}&txid=#tx#&p202_token={token}', 'passed', null, 1.0, 'recorded'],
+            'macros with a hash, and no transaction id' => ['off', '{root}gpb.php?amount=#pay#&subid=#s2#', 'passed', null, 1.0, 'converts once'],
+            'no amount' => ['off', '{root}gpb.php?amount=&sid=xxC1xx&txid={tx}', 'passed', null, 0.0, 'campaign\'s payout'],
+            'a fixed amount' => ['off', '{root}gpb.php?amount=12.50&subid={s}&txid={tx}', 'passed', null, 12.5, 'worth 12.50'],
+            'an image pixel tag that relies on the cookie' => ['off', '<img height="1" width="1" src="{root}gpx.php?amount=3&amp;subid=" />', 'passed', null, 3.0, 'relies on the cookie'],
+            'the universal pixel' => ['token', '{root}upx.php?amount={payout}&subid={aff_sub}&p202_token={token}', 'passed', null, 1.0, 'recorded'],
+            'a postback without its token' => ['token', '{root}gpb.php?amount={payout}&subid={aff_sub}', 'failed', 'postback', null, 'HTTP 403'],
+            'a wrong token' => ['token', '{root}gpb.php?amount={payout}&subid={aff_sub}&p202_token=wrong', 'failed', 'postback', null, 'HTTP 403'],
+            'a pixel without its token answers its image, and records nothing' => ['token', '{root}gpx.php?amount={payout}&subid={aff_sub}', 'failed', 'postback', null, 'token'],
+            'an account that takes signatures only' => ['signed', '{root}gpb.php?amount={payout}&subid={aff_sub}&p202_token={token}', 'failed', 'postback', null, 'HTTP 403'],
+            'another host' => ['off', 'https://tracker.example.net/tracking202/static/gpb.php?amount=5&subid={s}&event=signup', 'passed', null, 5.0, 'Not tested: event'],
+        ];
+    }
+
+    /** @dataProvider pastedUrls */
+    public function testAPastedUrlIsFilledAsTheNetworkWouldAndSentToThisInstall(string $mode, string $url, string $status, ?string $step, ?float $amount, string $says): void
+    {
+        self::requireScratch();
+        self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::USER . ', auth_mode = ' . self::str($mode) . ', updated_at = ' . time());
+        [, $code] = self::request('GET', '/conversions/postback-code', self::$keys['plain']);
+        self::assertSame(1, preg_match('/p202_token=([\w.~-]+)/', (string) json_encode($code, JSON_UNESCAPED_SLASHES), $m));
+        $outgoing = array_map(self::rowsIn(...), self::OUTGOING);
+        $stored = self::rowsIn('202_setup_checks');
+        $url = strtr($url, ['{root}' => 'https://t.example.com/tracking202/static/', '{token}' => $m[1]]);
+
+        [$http, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => $url]);
+        self::assertSame(200, $http, $raw . $this->serverLog());
+        $check = $body['data'];
+        self::assertSame($status, $check['status'], $raw . $this->serverLog());
+        if ($step !== null) {
+            self::assertSame($step, $check['failed_step'], $raw);
+        }
+        self::assertStringContainsString($says, $raw);
+        self::assertStringNotContainsString($m[1], $raw, 'the answer repeats no credential');
+        $evidence = $check['evidence'];
+        self::assertSame($amount, $evidence['conversion_amount'] === null ? null : (float) $evidence['conversion_amount'], $raw);
+        self::assertSame($amount === null ? 0 : 1, self::rowsIn('202_conversion_logs', 'user_id = ' . self::TEST_ACCOUNT . ' AND deleted = 0 AND click_id = ' . (int) $evidence['click_id']));
+        self::assertNotNull($check['url']['received'], $raw);
+        self::assertSame($outgoing, array_map(self::rowsIn(...), self::OUTGOING), 'a test queued something to send');
+        self::assertSame($stored, self::rowsIn('202_setup_checks'), 'a URL\'s test is not the install\'s check');
+    }
+
+    public function testAUrlThatCannotBeTestedIsNamedAndNothingRuns(): void
+    {
+        self::requireScratch();
+        $before = self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT);
+        foreach ([
+            'http://169.254.169.254/latest/meta-data/', 'file:///etc/passwd', 'https://t.example.com/tracking202/static/../../202-config.php',
+            'https://t.example.com/tracking202/static/shopify.php?subid={s}', 'https://t.example.com/tracking202/static/gpb.php?subid={s}&p202_sig=1', '', 5, null,
+        ] as $url) {
+            [$http, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => $url]);
+            self::assertSame(422, $http, json_encode($url) . ': ' . $raw . $this->serverLog());
+            self::assertArrayHasKey('url', $body['field_errors'] ?? [], $raw);
+        }
+        // More often than a check may run: one that records nothing is not counted.
+        for ($i = 0; $i <= TrackingCheckLimit::PER_ACCOUNT; $i++) {
+            [$http, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => 'https://t.example.com/tracking202/static/gpb.php?subid=&amount=1']);
+            self::assertSame(200, $http, $raw . $this->serverLog());
+        }
+        self::assertSame(['failed', 'url', ['failed', 'skipped', 'skipped', 'skipped', 'skipped']], [
+            $body['data']['status'], $body['data']['failed_step'], array_column($body['data']['steps'], 'status'),
+        ], $raw);
+        self::assertSame($before, self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT));
     }
 
     public function testTheKeyNeedsEveryKindOfRecordTheCheckWrites(): void
