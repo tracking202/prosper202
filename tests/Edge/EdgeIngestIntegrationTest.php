@@ -535,6 +535,21 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** A campaign with visitor recognition off keeps it off for clicks its link was sent before it took another campaign. */
+    public function testTheCampaignTheVisitorWasSentToDecidesRecognition(): void
+    {
+        self::row('202_aff_campaigns', [
+            'aff_campaign_id' => 5330, 'aff_campaign_id_public' => 5330, 'user_id' => self::OWNER, 'identity_signals' => 0,
+            'aff_network_id' => 0, 'aff_campaign_name' => 'recognises nobody', 'aff_campaign_url' => 'https://offer.example/',
+            'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => 1,
+        ]);
+        $off = self::click(['campaign_id' => 5330, 'visitor_id' => str_repeat('3c', 16)]);
+        $on = self::click(['visitor_id' => str_repeat('3c', 16)]);
+        self::assertSame(['stored', 'stored'], self::statuses([$off, $on]));
+        self::assertNull(self::one("SELECT 1 FROM 202_clicks_visitor WHERE click_id = {$off['id']}"));
+        self::assertSame('1', self::one("SELECT 1 FROM 202_clicks_visitor WHERE click_id = {$on['id']}"));
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {

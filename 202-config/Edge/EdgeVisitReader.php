@@ -461,9 +461,9 @@ final class EdgeVisitReader
     {
         /** @var EdgeClick $click */
         $click = $draft['click'];
-        $allows = $click->entry === EdgeClick::DIRECT
-            ? RequestSignals::trackerRowAllows($draft['row'])
-            : $this->campaignAllows($draft['userId'], $click->campaignId);
+        // The campaign the visitor was sent to; a direct link may have been given another since, which must allow it too.
+        $allows = $this->campaignAllows($draft['userId'], $click->campaignId)
+            && ($click->entry !== EdgeClick::DIRECT || RequestSignals::trackerRowAllows($draft['row']));
         $get = RequestSignals::withGlobalPrivacyControl($draft['get'], $draft['server']);
         $recognised = $draft['inFull'] && RequestSignals::consentGiven($get, $allows);
 
