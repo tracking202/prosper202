@@ -926,13 +926,23 @@ ID at half the usual share) and `since` (the Unix time of the hour the
 incident opened). It is sent once per incident, not once a day. See
 [Money-loss alerts](../features/money-loss-alerts.md).
 
-`subscription.changed` carries `{subscription_id, customer_id, action}`:
-`upsert`, `renewal`, `cancel` or `refund` for a write through the API, and
-`upsert` (to `past_due`) or `cancel` when the hourly sweep moves a
-subscription that stopped renewing, a trial no first charge reached, or a
-pause past its end (see [When a subscription stops
-renewing](#when-a-subscription-stops-renewing)). Read the subscription for
-its status.
+`subscription.changed` carries `{subscription_id, customer_id, action, status,
+previous_status}`. `action` is `upsert`, `renewal`, `cancel` or `refund` for a
+write through the API, and `upsert` (to `past_due`) or `cancel` when the hourly
+sweep moves a subscription that stopped renewing, a trial no first charge
+reached, or a pause past its end (see [When a subscription stops
+renewing](#when-a-subscription-stops-renewing)). `status` is what this change
+left the subscription at and `previous_status` what it was before, each
+`trialing`, `active`, `past_due`, `paused` or `canceled`. They are equal when
+the change was not to the status (a refund, a renewal of an active
+subscription, a new amount), and `previous_status` is `null` when the change
+created the subscription:
+
+```json
+{"subscription_id": 91, "customer_id": 42, "action": "upsert", "status": "past_due", "previous_status": "active"}
+```
+
+Deliveries can arrive out of order. Read the subscription for its status now.
 
 `events` is a list of the events this install sends — `customer.updated`,
 `revenue.recorded`, `subscription.changed`, `conversion.recorded`,

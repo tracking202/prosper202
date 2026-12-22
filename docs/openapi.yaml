@@ -21339,6 +21339,25 @@ paths:
       tags:
       - LTV
       summary: Create an outbound webhook
+      callbacks:
+        subscriptionChanged:
+          '{$request.body#/url}':
+            post:
+              summary: What `subscription.changed` delivers
+              requestBody:
+                content:
+                  application/json:
+                    schema:
+                      type: object
+                      properties:
+                        type: {type: string, enum: [subscription.changed.v1]}
+                        timestamp: {type: string, format: date-time}
+                        data: {$ref: '#/components/schemas/LtvSubscriptionChanged'}
+                        id: {type: string}
+                        event: {type: string, enum: [subscription.changed], deprecated: true, description: Read type}
+                        occurred_at: {type: integer, deprecated: true, description: Read timestamp}
+              responses:
+                '200': {description: Any 2xx takes the delivery}
       description: |
         Needs the `ltv:write` scope. The answer carries the webhook's secret, once: a `whsec_` secret, which a
         Standard Webhooks library takes as it is. Every delivery is signed the Standard Webhooks way:
@@ -29718,6 +29737,17 @@ components:
         status: {type: string, enum: [active, disabled, dead]}
         created_at: {type: integer, description: "Unix seconds"}
         updated_at: {type: integer, description: "Unix seconds"}
+
+    LtvSubscriptionChanged:
+      type: object
+      description: The `data` of a `subscription.changed` delivery, from an API write and the hourly sweep alike.
+      required: [subscription_id, customer_id, action, status, previous_status]
+      properties:
+        subscription_id: {type: integer}
+        customer_id: {type: integer}
+        action: {type: string, enum: [upsert, renewal, cancel, refund]}
+        status: {type: string, enum: [trialing, active, past_due, paused, canceled], description: "What this change left it at"}
+        previous_status: {type: string, nullable: true, enum: [trialing, active, past_due, paused, canceled, null], description: "What it was before; null when this change created it"}
 
     LtvWebhookDelivery:
       type: object

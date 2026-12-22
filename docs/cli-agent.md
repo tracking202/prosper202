@@ -1355,7 +1355,8 @@ p202 ltv integrations list | create --provider P [--name S] [--config JSON | --c
   renewal`) makes it `active` again. `ltv mrr` counts churn by `canceled_at`,
   which for a lapsed subscription is when the rule canceled it, not when the
   cron ran. Each change the sweep makes queues `subscription.changed`
-  (`action` `upsert` for `past_due`, `cancel` for `canceled`), as the API's
+  (`action` `upsert` for `past_due`, `cancel` for `canceled`, with the new
+  `status` and `previous_status`), as the API's
   change does, when it took effect in the last 7 days; an older one (an
   upgraded install's backlog) is moved without an event.
 - `ltv webhooks deliveries` lists one webhook's deliveries newest first (25
