@@ -21,7 +21,8 @@ final class InboundFix
         'unauthenticated' => [
             'Give the sender the URL or pixel from Setup › Postback / Pixel, which carries your token, or have it sign'
                 . ' each request (under Signed postbacks only the token alone is refused, so it has to sign).'
-                . ' Account › API Integrations › Postback authentication decides what a request must carry.',
+                . ' A saved postback\'s own setting decides what its requests must carry, and Account › API Integrations ›'
+                . ' Postback authentication the rest.',
             self::POSTBACK_PAGE, 'Copy the URL with your token',
         ],
         'unknown_campaign' => [
@@ -164,6 +165,11 @@ final class InboundFix
     {
         if (($row['accepted'] ?? false) === true) {
             return null;
+        }
+        $postback = $row['postback'] ?? null;
+        if (($row['outcome'] ?? '') === 'unauthenticated' && is_array($postback) && ($postback['postback_id'] === null || $postback['deleted'])) {
+            return ['text' => 'The URL names a saved postback this account does not have, or has deleted. Give the sender the URL of one'
+                . ' it has, from Setup › Postback / Pixel.', 'page' => self::POSTBACK_PAGE, 'label' => 'Copy a saved postback\'s URL'];
         }
         $fix = self::BY_OUTCOME[(string) ($row['outcome'] ?? '')] ?? null;
         if ($fix === null) {

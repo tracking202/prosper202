@@ -2059,6 +2059,9 @@ class UPGRADE
                 if ($laddered) {
                     $laddered = \Prosper202\PaymentNotification\ProviderReceiptSchema::repair(DB::getInstance()->getConnection());
                 }
+                if ($laddered) {
+                    $laddered = \Prosper202\Conversion\PostbackAuth\SavedPostbackSchema::repair(DB::getInstance()->getConnection());
+                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
@@ -6035,7 +6038,10 @@ class UPGRADE
             // Accounts still at postback authentication off start requiring the
             // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).
             $switch_ok = _upgrade_schedule_postback_token();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
+            // Saved postbacks, each with its own mode, and which one a request in
+            // the Inbound Log named (PB8S).
+            $saved_postbacks_ok = \Prosper202\Conversion\PostbackAuth\SavedPostbackSchema::repair(DB::getInstance()->getConnection());
+            $moved_ok = $saved_postbacks_ok && $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
                 && $reversal_cap_ok && $reversal_requested_ok && $ingestion_time_ok && $hide_login_ok && $paid_confirmation_ok && $receipt_index_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
@@ -6137,7 +6143,7 @@ class UPGRADE
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
-                    . ' each account could credit not granted, or the postback token switch not dated;'
+                    . ' each account could credit not granted, the saved postbacks made, or the postback token switch not dated;'
                     . ' leaving version at 1.9.80 so the next run retries.');
             }
         }

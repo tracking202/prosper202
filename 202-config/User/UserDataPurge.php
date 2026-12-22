@@ -196,6 +196,7 @@ final class UserDataPurge
         'DELETE FROM 202_offline_conversion_feeds WHERE user_id = ?',
         // The postback token and whether postbacks must carry it.
         'DELETE FROM 202_postback_auth WHERE user_id = ?',
+        'DELETE FROM 202_saved_postbacks WHERE user_id = ?',
         // The integration secrets the account stored (IntegrationSecretStore), and their changes.
         'DELETE FROM 202_integration_secrets WHERE user_id = ?',
         'DELETE FROM 202_integration_secret_events WHERE user_id = ?',

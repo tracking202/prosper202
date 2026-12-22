@@ -84,6 +84,7 @@ final class ConversionTables
             self::offlineConversionNames(),
             self::legacyGoogleFeedFetches(),
             self::postbackAuth(),
+            self::savedPostbacks(),
             self::destinations(),
             self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
@@ -550,6 +551,39 @@ final class ConversionTables
     }
 
     /**
+     * The postbacks an account saved, each with its own mode (Prosper202\
+     * Conversion\PostbackAuth\SavedPostbackStore), from 1.9.81. public_id is
+     * what its URL names it by (p202_postback). Its token and signing secret
+     * are in 202_integration_secrets, never here. mode_is_own: 1 when the
+     * mode was chosen for this postback, 0 when it was taken from the
+     * account's setting. token_required_from and switch_checked_at are
+     * 202_postback_auth's, for this postback. A deleted one keeps its row, so
+     * a request still naming it is refused as that.
+     */
+    public static function savedPostbacks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SAVED_POSTBACKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SAVED_POSTBACKS . "` (
+                `postback_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `public_id` varchar(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `name` varchar(100) NOT NULL,
+                `auth_mode` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'token',
+                `mode_is_own` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `token_required_from` int(10) unsigned DEFAULT NULL,
+                `switch_checked_at` int(10) unsigned DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                `deleted_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`postback_id`),
+                UNIQUE KEY `public_id` (`public_id`),
+                KEY `user_live` (`user_id`,`deleted_at`,`postback_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
      * The ad platforms an account sends its conversions to (Prosper202\Destinations):
      * type, mapping settings (JSON) and credentials sealed by DestinationStore, never served.
      */
@@ -717,6 +751,8 @@ final class ConversionTables
      * is 1 for an account's request that wrote a conversion or event,
      * InboundLog::BACKED_OUTCOMES); fields hold the request with every
      * secret and visitor value redacted. From 1.9.80, added by its rung.
+     * postback_id, from 1.9.81: the saved postback the URL named; NULL when it
+     * named none, and 0 when what it named is not the account's.
      */
     public static function inboundLog(): SchemaDefinition
     {
@@ -740,6 +776,7 @@ final class ConversionTables
                 `replayed_at` int(10) unsigned DEFAULT NULL,
                 `replay_done` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `match_method` varchar(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `postback_id` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`inbound_id`),
                 KEY `user_recent` (`user_id`,`inbound_id`),
                 KEY `user_kind_recent` (`user_id`,`accepted`,`inbound_id`)
