@@ -520,6 +520,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"try failed attribution again", "retry failed attribution"}},
 	{Run: "p202 system login-log",
 		Phrases: []string{"sign-in attempts", "login history", "failed logins"}},
+	{Run: "p202 system autocron show",
+		Phrases: []string{"whether autocron is on"}},
 	{Run: "p202 system retention show",
 		Phrases: []string{"request header retention", "how long request headers are kept", "retention setting"}},
 	{Run: "p202 system retention set",
