@@ -515,6 +515,7 @@ final class EdgeIngest
                     $this->clicks->recordReClick($visit->record, function () use ($visit, $destination, $now): int {
                         $this->ledger->receive([$visit->click], $now);
                         $this->rememberAddresses([$visit]);
+                        IpqsScoring::takeBack($this->conn, $visit->record->userId, $visit->click->at);
 
                         return $destination;
                     }, true);
@@ -554,6 +555,8 @@ final class EdgeIngest
                 . ClickRollupSql::queueRetry($this->conn, $click->id));
         }
         try {
+            // The visit may be what names the click's visitor.
+            $this->rebuildJourneys([$click]);
             $this->ledger->finish([$click]);
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Prosper202 edge clicks: a re-click of ' . $click->id

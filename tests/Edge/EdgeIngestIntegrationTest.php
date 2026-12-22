@@ -506,6 +506,35 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertStringContainsString('send the click first', $answers[2]['message']);
     }
 
+    /** A late re-click is scored for fraud, and its click joins the journeys its visitor's conversions made since. */
+    public function testALateReClickIsPutWhereItsTimeSays(): void
+    {
+        $at = time() - 7200;
+        $visitor = str_repeat('5d', 16);
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => $at,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        $converted = self::click(['at' => $at + 200, 'visitor_id' => $visitor]);
+        self::statuses([$click, $converted]);
+        self::row('202_conversion_logs', [
+            'conv_id' => 5389, 'click_id' => $converted['id'], 'transaction_id' => 'late re-click', 'campaign_id' => 5321,
+            'click_payout' => 1, 'user_id' => self::OWNER, 'click_time' => $at + 200, 'conv_time' => $at + 300, 'deleted' => 0,
+            'time_difference' => '', 'ip' => '', 'pixel_type' => 0, 'user_agent' => '', 'dedupe_key' => 'late re-click',
+        ]);
+        self::q('DELETE FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER);
+        self::row('202_ipqs_progress', ['user_id' => self::OWNER, 'cursor_time' => $at + 500, 'cursor_click_id' => 7, 'last_run_at' => 1]);
+        try {
+            self::assertSame(['stored'], self::statuses([['reclick' => true, 'at' => $at + 100, 'visitor_id' => $visitor] + $click]));
+            self::assertSame((string) ($at + 100), self::one('SELECT cursor_time FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
+            self::assertSame('late_click', self::one('SELECT reason FROM 202_attribution_pending WHERE conv_id = 5389'));
+        } finally {
+            self::q('DELETE FROM 202_conversion_logs WHERE conv_id = 5389');
+            self::q('DELETE FROM 202_attribution_pending WHERE conv_id = 5389');
+            self::q('DELETE FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER);
+        }
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {
