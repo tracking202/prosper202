@@ -381,13 +381,13 @@ Give the owner the three answers and what was reported, serious or not.
 
 1. Note the version and signature the feed names now, and keep the upgrade zip
    served with them. They are what a withdrawal puts back.
-2. Move the feed to the new version, with the contents of the `.sig` file as
-   its `signature`, and have the portal serve that release's upgrade zip. In
-   backend-api these are `ApiController::getVersion()` and
-   `P202Release::INSTALLS_ZIP`: put the zip on the server under its own name
-   first, then change all of it in one pull request, because a zip that does
-   not match the feed is refused. The feed has no `signature` yet; 1.9.79 does
-   not ask for one, and every later version refuses a release without it.
+2. Move the feed to the new version, with its signature, and have the portal
+   serve that release's upgrade zip. In backend-api: put the zip on the server
+   under its own name, with its `.sig` file beside it as `<zip name>.sig`,
+   which the feed sends as `signature`. Then change the version in
+   `ApiController::getVersion()` and `P202Release::INSTALLS_ZIP` in one pull
+   request, because a zip that does not match the feed is refused. 1.9.79 does
+   not ask for a signature; every later version refuses a release without one.
 3. Read `https://my.tracking202.com/api/v2/premium-p202/version` and compare
    both values with the release.
 4. On a test install of the version offered until now, with its database
