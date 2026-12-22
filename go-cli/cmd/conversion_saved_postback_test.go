@@ -40,7 +40,7 @@ func TestSavedPostbackCommandsSendWhatTheyName(t *testing.T) {
 		if got.Method != tc.method || got.Path != "/api/v3/conversions/postbacks"+tc.path || got.Query.Encode() != tc.query {
 			t.Errorf("%v sent %s %s?%s", tc.args, got.Method, got.Path, got.Query.Encode())
 		}
-		if !(len(tc.body) == 0 && len(got.Body) == 0) && !reflect.DeepEqual(got.Body, tc.body) {
+		if (len(tc.body) != 0 || len(got.Body) != 0) && !reflect.DeepEqual(got.Body, tc.body) {
 			t.Errorf("%v sent body %v, want %v", tc.args, got.Body, tc.body)
 		}
 	}
