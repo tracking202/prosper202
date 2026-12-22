@@ -10,11 +10,18 @@ use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Destinations\Ga4Destination;
+use Prosper202\OfflineConversion\ExportOptions;
+use Prosper202\OfflineConversion\Format;
+use Prosper202\OfflineConversion\OfflineExport;
 
 /**
  * The 1.9.82 upgrade adds what proved each conversion's report
  * (confirmed_by). Until it runs, the new code records conversions all the
- * same, and a row it finds afterwards says nothing was recorded.
+ * same, and holds back a bot's: from the destinations and from the offline
+ * files. A row it finds afterwards says nothing was recorded.
  *
  * @group integration
  */
@@ -65,10 +72,21 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
             $conn = new Connection($db);
             self::assertFalse(ConfirmedBy::columnPresent($conn));
             self::assertFalse(ConfirmedBy::goalEventsColumnPresent($conn));
+            self::user(self::USER);
+            self::q('INSERT INTO 202_users_pref SET user_id = ' . self::USER . ", user_pref_privacy = 'disabled', user_account_currency = 'USD'");
+            $store = new DestinationStore($conn);
+            $destination = (int) $store->create(self::USER, Ga4Destination::TYPE, 'GA4', ['measurement_id' => 'G-ABC123'], ['api_secret' => 'Sx9-secretAPIvalue'], time())['destination_id'];
             $sale = ['click_id' => self::CLICK, 'payout' => '7', 'transaction_id' => 'U1', 'source' => 'postback', 'confirmed_by' => ConfirmedBy::TOKEN];
             $first = (new MysqlConversionRepository($conn))->record(self::USER, $sale, MatchMethod::CLICK_ID);
             self::assertGreaterThan(0, $first['convId']);
             self::assertTrue((new MysqlConversionRepository($conn))->record(self::USER, $sale, MatchMethod::CLICK_ID)['duplicate']);
+            $counts = (new DestinationQueue($conn, $store, static fn (string $ip): bool => false))->sendDue(50, 20, time() + 1);
+            self::assertSame(1, $counts['withheld']);
+            self::assertStringStartsWith(BotHold::HELD, self::delivery($destination)['last_error']);
+            self::q('UPDATE 202_conversion_logs SET click_time = click_time - 86400 WHERE click_id = ' . self::CLICK);
+            self::q('UPDATE 202_clicks SET click_time = click_time - 86400 WHERE click_id = ' . self::CLICK);
+            self::q('INSERT INTO 202_google SET click_id = ' . self::CLICK . ", gclid = 'EAIaIQ_1', utm_source_id = 0, utm_medium_id = 0, utm_campaign_id = 0, utm_term_id = 0, utm_content_id = 0");
+            self::assertSame(1, (new OfflineExport($conn))->write(self::USER, new ExportOptions(Format::GOOGLE, 30, time() + 1), null)->leftOut['bot_click']);
 
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
@@ -78,9 +96,10 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
             self::assertSame('', self::confirmedBy());
             self::assertStringContainsString('nothing on record shows', (string) BotHold::reasonFor($conn, self::USER, self::CLICK, ConfirmedBy::fromStored(self::confirmedBy())));
 
-            // The network sending the sale again confirms it.
+            // The network sending the sale again confirms it, and queues what was held.
             self::assertTrue((new MysqlConversionRepository($conn))->record(self::USER, $sale, MatchMethod::CLICK_ID)['duplicate']);
             self::assertSame('token', self::confirmedBy());
+            self::assertSame('pending', self::delivery($destination)['status']);
 
             // A retry of the upgrade keeps it.
             self::version('1.9.81');
@@ -88,11 +107,24 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
             self::assertSame('RETURNED true', $out, $err);
             self::assertSame('token', self::confirmedBy());
         } finally {
-            foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_click_latest_visits', '202_dataengine'] as $table) {
+            foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_click_latest_visits', '202_dataengine', '202_google'] as $table) {
                 self::q("DELETE FROM $table WHERE click_id = " . self::CLICK);
             }
-            self::q('DELETE FROM 202_dirty_hours WHERE user_id = ' . self::USER);
+            foreach (['202_dirty_hours', '202_destination_deliveries', '202_destinations', '202_users_pref', '202_users'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+            }
         }
+    }
+
+    /** @return array<string, string|null> */
+    private static function delivery(int $destination): array
+    {
+        $found = self::$db->query("SELECT status, last_error FROM 202_destination_deliveries WHERE destination_id = $destination");
+        self::assertInstanceOf(\mysqli_result::class, $found);
+        $row = $found->fetch_assoc();
+        self::assertIsArray($row);
+
+        return $row;
     }
 
     private static function confirmedBy(): string

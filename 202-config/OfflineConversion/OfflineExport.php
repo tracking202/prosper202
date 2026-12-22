@@ -8,6 +8,7 @@ use Prosper202\Attribution\CountedAmount;
 use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Conversion\BotHold;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
@@ -87,7 +88,7 @@ final class OfflineExport
             self::put($handle, $format->header());
         }
 
-        [$sql, $types, $values] = self::query($options, $userId);
+        [$sql, $types, $values] = self::query($options, $userId, ConfirmedBy::columnPresent($this->conn));
         $stmt = $this->conn->prepareRead($sql);
         $this->conn->bind($stmt, $types, $values);
         $lines = new FileLines($options, $zone, $currency, $handle);
@@ -194,7 +195,7 @@ final class OfflineExport
      *
      * @return array{0: string, 1: string, 2: list<int|string>}
      */
-    public static function query(ExportOptions $options, int $userId): array
+    public static function query(ExportOptions $options, int $userId, bool $confirmedByRecorded = true): array
     {
         // Each id as GET /clicks reads it, one value per click however many
         // 202_google rows it has (AdClickIdColumns::sql()), so a conversion is
@@ -223,7 +224,7 @@ final class OfflineExport
             . ' THEN EXISTS (SELECT 1 FROM 202_clicks AS oc FORCE INDEX (click_id) WHERE oc.click_id = cl.click_id AND oc.user_id = cl.user_id'
             . ' AND oc.click_time BETWEEN ? AND ?) END AS owned,'
             . " CASE WHEN cl.match_method IN ($named) AND cl.click_time BETWEEN ? AND ?"
-            . ' THEN ' . BotHold::heldSql() . ' END AS bot_held'
+            . ' THEN ' . BotHold::heldSql($confirmedByRecorded) . ' END AS bot_held'
             . ' FROM 202_conversion_logs AS cl'
             . ' ' . CountedAmount::reversalsJoin('cl')
             . ' LEFT JOIN 202_offline_conversion_names AS cn ON cn.user_id = cl.user_id AND cn.platform = ?'

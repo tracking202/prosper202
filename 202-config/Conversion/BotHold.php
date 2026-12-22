@@ -92,16 +92,18 @@ final class BotHold
     /**
      * SQL that is 1 when the conversion aliased `cl` is held, 0 when it is
      * not: reasonFor() over many rows. The click is read by its time between
-     * two bound values, since 202_clicks is partitioned by it.
+     * two bound values, since 202_clicks is partitioned by it. $recorded:
+     * whether the upgrade has added confirmed_by (ConfirmedBy::columnPresent()).
      */
-    public static function heldSql(): string
+    public static function heldSql(bool $recorded): string
     {
+        $by = $recorded ? 'cl.confirmed_by' : "''";
         $quoted = static fn (array $values): string => "'" . implode("', '", $values) . "'";
         $confirming = $quoted(array_map(static fn (ConfirmedBy $by): string => $by->value, ConfirmedBy::confirming()));
         $harmless = $quoted(array_values(array_diff(ClickFilterVerdict::STORED_REASONS, array_keys(self::VERDICTS))));
 
         // Both by key: with statistics behind a big load, MariaDB read the account's every click per row.
-        return "CASE WHEN cl.confirmed_by IN ($confirming) THEN 0 ELSE EXISTS (SELECT 1 FROM 202_clicks AS hc FORCE INDEX (click_id)"
+        return "CASE WHEN $by IN ($confirming) THEN 0 ELSE EXISTS (SELECT 1 FROM 202_clicks AS hc FORCE INDEX (click_id)"
             . ' WHERE hc.click_id = cl.click_id AND hc.user_id = cl.user_id AND hc.click_time BETWEEN ? AND ?'
             . ' AND (hc.click_bot <> 0 OR COALESCE((SELECT hr.filter_reason FROM 202_clicks_filter_reason AS hr WHERE hr.click_id = cl.click_id),'
             . " IF(hc.click_filtered <> 0, 'none', 'counted')) NOT IN ('counted', $harmless))) END";
@@ -193,7 +195,8 @@ final class BotHold
      */
     public static function releasedMeanwhile(Connection $conn, int $userId, int $convId, int $now): void
     {
-        $stmt = $conn->prepareWrite('SELECT click_id, confirmed_by FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ?');
+        $stmt = $conn->prepareWrite('SELECT click_id, ' . (ConfirmedBy::columnPresent($conn) ? 'confirmed_by' : "''") . ' AS confirmed_by'
+            . ' FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ?');
         $conn->bind($stmt, 'ii', [$convId, $userId]);
         $row = $conn->fetchOne($stmt);
         if ($row !== null && self::reasonFor($conn, $userId, (int) $row['click_id'], ConfirmedBy::fromStored($row['confirmed_by'])) === null) {
