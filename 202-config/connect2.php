@@ -1037,9 +1037,37 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
     ]);
 }
 
+/**
+ * Whether this click's visitor may be set the click cookies: not when the
+ * privacy setting holds them back, nor after a refusal, this request's own
+ * (p202_consent, Global Privacy Control) or one an earlier request of the
+ * click stored: a landing page's click-out carries only the click id. A
+ * stored refusal that cannot be read sets none.
+ */
+function p202MaySetClickCookies(int|string $clickId): bool
+{
+    if (!p202MayRecogniseVisitor($_GET, true)) {
+        return false;
+    }
+    if (\Prosper202\Click\RecordedClicks::has($clickId)) {
+        return true;
+    }
+    $db = $GLOBALS['db'] ?? null;
+    if (!$db instanceof \mysqli) {
+        return false;
+    }
+    try {
+        return !\Prosper202\Identity\ConsentRefusal::stands(new \Prosper202\Database\Connection($db), (int) $clickId);
+    } catch (\Throwable $e) {
+        error_log('p202MaySetClickCookies: whether click ' . (int) $clickId . ' was refused could not be read: ' . $e->getMessage());
+
+        return false;
+    }
+}
+
 function setClickIdCookie($click_id, $campaign_id = 0)
 {
-    if (trackingEnabled()) {
+    if (p202MaySetClickCookies($click_id)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = time() + (60 *  60 * 24 * 30);
         $expire_header = 60 *  60 * 24 * 30;

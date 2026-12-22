@@ -147,6 +147,24 @@ final class ConsentRefusal
         return "EXISTS (SELECT 1 FROM 202_click_consent_refusals AS cr WHERE cr.click_id = $click)";
     }
 
+    /** Whether any request of click $clickId refused; none did before the upgrade that makes the table. */
+    public static function stands(Connection $conn, int $clickId): bool
+    {
+        // On the write handle: a refusal stored moments ago may not be on a replica yet.
+        try {
+            $stmt = $conn->prepareWrite('SELECT ' . self::standsSql('?') . ' AS refused');
+            $conn->bind($stmt, 'i', [$clickId]);
+            $row = $conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e)) {
+                return false;
+            }
+            throw $e;
+        }
+
+        return $row === null || (int) $row['refused'] !== 0;
+    }
+
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */
     private static function tableMissing(\Throwable $e): bool
     {

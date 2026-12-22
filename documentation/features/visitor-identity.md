@@ -76,8 +76,18 @@ One switch turns all of it off:
 - a campaign's `identity_signals` set to `0` (API and both CLIs). Its
   landing pages then read, create and send no landing-page id either.
 
-Then no cookie is set or read, the landing-page id is deleted, and each click
-is a journey of one.
+Then no `p202vid` cookie is set or read, the landing-page id is deleted, and
+each click is a journey of one.
+
+After a refusal the click cookies (`tracking202subid` and its per-campaign and
+proof copies) are not set either, by any link: not when the request carries
+the refusal (`p202_consent`, Global Privacy Control), and not when an earlier
+request of the click did, as when a visitor who refused on the landing page
+follows its link. A campaign's `identity_signals` is no refusal and leaves
+them alone. A conversion pixel then finds the click only if it carries the
+`subid`; a postback is not affected. Two cookies stay, until the browser
+closes, because the page's own links need them to lead to the right offer:
+`tracking202pci` and `tracking202outbound`.
 
 A refusal holds for the click: once the tracking link, a click through a
 rotator, the landing page's pageview, or a conversion pixel, postback or
