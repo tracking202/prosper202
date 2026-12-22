@@ -251,6 +251,6 @@ final class Receiver
             $line .= ', ' . implode(', ', $parts);
         }
 
-        return $line . ': ' . $outcome->message;
+        return $line . ': ' . Redactor::sentence($outcome->message);
     }
 }

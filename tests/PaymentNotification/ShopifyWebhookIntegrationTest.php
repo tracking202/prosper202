@@ -1390,6 +1390,29 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    /** What a refusal quotes of the request is stored and logged without an email address in it. */
+    public function testAnEmailWhereTheClickIdBelongsIsKeptNowhere(): void
+    {
+        $db = self::requireScratch();
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $item = self::order()['line_items'][0];
+        $item['properties'][0]['value'] = 'pat@contoso.example';
+        $this->deliver('orders/paid', self::order(['line_items' => [$item]]));
+        $refused = $this->deliver('refunds/create', self::refundOf([$item], 'USD'));
+
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+        self::assertStringContainsString('"pat@contoso.example"', $refused->message, 'the store that sent it is told what it sent');
+        $stored = $db->query('SELECT reason FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT
+            . ' UNION ALL SELECT refused_reason FROM 202_shopify_pending_refunds WHERE user_id = ' . self::ACCOUNT);
+        self::assertInstanceOf(\mysqli_result::class, $stored);
+        $reasons = array_column($stored->fetch_all(), 0);
+        self::assertCount(3, $reasons);
+        foreach ([...$reasons, (string) file_get_contents($this->log)] as $kept) {
+            self::assertStringContainsString('line item property is "[redacted]", which is not a click id', $kept);
+            self::assertStringNotContainsString('contoso', $kept);
+        }
+    }
+
     public function testAnOrderPaidAtAnotherTotalIsRefusedButAcceptedByShopify(): void
     {
         $this->deliver('orders/paid', self::order());
