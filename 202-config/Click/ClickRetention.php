@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
-use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
@@ -382,7 +381,7 @@ final class ClickRetention
         $types = str_repeat('i', count($ids));
 
         return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
-            $this->preserveLegacyPurchaseStanding($ids);
+            $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -402,12 +401,15 @@ final class ClickRetention
      *
      * @param list<int> $ids
      */
-    private function preserveLegacyPurchaseStanding(array $ids): void
+    private function preserveLegacyPurchaseStanding(array $ids, string $in, string $types): void
     {
         // Take the same click row locks as ledger writers before changing
         // conversion rows, so their final lead state settles first.
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks WHERE click_id IN ($in)
+            ORDER BY click_id FOR UPDATE");
+        $this->conn->bind($lock, $types, $ids);
         $clicksByAccount = [];
-        foreach ((new MysqlConversionLedger($this->conn))->lockVisits($ids) as $visit) {
+        foreach ($this->conn->fetchAll($lock) as $visit) {
             $userId = (int) $visit['user_id'];
             $clickId = (int) $visit['click_id'];
             $clicksByAccount[$userId][$clickId] =

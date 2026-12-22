@@ -32,6 +32,8 @@ final class ClickIdentity
     private const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
     /** A race or a deadlock costs one attempt; a third racer can cost a second. */
     private const ATTEMPTS = 3;
+    /** The clicks' locks also hold back new clicks beside them, so a batch is short. */
+    private const ATTACH_BATCH = 50;
 
     /**
      * @param list<IdentitySignal> $signals
@@ -241,9 +243,10 @@ final class ClickIdentity
     }
 
     /**
-     * attach() for many stored clicks at once: one transaction for them all,
-     * holding every click's lock, and, when that fails, one a click, so a click that cannot be linked
-     * leaves the others linked. Never throws, as attach() does not.
+     * attach() for many stored clicks at once: a transaction for each
+     * ATTACH_BATCH of them, and, when one fails, one a click, so a click that
+     * cannot be linked leaves the others linked. Never throws, as attach()
+     * does not.
      *
      * @param list<\Prosper202\Click\ClickRecord> $clicks
      */
@@ -251,17 +254,23 @@ final class ClickIdentity
     {
         $clicks = array_filter($clicks, static fn (\Prosper202\Click\ClickRecord $c): bool
             => $c->identity !== null && !$c->identity->isEmpty());
-        if ($clicks === []) {
-            return;
+        foreach (array_chunk($clicks, self::ATTACH_BATCH) as $some) {
+            self::attachBatch($conn, $some);
         }
+    }
+
+    /** @param non-empty-list<\Prosper202\Click\ClickRecord> $clicks each with something to link */
+    private static function attachBatch(Connection $conn, array $clicks): void
+    {
         try {
             $conn->transaction(static function () use ($conn, $clicks): void {
-                $there = (new MysqlConversionLedger($conn))->lockClicks(array_column($clicks, 'userId', 'clickId'));
+                $stored = (new MysqlConversionLedger($conn))->lockStoredVisits($clicks);
                 $keys = new IdentityKeys($conn);
                 foreach ($clicks as $click) {
-                    if (isset($there[$click->clickId])) {
-                        $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
+                    if (!isset($stored[$click->clickId])) {
+                        continue;
                     }
+                    $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
                 }
             });
         } catch (\Throwable) {
