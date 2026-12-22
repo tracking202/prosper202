@@ -422,7 +422,6 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($consentWithheld) {
             ConsentRefusal::record($this->conn, $clickId, $convTime);
         }
-        $terms = $ledger->campaignTerms($clickCampaignId, $userId);
         // The currency the row's amount is in is stamped on it (RowCurrency);
         // without the columns (the upgrade has not run) the row is written
         // as before them and the upgrade stamps it.
@@ -433,6 +432,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         [$accountCurrency, $atConversion] = $stamped
             ? RowCurrency::inForceAt($this->conn, $userId, $convTime, false)
             : [RowCurrency::UNKNOWN, RowCurrency::BASIS_WRITTEN];
+        $terms = $ledger->campaignTerms($clickCampaignId, $userId, $stamped ? $accountCurrency : null);
 
         // A reversal names the row it reverses by that row's transaction
         // id. It is its own row with its own key (never tx:<id>, which the

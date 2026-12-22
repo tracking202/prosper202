@@ -153,14 +153,15 @@ final class MysqlConversionLedger
      * paid_in is the currency the campaign's network pays in when that is
      * not the account's (CampaignCurrency::paidIn(), also for a campaign
      * paid only by its postbacks' amounts): RowCurrency::UNKNOWN for every
-     * other campaign.
+     * other campaign. $accountCurrency is what the account counted in when
+     * the conversion happened; now when it is null.
      *
      * @return array{mode: PayoutMode, default_payout: string, paid_in: string}
      */
-    public function campaignTerms(int $campaignId, int $userId): array
+    public function campaignTerms(int $campaignId, int $userId, ?string $accountCurrency = null): array
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT payout_mode, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout'
+            'SELECT payout_mode, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout, aff_campaign_deleted'
             . ' FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'ii', [$campaignId, $userId]);
@@ -175,9 +176,16 @@ final class MysqlConversionLedger
             throw new LedgerIntegrityException('campaign ' . $campaignId . ': ' . $e->getMessage(), 0, $e);
         }
 
-        // Against the account's currency now; a conversion dated earlier
-        // compares it with the currency of its own time (statedMoney()).
-        $paidIn = \Prosper202\Setup\CampaignCurrency::paidIn($row, RowCurrency::ofAccount($this->conn, $userId)) ?? RowCurrency::UNKNOWN;
+        $now = RowCurrency::ofAccount($this->conn, $userId);
+        $paidIn = \Prosper202\Setup\CampaignCurrency::paidIn($row, $accountCurrency ?? $now);
+        if ($paidIn === null && $accountCurrency !== null && $accountCurrency !== $now && (int) ($row['aff_campaign_deleted'] ?? 0) === 0
+            && strtoupper(trim((string) $row['aff_campaign_currency'])) === $now) {
+            // A campaign paid in what the account counts in now, but did not
+            // then: the change dropped its foreign payout (CurrencyChange::plan(),
+            // which names every live campaign's currency).
+            $paidIn = $now;
+        }
+        $paidIn ??= RowCurrency::UNKNOWN;
 
         return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0'), 'paid_in' => $paidIn];
     }

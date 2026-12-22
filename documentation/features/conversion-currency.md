@@ -167,7 +167,9 @@ with what you record above and where it begins at the upgrade, decides the
 currency of a conversion whose amount is from another time: one that takes
 its click's payout (or the click's value, for a repeat conversion) is in the
 currency of the click's time, and one dated in the past (a replay from the
-Inbound Log, an import) is in the currency of its own time. Where the
+Inbound Log, an import) is in the currency of its own time: a postback's own
+amount, on a campaign paid in another currency than your account counted in
+then, is read in the campaign's and converted. Where the
 history does not reach that far back, the currency is the account's at the
 upgrade, and the conversion is among those you can correct by date.
 

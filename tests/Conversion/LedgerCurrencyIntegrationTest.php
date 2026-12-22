@@ -418,6 +418,49 @@ final class LedgerCurrencyIntegrationTest extends TestCase
             'its network still reports in USD: converted, and what was sent is kept');
     }
 
+    /** The account moves from USD to EUR at 1700000500, as Personal settings moves it. */
+    private function moveToEuros(): void
+    {
+        $updates = \Prosper202\User\CurrencyChange::plan($this->conn, self::USER, 'EUR', 'USD', static fn (): array => ['exchange_payout' => 7]);
+        $this->conn->transaction(function () use ($updates): void {
+            $this->account('EUR');
+            \Prosper202\User\CurrencyChange::apply($this->conn, $updates);
+        });
+        $this->history(1700000500, 'USD', 'EUR');
+    }
+
+    /**
+     * A postback recorded later for a time before the account's currency
+     * changed states its amount in what its campaign's network paid in then.
+     */
+    public function testAPostbackFromBeforeAChangeOfCurrencyIsReadInItsCampaignsCurrency(): void
+    {
+        $this->campaign(7, 'accumulate', 'EUR');
+        $this->campaign(8, 'accumulate');
+        $this->campaign(9, 'accumulate', 'GBP');
+        foreach ([7 => 100, 8 => 101, 9 => 102] as $campaign => $click) {
+            $this->click($click, $campaign);
+        }
+        $this->moveToEuros();
+        $this->rate('EUR', 'USD', '1.1000000000');
+        $this->rate('GBP', 'USD', '1.3000000000');
+        $before = ['transaction_id' => 'A', 'payout' => '20.00', 'conv_time' => 1700000100];
+
+        $euros = $this->row((int) $this->record(100, $before)['convId']);
+        self::assertSame(['22.00000', 'USD', '20.00000', 'EUR'], array_values(array_slice($euros, 0, 4)),
+            'a campaign paid in euros, which are the account\'s now and were not then');
+        $dollars = $this->row((int) $this->record(101, $before)['convId']);
+        self::assertSame(['20.00000', 'USD', null, null], array_values(array_slice($dollars, 0, 4)), 'one paid in what the account counted in');
+        $pounds = $this->row((int) $this->record(102, $before)['convId']);
+        self::assertSame(['26.00000', 'USD', '20.00000', 'GBP'], array_values(array_slice($pounds, 0, 4)), 'one paid in neither');
+
+        // The same postbacks today: the account counts in euros.
+        $this->rate('USD', 'EUR', '0.9000000000');
+        $now = ['transaction_id' => 'B', 'payout' => '20.00'];
+        self::assertSame(['20.00000', 'EUR', null], array_values(array_slice($this->row((int) $this->record(100, $now)['convId']), 0, 3)));
+        self::assertSame(['18.00000', 'EUR', '20.00000'], array_values(array_slice($this->row((int) $this->record(101, $now)['convId']), 0, 3)));
+    }
+
     public function testAConversionThatTakesTheClicksPayoutIsInTheCurrencyOfTheClicksTime(): void
     {
         // The click (at 1700000000) carried 10.00 while the account counted in USD; it changed to EUR since.
