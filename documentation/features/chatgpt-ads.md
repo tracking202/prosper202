@@ -94,6 +94,9 @@ connection):
    destination over makes `order_created`). A setting already on the pixel is found rather than made
    again, and a new destination sends the first type picked. Each step says
    what it did.
+   To move to another pixel later, run setup again with the pixel id, its
+   source id and its Conversions API key under Advanced: the destination sends
+   to that pixel from then on, conversions still waiting included.
    Where OpenAI has pixel or key creation switched off for your account, setup
    says so: make them in Ads Manager and give them under Advanced.
 3. Test the destination. *Send test* sends a made-up event that OpenAI checks

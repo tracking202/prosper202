@@ -1114,8 +1114,9 @@ p202 ad-connection delete <id> [--force] [--dry-run] [--json]   # keys erased he
 ```
 
 `setup` runs `pixel`, `conversions_key`, `destination`, `event_settings` and answers each step's `outcome`
-(`created`, `found`, `given`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
-again freely: what a step made is kept. `needs_input` on `pixel` or `conversions_key` means OpenAI has that
+(`created`, `found`, `given`, `changed`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
+again freely: what a step made is kept, except that a run given another pixel (`--pixel`, `--pixel-id`) moves the
+destination to it with its key (`destination` is `changed`). `needs_input` on `pixel` or `conversions_key` means OpenAI has that
 feature off for the account; report the `detail` and ask the person for the pixel id and source id or a
 Conversions API key from Ads Manager. `currency_matches_account` false means the ad account bills in another
 currency than the Prosper202 account; spend is not converted. `--staged` is refused.
