@@ -1,0 +1,2 @@
+-- Fixed: Three files imported Api\V3\Exception\HttpException, a class that does not exist, so the release build refused the 1.9.81 zip. The build checked this only when a version was tagged; every pull request now runs it (release-tree.php check-refs).
+-- Fixed: When the server could not read the payback report, the page said only "Internal server error." and logged nothing. Payback, Cohort curves and Target bids now log the cause and say to try again.
