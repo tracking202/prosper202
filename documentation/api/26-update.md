@@ -153,7 +153,9 @@ empty to skip it (`"940003,,order-10"`).
   number (`$12.50`, `12.50 USD`), as a network's report writes it: it is
   read as the number, and the line's answer keeps what was sent as
   `payout_written`. Another currency's sign is refused, since the amount is
-  recorded in the account's currency.
+  recorded in the account's currency. An amount written with the sign is in
+  that currency also on a line dated before the account counted in it; one
+  with no sign is in the currency the account counted in at the line's time.
 - **Transaction id**: a line without one marks its click once (a click that
   is already a lead is `already_converted`). A line with one records that
   sale once: the same id on the same click again is `already_converted`,
