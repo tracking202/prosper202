@@ -112,8 +112,8 @@ final class InboundFix
             self::CONVERSIONS_PAGE, 'Open Conversion Logs',
         ],
         'currency_mismatch' => [
-            'The payment is in another currency than your account counts in, and is held. Account › API Integrations records'
-                . ' the held sales once the account counts in their currency.',
+            'The payment is in another currency than your account counts in, or takes back a sale that is, and is held. Account ›'
+                . ' API Integrations records what is held once the account counts in its currency.',
             self::INTEGRATIONS_PAGE, 'Open API Integrations',
         ],
         'malformed' => [

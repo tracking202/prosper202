@@ -1229,7 +1229,8 @@ paths:
         The Record button of Account › API integrations. A PayKickstart,
         Shopify or Zaxaa notification that states another currency than the
         account counts in records nothing and is held (`held_notifications`
-        on `GET /system/integrations`). This records the caller's held
+        on `GET /system/integrations`). A refund that arrives while its sale
+        is held is held with it. This records the caller's held
         notifications of one integration that are stated in the currency the
         account counts in now: each goes through the checks a notification
         arriving now goes through, in the order it arrived, at most 200 a
