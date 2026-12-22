@@ -53,9 +53,9 @@ func emptyHint(cmd *cobra.Command, name, hint string) {
 func refuseEmptyStringFlags(cmd *cobra.Command) error {
 	var bad *pflag.Flag
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		// Visit walks every flag ever Set on the set, and resetAllFlags
-		// (the shell between commands) Sets each back to its default and
-		// clears Changed: Changed, not Visit, is "the caller gave it".
+		// Visit walks every flag ever given, an earlier command's in the
+		// shell too, and resetAllFlags clears only Changed between them:
+		// Changed, not Visit, is "the caller gave it".
 		if bad != nil || !f.Changed || f.Value.Type() != "string" {
 			return
 		}
