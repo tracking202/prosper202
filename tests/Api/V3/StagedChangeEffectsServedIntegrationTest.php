@@ -47,7 +47,8 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         '/^\+202_attribution_exports#/' => '/the model that is the default.*period is counted/',
         '/^~202_goals#\d+\.every_campaign_since$/' => '/counts on every campaign from the moment|counts from now on only/',
         '/^\+202_charts#/' => '/chart_time_range/',
-        '/^[+~](202_conversion|202_click|202_dataengine|202_customer|202_revenue|202_goal_|202_ltv|202_notification|202_postback|202_app_event|202_attribution_pending)/' => '/added to its click|Goals the events reach/',
+        '/^[+~]202_destination_deliveries#/' => '/destinations that are on|destination that (has|holds) the sale/',
+        '/^[+~](202_conversion|202_click|202_dataengine|202_customer|202_revenue|202_goal_|202_ltv|202_notification|202_postback|202_app_event|202_attribution_pending)/' => '/added to its click|Goals the events reach|sale named is taken back/',
     ];
 
     public static function setUpBeforeClass(): void
@@ -278,6 +279,9 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         $iosGoal = self::made('/goals', ['scope' => 'registration', 'scope_id' => $ios, 'definition' => ['name' => 'Trial', 'trigger' => ['event' => 'trial']]], $k, 'goal_id');
         $click = 39710001;
         self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = $u, aff_campaign_id = $c, ppc_account_id = $acc, click_cpc = 0, click_time = " . (time() - 60));
+        self::q("INSERT INTO 202_destinations SET user_id = $u, type = 'google_ads', name = 'Search ads', enabled = 1, settings = '{}', credentials = '', created_at = 1, updated_at = 1");
+        self::q("INSERT INTO 202_clicks SET click_id = $click + 1, user_id = $u, aff_campaign_id = $c, ppc_account_id = $acc, click_cpc = 0, click_time = " . (time() - 60));
+        $sale = self::made('/conversions', ['click_id' => $click + 1, 'payout' => '20', 'transaction_id' => 'tx-0'], $k, 'conv_id');
 
         $writes = [
             ['POST', '/campaigns', ['aff_campaign_name' => ' New ', 'aff_campaign_url' => 'n.example', 'aff_campaign_payout' => '1.239', 'aff_network_id' => $cat]],
@@ -364,6 +368,8 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             ['PUT', "/users/$u/preferences", ['user_tracking_domain' => ' T.example.com ', 'user_ltv_personalization_fields' => ' first_name , first_name']],
             ['POST', "/users/$u2/roles", ['role_id' => 6]],
             ['POST', '/conversions', ['click_id' => $click, 'payout' => '12.345678', 'transaction_id' => 'tx-1']],
+            ['POST', '/conversions', ['click_id' => $click + 1, 'payout' => '5', 'transaction_id' => 'tx-0', 'status' => 'reversed']],
+            ['DELETE', "/conversions/$sale", null],
             ['POST', '/events', ['click_id' => $click, 'events' => [['event_id' => 'e-1', 'name' => 'signup']]]],
             ['DELETE', "/users/$u/click-filter/entries/$ent", null],
             ['DELETE', "/ppc-accounts/$acc/pixels/$pix", null],

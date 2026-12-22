@@ -248,6 +248,18 @@ final class StagedChangeReviewTest extends TestCase
         self::assertNull($note(['user_pref_limit' => 25]));
     }
 
+    public function testAConversionSaysThatDestinationsAreTold(): void
+    {
+        $note = static fn (string $method, string $path, array $payload): string => (string) StagedChangeReview::build(
+            self::change($payload, $method, $path),
+            self::current(['conv_id' => 7, 'click_id' => 3]),
+            static fn (): ?string => null
+        )['note'];
+        self::assertStringContainsString('destinations that are on', $note('POST', '/conversions', ['click_id' => 3, 'payout' => '5']));
+        self::assertStringContainsString('takes corrections', $note('POST', '/conversions', ['click_id' => 3, 'transaction_id' => 'a', 'status' => 'reversed']));
+        self::assertStringContainsString('takes corrections', $note('DELETE', '/conversions/7', []));
+    }
+
     public function testALongValueIsShownWhole(): void
     {
         $long = str_repeat('x', 20000) . 'END';

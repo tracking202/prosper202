@@ -419,19 +419,22 @@ final class StagedChangeReview
                 break;
             case 'POST /conversions':
                 if (($after['status'] ?? null) === 'reversed') {
-                    $said[] = 'The sale named is taken back: the click\'s payout, the reports and the customer\'s value change with it, and the traffic source is told where a correction URL is set.';
+                    $said[] = 'The sale named is taken back: the click\'s payout, the reports and the customer\'s value change with it, and the traffic source is told where a correction URL is set, as is each destination that has the sale and takes corrections.';
                     break;
                 }
                 if (!array_key_exists('payout', $after)) {
                     $said[] = 'No payout is sent, so the sale is worth the click\'s payout then, or the campaign\'s where every sale adds to the click.';
                 }
-                $said[] = 'The sale is added to its click and to the reports, to the customer\'s value when a customer is named, and the traffic source\'s postback is sent where one is set.';
+                $said[] = 'The sale is added to its click and to the reports, to the customer\'s value when a customer is named, and it goes to the traffic source\'s postback where one is set and to the destinations that are on.';
+                break;
+            case 'DELETE /conversions/{}':
+                $said[] = 'A destination that holds the sale and takes corrections is told.';
                 break;
             case 'POST /events':
-                $said[] = 'Goals the events reach are counted: each can record a conversion on the click and send the traffic source\'s postback.';
+                $said[] = 'Goals the events reach are counted: each can record a conversion on the click, which goes to the traffic source\'s postback and to the destinations that are on.';
                 break;
             case 'POST /goals/{}/reevaluation':
-                $said[] = 'Outcomes already counted are worked out again, up to the limit named (100 when none is): conversions can be added, replaced or taken back, the clicks\' payouts change with them, and postbacks can be sent.';
+                $said[] = 'Outcomes already counted are worked out again, up to the limit named (100 when none is): conversions can be added, replaced or taken back, the clicks\' payouts change with them, and postbacks and destinations can be told.';
                 break;
             case 'PUT /goals/{}':
                 $said[] = 'The new definition counts from the moment it is approved; what was already counted stays as it is.';
