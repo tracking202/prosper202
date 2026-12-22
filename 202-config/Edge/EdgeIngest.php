@@ -62,7 +62,7 @@ final class EdgeIngest
      */
     private const THE_CLICKS_OWN = [
         1048 => 'cannot be null', 1062 => 'Duplicate entry', 1264 => 'Out of range value', 1265 => 'Data truncated',
-        1292 => 'Incorrect', 1366 => 'Incorrect', 1406 => 'Data too long',
+        1292 => 'Incorrect', 1366 => 'Incorrect', 1406 => 'Data too long', 3988 => 'Conversion from collation',
     ];
 
     private readonly EdgeLedger $ledger;
@@ -74,7 +74,7 @@ final class EdgeIngest
 
     /** @param (\Closure(): float)|null $clock seconds, for the request's budget */
     public function __construct(
-        \mysqli $db,
+        private readonly \mysqli $db,
         private readonly Connection $conn,
         ?\Closure $clock = null,
         private readonly int $chunk = self::CHUNK
@@ -122,6 +122,11 @@ final class EdgeIngest
             $click->reclick ? $reclicks[$n] = $click : $clicks[$n] = $click;
         }
 
+        // A connection takes the server's character set, and one set to three-byte UTF-8 carries no emoji: the
+        // chunk of a click with one could never be stored.
+        if (!$this->db->set_charset('utf8mb4')) {
+            throw new \RuntimeException('The database refused a utf8mb4 connection: ' . $this->db->error);
+        }
         if (!$this->lock()) {
             foreach ($clicks + $reclicks as $n => $click) {
                 $answers[$n] = self::retry($click->id, 'Another batch is being stored');
@@ -190,17 +195,19 @@ final class EdgeIngest
                     continue;
                 }
                 $same = $before === $click->fingerprint();
-                $answers[$n] = $same
-                    ? ['id' => $click->id, 'status' => self::ALREADY]
-                    : $this->refused($click->id, $click->at, self::conflict($click->id), $now);
                 if ($same && !$held[$click->id]['finished']) {
+                    $answers[$n] = self::retry($click->id, self::UNFINISHED);
                     $unfinished[$n] = $click;
+                } else {
+                    $answers[$n] = $same
+                        ? ['id' => $click->id, 'status' => self::ALREADY]
+                        : $this->refused($click->id, $click->at, self::conflict($click->id), $now);
                 }
                 unset($chunk[$n]);
             }
-            if ($unfinished !== [] && !$this->finish($this->reader->read(array_values($unfinished))['visits'], false)) {
+            if ($this->finishHeld(array_values($unfinished))) {
                 foreach ($unfinished as $n => $click) {
-                    $answers[$n] = self::retry($click->id, self::UNFINISHED);
+                    $answers[$n] = ['id' => $click->id, 'status' => self::ALREADY];
                 }
             }
             $positions = array_keys($chunk);
@@ -253,27 +260,48 @@ final class EdgeIngest
      * @param list<EdgeVisit> $visits
      * @param bool $first false for clicks an earlier request stored: their filter reason was
      *        theirs then, and the repeat check would now find their own visit
+     * @param list<EdgeClick> $unread stored clicks that can't be read again
      * @return bool whether they are finished
      */
-    private function finish(array $visits, bool $first): bool
+    private function finish(array $visits, bool $first, array $unread = []): bool
     {
-        if ($visits === []) {
+        $clicks = [...array_map(static fn (EdgeVisit $v): EdgeClick => $v->click, $visits), ...$unread];
+        if ($clicks === []) {
             return true;
         }
-        $clicks = array_map(static fn (EdgeVisit $v): EdgeClick => $v->click, $visits);
         try {
-            $this->clicks->finishClicks(array_map(static fn (EdgeVisit $v) => $v->record, $visits), $first);
-            $this->rollUp($visits);
+            if ($visits !== []) {
+                $this->clicks->finishClicks(array_map(static fn (EdgeVisit $v) => $v->record, $visits), $first);
+            }
+            $this->rollUp($clicks);
             $this->rebuildJourneys($clicks);
             $this->ledger->finish($clicks);
 
             return true;
         } catch (\Throwable $e) {
-            error_log(p202UncaughtLogLine('Prosper202 edge clicks: ' . count($visits)
+            error_log(p202UncaughtLogLine('Prosper202 edge clicks: ' . count($clicks)
                 . ' clicks are stored but not finished', $e));
 
             return false;
         }
+    }
+
+    /**
+     * Clicks an earlier request stored and did not finish. One whose link was
+     * deleted since is refused by the reader, and its stored rows are what is
+     * rolled up all the same.
+     *
+     * @param list<EdgeClick> $clicks
+     */
+    private function finishHeld(array $clicks): bool
+    {
+        $read = $clicks === [] ? ['visits' => [], 'refused' => []] : $this->reader->read($clicks);
+        foreach ($read['refused'] as $n => $why) {
+            error_log('Prosper202 edge clicks: click ' . $clicks[$n]->id . ' is stored and can no longer be read ('
+                . $why->getMessage() . '), so its publisher, request headers and visitor may not be recorded');
+        }
+
+        return $this->finish($read['visits'], false, array_values(array_intersect_key($clicks, $read['refused'])));
     }
 
     /**
@@ -419,16 +447,19 @@ final class EdgeIngest
         }
     }
 
-    /** @param list<EdgeVisit> $visits */
-    private function rollUp(array $visits): void
+    /**
+     * @param non-empty-list<EdgeClick> $clicks
+     * @throws \Throwable when the report rows are neither made nor left to the cron job
+     */
+    private function rollUp(array $clicks): void
     {
         $ids = [];
         $times = [];
         $hours = [];
-        foreach ($visits as $visit) {
-            $ids[] = $visit->click->id;
-            $times[] = $visit->click->at;
-            $hours[$visit->record->userId . ':' . intdiv($visit->click->at, 3600)] = $visit->click->id;
+        foreach ($clicks as $click) {
+            $ids[] = $click->id;
+            $times[] = $click->at;
+            $hours[$click->tracker . ':' . intdiv($click->at, 3600)] = $click->id;
         }
         $sql = ClickRollupSql::forNewClicks('202_dataengine', $ids, min($times), max($times));
         for ($attempt = 1;; $attempt++) {
@@ -443,9 +474,9 @@ final class EdgeIngest
                 error_log('Prosper202 edge clicks: the report rows of ' . count($ids) . ' clicks were not made: '
                     . $e->getMessage());
                 foreach ($hours as $clickId) {
-                    error_log('Prosper202 edge clicks: click ' . $clickId . ': '
-                        . ClickRollupSql::queueRetry($this->conn, $clickId));
+                    ClickRollupSql::queueHour($this->conn, $clickId);
                 }
+                error_log('Prosper202 edge clicks: their hours are queued for the cron job to roll up');
 
                 return;
             }
@@ -459,11 +490,9 @@ final class EdgeIngest
             $held = $this->ledger->held([$click->id])[$click->id] ?? ['click' => null, 'finished' => false, 'reclicks' => []];
             $finished = $held['reclicks'][$click->fingerprint()] ?? null;
             if ($finished !== null) {
-                if (!$finished) {
-                    $this->finishReClick($click);
-                }
-
-                return ['id' => $click->id, 'status' => self::ALREADY];
+                return $finished || $this->finishReClick($click)
+                    ? ['id' => $click->id, 'status' => self::ALREADY]
+                    : self::retry($click->id, self::UNFINISHED);
             }
             if ($held['click'] === null) {
                 return self::retry($click->id, 'A re-click of a click the install does not hold; send the click first');
@@ -512,24 +541,31 @@ final class EdgeIngest
 
             return self::retry($click->id, 'The install could not store it now');
         }
-        $this->finishReClick($click);
 
-        return ['id' => $click->id, 'status' => self::STORED];
+        return $this->finishReClick($click)
+            ? ['id' => $click->id, 'status' => self::STORED]
+            : self::retry($click->id, self::UNFINISHED);
     }
 
-    private function finishReClick(EdgeClick $click): void
+    /** @return bool whether it is finished */
+    private function finishReClick(EdgeClick $click): bool
     {
         try {
-            ClickRollupSql::rollUpClick($this->conn, $click->id);
-        } catch (\Throwable $e) {
-            error_log('Prosper202 edge clicks: ' . $e->getMessage() . '; '
-                . ClickRollupSql::queueRetry($this->conn, $click->id));
-        }
-        try {
+            try {
+                ClickRollupSql::rollUpClick($this->conn, $click->id);
+            } catch (\Throwable $e) {
+                error_log('Prosper202 edge clicks: ' . $e->getMessage());
+                ClickRollupSql::queueHour($this->conn, $click->id);
+                error_log('Prosper202 edge clicks: the hour of click ' . $click->id . ' is queued for the cron job to roll up');
+            }
             $this->ledger->finish([$click]);
+
+            return true;
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Prosper202 edge clicks: a re-click of ' . $click->id
-                . ' is stored but not marked finished', $e));
+                . ' is stored but not finished', $e));
+
+            return false;
         }
     }
 

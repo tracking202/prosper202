@@ -343,6 +343,145 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame(['stored', 'stored'], self::statuses($batch));
     }
 
+    /** What is left undone is asked for until it is done, whatever stops it. */
+    public function testAnUnfinishedClickIsAskedForAgainUntilItIsFinished(): void
+    {
+        $click = self::click();
+        self::statuses([$click]);
+        $undo = static function () use ($click): void {
+            self::q("DELETE FROM 202_dataengine WHERE click_id = {$click['id']}");
+            self::q("UPDATE 202_edge_clicks SET finished = 0 WHERE click_id = {$click['id']}");
+        };
+        $undo();
+        self::q('RENAME TABLE 202_trackers TO trackers_away');
+        try {
+            [$status, $body] = self::send([$click]);
+            self::assertSame([503, 'retry'], [$status, $body['data']['clicks'][0]['status']]);
+        } finally {
+            self::q('RENAME TABLE trackers_away TO 202_trackers');
+        }
+        self::assertSame(['already_stored'], self::statuses([$click]));
+        self::assertSame('1', self::one("SELECT finished FROM 202_edge_clicks WHERE click_id = {$click['id']}"));
+
+        // Its link was deleted since: it can't be read again, and it is in the reports all the same.
+        $undo();
+        self::q('UPDATE 202_trackers SET tracker_id_public = 105399 WHERE tracker_id = 5361');
+        try {
+            self::assertSame(['already_stored'], self::statuses([$click]), self::serverLog());
+        } finally {
+            self::q('UPDATE 202_trackers SET tracker_id_public = ' . self::TRACKER . ' WHERE tracker_id = 5361');
+        }
+        self::assertSame('1', self::one("SELECT finished FROM 202_edge_clicks WHERE click_id = {$click['id']}"));
+        self::assertSame('1', self::one("SELECT COUNT(*) FROM 202_dataengine WHERE click_id = {$click['id']}"));
+    }
+
+    /** A connection takes a server's three-byte UTF-8, which carries no emoji (errno 3988, 1267 on MariaDB). */
+    public function testAnEmojiIsStoredWhateverTheServersCharacterSet(): void
+    {
+        $emoji = self::click(['url' => self::click()['url'] . '&t202kw=%F0%9F%98%80' . bin2hex(random_bytes(4))]);
+        $other = self::click();
+        $db = self::hooked('');
+        try {
+            self::assertTrue($db->query('SET NAMES utf8mb3 COLLATE utf8mb3_unicode_ci'));
+            $answers = (new EdgeIngest($db, new Connection($db)))->store([$emoji, $other], time());
+        } finally {
+            $db->close();
+        }
+        self::assertSame(['stored', 'stored'], array_column($answers, 'status'));
+    }
+
+    /** A re-click whose receipt can't be marked finished is asked for again, as a click is. */
+    public function testAReClickThatIsNotFinishedIsAskedForAgain(): void
+    {
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        self::assertSame(['stored'], self::statuses([$click]), self::serverLog());
+        $again = ['reclick' => true, 'at' => time()] + $click;
+        $db = self::hooked('SET finished = 1');
+        $db->before = static fn () => throw new \RuntimeException('the connection is gone');
+        try {
+            $ingest = new EdgeIngest($db, new Connection($db));
+            self::assertSame('retry', $ingest->store([$again], time())[0]['status']);
+            $db->before = static fn () => throw new \RuntimeException('the connection is gone');
+            self::assertSame('retry', $ingest->store([$again], time())[0]['status']);
+            self::assertSame('already_stored', $ingest->store([$again], time())[0]['status']);
+        } finally {
+            $db->close();
+        }
+        self::assertSame('2', self::one("SELECT COUNT(*) FROM 202_edge_clicks WHERE click_id = {$click['id']} AND finished = 1"));
+        self::assertSame('2', self::one("SELECT COUNT(*) FROM 202_clicks WHERE click_id = {$click['id']}"));
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function visitsWithNoReportRows(): iterable
+    {
+        yield 'a click' => [false];
+        yield 'a re-click' => [true];
+    }
+
+    /**
+     * Report rows that can neither be made nor left to the cron job are asked
+     * for again: marked finished, they would be missing for good.
+     *
+     * @dataProvider visitsWithNoReportRows
+     */
+    public function testAClickIsNotFinishedWhileItsReportRowsAreNeitherMadeNorQueued(bool $reclick): void
+    {
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        if ($reclick) {
+            self::assertSame(['stored'], self::statuses([$click]), self::serverLog());
+            $click = ['reclick' => true, 'at' => time()] + $click;
+        }
+        $rows = "SELECT COUNT(*) FROM 202_dataengine WHERE click_id = {$click['id']} AND click_time = {$click['at']}";
+        $unfinished = "SELECT COUNT(*) FROM 202_edge_clicks WHERE click_id = {$click['id']} AND finished = 0";
+        self::q('RENAME TABLE 202_dataengine TO dataengine_away, 202_dirty_hours TO dirty_hours_away');
+        try {
+            foreach ([1, 2] as $time) {
+                [$status, $body] = self::send([$click]);
+                self::assertSame([503, 'retry'], [$status, $body['data']['clicks'][0]['status']], "time $time");
+                self::assertSame('1', self::one($unfinished));
+            }
+        } finally {
+            self::q('RENAME TABLE dataengine_away TO 202_dataengine, dirty_hours_away TO 202_dirty_hours');
+        }
+        self::assertSame(['already_stored'], self::statuses([$click]), self::serverLog());
+        self::assertSame(['0', '1'], [self::one($unfinished), self::one($rows)]);
+    }
+
+    /** A connection that runs $before once, ahead of the first statement that says $words. */
+    private static function hooked(string $words): \mysqli
+    {
+        $db = new class (
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) getenv('P202_TEST_DB_USER'),
+            (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        ) extends \mysqli {
+            public string $words = '';
+            public ?\Closure $before = null;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if ($this->before !== null && str_contains($query, $this->words)) {
+                    [$run, $this->before] = [$this->before, null];
+                    $run();
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        $db->words = $words;
+        self::assertTrue($db->query("SET SESSION sql_mode = ''"));
+
+        return $db;
+    }
+
     public function testClicksPastTheRequestsTimeAreAskedForAgain(): void
     {
         $db = self::requireScratch();
