@@ -75,30 +75,100 @@ final class RefundSettlementStore
     }
 
     /**
+     * Previously stored receipts for this refund or one of its transactions.
+     * @param list<int> $accounts
+     * @return list<array{user_id:int|string, refund_id:string}>
+     */
+    public function receiptsForEvent(array $accounts, string $orderId, string $id, bool $refund): array
+    {
+        $accountList = implode(',', array_fill(0, count($accounts), '?'));
+        $match = $refund ? 'refund_id = ?'
+            : "JSON_SEARCH(IF(JSON_VALID(transactions), transactions, '[]'), 'one', ?, NULL, '$[*].id') IS NOT NULL";
+        $stmt = $this->conn->prepareWrite("SELECT user_id, refund_id FROM 202_shopify_pending_refunds
+            WHERE user_id IN ($accountList) AND order_id = ? AND $match ORDER BY user_id, refund_id FOR UPDATE");
+        $this->conn->bind($stmt, str_repeat('i', count($accounts)) . 'ss', [...$accounts, $orderId, $id]);
+
+        return $this->conn->fetchAll($stmt);
+    }
+
+    /**
+     * A terminal callback may arrive before the refund receipt. Its stored
+     * account still constrains which verifying account can own that refund.
+     *
+     * @param list<int> $accounts
+     * @param list<string> $transactionIds
+     * @return list<int>
+     */
+    public function terminalOwners(array $accounts, string $orderId, array $transactionIds): array
+    {
+        if ($transactionIds === []) {
+            return [];
+        }
+        $accountList = implode(',', array_fill(0, count($accounts), '?'));
+        $transactionList = implode(',', array_fill(0, count($transactionIds), '?'));
+        $stmt = $this->conn->prepareWrite("SELECT user_id FROM 202_shopify_refund_transactions
+            WHERE user_id IN ($accountList) AND order_id = ? AND transaction_id IN ($transactionList) FOR UPDATE");
+        $this->conn->bind($stmt, str_repeat('i', count($accounts)) . str_repeat('s', count($transactionIds) + 1),
+            [...$accounts, $orderId, ...$transactionIds]);
+
+        return array_values(array_unique(array_map('intval', array_column($this->conn->fetchAll($stmt), 'user_id'))));
+    }
+
+    /**
+     * A legacy refund could have been copied to multiple verifying accounts.
+     * Include closed copies so an old reversal cannot be applied a second time.
+     *
+     * @param list<int> $accounts
+     * @return list<array{user_id:int|string, refund_id:string}>
+     */
+    public function duplicateReceiptsForOrder(array $accounts, string $orderId): array
+    {
+        $accountList = implode(',', array_fill(0, count($accounts), '?'));
+        $stmt = $this->conn->prepareWrite("SELECT user_id, refund_id FROM 202_shopify_pending_refunds
+            WHERE user_id IN ($accountList) AND order_id = ? ORDER BY user_id, refund_id FOR UPDATE");
+        $this->conn->bind($stmt, str_repeat('i', count($accounts)) . 's', [...$accounts, $orderId]);
+
+        $byRefund = [];
+        foreach ($this->conn->fetchAll($stmt) as $receipt) {
+            $byRefund[$receipt['refund_id']][] = $receipt;
+        }
+
+        return array_merge([], ...array_values(array_filter($byRefund, static fn (array $receipts): bool => count($receipts) > 1)));
+    }
+
+    /**
      * A refund whose own rows disagree is answered with `refused` set, so it
-     * fails alone and the order's other refunds are still settled.
+     * fails alone and the order's other refunds are still settled. A dispatcher
+     * already holding the click lock uses current reads of both tables.
      *
      * @return list<array{refund_id: string, order_id: string, occurred_at: int, refused: ?string,
      *     pending: bool, amount: string, currency: ?string}>
      */
-    public function forOrder(int $userId, string $orderId): array
+    public function forOrder(int $userId, string $orderId, bool $lock = false): array
     {
         self::id($orderId);
+        $current = $lock ? ' LOCK IN SHARE MODE' : '';
+        $stmt = $this->conn->prepareWrite(
+            'SELECT refund_id, order_id, occurred_at, transactions FROM 202_shopify_pending_refunds'
+            . ' WHERE user_id = ? AND order_id = ? AND completed_at IS NULL ORDER BY refund_id' . $current
+        );
+        $this->conn->bind($stmt, 'is', [$userId, $orderId]);
+        $pending = $this->conn->fetchAll($stmt);
+        if ($pending === []) {
+            return [];
+        }
+
         $stmt = $this->conn->prepareWrite(
             'SELECT transaction_id, status, amount, currency FROM 202_shopify_refund_transactions WHERE user_id = ? AND order_id = ?'
+            . $current
         );
         $this->conn->bind($stmt, 'is', [$userId, $orderId]);
         $updates = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $updates[$row['transaction_id']] = ['status' => $row['status'], 'amount' => $row['amount'], 'currency' => $row['currency']];
         }
-        $stmt = $this->conn->prepareWrite(
-            'SELECT refund_id, order_id, occurred_at, transactions FROM 202_shopify_pending_refunds'
-            . ' WHERE user_id = ? AND order_id = ? AND completed_at IS NULL ORDER BY refund_id'
-        );
-        $this->conn->bind($stmt, 'is', [$userId, $orderId]);
         $result = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($pending as $row) {
             $refused = null;
             try {
                 $transactions = json_decode($row['transactions'], true, 64, JSON_THROW_ON_ERROR);

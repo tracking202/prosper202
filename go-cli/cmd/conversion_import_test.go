@@ -683,7 +683,7 @@ func TestConversionImportMapsEveryOutcome(t *testing.T) {
 		s["invalid"] != float64(1) || s["payout_imported"] != "10.00" {
 		t.Errorf("summary = %v", s)
 	}
-	if !strings.Contains(stderr, "10.00 recorded in payouts") {
+	if stderr != "" {
 		t.Errorf("stderr = %s", stderr)
 	}
 }
