@@ -1157,7 +1157,9 @@ is `server`, exit 4: the install could not get a usable answer from OpenAI,
 and no key was judged. Its hint says to wait a minute and run the same
 command again; the command's own hints (where the key is, which command
 lists ids) are attached only to the answers they are true of, a 422 naming
-the field or a 404.
+the field or a 404. A 503 to `p202 destination test --real` differs: the event
+may have reached OpenAI, which counts it, so the hint says to look in Ads
+Manager before sending another.
 
 `p202 spend sync run`, `p202 ad-connection setup`, `p202 destination test`
 and `p202 ltv payback refit` wait up to 15 minutes for their answer, as the

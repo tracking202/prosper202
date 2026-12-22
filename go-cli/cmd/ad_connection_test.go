@@ -322,7 +322,9 @@ func TestAdConnectionHintsAreForTheAnswerTheyAreTrueOf(t *testing.T) {
 }
 
 // OpenAI not reached or limiting requests is the server's failure to ask, not
-// a word about the key: the class's retry hint, never where the key is.
+// a word about the key: the class's retry hint, never where the key is. A real
+// test event is the exception: after an outage it may have been sent and
+// counted, so it is not simply sent again.
 func TestAdConnectionOpenAiOutageIsNotABadKey(t *testing.T) {
 	var status int
 	var body string
@@ -376,6 +378,12 @@ func TestAdConnectionOpenAiOutageIsNotABadKey(t *testing.T) {
 			if strings.Contains(hint, advertiserKeyWhere) || strings.Contains(hint, adConnectionListHint) ||
 				strings.Contains(hint, "--real needs") || strings.Contains(hint, destinationListHint) {
 				t.Errorf("%s, %s: a command's own hint on an outage: %q", name, c.what, hint)
+			}
+			if name == "destination test --real" && c.status == http.StatusServiceUnavailable {
+				if !strings.Contains(hint, "may have been sent") || strings.Contains(hint, c.retry) {
+					t.Errorf("%s, %s: hint = %q, want it to say the event may have been sent", name, c.what, hint)
+				}
+				continue
 			}
 			if hint == "" || hint != api.HintFor(err) {
 				t.Errorf("%s, %s: hint = %q, want the class's", name, c.what, hint)
@@ -502,6 +510,46 @@ func TestALostAnswerSaysWhatMayHaveHappenedAndHowToFindOut(t *testing.T) {
 		_, _, err := executeCommand(append(c.args, "--json")...)
 		if hint := hintFor(err); err == nil || !strings.Contains(hint, "p202 config test") || strings.Contains(hint, "may ") {
 			t.Errorf("%s, no server: err %v, hint %q, want the connection's", name, err, hint)
+		}
+	}
+}
+
+// The install's own request to OpenAI can be lost after the event went out,
+// which the server answers as OpenAI not reached: a second counted event is
+// not advised then. A rate limit, or an install that has an upgrade to run,
+// sent nothing and keeps the hint of its class.
+func TestDestinationTestRealWithNoAnswerFromOpenAIDoesNotAdviseASecondEvent(t *testing.T) {
+	status, body := 0, ""
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	const unreached = `{"error":true,"status":503,"message":"OpenAI could not be reached, so no test event was sent: no answer: Operation timed out after 15001 milliseconds. Try again in a minute.","details":{"upstream":"openai_ads","reason":"unreachable"}}`
+	for name, c := range map[string]struct {
+		args   []string
+		status int
+		body   string
+		exit   int
+		may    bool
+		want   string
+	}{
+		"no answer from OpenAI": {[]string{"--real"}, 503, unreached, ExitServer, true, "Ads Manager"},
+		"rate limit":            {[]string{"--real"}, 429, `{"error":true,"status":429,"message":"OpenAI is limiting requests, so no test event was sent.","details":{"upstream":"openai_ads","reason":"rate_limited"}}`, ExitRateLimited, false, "run the same command again"},
+		"upgrade to run":        {[]string{"--real"}, 503, `{"error":true,"status":503,"code":"upgrade_pending","message":"the database needs an upgrade"}`, ExitServer, false, "202-config/upgrade.php"},
+		"reading only":          {[]string{"--check-sent-at", "1794849228"}, 503, unreached, ExitServer, false, "run the same command again"},
+	} {
+		status, body = c.status, c.body
+		_, _, err := executeCommand(append([]string{"destination", "test", "4", "--json"}, c.args...)...)
+		hint := hintFor(err)
+		if err == nil || exitCodeForError(err) != c.exit || !strings.Contains(hint, c.want) {
+			t.Errorf("%s: err %v, exit %d, hint %q, want exit %d and %q", name, err, exitCodeForError(err), hint, c.exit, c.want)
+		}
+		if strings.Contains(hint, "may have been sent") != c.may || (c.may && strings.Contains(hint, "run the same command again")) {
+			t.Errorf("%s: hint %q, want it to say the event may have been sent: %v", name, hint, c.may)
 		}
 	}
 }
