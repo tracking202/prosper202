@@ -42,10 +42,10 @@ final class PrivacySetting
     {
     }
 
-    public static function forAccount(Connection $conn, ?int $ownerId): string
+    public static function forAccount(Connection $conn, ?int $ownerId, bool $current = false): string
     {
         try {
-            return self::forAccountOrFail($conn, $ownerId);
+            return self::forAccountOrFail($conn, $ownerId, $current);
         } catch (\Throwable $e) {
             error_log('p202 privacy: user_pref_privacy could not be read (' . $e->getMessage() . '); holding back');
 
@@ -57,16 +57,17 @@ final class PrivacySetting
      * forAccount(), but a failed read throws instead of holding back: for a
      * caller that can retry later rather than treat the failure as final.
      */
-    public static function forAccountOrFail(Connection $conn, ?int $ownerId): string
+    public static function forAccountOrFail(Connection $conn, ?int $ownerId, bool $current = false): string
     {
         $ids = [self::INSTALL_USER_ID];
         if ($ownerId !== null && $ownerId > 0 && $ownerId !== self::INSTALL_USER_ID) {
             $ids[] = $ownerId;
         }
-        $stmt = $conn->prepareRead(
-            'SELECT user_id, user_pref_privacy FROM 202_users_pref WHERE user_id IN ('
-            . implode(', ', array_fill(0, count($ids), '?')) . ')'
-        );
+        $sql = 'SELECT user_id, user_pref_privacy FROM 202_users_pref WHERE user_id IN ('
+            . implode(', ', array_fill(0, count($ids), '?')) . ')';
+        // The final dispatch check may run after the transaction took a
+        // snapshot. Read and hold the current preferences until it ends.
+        $stmt = $current ? $conn->prepareWrite($sql . ' LOCK IN SHARE MODE') : $conn->prepareRead($sql);
         $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
         $rows = $conn->fetchAll($stmt);
 

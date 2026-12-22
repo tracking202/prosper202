@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Identity;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 
 /**
@@ -148,25 +149,38 @@ final class ClickIdentity
      * cannot be taken back. Each is tried again on a lock error, then
      * thrown.
      */
-    public function withdrawIfWithheld(Connection $conn, int $clickId, int $visitTime): void
+    public function withdrawIfWithheld(Connection $conn, int $userId, int $clickId, int $visitTime): void
     {
-        if (!$this->withheld || $clickId <= 0) {
+        if (!$this->withheld || $userId <= 0 || $clickId <= 0) {
             return;
         }
+        $ledger = new MysqlConversionLedger($conn);
         if ($this->refused) {
-            self::onALockErrorAgain(
+            self::writeOwnedClickAgain(
+                $ledger,
+                $clickId,
+                $userId,
                 static fn () => ConsentRefusal::record($conn, $clickId, $visitTime)
             );
         }
-        self::onALockErrorAgain(static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId));
+        self::writeOwnedClickAgain(
+            $ledger,
+            $clickId,
+            $userId,
+            static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId)
+        );
     }
 
-    /** @param \Closure(): void $write one statement that may be run again */
-    private static function onALockErrorAgain(\Closure $write): void
+    /** @param \Closure(): void $write A refusal or withdrawal written independently under the click lock. */
+    private static function writeOwnedClickAgain(MysqlConversionLedger $ledger, int $clickId, int $userId, \Closure $write): void
     {
         for ($attempt = 1; true; $attempt++) {
             try {
-                $write();
+                $ledger->clickTransaction($clickId, $userId, static function (?array $click) use ($write): void {
+                    if ($click !== null) {
+                        $write();
+                    }
+                });
 
                 return;
             } catch (\Throwable $e) {
@@ -207,8 +221,12 @@ final class ClickIdentity
         }
         for ($attempt = 1; ; $attempt++) {
             try {
-                return $conn->transaction(
-                    fn (): ?int => $this->link($conn, new IdentityKeys($conn), $userId, $clickId, $clickTime)
+                return (new MysqlConversionLedger($conn))->clickTransaction(
+                    $clickId,
+                    $userId,
+                    fn (?array $click): ?int => $click === null
+                        ? null
+                        : $this->link($conn, new IdentityKeys($conn), $userId, $clickId, $clickTime)
                 );
             } catch (\Throwable $e) {
                 if ($attempt < self::ATTEMPTS
@@ -237,10 +255,13 @@ final class ClickIdentity
             return;
         }
         try {
-            $conn->transaction(static function () use ($conn, $clicks): void {
+            $owners = array_column($clicks, 'userId', 'clickId');
+            (new MysqlConversionLedger($conn))->clicksTransaction($owners, static function (array $held) use ($conn, $clicks): void {
                 $keys = new IdentityKeys($conn);
                 foreach ($clicks as $click) {
-                    $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
+                    if (isset($held[$click->clickId])) {
+                        $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
+                    }
                 }
             });
         } catch (\Throwable) {

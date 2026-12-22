@@ -6,12 +6,14 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Throwable;
 
 /**
  * The database half of the conversion ledger: the only code that writes a
  * click's `click_lead` and `click_payout` once the click exists.
  *
- * Every method here must run inside the transaction that holds the click's
+ * Every write here must run inside the transaction that holds the click's
  * lock (lockClick(), or clickTransaction()), taken before the transaction's
  * first plain read. The callers are MysqlConversionRepository::record()
  * and ::softDelete() and the bulk clear below; ClickValueWritersTest fails
@@ -20,6 +22,8 @@ use Prosper202\Database\Connection;
  */
 final class MysqlConversionLedger
 {
+    private const MANAGED_ROW = "(superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')";
+
     public function __construct(private Connection $conn)
     {
     }
@@ -93,6 +97,40 @@ final class MysqlConversionLedger
     public function clickTransaction(int $clickId, ?int $userId, callable $fn): mixed
     {
         return $this->conn->transaction(fn (): mixed => $fn($this->lockClick($clickId, $userId)));
+    }
+
+    /**
+     * clickTransaction() for many clicks, locked in id order as ClickRetention
+     * locks them. $fn is handed the ids that are held, as keys: a click that
+     * is gone, or has a visit of another account, is not among them.
+     *
+     * @template T
+     * @param array<int, int> $owners each click's account, by click id
+     * @param callable(array<int, true>): T $fn
+     * @return T
+     */
+    public function clicksTransaction(array $owners, callable $fn): mixed
+    {
+        return $this->conn->transaction(function () use ($owners, $fn): mixed {
+            $held = [];
+            foreach (array_chunk(array_keys($owners), 1000) as $ids) {
+                $lock = $this->conn->prepareWrite(
+                    'SELECT click_id, user_id FROM 202_clicks WHERE click_id IN ('
+                    . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY click_id FOR UPDATE'
+                );
+                $this->conn->bind($lock, str_repeat('i', count($ids)), $ids);
+                foreach ($this->conn->fetchAll($lock) as $visit) {
+                    $clickId = (int) $visit['click_id'];
+                    $held[$clickId] = ($held[$clickId] ?? true) && (int) $visit['user_id'] === $owners[$clickId];
+                }
+            }
+            $held = array_filter($held);
+            foreach (array_keys($held) as $clickId) {
+                $this->conn->holdLock('click:' . $clickId);
+            }
+
+            return $fn($held);
+        });
     }
 
     private function lockClickRow(int $clickId, ?int $userId): bool
@@ -214,9 +252,7 @@ final class MysqlConversionLedger
         }
 
         $stmt = $this->conn->prepareWrite(
-            "SELECT 1 FROM 202_conversion_logs
-             WHERE click_id = ? AND (superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')
-             LIMIT 1"
+            'SELECT 1 FROM 202_conversion_logs WHERE click_id = ? AND ' . self::MANAGED_ROW . ' LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$clickId]);
         if ($this->conn->fetchOne($stmt) !== null) {
@@ -277,6 +313,27 @@ final class MysqlConversionLedger
         $this->conn->executeUpdate($link);
 
         return $baselineId;
+    }
+
+    /**
+     * Which of the supplied lead clicks still need a legacy baseline on their next ledger write.
+     *
+     * @param list<int> $leadIds
+     * @return list<int>
+     */
+    public function leadsMissingLegacyBaseline(array $leadIds): array
+    {
+        if ($leadIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($leadIds), '?'));
+        $stmt = $this->conn->prepareWrite(
+            "SELECT DISTINCT click_id FROM 202_conversion_logs WHERE click_id IN ($placeholders) AND " . self::MANAGED_ROW
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($leadIds)), $leadIds);
+        $managed = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+
+        return array_values(array_diff($leadIds, $managed));
     }
 
     /**
@@ -463,6 +520,10 @@ final class MysqlConversionLedger
      * while it was being processed and must not be deleted. It also clears
      * the worker's failure state: the change may be what fixes the row.
      *
+     * A change of what counts ('counted_state') also tells the ad platforms
+     * that hold the sale: a restatement, or a refund that counts again
+     * (DestinationQueue::queueRestatements()).
+     *
      * @param list<int> $convIds
      */
     public function enqueue(array $convIds, string $reason): void
@@ -477,6 +538,17 @@ final class MysqlConversionLedger
             );
             $this->conn->bind($stmt, 'iis', [(int) $convId, $now, $reason]);
             $this->conn->executeUpdate($stmt);
+        }
+        if ($reason === 'counted_state' && $convIds !== []) {
+            // A failure to queue is logged and loses the restatement, never the change.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueRestatements(array_map('intval', $convIds), $now));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Conversions ' . implode(', ', array_map('intval', $convIds)) . ' changed but were not queued for their destinations\' restatements: ' . $e->getMessage());
+            }
         }
     }
 
