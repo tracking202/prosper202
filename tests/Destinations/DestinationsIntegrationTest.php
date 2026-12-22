@@ -14,8 +14,10 @@ use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
+use Prosper202\Destinations\Ga4RefundJournal;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Tests\Apps\Android\AndroidDatabase;
+use Tests\Support\ScratchDir;
 
 /**
  * Destinations against a real server: a conversion recorded through the
@@ -39,12 +41,17 @@ final class DestinationsIntegrationTest extends TestCase
 
     /** @var list<array<string, mixed>> decoded bodies the transport was handed */
     private array $bodies = [];
+    /** @var list<string> measurement IDs passed to the fake GA4 transport */
+    private array $streams = [];
     /** @var list<array<string, mixed>> answers the transport gives, in order (then 204) */
     private array $answers = [];
 
     protected function setUp(): void
     {
         $this->databaseSetUp();
+        mkdir(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds', 0700, true);
+        \Prosper202\Database\InstallId::ensure(self::$db);
+        (new Ga4RefundJournal(new Connection(self::$db)))->initialize();
         foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_clicks_site', '202_site_urls', '202_ips', '202_ips_v6', '202_consent_records', '202_click_consent_refusals'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
@@ -61,6 +68,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->campaign(31, null);
         $this->campaign(40, null, user: 2);
         $this->bodies = [];
+        $this->streams = [];
         $this->answers = [];
     }
 
@@ -69,6 +77,8 @@ final class DestinationsIntegrationTest extends TestCase
     {
         $guard = new WebhookGuard($resolver ?? static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
         $transport = function (array $options): array {
+            parse_str((string) parse_url($options[CURLOPT_URL], PHP_URL_QUERY), $query);
+            $this->streams[] = (string) ($query['measurement_id'] ?? '');
             $this->bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
 
             return (array_shift($this->answers) ?? []) + ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
@@ -130,12 +140,19 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame([], self::deliveries($off), 'a disabled destination');
         self::assertSame([], self::deliveries($foreign), 'another account\'s destination');
 
-        // A replay is a duplicate and queues nothing; a reversal is not a sale.
+        // A replay is a duplicate and queues nothing; a reversal is not a sale, but GA4 takes it as a correction
+        // where the sale is queued, and only there.
         $this->record(100, 'ORD-1');
-        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
-            'click_id' => 100, 'transaction_id' => 'ORD-1', 'reversal' => true, 'source' => 'api',
-        ], MatchMethod::CLICK_ID);
         self::assertCount(1, self::deliveries($all));
+        $refund = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'ORD-1', 'reversal' => true, 'source' => 'api',
+        ], MatchMethod::CLICK_ID)['convId'];
+        $rows = self::deliveries($all);
+        self::assertCount(2, $rows);
+        self::assertSame([(string) $refund, 'correction', 'pending'], [$rows[1]['conv_id'], $rows[1]['kind'], $rows[1]['status']]);
+        self::assertSame([], self::deliveries($other), 'a destination that does not hold the sale');
+        self::assertSame([], self::deliveries($off));
+        self::assertSame([], self::deliveries($foreign));
     }
 
     public function testTheWorkerRetriesWithBackoffThenSends(): void
@@ -247,7 +264,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->record(101, 'ORD-6');
         self::assertSame(1, $this->worker(mayBeEuropean: false)->sendDue(10, 5, time() + 1)['sent']);
 
-        self::assertSame(['198.51.100.7', ''], $this->asked, 'the click\'s address, and none for a click without one');
+        self::assertSame(['198.51.100.7', '', ''], $this->asked, 'the permitted click is checked again at handoff');
 
         self::fixture("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=1");
         $this->click(102);
@@ -342,7 +359,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->click(100);
         $this->record(100, 'ORD-20');
         self::assertSame(1, $this->worker(mayBeEuropean: false)->sendDue(10, 5, time() + 1)['sent']);
-        self::assertSame(['2001:db8::7'], $this->asked, 'the IPv6 address, not its row id');
+        self::assertSame(['2001:db8::7', '2001:db8::7'], $this->asked, 'the IPv6 address at preparation and handoff');
 
         // The real check: GeoIP cannot place a click with no address, so it is held back.
         $this->click(101);
@@ -376,8 +393,10 @@ final class DestinationsIntegrationTest extends TestCase
         $this->record(103, 'ORD-40');
         $this->worker()->sendDue(10, 5, time() + 1);
         $second = $this->record(103, 'ORD-41');
-        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
-        self::assertSame(['ORD-40', 'ORD-40'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], $this->bodies), 'GA4 counts the sale once');
+        // GA4 keeps the purchase it received first, so the replacing one is not sent again under its id.
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertSame(['ORD-40'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], $this->bodies), 'GA4 counts the sale once');
+        self::assertStringContainsString('replaces', (string) self::$db->query("SELECT last_error FROM 202_destination_deliveries WHERE conv_id = $second")->fetch_row()[0]);
         $pixel = TrafficSourcePixels::withConversionEventId(new Connection(self::$db), [], 1, 103, $second, 'ORD-41');
         self::assertSame('ORD-40', $pixel[TrafficSourcePixels::EVENT_ID], 'the browser pixel names the sale as the server event does');
 
@@ -386,7 +405,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->record(104, 'ORD-42');
         $this->record(104, 'ORD-43');
         $this->worker()->sendDue(10, 5, time() + 3);
-        self::assertSame(['ORD-42', 'ORD-43'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], array_slice($this->bodies, 2)));
+        self::assertSame(['ORD-42', 'ORD-43'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], array_slice($this->bodies, 1)));
     }
 
     public function testTheFactsCarryTheVisitorsAddressOnlyUnmaskedAndWithUserDataAndThePageTheClickCameFrom(): void
@@ -503,10 +522,10 @@ final class DestinationsIntegrationTest extends TestCase
         // 115's landing page withholds consent after the tracking template's hit gave a cookie: the same visit,
         // no new row.
         \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], $cookie, true, false)
-            ->withdrawIfWithheld($conn, 115, self::CLICK_TIME);
+            ->withdrawIfWithheld($conn, 1, 115, self::CLICK_TIME);
         // 116 was marked by its landing page id alone, and the page then withholds.
         $withheld = \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], [], true, false);
-        $withheld->withdrawIfWithheld($conn, 116, self::CLICK_TIME);
+        $withheld->withdrawIfWithheld($conn, 1, 116, self::CLICK_TIME);
         // A refusal holds for the whole visit: a later request of it that names no p202_consent (the landing
         // page's, absent meaning given) leaves its mark and gives nothing back. 119's tracking link refused.
         $page = static fn (string $lpid): \Prosper202\Identity\ClickIdentity
@@ -522,7 +541,7 @@ final class DestinationsIntegrationTest extends TestCase
         $reClick(120, [], self::CLICK_TIME + 100);
         self::assertSame([[(string) self::CLICK_TIME]], $refusals(120), 'a consenting visit takes nothing away');
         // 121's landing page withholds, and a later request of the page names no consent.
-        $withheld->withdrawIfWithheld($conn, 121, self::CLICK_TIME);
+        $withheld->withdrawIfWithheld($conn, 1, 121, self::CLICK_TIME);
         self::assertNotNull($page('c2')->attach($conn, 1, 121, self::CLICK_TIME));
         self::assertSame(1, $marked(121, self::CLICK_TIME));
         // 122 is clicked again later and refuses; the page that visit lands on names no consent.
@@ -565,13 +584,13 @@ final class DestinationsIntegrationTest extends TestCase
         // The server closes 117's holder after two idle seconds; the first try has timed out by then.
         $transient = $hold(117, 2);
         $started = microtime(true);
-        $withheld->withdrawIfWithheld(new Connection($impatient), 117, self::CLICK_TIME);
+        $withheld->withdrawIfWithheld(new Connection($impatient), 1, 117, self::CLICK_TIME);
         self::assertGreaterThan(0.9, microtime(true) - $started, 'the first try met the lock');
         unset($transient);
         $holder = $hold(118, 600);
         $thrown = null;
         try {
-            $withheld->withdrawIfWithheld(new Connection($impatient), 118, self::CLICK_TIME);
+            $withheld->withdrawIfWithheld(new Connection($impatient), 1, 118, self::CLICK_TIME);
         } catch (\Throwable $e) {
             $thrown = $e;
         }
@@ -1697,6 +1716,37 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 3)['sent']);
     }
 
+    public function testGa4BackfillCommitsExistingCorrectionsBeforeThePurchaseHandoff(): void
+    {
+        $this->click(100);
+        $sale = $this->record(100, 'BACKFILL-PURCHASE');
+        $refund = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'BACKFILL-PURCHASE', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID)['convId'];
+        $id = $this->destination();
+        self::assertSame(1, $this->worker()->backfill(1, $id, 1, time())['queued']);
+        self::assertSame([(string) $sale], array_column(self::deliveries($id), 'conv_id'));
+        $separate = self::openTestConnection();
+        try {
+            $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+            $transport = static function (array $options) use ($separate, $id, $refund): array {
+                $body = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+                self::assertSame('purchase', $body['events'][0]['name']);
+                $rows = $separate->query("SELECT status FROM 202_destination_deliveries WHERE destination_id=$id AND conv_id=$refund AND kind='correction'");
+                self::assertSame(['pending'], $rows->fetch_row(), 'correction is durable before the purchase leaves');
+                return ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
+            };
+            $conn = new Connection(self::$db);
+            $store = new DestinationStore($conn, [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
+            $worker = new DestinationQueue($conn, $store, static fn (string $ip): bool => false);
+            self::assertSame(1, $worker->sendDue(1, 10, time() + 2)['sent']);
+        } finally {
+            $separate->close();
+        }
+        self::assertSame(1, $this->worker()->sendDue(1, 10, time() + 2)['sent']);
+        self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
+    }
+
     public function testEarlierConversionsAreQueuedOnceForADestinationMadeAfterThem(): void
     {
         $this->click(100, campaign: 31);
@@ -1706,7 +1756,7 @@ final class DestinationsIntegrationTest extends TestCase
         $otherCampaign = $this->record(101, 'ORD-B2');
         $old = $this->record(102, 'ORD-B3');
         self::fixture('UPDATE 202_conversion_logs SET conv_time = ' . (time() - 5 * 86400) . " WHERE conv_id = $old");
-        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 100, 'transaction_id' => 'ORD-B1', 'reversal' => true, 'source' => 'api'], MatchMethod::CLICK_ID);
+        $refund = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 100, 'transaction_id' => 'ORD-B1', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
         $this->click(200, user: 2, campaign: 40);
         $this->record(200, 'ORD-B4', 2);
 
@@ -1716,8 +1766,31 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['queued' => 1, 'more' => false], $this->worker()->backfill(1, $id, 3, time()));
         self::assertSame([(string) $kept], array_column(self::deliveries($id), 'conv_id'), 'not the other campaign\'s, the older one, the reversal or another account\'s');
         self::assertSame(0, $this->worker()->backfill(1, $id, 3, time())['queued'], 'a conversion with a row is not queued twice');
-        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
+        // GA4 gets the sale at its full value, so the refund recorded before it went follows, in the same run, as a refund event.
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
         self::assertNotSame($otherCampaign, $kept);
+        self::assertSame('19.9', (string) $this->bodies[0]['events'][0]['params']['value']);
+        self::assertSame([[(string) $kept, 'conversion'], [(string) $refund, 'correction']], array_map(static fn (array $r): array => [$r['conv_id'], $r['kind']], self::deliveries($id)));
+        self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 2)['sent'], 'each once');
+        self::assertSame(['refund', 'ORD-B1', 4.9], [$this->bodies[1]['events'][0]['name'], $this->bodies[1]['events'][0]['params']['transaction_id'], $this->bodies[1]['events'][0]['params']['value']]);
+        // A refund that counts again after its correction was cancelled goes then; one that went is not sent twice.
+        self::assertSame(0, $this->worker()->queueRestatements([$refund], time()), 'a refund that went is left as it went');
+        // A sale takes one reversal, so the refund that counts again is another sale's.
+        $this->click(103, campaign: 31);
+        $sale = $this->record(103, 'ORD-B5');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 3)['sent']);
+        $late = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 103, 'transaction_id' => 'ORD-B5', 'reversal' => true, 'payout' => '-1.00', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+        self::assertNotSame($sale, $late);
+        self::fixture("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = $late");
+        self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 4)['sent']);
+        $row = static fn (int $convId): array => array_values(array_filter(self::deliveries($id), static fn (array $r): bool => $r['conv_id'] === (string) $convId))[0];
+        self::assertSame(['correction', 'cancelled'], [$row($late)['kind'], $row($late)['status']]);
+        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 4), 'not while it does not count');
+        self::fixture("UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = $late");
+        self::assertSame(1, $this->worker()->queueRestatements([$late], time() + 5));
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 6)['sent']);
+        self::assertSame(['refund', 'ORD-B5', 1.0], [$this->bodies[3]['events'][0]['name'], $this->bodies[3]['events'][0]['params']['transaction_id'], (float) $this->bodies[3]['events'][0]['params']['value']]);
+        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 7), 'a refund that went is left as it went');
 
         $this->expectException(\Prosper202\Destinations\DestinationInputException::class);
         $this->worker()->backfill(1, $id, 4, time());
@@ -2127,6 +2200,91 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertStringContainsString('refunded in full', (string) $held[0]['last_error']);
     }
 
+    /**
+     * A platform that takes no refund back is sent the sale's expected
+     * kept value: net of the refunds known, times one minus the refund
+     * rate, the destination's own when set, else the account's learned one.
+     */
+    public function testAConversionsApiIsSentTheExpectedKeptValue(): void
+    {
+        $store = $this->capiStore();
+        $fixed = $this->meta($store, '100000000031', ['refund_rate' => 0.1]);
+        $learned = $this->meta($store, '100000000032');
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=1, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=2,
+            status='learned', value_json='{\"rate\":0.2}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=2, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=2,
+            status='learned', value_json='{\"rate\":0.5}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        try {
+            $this->fbClick(130);
+            $this->sale(130, 'K-1', '20.00');
+            $this->fbClick(131);
+            $this->sale(131, 'K-2', '19.90');
+            $this->sale(131, 'K-2', '-4.90');
+            self::assertSame(4, $queue->sendDue(20, 5, time() + 1)['sent']);
+            $sent = [];
+            foreach ($this->capi as $r) {
+                $pixel = (string) preg_replace('~.*/(1000000000[0-9]+)/events.*~', '$1', $r['url']);
+                $sent[$pixel][$r['body']['data'][0]['event_id']] = $r['body']['data'][0]['custom_data']['value'];
+            }
+            self::assertEquals([
+                '100000000031' => ['K-1' => 18, 'K-2' => 13.5],
+                '100000000032' => ['K-1' => 16, 'K-2' => 12],
+            ], $sent, 'the destination\'s 10%, else the account\'s own learned 20% (not another account\'s 50%), after the 4.90 refund');
+        } finally {
+            self::fixture('DELETE FROM 202_learned_settings WHERE user_id IN (1, 2)');
+        }
+        self::assertNotSame([], self::deliveries($fixed));
+        self::assertNotSame([], self::deliveries($learned));
+    }
+
+    /** @return iterable<string, array{float, float}> */
+    public static function preciseRefundRates(): iterable
+    {
+        yield 'less than a basis point' => [0.00004, 9999.60];
+        yield 'between basis points' => [0.12345, 8765.50];
+        yield 'whole basis points' => [0.1234, 8766.00];
+    }
+
+    /** @dataProvider preciseRefundRates */
+    public function testMetaUsesTheConfiguredRateBeforeRoundingTheAmount(float $rate, float $expected): void
+    {
+        $store = $this->capiStore();
+        $this->meta($store, '100000000031', ['refund_rate' => $rate]);
+        $this->fbClick(130);
+        $this->sale(130, 'K-1', '10000.00');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        self::assertCount(1, $this->capi);
+        self::assertSame($expected, (float) $this->capi[0]['body']['data'][0]['custom_data']['value']);
+    }
+
+    /** @return iterable<string, array{string, mixed}> */
+    public static function refusedRefundRates(): iterable
+    {
+        yield 'above 90%' => ['meta', 0.95];
+        yield 'negative' => ['meta', -0.1];
+        yield 'a string' => ['meta', '0.1'];
+        yield 'null' => ['meta', null];
+        yield 'on GA4, which takes refunds back' => ['ga4', 0.1];
+    }
+
+    /** @dataProvider refusedRefundRates */
+    public function testARefundRateIsRefusedNotStored(string $type, mixed $rate): void
+    {
+        try {
+            if ($type === 'ga4') {
+                $this->destination(['refund_rate' => $rate]);
+            } else {
+                $this->meta($this->capiStore(), '100000000033', ['refund_rate' => $rate]);
+            }
+            self::fail('stored');
+        } catch (\Prosper202\Destinations\DestinationInputException $e) {
+            self::assertSame('settings.refund_rate', $e->field);
+        }
+        self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_destinations')->fetch_row()[0]);
+    }
+
     /** @dataProvider refundsDuringResolution */
     public function testARefundCommittedDuringResolutionPreventsSendingTheStaleSale(
         string $refund,
@@ -2350,6 +2508,833 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321)])), 'a value over 320 bytes is the value\'s');
         self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => str_repeat('a', 201)])), 'a hash over 200 is the hash\'s');
         self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
+    }
+
+    /** The refund rests on the yes its sale does, not on what the operator states; a yes that comes later sends it. */
+    public function testAGa4RefundForAPossiblyEuropeanVisitorIsSentOnlyOnTheirRecordedYes(): void
+    {
+        $id = $this->destination(['consent' => ['ad_user_data' => 'granted', 'ad_personalization' => 'granted']]);
+        $refund = static fn (int $click): array => (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => $click, 'transaction_id' => 'GA4-REFUND-' . $click, 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        foreach ([100, 101] as $click) {
+            $this->click($click);
+            $this->record($click, 'GA4-REFUND-' . $click);
+        }
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $this->bodies = [];
+        self::choice(101, 'granted');
+        $refund(100);
+        $refund(101);
+
+        $run = $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
+        self::assertSame([1, 1], [$run['sent'], $run['withheld']]);
+        [, , $silent, $yes] = self::deliveries($id);
+        self::assertSame(['withheld', DestinationQueue::NO_RECORDED_YES, 'sent'], [$silent['status'], $silent['last_error'], $yes['status']]);
+
+        self::choice(100, 'granted');
+        self::assertSame(1, $this->worker()->releaseHeldForYes(1, 100, time()));
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame(['GA4-REFUND-101', 'GA4-REFUND-100'], array_map(static fn (array $body): string => $body['events'][0]['params']['transaction_id'], $this->bodies));
+        foreach ($this->bodies as $body) {
+            self::assertSame(['refund', ['ad_user_data' => 'GRANTED']], [$body['events'][0]['name'], $body['consent']]);
+        }
+    }
+
+    /** ad_user_data taken back while the refund's request is prepared is no refusal of the click, and is seen all the same. */
+    public function testAGa4RefundIsHeldWhenTheYesStopsCoveringGoogleBeforeTheHandoff(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-RACE');
+        self::choice(100, 'granted');
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-RACE', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $queue = $this->worker(mayBeEuropean: true, resolver: static function (string $host): array {
+            self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=100, landing_page_id=1, choice='granted', source='consent_mode', created_at=2");
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertSame(DestinationQueue::NO_RECORDED_YES, self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    /** A sale held back for want of a yes, refunded meanwhile: the yes sends the sale at its full value and then the refund. */
+    public function testAYesSendsAHeldSaleAndTheRefundItGotMeanwhile(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-HELD-REFUND');
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['withheld']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-HELD-REFUND', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
+        self::assertSame([], $this->bodies);
+
+        self::choice(100, 'granted');
+        self::assertSame(1, $this->worker()->releaseHeldForYes(1, 100, time()));
+        $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
+        $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 4000);
+        self::assertSame([['purchase', 19.9], ['refund', 4.9]], array_map(
+            static fn (array $body): array => [$body['events'][0]['name'], $body['events'][0]['params']['value']],
+            $this->bodies
+        ));
+        self::assertSame(['sent', 'sent'], array_column(self::deliveries($id), 'status'));
+    }
+
+    /** @dataProvider ga4TargetChanges */
+    public function testAGa4RefundFollowsItsOriginalStreamAcrossCredentialChanges(bool $newStream): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-TARGET');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $this->bodies = [];
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-TARGET', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->store()->update(1, $id, [
+            'settings' => ['measurement_id' => $newStream ? 'G-XYZ456' : 'G-ABC123'],
+            'credentials' => ['api_secret' => 'different-test-secret'],
+        ], time());
+
+        $run = $this->worker()->sendDue(10, 5, time() + 2);
+        self::assertSame($newStream ? 0 : 1, $run['sent']);
+        self::assertSame($newStream ? 'withheld' : 'sent', self::deliveries($id)[1]['status']);
+        self::assertCount($newStream ? 0 : 1, $this->bodies);
+    }
+
+    public static function ga4TargetChanges(): iterable
+    {
+        yield 'changed stream' => [true];
+        yield 'same stream and rotated credential' => [false];
+    }
+
+    public function testAGa4RefundIsSentWhenTheSaleSummaryWasTooLongToKeep(): void
+    {
+        $params = [];
+        foreach (range(1, 20) as $i) {
+            $params[str_pad('p' . $i, 40, 'x')] = 'click_id';
+        }
+        $id = $this->destination(['params' => $params]);
+        $this->click(100);
+        $this->record(100, 'GA4-LONG-SUMMARY');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $kept = json_decode((string) self::$db->query("SELECT summary FROM 202_destination_deliveries WHERE destination_id = $id")->fetch_row()[0], true);
+        self::assertIsArray($kept);
+        self::assertSame(['correction_target', 'ga4_purchase'], array_keys($kept));
+        self::assertSame('GA4-LONG-SUMMARY', $kept['ga4_purchase']['transaction_id']);
+        self::assertSame(hash('sha256', 'p202.100'), $kept['ga4_purchase']['client_fingerprint']);
+        $this->bodies = [];
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-LONG-SUMMARY', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame('sent', self::deliveries($id)[1]['status']);
+        self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
+    }
+
+    public function testGa4NeverRefundsASecondProvidersSaleThatWasNotSent(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $common = ['click_id' => 100, 'transaction_id' => 'SAME-RECEIPT'];
+        $first = $repo->record(1, $common + ['source' => 'zaxaa', 'payout' => '47'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $second = $repo->record(1, $common + ['source' => 'jvzoo', 'payout' => '30'], MatchMethod::CLICK_ID);
+        self::assertNotSame($first['convId'], $second['convId']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['withheld']);
+        $repo->record(1, $common + ['source' => 'jvzoo', 'payout' => '-30', 'reversal' => true], MatchMethod::CLICK_ID);
+        $this->worker()->sendDue(10, 5, time() + 2);
+        self::assertCount(1, $this->bodies, 'a different provider never refunds the sent purchase');
+        self::assertSame(['sent', 'withheld', 'cancelled'], array_column(self::deliveries($id), 'status'));
+
+        $repo->record(1, $common + ['source' => 'zaxaa', 'payout' => '-47', 'reversal' => true], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame(47, $this->bodies[1]['events'][0]['params']['value']);
+    }
+
+    public function testGa4RefundKeepsTheDispatchedOrderIdAfterAnOlderSaleIsDeleted(): void
+    {
+        $this->destination();
+        $this->campaign(32, null, mode: 'replace');
+        $this->click(100, campaign: 32);
+        $original = $this->record(100, 'ORIGINAL-ORDER');
+        $this->record(100, 'REPLACEMENT-ORDER');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame('ORIGINAL-ORDER', $this->bodies[0]['events'][0]['params']['transaction_id']);
+
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $repo->softDelete($original, 1);
+        $repo->record(1, ['click_id' => 100, 'source' => 'api', 'transaction_id' => 'REPLACEMENT-ORDER',
+            'payout' => '-4.90', 'reversal' => true], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame('ORIGINAL-ORDER', $this->bodies[1]['events'][0]['params']['transaction_id']);
+    }
+
+    /** @dataProvider ga4PreviousRefundOutcomes */
+    public function testGa4WillNotDeductADeletedRefundAgain(int $httpStatus): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'REBOOK-ORDER');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $refund = ['click_id' => 100, 'source' => 'api', 'transaction_id' => 'REBOOK-ORDER',
+            'payout' => '-4.90', 'reversal' => true, 'reverses_partially' => true];
+        $first = $repo->record(1, $refund + ['reversal_ref' => 'first'], MatchMethod::CLICK_ID);
+        $this->answers[] = ['status' => $httpStatus];
+        $this->worker()->sendDue(10, 5, time() + 2);
+        $repo->softDelete((int) $first['convId'], 1);
+        $repo->record(1, $refund + ['reversal_ref' => 'replacement'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertCount(2, $this->bodies, 'no replacement refund left the queue');
+        self::assertStringContainsString('reconcile', self::deliveries($id)[2]['last_error']);
+
+        $repo->record(1, $refund + ['reversal_ref' => 'second-partial'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertCount(3, $this->bodies, 'a distinct live partial has room under both totals');
+    }
+
+    public static function ga4PreviousRefundOutcomes(): iterable
+    {
+        yield 'delivered' => [204];
+        yield 'unconfirmed' => [502];
+    }
+
+    public function testGa4WithholdsTheRefundWhenClientSourceChangesDuringResolution(): void
+    {
+        $id = $this->destination(['client_id_source' => 'c1']);
+        $this->click(100);
+        self::fixture("INSERT INTO 202_tracking_c1 SET c1='first-browser' ON DUPLICATE KEY UPDATE c1='first-browser'");
+        $browser = (int) self::$db->query("SELECT c1_id FROM 202_tracking_c1 WHERE c1='first-browser' LIMIT 1")->fetch_row()[0];
+        self::assertGreaterThan(0, $browser);
+        self::fixture("INSERT INTO 202_clicks_tracking (click_id,c1_id) VALUES (100,$browser) ON DUPLICATE KEY UPDATE c1_id=$browser");
+        $this->record(100, 'BROWSER-SALE');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame('first-browser', $this->bodies[0]['client_id']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'BROWSER-SALE', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $queue = $this->worker(resolver: function (string $host) use ($id): array {
+            $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-ABC123', 'client_id_source' => 'click']], time());
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['withheld']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public function testGa4RebuildsTheRefundAfterACustomerMergeDuringResolution(): void
+    {
+        $id = $this->destination(['send_user_data' => true, 'user_id_source' => 'customer']);
+        $this->click(100);
+        $sale = $this->record(100, 'MERGED-CUSTOMER-SALE');
+        self::fixture("INSERT INTO 202_customers (customer_id,user_id,primary_ref,first_seen_time,last_activity_time,created_at,updated_at)
+            VALUES (9,1,'customer-9',1,1,1,1), (10,1,'customer-10',1,1,1,1)");
+        self::fixture("UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=$sale");
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame('p202c.9', $this->bodies[0]['user_id']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'MERGED-CUSTOMER-SALE', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $queue = $this->worker(resolver: static function (string $host): array {
+            (new \Api\V3\Controllers\LtvController(self::$db, 1))->mergeCustomer(10, ['source_customer_id' => 9]);
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(0, (int) self::deliveries($id)[1]['attempts']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['sent']);
+        self::assertSame('p202c.10', $this->bodies[1]['user_id']);
+    }
+
+    public function testGa4DoesNotRefundInACurrencyDifferentFromTheSentPurchase(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $sale = $this->record(100, 'RELABELLED-CURRENCY');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $refund = (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'RELABELLED-CURRENCY', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $refundId = (int) $refund['convId'];
+        $queue = $this->worker(resolver: static function (string $host) use ($sale, $refundId): array {
+            self::fixture("UPDATE 202_conversion_logs SET currency='EUR' WHERE conv_id IN ($sale,$refundId)");
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['withheld']);
+        self::assertStringContainsString('reported currency', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    /** @dataProvider restoredRefundOutcomes */
+    public function testWorkerFirstAfterRestoringThePendingRefund(int $response, bool $confirmSent): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'RESTORED');
+        $now = time() + 5;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $refund = ['click_id' => 100, 'source' => 'api', 'transaction_id' => 'RESTORED',
+            'payout' => '-4.90', 'reversal' => true, 'reverses_partially' => true];
+        $repo->record(1, $refund + ['reversal_ref' => 'first'], MatchMethod::CLICK_ID);
+        $query = "SELECT delivery_id, summary FROM 202_destination_deliveries WHERE destination_id=$id AND kind='correction' ORDER BY delivery_id LIMIT 1";
+        $delivery = (int) self::$db->query($query)->fetch_assoc()['delivery_id'];
+        self::fixture('CREATE TEMPORARY TABLE before_send AS SELECT * FROM 202_destination_deliveries');
+        $this->answers[] = ['status' => $response];
+        $this->worker()->sendDue(10, 5, $now);
+        self::assertCount(2, $this->bodies);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM before_send');
+        self::fixture('DROP TEMPORARY TABLE before_send');
+
+        $worker = $this->worker();
+        $worker->sendDue(10, 5, $now + 60);
+        self::assertCount($response === 400 ? 3 : 2, $this->bodies, 'only the known rejection is safe to retry');
+        self::assertSame($response === 0 ? 'failed' : 'sent', self::deliveries($id)[1]['status']);
+        self::assertSame(0, $worker->resend(1, $id, $delivery, 'failed', $now)['queued']);
+        self::assertSame(0, $worker->resend(1, $id, null, 'failed', $now)['queued']);
+        $worker->backfill(1, $id, 1, $now);
+        self::assertSame(0, $worker->sendDue(10, 5, $now + 120)['sent']);
+        if ($response === 0) {
+            $receipt = json_decode(self::$db->query($query)->fetch_assoc()['summary'], true)['ga4_refund']['receipt'];
+            $journal = new Ga4RefundJournal(new Connection(self::$db));
+            $refusal = null;
+            try {
+                $journal->reconcile(2, $delivery, $receipt, false);
+            } catch (\RuntimeException $e) {
+                $refusal = $e;
+            }
+            self::assertNotNull($refusal, 'another account cannot release the hold');
+            self::assertStringContainsString('unconfirmed receipt', $refusal->getMessage());
+            $journal->reconcile(1, $delivery, $receipt, $confirmSent);
+            self::assertSame($confirmSent ? 0 : 1, $worker->sendDue(10, 5, $now + 180)['sent']);
+            self::assertSame(0, $worker->sendDue(10, 5, $now + 181)['sent']);
+        }
+        $repo->record(1, $refund + ['reversal_ref' => 'second'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 240)['sent']);
+        self::assertCount($response === 400 || ($response === 0 && !$confirmSent) ? 4 : 3, $this->bodies);
+    }
+
+    public static function restoredRefundOutcomes(): iterable
+    {
+        yield 'receipt confirmed' => [204, true];
+        yield 'uncertain then confirmed' => [0, true];
+        yield 'uncertain then verified unsent' => [0, false];
+        yield 'definite rejection' => [400, false];
+    }
+
+    public function testRestoredFailedDeliveryRequiresTheMostRecentAttemptForReconciliation(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'OLD-FAILURE');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'OLD-FAILURE', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->answers = [['status' => 0], ['status' => 0]];
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['failed']);
+        $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$id AND kind='correction'")->fetch_row()[0];
+        $journal = new Ga4RefundJournal(new Connection(self::$db));
+        $first = $journal->inspect(1, $delivery)['refund']['receipt'];
+        self::fixture('CREATE TEMPORARY TABLE old_failure AS SELECT * FROM 202_destination_deliveries');
+        $journal->reconcile(1, $delivery, $first, false);
+        self::assertSame(1, $worker->sendDue(10, 5, $now + 60)['failed']);
+        $second = $journal->inspect(1, $delivery)['refund']['receipt'];
+        self::assertNotSame($first, $second);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM old_failure');
+        self::fixture('DROP TEMPORARY TABLE old_failure');
+        $journal = new Ga4RefundJournal(new Connection(self::$db));
+        self::assertSame($second, $journal->inspect(1, $delivery)['refund']['receipt']);
+        $refusal = null;
+        try {
+            $journal->reconcile(1, $delivery, $first, false);
+        } catch (\RuntimeException $e) {
+            $refusal = $e;
+        }
+        self::assertNotNull($refusal, 'old attempt released a later handoff');
+        self::assertStringContainsString('receipt changed', $refusal->getMessage());
+        $journal->reconcile(1, $delivery, $second, true);
+        self::assertSame('sent', self::deliveries($id)[1]['status']);
+        self::assertSame(0, $worker->sendDue(10, 5, $now + 120)['sent']);
+        self::assertCount(3, $this->bodies);
+    }
+
+    public static function ga4UnavailableHistories(): iterable
+    {
+        foreach (self::ga4PreviousRefundOutcomes() as $outcome => [$status]) {
+            yield "$outcome, missing mount" => [$status, null];
+            yield "$outcome, empty map" => [$status, '{}'];
+            yield "$outcome, empty list" => [$status, '[]'];
+        }
+    }
+
+    /** @dataProvider ga4UnavailableHistories */
+    public function testUnavailableJournalDoesNotAuthorizeARestoredRefund(int $status, ?string $damage): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'MOUNT');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'MOUNT', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        self::fixture('CREATE TEMPORARY TABLE pre_mount AS SELECT * FROM 202_destination_deliveries');
+        $this->answers[] = ['status' => $status];
+        $worker->sendDue(10, 5, $now);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_mount');
+        self::fixture('DROP TEMPORARY TABLE pre_mount');
+        $root = getenv('P202_SERVER_STATE_DIR');
+        if ($damage === null) {
+            rename($root . '/ga4-refunds', $root . '/offline');
+            mkdir($root . '/ga4-refunds', 0700);
+        } else {
+            $locks = glob($root . '/ga4-refunds/*.lock');
+            self::assertCount(1, $locks);
+            $path = substr($locks[0], 0, -5);
+            self::assertFileExists($path);
+            self::assertSame(strlen($damage), file_put_contents($path, $damage));
+        }
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 60)['withheld']);
+        self::assertStringContainsString('journal', self::deliveries($id)[1]['last_error']);
+        self::assertCount(2, $this->bodies);
+    }
+
+    public static function incompletePartialHistories(): iterable
+    {
+        foreach (self::ga4PreviousRefundOutcomes() as $outcome => [$status]) {
+            foreach (['stale purchase', 'missing purchase and lock', 'stale directory', 'missing proof'] as $damage) {
+                yield "$outcome, $damage" => [$status, $damage];
+            }
+        }
+    }
+
+    /** @dataProvider incompletePartialHistories */
+    public function testRestoredSecondPartialRequiresLatestReceipt(int $status, string $damage): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $order = ['click_id' => 100, 'transaction_id' => 'STALE', 'source' => 'shopify', 'currency' => 'USD'];
+        $repo->record(1, $order + ['payout' => '19.90'], MatchMethod::CLICK_ID);
+        $now = time() + 5;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $refund = ['reversal' => true, 'reverses_partially' => true] + $order;
+        $repo->record(1, $refund + ['reversal_ref' => 'A', 'payout' => '-1.00'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $root = getenv('P202_SERVER_STATE_DIR');
+        $locks = glob($root . '/ga4-refunds/*.lock');
+        self::assertCount(1, $locks);
+        $path = substr($locks[0], 0, -5);
+        $first = file_get_contents($path);
+        $firstLock = file_get_contents($locks[0]);
+        $repo->record(1, $refund + ['reversal_ref' => 'B', 'payout' => '-2.00'], MatchMethod::CLICK_ID);
+        self::fixture('CREATE TEMPORARY TABLE pre_second AS SELECT * FROM 202_destination_deliveries');
+        $this->answers[] = ['status' => $status];
+        $this->worker()->sendDue(10, 5, $now);
+        self::assertCount(3, $this->bodies);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_second');
+        self::fixture('DROP TEMPORARY TABLE pre_second');
+        if ($damage === 'missing purchase and lock') {
+            ScratchDir::clear($root . '/ga4-refunds', basename($path) . '{,.lock}');
+            self::assertFileDoesNotExist($path);
+            self::assertFileDoesNotExist($locks[0]);
+        } elseif ($damage === 'missing proof') {
+            self::assertFileExists($root . '/ga4-refund-proofs/' . basename($path));
+            ScratchDir::clear($root . '/ga4-refund-proofs', basename($path));
+            self::assertFileDoesNotExist($root . '/ga4-refund-proofs/' . basename($path));
+        } else {
+            file_put_contents($path, $first);
+            if ($damage === 'stale directory') {
+                file_put_contents($locks[0], $firstLock);
+            }
+        }
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 60)['withheld']);
+        self::assertStringContainsString('journal', self::deliveries($id)[2]['last_error']);
+        self::assertCount(3, $this->bodies);
+    }
+
+    public function testGa4DoesNotRefundACustomLeadEvent(): void
+    {
+        $id = $this->destination(['event_name' => 'generate_lead']);
+        $this->click(100);
+        $this->record(100, 'CUSTOM-LEAD');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'CUSTOM-LEAD', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['withheld']);
+        self::assertStringContainsString('purchase', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame('generate_lead', $this->bodies[0]['events'][0]['name']);
+    }
+
+    public function testMissingSharedJournalWithholdsOnlyTheGa4Refund(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'NO-JOURNAL');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'NO-JOURNAL', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        rename(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds', getenv('P202_SERVER_STATE_DIR') . '/offline');
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['withheld']);
+        self::assertStringContainsString('journal', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    /** @dataProvider ga4RefundFailures */
+    public function testGa4RefundDistinguishesAnUnconfirmedDeliveryFromARejection(int $status, bool $unconfirmed): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-OUTCOME');
+        $now = time() + 2;
+        $queue = $this->worker();
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-OUTCOME', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $this->answers[] = ['status' => $status, 'error' => $status === 0 ? 'timed out' : null];
+
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['failed']);
+        $correction = self::deliveries($id)[1];
+        self::assertSame($unconfirmed, str_starts_with($correction['last_error'], Ga4Destination::REFUND_UNCONFIRMED));
+        self::assertSame($status === 0 ? null : $status, $correction['last_status_code'] === null ? null : (int) $correction['last_status_code']);
+        self::assertSame(0, $queue->sendDue(10, 5, $now + 86400)['sent']);
+        self::assertSame(['purchase', 'refund'], array_map(static fn (array $body): string => $body['events'][0]['name'], $this->bodies));
+
+        $deliveryId = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id = $id AND kind = 'correction'")->fetch_row()[0];
+        self::assertSame($unconfirmed ? 0 : 1, $queue->resend(1, $id, $deliveryId, 'failed', $now + 86400)['queued']);
+        self::assertSame($unconfirmed ? 0 : 1, $queue->sendDue(10, 5, $now + 86400)['sent']);
+    }
+
+    public static function ga4RefundFailures(): iterable
+    {
+        yield 'lost response' => [0, true];
+        yield 'upstream error' => [502, true];
+        yield 'explicit rate limit' => [429, false];
+    }
+
+    public function testGa4RetriesARefundThatFailedBeforeTransport(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-BEFORE-HANDOFF');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-BEFORE-HANDOFF', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+
+        self::assertSame(1, $this->worker(resolver: static fn (string $host): array => [])->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, (int) self::deliveries($id)[1]['next_attempt_at'])['sent']);
+        self::assertSame('refund', $this->bodies[1]['events'][0]['name']);
+    }
+
+    public function testGa4RefundCanSurviveLosingItsWorkerBeforeTheResultIsStored(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-INTERRUPTED');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-INTERRUPTED', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+
+        $workerDb = self::openTestConnection();
+        $transportStarted = false;
+        try {
+            $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+            $transport = static function (array $options) use ($workerDb, $id, &$transportStarted): array {
+                $body = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+                self::assertSame('refund', $body['events'][0]['name']);
+                self::assertSame(Ga4Destination::REFUND_HANDOFF, self::deliveries($id)[1]['last_error'], 'the reservation is visible to another connection');
+                $transportStarted = true;
+                $workerDb->close();
+
+                return ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
+            };
+            $conn = new Connection($workerDb);
+            $store = new DestinationStore($conn, [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
+            $queue = new DestinationQueue($conn, $store, static fn (string $ip): bool => false);
+            try {
+                $queue->sendDue(10, 5, $now);
+                self::fail('the worker cannot record a result after losing its database connection');
+            } catch (\Error $e) {
+                self::assertStringContainsString('already closed', $e->getMessage());
+            }
+        } finally {
+            if (!$transportStarted) {
+                $workerDb->close();
+            }
+        }
+        self::assertTrue($transportStarted);
+        self::assertSame('failed', self::deliveries($id)[1]['status']);
+        self::assertSame(0, $this->worker()->sendDue(10, 5, $now + 86400)['sent']);
+        self::assertCount(1, $this->bodies, 'the recovered worker sent no additional event');
+    }
+
+    public function testGa4RebuildsTheRefundWhenOptionalCustomerIdIsTurnedOffBeforeHandoff(): void
+    {
+        $id = $this->destination(['send_user_data' => true, 'user_id_source' => 'customer']);
+        $this->click(100);
+        $sale = $this->record(100, 'GA4-REFUND-USER-ID');
+        self::fixture("INSERT INTO 202_customers SET customer_id=9, user_id=1, primary_ref='customer-9', first_seen_time=1,
+            last_activity_time=1, created_at=1, updated_at=1");
+        self::fixture("UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=$sale");
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame('p202c.9', $this->bodies[0]['user_id']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-USER-ID', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $queue = $this->worker(resolver: function (string $host) use ($id): array {
+            $this->store()->update(1, $id, ['settings' => [
+                'measurement_id' => 'G-ABC123', 'user_id_source' => 'customer', 'send_user_data' => false,
+            ]], time());
+
+            return ['203.0.113.10'];
+        });
+
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies, 'only the purchase was handed off');
+        self::assertSame(0, (int) self::deliveries($id)[1]['attempts']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['sent']);
+        self::assertSame('refund', $this->bodies[1]['events'][0]['name']);
+        self::assertArrayNotHasKey('user_id', $this->bodies[1]);
+    }
+
+    public function testSubCentRefundCannotIncreaseTheReportedDeduction(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'FRACTION');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'FRACTION', 'reversal' => true,
+            'payout' => '-1.005', 'reverses_partially' => true, 'reversal_ref' => 'fractional',
+        ], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['withheld']);
+        self::assertStringContainsString('precision', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public static function partialRefundAmounts(): iterable
+    {
+        yield 'KWD partial' => ['KWD', '19.900', '1.005', '2.005'];
+        yield 'KWD exact total' => ['KWD', '19.900', '9.945', '9.955'];
+        yield 'KWD reverse order' => ['KWD', '19.900', '9.955', '9.945'];
+        yield 'KWD purchase' => ['KWD', '19.901', '9.945', '9.956'];
+        yield 'JPY' => ['JPY', '19', '9', '10'];
+        yield 'USD' => ['USD', '19.90', '9.94', '9.96'];
+    }
+
+    /** @dataProvider partialRefundAmounts */
+    public function testRefundsPreserveCurrencyPrecisionAcrossRestore(
+        string $currency,
+        string $purchase,
+        string $first,
+        string $second
+    ): void
+    {
+        self::fixture("UPDATE 202_users_pref SET user_account_currency='$currency' WHERE user_id=1");
+        $id = $this->destination();
+        $this->click(100);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $order = ['click_id' => 100, 'source' => 'shopify', 'transaction_id' => 'DIGITS', 'currency' => $currency];
+        $repo->record(1, $order + ['payout' => $purchase], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
+        foreach ([$first, $second] as $key => $amount) {
+            $repo->record(1, $order + [
+                'reversal' => true, 'reverses_partially' => true, 'reversal_ref' => 'part-' . $key,
+                'payout' => '-' . $amount,
+            ], MatchMethod::CLICK_ID);
+            if ($key === 0) {
+                self::fixture('CREATE TEMPORARY TABLE pre_digits AS SELECT * FROM 202_destination_deliveries');
+            }
+            self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
+            if ($key === 0) {
+                self::fixture('DELETE FROM 202_destination_deliveries');
+                self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_digits');
+                self::fixture('DROP TEMPORARY TABLE pre_digits');
+                $this->worker()->sendDue(10, 5, time() + 60);
+                self::assertCount(2, $this->bodies);
+            }
+        }
+
+        self::assertCount(3, $this->bodies);
+        foreach ([$purchase, $first, $second] as $offset => $amount) {
+            $params = $this->bodies[$offset]['events'][0]['params'];
+            self::assertSame($currency, $params['currency']);
+            self::assertSame((float) $amount, (float) $params['value']);
+        }
+        $rows = self::$db->query("SELECT summary FROM 202_destination_deliveries WHERE destination_id=$id
+            AND kind='correction' ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
+        foreach ([$first, $second] as $offset => $amount) {
+            $receipt = json_decode($rows[$offset]['summary'], true, 8, JSON_THROW_ON_ERROR)['ga4_refund'];
+            self::assertSame(\Prosper202\Conversion\Ledger\Amount::toUnits($amount), $receipt['units']);
+        }
+    }
+
+    public function testChangedVisitorAddressRebuildsAnOtherwiseAllowedPurchase(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'LATE-ADDRESS');
+        $queue = $this->worker(resolver: static function (string $host): array {
+            self::fixture("INSERT INTO 202_ips SET ip_id=50, ip_address='198.51.100.7'");
+            self::fixture('INSERT INTO 202_clicks_advance SET click_id=100, ip_id=50');
+            return ['203.0.113.10'];
+        });
+        $now = time() + 5;
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertSame([], $this->bodies);
+        self::assertSame(0, (int) self::deliveries($id)[0]['attempts']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 5)['sent']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public function testRegionalPrivacyUsesLatestAddressWhenHandingOffPurchase(): void
+    {
+        self::fixture("UPDATE 202_users_pref SET user_pref_privacy='eu' WHERE user_id=1");
+        self::fixture("INSERT INTO 202_ips SET ip_id=50, ip_address='198.51.100.7'");
+        self::fixture('INSERT INTO 202_clicks_advance SET click_id=100, ip_id=50');
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'LATE-REGION');
+        $resolver = static function (string $host): array {
+            self::fixture("UPDATE 202_ips SET ip_address='198.51.100.8' WHERE ip_id=50");
+            return ['203.0.113.10'];
+        };
+        $worker = new DestinationQueue(new Connection(self::$db), $this->store($resolver),
+            static fn (string $ip): bool => $ip === '198.51.100.8');
+        self::assertSame(1, $worker->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertStringContainsString('privacy setting', self::deliveries($id)[0]['last_error']);
+        self::assertSame([], $this->bodies);
+    }
+
+    public function testChangedMeasurementIdRebuildsThePurchaseBeforeDispatch(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'NEW-STREAM');
+        $worker = $this->worker(resolver: function (string $host) use ($id): array {
+            $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-DEF456']], time());
+            return ['203.0.113.10'];
+        });
+        $now = time() + 2;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['retrying']);
+        self::assertSame([], $this->bodies);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 5)['sent']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(['G-DEF456'], $this->streams);
+    }
+
+    public static function privacyOwners(): iterable
+    {
+        yield 'installation' => [1];
+        yield 'owning account' => [2];
+    }
+
+    /** @dataProvider privacyOwners */
+    public function testPrivacyChangeDuringResolutionWithholdsPurchaseAndRefund(int $privacyOwner): void
+    {
+        $id = $this->destination(user: 2);
+        $this->click(100, user: 2, campaign: 40);
+        $this->record(100, 'LATE-PRIVACY', 2);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(2, [
+            'click_id' => 100, 'transaction_id' => 'LATE-PRIVACY', 'reversal' => true, 'payout' => '-2.00', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $other = self::openTestConnection();
+        try {
+            $worker = $this->worker(resolver: static function (string $host) use ($other, $privacyOwner): array {
+                self::assertTrue($other->query("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=$privacyOwner"));
+                return ['203.0.113.10'];
+            });
+            $run = $worker->sendDue(10, 5, time() + 2);
+            self::assertSame(0, $run['sent']);
+            self::assertSame('withheld', self::deliveries($id)[0]['status']);
+            self::assertStringContainsString('privacy setting', self::deliveries($id)[0]['last_error']);
+            self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 120)['sent']);
+            self::assertSame([], $this->bodies);
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testFinalPrivacyReadSeesAnUpdateAfterTheTransactionSnapshot(): void
+    {
+        self::fixture('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $conn = new Connection(self::$db);
+        $other = self::openTestConnection();
+        try {
+            $conn->transaction(static function () use ($conn, $other): void {
+                self::assertSame('disabled', \Prosper202\Http\PrivacySetting::forAccount($conn, 2));
+                self::assertTrue($other->query("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=1"));
+                self::assertSame('disabled', \Prosper202\Http\PrivacySetting::forAccount($conn, 2));
+                self::assertSame('all', \Prosper202\Http\PrivacySetting::forAccount($conn, 2, current: true));
+            });
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testGa4RechecksTheSaleBeforeHandingOffThePurchase(): void
+    {
+        $id = $this->destination();
+        $this->fbClick(131);
+        $sale = $this->sale(131, 'GA4-CHANGED-BEFORE-HANDOFF', '19.90');
+        $changed = false;
+        $queue = $this->worker(resolver: static function (string $host) use ($sale, &$changed): array {
+            self::fixture("UPDATE 202_conversion_logs SET deleted=1 WHERE conv_id=$sale");
+            $changed = true;
+            return ['203.0.113.10'];
+        });
+        $run = $queue->sendDue(20, 5, time() + 1);
+
+        self::assertTrue($changed);
+        self::assertSame(0, $run['sent']);
+        self::assertSame([], $this->bodies);
+        self::assertSame('pending', self::deliveries($id)[0]['status']);
     }
 
     public function testWithdrawalDuringPreparationWithholdsDispatch(): void

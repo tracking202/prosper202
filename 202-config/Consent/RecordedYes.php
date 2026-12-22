@@ -92,4 +92,26 @@ final class RecordedYes
 
         return ['ad_user_data' => 'granted'] + ($signals['ad_personalization'] === 'denied' ? ['ad_personalization' => 'denied'] : []);
     }
+
+    /**
+     * Google's consent signals as they are sent, GRANTED or DENIED: those of
+     * $recorded (signals()) when there is one, else what the destination
+     * states. A signal neither names is not in it.
+     *
+     * @param array<string, string>|null $recorded
+     * @param array<string, mixed> $settings
+     * @return array<string, string>
+     */
+    public static function sent(?array $recorded, array $settings): array
+    {
+        $signals = [];
+        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
+            $value = $recorded !== null ? ($recorded[$signal] ?? null) : ($settings['consent'][$signal] ?? null);
+            if (is_string($value)) {
+                $signals[$signal] = strtoupper($value);
+            }
+        }
+
+        return $signals;
+    }
 }

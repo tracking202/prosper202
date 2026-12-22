@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Consent;
 
+use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -22,7 +24,8 @@ final class ConsentRecords
      * Record one choice. The notice is kept only when it is one the account
      * showed: its current wording (stored now, once) or a wording stored
      * before. A hash the page sent that is neither is not one the record can
-     * show, so the record names none.
+     * show, so the record names none. Returns false if the account's click
+     * no longer exists on this landing page.
      */
     public function record(
         int $userId,
@@ -32,18 +35,38 @@ final class ConsentRecords
         string $source,
         ?string $noticeHash,
         int $now
-    ): void {
+    ): bool {
         if (!in_array($choice, ConsentIntake::CHOICES, true) || !in_array($source, ConsentIntake::SOURCES, true)) {
             throw new \InvalidArgumentException('Not a consent choice or source: ' . $choice . ' / ' . $source);
         }
-        $notice = $noticeHash !== null ? $this->knownNotice($userId, $noticeHash, $now) : null;
-        $stmt = $this->conn->prepareWrite(
-            'INSERT INTO `' . TableRegistry::CONSENT_RECORDS . '`'
-            . ' (user_id, click_id, landing_page_id, choice, source, notice_hash, created_at)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?)'
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $click) use ($userId, $clickId, $landingPageId, $choice, $source, $noticeHash, $now): bool {
+                if ($click === null || !$this->isOnLandingPage($clickId, $landingPageId)) {
+                    return false;
+                }
+                $notice = $noticeHash !== null ? $this->knownNotice($userId, $noticeHash, $now) : null;
+                $stmt = $this->conn->prepareWrite(
+                    'INSERT INTO `' . TableRegistry::CONSENT_RECORDS . '`'
+                    . ' (user_id, click_id, landing_page_id, choice, source, notice_hash, created_at)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?)'
+                );
+                $this->conn->bind($stmt, 'iiisssi', [$userId, $clickId, $landingPageId, $choice, $source, $notice, $now]);
+                $this->conn->executeUpdate($stmt);
+
+                return true;
+            }
         );
-        $this->conn->bind($stmt, 'iiisssi', [$userId, $clickId, $landingPageId, $choice, $source, $notice, $now]);
-        $this->conn->executeUpdate($stmt);
+    }
+
+    private function isOnLandingPage(int $clickId, int $landingPageId): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT c.landing_page_id FROM ' . LatestVisit::of('?') . ' AS c');
+        $this->conn->bind($stmt, 'i', [$clickId]);
+        $visit = $this->conn->fetchOne($stmt);
+
+        return $visit !== null && (int) $visit['landing_page_id'] === $landingPageId;
     }
 
     /**

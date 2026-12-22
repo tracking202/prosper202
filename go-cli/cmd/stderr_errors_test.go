@@ -20,7 +20,7 @@ var printedFailures = map[string]struct {
 	why   string
 }{
 	"campaign_urls.go": {1, "one line per campaign of a bulk update; the command still returns the failure"},
-	"crud.go":          {6, "one line per id of a bulk delete, archive or URL fetch; the command still returns the failure"},
+	"crud.go":          {1, "tracker URL fetch failures by row"},
 	"shell.go":         {5, "the interactive shell prints a command's error and reads the next command"},
 }
 

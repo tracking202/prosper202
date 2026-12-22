@@ -87,6 +87,9 @@ var dataImportCmd = &cobra.Command{
 					if len(failures) > 0 {
 						refused = fmt.Sprintf(", %d refused before it (%s)", len(failures), describeImportFailures(failures))
 					}
+					if len(changeIDs) > 0 {
+						refused += ", confirmed proposals: " + strings.Join(changeIDs, ", ")
+					}
 					stopped := fmt.Errorf("import failed at record %d of %d (%d imported and %d staged before it%s, the rest not attempted): %w",
 						i+1, len(records), imported, staged, refused, err)
 					return importStoppedHint(stopped, err, entity, i+1, len(records), imported+staged, failures)
@@ -305,6 +308,17 @@ func mayExistNote(entity string, failures []importFailure) string {
 // instead. A create that failed with a 5xx or on the connection may have
 // been written, so the record is looked up first.
 func importStoppedHint(stopped, err error, entity string, at, total, sent int, failures []importFailure) error {
+	if api.IsTargetRefusal(err) {
+		next := append(failureRecords(failures), rangeOf(at, total)...)
+		resume := fmt.Sprintf("Exclude confirmed imports and proposals. After fixing any refusals, retry only the missing entries from %s.", recordsNamed(next))
+		if api.IsTargetWriteUnconfirmed(err) {
+			resume = fmt.Sprintf("Verify whether record %d or its proposal already exists first. ", at) + resume
+		}
+		if note := mayExistNote(entity, failures); note != "" {
+			resume += " " + note
+		}
+		return targetBatchStop{stopped, resume}
+	}
 	if sent == 0 && len(failures) == 0 {
 		if note := mayExistNote(entity, []importFailure{{record: at, err: err}}); note != "" {
 			return withHint(stopped, "%s", strings.TrimSpace(rawHintFor(err)+" "+note))

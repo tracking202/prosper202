@@ -810,6 +810,27 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::assertStringNotContainsString('Delivery log', $html);
     }
 
+    public function testTheLogOffersReconciliationForUnconfirmedGa4Refunds(): void
+    {
+        $failed = $this->delivery($this->ga4, 'failed', Ga4Destination::REFUND_UNCONFIRMED . ' Original handoff interrupted.', 601);
+        $restored = $this->delivery($this->ga4, 'withheld', Ga4Destination::REFUND_UNCONFIRMED . ' Restored delivery.', 602);
+        $retryable = $this->delivery($this->ga4, 'failed', 'This correction failed before handoff.', 603);
+        self::q("UPDATE 202_destination_deliveries SET kind = 'correction' WHERE delivery_id IN ($failed, $restored, $retryable)");
+
+        $html = self::page(['log' => (string) $this->ga4]);
+        self::assertStringContainsString('Original handoff interrupted.', $html);
+        self::assertStringContainsString('Restored delivery.', $html);
+        self::assertSame(2, substr_count($html, 'Check the original GA4 stream before making a manual correction.'));
+        self::assertStringNotContainsString('name="delivery_id" value="' . $failed . '"', $html);
+        self::assertStringNotContainsString('name="delivery_id" value="' . $restored . '"', $html);
+        self::assertStringContainsString('name="delivery_id" value="' . $retryable . '"', $html);
+        $failedLog = self::page(['log' => (string) $this->ga4, 'status' => 'failed']);
+        self::assertStringContainsString('php bin/reconcile-ga4-refund.php ' . self::USER . ' ' . $failed . ' show', $failedLog);
+        self::assertStringNotContainsString('name="delivery_id" value="' . $failed . '"', $failedLog);
+        self::assertStringNotContainsString('Restored delivery.', $failedLog);
+        self::assertStringContainsString('name="delivery_id" value="' . $retryable . '"', $failedLog);
+    }
+
     public function testEarlierConversionsAreQueuedFromThePage(): void
     {
         self::q("SET SESSION sql_mode=''");

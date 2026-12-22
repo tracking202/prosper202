@@ -151,9 +151,9 @@ final class ConsentIntake
             // A refusal not stored would send the conversions of a visitor
             // who refused: a failure here is the request's (ClickIdentity::withdrawIfWithheld()).
             ClickIdentity::fromRequest([RequestSignals::CONSENT_PARAM => '0'], [], true, false)
-                ->withdrawIfWithheld($this->conn, $clickId, $now);
+                ->withdrawIfWithheld($this->conn, $userId, $clickId, $now);
         }
-        (new ConsentRecords($this->conn))->record(
+        $recorded = (new ConsentRecords($this->conn))->record(
             $userId,
             $clickId,
             $claims['landing_page_id'],
@@ -162,7 +162,7 @@ final class ConsentIntake
             $parsed['source'] === 'banner' ? $parsed['notice'] : null,
             $now
         );
-        if ($parsed['choice'] === 'granted' && $parsed['source'] !== RecordedYes::STORAGE_ONLY) {
+        if ($recorded && $parsed['choice'] === 'granted' && $parsed['source'] !== RecordedYes::STORAGE_ONLY) {
             // The choice is recorded and stands: a release that fails is logged, not answered as a choice not applied.
             try {
                 (new DestinationQueue($this->conn))->releaseHeldForYes($userId, $clickId, $now);
@@ -172,7 +172,7 @@ final class ConsentIntake
             }
         }
 
-        return 'applied';
+        return $recorded ? 'applied' : 'refused';
     }
 
     /**

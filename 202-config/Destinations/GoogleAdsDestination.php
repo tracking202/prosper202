@@ -14,6 +14,10 @@ use Prosper202\Http\PostedId;
  * minted from the stored refresh token (GoogleAdsOAuth) once per run and
  * kept only in memory. A test fire sets validateOnly, so nothing is recorded.
  *
+ * A refund of a sale already sent is a conversion adjustment by its order
+ * id (sendCorrection()): a restatement to the sale's value now, or a
+ * retraction when nothing of it is left.
+ *
  * Google matches a conversion to its click by gclid, wbraid or gbraid (one,
  * in that order), or, for enhanced conversions for leads, by hashed email and
  * phone. A conversion with neither is withheld. Google refuses a click less
@@ -28,10 +32,11 @@ use Prosper202\Http\PostedId;
  * user's accounts and their actions to pick from (GoogleAdsAccounts). Until
  * both are set the destination's conversions wait (configured()).
  */
-final class GoogleAdsDestination implements DestinationType, AuthorisedDestination
+final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDestination
 {
     public const TYPE = 'google_ads';
     public const API_VERSION = 'v26';
+    public const ADJUSTMENT_SUPERSEDED = 'Google Ads holds a later restatement of this conversion:';
     public const HOST = 'googleads.googleapis.com';
     /** Google takes a click's conversion 6 hours after the click (TOO_RECENT_EVENT). */
     public const CLICK_HOLD = 6 * 3600;
@@ -39,6 +44,10 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
     public const CLICK_MAX_AGE = 90 * 86400;
     /** The click ids Google matches a conversion by, in Google's own precedence; gbraid and wbraid together are refused. */
     public const CLICK_IDS = ['gclid', 'wbraid', 'gbraid'];
+    /** Google takes a correction of a conversion 24 hours after the conversion was uploaded (TOO_RECENT_CONVERSION). */
+    public const ADJUSTMENT_HOLD = 24 * 3600;
+    /** Google takes no correction of a conversion more than 54 days old (CONVERSION_EXPIRED). */
+    public const ADJUSTMENT_MAX_AGE = 54 * 86400;
     /** How long a destination that needs its operator waits before it is tried again. */
     public const AUTH_WAIT = 3600;
     /** A test's made-up click id: Google checks everything else, then refuses the click, which is expected. */
@@ -277,7 +286,7 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
             unset($this->tokens[self::tokenKey($credentials)]);
         }
 
-        $result = self::answer($sent['status'], $sent['body'], $test, $facts, $now);
+        $result = self::answer($sent['status'], $sent['body'], $test, $facts, $now, $conversion);
         if ($result->delivered && str_starts_with($result->reason, self::ALREADY_IN_GOOGLE_ADS)) {
             // Findable in the log: a corrected value or time sent under the same order id did not reach Google.
             $summary['already_in_google_ads'] = true;
@@ -290,7 +299,7 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
      * What Google's answer means. A test passes when Google found nothing
      * wrong but its made-up click.
      */
-    public static function answer(int $status, string $body, bool $test, ConversionFacts $facts, int $now): SendResult
+    public static function answer(int $status, string $body, bool $test, ConversionFacts $facts, int $now, ?array $submitted = null): SendResult
     {
         try {
             $decoded = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
@@ -316,6 +325,9 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
             // orderId makes a second try safe; a test has nothing to retry.
             return new SendResult(false, !$test, $status, 'Google Ads answered ' . $status . ' with something that is not its JSON');
         }
+        if (array_key_exists('error', $decoded)) {
+            return new SendResult(false, !$test, $status, 'Google Ads returned an error instead of a conversion receipt');
+        }
         $partial = $decoded['partialFailureError'] ?? null;
         $errors = self::errors($partial);
         if ($errors === [] && is_array($partial) && (int) ($partial['code'] ?? 0) !== 0) {
@@ -328,6 +340,12 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
             return new SendResult($unexpected === [], false, $status, $unexpected === [] ? '' : self::describe($unexpected) . self::allowlistNote($unexpected), messages: self::messages($unexpected));
         }
         if ($errors === []) {
+            $receipt = self::singleReceipt($body, $decoded);
+            if (!is_array($receipt) || $submitted === null || !self::matchesUpload($receipt, $submitted, $facts->convTime)
+                || ($partial !== null && !is_array($partial))) {
+                return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted conversion');
+            }
+
             return new SendResult(true, false, $status, '');
         }
         if (array_intersect($codes, self::ALREADY_THERE) !== []) {
@@ -349,6 +367,284 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
         }
 
         return new SendResult(false, false, $status, 'Google Ads refused it: ' . self::describe($errors) . self::allowlistNote($errors));
+    }
+
+    public function correctionStyle(): string
+    {
+        return CorrectingDestination::RESTATE;
+    }
+
+    public function platform(): string
+    {
+        return 'Google Ads';
+    }
+
+    /**
+     * A conversion adjustment (uploadConversionAdjustments) by the order id
+     * the conversion went under: a restatement to what the sale is worth
+     * now, or a retraction when nothing of it counts. It is dated when it
+     * is sent, so a later correction is always the more recent one Google
+     * keeps.
+     */
+    public function sendCorrection(array $settings, array $credentials, Correction $correction, int $now): SendResult
+    {
+        $secrets = [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[self::GRANT] ?? null];
+        if (!$this->authorised($credentials)) {
+            return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'Google Ads is not connected yet; press Connect Google Ads on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
+        }
+        if (!$this->configured($settings)) {
+            return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'pick the Google Ads account and conversion action on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
+        }
+        // Google treats a zero restatement as terminal. Keep counted zero
+        // available for a later correction and surface the difference locally.
+        $adjustment = self::adjustment($settings, $correction, $now);
+        if (($adjustment['restatementValue']['adjustedValue'] ?? null) === 0.0) {
+            return new SendResult(false, false, null, 'withheld: the conversion still counts at zero; reconcile its value in Google Ads because a zero restatement prevents later adjustments', withheld: true);
+        }
+        $summary = self::adjustmentSummary($adjustment);
+        $retract = $adjustment['adjustmentType'] === 'RETRACTION';
+        if (self::clickType($correction->click) === 'wbraid') {
+            return new SendResult(false, false, null, 'not sent: Google Ads takes no correction of a conversion it matched by wbraid', $summary);
+        }
+        // Judged when it could go: a correction that must wait out the hold past the limit never can.
+        if (max($now, $correction->sentAt + self::ADJUSTMENT_HOLD) - $correction->saleTime > self::ADJUSTMENT_MAX_AGE) {
+            return new SendResult(false, false, null, 'not sent: the sale is more than 54 days old by the time Google Ads would take a correction, and it takes none of an older conversion', $summary);
+        }
+        if ($now < $correction->sentAt + self::ADJUSTMENT_HOLD) {
+            return new SendResult(false, true, null, 'waiting: Google Ads takes a correction 24 hours after the conversion was sent', $summary, waitUntil: $correction->sentAt + self::ADJUSTMENT_HOLD);
+        }
+        $token = $this->accessToken($credentials, $now);
+        if ($token instanceof SendResult) {
+            return self::redacted($token, $secrets, $summary);
+        }
+        $secrets[] = $token;
+        $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . $token, 'developer-token: ' . $credentials['developer_token'], 'User-Agent: Prosper202-Destinations/1'];
+        if (isset($settings['login_customer_id'])) {
+            $headers[] = 'login-customer-id: ' . $settings['login_customer_id'];
+        }
+        $this->sender ??= new WebhookSender();
+        $sent = $this->sender->post(
+            'https://' . self::HOST . '/' . self::API_VERSION . '/customers/' . $settings['customer_id'] . ':uploadConversionAdjustments',
+            json_encode(['conversionAdjustments' => [$adjustment], 'partialFailure' => true], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
+            $headers,
+            [443],
+            beforeTransport: $correction->beforeTransport,
+        );
+        if ($sent['refused'] !== null) {
+            return self::redacted(new SendResult(false, false, null, 'not sent: ' . $sent['refused']), $secrets, $summary);
+        }
+        if ($sent['strayed'] !== null) {
+            return new SendResult(false, false, null, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], $summary);
+        }
+        if ($sent['status'] === 0) {
+            return self::redacted(new SendResult(false, true, null, 'no answer: ' . ($sent['error'] ?? 'the request failed')), $secrets, $summary);
+        }
+        if ($sent['status'] === 401) {
+            unset($this->tokens[self::tokenKey($credentials)]);
+        }
+
+        return self::redacted(self::adjustmentAnswer(
+            $sent['status'], $sent['body'], $retract, $correction, $now, $adjustment['conversionAction']
+        ), $secrets, $summary);
+    }
+
+    /**
+     * Associative decoding alone treats an object keyed by "0" as a list.
+     * Check the wire shape before using the decoded fields of the sole result.
+     */
+    private static function singleReceipt(string $body, array $decoded): ?array
+    {
+        $results = json_decode($body, false, 32)->results ?? null;
+        if (!is_array($results) || count($results) !== 1 || !is_object($results[0])) {
+            return null;
+        }
+
+        return $decoded['results'][0];
+    }
+
+    /**
+     * ClickConversionResult identifies an upload by action, time and click
+     * or user identifiers. Unlike an adjustment result it need not echo orderId.
+     */
+    private static function matchesUpload(array $receipt, array $sent, int $time): bool
+    {
+        if (!isset($sent['conversionAction']) || ($receipt['conversionAction'] ?? null) !== $sent['conversionAction']
+            || !self::matchesReceiptTime($receipt['conversionDateTime'] ?? null, $time)
+            || (array_key_exists('orderId', $receipt) && $receipt['orderId'] !== ($sent['orderId'] ?? null))) {
+            return false;
+        }
+        $hasClick = false;
+        foreach (self::CLICK_IDS as $field) {
+            if (($sent[$field] ?? null) !== ($receipt[$field] ?? null)) {
+                return false;
+            }
+            $hasClick = $hasClick || isset($sent[$field]);
+        }
+
+        return $hasClick || (!empty($sent['userIdentifiers'])
+            && ($receipt['userIdentifiers'] ?? null) === $sent['userIdentifiers']);
+    }
+
+    /** A receipt may represent the submitted instant in a different time zone. */
+    private static function matchesReceiptTime(mixed $time, int $submittedAt): bool
+    {
+        if (!is_string($time) || preg_match('/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[+-](?:0\d|1[0-4]):[0-5]\d\z/', $time) !== 1) {
+            return false;
+        }
+        $instant = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:sP', $time);
+
+        return $instant !== false && $instant->format('Y-m-d H:i:sP') === $time && $instant->getTimestamp() === $submittedAt;
+    }
+
+    /**
+     * What Google's answer to an adjustment means.
+     */
+    public static function adjustmentAnswer(
+        int $status,
+        string $body,
+        bool $retract,
+        Correction $correction,
+        int $now,
+        ?string $action = null
+    ): SendResult {
+        try {
+            $decoded = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            $decoded = null;
+        }
+        $decoded = is_array($decoded) ? $decoded : null;
+        if ($status < 200 || $status >= 300) {
+            $errors = self::errors($decoded['error'] ?? null);
+            $retry = $status >= 500 || $status === 408 || $status === 429 || $status === 401
+                || array_intersect(array_column($errors, 0), self::RETRY_FAMILIES) !== [];
+            $text = $errors !== [] ? self::describe($errors)
+                : trim(mb_substr((string) preg_replace('/\s+/', ' ', (string) ($decoded['error']['message'] ?? $body)), 0, 200));
+            $why = 'Google Ads answered ' . $status . ($text !== '' ? ': ' . $text : '');
+
+            return self::operatorWait($status, $errors, false, $now, $why) ?? new SendResult(false, $retry, $status, $why);
+        }
+        if ($decoded === null) {
+            // A restatement dated when it was sent is safe to send again; so is a retraction.
+            return new SendResult(false, true, $status, 'Google Ads answered ' . $status . ' with something that is not its JSON');
+        }
+        if (array_key_exists('error', $decoded)) {
+            return new SendResult(false, true, $status, 'Google Ads returned an error instead of an adjustment receipt');
+        }
+        $partial = $decoded['partialFailureError'] ?? null;
+        $errors = self::errors($partial);
+        if ($errors === [] && is_array($partial) && (int) ($partial['code'] ?? 0) !== 0) {
+            $errors = [['', '', (string) ($partial['message'] ?? 'partial failure')]];
+        }
+        if ($errors === []) {
+            // The request contains exactly one adjustment. A successful HTTP
+            // status alone cannot confirm the revision stored by the queue.
+            $receipt = self::singleReceipt($body, $decoded);
+            if (!is_array($receipt) || ($receipt['orderId'] ?? null) !== $correction->eventId
+                || ($receipt['adjustmentType'] ?? null) !== ($retract ? 'RETRACTION' : 'RESTATEMENT')
+                || ($action !== null && ($receipt['conversionAction'] ?? null) !== $action)
+                || ((!$retract || array_key_exists('adjustmentDateTime', $receipt))
+                    && !self::matchesReceiptTime($receipt['adjustmentDateTime'] ?? null, $now))
+                || ($partial !== null && !is_array($partial))) {
+                return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted adjustment');
+            }
+
+            return new SendResult(true, false, $status, '');
+        }
+        $codes = array_column($errors, 1);
+        $text = self::describe($errors);
+        if (in_array('CONVERSION_ALREADY_RETRACTED', $codes, true)) {
+            return $retract
+                ? new SendResult(true, false, $status, 'already retracted in Google Ads: ' . $text)
+                : new SendResult(false, false, $status, 'not sent: Google Ads already retracted this conversion, and a retracted conversion cannot be given a value again: ' . $text);
+        }
+        if (in_array('MORE_RECENT_RESTATEMENT_FOUND', $codes, true)) {
+            return new SendResult(true, false, $status, self::ADJUSTMENT_SUPERSEDED . ' ' . $text);
+        }
+        if (in_array('RESTATEMENT_ALREADY_EXISTS', $codes, true)) {
+            // Two restatements in one second: the next try is dated later.
+            return new SendResult(false, true, $status, 'waiting: ' . $text, waitUntil: $now + 60);
+        }
+        if (in_array('TOO_RECENT_CONVERSION', $codes, true)) {
+            return $now - $correction->sentAt > 3 * self::ADJUSTMENT_HOLD
+                ? new SendResult(false, true, $status, 'Google Ads answered ' . $text)
+                : new SendResult(false, true, $status, 'waiting: ' . $text, waitUntil: $now + self::CLICK_HOLD);
+        }
+        if (in_array('CONVERSION_NOT_FOUND', $codes, true)) {
+            // Google finds an uploaded conversion by its order id some hours after the upload: tried again, counted.
+            return new SendResult(false, true, $status, 'Google Ads has not found the conversion under order id ' . $correction->eventId . ': ' . $text);
+        }
+        if (in_array('CONVERSION_EXPIRED', $codes, true)) {
+            return new SendResult(false, false, $status, 'not sent: Google Ads takes no correction of a conversion this old: ' . $text);
+        }
+        if (in_array('CANNOT_RESTATE_CONVERSION_ACTION_THAT_ALWAYS_USES_DEFAULT_CONVERSION_VALUE', $codes, true)) {
+            return new SendResult(false, false, $status, 'not sent: the conversion action gives every conversion its one default value, so Google Ads takes no new value for it: ' . $text);
+        }
+        $waits = self::operatorWait($status, $errors, false, $now, 'Google Ads refused it: ' . $text);
+        if ($waits !== null) {
+            return $waits;
+        }
+        if (in_array('TOO_RECENT_CONVERSION_ACTION', $codes, true)) {
+            return new SendResult(false, true, $status, 'waiting: ' . $text, waitUntil: $now + self::CLICK_HOLD);
+        }
+
+        return new SendResult(false, false, $status, 'Google Ads refused it: ' . $text);
+    }
+
+    /** The exact currency rounding used for both Google uploads and restatements. */
+    public static function wireValue(string $value, string $currency): float
+    {
+        return MinorUnits::of($value, $currency) / (10 ** MinorUnits::exponent($currency));
+    }
+
+    /**
+     * The ConversionAdjustment: by order id alone, never with a click and
+     * time (Google refuses both together).
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    public static function adjustment(array $settings, Correction $correction, int $now): array
+    {
+        $retract = $correction->value === null;
+        $adjustment = [
+            'adjustmentType' => $retract ? 'RETRACTION' : 'RESTATEMENT',
+            'conversionAction' => self::actionResource($settings, $correction->campaignId),
+            'orderId' => $correction->eventId,
+            'adjustmentDateTime' => self::dateTime($now, $correction->zone),
+        ];
+        if (!$retract) {
+            $adjustment['restatementValue'] = ['adjustedValue' => self::wireValue((string) $correction->value, $correction->currency), 'currencyCode' => $correction->currency];
+        }
+
+        return $adjustment;
+    }
+
+    /**
+     * @param array<string, mixed> $adjustment
+     * @return array<string, mixed>
+     */
+    private static function adjustmentSummary(array $adjustment): array
+    {
+        return [
+            'adjustment_type' => $adjustment['adjustmentType'],
+            'conversion_action' => $adjustment['conversionAction'],
+            'order_id' => $adjustment['orderId'],
+            'adjustment_date_time' => $adjustment['adjustmentDateTime'],
+            'value' => $adjustment['restatementValue']['adjustedValue'] ?? null,
+            'currency' => $adjustment['restatementValue']['currencyCode'] ?? null,
+        ];
+    }
+
+    /** @param array<string, string> $click the click id Google matched the conversion by, in Google's precedence ('' for none) */
+    private static function clickType(array $click): string
+    {
+        foreach (self::CLICK_IDS as $type) {
+            if (trim((string) ($click[$type] ?? '')) !== '') {
+                return $type;
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -398,7 +694,7 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
         $conversion += [
             'conversionAction' => self::actionResource($settings, $facts->campaignId),
             'conversionDateTime' => self::dateTime($testTime ?? $facts->convTime, $facts->zone),
-            'conversionValue' => round((float) $facts->value, 2),
+            'conversionValue' => self::wireValue($facts->value, $facts->currency),
             'currencyCode' => $facts->currency,
             'orderId' => $facts->transactionId,
         ];

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Destinations;
 
+use Prosper202\Consent\RecordedYes;
+
 /**
  * What a destination may say about one conversion, read at send time. The
  * identifiers are digests (PiiHash), present only when the destination
@@ -73,15 +75,7 @@ final class ConversionFacts
      */
     public function consentSignals(array $settings): array
     {
-        $signals = [];
-        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
-            $value = $this->recordedConsent !== null ? ($this->recordedConsent[$signal] ?? null) : ($settings['consent'][$signal] ?? null);
-            if (is_string($value)) {
-                $signals[$signal] = strtoupper($value);
-            }
-        }
-
-        return $signals;
+        return RecordedYes::sent($this->recordedConsent, $settings);
     }
 
     /** A made-up conversion for a test fire: no visitor's data. */

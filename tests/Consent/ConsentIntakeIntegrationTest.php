@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Consent;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRecord;
+use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\PurLinkProof;
 use Prosper202\Click\RecordedClicks;
@@ -261,9 +263,9 @@ final class ConsentIntakeIntegrationTest extends TestCase
         $store = new DestinationStore(self::conn(), [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
         $queue = new DestinationQueue(self::conn(), $store, static fn (string $ip): bool => true);
         $destination = (int) $store->create(self::OWNER, Ga4Destination::TYPE, 'GA4', ['measurement_id' => 'G-ABC123'], ['api_secret' => 'ga4-api-secret-for-tests'], time())['destination_id'];
-        [$yes, $withdrawn, $silent] = [self::FIRST_CLICK + 20, self::FIRST_CLICK + 21, self::FIRST_CLICK + 22];
+        [$yes, $withdrawn, $silent] = [self::FIRST_CLICK + 30, self::FIRST_CLICK + 31, self::FIRST_CLICK + 32];
         // Google Consent Mode: ad_storage alone, ad_user_data too, and ad_user_data taken back.
-        [$storage, $ads, $takenBack] = [self::FIRST_CLICK + 23, self::FIRST_CLICK + 24, self::FIRST_CLICK + 25];
+        [$storage, $ads, $takenBack] = [self::FIRST_CLICK + 33, self::FIRST_CLICK + 34, self::FIRST_CLICK + 35];
         $convs = [];
         foreach ([$yes, $withdrawn, $silent, $storage, $ads, $takenBack] as $click) {
             self::click($click);
@@ -311,6 +313,58 @@ final class ConsentIntakeIntegrationTest extends TestCase
         self::assertSame(1, (new DestinationQueue(self::conn()))->releaseHeldForYes(self::OWNER, $silent, $now));
         self::assertSame(1, $queue->sendDue(10, 5, $now)['withheld'], 'released is not sent: the yes is asked for again');
         self::assertCount(2, $bodies);
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function lateChoices(): iterable
+    {
+        yield 'grant' => ['granted', self::FIRST_CLICK + 20];
+        yield 'refusal' => ['refused', self::FIRST_CLICK + 21];
+    }
+
+    /** @dataProvider lateChoices */
+    public function testChoiceCannotRecreateRowsAfterItsClickWasDeleted(string $choice, int $clickId): void
+    {
+        self::click($clickId);
+        $requestDb = new class extends \mysqli {
+            public ?\Closure $beforeChoiceWrite = null;
+
+            public function begin_transaction(int $flags = 0, ?string $name = null): bool
+            {
+                if ($this->beforeChoiceWrite !== null) {
+                    $before = $this->beforeChoiceWrite;
+                    $this->beforeChoiceWrite = null;
+                    $before();
+                }
+
+                return parent::begin_transaction($flags, $name);
+            }
+        };
+        $requestDb->real_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $requestDb->beforeChoiceWrite = static function () use ($clickId): void {
+            $conn = self::conn();
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            $result = $deletion->delete(self::OWNER, [$clickId]);
+            self::assertSame(1, $result['clicks_deleted']);
+        };
+        try {
+            $parsed = ConsentIntake::parse([
+                'proof' => self::proof($clickId, self::$page), 'choice' => $choice, 'source' => 'banner',
+            ]);
+            self::assertIsArray($parsed);
+            self::assertSame('refused', (new ConsentIntake(new Connection($requestDb)))->apply($parsed, time(), self::KEY));
+        } finally {
+            $requestDb->close();
+        }
+        foreach (['202_clicks', '202_consent_records', '202_click_consent_refusals', '202_identity_observations'] as $table) {
+            self::assertSame('0', self::value("SELECT COUNT(*) FROM $table WHERE click_id = $clickId"), $table);
+        }
     }
 
     public function testANoticeTheAccountNeverShowedIsNotRecorded(): void

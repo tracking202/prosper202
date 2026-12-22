@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Conversion\Ledger\Amount;
 
 /**
  * Google Analytics 4 through the Measurement Protocol: one event per
@@ -12,11 +13,17 @@ use Prosper202\Attribution\WebhookSender;
  * request every outbound webhook uses). /mp/collect answers 2xx even for an
  * event it drops, so a test fire goes to /debug/mp/collect, which says what
  * is wrong and records nothing.
+ *
+ * A refund recorded against a sale already sent goes as a refund event
+ * under the sale's transaction id (sendCorrection()); the sale itself is
+ * sent at its full value.
  */
-final class Ga4Destination implements DestinationType
+final class Ga4Destination implements CorrectingDestination
 {
     public const TYPE = 'ga4';
     public const HOST = 'www.google-analytics.com';
+    public const REFUND_UNCONFIRMED = 'GA4 refund delivery is unconfirmed.';
+    public const REFUND_HANDOFF = self::REFUND_UNCONFIRMED . ' Check the original GA4 stream before making any manual correction.';
     /** GA4 takes events up to 72 hours old. */
     public const MAX_AGE_SECONDS = 72 * 3600;
     public const CLIENT_ID_SOURCES = ['click', 'c1', 'c2', 'c3', 'c4'];
@@ -151,24 +158,128 @@ final class Ga4Destination implements DestinationType
             return new SendResult(false, false, null, $e->getMessage());
         }
         $summary = self::summary($body);
+        if (!$test) {
+            $purchase = $body['events'][0]['params'];
+            $summary['ga4_purchase'] = [
+                'event_name' => $body['events'][0]['name'],
+                'transaction_id' => $purchase['transaction_id'],
+                'value' => $purchase['value'],
+                'currency' => $purchase['currency'],
+                'client_source' => self::clientSource($settings),
+                'client_fingerprint' => hash('sha256', $body['client_id']),
+            ];
+        }
         if (!$test && $now - $facts->convTime > self::MAX_AGE_SECONDS) {
             return new SendResult(false, false, null, 'not sent: the conversion is more than 72 hours old, which GA4 no longer takes', $summary);
         }
+
+        return $this->post($settings, $secret, $body, $test, $facts->beforeTransport, $summary);
+    }
+
+    public function correctionStyle(): string
+    {
+        return CorrectingDestination::REFUND;
+    }
+
+    public function platform(): string
+    {
+        return 'GA4';
+    }
+
+    /**
+     * A refund event under the sale's transaction id, for the one refund
+     * the correction stands for: GA4 takes the purchase's revenue down by
+     * its value.
+     */
+    public function sendCorrection(array $settings, array $credentials, Correction $correction, int $now): SendResult
+    {
+        if ($correction->refund === null) {
+            throw new \LogicException('GA4 is sent a refund, never a restatement');
+        }
+        try {
+            $body = self::refundBody($settings, $correction, $now);
+        } catch (DestinationInputException $e) {
+            return new SendResult(false, false, null, $e->getMessage());
+        }
+
+        $summary = self::summary($body);
+        $refund = $body['events'][0]['params'];
+        $summary['ga4_refund'] = ['units' => self::eventValueUnits($correction->refund, $correction->currency), 'currency' => $refund['currency']];
+
+        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, refund: true);
+    }
+
+    /**
+     * The refund event's body: the purchase's client id, user id and
+     * consent, no user data, and the refund's time when GA4 still takes it
+     * (else GA4 dates it when it arrives).
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     * @throws DestinationInputException when the click carries no client id where the settings say it does
+     */
+    public static function refundBody(array $settings, Correction $correction, int $now): array
+    {
+        $body = ['client_id' => self::clientId($settings, $correction->clickId, $correction->click, true)];
+        if (($settings['user_id_source'] ?? 'none') === 'customer' && $correction->customerId !== null && $correction->customerId > 0) {
+            $body['user_id'] = 'p202c.' . $correction->customerId;
+        }
+        if ($correction->refundTime <= $now && $now - $correction->refundTime < self::MAX_AGE_SECONDS - 3600) {
+            $body['timestamp_micros'] = $correction->refundTime * 1_000_000;
+        }
+        $consent = $correction->consentSignals($settings);
+        if ($consent !== []) {
+            $body['consent'] = $consent;
+        }
+        $body['events'] = [['name' => 'refund', 'params' => [
+            'currency' => $correction->currency,
+            'value' => self::eventValue($correction->refund, $correction->currency),
+            'transaction_id' => $correction->eventId,
+        ]]];
+
+        return $body;
+    }
+
+    /**
+     * Post a body to the Measurement Protocol, or its validation endpoint on a test.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, mixed> $summary
+     */
+    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary, bool $refund = false): SendResult
+    {
         $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         $url = 'https://' . self::HOST . ($test ? '/debug/mp/collect' : '/mp/collect')
             . '?measurement_id=' . rawurlencode((string) $settings['measurement_id']) . '&api_secret=' . rawurlencode($secret);
         $this->sender ??= new WebhookSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $facts->beforeTransport);
+        $handedOff = false;
+        $beforeRefundTransport = static function () use ($beforeTransport, &$handedOff): void {
+            $beforeTransport?->__invoke();
+            $handedOff = true;
+        };
+        try {
+            $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $refund ? $beforeRefundTransport : $beforeTransport);
+        } catch (\Throwable $e) {
+            if ($handedOff) {
+                return self::unconfirmedRefund(null, $summary);
+            }
+            throw $e;
+        }
         $redact = static fn (string $text): string => $secret === '' ? $text : str_replace([$secret, rawurlencode($secret)], '…', $text);
 
         if ($sent['refused'] !== null) {
             // A name that does not resolve now, or an allowlist the operator will fix, is tried again.
             return new SendResult(false, $sent['retryable'], null, $redact('not sent: ' . $sent['refused']), $summary);
         }
+        // A standard GA4 refund has no per-refund idempotency key. The
+        // purchase's transaction ID is also used by legitimate partial refunds.
+        $status = $sent['status'];
+        if ($refund && ($sent['strayed'] !== null || $status === 0 || $status === 408 || $status >= 500)) {
+            return self::unconfirmedRefund($status === 0 ? null : $status, $summary);
+        }
         if ($sent['strayed'] !== null) {
             return new SendResult(false, false, null, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], $summary);
         }
-        $status = $sent['status'];
         if ($status === 0) {
             return new SendResult(false, true, null, $redact('no answer: ' . ($sent['error'] ?? 'the request failed')), $summary);
         }
@@ -177,14 +288,15 @@ final class Ga4Destination implements DestinationType
 
             return new SendResult(
                 false,
-                $status >= 500 || $status === 408 || $status === 429,
+                !$refund && ($status >= 500 || $status === 408 || $status === 429),
                 $status,
                 $redact('GA4 answered ' . $status . ($snippet !== '' ? ': ' . $snippet : '')),
-                $summary
+                $summary,
+                handedOff: $handedOff,
             );
         }
         if (!$test) {
-            return new SendResult(true, false, $status, '', $summary);
+            return new SendResult(true, false, $status, '', $summary, handedOff: $handedOff);
         }
         $messages = self::validationMessages($sent['body']);
         if ($messages === null) {
@@ -192,6 +304,12 @@ final class Ga4Destination implements DestinationType
         }
 
         return new SendResult($messages === [], false, $status, $messages === [] ? '' : implode(' ', $messages), $summary, $messages);
+    }
+
+    /** @param array<string, mixed> $summary */
+    private static function unconfirmedRefund(?int $status, array $summary): SendResult
+    {
+        return new SendResult(false, false, $status, self::REFUND_HANDOFF, $summary, handedOff: true);
     }
 
     /**
@@ -204,16 +322,10 @@ final class Ga4Destination implements DestinationType
      */
     public static function body(array $settings, ConversionFacts $facts, ?int $testTime = null): array
     {
-        $source = (string) ($settings['client_id_source'] ?? 'click');
-        $clientId = $source === 'click' || $facts->convId === null
-            ? 'p202.' . $facts->clickId
-            : trim((string) ($facts->click[$source] ?? ''));
-        if ($clientId === '') {
-            throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);
-        }
+        $clientId = self::clientId($settings, $facts->clickId, $facts->click, $facts->convId !== null);
         $params = [
             'currency' => $facts->currency,
-            'value' => round((float) $facts->value, 2),
+            'value' => self::eventValue($facts->value, $facts->currency),
             'transaction_id' => $facts->transactionId,
         ];
         $fields = ['keyword' => $facts->click['t202kw'] ?? '', 'campaign_id' => (string) $facts->campaignId, 'click_id' => (string) $facts->clickId] + $facts->click;
@@ -266,6 +378,42 @@ final class Ga4Destination implements DestinationType
             'user_data' => array_keys($body['user_data'] ?? []),
             'consent' => $body['consent'] ?? null,
         ];
+    }
+
+    /** Convert once at the currency's precision and keep the journal in ledger units. */
+    public static function eventValueUnits(string $value, string $currency): int
+    {
+        return MinorUnits::of($value, $currency) * (10 ** (Amount::SCALE - MinorUnits::exponent($currency)));
+    }
+
+    /** Only the Measurement Protocol JSON boundary needs a numeric value. */
+    private static function eventValue(string $value, string $currency): float
+    {
+        return (float) Amount::fromUnits(self::eventValueUnits($value, $currency));
+    }
+
+    /** @param array<string, mixed> $settings */
+    public static function clientSource(array $settings): string
+    {
+        return (string) ($settings['client_id_source'] ?? 'click');
+    }
+
+    /**
+     * The GA client id: the click's own, or the one the settings say the
+     * click carries (a test fire's made-up click carries none).
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, string> $click
+     */
+    public static function clientId(array $settings, int $clickId, array $click, bool $real): string
+    {
+        $source = self::clientSource($settings);
+        $clientId = $source === 'click' || !$real ? 'p202.' . $clickId : trim((string) ($click[$source] ?? ''));
+        if ($clientId === '') {
+            throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);
+        }
+
+        return $clientId;
     }
 
     /** @return list<string>|null the debug endpoint's messages, null when its answer is not its JSON */
