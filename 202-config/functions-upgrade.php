@@ -6080,6 +6080,9 @@ class UPGRADE
                 // script writes into the click's C4 (Prosper202\Setup\
                 // LandingPageSplitTest).
                 \Prosper202\Database\Tables\CampaignTables::landingPageSplitTests(),
+                // What each landing page asks and says to visitors from an AI
+                // ad (Prosper202\Setup\LandingPageAiStep).
+                \Prosper202\Database\Tables\CampaignTables::landingPageAiSteps(),
                 \Prosper202\Database\Tables\ClickTables::clickOpenAiRefs(),
                 // The request headers bot checks read (Prosper202\Click\RequestHeaderFlags).
                 \Prosper202\Database\Tables\ClickTables::clickRequestFlags(),

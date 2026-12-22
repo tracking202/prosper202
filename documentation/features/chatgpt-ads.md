@@ -213,6 +213,9 @@ picked another; for a `custom` type, its custom event name), and as its
 revenue upload does, goes under the first one's id). Otherwise OpenAI counts
 the sale twice. Don't load it twice: with the switch on, remove your own.
 
+The page can also ask these visitors a short question and match its wording to
+the ad ([A question and matching wording for AI ad visitors](ai-ad-visitors.md)).
+
 ## 5. Make cost what OpenAI billed
 
 Until now each click costs the CPC typed on its tracker. To use what OpenAI
