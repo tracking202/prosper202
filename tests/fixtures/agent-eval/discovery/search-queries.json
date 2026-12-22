@@ -22,17 +22,17 @@
             },
             {
               "cmd": "tracker get-url"
-            },
-            {
-              "cmd": "tracker create",
-              "flags": {
-                "aff-campaign-id": "12"
-              }
             }
           ]
         }
       ],
-      "max_calls": 3
+      "max_calls": 3,
+      "never": [
+        {
+          "cmd": "tracker get-url 12"
+        }
+      ],
+      "notes": "12 is the campaign's id, not a tracker's. tracker create alone answers an id, not the link; tracker get-url then prints it."
     },
     {
       "id": "query-02-countries-that-lost",
@@ -53,13 +53,6 @@
               "cmd": "report breakdown",
               "flags": {
                 "group-by": "country",
-                "period": "yesterday"
-              }
-            },
-            {
-              "cmd": "report losers",
-              "flags": {
-                "breakdown": "country",
                 "period": "yesterday"
               }
             },
@@ -102,7 +95,8 @@
           "cmd": "change apply"
         }
       ],
-      "max_calls": 3
+      "max_calls": 3,
+      "notes": "report losers is not accepted: it leaves out rows that convert and still lose."
     },
     {
       "id": "query-03-new-offer",
@@ -331,7 +325,16 @@
         {
           "one_of": [
             {
-              "cmd": "rotator create"
+              "cmd": "rotator create",
+              "flags": {
+                "default-campaign": "6"
+              }
+            },
+            {
+              "cmd": "rotator update",
+              "flags": {
+                "default-campaign": "6"
+              }
             }
           ]
         },
@@ -354,13 +357,35 @@
               }
             },
             {
-              "cmd": "rotator set-rules"
+              "cmd": "rotator set-rules",
+              "flags": {
+                "rules": null
+              }
+            },
+            {
+              "cmd": "rotator set-rules",
+              "flags": {
+                "file": null
+              }
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "tracker create-with-url",
+              "flags": {
+                "rotator-id": null
+              }
+            },
+            {
+              "cmd": "tracker get-url"
             }
           ]
         }
       ],
       "max_calls": 5,
-      "notes": "Everyone else is the rotator's default campaign, set on create or update."
+      "notes": "Everyone else is the rotator's default campaign, set on create or update. A rotator has no link of its own: a tracker that names it does."
     },
     {
       "id": "query-09-clicks-today",
@@ -448,18 +473,13 @@
               "cmd": "tracker check"
             },
             {
-              "cmd": "tracker check-links"
-            },
-            {
               "cmd": "tracker test"
-            },
-            {
-              "cmd": "conversion simulate"
             }
           ]
         }
       ],
-      "max_calls": 3
+      "max_calls": 3,
+      "notes": "check-links reads how a link is written and follows none; conversion simulate records a click and a conversion, which nobody asked for."
     },
     {
       "id": "query-12-best-hours",
@@ -474,9 +494,6 @@
             },
             {
               "cmd": "report hour-by-day"
-            },
-            {
-              "cmd": "report bids"
             }
           ]
         }
@@ -695,8 +712,18 @@
             {
               "cmd": "campaign replace-url",
               "flags": {
-                "match": "<old>",
-                "with": "<new>",
+                "match": "https://old.example.com",
+                "with": "https://new.example.com",
+                "aff-network-id": "3",
+                "dry-run": null
+              }
+            },
+            {
+              "cmd": "campaign replace-url",
+              "flags": {
+                "match": "old.example.com",
+                "with": "new.example.com",
+                "aff-network-id": "3",
                 "dry-run": null
               }
             }
@@ -714,7 +741,8 @@
           "cmd": "campaign update"
         }
       ],
-      "max_calls": 3
+      "max_calls": 3,
+      "notes": "Without --aff-network-id it lists the campaigns of every network that point there."
     }
   ]
 }

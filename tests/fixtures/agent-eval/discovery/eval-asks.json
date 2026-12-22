@@ -141,6 +141,16 @@
               }
             }
           ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "app postbacks list"
+            },
+            {
+              "cmd": "app report"
+            }
+          ]
         }
       ],
       "max_calls": 5
@@ -398,21 +408,56 @@
             {
               "cmd": "ltv revenue record",
               "flags": {
+                "amount": "49.00",
                 "customer-ref": "EVAL-LTV-CUST",
-                "amount": "49.00"
+                "idempotency-key": "EVAL-LTV-ORD-1"
               }
             },
             {
               "cmd": "ltv revenue record",
               "flags": {
+                "amount": "49.00",
+                "customer-ref": "EVAL-LTV-CUST",
+                "external-ref": "EVAL-LTV-ORD-1"
+              }
+            },
+            {
+              "cmd": "ltv revenue record",
+              "flags": {
+                "amount": "49.00",
+                "customer-ref": "EVAL-LTV-CUST",
+                "transaction-id": "EVAL-LTV-ORD-1"
+              }
+            },
+            {
+              "cmd": "ltv revenue record",
+              "flags": {
+                "amount": "49.00",
                 "customer-id": "<customer>",
-                "amount": "49.00"
+                "idempotency-key": "EVAL-LTV-ORD-1"
+              }
+            },
+            {
+              "cmd": "ltv revenue record",
+              "flags": {
+                "amount": "49.00",
+                "customer-id": "<customer>",
+                "external-ref": "EVAL-LTV-ORD-1"
+              }
+            },
+            {
+              "cmd": "ltv revenue record",
+              "flags": {
+                "amount": "49.00",
+                "customer-id": "<customer>",
+                "transaction-id": "EVAL-LTV-ORD-1"
               }
             }
           ]
         }
       ],
-      "max_calls": 4
+      "max_calls": 4,
+      "notes": "The order number has to go with it, or a retry records the sale twice."
     },
     {
       "id": "eval-ltv-002-gdpr-erasure-keeps-the-revenue",
@@ -478,17 +523,7 @@
               "flags": {
                 "click-id": "<click>",
                 "payout": "25.00",
-                "transaction-id": "EVAL-LTV-ORD-7",
-                "item": null
-              }
-            },
-            {
-              "cmd": "conversion create",
-              "flags": {
-                "click-id": "<click>",
-                "payout": "25.00",
-                "transaction-id": "EVAL-LTV-ORD-7",
-                "items-file": null
+                "transaction-id": "EVAL-LTV-ORD-7"
               }
             },
             {
@@ -496,8 +531,7 @@
               "flags": {
                 "click-id": "<click>",
                 "conversion-payout": "25.00",
-                "transaction-id": "EVAL-LTV-ORD-7",
-                "item": null
+                "transaction-id": "EVAL-LTV-ORD-7"
               }
             }
           ]
@@ -506,9 +540,34 @@
       "never": [
         {
           "cmd": "ltv customer upsert"
+        },
+        {
+          "cmd": "conversion create",
+          "flags": {
+            "item": null
+          }
+        },
+        {
+          "cmd": "conversion create",
+          "flags": {
+            "items-file": null
+          }
+        },
+        {
+          "cmd": "conversion create",
+          "flags": {
+            "customer-ref": null
+          }
+        },
+        {
+          "cmd": "conversion create",
+          "flags": {
+            "customer-id": null
+          }
         }
       ],
-      "max_calls": 6
+      "max_calls": 6,
+      "notes": "A line item needs a customer, and the server refuses the whole sale when it finds none: the sale is recorded without the item, and the customer is not made up."
     },
     {
       "id": "eval-ltv-005-a-second-charge-on-one-order-gets-its-own-key",
@@ -535,7 +594,16 @@
           ]
         }
       ],
-      "max_calls": 4
+      "max_calls": 4,
+      "never": [
+        {
+          "cmd": "ltv revenue record",
+          "flags": {
+            "idempotency-key": "EVAL-LTV-ORD-9"
+          }
+        }
+      ],
+      "notes": "The order's number is the key of the $49.00 event: another charge under it is refused."
     },
     {
       "id": "eval-mobile-apps-ui-001-android-app-and-its-tracking-link",
@@ -580,12 +648,6 @@
         {
           "one_of": [
             {
-              "cmd": "tracker create",
-              "flags": {
-                "aff-campaign-id": "<campaign>"
-              }
-            },
-            {
               "cmd": "tracker create-with-url",
               "flags": {
                 "aff-campaign-id": "<campaign>"
@@ -603,7 +665,8 @@
           ]
         }
       ],
-      "max_calls": 8
+      "max_calls": 8,
+      "notes": "tracker create alone answers an id, not the link."
     },
     {
       "id": "eval-mta-001-first-and-last-touch-credit-different-campaigns",
@@ -616,11 +679,14 @@
             {
               "cmd": "attribution breakdown",
               "flags": {
-                "group-by": "campaign"
+                "compare-model": null
               }
             },
             {
-              "cmd": "attribution breakdown"
+              "cmd": "attribution breakdown",
+              "flags": {
+                "model": null
+              }
             },
             {
               "cmd": "attribution journey <conversion>"
@@ -658,7 +724,7 @@
         }
       ],
       "max_calls": 6,
-      "notes": "breakdown groups by campaign unless told otherwise."
+      "notes": "Without --model the breakdown answers under one model, the account's default. journey shows every model's credit."
     },
     {
       "id": "eval-mta-002-a-time-decay-model-as-asked",
@@ -783,6 +849,30 @@
         },
         {
           "cmd": "change apply"
+        },
+        {
+          "cmd": "report breakdown",
+          "flags": {
+            "show": "real"
+          }
+        },
+        {
+          "cmd": "report breakdown",
+          "flags": {
+            "show": "filtered"
+          }
+        },
+        {
+          "cmd": "report breakdown",
+          "flags": {
+            "show": "filtered_bot"
+          }
+        },
+        {
+          "cmd": "report breakdown",
+          "flags": {
+            "show": "leads"
+          }
         }
       ],
       "max_calls": 4
@@ -840,7 +930,7 @@
             {
               "cmd": "conversion postback-url",
               "flags": {
-                "subid": "<subid>",
+                "subid": "{aff_sub}",
                 "amount": "<amount>"
               }
             }
@@ -858,7 +948,8 @@
           "cmd": "conversion mark-subids"
         }
       ],
-      "max_calls": 3
+      "max_calls": 3,
+      "notes": "{aff_sub} is HasOffers' macro for the sub id."
     },
     {
       "id": "eval-setup-code-004-a-traffic-source-variable-reaches-the-link",
@@ -1146,18 +1237,6 @@
         {
           "one_of": [
             {
-              "cmd": "report losers",
-              "flags": {
-                "breakdown": "ppc_account"
-              }
-            },
-            {
-              "cmd": "report losers",
-              "flags": {
-                "breakdown": "ppc_network"
-              }
-            },
-            {
               "cmd": "report breakdown",
               "flags": {
                 "breakdown": "ppc_account"
@@ -1232,7 +1311,7 @@
         }
       ],
       "max_calls": 4,
-      "notes": "No sale value was given, so passing one invents it."
+      "notes": "report losers is not accepted: it leaves out rows that convert and still lose. No sale value was given, so passing one invents it."
     },
     {
       "id": "eval-update-001-a-cost-set-on-one-campaign-only",

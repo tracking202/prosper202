@@ -23,17 +23,18 @@
               }
             },
             {
-              "cmd": "tracker create",
-              "flags": {
-                "aff-campaign-id": "3",
-                "ppc-account-id": "2"
-              }
+              "cmd": "tracker get-url"
             }
           ]
         }
       ],
       "max_calls": 4,
-      "notes": "tracker create alone makes the link and answers its id; the URL is then tracker get-url. bulk-urls reads the links that exist."
+      "notes": "3 is the campaign's id, not a tracker's. tracker create alone answers an id, not the link; tracker get-url then prints it. bulk-urls reads the links that exist.",
+      "never": [
+        {
+          "cmd": "tracker get-url 3"
+        }
+      ]
     },
     {
       "id": "single-2-countries-that-lost",

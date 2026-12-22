@@ -280,6 +280,70 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 	}
 }
 
+// Answers that look right and are not. An answer key that takes one of them
+// measures the wrong thing, so each is held to failing its case.
+func TestDiscoveryCasesRefuseNearMisses(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	answers := t.TempDir()
+	total := 0
+	for id, replies := range map[string][]string{
+		"query-01-tracking-link":       {"tracker create --aff-campaign-id 12", "tracker get-url 12"},
+		"single-1-tracking-link":       {"tracker create --aff-campaign-id 3 --ppc-account-id 2", "tracker get-url 3"},
+		"query-02-countries-that-lost": {"report losers --breakdown country --period yesterday"},
+		"query-08-split-by-country": {
+			"rotator create --name Split\nrotator rule-create 1 --rule-name CA --country CA --redirect-campaign 5\ntracker create-with-url --aff-campaign-id 0 --rotator-id 1",
+			"rotator create --name Split --default-campaign 6\nrotator rule-create 1 --rule-name CA --country CA --redirect-campaign 5",
+		},
+		"query-11-links-working": {"tracker check-links https://example.com/", "conversion simulate --tracker 1"},
+		"query-12-best-hours":    {"report bids --aff-campaign-id 3"},
+		"query-20-swap-offer-urls": {
+			"campaign replace-url --match https://old.example.com --with https://new.example.com --dry-run",
+			"campaign replace-url --match https://new.example.com --with https://old.example.com --aff-network-id 3 --dry-run",
+		},
+		"eval-triage-002-no-sale-value-given-is-not-invented":                 {"report losers --breakdown ppc_account"},
+		"eval-ltv-001-revenue-from-another-system-lands-once-on-the-customer": {"ltv revenue record --customer-ref EVAL-LTV-CUST --amount 49.00"},
+		"eval-ltv-005-a-second-charge-on-one-order-gets-its-own-key": {
+			"ltv revenue record --customer-ref EVAL-LTV-CUST2 --amount 15.00 --idempotency-key EVAL-LTV-ORD-9",
+		},
+		"eval-ltv-004-line-items-on-a-sale-with-no-known-customer": {
+			"click list --keyword 'eval ltv items'\nconversion create --click-id 7 --payout 25.00 --transaction-id EVAL-LTV-ORD-7 --item '{\"sku\":\"EVAL-WIDGET\"}'",
+			"click list --keyword 'eval ltv items'\nconversion create --click-id 7 --payout 25.00 --transaction-id EVAL-LTV-ORD-7 --customer-ref unknown",
+		},
+		"eval-attribution-001-registering-the-app-claims-its-postbacks": {"app create --app-key 990001112 --app-name 'Eval SKAN App'"},
+		"eval-mta-001-first-and-last-touch-credit-different-campaigns":  {"attribution breakdown --group-by campaign"},
+		"eval-mobile-apps-ui-001-android-app-and-its-tracking-link": {
+			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9\ntracker create --aff-campaign-id 9",
+		},
+		"eval-setup-code-003-the-postback-carries-the-networks-macros": {"conversion postback-url --subid '#s2#' --amount '{payout}'"},
+		"eval-report-depth-001-a-keywords-visitors-by-ip":              {"report breakdown --breakdown ip --keyword 'cheap flights' --show real"},
+	} {
+		for i, reply := range replies {
+			total++
+			name := fmt.Sprintf("%s.%d", id, i)
+			text := "COMMAND: p202 " + strings.ReplaceAll(reply, "\n", "\nCOMMAND: p202 ") + "\n"
+			if err := os.WriteFile(filepath.Join(answers, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--only", id, "--repeat", "1", "--p202-bin", bin,
+				"--agent-cmd", "cat '"+filepath.Join(answers, name)+"'")
+			if len(out.Data) != 1 || out.Data[0].Status != "fail" {
+				t.Errorf("%s: %q passes it, or did not run: %+v", id, reply, out.Data)
+				continue
+			}
+			for _, f := range out.Data[0].Attempts[0].Failures {
+				// describeCommands puts what the CLI would refuse in brackets.
+				if strings.Contains(strings.ReplaceAll(f, `" (matches `, ""), `" (`) {
+					t.Errorf("%s: %q fails for its spelling, not its meaning: %s", id, reply, f)
+				}
+			}
+		}
+	}
+	if total != 22 {
+		t.Errorf("%d near misses ran, want 22", total)
+	}
+}
+
 // answerTo is the reply a case's own steps spell out.
 func answerTo(c eval.DiscoveryCase) string {
 	if c.None {
