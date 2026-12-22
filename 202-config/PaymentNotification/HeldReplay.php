@@ -143,6 +143,14 @@ final class HeldReplay
                 return new Outcome(OutcomeKind::DUPLICATE, 'Shopify refund ' . $notification->transactionId
                     . ' is settled already (recorded, or closed under Setup › Inbound Log); its held copy is dropped.', null, $userId);
             }
+            if ($refunds !== null && $notification->originalTransactionId !== null) {
+                // Taken back on the click its order is on, whichever item it named, as one arriving now is.
+                $clicks = (new SettlementCoordinator($this->db, $provider))
+                    ->clicksOf($userId, $notification->originalTransactionId);
+                if (count($clicks) === 1 && $clicks[0] !== $notification->clickId) {
+                    $notification = $notification->onClick($clicks[0]);
+                }
+            }
             $outcome = $processor->process($notification, new Verification([$userId => 0]), $provider, $request);
             $this->afterShopifySale($provider, $notification, $outcome, $request);
             // Recorded now: the refund is no longer one to settle by hand.

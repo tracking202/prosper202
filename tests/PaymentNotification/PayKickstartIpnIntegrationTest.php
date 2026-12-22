@@ -1243,6 +1243,93 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{bool, ?int, ?string}> */
+    public static function refundsOfAHeldSale(): iterable
+    {
+        yield 'the currency was changed first' => [true, self::CLICK, 'EUR'];
+        yield 'the currency is changed later' => [false, self::CLICK, 'EUR'];
+        yield 'the refund names no click' => [true, null, 'EUR'];
+        yield 'the refund states no currency' => [true, self::CLICK, null];
+    }
+
+    /**
+     * A refund of a sale that is still held is held with it, also once the
+     * account counts in its currency, and is recorded once, after the sale.
+     *
+     * @dataProvider refundsOfAHeldSale
+     */
+    public function testARefundOfAHeldSaleIsHeldWithItAndRecordedOnceAfterIt(bool $switched, ?int $click, ?string $currency): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $processor = new Processor($db);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $pk = new PayKickstartAdapter();
+        $at = static fn (int $time): InboundRequest => new InboundRequest('POST', '',
+            ['transaction_id' => 'PK-HELD-1', 'transaction_time' => (string) $time], '203.0.113.9', '203.0.113.9', 'test');
+        $sale = new Notification(NotificationKind::SALE, 'sales', 'PK-HELD-1', null, '30', 'EUR', self::CLICK);
+        $refund = new Notification(NotificationKind::REFUND, 'refund', 'PK-HELD-1', 'PK-HELD-1', '10', $currency, $click);
+        try {
+            $processor->process($sale, $mine, $pk, $at(1700000000));
+            if ($switched) {
+                self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+            }
+            // Two partial refunds, told apart by their times, and the second sent again.
+            foreach ([1700000001, 1700000002, 1700000002] as $time) {
+                $answer = $processor->process($refund, $mine, $pk, $at($time));
+                self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+                self::assertStringContainsString('is held', $answer->message);
+            }
+            self::assertSame([], self::conversions());
+            self::assertSame(['sale', 'refund', 'refund'], array_column(self::heldRows(), 'kind'));
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'paykickstart');
+            self::assertSame([3, 0, 0, 0, 0], [$done['recorded'], $done['on_file'], $done['refused'], $done['failed'], $done['left']],
+                $done['first_refusal']);
+            self::assertSame(['30.00000', '-10.00000', '-10.00000'], array_column(self::conversions(), 'click_payout'));
+            self::assertSame([], self::heldRows());
+
+            $again = (new HeldReplay($db))->replay(self::ACCOUNT, 'paykickstart');
+            self::assertSame([0, 0, 0, 0], [$again['recorded'], $again['on_file'], $again['refused'], $again['failed']]);
+            if ($click !== null) {
+                self::assertOutcome(OutcomeKind::DUPLICATE, 200, $processor->process($refund, $mine, $pk, $at(1700000002)));
+            }
+            self::assertCount(3, self::conversions());
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = " . self::ACCOUNT);
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /**
+     * A held refund whose account changes currency while it is being
+     * recorded stays the one row it was, so it is recorded once.
+     */
+    public function testAHeldRefundRefusedAgainWhileItIsRecordedIsNotHeldTwice(): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $fields = ['transaction_id' => 'PK-ONE-1', 'transaction_time' => '1700000001'];
+        $refund = new Notification(NotificationKind::REFUND, 'refund', 'PK-ONE-1', 'PK-ONE-1', '10', 'EUR', self::CLICK);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        try {
+            $arrived = new InboundRequest('POST', '', $fields, '203.0.113.9', '203.0.113.9', 'test');
+            (new Processor($db))->process($refund, $mine, new PayKickstartAdapter(), $arrived);
+            $row = self::heldRows()[0];
+            $replayed = new InboundRequest('POST', '', [], heldKeys: [
+                'notification' => $row['notification_key'], 'body' => $row['body_key'], 'uniquely_verified' => true,
+            ]);
+            $answer = (new Processor($db))->process($refund, $mine, new PayKickstartAdapter(), $replayed);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertCount(1, self::heldRows());
+        } finally {
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
     /**
      * Two refunds of one sale that state the same amount are two
      * notifications (PayKickstart tells them apart by their time), and each
@@ -1330,7 +1417,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
     /** @return list<array<string, string|null>> the account's held rows, in the order they arrived */
     private static function heldRows(): array
     {
-        $result = self::requireScratch()->query('SELECT held_id, kind, transaction_id, notification_key'
+        $result = self::requireScratch()->query('SELECT held_id, kind, transaction_id, notification_key, body_key'
             . ' FROM 202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT . ' ORDER BY held_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
 
