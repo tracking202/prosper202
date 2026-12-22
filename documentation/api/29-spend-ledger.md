@@ -114,8 +114,9 @@ sale, so an earlier day's `platform_conversions` can go on growing. The first
 run of each UTC day reads the conversions of the last 30 days again, and the
 runs between read those of the days whose spend they read. They are read after
 the spend, oldest day first, within the same budget: a run that stops before
-it has read them, or that OpenAI refuses them to, is **not complete**, `last_note` says so, and
-the next run goes on from the last day read. A sale made in the last hours of a
+it has read them is **not complete**, `last_note` says so, and the next run goes
+on from the last day read. Days OpenAI refuses to answer for are named in
+`last_note` and asked for again by every run; the newer days are still read. A sale made in the last hours of a
 click's 30 days can come after that day's last read and is then not counted.
 
 Spend with more than six decimals is rounded half up from its decimal text.

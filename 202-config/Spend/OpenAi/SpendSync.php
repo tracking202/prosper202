@@ -485,7 +485,7 @@ final class SpendSync
 
     /**
      * The conversions OpenAI attributes to the connection's ads per day of
-     * the ad account's zone, over the whole days [$from, $to] touches that
+     * the ad account's zone, over the whole days [$from, $now] touches that
      * have ended (OpenAI takes conversions over whole days only, and no bound
      * in the future: today's are read once today is over), beside
      * Prosper202's for reconciliation (Prosper202\Spend\PlatformConversions).
@@ -493,33 +493,46 @@ final class SpendSync
      * hours. OpenAI answers at most CONVERSION_ROWS rows (ads x days) and
      * refuses more with 413: the days are read oldest first, as many at a
      * time as fit with the ads, and the ads halved on a 413. $from moves with
-     * each stretch of days read and is null once all are, so a run stopped by
-     * its page budget, its deadline or OpenAI keeps the rest owed. What could
-     * not be read is answered as a note (the spend stands); a 429 or a
-     * refused key fails the run as the spend pull does.
+     * each stretch of days read, recorded as it goes, and is null once all
+     * are, so a run stopped by its page budget, its deadline, OpenAI or the
+     * server keeps the rest owed. Days OpenAI refuses, or that cannot be
+     * read from its answer, stay owed ($from stops there) and the newer ones
+     * are still read, the last ones first; a second request with no answer
+     * ends the read. What could not be read is answered as a note (the spend
+     * stands); a 429 or a refused key fails the run as the spend pull does.
      *
      * @param array{rows: int, pages: int, stopped: ?string, skipped: int, first_skip: ?string, skipped_hours: array<int, true>} $read
      * @param-out ?int $from
      */
-    private function pullConversions(SpendConnection $connection, ?int &$from, int $to, ?int $deadline, array &$read): ?string
+    private function pullConversions(SpendConnection $connection, ?int &$from, int $now, ?int $deadline, array &$read): ?string
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT DISTINCT ad_ref FROM 202_spend_ledger WHERE user_id = ? AND platform = ? AND account_ref = ?'
             . ' AND hour_start >= ? AND hour_start <= ? ORDER BY ad_ref'
         );
-        $this->conn->bind($stmt, 'issii', [$connection->userId, self::PLATFORM, $connection->accountRef, $from, $to]);
+        $this->conn->bind($stmt, 'issii', [$connection->userId, self::PLATFORM, $connection->accountRef, $from, $now]);
         $ads = array_map(static fn (array $row): string => (string) $row['ad_ref'], $this->conn->fetchAll($stmt));
         $zone = new \DateTimeZone($connection->timezone);
-        $start = (new \DateTimeImmutable('@' . $from))->setTimezone($zone)->setTime(0, 0);
-        $end = (new \DateTimeImmutable('@' . $to))->setTimezone($zone)->setTime(0, 0);
+        $midnight = static fn (int $at): \DateTimeImmutable => (new \DateTimeImmutable('@' . $at))->setTimezone($zone)->setTime(0, 0);
+        $owed = $midnight($from);
+        $end = $midnight($now);
+        $recent = $midnight($now - self::TRAILING_SECONDS);
         $store = new \Prosper202\Spend\PlatformConversions($this->conn, $this->clock);
         $size = max(1, min(count($ads), self::CONVERSION_ADS));
         $days = intdiv(self::CONVERSION_ROWS, $size);
+        $stretches = [];
+        for ($start = $owed; $ads !== [] && $start < $end; $start = $until) {
+            // To midnight again: from a day whose clock change skips midnight, PHP's +N days stays at 01:00 (CLAUDE.md #29).
+            $until = min($start->modify('+' . $days . ' days')->setTime(0, 0), $end);
+            $stretches[] = [$start, $until];
+        }
         $refused = [];
         $unread = [];
         $failed = null;
-        while ($ads !== [] && $start < $end) {
-            $until = min($start->modify('+' . $days . ' days'), $end);
+        $failures = 0;
+        $outage = false;
+        while ($stretches !== []) {
+            [$start, $until] = array_shift($stretches);
             for ($i = 0; $i < count($ads);) {
                 $stopped = match (true) {
                     $read['pages'] >= $this->pageBudget => 'stopped after ' . $read['pages'] . ' page(s), the most one run reads',
@@ -527,7 +540,7 @@ final class SpendSync
                     default => null,
                 };
                 if ($stopped !== null) {
-                    $read['stopped'] = $stopped . '; OpenAI\'s conversions are read through ' . $start->format('Y-m-d H:i T');
+                    $read['stopped'] = $stopped . '; OpenAI\'s conversions are read through ' . $owed->format('Y-m-d H:i T');
                     break 2;
                 }
                 $group = array_slice($ads, $i, $size);
@@ -547,21 +560,39 @@ final class SpendSync
                     if ($e->rateLimited() || $e->keyRefused()) {
                         throw $e;
                     }
-                    // The spend is written; the conversions are a note, not a failed run.
-                    $failed = 'conversions not read: ' . $e->getMessage();
-                    break 2;
+                    // The spend is written; the conversions are a note, not a failed run. These days stay
+                    // owed, and the others are read newest first, so the last days are never held back.
+                    if ($failures++ === 0) {
+                        $stretches = array_reverse($stretches);
+                    }
+                    if ($start < $recent && $recent < $until) {
+                        array_unshift($stretches, [$recent, $until]);
+                        $until = $recent;
+                    }
+                    $failed ??= 'conversions not read: ' . $e->getMessage() . ' (' . $start->format('Y-m-d') . ' to '
+                        . $until->setTimestamp($until->getTimestamp() - 1)->format('Y-m-d');
+                    if ($e->unavailable() && $outage) {
+                        break 2;
+                    }
+                    $outage = $outage || $e->unavailable();
+                    continue 2;
                 }
                 $done = $store->write($connection->userId, self::PLATFORM, $connection->accountRef, $connection->timezone, $rows);
                 $refused = [...$refused, ...$done['refused']];
                 $i += count($group);
             }
-            $start = $until;
-            $from = $start->getTimestamp();
+            if ($failures === 0) {
+                $owed = $until;
+                $from = $owed->getTimestamp();
+                if ($stretches !== []) {
+                    $this->conversionsReadTo($connection, $from, $now, $read['rows']);
+                }
+            }
         }
         if ($failed === null && $read['stopped'] === null) {
             $from = null;
         }
-        $notes = $failed === null ? [] : [$failed];
+        $notes = $failed === null ? [] : [$failed . ($failures > 1 ? ', and ' . ($failures - 1) . ' more stretch(es) of days' : '') . ')'];
         if ($refused !== []) {
             $notes[] = count($refused) . ' conversion row(s) OpenAI sent were left out: ' . $refused[0];
         }
@@ -570,6 +601,21 @@ final class SpendSync
         }
 
         return $notes === [] ? null : implode('; ', $notes);
+    }
+
+    /**
+     * The conversions of the days before $from are read, and the rest are owed: recorded as the run goes, with the
+     * run's time, so that one the server ends is gone on from and its day's 30 days are not begun again.
+     */
+    private function conversionsReadTo(SpendConnection $connection, int $from, int $now, int $rows): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'UPDATE 202_ad_spend_sync SET conversions_from = ?, last_run_at = ?, last_rows = ?, last_complete = 0, last_error = NULL,'
+            . ' last_note = ?, updated_at = ? WHERE connection_id = ? AND user_id = ?'
+        );
+        $this->conn->bind($stmt, 'iiisiii', [$from, $now, $rows, 'the run is reading OpenAI\'s conversions, or was ended among them; the next goes on from there',
+            ($this->clock)(), $connection->connectionId, $connection->userId]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**
