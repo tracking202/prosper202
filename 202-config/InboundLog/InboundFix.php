@@ -59,6 +59,11 @@ final class InboundFix
             'The amount is more than a conversion can hold. Check which value the network puts in amount=.',
             self::POSTBACK_PAGE, 'Check the postback URL',
         ],
+        'invalid_amount' => [
+            'The amount is not a decimal number such as 12.50, so nothing was recorded. Have the network send it without a currency'
+                . ' sign or a decimal comma, or take amount= off the URL to record the campaign\'s payout.',
+            self::POSTBACK_PAGE, 'Check the postback URL',
+        ],
         'unverified' => [
             'The signature did not verify with the secret saved here. Save the same secret the sender signs with.',
             self::INTEGRATIONS_PAGE, 'Check the saved secret',

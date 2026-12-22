@@ -7,6 +7,7 @@ namespace Prosper202\InboundLog;
 use Prosper202\Click\ClickId;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\MatchMethod;
@@ -103,7 +104,7 @@ final class InboundReplay
         }
         $request = self::request($row['fields'] ?? null) ?? [];
         $text = static fn (string $name): string => is_string($request[$name] ?? null) ? trim($request[$name]) : '';
-        $sentAmount = $text('amount') !== '' && is_numeric($text('amount')) ? $text('amount') : null;
+        $sent = SentAmount::of($request['amount'] ?? null);
         $sentTransaction = '';
         foreach (self::ORDER_NUMBER_NAMES as $name) {
             if ($sentTransaction === '') {
@@ -112,7 +113,7 @@ final class InboundReplay
         }
         $sentReversal = strtolower($text('status')) === 'reversed';
         $unread = [];
-        if ($sentAmount !== null && !$kind['amount']) {
+        if (!$kind['amount'] && ($sent->value !== null || $sent->refusal !== null)) {
             $unread[] = 'amount';
         }
         if ($sentTransaction !== '' && !$kind['txid']) {
@@ -124,7 +125,7 @@ final class InboundReplay
 
         return [
             'endpoint' => $endpoint,
-            'amount' => $kind['amount'] ? $sentAmount : null,
+            'amount' => $kind['amount'] ? $sent->value : null,
             'transaction' => $kind['txid'] ? $sentTransaction : '',
             'reversal' => $kind['reversal'] && $sentReversal,
             'reversal_ref' => $kind['reversal'] ? $text('reversal_id') : '',
@@ -374,6 +375,10 @@ final class InboundReplay
         }
         if (self::clickId($row, $request) === null) {
             return 'Its subid is not a plain click id, so the log cannot say which click it names.';
+        }
+        $amount = SentAmount::of($request['amount'] ?? null);
+        if ($kind['amount'] && $amount->refusal !== null) {
+            return 'Its amount cannot be read, so it would be refused: ' . $amount->refusal;
         }
         if ($kind['acip'] && ClickId::parse($request['acip'] ?? null) === null) {
             return 'It names no campaign (acip), which ' . $endpoint . '.php records on.';

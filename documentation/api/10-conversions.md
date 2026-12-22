@@ -220,7 +220,8 @@ A row that recorded nothing carries `fix` (what to do, and the page that does
 it) and `can_record`. `POST /conversions/inbound-log/{id}/record` records what
 a refused postback or pixel would have recorded, from the request the log
 kept: a `pb`, `gpb`, `px`, `gpx` or `upx` request refused as `unauthenticated`
-or `failed`, whose kept values are whole. A conversion is dated when the
+or `failed`, whose kept values are whole and whose `amount`, where the
+endpoint reads one, is a decimal number. A conversion is dated when the
 request arrived; a request that carries an event is handed to the click's
 goals. Each is recorded as its own endpoint records it, with the same checks:
 the click must be the account's, a `pb` request's click must have visited the

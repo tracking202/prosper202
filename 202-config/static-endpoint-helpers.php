@@ -560,6 +560,29 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
     }
 }
 
+if (!function_exists('p202RefuseAmount')) {
+    /**
+     * A postback or pixel whose amount cannot be read (SentAmount::$refusal)
+     * records no conversion: the Inbound Log says so. The visitor's refusal
+     * of consent on the same request is stored all the same, as the writer
+     * stores it for an amount it refuses.
+     *
+     * @param array<string, mixed> $request
+     */
+    function p202RefuseAmount(mysqli $db, int $clickId, int $userId, array $request, string $refusal): void
+    {
+        \Prosper202\InboundLog\RequestLog::current()?->refuse('invalid_amount', $refusal, 422);
+        if (!\Prosper202\Identity\RequestSignals::consentGiven($request)) {
+            \Prosper202\Identity\ConsentRefusal::recordAfterFailure(
+                new \Prosper202\Database\Connection($db),
+                $clickId,
+                $userId,
+                time()
+            );
+        }
+    }
+}
+
 if (!function_exists('p202RecordConversion')) {
     /**
      * Record a conversion atomically and idempotently for the legacy static

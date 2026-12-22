@@ -15,6 +15,13 @@ change of your account's currency does not relabel what you already earned.
 | A payment provider that states every amount in one currency (ClickBank: USD) while your account counts in another | The provider's currency, as sent: a ClickBank sale on an account that counts in euros is recorded, shown and exported as USD. |
 | A refund or chargeback | The currency of the sale it takes back. A refund of a converted sale is converted at the rate its sale was, so a full refund takes back exactly what was recorded. |
 
+An `amount=` is a decimal number with a point: `12.50`, `.50`, `5.`, `+5` and
+`-12.50` are all read. Left empty, or sent as the network's unfilled macro
+(`{payout}`), the conversion takes the campaign's payout. Anything else
+(`12,50`, `$12.50`, `abc`) is refused and nothing is recorded: `gpb.php`
+answers `422`, a pixel answers as it always does, and Setup › Inbound Log
+shows the request with what to correct.
+
 ### The kept exchange rate
 
 Prosper202 never asks for an exchange rate while a postback is being

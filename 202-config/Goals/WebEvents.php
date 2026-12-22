@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Goals;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
@@ -123,8 +124,9 @@ final class WebEvents
         }
 
         $revenue = null;
-        if (array_key_exists('amount', $get) && $get['amount'] !== '') {
-            $revenue = self::number($get['amount']);
+        $amount = SentAmount::of($get['amount'] ?? null);
+        if ($amount->value !== null || $amount->refusal !== null) {
+            $revenue = self::number($amount->value);
             if ($revenue === null) {
                 $errors['amount'] = 'must be a decimal number with at most 5 decimal places';
             }
@@ -193,7 +195,7 @@ final class WebEvents
         return '@txh:' . hash('sha256', $tx);
     }
 
-    /** A decimal amount from a query string as a JSON-like number, or null. */
+    /** A decimal amount (SentAmount) as a JSON-like number, or null. */
     private static function number(mixed $raw): int|float|null
     {
         if (!is_string($raw) || preg_match(self::AMOUNT, $raw) !== 1) {
