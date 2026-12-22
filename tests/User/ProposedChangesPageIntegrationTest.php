@@ -108,6 +108,22 @@ final class ProposedChangesPageIntegrationTest extends TestCase
         self::assertSame('staged', $answer['data']['status'] ?? null, 'opening it decided nothing');
     }
 
+    public function testThePageIsNotDrawnInsideAnother(): void
+    {
+        $headers = [];
+        $ch = curl_init(self::$base . self::PAGE);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_COOKIEFILE => self::signIn(self::OWNER),
+            CURLOPT_USERAGENT => self::$agent, CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*',
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headers): int {
+                $headers[] = strtolower(trim($line));
+
+                return strlen($line);
+            }]);
+        self::open((string) curl_exec($ch));
+        curl_close($ch);
+        self::assertContains('x-frame-options: deny', $headers);
+    }
+
     public function testEveryLinkThatOpensNothingGetsOneAnswer(): void
     {
         $id = self::propose(self::OWNER, 'Mine');

@@ -85,6 +85,15 @@ class LandingPagesController extends Controller
         return $clean;
     }
 
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        return $id === null
+            ? parent::planned($payload)
+            : $this->inPageTransaction(fn (): array => parent::planned($payload, $id), (int) $id);
+    }
+
     /** The answer says which URL was completed: `meta.normalized.<field>` holds what was sent and what is stored. */
     #[\Override]
     public function create(array $payload): array

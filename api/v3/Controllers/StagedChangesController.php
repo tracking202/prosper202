@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Auth;
 use Api\V3\AuthException;
 use Api\V3\InsufficientScopeException;
+use Api\V3\RequestContext;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -379,7 +380,7 @@ final class StagedChangesController
      * @param array<array-key, mixed> $payload `shown`, the digest review() answered, when the caller showed it
      * @param ?callable(int): StagedChangeRecord $recordOf review()'s, for comparing with it
      */
-    public function apply(string $changeId, callable $dispatch, array $payload = [], ?callable $recordOf = null): array
+    public function apply(string $changeId, callable $dispatch, array $payload = [], ?callable $recordOf = null, ?callable $oneAtATime = null): array
     {
         PayloadKeys::refuseUnknown($payload, ['shown'], 'an apply');
         $shown = $payload['shown'] ?? null;
@@ -389,14 +390,29 @@ final class StagedChangesController
             ]);
         }
         $change = $this->requireVisibleChange($changeId);
-        $ownerId = (int)$change['created_by'];
 
         // The applier needs write access to the area the change touches; a
         // propose-only (`stage`) key cannot apply its own proposals. Asked
         // first: a key that may not apply changes nothing and learns no
         // status from the refusal.
         $this->requireChangeWrite($change);
+        $this->requireTaskOwner((int)$change['created_by']);
 
+        // Compared, then written: approvals take turns, or each would compare
+        // with the record as it was before the other.
+        $run = fn (): array => $this->applyVisible($change, $dispatch, $shown, $recordOf);
+
+        return $shown === null || $oneAtATime === null ? $run() : $oneAtATime($run);
+    }
+
+    /**
+     * @param array<string, mixed> $change one this caller may apply
+     * @return array{data: array<string, mixed>}
+     */
+    private function applyVisible(array $change, callable $dispatch, ?string $shown, ?callable $recordOf): array
+    {
+        $changeId = (string)$change['change_id'];
+        $ownerId = (int)$change['created_by'];
         if (self::isStaleApplying($change)) {
             $this->failInterrupted($ownerId, $changeId);
         }
@@ -593,6 +609,7 @@ final class StagedChangesController
         if (!$ownStage) {
             $this->requireChangeWrite($change);
         }
+        $this->requireTaskOwner($ownerId);
         // Only after the scope check: a key that may not discard changes
         // nothing, a stale claim included.
         if (self::isStaleApplying($change)) {
@@ -619,6 +636,17 @@ final class StagedChangesController
         ($this->onDecided ?? static fn (array $change): null => null)($change);
 
         return ['data' => $this->present($updated)];
+    }
+
+    private function requireTaskOwner(int $ownerId): void
+    {
+        // The request's target was checked against the authenticated account.
+        // The proposal's owner is the account that apply or discard changes.
+        if (RequestContext::header('x-p202-task-target') !== null && $ownerId !== $this->auth->userId()) {
+            throw (new ConflictException(
+                'Task target changed. Use the approved account that owns this proposal, then verify with whoami.'
+            ))->coded(\Api\V3\ErrorCode::TASK_TARGET_MISMATCH);
+        }
     }
 
     /**

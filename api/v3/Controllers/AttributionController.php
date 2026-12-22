@@ -82,19 +82,7 @@ class AttributionController
     public function createModel(array $payload): array
     {
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::MODEL_FIELDS, 'an attribution model');
-        $name = self::requiredName($payload);
-        $typeValue = $payload['model_type'] ?? null;
-        if (!is_string($typeValue) || $typeValue === '') {
-            throw new ValidationException('model_type is required', ['model_type' => 'Valid: ' . implode(', ', ModelType::values())]);
-        }
-        $type = self::type($typeValue);
-        $config = self::config($type, array_key_exists('weighting_config', $payload) ? $payload['weighting_config'] : null);
-        $lookback = self::lookback($payload['lookback_days'] ?? null);
-        $status = self::status($payload['status'] ?? Model::STATUS_ACTIVE);
-        $isDefault = self::flag($payload, 'is_default') ?? false;
-        if ($isDefault && $status !== Model::STATUS_ACTIVE) {
-            throw new ValidationException('The default model must be active', ['is_default' => 'A default model must have status active']);
-        }
+        [$name, $type, $config, $lookback, $status, $isDefault] = self::createdValues($payload);
         $slug = ModelRepository::slugFor($name);
 
         $id = $this->conn->transaction(function () use ($name, $slug, $type, $config, $lookback, $status, $isDefault): int {
@@ -118,6 +106,96 @@ class AttributionController
         }
     }
 
+    /**
+     * What createModel() ($id null) or updateModel() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedModel(array $payload, ?int $id = null): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::MODEL_FIELDS, 'an attribution model');
+        [$name, $type, $config, $lookback, $status, $isDefault] = $id === null
+            ? self::createdValues($payload)
+            : self::updatedValues($this->requireModelRow($id), $payload);
+
+        return ['model_name' => $name, 'model_type' => $type->value, 'weighting_config' => $config,
+            'lookback_days' => $lookback, 'status' => $status, 'is_default' => $isDefault];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{0: string, 1: ModelType, 2: array<string, float>, 3: int, 4: string, 5: bool}
+     */
+    private static function createdValues(array $payload): array
+    {
+        $name = self::requiredName($payload);
+        $typeValue = $payload['model_type'] ?? null;
+        if (!is_string($typeValue) || $typeValue === '') {
+            throw new ValidationException('model_type is required', ['model_type' => 'Valid: ' . implode(', ', ModelType::values())]);
+        }
+        $type = self::type($typeValue);
+        $config = self::config($type, array_key_exists('weighting_config', $payload) ? $payload['weighting_config'] : null);
+        $lookback = self::lookback($payload['lookback_days'] ?? null);
+        $status = self::status($payload['status'] ?? Model::STATUS_ACTIVE);
+        $isDefault = self::flag($payload, 'is_default') ?? false;
+        if ($isDefault && $status !== Model::STATUS_ACTIVE) {
+            throw new ValidationException('The default model must be active', ['is_default' => 'A default model must have status active']);
+        }
+
+        return [$name, $type, $config, $lookback, $status, $isDefault];
+    }
+
+    /**
+     * The model $row is once $payload is written over it.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $payload
+     * @return array{0: string, 1: ModelType, 2: array<string, float>, 3: int, 4: string, 5: bool}
+     */
+    private static function updatedValues(array $row, array $payload): array
+    {
+        $name = array_key_exists('model_name', $payload) ? self::requiredName($payload) : (string) $row['model_name'];
+        $typeChanged = array_key_exists('model_type', $payload) && $payload['model_type'] !== $row['model_type'];
+        $type = array_key_exists('model_type', $payload)
+            ? self::type(is_string($payload['model_type']) ? $payload['model_type'] : '')
+            : self::type((string) $row['model_type']);
+
+        if (array_key_exists('weighting_config', $payload)) {
+            $config = self::config($type, $payload['weighting_config']);
+        } elseif ($typeChanged) {
+            // The old type's parameters mean nothing to the new one.
+            $config = self::config($type, null);
+        } else {
+            $config = self::storedConfig($type, (string) $row['weighting_config']);
+        }
+        $lookback = array_key_exists('lookback_days', $payload)
+            ? self::lookback($payload['lookback_days'])
+            : (int) $row['lookback_days'];
+
+        $wasDefault = (int) ($row['is_default'] ?? 0) === 1;
+        $isDefault = self::flag($payload, 'is_default') ?? $wasDefault;
+        if ($wasDefault && !$isDefault) {
+            throw new ValidationException(
+                'Every account has one default model',
+                ['is_default' => 'Make another model the default (is_default: true on it) instead of unsetting this one']
+            );
+        }
+        // A model whose stored definition had gone invalid becomes active
+        // again once this update has validated a whole definition.
+        $status = array_key_exists('status', $payload)
+            ? self::status($payload['status'])
+            : ((string) $row['status'] === Model::STATUS_INVALID ? Model::STATUS_ACTIVE : (string) $row['status']);
+        if ($isDefault && $status !== Model::STATUS_ACTIVE) {
+            throw new ValidationException(
+                'The default model must be active',
+                ['status' => 'Make another model the default before deactivating this one']
+            );
+        }
+
+        return [$name, $type, $config, $lookback, $status, $isDefault];
+    }
+
     /** The fields a model is written with, on create and update alike. */
     private const MODEL_FIELDS = ['model_name', 'model_type', 'weighting_config', 'lookback_days', 'status', 'is_default'];
 
@@ -134,43 +212,7 @@ class AttributionController
                 throw new NotFoundException('Attribution model not found');
             }
 
-            $name = array_key_exists('model_name', $payload) ? self::requiredName($payload) : (string) $row['model_name'];
-            $typeChanged = array_key_exists('model_type', $payload) && $payload['model_type'] !== $row['model_type'];
-            $type = array_key_exists('model_type', $payload)
-                ? self::type(is_string($payload['model_type']) ? $payload['model_type'] : '')
-                : self::type((string) $row['model_type']);
-
-            if (array_key_exists('weighting_config', $payload)) {
-                $config = self::config($type, $payload['weighting_config']);
-            } elseif ($typeChanged) {
-                // The old type's parameters mean nothing to the new one.
-                $config = self::config($type, null);
-            } else {
-                $config = self::storedConfig($type, (string) $row['weighting_config']);
-            }
-            $lookback = array_key_exists('lookback_days', $payload)
-                ? self::lookback($payload['lookback_days'])
-                : (int) $row['lookback_days'];
-
-            $wasDefault = (int) ($row['is_default'] ?? 0) === 1;
-            $isDefault = self::flag($payload, 'is_default') ?? $wasDefault;
-            if ($wasDefault && !$isDefault) {
-                throw new ValidationException(
-                    'Every account has one default model',
-                    ['is_default' => 'Make another model the default (is_default: true on it) instead of unsetting this one']
-                );
-            }
-            // A model whose stored definition had gone invalid becomes active
-            // again once this update has validated a whole definition.
-            $status = array_key_exists('status', $payload)
-                ? self::status($payload['status'])
-                : ((string) $row['status'] === Model::STATUS_INVALID ? Model::STATUS_ACTIVE : (string) $row['status']);
-            if ($isDefault && $status !== Model::STATUS_ACTIVE) {
-                throw new ValidationException(
-                    'The default model must be active',
-                    ['status' => 'Make another model the default before deactivating this one']
-                );
-            }
+            [$name, $type, $config, $lookback, $status, $isDefault] = self::updatedValues($row, $payload);
 
             $slug = ModelRepository::slugFor($name);
             $taken = $this->models->slugTaken($this->userId, $slug, $id);

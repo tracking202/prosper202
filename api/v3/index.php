@@ -54,7 +54,8 @@ $allowedOrigin = defined('API_CORS_ORIGIN') ? API_CORS_ORIGIN : '';
 if ($allowedOrigin !== '') {
     header('Access-Control-Allow-Origin: ' . $allowedOrigin);
     header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token');
+    header('Access-Control-Allow-Headers: Authorization, Cache-Control, Content-Type, X-P202-API-Version, '
+        . 'Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token, X-P202-Task-Target');
 }
 
 // Upper-cased once, here: Apache hands PHP a method as the client spelled it,
@@ -354,6 +355,17 @@ try {
     $userId = $auth->userId();
     RequestContext::setActorUserId($userId);
     RequestContext::setApiKeyRef($auth->apiKeyRef());
+
+    // Enforce the precondition on the authenticated request itself, before
+    // proposals, idempotent replays, batch dispatch or an immediate write.
+    if (!\Api\V3\Support\TaskTarget::accepts($db, $userId, RequestContext::headers())) {
+        Bootstrap::errorResponse(
+            'Task target changed. Restore the intended installation and account, then verify with whoami.',
+            409,
+            ['code' => \Api\V3\ErrorCode::TASK_TARGET_MISMATCH]
+        );
+        exit;
+    }
 
     // The key that authenticated removes itself, and only itself, whatever
     // its scope: so before the limits, the CLI licence gate and the scopes.
@@ -808,8 +820,17 @@ try {
         // write confirms a count taken moments before.
         // UpdateRoutesPermissionTest holds all of this. ($updateSection is
         // defined above, with the conversions it also gates.)
-        $router->group('/clicks', function (Router $r) use ($crud, $payload, $queryParams) {
+        $router->group('/clicks', function (Router $r) use ($crud, $payload, $queryParams, $auth, $db) {
             $r->post('/cpc', fn() => $crud(\Api\V3\Controllers\UpdateController::class)->cpc($payload, writeDryRunRequested($queryParams)));
+            // Deleting clicks with their conversions and goal outcomes is
+            // Delete Subids' act on whole clicks, so it asks what that asks,
+            // and conversions:write besides clicks:write. `?dry_run=1`
+            // previews. Not stageable.
+            $r->post('/delete', function () use ($crud, $payload, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'delete_individual_subids');
+                $auth->requireScope('conversions:write');
+                return $crud(\Api\V3\Controllers\ClicksController::class)->delete($payload, writeDryRunRequested($queryParams));
+            });
         }, [$updateSection]);
         // ── Spend ledger: what each ad platform billed per ad per hour ───
         // It replaces click CPCs in the reports, so writing it asks for the
@@ -1042,6 +1063,7 @@ try {
             $r->get('/offer-tests/report', fn() => $tests()->report($queryParams));
             $r->post('/offer-tests/preview', fn() => $tests()->preview($payload));
             $r->get('/offer-pools', fn() => $crud($cls)->offerPools($queryParams));
+            $r->post('/offer-pools/compare', fn() => $crud($cls)->compareOfferPools($payload));
             $r->post('/offer-pools/preview', fn() => $crud($cls)->previewOfferPools($payload));
         }, [
             static function () use ($auth): void {
@@ -1218,7 +1240,17 @@ try {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/google-ads/accounts', fn($ctx) => $crud($cls)->googleAdsAccounts(PathId::of($ctx)));
             $r->get('/{id}/google-ads/conversion-actions', fn($ctx) => $crud($cls)->googleAdsConversionActions(PathId::of($ctx), $queryParams));
+            $r->get('/{id}/google-ads/campaigns', fn($ctx) => $crud($cls)->googleAdsCampaigns(PathId::of($ctx)));
         }, [$setupSection]);
+        // Geo Confidence's calls written to a Google Ads campaign: Setup's
+        // destination, judged on the account's campaign data. Previews with
+        // ?dry_run=1; applying takes back the plan the preview answered.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/{id}/google-ads/geo-bids', fn($ctx) => $crud($cls)->googleAdsGeoBids(PathId::of($ctx), $payload, writeDryRunRequested($queryParams)));
+        }, [$setupSection, static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
         $router->group('/destinations', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/deliveries', fn($ctx) => $crud($cls)->deliveries(PathId::of($ctx), $queryParams));
@@ -1366,6 +1398,7 @@ try {
         $router->get('/capabilities', function () use ($db, $actorUserId, $auth) {
             $answer = (new \Api\V3\Controllers\CapabilitiesController($db, $actorUserId))->capabilities();
             $answer['data']['principal'] = [
+                'target_id' => \Api\V3\Support\TaskTarget::forAccount($db, $auth->userId()),
                 'user_id' => $auth->userId(),
                 'roles' => $auth->roles(),
                 'scopes' => $auth->scopes(),
@@ -2093,7 +2126,7 @@ try {
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
@@ -2222,7 +2255,60 @@ try {
         });
 
 
-        return ['router' => $router, 'preview' => $previewRouter];
+        // What a write would store, computed by the code that stores it and
+        // written nowhere: a proposal's review shows it (StagedChangeRecord).
+        // Dispatched to only from there, after the write's own middleware.
+        $planRouter = new Router();
+        $plan = static fn (array $values): array => ['data' => $values];
+        foreach ([...$crudMap, 'apps' => \Api\V3\Controllers\AppRegistrationsController::class, 'apps/skan-encodings' => \Api\V3\Controllers\AppSkanEncodingsController::class] as $resource => $class) {
+            $planRouter->post("/$resource", fn() => $plan($crud($class)->planned($payload)));
+            $planRouter->put("/$resource/{id}", fn($ctx) => $plan($crud($class)->planned($payload, PathId::of($ctx))));
+        }
+        $planRouter->group('/ppc-networks/{id}/variables', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\PpcNetworkVariablesController::class;
+            $r->post('', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), null, $payload)));
+            $r->put('/{variableId}', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), PathId::of($ctx, 'variableId'), $payload)));
+        });
+        $planRouter->group('/ppc-accounts/{id}/pixels', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\PpcAccountPixelsController::class;
+            $r->post('', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), null, $payload)));
+            $r->put('/{pixelId}', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), PathId::of($ctx, 'pixelId'), $payload)));
+        });
+        $planRouter->group('/rotators', function (Router $r) use ($crud, $plan, $payload, $rotators, $mayRemoveRules) {
+            $r->post('', fn() => $plan($crud($rotators)->planned($payload)));
+            $r->put('/{id}', fn($ctx) => $plan($crud($rotators)->planned($payload, PathId::of($ctx))));
+            $r->post('/{id}/rules', fn($ctx) => $plan($crud($rotators)->plannedRule(PathId::of($ctx), null, $payload)));
+            $r->put('/{id}/rules', fn($ctx) => $plan($rotators::plannedRuleSet($crud($rotators)->setRules(PathId::of($ctx), $payload, true, $mayRemoveRules)['data'])));
+            $r->put('/{id}/rules/{ruleId}', fn($ctx) => $plan($crud($rotators)->plannedRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $payload)));
+        });
+        $planRouter->group('/goals', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\GoalsController::class;
+            $r->post('', fn() => $plan($crud($cls)->planned($payload)));
+            $r->put('/{id}', fn($ctx) => $plan($crud($cls)->plannedVersion(PathId::of($ctx), $payload)));
+            $r->put('/{id}/campaigns/{campaignId}', fn() => $plan($cls::plannedCampaign($payload)));
+        });
+        $planRouter->post('/conversions', fn() => $plan($crud(\Api\V3\Controllers\ConversionsController::class)->planned($payload)));
+        $planRouter->post('/events', fn() => $plan($crud(\Api\V3\Controllers\EventsController::class)->planned($payload)));
+        $planRouter->group('/attribution/models', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\AttributionController::class;
+            $r->post('', fn() => $plan($crud($cls)->plannedModel($payload)));
+            $r->put('/{id}', fn($ctx) => $plan($crud($cls)->plannedModel($payload, PathId::of($ctx))));
+        });
+        $planRouter->group('/users/{id}', function (Router $r) use ($auth, $db, $plan, $payload) {
+            $users = static fn() => new \Api\V3\Controllers\UsersController($db);
+            $r->put('', fn($ctx) => $plan($users()->planned(PathId::of($ctx), $payload, $auth->userId())));
+            $r->put('/preferences', fn($ctx) => $plan($users()->plannedPreferences(
+                PathId::of($ctx),
+                $payload,
+                static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'settings_write')
+            )));
+            $filter = static fn() => new \Api\V3\Controllers\ClickFilterController($db);
+            $r->put('/click-filter', fn($ctx) => $plan($filter()->planned(PathId::of($ctx), $payload)));
+            $r->post('/click-filter/entries', fn() => $plan($filter()->plannedNewEntry($payload)));
+            $r->put('/click-filter/entries/{entryId}', fn($ctx) => $plan($filter()->plannedEntry(PathId::of($ctx), PathId::of($ctx, 'entryId'), $payload)));
+        });
+
+        return ['router' => $router, 'preview' => $previewRouter, 'plan' => $planRouter];
     };
 
     $built = $buildRouters($payload, $queryParams, $userId);
@@ -2241,6 +2327,7 @@ try {
     $writePreviewRouter = new Router();
     $writePreview = static fn() => true;
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
+    $writePreviewRouter->post('/clicks/delete', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
     $writePreviewRouter->group('/conversions', function (Router $r) use ($writePreview) {
         $r->post('/subids', $writePreview);
@@ -2250,6 +2337,7 @@ try {
         $r->post('/uploads/{id}/undo', $writePreview);
     });
     $writePreviewRouter->post('/system/retention/delete-before', $writePreview);
+    $writePreviewRouter->post('/destinations/{id}/google-ads/geo-bids', $writePreview);
     $writePreviewRouter->put('/rotators/{id}/rules', $writePreview);
     $writePreviewRouter->group('/ad-connections/{id}', function (Router $r) use ($writePreview) {
         $r->post('/campaigns/{objectId}/pause', $writePreview);
@@ -2447,17 +2535,21 @@ try {
     $applied = new \ArrayObject();
     // The record a proposal is about, read in the PROPOSER's account by the
     // routes this API serves, whose own checks run against the reader. Only
-    // a GET, a delete's preview or a route that previews is ever run here.
+    // a GET, a delete's preview, a route that previews or a plan is ever run here.
     $stagedRecord = static fn (int $proposerId): StagedChangeRecord => new StagedChangeRecord(
         $auth,
         static function (string $m, string $p, array $body, string $as) use ($buildRouters, $writePreviewRouter, $proposerId): mixed {
             $previews = $as === 'dry_run' && $writePreviewRouter->match($m, $p) !== null;
-            if (!($as === 'get' && $m === 'GET') && !($as === 'delete_preview' && $m === 'DELETE') && !$previews) {
+            if (!($as === 'get' && $m === 'GET') && !($as === 'delete_preview' && $m === 'DELETE') && $as !== 'plan' && !$previews) {
                 return null;
             }
             $routers = $buildRouters($body, $previews ? ['dry_run' => '1'] : [], $proposerId);
             $route = $routers['router']->match($m, $p);
-            $handled = $as === 'delete_preview' ? $routers['preview']->match($m, $p) : $route;
+            $handled = match ($as) {
+                'delete_preview' => $routers['preview']->match($m, $p),
+                'plan' => $routers['plan']->match($m, $p),
+                default => $route,
+            };
             if ($route === null || $handled === null) {
                 return null;
             }
@@ -2475,7 +2567,7 @@ try {
         $r->get('/{id}/review', fn($ctx) => $stagedChanges()->review((string)$ctx['id'], $stagedRecord, new StagedChangePeople($db)));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $applied) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $applied, $db) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
@@ -2509,7 +2601,8 @@ try {
                     }
                 },
                 $payload,
-                $stagedRecord
+                $stagedRecord,
+                static fn (\Closure $apply): array => \Api\V3\Support\StagedApplyLock::run(new \Prosper202\Database\Connection($db), $apply)
             );
         });
     });
@@ -2584,7 +2677,9 @@ try {
             // applier instead.
             $scopeAction = 'stage';
         }
-        if ($method === 'POST' && in_array($path, ['/ltv/offer-pools/preview', '/ltv/offer-tests/preview'], true)) {
+        if ($method === 'POST' && in_array($path, [
+            '/ltv/offer-pools/preview', '/ltv/offer-pools/compare', '/ltv/offer-tests/preview',
+        ], true)) {
             // A policy draft is too large for a query string. The preview writes nothing.
             $scopeAction = 'read';
         }
@@ -2884,7 +2979,11 @@ try {
     );
 } catch (WriteCommittedException $e) {
     error_log(p202UncaughtLogLine('API v3 write committed, then failed', $e));
-    Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), ['code' => $e->errorCode()]);
+    Bootstrap::errorResponse(
+        $e->getMessage(),
+        $e->getHttpStatus(),
+        ['code' => $e->errorCode()] + ($e->getDetails() !== [] ? ['details' => $e->getDetails()] : [])
+    );
     if (isset($noteUse)) {
         $noteUse();
     }

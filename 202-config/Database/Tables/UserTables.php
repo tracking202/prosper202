@@ -514,6 +514,7 @@ final class UserTables
                 `first_change_id` varchar(28) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
                 `first_expires_at` int(10) unsigned NOT NULL DEFAULT '0',
                 `sent_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `retry_at` int(10) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`),
                 KEY `waiting_since` (`waiting_since`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

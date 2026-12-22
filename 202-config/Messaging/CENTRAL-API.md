@@ -153,7 +153,7 @@ snapshot plus several events.
     {
       "name": "tracker_created",
       "metadata": { "tracker_id": 42, "source": "google" },
-      "occurred_at": "2026-06-16 07:05:00",
+      "occurred_at": "2026-06-16T07:05:00Z",
       "client_token": "uuid for idempotency",
       "tier": "analytics"
     }
@@ -201,6 +201,8 @@ therefore answer without `consent_ack`, or with a non-200, never `ok` alone.
   `"analytics"` (behavioural). Both arrive only for users who granted analytics, recorded
   after the grant; the tier is a label for how the portal may use the event, not a way
   past consent. Store it, and never treat an unrecognized tier as `essential`.
+- `occurred_at` is in UTC and says so (`Z`) from 1.9.82 on; convert it from there. Earlier
+  clients send `YYYY-MM-DD HH:MM:SS` with no zone, in the zone of whoever recorded it.
 - Each event has a `client_token`; treat repeated tokens as idempotent so retries do not
   double-count.
 - The central server stores attributes on the user profile and records events on a

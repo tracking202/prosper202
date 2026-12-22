@@ -95,7 +95,7 @@ module.exports = {
     const { db } = ctx;
     drop(db);
     db.write('INSERT INTO 202_api_keys (user_id, api_key, key_hash, key_prefix, scope, label, created_at)'
-      + " VALUES (1, LEFT(UUID(), 32), SHA2('" + KEY + "', 256), LEFT('" + KEY + "', 8), 'aff-networks:read,aff-networks:stage,ppc-networks:read,ppc-networks:stage,staged-changes:read', '" + LABEL + "', UNIX_TIMESTAMP())");
+      + " VALUES (1, LEFT(UUID(), 32), SHA2('" + KEY + "', 256), LEFT('" + KEY + "', 8), 'aff-networks:read,aff-networks:stage,campaigns:read,campaigns:stage,ppc-networks:read,ppc-networks:stage,apps:read,apps:stage,staged-changes:read', '" + LABEL + "', UNIX_TIMESTAMP())");
     await ctx.app.login();
   },
 
@@ -153,6 +153,26 @@ module.exports = {
       },
     },
     {
+      name: 'What is stored, what else it does and what would be refused are said',
+      async run(ctx) {
+        const { ui, db, expect, shot } = ctx;
+        db.write("INSERT INTO 202_ppc_networks (user_id, ppc_network_name, ppc_network_time) VALUES (1, '" + NAME + "Stored', UNIX_TIMESTAMP())");
+        const source = db.value("SELECT MAX(ppc_network_id) FROM 202_ppc_networks WHERE ppc_network_name = '" + NAME + "Stored'");
+        const rounded = await propose(ctx, 'POST', '/campaigns', { aff_network_id: Number(category(db, NAME + 'Rounded')), aff_campaign_name: NAME + 'Offer', aff_campaign_url: 'https://offer.example/', aff_campaign_payout: '7.999' });
+        const app = await propose(ctx, 'POST', '/apps', { platform: 'ios', app_key: '987654321', app_name: 'PC Browser App' });
+        const refused = await propose(ctx, 'PUT', '/ppc-networks/' + source, { ppc_network_platform: 'nowhere' });
+        await open(ctx, rounded);
+        expect.eq(await ui.texts(card(rounded) + ' [data-field="aff_campaign_payout"] .p202-value'), ['8', '7.999'], 'the value it stores, then the one asked for');
+        await drawn(ctx, app, 'staged');
+        expect.match(await ui.text(card(app) + ' .p202-panel__body'), /App Store postbacks already received for this app are given to it\./, 'what creating it does besides');
+        expect.match(await ui.text(card(app) + ' .p202-panel__body'), /Anything not listed takes its default\./, 'and the rest');
+        await drawn(ctx, refused, 'staged');
+        expect.match(await ui.text(card(refused) + ' .p202-flash__body'), /^As things stand, Prosper202 would refuse this: ppc_network_platform: Must be /, 'why it would be refused');
+        await shot('stored-and-refused');
+        await decide(ctx, app, 'Discard');
+      },
+    },
+    {
       name: 'A record that moved on is shown again, not changed',
       async run(ctx) {
         const { ui, db, expect } = ctx;
@@ -198,6 +218,23 @@ module.exports = {
         expect.match(unknown, /^It is not known whether the change was made\./, 'an apply that was cut off is unknown');
         await page.unroute('**/apply');
         await page.unroute('**/review');
+
+        await open(ctx, never);
+        await page.route('**/apply', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: '{"message":"Change expired."}' }));
+        await page.route('**/review', async (route) => {
+          const answer = await route.fetch();
+          const body = await answer.json();
+          body.data.change.expired = true;
+          return route.fulfill({ response: answer, json: body });
+        });
+        expect.eq(await decide(ctx, never, 'Approve'), 'It expired before this was answered, so nothing was changed.', 'one that ran out while the page was open is said to have');
+        await page.unroute('**/review');
+        await page.unroute('**/apply');
+
+        await open(ctx, never);
+        await page.route('**/staged-changes/' + never + '/*', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"Authentication required"}' }));
+        expect.eq(await decide(ctx, never, 'Approve'), 'Not applied. You are signed out. Reload the page to sign in again.', 'a session that ended is not left as unknown');
+        await page.unroute('**/staged-changes/' + never + '/*');
         session.errors.length = 0;
       },
     },
@@ -228,6 +265,9 @@ module.exports = {
         await ui.page.click('[data-earlier] > summary');
         await ui.untilInPage(() => document.querySelectorAll('[data-earlier] [data-status="applied"]').length > 0, null, { describe: 'the approved changes' });
         expect.match(await ui.text('[data-earlier] [data-status="applied"] .p202-panel__body > p:last-child'), /^Approved .+ by .+\.$/, 'who approved it');
+        const heads = '[data-earlier] [data-status="applied"] thead th';
+        await ui.untilInPage((selector) => document.querySelector(selector) !== null, heads, { describe: 'an approved change with values' });
+        expect.eq((await ui.texts(heads)).slice(0, 2), ['Field', 'Asked for'], 'its values are what was asked, not what the record holds');
         expect.notOk(await ui.page.isChecked('#notify-proposals'), 'the notice is off');
         await ui.check('#notify-proposals');
         await app.submit('#notices button[type="submit"]');

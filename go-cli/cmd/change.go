@@ -79,6 +79,9 @@ var changeApplyCmd = &cobra.Command{
 		force, _ := cmd.Flags().GetBool("force")
 		if !force {
 			// Show what is being approved before asking.
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			data, err := c.Get("staged-changes/"+args[0], nil)
 			if err != nil {
 				return err

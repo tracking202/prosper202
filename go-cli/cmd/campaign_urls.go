@@ -27,6 +27,7 @@ var campaignURLFields = []string{
 
 // urlChange is one offer URL slot that replace-url rewrites.
 type urlChange struct {
+	UndoManifest string `json:"undo_manifest,omitempty"`
 	CampaignID   string `json:"aff_campaign_id"`
 	CampaignName string `json:"aff_campaign_name"`
 	Field        string `json:"field"`
@@ -159,7 +160,8 @@ func pendingURLChanges(rows []urlChange) []urlChange {
 	return out
 }
 
-// renderURLChanges prints the rows; undoPath, when set, goes in meta.undo_manifest.
+// renderURLChanges keeps the path with each applied row in NDJSON.
+// JSON carries it once in meta.undo_manifest.
 func renderURLChanges(changes []urlChange, undoPath string) error {
 	if changes == nil {
 		changes = []urlChange{}
@@ -167,6 +169,13 @@ func renderURLChanges(changes []urlChange, undoPath string) error {
 	payload := map[string]interface{}{"data": changes}
 	if undoPath != "" {
 		payload["meta"] = map[string]interface{}{"undo_manifest": undoPath}
+		if ndjsonOutput {
+			for i := range changes {
+				if changes[i].Status == "applied" {
+					changes[i].UndoManifest = undoPath
+				}
+			}
+		}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -206,25 +215,37 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 	// One PUT per campaign, so every slot of a campaign shares its outcome.
 	outcome := map[string]urlChange{}
 	updated, staged, failed, otherFailed := 0, 0, 0, 0
-	// A licence refusal is met by every later request too: the rest are not
-	// sent, and the refusal is what the command ends with (exit 6), after the
-	// rows and the undo record for what was already applied.
+	// A target or licence refusal stops the batch. Keep the rows and undo
+	// record for work that finished before the refusal.
 	var refused error
 	for _, id := range order {
 		if refused != nil {
-			outcome[id] = urlChange{Status: "failed", Error: "not attempted: the licence was refused"}
+			o := urlChange{Status: "failed", Error: "not attempted: the licence was refused"}
+			if api.IsTargetRefusal(refused) {
+				o = urlChange{Status: "not_attempted", Error: "the preceding request stopped the task"}
+			}
+			outcome[id] = o
 			failed++
 			continue
 		}
 		data, perr := c.Put("campaigns/"+id, bodies[id])
 		if perr != nil {
-			refused = licenceRefusal(perr)
+			refused = batchRefusal(perr)
 			if refused == nil {
 				otherFailed++
 			}
-			outcome[id] = urlChange{Status: "failed", Error: perr.Error()}
+			status := "failed"
+			switch {
+			case api.IsTargetWriteUnconfirmed(perr):
+				status = "unconfirmed"
+			case api.IsTargetRefusal(perr):
+				status = "refused"
+			}
+			outcome[id] = urlChange{Status: status, Error: perr.Error()}
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to update campaign %s: %v\n", id, perr)
+			if !jsonOutput && !ndjsonOutput {
+				fmt.Fprintf(os.Stderr, "Failed to update campaign %s: %v\n", id, perr)
+			}
 			continue
 		}
 		if cid, ok := stagedChangeID(data); ok {
@@ -258,27 +279,40 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 	if err := renderURLChanges(rows, undoPath); err != nil {
 		return err
 	}
-	if staged > 0 {
-		output.Success("Staged %d of %d campaign update(s); apply them with `p202 change apply <change_id>`.", staged, len(order))
-	} else {
-		output.Success("Updated %d of %d campaign(s) (%d URL(s)).", updated, len(order), len(todo))
+	// The caller consumes stderr as one JSON error envelope. The rows and
+	// saved undo path have already been emitted on stdout.
+	machineStop := (jsonOutput || ndjsonOutput) && api.IsTargetRefusal(refused)
+	if !machineStop {
+		if staged > 0 {
+			output.Success("Staged %d of %d campaign update(s); apply them with `p202 change apply <change_id>`.", staged, len(order))
+		} else {
+			output.Success("Updated %d of %d campaign(s) (%d URL(s)).", updated, len(order), len(todo))
+		}
+		if skipped > 0 {
+			output.Success("Skipped %d slot(s); their rows say why.", skipped)
+		}
+		if undoPath != "" {
+			output.Success("Undo with: p202 campaign replace-url --undo %s --profile %s", shellArg(undoPath), shellArg(record.Profile))
+		}
 	}
-	if skipped > 0 {
-		output.Success("Skipped %d slot(s); their rows say why.", skipped)
-	}
-	if undoPath != "" {
-		output.Success("Undo with: p202 campaign replace-url --undo %s --profile %s", shellArg(undoPath), shellArg(record.Profile))
-	}
-
 	var manifestHint string
 	if undoErr != nil {
 		// The writes happened: print the manifest so the undo is not lost with the file.
-		if line, err := encodeUndoManifest(record, ""); err == nil {
-			output.Success("Undo manifest (save it to a file, then pass it to --undo): %s", bytes.TrimSpace(line))
+		if machineStop {
+			line, err := encodeUndoManifest(record, "")
+			if err != nil {
+				manifestHint = "Undo manifest unavailable. Check the applied rows before retrying."
+			} else {
+				manifestHint = fmt.Sprintf("Save the following undo manifest to a file for --undo: %s", bytes.TrimSpace(line))
+			}
+		} else {
+			if line, err := encodeUndoManifest(record, ""); err == nil {
+				output.Success("Undo manifest (save it to a file, then pass it to --undo): %s", bytes.TrimSpace(line))
+			}
+			manifestHint = fmt.Sprintf("The rows with status applied were written. Save the JSON after `Undo manifest:` on stderr to a file to undo them with --undo <file>, and fix %s (permissions, free space) so later runs can save theirs.", undoDir())
 		}
-		manifestHint = fmt.Sprintf("The rows with status applied were written. Save the JSON after `Undo manifest:` on stderr to a file to undo them with --undo <file>, and fix %s (permissions, free space) so later runs can save theirs.", undoDir())
 	}
-	if refused != nil && otherFailed > 0 {
+	if refused != nil && otherFailed > 0 && !api.IsTargetRefusal(refused) {
 		// The refusal is not every failure's cause (licenceRefusal's rule):
 		// a partial failure that names both.
 		err := partialFailureError("failed to update %d of %d campaigns (%d before a licence refusal, the rest not attempted): %v",
@@ -289,9 +323,20 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 		return err.WithHint("%s", retryHint)
 	}
 	if refused != nil {
-		err := fmt.Errorf("updating campaign URLs (%d of %d campaign(s) updated and %d staged before it; the rest not attempted): %w",
-			updated, len(order), staged, refused)
+		stopped := "the rest not attempted"
+		if api.IsTargetWriteUnconfirmed(refused) {
+			stopped = "one update sent with outcome unknown, later updates not attempted"
+		} else if api.IsTargetRefusal(refused) {
+			stopped = "one update refused, later updates not attempted"
+		}
+		err := fmt.Errorf("updating campaign URLs (%d of %d campaign(s) updated and %d staged before it; %s): %w",
+			updated, len(order), staged, stopped, refused)
 		if undoErr != nil {
+			if api.IsTargetRefusal(refused) {
+				// The target stop owns the recovery guidance. Preserve its
+				// identity and outcome warnings before the undo instructions.
+				return targetBatchStop{err, manifestHint}
+			}
 			return withHint(err, "%s %s", hintFor(refused), manifestHint)
 		}
 		return err
@@ -328,7 +373,8 @@ func newCampaignReplaceURLCmd() *cobra.Command {
 			"Undo: every run that applies a change saves the applied slots (old and new\n" +
 			"URL, profile, base URL) to ~/.p202/undo/replace-url-<UTC time>.json and\n" +
 			"prints `Undo with: p202 campaign replace-url --undo <file>` (under --json\n" +
-			"also meta.undo_manifest). --undo puts old_url back only where the slot\n" +
+			"also meta.undo_manifest, under --ndjson undo_manifest on each applied row).\n" +
+			"--undo puts old_url back only where the slot\n" +
 			"still holds that run's new_url; slots changed since, and deleted campaigns,\n" +
 			"are left alone and listed with status skipped. It refuses a manifest\n" +
 			"written against another base URL, cannot be combined with --match, --with,\n" +
@@ -399,6 +445,9 @@ func newCampaignReplaceURLCmd() *cobra.Command {
 			params := map[string]string{}
 			if v, _ := cmd.Flags().GetString("aff-network-id"); v != "" {
 				params["filter[aff_network_id]"] = v
+			}
+			if err := c.BindTaskReads(); err != nil {
+				return err
 			}
 			rows, err := fetchAllRowsWithParams(c, "campaigns", params)
 			if err != nil {
