@@ -282,4 +282,34 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
         self::assertSame('3.00000', self::clickValue(self::CLICK));
         self::assertSame(array_fill(0, count($unreadable), ['invalid_amount', $endpoint === 'gpb' ? 422 : 200]), self::logged());
     }
+
+    /**
+     * A refund in another currency than its sale, with no rate kept between
+     * the two, is answered as a failure to retry, and recorded once there is
+     * a rate.
+     */
+    public function testARefundWithNoRateYetIsAskedForAgain(): void
+    {
+        $campaign = 'WHERE aff_campaign_id = ' . self::CAMPAIGN;
+        self::q("DELETE FROM 202_exchange_rates WHERE from_currency = 'JPY' OR to_currency = 'JPY'");
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_currency = 'JPY', aff_campaign_foreign_payout = 500 $campaign");
+        try {
+            self::assertRecordedAnswer(...self::send('gpb', '', 'RATE-1'));
+            self::q("UPDATE 202_aff_campaigns SET aff_campaign_payout = 6, aff_campaign_foreign_payout = 1000 $campaign");
+
+            [$status, $body] = self::send('gpb', '-500', 'RATE-1');
+            self::assertSame(503, $status, $body . $this->serverLog());
+            self::assertStringContainsString('no exchange rate between the two is kept', $body);
+            self::assertSame(['3.00000'], self::amounts(self::CLICK));
+            self::assertSame(['failed', 503], self::logged()[1]);
+
+            self::q("INSERT INTO 202_exchange_rates SET from_currency = 'JPY', to_currency = 'USD', rate = 0.006, fetched_at = " . time());
+            [$status, $body] = self::send('gpb', '-500', 'RATE-1');
+            self::assertRecordedAnswer($status, $body . $this->serverLog());
+            self::assertSame(['3.00000', '-3.00000'], self::amounts(self::CLICK));
+        } finally {
+            self::q("DELETE FROM 202_exchange_rates WHERE from_currency = 'JPY'");
+            self::q("UPDATE 202_aff_campaigns SET aff_campaign_currency = 'USD', aff_campaign_payout = 3, aff_campaign_foreign_payout = 3 $campaign");
+        }
+    }
 }

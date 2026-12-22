@@ -7,6 +7,7 @@ namespace Prosper202\Conversion;
 use Prosper202\Bridge\EventBridge;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\IngestionTime;
@@ -497,7 +498,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // tx:<id>, unless another payment platform's sale holds it here, or
             // a refund's own when its sale has not come, which leaves the sale tx:<id>.
             $dedupeKey = $explicitPayout !== null && $explicitPayout < 0 && !$source->isPaymentProvider()
-                && !$this->sharedKeyIsHeld($clickId, $transactionId)
+                && !$this->keyIsHeld($clickId, DedupeKey::transaction($transactionId))
                 ? $this->earlyRefundKey($clickId, $transactionId, trim((string) ($data['reversal_ref'] ?? '')))
                 : TransactionSale::key($this->conn, $clickId, $transactionId, $source);
         } elseif ($terms['mode'] === PayoutMode::ACCUMULATE && $payable) {
@@ -627,6 +628,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $money = [];
         $reversalCap = null;
         $reversalRequested = null;
+        // What the refund states, in its sale's money: every cap below compares the two.
+        $saleMoney = $reverses !== null && $stamped ? $this->rowMoney((int) $reverses['conv_id']) : null;
+        $refund = null;
+        if ($saleMoney !== null && $explicitPayout !== null) {
+            $refund = $prepared['refund'] ?? $this->refundMoney(
+                abs($explicitPayout), $saleMoney, $source, $data['currency'] ?? null, $prepared['sent'] ?? null, $accountCurrency, $userId
+            );
+            if ($refund === null) {
+                throw self::noRate($transactionId, $clickId, $saleMoney['currency']);
+            }
+            $explicitPayout = -$refund['units'];
+        }
         if ($reverses !== null && $reversesCarried) {
             // Capped under the lock, so concurrent refunds cannot take back more than is left.
             $left = $this->carriedLeft($reverses, $userId);
@@ -638,7 +651,6 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 );
             }
             $amountUnits = -min(abs($explicitPayout ?? $left), $left);
-            $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
         } elseif ($shopifyPartial) {
             // The click transaction serializes refunds. Sum all live reversals,
             // including those made by another source, before limiting this one.
@@ -652,8 +664,6 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $saleUnits = Amount::toUnits((string) $reverses['click_payout']);
                 $reversalRequested = min(abs($explicitPayout ?? $saleUnits), $saleUnits);
             }
-            // A refund is in its sale's currency, as every reversal is.
-            $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
         } elseif ($reverses !== null) {
             // Capped here, under the click's lock: a caller's own read of the
             // sale, made before the lock, misses a sale still committing (R4CE).
@@ -677,13 +687,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     $explicitPayout = $left;
                 }
             }
-            $money = $this->reversalMoney(
-                $explicitPayout,
-                Amount::toUnits((string) $reverses['click_payout']),
-                $stamped ? $this->rowMoney((int) $reverses['conv_id']) : null,
-                in_array($source, self::CONVERTED_SOURCES, true)
-            );
-            $amountUnits = $money['units'];
+            $amountUnits = -abs($explicitPayout ?? Amount::toUnits((string) $reverses['click_payout']));
+            if ($explicitPayout === null && ($saleMoney['stated_units'] ?? null) !== null) {
+                $money = ['stated_units' => -abs($saleMoney['stated_units']), 'stated_currency' => $saleMoney['stated_currency']];
+            }
         } elseif ($explicitPayout !== null) {
             $money = $stamped
                 ? $this->statedMoney($explicitPayout, $data['currency'] ?? null, $source, $terms['paid_in'], $accountCurrency, $clickId)
@@ -704,6 +711,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             if ($stamped) {
                 [$atClick, $basis] = RowCurrency::inForceAt($this->conn, $userId, (int) ($click['click_time'] ?? 0), true);
                 $money = ['currency' => $atClick, 'basis' => $basis];
+            }
+        }
+        if ($reverses !== null) {
+            // A refund is in its sale's currency, as every reversal is; a cap leaves what was stated behind.
+            $money['currency'] = $saleMoney['currency'] ?? RowCurrency::UNKNOWN;
+            if (isset($refund['stated_units']) && $amountUnits === -$refund['units']) {
+                $money = ['stated_units' => -$refund['stated_units'], 'stated_currency' => $refund['stated_currency']] + $money;
             }
         }
         // The campaign's default, or the click's cached total for a repeat
@@ -997,11 +1011,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         return $result;
     }
 
-    /** Whether a row holds tx:<id> on the click, deleted ones included. */
-    private function sharedKeyIsHeld(int $clickId, string $transactionId): bool
+    /** Whether a row holds the dedupe key on the click, deleted ones included. */
+    private function keyIsHeld(int $clickId, string $dedupeKey): bool
     {
         $stmt = $this->conn->prepareWrite('SELECT conv_id FROM 202_conversion_logs WHERE click_id = ? AND dedupe_key = ? LIMIT 1');
-        $this->conn->bind($stmt, 'is', [$clickId, DedupeKey::transaction($transactionId)]);
+        $this->conn->bind($stmt, 'is', [$clickId, $dedupeKey]);
 
         return $this->conn->fetchOne($stmt) !== null;
     }
@@ -1064,6 +1078,12 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * row that stood for it is deleted and the refund recorded again as the
      * reversal it is, from what that row kept, so its currency, customer and
      * destinations follow the one path every reversal takes.
+     *
+     * The sale is recorded whatever becomes of the refund. One that cannot
+     * be taken off it (no rate between their currencies, or its own is not
+     * recorded) stays on file as it is. One of a sale already refunded is
+     * deleted, as the same refund sent after its sale is refused: a sale is
+     * taken back once.
      */
     private function settleEarlyRefunds(int $userId, int $clickId, string $transactionId): void
     {
@@ -1080,9 +1100,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $source = ConversionSource::from((string) $early['source']);
             $sale = TransactionSale::reversalTarget($this->conn, $userId, $clickId, $transactionId, $source, false, lockClaim: true)['sale'];
             if ($sale === null || (int) $sale['deleted'] === 1) {
-                return; // nothing it can be taken from
+                continue; // nothing it can be taken from
             }
-            $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
             $key = (string) $early['dedupe_key'];
             $data = [
                 'click_id' => $clickId,
@@ -1093,13 +1112,37 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 'source' => $source->value,
                 'customer_id' => $early['customer_id'],
                 ConsentWithheld::COLUMN => (int) ($early[ConsentWithheld::COLUMN] ?? 0) === 1,
+                // A payment platform's refund takes back at most what its sale still credits (Processor).
+                'cap_at_sale' => $source->isPaymentProvider(),
+                'reverses_partially' => $source->isPaymentProvider(),
             ];
             foreach (['conv_time', 'click_time', 'campaign_id', 'time_difference', 'ip', 'pixel_type', 'user_agent', 'event_name'] as $kept) {
                 $data[$kept] = $early[$kept];
             }
             $matchedBy = MatchMethod::tryFrom((string) ($early['match_method'] ?? '')) ?? MatchMethod::UNKNOWN;
-            $click = (new MysqlConversionLedger($this->conn))->lockClick($clickId, $userId);
-            $this->recordLocked($userId, $this->prepareRecord($data, $matchedBy), null, $click);
+            $stated = RowCurrency::read($early['stated_currency'] ?? null);
+            $prepared = $this->prepareRecord($data, $matchedBy) + ['sent' => [
+                'currency' => $stated !== RowCurrency::UNKNOWN ? $stated : RowCurrency::read($early['currency'] ?? null),
+                'recorded' => $stated === RowCurrency::UNKNOWN ? null : [
+                    'stated' => Amount::toUnits((string) $early['stated_amount']),
+                    'units' => Amount::toUnits((string) $early['click_payout']),
+                    'currency' => RowCurrency::read($early['currency'] ?? null),
+                ],
+            ]];
+            try {
+                $this->conn->withSavepoint(function () use ($early, $userId, $clickId, $prepared): void {
+                    $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
+                    $click = (new MysqlConversionLedger($this->conn))->lockClick($clickId, $userId);
+                    $this->recordLocked($userId, $prepared, null, $click);
+                });
+            } catch (ReversalException | AmountOutOfRange $e) {
+                $refused = $e instanceof ReversalException && $e->kind === ReversalException::CONFLICT;
+                if ($refused) {
+                    $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
+                }
+                error_log('p202 conversion ' . (int) $early['conv_id'] . ', a refund that came before its sale, was '
+                    . ($refused ? 'deleted' : 'left as it was recorded') . ' when the sale arrived: ' . $e->getMessage());
+            }
         }
     }
 
@@ -1149,30 +1192,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $takes = [];
         if ($open === [] || ($stated !== null && ($repeated !== [] || $reversed !== []))) {
             // Nothing to take: the first of these answers as the duplicate or the conflict it is.
-            $takes[] = [($repeated !== [] ? $only($repeated) : $only($reversed))[0], $stated];
+            $takes[] = [($repeated !== [] ? $only($repeated) : $only($reversed))[0], $stated, null];
         } elseif ($stated === null) {
             foreach ($open as $row) {
-                $takes[] = [$row, null];
+                $takes[] = [$row, null, null];
             }
         } else {
-            $left = abs($stated);
-            foreach ($open as $row) {
-                $units = min($left, max(0, Amount::toUnits((string) $row['click_payout'])));
-                if ($units > 0) {
-                    $takes[] = [$row, -$units];
-                    $left -= $units;
-                }
-            }
-            if ($takes === []) {
-                $takes[] = [$open[0], 0];
-            }
-            // More than the sale recorded comes off its first row, as it does off a sale's one row.
-            $takes[0][1] -= $left;
+            $takes = $this->splitRefund($userId, $prepared, abs($stated), $open);
         }
 
         $first = null;
-        foreach ($takes as [$row, $units]) {
-            $one = ['reverses' => $row, 'explicitPayout' => $units] + $prepared;
+        foreach ($takes as [$row, $units, $refund]) {
+            $one = ['reverses' => $row, 'explicitPayout' => $units, 'refund' => $refund] + $prepared;
             if ($first !== null) {
                 // What the refund says of its products and customer is kept once.
                 unset($one['data']['items'], $one['data']['customer_crm']);
@@ -1185,13 +1216,94 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
-     * A row's currency columns, read under its click's lock.
+     * How much of a refund of $left (as stated, without its sign) comes off
+     * each row of a goal sale: up to what the row recorded, in the row's own
+     * money (refundMoney()), until the refund is used up. More than the sale
+     * recorded comes off its first row, as it does off a sale's one row.
      *
-     * @return array{currency: string, stated_units: ?int, stated_currency: ?string}
+     * A row that recorded the amount its event sent goes first: it is the
+     * one the refund states the amount of. Rows in one currency share one
+     * conversion, so the parts add up to the whole.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord()
+     * @param non-empty-list<array<string, mixed>> $rows in the order they count
+     * @return non-empty-list<array{array<string, mixed>, int, array{units: int, stated_units?: int, stated_currency?: string}|null}>
+     *         the row, its explicit amount and that amount as refundMoney() answers it
+     */
+    private function splitRefund(int $userId, array $prepared, int $left, array $rows): array
+    {
+        $stamped = RowCurrency::columnsPresent($this->conn);
+        $accountCurrency = $stamped ? RowCurrency::inForceAt($this->conn, $userId, (int) $prepared['convTime'], false)[0] : RowCurrency::UNKNOWN;
+        $sales = [];
+        foreach ($rows as $i => $row) {
+            $sales[$i] = $stamped
+                ? $this->rowMoney((int) $row['conv_id'])
+                : ['units' => Amount::toUnits((string) $row['click_payout']), 'currency' => RowCurrency::UNKNOWN, 'valued_as_sent' => false];
+        }
+        $order = array_keys($rows);
+        $counts = static fn (int $i): bool => (string) $rows[$i]['superseded_reason'] === '';
+        usort($order, static fn (int $a, int $b): int => [!$counts($a), !$sales[$a]['valued_as_sent'], $a] <=> [!$counts($b), !$sales[$b]['valued_as_sent'], $b]);
+        $inMoneyOf = function (int $units, array $sale) use ($stamped, $prepared, $accountCurrency, $userId): array {
+            return !$stamped ? ['units' => $units] : ($this->refundMoney(
+                $units, $sale, $prepared['source'], $prepared['data']['currency'] ?? null, $prepared['sent'] ?? null, $accountCurrency, $userId
+            ) ?? throw self::noRate($prepared['transactionId'], (int) $prepared['clickId'], $sale['currency']));
+        };
+
+        /** @var array<int, array{units: int, stated: int, as: array{units: int, stated_units?: int, stated_currency?: string}}> $parts by row */
+        $parts = [];
+        $money = null;
+        $of = null;
+        $rest = 0;
+        foreach ($order as $i) {
+            $in = [$sales[$i]['currency'], $sales[$i]['valued_as_sent']];
+            if ($money === null || $of !== $in) {
+                $money = $inMoneyOf($left, $sales[$i]);
+                $of = $in;
+                $rest = $money['units'];
+            }
+            $units = min($rest, max(0, $sales[$i]['units']));
+            if ($units <= 0) {
+                continue;
+            }
+            $stated = $units === $rest ? $left : min($left, (int) round($left * ($units / $rest)));
+            $parts[$i] = ['units' => $units, 'stated' => $stated, 'as' => $money];
+            $rest -= $units;
+            $left -= $stated;
+            if ($rest === 0) {
+                break;
+            }
+        }
+        if ($rest > 0 || $parts === []) {
+            $i = array_key_first($parts) ?? $order[0];
+            $over = $inMoneyOf($left, $sales[$i]);
+            $sameMoney = $of === [$sales[$i]['currency'], $sales[$i]['valued_as_sent']];
+            $parts[$i] ??= ['units' => 0, 'stated' => 0, 'as' => $over];
+            $parts[$i]['units'] += $sameMoney ? $rest : $over['units'];
+            $parts[$i]['stated'] += $left;
+        }
+
+        $takes = [];
+        foreach ($parts as $i => $part) {
+            $takes[] = [$rows[$i], -$part['units'], !$stamped ? null : ['units' => $part['units']]
+                + (isset($part['as']['stated_currency']) ? ['stated_units' => $part['stated'], 'stated_currency' => $part['as']['stated_currency']] : [])];
+        }
+
+        return $takes;
+    }
+
+    /**
+     * A sale's amount and currency, read under its click's lock.
+     *
+     * valued_as_sent: a goal that takes its value from its event recorded
+     * the amount the event sent, as it was sent, so a refund the same sender
+     * states is read the same way and the two net.
+     *
+     * @return array{units: int, campaign_id: int, currency: string, stated_units: ?int, stated_currency: ?string, valued_as_sent: bool}
      */
     private function rowMoney(int $convId): array
     {
-        $stmt = $this->conn->prepareWrite('SELECT ' . RowCurrency::COLUMNS . ' FROM 202_conversion_logs WHERE conv_id = ? LIMIT 1');
+        $stmt = $this->conn->prepareWrite('SELECT user_id, click_payout, campaign_id, source, ' . RowCurrency::COLUMNS
+            . ' FROM 202_conversion_logs WHERE conv_id = ? LIMIT 1');
         $this->conn->bind($stmt, 'i', [$convId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
@@ -1199,8 +1311,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
         $stated = $row['stated_amount'] ?? null;
         $statedCurrency = RowCurrency::read($row['stated_currency'] ?? null);
+        $outcome = null;
+        if ($row['source'] === ConversionSource::GOAL->value) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT value_source FROM 202_goal_outcomes WHERE conversion_id = ? AND user_id = ? ORDER BY outcome_id DESC LIMIT 1'
+            );
+            $this->conn->bind($stmt, 'ii', [$convId, (int) $row['user_id']]);
+            $outcome = $this->conn->fetchOne($stmt);
+        }
 
         return [
+            'units' => Amount::toUnits((string) $row['click_payout']),
+            'campaign_id' => (int) $row['campaign_id'],
+            'valued_as_sent' => ($outcome['value_source'] ?? null) === \Prosper202\Goals\Outcome::SOURCE_PROPERTY,
             'currency' => RowCurrency::read($row['currency'] ?? null),
             'stated_units' => $stated !== null && $statedCurrency !== RowCurrency::UNKNOWN ? Amount::toUnits((string) $stated) : null,
             'stated_currency' => $statedCurrency !== RowCurrency::UNKNOWN ? $statedCurrency : null,
@@ -1208,34 +1331,88 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
-     * A reversal's amount and currency: its sale's currency, always, so the
-     * two net. A sale that was converted is taken back at the rate it was
-     * converted with (ExchangeRateCache::convertAs()), whatever today's is:
-     * a refund of all that was sent takes back all that was recorded.
+     * A refund's stated amount ($units, without its sign) in the money of the
+     * row it comes off: a reversal is in its sale's currency, always, so the
+     * two net. Converted, it keeps what was stated beside it.
      *
-     * @param array{currency: string, stated_units: ?int, stated_currency: ?string}|null $sale null before the upgrade
-     * @return array{units: int, currency: string, stated_units?: int, stated_currency?: ?string}
+     * The amount is in the currency the caller names, or the one an earlier
+     * record of the refund kept ($sent). A postback's or pixel's is in the
+     * one its sale's amount was sent in, or else its campaign's network
+     * reports in. Any other caller's, and one whose campaign does not say
+     * (campaignTerms()), is in the sale's, as is a refund of a sale with no
+     * currency recorded.
+     *
+     * One in another currency than its sale is converted with, in order: the
+     * sale's own rate, so a refund of all that was sent takes back all that
+     * was recorded, whatever today's rate is; the campaign payout's, for a
+     * sale of just that amount; the rate the refund was first recorded with;
+     * the kept rate. Null when there is none, and for a $sent whose currency
+     * is not known: such an amount is never taken as the sale's currency.
+     *
+     * @param array<string, mixed> $sale rowMoney()
+     * @param array{currency: string, recorded: array{stated: int, units: int, currency: string}|null}|null $sent
+     * @return array{units: int, stated_units?: int, stated_currency?: string}|null
      */
-    private function reversalMoney(?int $explicitUnits, int $saleUnits, ?array $sale, bool $sentInCampaignCurrency): array
-    {
-        if ($sale === null) {
-            return ['units' => -abs($explicitUnits ?? $saleUnits), 'currency' => RowCurrency::UNKNOWN];
+    private function refundMoney(
+        int $units,
+        array $sale,
+        ConversionSource $source,
+        mixed $named,
+        ?array $sent,
+        string $accountCurrency,
+        int $userId,
+    ): ?array {
+        $terms = (new MysqlConversionLedger($this->conn))->campaignTerms($sale['campaign_id'], $userId, $accountCurrency);
+        if ($sent !== null) {
+            $in = $sent['currency'];
+        } elseif ($named !== null && $named !== '') {
+            $in = self::namedCurrency($named);
+        } elseif (in_array($source, self::CONVERTED_SOURCES, true)) {
+            $in = $sale['stated_currency'] ?? $terms['currency'];
+        } else {
+            $in = RowCurrency::UNKNOWN;
         }
-        if ($sale['stated_units'] === null || ($explicitUnits !== null && !$sentInCampaignCurrency)) {
-            return ['units' => -abs($explicitUnits ?? $saleUnits), 'currency' => $sale['currency']];
+        if ($units === 0 || $sale['currency'] === RowCurrency::UNKNOWN || $in === $sale['currency'] || $sale['valued_as_sent']) {
+            return ['units' => $units];
         }
-        if ($explicitUnits === null) {
-            return [
-                'units' => -abs($saleUnits), 'currency' => $sale['currency'],
-                'stated_units' => -abs($sale['stated_units']), 'stated_currency' => $sale['stated_currency'],
-            ];
+        if ($in === RowCurrency::UNKNOWN) {
+            return $sent !== null ? null : ['units' => $units];
+        }
+        $foreign = $terms['foreign_payout'];
+        $recorded = $sent['recorded'] ?? null;
+        if ($sale['stated_units'] !== null && $sale['stated_currency'] === $in) {
+            $converted = ExchangeRateCache::convertAs($units, $sale['stated_units'], $sale['units']);
+        } elseif ($foreign !== null && $foreign['currency'] === $in && $sale['units'] === Amount::toUnits($terms['default_payout'])
+            && $sale['currency'] === RowCurrency::ofAccount($this->conn, $userId)) {
+            $converted = ExchangeRateCache::convertAs($units, $foreign['units'], $sale['units']);
+        } elseif ($recorded !== null && $recorded['currency'] === $sale['currency']) {
+            $converted = ExchangeRateCache::convertAs($units, $recorded['stated'], $recorded['units']);
+        } else {
+            $converted = ExchangeRateCache::between($this->conn, $units, $in, $sale['currency'], time());
         }
 
-        return [
-            'units' => -ExchangeRateCache::convertAs(abs($explicitUnits), $sale['stated_units'], $saleUnits),
-            'currency' => $sale['currency'],
-            'stated_units' => -abs($explicitUnits), 'stated_currency' => $sale['stated_currency'],
-        ];
+        return $converted === null ? null : ['units' => $converted, 'stated_units' => $units, 'stated_currency' => $in];
+    }
+
+    /** The refusal of a refund refundMoney() had no rate for. */
+    private static function noRate(?string $transactionId, int $clickId, string $saleCurrency): ReversalException
+    {
+        return new ReversalException(
+            'The refund of transaction id "' . $transactionId . '" on click ' . $clickId . ' states its amount in another currency than '
+            . $saleCurrency . ', which its sale was recorded in, and no exchange rate between the two is kept (the cron job'
+            . ' fetches them daily). Send it again later, or with status=reversed and no amount to take back the whole sale.',
+            ReversalException::NO_RATE
+        );
+    }
+
+    private static function namedCurrency(mixed $named): string
+    {
+        $currency = RowCurrency::read($named);
+        if ($currency === RowCurrency::UNKNOWN) {
+            throw new RuntimeException('currency must be a three-letter code');
+        }
+
+        return $currency;
     }
 
     /**
@@ -1256,12 +1433,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     private function statedMoney(int $units, mixed $named, ConversionSource $source, string $paidIn, string $accountCurrency, int $clickId): array
     {
         if ($named !== null && $named !== '') {
-            $currency = RowCurrency::read($named);
-            if ($currency === RowCurrency::UNKNOWN) {
-                throw new RuntimeException('currency must be a three-letter code');
-            }
-
-            return ['units' => $units, 'currency' => $currency];
+            return ['units' => $units, 'currency' => self::namedCurrency($named)];
         }
         if ($units === 0 || $paidIn === RowCurrency::UNKNOWN || $paidIn === $accountCurrency
             || !in_array($source, self::CONVERTED_SOURCES, true)) {

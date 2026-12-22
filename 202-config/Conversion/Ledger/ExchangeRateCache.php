@@ -102,6 +102,21 @@ final class ExchangeRateCache
     }
 
     /**
+     * $units of $from in $to at the kept rate, or at the one kept the other
+     * way round; null when neither is.
+     */
+    public static function between(Connection $conn, int $units, string $from, string $to, int $now): ?int
+    {
+        $rate = self::rate($conn, $from, $to, $now);
+        if ($rate !== null) {
+            return self::convert($units, $rate);
+        }
+        $back = self::rate($conn, $to, $from, $now);
+
+        return $back === null ? null : (int) round($units / (float) $back);
+    }
+
+    /**
      * The rate that turned $statedUnits into $recordedUnits, applied to
      * $units: a refund of a converted sale is converted as its sale was, so
      * taking back all that was stated takes back all that was recorded.

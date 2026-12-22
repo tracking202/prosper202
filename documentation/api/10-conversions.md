@@ -501,7 +501,8 @@ A refund can arrive before its sale: a negative `payout` (or a postback's
 recorded as the correction it states, once per `transaction_id`, and when the
 sale arrives the sale is recorded and the refund becomes its reversal: that
 first row is deleted and the reversal takes its place, with its time and
-amount. `status: "reversed"` still needs its sale on file.
+amount, in the sale's currency ([Currencies](../features/conversion-currency.md#refunds)).
+`status: "reversed"` still needs its sale on file.
 
 A reversal nets only while the sale it reverses counts, so deleting a sale
 that has a live reversal leaves the reversal row in place but no longer

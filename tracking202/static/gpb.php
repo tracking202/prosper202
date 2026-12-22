@@ -226,7 +226,12 @@ try {
 	p202RespondJsonError(422, $amountError->getMessage());
 } catch (\Prosper202\Conversion\Ledger\ReversalException $reversalError) {
 	p202RespondJsonError(
-		$reversalError->kind === \Prosper202\Conversion\Ledger\ReversalException::CONFLICT ? 422 : 404,
+		match ($reversalError->kind) {
+			\Prosper202\Conversion\Ledger\ReversalException::CONFLICT => 422,
+			// Recorded once a rate is kept: a sender that retries failures sends it again.
+			\Prosper202\Conversion\Ledger\ReversalException::NO_RATE => 503,
+			default => 404,
+		},
 		$reversalError->getMessage()
 	);
 } catch (\Throwable $conversionError) {

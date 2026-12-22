@@ -156,7 +156,16 @@ final class MysqlConversionLedger
      * other campaign. $accountCurrency is what the account counted in when
      * the conversion happened; now when it is null.
      *
-     * @return array{mode: PayoutMode, default_payout: string, paid_in: string}
+     * currency is the one the campaign's network reports in as far as the
+     * campaign says so: paid_in, or the account's when the campaign names it.
+     * UNKNOWN when it does not: a row saved before the field returned, or one
+     * deleted before a change of the account's currency, names another than
+     * it was paid in. foreign_payout is the payout as typed, in paid_in now,
+     * which default_payout is the converted amount of; null for a campaign
+     * with none.
+     *
+     * @return array{mode: PayoutMode, default_payout: string, paid_in: string, currency: string,
+     *     foreign_payout: array{units: int, currency: string}|null}
      */
     public function campaignTerms(int $campaignId, int $userId, ?string $accountCurrency = null): array
     {
@@ -167,7 +176,8 @@ final class MysqlConversionLedger
         $this->conn->bind($stmt, 'ii', [$campaignId, $userId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
-            return ['mode' => PayoutMode::REPLACE, 'default_payout' => '0', 'paid_in' => RowCurrency::UNKNOWN];
+            return ['mode' => PayoutMode::REPLACE, 'default_payout' => '0', 'paid_in' => RowCurrency::UNKNOWN,
+                'currency' => RowCurrency::UNKNOWN, 'foreign_payout' => null];
         }
 
         try {
@@ -186,8 +196,14 @@ final class MysqlConversionLedger
             $paidIn = $now;
         }
         $paidIn ??= RowCurrency::UNKNOWN;
+        $named = RowCurrency::read($row['aff_campaign_currency']);
+        $own = (int) ($row['aff_campaign_deleted'] ?? 0) === 0 && $named === ($accountCurrency ?? $now) ? $named : RowCurrency::UNKNOWN;
+        $foreign = \Prosper202\Setup\CampaignCurrency::paidIn($row, $now) !== null
+            ? Amount::toUnits((string) ($row['aff_campaign_foreign_payout'] ?? '0')) : 0;
 
-        return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0'), 'paid_in' => $paidIn];
+        return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0'), 'paid_in' => $paidIn,
+            'currency' => $paidIn !== RowCurrency::UNKNOWN ? $paidIn : $own,
+            'foreign_payout' => $foreign > 0 ? ['units' => $foreign, 'currency' => $named] : null];
     }
 
     /**
