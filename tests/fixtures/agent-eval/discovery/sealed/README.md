@@ -9,15 +9,24 @@ compressed so that a grep, an editor or an agent reading the directory does
 not show it by accident, and `eval run` on the directory above does not load
 it. `HASHES` holds the SHA-256 of each file's uncompressed JSON.
 
-`heldout-1` was written before any discovery case or mode existed, and
-corrected on 2026-12-22, before any agent or search was run on it: some of its
-answer keys took a command that does not do the task. Its author made the
-corrections, against the commands' help and code. `HASHES` holds the corrected
-file's hash, not that of the file as first written.
+`heldout-1` was committed on 2026-12-22 with the first development cases, just
+after the discovery modes. Its author says it was written before both; the
+repository cannot show that. Its answer keys were corrected twice, against the
+commands' help and code, and no run on it is recorded:
+
+| Version | SHA-256 of the JSON | What changed |
+| --- | --- | --- |
+| first | `54e9804ef4b383ba267a885ab764bd3fc75e9b49b28aed7c1570790c2b3fa12a` | |
+| second | `2f2ae34ea0a007f7d44191f0a63d23fd066d24aad0842f941788103ec4162b5f` | keys that took a command that does not do the task |
+| third | the one in `HASHES` | three keys that refused a right answer, and one with alternatives the grader now reads as the same |
+
+The second correction was made in a review of the cases, by someone who read
+every task, together with changes to the grader that apply to every set. The
+asks have not changed since the second version.
 
 | Set | Tasks | Written | Opened |
 | --- | --- | --- | --- |
-| `heldout-1.json.gz` | 24, four of them things p202 cannot do | 2026-12-22, from the command catalog (`p202 commands`); corrected the same day, before any run | only to correct it |
+| `heldout-1.json.gz` | 24, four of them things p202 cannot do | 2026-12-22, from the command catalog (`p202 commands`); corrected twice the same day | twice, to correct it |
 
 To report a result, once the tuning is finished:
 
