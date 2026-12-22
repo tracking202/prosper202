@@ -5,7 +5,9 @@
 // keeps. Usage: node customer-events-harness.js <script file> <case as JSON>
 // case: search, gpc, answer (p202.consent()'s, given after the load), stored
 // (the answer an earlier visit left), putBack (an older copy of the script, in
-// another tab, writes the token again).
+// another tab, writes the token again: while the page still looks for one when
+// the refusal came before the load, after the refusal otherwise). The customer's
+// fields asked for are answered last ("shown": what the page then says).
 const fs = require('fs');
 const vm = require('vm');
 
@@ -17,6 +19,7 @@ const items = new Map(visit.stored === undefined ? [] : [['p202_consent', visit.
 const sent = [];
 const record = [];
 const timers = [];
+const asked = [];
 const listeners = {};
 const listen = (name, fn) => { (listeners[name] = listeners[name] || []).push(fn); };
 const fire = (name) => { (listeners[name] || []).forEach((fn) => fn({})); };
@@ -67,12 +70,13 @@ const context = vm.createContext(Object.assign(window, {
     XMLHttpRequest: function () {
         this.open = (method, url) => { this.url = url; };
         this.setRequestHeader = () => {};
-        this.send = (body) => { post(this.url, body); };
+        this.send = (body) => { post(this.url, body); if (this.url.endsWith('/p13n.php')) { asked.push(this); } };
     },
     setTimeout: (fn, ms) => { if (!ms || ms <= 400) { timers.push(fn); } return 0; },
     clearTimeout() {}, setInterval: () => 0, clearInterval() {},
 }));
 vm.runInContext(fs.readFileSync(file, 'utf8'), context, {filename: 'landing.php'});
+if (visit.putBack && visit.answer === undefined) { jar.set('tracking202p13n', 'T'.repeat(43)); }
 for (let i = 0; i < 50 && timers.length; i++) { timers.shift()(); }
 if (visit.answer !== undefined) {
     sent.length = 0;
@@ -81,6 +85,7 @@ if (visit.answer !== undefined) {
     vm.runInContext('createCookie("tracking202p13n","late",30);createCookie("tracking202p13nh","h:late",30);', context);
 }
 if (visit.putBack) { jar.set('tracking202p13n', 'T'.repeat(43)); }
+asked.forEach((xhr) => { xhr.status = 200; xhr.responseText = '{"first_name":"Ada"}'; xhr.onload(); });
 window.t202Track('pricing_viewed', 3);
 fire('scroll');
 fire('video:timeupdate');
@@ -89,6 +94,7 @@ fire('pagehide');
 console.log(JSON.stringify({
     events: sent.filter((r) => r.path.endsWith('/p13n_event.php')).map((r) => new URLSearchParams(r.body).get('event')),
     fields: sent.filter((r) => r.path.endsWith('/p13n.php')).length,
+    shown: field.textContent,
     kept: [...jar.keys()].filter((name) => name === 'other' || name.indexOf('tracking202p13n') === 0),
     digest: record.filter((url) => url.indexOf('/record.php?') !== -1).map((url) => new URL(url).searchParams.get('p13n_have')),
 }));

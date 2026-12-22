@@ -221,6 +221,7 @@ final class RefusalStopsCustomerEventsServedIntegrationTest extends TestCase
         yield 'p202.consent(false), held back' => [self::HELD_BACK, ['answer' => false], true];
         yield 'a token put back after the refusal' => [self::TRACKED, ['answer' => false, 'putBack' => true], true];
         yield 'refused on an earlier visit' => [self::TRACKED, ['stored' => '0'], true];
+        yield 'refused before, and a token put back' => [self::TRACKED, ['stored' => '0', 'putBack' => true], true];
         yield 'on the URL' => [self::TRACKED, ['search' => '?p202_consent=0'], true];
         yield 'Global Privacy Control' => [self::TRACKED, ['gpc' => true], true];
         yield 'Global Privacy Control over a yes' => [self::TRACKED, ['gpc' => true, 'answer' => true], true];
@@ -249,12 +250,14 @@ final class RefusalStopsCustomerEventsServedIntegrationTest extends TestCase
         $seen = json_decode(implode("\n", $lines), true, 8, JSON_THROW_ON_ERROR);
 
         self::assertSame($refused ? [] : self::EVENTS, $seen['events']);
+        self::assertSame($refused ? '' : 'Ada', $seen['shown'], 'the customer\'s fields on the page');
         if (!isset($visit['putBack'])) {
             self::assertSame($refused ? ['other'] : ['tracking202p13n', 'tracking202p13nh', 'other'], $seen['kept']);
         }
         if (!isset($visit['answer'])) {
             self::assertSame($refused ? 0 : 1, $seen['fields'], 'the customer\'s fields are asked for');
-            self::assertSame([$refused ? '0' : 'h:' . str_repeat('d', 64)], $seen['digest'], 'the pageview\'s p13n_have');
+            $has = $refused ? '0' : 'h:' . str_repeat('d', 64);
+            self::assertSame([isset($visit['putBack']) ? '1' : $has], $seen['digest'], 'the pageview\'s p13n_have');
         }
     }
 }
