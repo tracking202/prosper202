@@ -389,7 +389,9 @@ shows an ad under its form, marked Ad: an image and a link, never a script,
 from the same answer as the wallpaper (`getWallpaper()`, one request).
 `Prosper202\User\SignInAds` checks the scheme and host of both, and an answer
 with no banner shows nothing. An admin of a paid install can hide it on
-Account › Settings. These pages send no referrer to another site. A `_die()` message is its caller's markup —
+Account › Settings. These pages send no referrer to another site, except
+that a link to the customer sign-in for a key carries `referrerpolicy="origin"`:
+my.tracking202.com reads the install to send the key back to from it. A `_die()` message is its caller's markup —
 a heading and a sentence — shown in a card; write it without classes.
 
 The pre-login forms carry the session token exactly as
