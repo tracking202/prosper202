@@ -720,44 +720,46 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * recorded first (ParallelTrackingClick): the template brings what the
      * page's URL does not (its tracker's traffic source, cost and text ad,
      * keyword, c1-c4, the source's variables, UTMs and publisher), and fills
-     * only what the click has none of. An advanced page's click also takes the
+     * only what the click has none of; only a bid the template names ($bidNamed)
+     * replaces the cost, which the page can have taken from the tracker's CPC.
+     * An advanced page's click also takes the
      * tracker's campaign with its payout, and its cloaking setting, while the
      * visitor has chosen no offer and nothing has converted. Under the
      * click's lock, as every ledger writer takes it, and only on the
      * account's own click; marked for the rollup.
      */
-    public function fillFromTemplate(ClickRecord $template): void
+    public function fillFromTemplate(ClickRecord $template, bool $bidNamed): void
     {
         $clickId = $template->clickId;
         $userId = $template->userId;
         $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $locked) use ($template, $clickId, $userId): void {
+        $ledger->clickTransaction($clickId, $userId, function (?array $locked) use ($template, $bidNamed, $clickId, $userId): void {
             if ($locked === null || $this->accountsClickFirstTime($userId, $clickId) === null) {
                 return;
             }
             // The Spy row first, by what 202_clicks still lacks: its own cost has two decimals, so a small one reads 0.
             // A campaign brings its payout; an assignment reads the values the ones before it set, so it goes last.
             $values = [
-                $template->ppcAccountId, $template->clickCpc, $template->clickPayout, $template->affCampaignId,
-                $clickId, $userId,
+                $template->ppcAccountId, (int) $bidNamed, $template->clickCpc, $template->clickPayout,
+                $template->affCampaignId, $clickId, $userId,
             ];
             $this->write(
                 'UPDATE 202_clicks_spy AS s JOIN 202_clicks AS c ON (c.click_id = s.click_id AND c.user_id = s.user_id)'
                     . ' SET s.ppc_account_id = IF(c.ppc_account_id = 0, ?, s.ppc_account_id),'
-                    . ' s.click_cpc = IF(c.click_cpc = 0, ?, s.click_cpc),'
+                    . ' s.click_cpc = IF(c.click_cpc = 0 OR ? = 1, ?, s.click_cpc),'
                     . ' s.click_payout = IF(c.aff_campaign_id = 0 AND c.click_lead = 0, ?, s.click_payout),'
                     . ' s.aff_campaign_id = IF(c.aff_campaign_id = 0 AND c.click_lead = 0, ?, s.aff_campaign_id)'
                     . ' WHERE s.click_id = ? AND s.user_id = ? AND ' . LatestVisit::isLatest('c'),
-                'issiii',
+                'iissiii',
                 $values
             );
             $this->write(
                 'UPDATE 202_clicks SET ppc_account_id = IF(ppc_account_id = 0, ?, ppc_account_id),'
-                    . ' click_cpc = IF(click_cpc = 0, ?, click_cpc),'
+                    . ' click_cpc = IF(click_cpc = 0 OR ? = 1, ?, click_cpc),'
                     . ' click_payout = IF(aff_campaign_id = 0 AND click_lead = 0, ?, click_payout),'
                     . ' aff_campaign_id = IF(aff_campaign_id = 0 AND click_lead = 0, ?, aff_campaign_id)'
                     . ' WHERE click_id = ? AND user_id = ?',
-                'issiii',
+                'iissiii',
                 $values
             );
             $this->write(

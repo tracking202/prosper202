@@ -420,7 +420,8 @@ if ($raParallelClick !== null) {
                     ['aff_campaign_id' => $raTemplateCampaign] + $mysql,
                     $click_id,
                     $clickIdentity
-                )
+                ),
+                $bid !== null
             );
         } catch (\Throwable $raFillError) {
             error_log('Prosper202 parallel tracking: the template\'s values for click ' . $click_id

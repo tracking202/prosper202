@@ -504,6 +504,41 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         );
     }
 
+    /**
+     * The bid the template names is the click's cost whichever records first,
+     * also when the page's URL names the tracker, whose CPC the page takes.
+     *
+     * @dataProvider pages
+     */
+    public function testTheTemplatesBidIsTheClicksCostWhicheverRecordsFirst(int $tracker, int $page, string $script): void
+    {
+        self::q('UPDATE 202_users_pref SET user_pref_dynamic_bid = 1 WHERE user_id = ' . self::OWNER);
+        try {
+            $view = "/tracking202/static/$script?lpip=" . ($page + self::PUBLIC) . '&t202id=' . ($tracker + self::PUBLIC) . '&gclid=';
+            $costs = [];
+            foreach (['0.77' => '&t202b=0.77', '0.25' => '&t202b={bid}'] as $cost => $bid) {
+                foreach (['template first', 'page first'] as $order) {
+                    $gclid = 'G-bid-' . $page . '-' . md5($cost . $order);
+                    $requests = [self::pt($tracker, "$bid&gclid=$gclid"), $view . $gclid];
+                    foreach ($order === 'page first' ? array_reverse($requests) : $requests as $request) {
+                        self::get($request);
+                    }
+                    $click = (int) self::clickWithGclid($gclid)['click_id'];
+                    $costs["$cost, $order"] = self::requireScratch()->query(
+                        "SELECT c.click_cpc, s.click_cpc FROM 202_clicks AS c JOIN 202_clicks_spy AS s ON s.click_id = c.click_id
+                          WHERE c.click_id = $click"
+                    )->fetch_row();
+                }
+            }
+        } finally {
+            self::q('UPDATE 202_users_pref SET user_pref_dynamic_bid = 0 WHERE user_id = ' . self::OWNER);
+        }
+        self::assertSame([
+            '0.77, template first' => ['0.77000', '0.77'], '0.77, page first' => ['0.77000', '0.77'],
+            '0.25, template first' => ['0.25000', '0.25'], '0.25, page first' => ['0.25000', '0.25'],
+        ], $costs, $this->serverLog());
+    }
+
     /** What the page's own URL brought stays, and the template fills the rest. */
     public function testATemplateHitKeepsWhatThePageBrought(): void
     {

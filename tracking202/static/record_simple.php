@@ -451,7 +451,8 @@ if ($rsParallelClick !== null) {
                     ['aff_campaign_id' => $rsTemplateCampaign] + $mysql,
                     $click_id,
                     $clickIdentity
-                )
+                ),
+                $bid !== null
             );
         } catch (\Throwable $rsFillError) {
             error_log('Prosper202 parallel tracking: the template\'s values for click ' . $click_id
