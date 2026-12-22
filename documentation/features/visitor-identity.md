@@ -87,7 +87,8 @@ follows its link. The ones an earlier click left, of any campaign, are removed
 by every such link and by the refused pageview, or a pixel would credit that
 click with this visit's conversion. (A browser holding many has up to 16 removed
 an answer, the general ones and this campaign's first.) `p202.consent(false)`
-itself removes none: the page's next link or pageview does. A campaign's
+itself removes those on the page's own site; the tracker's go with the page's
+next link or pageview. A campaign's
 `identity_signals` is no refusal and leaves them alone, and so does the privacy
 setting. Two cookies stay, until the browser closes, because the page's own
 links need them to lead to the right offer: `tracking202pci` and
