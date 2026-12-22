@@ -69,7 +69,8 @@ On a campaign with goals, an `event=` hit is an event, not a conversion:
   `upx`) answer `422` with `field_errors`; the image pixels (`gpx`, `px`)
   have already answered with their image, and log the refusal. An event
   that is also a reversal (`status=reversed`) is refused: reverse a sale
-  with its transaction id and no event. An event id reused for a different
+  with its transaction id and no event. That takes back every paid goal the
+  sale reached, once; a refund stating a smaller amount takes that much. An event id reused for a different
   event is `409`.
 - **The answer** from a postback is JSON: `{"msg": "Event recorded" |
   "Event already recorded", "event_id", "duplicate", "outcomes": [...],

@@ -10,8 +10,10 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\SentAmount;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
@@ -137,22 +139,16 @@ final class InboundReplay
     /**
      * Whether the click has a live sale under the transaction id, the row a
      * reversal or a negative amount takes money off: the writer's own target
-     * (MysqlConversionRepository::record()), on the account's click.
+     * (TransactionSale::reversalTarget()), on the account's click.
      */
     public function saleOnFile(int $userId, int $clickId, string $transaction): bool
     {
         if ($transaction === '') {
             return false;
         }
-        $conn = new Connection($this->db);
-        $stmt = $conn->prepareRead(
-            'SELECT deleted FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id = ?'
-            . ' AND reverses_conv_id IS NULL ORDER BY conv_id LIMIT 1'
-        );
-        $conn->bind($stmt, 'iis', [$clickId, $userId, $transaction]);
-        $row = $conn->fetchOne($stmt);
+        $sale = TransactionSale::reversalTarget(new Connection($this->db), $userId, $clickId, $transaction, ConversionSource::POSTBACK, false)['sale'];
 
-        return $row !== null && (int) $row['deleted'] === 0;
+        return $sale !== null && (int) $sale['deleted'] === 0;
     }
 
     /** The click the row names, as write() records on; null when it names none. */

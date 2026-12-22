@@ -69,6 +69,20 @@ final class DedupeKey
             . ':' . self::text($eventId, 'event id');
     }
 
+    /**
+     * The event a goal row's key names (within its PurLink subject, for
+     * one): equal for the rows of every goal one event reached. Null for a
+     * key goal() and purLinkGoal() did not build.
+     */
+    public static function goalEvent(string $key): ?string
+    {
+        if (preg_match('/\A(?:goal:|pgoal:(\d+):)\d+:\d+:\d+:(.+)\z/s', $key, $m) !== 1) {
+            return null;
+        }
+
+        return $m[1] . ':' . $m[2];
+    }
+
     /** The built-in install goal's row. One per click. */
     public static function install(): string
     {

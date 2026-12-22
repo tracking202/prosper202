@@ -441,9 +441,12 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // refused rather than netting the sale twice. A payment platform's
         // reversal takes back its own sale under the id, never another
         // platform's (TransactionSale).
-        $reverses = null;
+        $reverses = $prepared['reverses'] ?? null;
         $reversesCarried = false;
-        if ($transactionId !== null && ($wantsReversal || ($explicitPayout !== null && $explicitPayout < 0))) {
+        $receiptTarget = null;
+        if ($reverses !== null) {
+            // One row of a goal sale reverseGoalSaleLocked() takes back.
+        } elseif ($transactionId !== null && ($wantsReversal || ($explicitPayout !== null && $explicitPayout < 0))) {
             $expectation = $data['expected_reversal_target'] ?? null;
             $receiptTarget = TransactionSale::reversalTarget($this->conn, $userId, $clickId, $transactionId, $source,
                 $stamped, lockClaim: true, allowHistoricalDirect: ($expectation['manual_direct'] ?? false) === true);
@@ -452,6 +455,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 throw new ReversalException(
                     'The refund sale changed before it could be locked.',
                     ReversalException::TARGET_CHANGED
+                );
+            }
+            if ($receiptTarget['event'] !== []) {
+                return $this->reverseGoalSaleLocked($userId, $prepared, $clickSideUpdate, $click, $receiptTarget['event']);
+            }
+            if ($receiptTarget['unpaid']) {
+                throw new ReversalException(
+                    'The conversion with transaction id "' . $transactionId . '" on click ' . $clickId
+                    . ' was tracked and paid nothing, so there is nothing to take back.',
+                    ReversalException::NO_TARGET
                 );
             }
             if ($target !== null && (int) $target['deleted'] === 0) {
@@ -831,7 +844,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // Bind the shared transaction now, in the reversal transaction, so
         // a retry cannot acquire a second target after another provider pays.
         if ($reverses !== null && !$reversesCarried && $source->isPaymentProvider()
-            && isset($data['expected_reversal_target']) && !$receiptTarget['claimed']
+            && isset($data['expected_reversal_target']) && ($receiptTarget['claimed'] ?? false) === false
             && $reverses['source'] !== $source->value) {
             (new ProviderReceipt($source, $transactionId, null))->claim(
                 $this->conn, $userId, $clickId, (int) $reverses['conv_id']
@@ -973,6 +986,87 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         return $result;
+    }
+
+    /**
+     * A reversal of a sale that goals recorded: one event under the
+     * transaction id reached $rows, each a paid row of its own, and the
+     * reversal takes back all of them, each by a reversal row that names it.
+     *
+     * Stating no amount it takes back whatever of them no reversal has yet,
+     * so a retry finds them all reversed under its reference and is a
+     * duplicate. Stating one it takes that much, from the rows that count
+     * first. A second, different reversal of the sale is refused, as for any sale.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord()
+     * @param array<string, mixed> $click
+     * @param non-empty-list<array<string, mixed>> $rows from TransactionSale::reversalTarget()
+     * @return array<string, mixed> as recordLocked(), of the first row's reversal
+     */
+    private function reverseGoalSaleLocked(int $userId, array $prepared, ?callable $clickSideUpdate, array $click, array $rows): array
+    {
+        $ref = trim((string) ($prepared['data']['reversal_ref'] ?? ''));
+        $ids = array_map(static fn (array $row): int => (int) $row['conv_id'], $rows);
+        $stmt = $this->conn->prepareWrite(
+            'SELECT reverses_conv_id, dedupe_key, deleted FROM 202_conversion_logs WHERE click_id = ? AND user_id = ?'
+            . ' AND reverses_conv_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')'
+        );
+        $this->conn->bind($stmt, 'ii' . str_repeat('i', count($ids)), [(int) $prepared['clickId'], $userId, ...$ids]);
+        $repeated = [];
+        $reversed = [];
+        foreach ($this->conn->fetchAll($stmt) as $reversal) {
+            $id = (int) $reversal['reverses_conv_id'];
+            if ($reversal['dedupe_key'] === DedupeKey::reversal($id, $ref !== '' ? $ref : '1')) {
+                $repeated[$id] = true;
+            } elseif ((int) $reversal['deleted'] === 0) {
+                $reversed[$id] = true;
+            }
+        }
+        usort($rows, static fn (array $a, array $b): int => [(string) $a['superseded_reason'] !== '', (int) $a['conv_id']]
+            <=> [(string) $b['superseded_reason'] !== '', (int) $b['conv_id']]);
+        $only = static fn (array $of): array => array_values(array_filter($rows, static fn (array $row): bool => isset($of[(int) $row['conv_id']])));
+        $open = array_values(array_filter(
+            $rows,
+            static fn (array $row): bool => !isset($repeated[(int) $row['conv_id']]) && !isset($reversed[(int) $row['conv_id']])
+        ));
+
+        $stated = $prepared['explicitPayout'];
+        $takes = [];
+        if ($open === [] || ($stated !== null && ($repeated !== [] || $reversed !== []))) {
+            // Nothing to take: the first of these answers as the duplicate or the conflict it is.
+            $takes[] = [($repeated !== [] ? $only($repeated) : $only($reversed))[0], $stated];
+        } elseif ($stated === null) {
+            foreach ($open as $row) {
+                $takes[] = [$row, null];
+            }
+        } else {
+            $left = abs($stated);
+            foreach ($open as $row) {
+                $units = min($left, max(0, Amount::toUnits((string) $row['click_payout'])));
+                if ($units > 0) {
+                    $takes[] = [$row, -$units];
+                    $left -= $units;
+                }
+            }
+            if ($takes === []) {
+                $takes[] = [$open[0], 0];
+            }
+            // More than the sale recorded comes off its first row, as it does off a sale's one row.
+            $takes[0][1] -= $left;
+        }
+
+        $first = null;
+        foreach ($takes as [$row, $units]) {
+            $one = ['reverses' => $row, 'explicitPayout' => $units] + $prepared;
+            if ($first !== null) {
+                // What the refund says of its products and customer is kept once.
+                unset($one['data']['items'], $one['data']['customer_crm']);
+            }
+            $result = $this->recordLocked($userId, $one, $clickSideUpdate, $click);
+            $first ??= $result;
+        }
+
+        return $first;
     }
 
     /**
