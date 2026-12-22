@@ -718,10 +718,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     /**
      * The tracking template's hit (pt.php) found a click the page's script
      * recorded first (ParallelTrackingClick): the template brings what the
-     * page's URL does not (its tracker's cost and traffic source, keyword,
-     * text ad, c1-c4 and publisher), and a value it does not bring (0) keeps the
-     * click's. Under the click's lock, as every ledger writer takes it, and
-     * only on the account's own click; marked for the rollup.
+     * page's URL does not (its tracker's traffic source, cost and text ad,
+     * keyword, c1-c4, the source's variables, UTMs and publisher), and fills
+     * only what the click has none of. An advanced page's click also takes the
+     * tracker's campaign with its payout, and its cloaking setting, while the
+     * visitor has chosen no offer and nothing has converted. Under the
+     * click's lock, as every ledger writer takes it, and only on the
+     * account's own click; marked for the rollup.
      */
     public function fillFromTemplate(ClickRecord $template): void
     {
@@ -732,36 +735,82 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             if ($locked === null || $this->accountsClickFirstTime($userId, $clickId) === null) {
                 return;
             }
-            $cost = [
-                $template->ppcAccountId, $template->ppcAccountId,
-                $template->clickCpc, $template->clickCpc, $clickId, $userId,
+            // The Spy row first, by what 202_clicks still lacks: its own cost has two decimals, so a small one reads 0.
+            // A campaign brings its payout; an assignment reads the values the ones before it set, so it goes last.
+            $values = [
+                $template->ppcAccountId, $template->clickCpc, $template->clickPayout, $template->affCampaignId,
+                $clickId, $userId,
             ];
             $this->write(
-                'UPDATE 202_clicks SET ppc_account_id = IF(? = 0, ppc_account_id, ?),'
-                    . ' click_cpc = IF(? = 0, click_cpc, ?) WHERE click_id = ? AND user_id = ?',
-                'iissii',
-                $cost
+                'UPDATE 202_clicks_spy AS s JOIN 202_clicks AS c ON (c.click_id = s.click_id AND c.user_id = s.user_id)'
+                    . ' SET s.ppc_account_id = IF(c.ppc_account_id = 0, ?, s.ppc_account_id),'
+                    . ' s.click_cpc = IF(c.click_cpc = 0, ?, s.click_cpc),'
+                    . ' s.click_payout = IF(c.aff_campaign_id = 0 AND c.click_lead = 0, ?, s.click_payout),'
+                    . ' s.aff_campaign_id = IF(c.aff_campaign_id = 0 AND c.click_lead = 0, ?, s.aff_campaign_id)'
+                    . ' WHERE s.click_id = ? AND s.user_id = ? AND ' . LatestVisit::isLatest('c'),
+                'issiii',
+                $values
             );
             $this->write(
-                'UPDATE 202_clicks_spy SET ppc_account_id = IF(? = 0, ppc_account_id, ?),'
-                    . ' click_cpc = IF(? = 0, click_cpc, ?) WHERE click_id = ? AND user_id = ?',
-                'iissii',
-                $cost
+                'UPDATE 202_clicks SET ppc_account_id = IF(ppc_account_id = 0, ?, ppc_account_id),'
+                    . ' click_cpc = IF(click_cpc = 0, ?, click_cpc),'
+                    . ' click_payout = IF(aff_campaign_id = 0 AND click_lead = 0, ?, click_payout),'
+                    . ' aff_campaign_id = IF(aff_campaign_id = 0 AND click_lead = 0, ?, aff_campaign_id)'
+                    . ' WHERE click_id = ? AND user_id = ?',
+                'issiii',
+                $values
             );
             $this->write(
-                'UPDATE 202_clicks_advance SET keyword_id = IF(? = 0, keyword_id, ?),'
-                    . ' text_ad_id = IF(? = 0, text_ad_id, ?) WHERE click_id = ?',
-                'iiiii',
-                [$template->keywordId, $template->keywordId, $template->textAdId, $template->textAdId, $clickId]
+                'UPDATE 202_clicks_record AS r JOIN 202_clicks AS c ON (c.click_id = r.click_id AND c.user_id = ?)'
+                    . ' SET r.click_cloaking = ?'
+                    . ' WHERE r.click_id = ? AND r.click_cloaking = ? AND r.click_out = 0'
+                    . ' AND ' . LatestVisit::isLatest('c'),
+                'iiii',
+                [$userId, $template->clickCloaking, $clickId, ClickCloaking::CAMPAIGN_DECIDES]
             );
             $this->write(
-                'INSERT INTO 202_clicks_tracking (click_id, c1_id, c2_id, c3_id, c4_id) VALUES (?, ?, ?, ?, ?)'
-                    . ' ON DUPLICATE KEY UPDATE c1_id = IF(VALUES(c1_id) = 0, c1_id, VALUES(c1_id)),'
-                    . ' c2_id = IF(VALUES(c2_id) = 0, c2_id, VALUES(c2_id)),'
-                    . ' c3_id = IF(VALUES(c3_id) = 0, c3_id, VALUES(c3_id)),'
-                    . ' c4_id = IF(VALUES(c4_id) = 0, c4_id, VALUES(c4_id))',
-                'iiiii',
-                [$clickId, $template->c1Id, $template->c2Id, $template->c3Id, $template->c4Id]
+                'UPDATE 202_clicks_advance SET keyword_id = IF(keyword_id = 0, ?, keyword_id),'
+                    . ' text_ad_id = IF(text_ad_id = 0, ?, text_ad_id) WHERE click_id = ?',
+                'iii',
+                [$template->keywordId, $template->textAdId, $clickId]
+            );
+            // A click with no c1 names the empty value's row, so that row is as good as none.
+            $this->write(
+                'UPDATE 202_clicks_tracking AS t JOIN 202_clicks AS c ON (c.click_id = t.click_id AND c.user_id = ?) SET'
+                    . ' t.c1_id = IF(t.c1_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c1 AS v WHERE v.c1_id = t.c1_id'
+                    . " AND v.c1 = ''), ?, t.c1_id),"
+                    . ' t.c2_id = IF(t.c2_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c2 AS v WHERE v.c2_id = t.c2_id'
+                    . " AND v.c2 = ''), ?, t.c2_id),"
+                    . ' t.c3_id = IF(t.c3_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c3 AS v WHERE v.c3_id = t.c3_id'
+                    . " AND v.c3 = ''), ?, t.c3_id),"
+                    . ' t.c4_id = IF(t.c4_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c4 AS v WHERE v.c4_id = t.c4_id'
+                    . " AND v.c4 = ''), ?, t.c4_id)"
+                    . ' WHERE t.click_id = ? AND ' . LatestVisit::isLatest('c'),
+                'iiiiii',
+                [$userId, $template->c1Id, $template->c2Id, $template->c3Id, $template->c4Id, $clickId]
+            );
+            if ($template->variableSetId !== 0) {
+                $this->write(
+                    'UPDATE 202_clicks_variable AS v JOIN 202_clicks AS c ON (c.click_id = v.click_id AND c.user_id = ?)'
+                        . ' SET v.variable_set_id = ? WHERE v.click_id = ? AND v.variable_set_id = 0'
+                        . ' AND ' . LatestVisit::isLatest('c'),
+                    'iii',
+                    [$userId, $template->variableSetId, $clickId]
+                );
+            }
+            $this->write(
+                'UPDATE 202_google AS g JOIN 202_clicks AS c ON (c.click_id = g.click_id AND c.user_id = ?) SET'
+                    . ' g.utm_source_id = IF(g.utm_source_id = 0, ?, g.utm_source_id),'
+                    . ' g.utm_medium_id = IF(g.utm_medium_id = 0, ?, g.utm_medium_id),'
+                    . ' g.utm_campaign_id = IF(g.utm_campaign_id = 0, ?, g.utm_campaign_id),'
+                    . ' g.utm_term_id = IF(g.utm_term_id = 0, ?, g.utm_term_id),'
+                    . ' g.utm_content_id = IF(g.utm_content_id = 0, ?, g.utm_content_id)'
+                    . ' WHERE g.click_id = ? AND ' . LatestVisit::isLatest('c'),
+                'iiiiiii',
+                [
+                    $userId, $template->utmSourceId, $template->utmMediumId, $template->utmCampaignId,
+                    $template->utmTermId, $template->utmContentId, $clickId,
+                ]
             );
             // A granted publisher (PublisherCredit) is credited once; an earlier credit stands.
             if ($template->publisherUserId !== 0) {

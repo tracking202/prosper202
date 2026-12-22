@@ -350,6 +350,7 @@ $raParallelClick = \Prosper202\Click\ParallelTrackingClick::find(
 if ($raParallelClick !== null) {
     $click_id = $raParallelClick->clickId;
     $click_id_public = $raParallelClick->clickIdPublic;
+    $raTemplateCampaign = $mysql['aff_campaign_id'];
     $mysql['aff_campaign_id'] = $raParallelClick->affCampaignId;
 } else {
     $click_id = $clickRepo->allocateClickId();
@@ -410,12 +411,16 @@ if ($raParallelClick !== null) {
     // the marks the template's hit left.
     $clickIdentity->withdrawIfWithheld($conn, (int) $mysql['user_id'], $click_id, $raParallelClick->clickTime);
     $clickIdentity->attach($conn, (int) $mysql['user_id'], $click_id, $raParallelClick->clickTime);
-    // The template's hit (pt.php) that finds the page's click brings the
-    // tracker's cost, keyword and c1-c4 the page's URL did not carry.
+    // The template's hit (pt.php) that finds the page's click brings what
+    // the page's URL did not carry (fillFromTemplate()).
     if (($ptTemplateHit ?? false) === true) {
         try {
             $clickRepo->fillFromTemplate(
-                \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity)
+                \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+                    ['aff_campaign_id' => $raTemplateCampaign] + $mysql,
+                    $click_id,
+                    $clickIdentity
+                )
             );
         } catch (\Throwable $raFillError) {
             error_log('Prosper202 parallel tracking: the template\'s values for click ' . $click_id
