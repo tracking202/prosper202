@@ -180,7 +180,7 @@ final class SharedGoalsIntegrationTest extends TestCase
         $listed = static function (int $campaign): array {
             $out = [];
             foreach (p202_goal_list(self::$db, 1, $campaign)['attached'] as $g) {
-                $sum = p202_goal_summary($g, $campaign);
+                $sum = p202_goal_summary($g, $campaign, 'USD');
                 $out[(int) $g['goal_id']] = p202_goal_shared_from($g, $campaign) . ($sum['paid'] ? ' paid ' . $sum['payout'] : ' tracked');
             }
             ksort($out);

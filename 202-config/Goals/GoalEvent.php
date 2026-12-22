@@ -115,7 +115,7 @@ final class GoalEvent
 
     public const API_MARKER = '@p202:events-api';
 
-    /** The marker is stored alongside, never exposed to predicates. Source is fingerprinted separately. */
+    /** The marker is stored alongside, never exposed to predicates or included in the caller's retry key. Source is fingerprinted separately. */
     public function storedProperties(): array
     {
         $props = $this->properties;

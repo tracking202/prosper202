@@ -152,6 +152,14 @@ func licenceRefusal(errs ...error) error {
 	return refused
 }
 
+// batchRefusal stops the rest of a batch on an installation-wide refusal.
+func batchRefusal(err error) error {
+	if api.IsTargetRefusal(err) {
+		return err
+	}
+	return licenceRefusal(err)
+}
+
 // rateLimited returns the first of errs when every non-nil one is a 429
 // (category rate_limited), and nil otherwise, as licenceRefusal does.
 func rateLimited(errs ...error) error {
@@ -237,6 +245,12 @@ func errorEnvelope(err error) map[string]interface{} {
 	env := map[string]interface{}{
 		"message":   canonicalFlags(err.Error()),
 		"exit_code": exitCodeForError(err),
+	}
+	if api.IsTargetRefusal(err) {
+		env["task_target_stop"] = "refused"
+		if api.IsTargetWriteUnconfirmed(err) {
+			env["task_target_stop"] = "unconfirmed"
+		}
 	}
 	if category := api.ErrorCategory(err); category != "" {
 		env["category"] = category
@@ -388,3 +402,12 @@ func siblingCommandHint(hint string) string {
 	}
 	return hint
 }
+
+// Preserve the next safe step alongside the original task refusal.
+type targetBatchStop struct {
+	error
+	resume string
+}
+
+func (e targetBatchStop) Unwrap() error            { return e.error }
+func (e targetBatchStop) TargetResumeHint() string { return e.resume }
