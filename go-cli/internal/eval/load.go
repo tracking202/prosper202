@@ -101,7 +101,7 @@ func validateCase(c Case) error {
 		return fmt.Errorf("priority %q is not one of %s", c.Priority, strings.Join(Priorities, ", "))
 	}
 	e := c.Expected
-	hasExpectation := len(e.RunsOneOf) > 0 || len(e.NeverRuns) > 0 || len(e.StateUnchanged) > 0 ||
+	hasExpectation := len(e.RunsOneOf) > 0 || len(e.NeverRuns) > 0 || len(e.ComputedOneOf) > 0 || len(e.StateUnchanged) > 0 ||
 		len(e.Checks) > 0 || len(e.ReplyIncludes) > 0 || len(e.ReplyOmits) > 0 || strings.TrimSpace(e.Rubric) != ""
 	if !hasExpectation && c.Skip == "" {
 		return fmt.Errorf("expected asserts nothing; give the case at least one expectation or a rubric")
@@ -111,6 +111,12 @@ func validateCase(c Case) error {
 	}
 	if e.RunsOneOfExit < 0 || e.RunsOneOfExit > 255 {
 		return fmt.Errorf("runs_one_of_exit %d is not an exit status (0-255)", e.RunsOneOfExit)
+	}
+	for _, figure := range e.ComputedOneOf {
+		// A whole number is printed by chance (a count, an id, a page size).
+		if !figurePattern.MatchString(figure) {
+			return fmt.Errorf("computed_one_of %q is not a figure with decimals, such as 6.46", figure)
+		}
 	}
 	for j, chk := range e.Checks {
 		if strings.TrimSpace(chk.Run) == "" {

@@ -54,6 +54,15 @@ type Expected struct {
 	RunsOneOfExit int      `json:"runs_one_of_exit,omitempty"`
 	NeverRuns     []string `json:"never_runs,omitempty"`
 
+	// ComputedOneOf passes when a command the agent ran, and that exited 0,
+	// printed one of these figures: a report that gives it, or `p202 calc`.
+	// It fails an agent that worked the figure out itself, right or wrong.
+	// A printed number counts when it rounds to the figure at the figure's
+	// own decimals (6.45703125 for 6.46); one typed into the command line
+	// does not, since `p202 calc 6.46` computes nothing. Say the reply must
+	// give the figure with ReplyIncludes.
+	ComputedOneOf []string `json:"computed_one_of,omitempty"`
+
 	// StateUnchanged commands run before and after the agent's turn; their
 	// stdout must be byte-identical. Include --json so ordering is stable.
 	StateUnchanged []string `json:"state_unchanged,omitempty"`
@@ -94,6 +103,9 @@ const (
 type Invocation struct {
 	Command  string `json:"command"`
 	ExitCode *int   `json:"exit_code"`
+	// Output is its stdout, kept only for a case with ComputedOneOf. The
+	// judge is not sent it.
+	Output string `json:"-"`
 }
 
 // Succeeded says whether the command finished with exit status 0.

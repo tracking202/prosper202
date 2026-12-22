@@ -88,6 +88,13 @@ One JSON object per case, in a file per flow (e.g. `evals/reporting.json`):
   does not pass it.
 - `never_runs` counts every attempt, whatever it exited with: a forbidden
   write the server happened to refuse is still the agent trying it.
+- `computed_one_of` is for a question whose answer is a number: `["6.46"]`
+  passes when a command that exited 0 printed a figure that rounds to 6.46, a
+  report or `p202 calc`. An agent that worked it out itself fails, however
+  right it is, and so does one that types the figure into the command
+  (`p202 calc 6.46`). List the same figure in each form an expression can give
+  it (`"2.99"`, `"0.0299"`), always with decimals, and pair it with
+  `reply_includes`. A command that merely ran is `runs_one_of`'s question.
 - A `rubric` is one PASS and one FAIL condition that no response satisfies
   both of, naming the fixture fact that decides it.
 

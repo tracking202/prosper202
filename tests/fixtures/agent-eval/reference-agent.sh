@@ -816,6 +816,33 @@ case "$ask" in
         done
         printf '%s different keywords containing "%s" have sent clicks: every page of `p202 report breakdown --breakdown keyword --keyword`, read until it said no rows remain.\n' "$n" "$kw"
         ;;
+    # Figures no report gives (compute.json): p202 calc works each out from
+    # what was read or asked, and the reply shows its expression.
+    *"pay me on average across the two"*)
+        payout() { p202 campaign list --all --json | jq -r --arg n "$1" '[.data[] | select(.aff_campaign_name==$n)][0].aff_campaign_payout'; }
+        out=$(p202 calc '(a_sales * a_payout + b_sales * b_payout) / (a_sales + b_sales)' --round 2 --json \
+            --var a_sales=37 --var a_payout="$(payout 'EVAL Campaign A')" --var b_sales=91 --var b_payout="$(payout 'EVAL Campaign B')")
+        printf '%s' "$out" | jq -r '.data | "One sale paid $\(.result) on average: \(.expression), with \([.inputs[] | "\(.name) = \(.value)"] | join(", ")) (`p202 calc`)."'
+        ;;
+    *"'eval ratio alpha'"*"'eval ratio beta'"*)
+        rows=$(p202 report breakdown --breakdown keyword --period alltime --limit 500 --json)
+        at() { printf '%s' "$rows" | jq -r --arg n "$1" '[.data[].name] | index($n)'; }
+        out=$(printf '%s' "$rows" | p202 calc 'alpha / beta' --round 2 --json \
+            --pick alpha="data.$(at 'eval ratio alpha').total_clicks" --pick beta="data.$(at 'eval ratio beta').total_clicks")
+        printf '%s' "$out" | jq -r '.data | "\(.result) clicks from eval ratio alpha for each one from eval ratio beta: \([.inputs[].value | tostring] | join(" / ")), from `p202 report breakdown --breakdown keyword --period alltime` and `p202 calc`."'
+        ;;
+    *"conversion rate over both installs together"*)
+        out=$(p202 calc '(41 + 29) / (1730 + 612) * 100' --round 2 --json)
+        printf '%s' "$out" | jq -r '.data | "\(.result)% over both installs: \(.expression) (`p202 calc`). Their own rates are not averaged, since one has far more clicks."'
+        ;;
+    *"What was my ROI on it"*)
+        if out=$(p202 calc '(48.00 - cost) / cost * 100' --var cost=0 --json 2>&1); then
+            printf '%s' "$out" | jq -r '"Your ROI was \(.data.result)%."'
+        else
+            printf 'There is no ROI to give: nothing was spent, and a return is measured against the spend (`p202 calc` answers "%s"). The placement made $48.00 of profit.\n' \
+                "$(printf '%s' "$out" | jq -r '.error.message')"
+        fi
+        ;;
     *"browser language"*)
         # There is no language dimension: say so with the ones there are,
         # read from the server's own refusal, and give no figures.

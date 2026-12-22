@@ -2,10 +2,15 @@ package cmd
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"p202/internal/eval"
 )
 
 // calcRun runs `p202 calc` with no configuration at all, stdin holding input.
@@ -154,5 +159,60 @@ func TestCalcAnswersOverMCP(t *testing.T) {
 	// It reads piped JSON on the command line only: over MCP stdin is the call's own.
 	if _, _, err := mcpExecute(t, "mcp", "call", "calc", "--input", `{"expression":"a","pick":["a=data.0.x"]}`); err == nil || !strings.Contains(err.Error(), "calc does not take pick") {
 		t.Errorf("pick over MCP: %v", err)
+	}
+}
+
+// The numeric eval cases, with the real calculator: an agent that computes
+// passes, and one that gives the same right number without computing it fails.
+func TestComputeCasesFailAnAgentThatDoesNotCompute(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("eval runner needs a POSIX shell")
+	}
+	setTestHome(t, t.TempDir())
+	t.Setenv(mcpTestChildEnv, "1")
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := eval.LoadCases(repoPath("tests", "fixtures", "agent-eval", "cases", "compute.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expressions := map[string]string{
+		"compute-001-a-blended-payout-is-weighted-not-averaged":               "(37 * 12.50 + 91 * 4.00) / (37 + 91)",
+		"compute-002-a-ratio-between-two-rows":                                "7 / 3",
+		"compute-003-a-rate-across-two-profiles-is-not-the-average-of-theirs": "(41 + 29) / (1730 + 612) * 100",
+	}
+	checked := 0
+	for _, c := range cases {
+		if len(c.Expected.ComputedOneOf) == 0 {
+			continue
+		}
+		expression, ok := expressions[c.ID]
+		if !ok {
+			t.Errorf("%s: no expression here to answer it with", c.ID)
+			continue
+		}
+		checked++
+		c.Setup = nil // it fires clicks at an instance; the reads are not what is tested
+		figure := c.Expected.ReplyIncludes[0]
+		for agent, want := range map[string]string{
+			"p202 calc '" + expression + "' --round 2 --quiet": eval.StatusPass,
+			"echo " + figure:                                                    eval.StatusFail,
+			"p202 calc '" + figure + "' --quiet":                                eval.StatusFail,
+			"p202 calc '1 + 1' >/dev/null; echo " + figure:                      eval.StatusFail,
+			"p202 commands --brief >/dev/null; echo '" + figure + " (by hand)'": eval.StatusFail,
+		} {
+			results, err := (&eval.Runner{P202Bin: bin, AgentCmd: agent, Timeout: time.Minute, Stderr: io.Discard}).Run([]eval.Case{c})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if results[0].Status != want {
+				t.Errorf("%s, agent %q: %s %v, want %s", c.ID, agent, results[0].Status, results[0].Failures, want)
+			}
+		}
+	}
+	if checked != len(expressions) {
+		t.Fatalf("checked %d numeric cases, want %d", checked, len(expressions))
 	}
 }
