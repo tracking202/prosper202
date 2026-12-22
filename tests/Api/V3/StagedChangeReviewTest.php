@@ -128,10 +128,25 @@ final class StagedChangeReviewTest extends TestCase
         self::assertSame(['click_cpc' => ['0.5', null]], $emptied('/trackers/7', ['click_cpa' => '3'], $link));
         self::assertSame([], $emptied('/trackers/7', ['click_cpc' => '3'], $link), 'the other is empty already');
         self::assertSame([], $emptied('/trackers/7', ['click_cpa' => null], $link), 'none is set, so none is emptied');
+        foreach ([0, '0', 0.0] as $zero) {
+            self::assertSame(['click_cpc' => ['0.5', null]], $emptied('/trackers/7', ['click_cpa' => $zero], $link), 'a cost of 0 is a cost');
+        }
+        self::assertSame(['click_cpa' => ['0', null]], $emptied('/trackers/7', ['click_cpc' => '1'], ['click_cpc' => null, 'click_cpa' => 0]));
         $redirector = ['default_url' => 'https://d.example/', 'default_campaign' => null, 'default_lp' => null];
         self::assertSame(['default_url' => ['https://d.example/', null]], $emptied('/rotators/7', ['default_campaign' => 9], $redirector));
         self::assertSame([], $emptied('/rotators/7', ['name' => 'x'], $redirector));
         self::assertSame([], $emptied('/campaigns/7', ['default_campaign' => 9], $redirector));
+        self::assertSame([], $emptied('/rotators/7', ['default_campaign' => 0, 'default_lp' => ''], $redirector), 'no default named');
+        $monetized = ['default_url' => null, 'default_campaign' => 0, 'default_lp' => null, 'auto_monetizer' => 'true'];
+        self::assertSame(['auto_monetizer' => ['true', null]], $emptied('/rotators/7', ['default_url' => 'https://e.example/'], $monetized));
+        self::assertSame([], $emptied('/rotators/7', ['name' => 'x', 'default_url' => '', 'default_campaign' => null], $monetized));
+        $both = ['default_url' => 'https://d.example/', 'default_campaign' => 9, 'default_lp' => null, 'auto_monetizer' => 'true'];
+        self::assertSame([], $emptied('/rotators/7', ['default_campaign' => '9'], $both), 'the default it holds, sent again');
+        self::assertSame(
+            ['default_url' => ['https://d.example/', null], 'auto_monetizer' => ['true', null]],
+            $emptied('/rotators/7', ['default_campaign' => 0], $both),
+            'taking the campaign off takes the whole default'
+        );
     }
 
     public function testANewAccountCurrencySaysThatPayoutsAreConverted(): void
@@ -188,6 +203,20 @@ final class StagedChangeReviewTest extends TestCase
         self::assertSame($shown, StagedChangeReview::digest($test, self::current(['visitors' => 11] + $record)));
         self::assertNotSame($shown, StagedChangeReview::digest($test, self::current(['version' => 4] + $record)));
         self::assertNotSame($shown, StagedChangeReview::digest($test, self::current(['goal' => ['type' => 'payout']] + $record)));
+    }
+
+    public function testCreditsAddedByTrafficDoNotUndoTheApprovalOfAModelsDelete(): void
+    {
+        $digest = static fn (int $credits, int $exports = 2): string => StagedChangeReview::digest(
+            self::change([], 'DELETE', '/attribution/models/7'),
+            ['also' => ['cascade' => [
+                ['resource' => 'attribution-credits', 'count' => $credits],
+                ['resource' => 'attribution-exports', 'count' => $exports],
+            ]]] + self::current(['model_name' => 'Linear'])
+        );
+        self::assertSame($digest(4), $digest(5));
+        self::assertNotSame($digest(0), $digest(1), 'none was shown, and now there are some');
+        self::assertNotSame($digest(4), $digest(4, 3));
     }
 
     public function testFieldsReadAsWords(): void

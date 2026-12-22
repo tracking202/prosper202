@@ -133,8 +133,8 @@ final class StagedChangeRecord
     }
 
     /**
-     * What a delete's preview says in words, and that it would be refused
-     * when something still uses the record.
+     * What a delete's preview says in words, and that it would be refused:
+     * why, or what still uses the record.
      *
      * @param array<array-key, mixed> $preview
      */
@@ -145,6 +145,9 @@ final class StagedChangeRecord
             if (is_string($preview[$key] ?? null) && $preview[$key] !== '') {
                 $said[] = rtrim($preview[$key], '.') . '.';
             }
+        }
+        if (is_string($preview['refused'] ?? null) && $preview['refused'] !== '') {
+            $said[] = 'It is refused as things are: ' . rtrim($preview['refused'], '.') . '.';
         }
         $users = [];
         foreach (is_array($preview['blocked_by'] ?? null) ? $preview['blocked_by'] : [] as $kind => $ids) {

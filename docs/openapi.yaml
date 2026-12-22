@@ -27039,7 +27039,7 @@ components:
             note:
               type: string
               nullable: true
-              description: Why the record could not be read, or what the write does beyond it
+              description: Why the record could not be read, what the write does beyond it, or why a delete would be refused
             about:
               type: array
               description: The other records the write's path names, such as the redirector a rule is of or the role a user is given

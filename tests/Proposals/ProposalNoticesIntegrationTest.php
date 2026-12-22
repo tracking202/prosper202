@@ -178,6 +178,36 @@ final class ProposalNoticesIntegrationTest extends TestCase
         self::assertCount(2, $this->mailed);
     }
 
+    public function testANoticeNeverLinksToADecidedChange(): void
+    {
+        $this->channels(self::USER, true, true);
+        ProposalNotices::save(self::conn(), self::USER, true);
+        self::stage(self::USER, 'a', self::T);
+        self::stage(self::USER, 'b', self::T + 5);
+        ProposalNotices::noteDecided(self::requireScratch(), self::USER, 'chg_' . str_repeat('a', 24), self::T);
+        self::assertSame(1, $this->run202(self::T + 300));
+        foreach ([$this->mailed[0][2], self::slack(self::USER)[0]] as $text) {
+            self::assertStringNotContainsString('?link=', $text);
+            self::assertStringContainsString(self::URL . ProposalNotices::PAGE, $text);
+        }
+    }
+
+    public function testAProposalDecidedWhileItsNoticeWaitsForARetryIsNotToldOf(): void
+    {
+        $this->channels(self::USER, false, true);
+        ProposalNotices::save(self::conn(), self::USER, true);
+        self::stage(self::USER, 'a', self::T);
+        $this->mailTakes = false;
+        self::assertSame(0, $this->run202(self::T + 300));
+        self::assertCount(1, $this->mailed);
+        ProposalNotices::noteDecided(self::requireScratch(), self::USER, 'chg_' . str_repeat('a', 24), self::T);
+        $this->mailTakes = true;
+        self::assertSame(0, $this->run202(self::T + 300 + ProposalNotices::RETRY + ProposalNotices::WAIT));
+        self::assertCount(1, $this->mailed);
+        self::stage(self::USER, 'b', self::T + 5000);
+        self::assertSame(1, $this->run202(self::T + 5000 + ProposalNotices::WAIT), 'the next is not held back by the retry');
+    }
+
     public function testTheChannelsAreTheOnesTheAlertsUse(): void
     {
         foreach ([[true, false], [false, true], [false, false]] as [$slack, $email]) {
