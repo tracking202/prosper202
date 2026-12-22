@@ -349,33 +349,49 @@ SQL;
      * after it: an INSERT … SELECT holds shared locks on the rows it reads
      * and the gap after them, where new clicks are inserted. Answers the
      * clause the caller's log line ends with, and never throws: the caller is
-     * already on its failure path.
+     * already on its failure path. One that can have the click sent again
+     * calls queueHour().
      */
     public static function queueRetry(Connection $conn, int $clickId): string
     {
         try {
-            $read = $conn->prepareWrite(
-                'SELECT latest.user_id, latest.click_time FROM ' . LatestVisit::of('?') . ' AS latest'
-            );
-            $conn->bind($read, 'i', [$clickId]);
-            $row = $conn->fetchOne($read);
-            if ($row === null) {
+            if (!self::queueHour($conn, $clickId)) {
                 return 'no row of the click was found to queue';
             }
-            $hour = intdiv(self::whole($row['click_time'] ?? null, 'click_time'), 3600) * 3600;
-            $queue = $conn->prepareWrite(
-                'INSERT INTO 202_dirty_hours (ppc_account_id, aff_campaign_id, user_id, click_time_from,'
-                . ' click_time_to, landing_page_id) VALUES (0, 0, ?, ?, ?, 0)'
-                . ' ON DUPLICATE KEY UPDATE processed = 0, deleted = 0'
-            );
-            $conn->bind($queue, 'iii', [self::whole($row['user_id'] ?? null, 'user_id'), $hour, $hour + 3599]);
-            $conn->executeUpdate($queue);
         } catch (\Throwable $e) {
             return 'its latest visit\'s hour could not be queued for the cron job (' . $e::class . ': '
                 . $e->getMessage() . '), so its report rows are out of date until it or that hour is rolled up again';
         }
 
         return 'its latest visit\'s hour is queued for the cron job to roll up again';
+    }
+
+    /**
+     * queueRetry()'s queueing.
+     *
+     * @return bool false when the click has no row, and so no report rows to make
+     * @throws \Throwable when the hour is not queued
+     */
+    public static function queueHour(Connection $conn, int $clickId): bool
+    {
+        $read = $conn->prepareWrite(
+            'SELECT latest.user_id, latest.click_time FROM ' . LatestVisit::of('?') . ' AS latest'
+        );
+        $conn->bind($read, 'i', [$clickId]);
+        $row = $conn->fetchOne($read);
+        if ($row === null) {
+            return false;
+        }
+        $hour = intdiv(self::whole($row['click_time'] ?? null, 'click_time'), 3600) * 3600;
+        $queue = $conn->prepareWrite(
+            'INSERT INTO 202_dirty_hours (ppc_account_id, aff_campaign_id, user_id, click_time_from,'
+            . ' click_time_to, landing_page_id) VALUES (0, 0, ?, ?, ?, 0)'
+            . ' ON DUPLICATE KEY UPDATE processed = 0, deleted = 0'
+        );
+        $conn->bind($queue, 'iii', [self::whole($row['user_id'] ?? null, 'user_id'), $hour, $hour + 3599]);
+        $conn->executeUpdate($queue);
+
+        return true;
     }
 
     private static function whole(mixed $value, string $column): int

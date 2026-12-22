@@ -99,8 +99,10 @@ class MariaDB:
 
     def note_deletion(self, cutoff):
         # What an edge sends again from before the cutoff is not stored again.
-        self.query("UPDATE 202_edge_state SET clicks_deleted_before="
-                   "GREATEST(clicks_deleted_before,%d) WHERE state_id=1;" % cutoff)
+        # As EdgeLedger::clicksDeleted(): the row may not be there yet.
+        self.query("INSERT INTO 202_edge_state (state_id,clicks_deleted_before) VALUES (1,%d) "
+                   "ON DUPLICATE KEY UPDATE clicks_deleted_before="
+                   "GREATEST(clicks_deleted_before,VALUES(clicks_deleted_before));" % cutoff)
 
     def status(self):
         names = ",".join("'" + name + "'" for name in STATUS_NAMES)

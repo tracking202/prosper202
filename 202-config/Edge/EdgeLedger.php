@@ -144,15 +144,38 @@ final class EdgeLedger
     }
 
     /**
+     * How many clicks and re-clicks from $from up to $to are held, by the
+     * hour (UTC) they were made in; an hour with none is not in it.
+     *
+     * @return list<array{hour: int, clicks: int, reclicks: int}>
+     */
+    public function heldByHour(int $from, int $to): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT click_time DIV 3600 AS h, COUNT(*) AS n, COUNT(IF(kind = ' . self::RECLICK . ', 1, NULL)) AS again'
+                . ' FROM `' . TableRegistry::EDGE_CLICKS . '` WHERE click_time >= ? AND click_time < ? GROUP BY h ORDER BY h'
+        );
+        $this->conn->bind($stmt, 'ii', [$from, $to]);
+
+        return array_map(static fn (array $row): array => [
+            'hour' => (int) $row['h'] * 3600,
+            'clicks' => (int) $row['n'] - (int) $row['again'],
+            'reclicks' => (int) $row['again'],
+        ], $this->conn->fetchAll($stmt));
+    }
+
+    /**
      * The install is deleting its clicks from before $cutoff: one sent again
-     * from before then is not stored a second time (EdgeIngest).
+     * from before then is not stored a second time (EdgeIngest). Noted before
+     * the first is deleted, and where no edge click was stored yet: one may
+     * still be sent late, or be under way.
      */
     public function clicksDeleted(int $cutoff): void
     {
         try {
             $this->write(
-                'UPDATE `' . TableRegistry::EDGE_STATE . '` SET clicks_deleted_before = GREATEST(clicks_deleted_before, ?)'
-                    . ' WHERE state_id = 1',
+                'INSERT INTO `' . TableRegistry::EDGE_STATE . '` (state_id, clicks_deleted_before) VALUES (1, ?)'
+                    . ' ON DUPLICATE KEY UPDATE clicks_deleted_before = GREATEST(clicks_deleted_before, VALUES(clicks_deleted_before))',
                 'i',
                 [$cutoff]
             );
@@ -172,7 +195,11 @@ final class EdgeLedger
                 . ' (click_id, reason, message, click_time, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?)'
                 . ' ON DUPLICATE KEY UPDATE message = VALUES(message), last_at = VALUES(last_at), times = times + 1',
             'issiii',
-            [$clickId, $why->reason, substr($why->getMessage(), 0, 255), $clickTime ?? 0, $now, $now]
+            [
+                $clickId, $why->reason, substr($why->getMessage(), 0, 255),
+                // A time the column cannot hold (milliseconds, say) is in the message.
+                $clickTime === null || $clickTime > 0xFFFFFFFF ? 0 : $clickTime, $now, $now,
+            ]
         );
     }
 

@@ -232,7 +232,6 @@ final class AccountScopedWriteTest extends TestCase
                 => 'the receipts of the clicks this request stored, or found stored with the same contents: the edge key'
                 . ' is the install\'s, over every account, and what is written is only that they are finished',
             'owned through its parent | 202_edge_refusals | refusal_id <= ?' => self::R_RETENTION,
-            'owned through its parent | 202_edge_state | state_id = 1' => self::R_RETENTION,
         ],
         '202-config/Attribution/AttributionRollup.php' => [
             'no user_id tie | 202_attribution_rollup_dirty_clicks | dirty_id IN ( {self::intList(array_map(static fn (array $r): int => (int) $r[\'dirty_id\'], $rows))} )' => self::R_WORKER,
@@ -477,7 +476,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 151;
+    private const REVIEWED_CEILING = 150;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

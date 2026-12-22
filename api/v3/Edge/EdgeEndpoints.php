@@ -10,7 +10,9 @@ use Api\V3\ErrorCode;
 use Api\V3\Exception\ValidationException;
 use Api\V3\HttpException;
 use Api\V3\RequestContext;
+use Api\V3\Support\AiConnect;
 use Api\V3\Support\PayloadKeys;
+use Api\V3\Support\QueryInt;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
 use Prosper202\Edge\EdgeConfig;
@@ -37,6 +39,9 @@ final class EdgeEndpoints
 
     private const RETRY_AFTER = 5;
 
+    /** The longest span GET /edge/held counts, in seconds. */
+    private const MOST_HELD = 31 * 86400;
+
     public function __construct(private readonly \mysqli $db, private readonly Connection $conn)
     {
     }
@@ -55,12 +60,16 @@ final class EdgeEndpoints
         return $m[1];
     }
 
-    /** Answers the request. */
-    public static function serve(\mysqli $db, string $method, string $path, string $key): void
+    /**
+     * Answers the request.
+     *
+     * @param array<string, mixed> $params the request's query
+     */
+    public static function serve(\mysqli $db, string $method, string $path, string $key, array $params): void
     {
         try {
             $endpoints = new self($db, new Connection($db));
-            [$status, $body] = $endpoints->answer($method, $path, $key);
+            [$status, $body] = $endpoints->answer($method, $path, $key, $params);
             if ($body instanceof EdgeSnapshotAnswer) {
                 $body->send();
 
@@ -71,9 +80,9 @@ final class EdgeEndpoints
             }
             Bootstrap::jsonResponse($body, $status);
         } catch (HttpException $e) {
-            Bootstrap::errorResponse($e->getMessage(), $e->getCode(), $e instanceof ValidationException
+            Bootstrap::errorResponse($e->getMessage(), $e->getCode(), ['code' => $e->errorCode()] + ($e instanceof ValidationException
                 ? ['field_errors' => $e->getFieldErrors()]
-                : []);
+                : []));
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('API v3 ' . $method . ' ' . $path, $e));
             $pending = Bootstrap::pendingUpgrade($db);
@@ -88,8 +97,11 @@ final class EdgeEndpoints
         }
     }
 
-    /** @return array{int, array<string, mixed>|EdgeSnapshotAnswer} */
-    private function answer(string $method, string $path, string $key): array
+    /**
+     * @param array<string, mixed> $params
+     * @return array{int, array<string, mixed>|EdgeSnapshotAnswer}
+     */
+    private function answer(string $method, string $path, string $key, array $params): array
     {
         $now = time();
         $held = (new EdgeKeys($this->conn))->authenticate($key, $now);
@@ -100,6 +112,7 @@ final class EdgeEndpoints
 
         return match ([$method, $path]) {
             ['GET', '/edge/handshake'] => $this->handshake($held, $now),
+            ['GET', '/edge/held'] => $this->held($params),
             ['POST', '/edge/clicks'] => $this->clicks($now),
             ['GET', '/edge/config/version'] => [200, ['data' => (new EdgeConfig($this->conn))->version($now)]],
             ['GET', '/edge/config'] => $this->config($now),
@@ -108,8 +121,8 @@ final class EdgeEndpoints
     }
 
     /**
-     * What the edge resumes from: which install this is, and what it holds.
-     * A database restored from a backup answers what it held then.
+     * Which install this is, and what it has stored. A database restored from
+     * a backup answers what it had then; held() is what finds the gap.
      *
      * @param array{status: string, key_prefix: string, created_at: int, last_used_at: ?int, expires_at: ?int} $key
      * @return array{int, array<string, mixed>}
@@ -153,9 +166,49 @@ final class EdgeEndpoints
         return [200, new EdgeSnapshotAnswer($snapshot['version'], $snapshot['stream'], $snapshot['bytes'])];
     }
 
+    /**
+     * What is held of the edge's clicks, by the hour, for it to compare with
+     * its own count. Whole hours only: part of one reads as an hour with
+     * clicks missing.
+     *
+     * @param array<string, mixed> $params
+     * @return array{int, array<string, mixed>}
+     */
+    private function held(array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['from', 'to'], 'a count of the clicks held');
+        $span = [];
+        foreach (['from', 'to'] as $name) {
+            $span[$name] = QueryInt::required($params, $name, 0, 4294967295, 'the unix time an hour (UTC) starts');
+            if ($span[$name] % 3600 !== 0) {
+                throw new ValidationException("Invalid $name", [$name => 'The unix time an hour (UTC) starts: a multiple of 3600']);
+            }
+        }
+        ['from' => $from, 'to' => $to] = $span;
+        if ($to <= $from || $to - $from > self::MOST_HELD) {
+            throw new ValidationException('Invalid to', ['to' => 'After from, by 31 days at most']);
+        }
+        $ledger = new EdgeLedger($this->conn);
+        $hours = $ledger->heldByHour($from, $to);
+
+        // Read after the counts: a deletion is noted before it deletes, so one the counts miss clicks for is in it.
+        return [200, ['data' => [
+            'from' => $from,
+            'to' => $to,
+            'clicks_deleted_before' => $ledger->totals()['clicks_deleted_before'],
+            'hours' => $hours,
+        ]]];
+    }
+
     /** @return array{int, array<string, mixed>} */
     private function clicks(int $now): array
     {
+        // A batch is stored or it is not: neither flag may pass unread (CLAUDE.md #14).
+        $withheld = AiConnect::withheldFlag($_GET);
+        if ($withheld !== null) {
+            throw (new HttpException($withheld . ' is not supported on /edge/clicks; it stores the clicks or does nothing', 422))
+                ->coded(ErrorCode::DRY_RUN_UNSUPPORTED);
+        }
         $sent = $this->body();
         PayloadKeys::refuseUnknown($sent, ['clicks'], 'a batch of edge clicks');
         $clicks = $sent['clicks'] ?? null;

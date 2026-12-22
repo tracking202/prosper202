@@ -212,16 +212,21 @@ if (!function_exists('_upgrade_edge_partitions')) {
                 continue;
             }
             $table = $config['table'];
-            $read = _upgrade_query('SELECT PARTITION_NAME AS name, PARTITION_DESCRIPTION AS below, TABLE_ROWS AS held'
+            // How it is partitioned is compared here: MySQL 8 refuses to compare PARTITION_METHOD with a
+            // string on a server set to utf8_unicode_ci (errno 1267).
+            $read = _upgrade_query('SELECT PARTITION_NAME AS name, PARTITION_DESCRIPTION AS below, TABLE_ROWS AS held,'
+                . ' PARTITION_METHOD AS method, PARTITION_EXPRESSION AS cut_by'
                 . ' FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'' . $table . '\''
-                . ' AND PARTITION_METHOD = \'RANGE\' AND REPLACE(PARTITION_EXPRESSION, \'`\', \'\') = \'click_id\''
                 . ' ORDER BY PARTITION_ORDINAL_POSITION');
             if (!$read instanceof \mysqli_result) {
                 _upgrade_note('could not read the partitions of ' . $table . '; the 1.9.82 upgrade will retry.');
                 $ok = false;
                 continue;
             }
-            $partitions = $read->fetch_all(MYSQLI_ASSOC);
+            $partitions = array_filter(
+                $read->fetch_all(MYSQLI_ASSOC),
+                static fn (array $row): bool => $row['method'] === 'RANGE' && trim((string) $row['cut_by'], '`') === 'click_id'
+            );
             $last = array_pop($partitions);
             $below = $partitions === [] ? '0' : (string) $partitions[count($partitions) - 1]['below'];
             // The boundary before the last is past the edge's first id once the table is split.

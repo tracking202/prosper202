@@ -37,6 +37,7 @@ use Prosper202\Rotator\Criterion;
  */
 final class EdgeVisitReader
 {
+    private const DAY = 86400;
     private const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 
     /** @var array<string, mixed> one answer a question, for the life of the batch */
@@ -74,7 +75,10 @@ final class EdgeVisitReader
         $visits = [];
         foreach ($drafts as $n => $draft) {
             try {
-                $visits[] = $this->visit($lookups, $draft, $seen);
+                $visits[] = $visit = $this->visit($lookups, $draft, $seen);
+                if ($visit->firstFromAddress) {
+                    $seen["{$visit->record->userId}:{$visit->record->ipId}"][] = $visit->click->at;
+                }
             } catch (\RuntimeException | \InvalidArgumentException $e) {
                 if (!EdgeIngest::isTheClicksOwn($e)) {
                     throw $e;
@@ -113,7 +117,8 @@ final class EdgeVisitReader
                 throw new EdgeClickRefused(EdgeClickRefused::TRACKER, "The tracking link {$click->tracker} names no redirector");
             }
         }
-        $this->ownedByTheAccount($click, $userId, $rotatorId);
+        $this->ownedByTheAccount($click, $userId);
+        $rotatorId = $this->rotatorOfTheRule($click, $userId) ?? $rotatorId;
 
         $get = $click->sentParams();
         $server = $click->server();
@@ -201,7 +206,7 @@ final class EdgeVisitReader
     }
 
     /** @throws EdgeClickRefused when a record the edge names is not the link's account's */
-    private function ownedByTheAccount(EdgeClick $click, int $userId, int $rotatorId): void
+    private function ownedByTheAccount(EdgeClick $click, int $userId): void
     {
         $records = [
             'campaign_id' => [
@@ -209,12 +214,6 @@ final class EdgeVisitReader
             ],
             'landing_page_id' => [
                 'SELECT 1 FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ?', [$click->landingPageId, $userId],
-            ],
-            'rule_id' => [
-                'SELECT 1 FROM 202_rotator_rules WHERE id = ? AND rotator_id = ?', [$click->ruleId, $rotatorId],
-            ],
-            'redirect_id' => [
-                'SELECT 1 FROM 202_rotator_rules_redirects WHERE id = ? AND rule_id = ?', [$click->redirectId, $click->ruleId],
             ],
         ];
         foreach ($records as $field => [$sql, $values]) {
@@ -228,12 +227,54 @@ final class EdgeVisitReader
                 return $this->conn->fetchOne($stmt) !== null;
             });
             if (!$found) {
-                throw new EdgeClickRefused(
-                    EdgeClickRefused::NOT_ACCOUNTS,
-                    "$field {$values[0]} is not one of the tracking link's account"
-                );
+                throw self::notTheAccounts($field, $values[0]);
             }
         }
+    }
+
+    /**
+     * The redirector whose rule sent the click, or null when no rule did or
+     * the rule is gone. Editing a redirector deletes rules and destinations
+     * that clicks still on their way name: such a click is stored with the
+     * ids it was sent by, as one stored before the edit is. An id that is
+     * there and is another's is refused.
+     *
+     * @throws EdgeClickRefused
+     */
+    private function rotatorOfTheRule(EdgeClick $click, int $userId): ?int
+    {
+        $rule = $click->ruleId === 0 ? null : $this->once("rule:$userId:" . $click->ruleId, fn (): ?array => $this->rowOf(
+            'SELECT rl.rotator_id, ro.id AS the_accounts FROM 202_rotator_rules AS rl'
+                . ' LEFT JOIN 202_rotators AS ro ON ro.id = rl.rotator_id AND ro.user_id = ? WHERE rl.id = ?',
+            $userId,
+            $click->ruleId
+        ));
+        if ($rule !== null && $rule['the_accounts'] === null) {
+            throw self::notTheAccounts('rule_id', $click->ruleId);
+        }
+        $redirect = $click->redirectId === 0 ? null : $this->once('redirect:' . $click->redirectId, fn (): ?array => $this->rowOf(
+            'SELECT rule_id FROM 202_rotator_rules_redirects WHERE id = ?',
+            $click->redirectId
+        ));
+        if ($click->redirectId !== 0 && ($click->ruleId === 0 || ($redirect !== null && (int) $redirect['rule_id'] !== $click->ruleId))) {
+            throw self::notTheAccounts('redirect_id', $click->redirectId);
+        }
+
+        return $rule === null ? null : (int) $rule['rotator_id'];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function rowOf(string $sql, int ...$ids): ?array
+    {
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, str_repeat('i', count($ids)), array_values($ids));
+
+        return $this->conn->fetchOne($stmt);
+    }
+
+    private static function notTheAccounts(string $field, int $id): EdgeClickRefused
+    {
+        return new EdgeClickRefused(EdgeClickRefused::NOT_ACCOUNTS, "$field $id is not one of the tracking link's account");
     }
 
     /** @param array<int, array<string, mixed>> $drafts */
@@ -292,9 +333,9 @@ final class EdgeVisitReader
 
     /**
      * @param array<string, mixed> $draft
-     * @param array<string, list<int>> $seen by account and address row, when visits came from it; added to here
+     * @param array<string, list<int>> $seen by account and address row, when visits came from it
      */
-    private function visit(MysqlLookupBatch $lookups, array $draft, array &$seen): EdgeVisit
+    private function visit(MysqlLookupBatch $lookups, array $draft, array $seen): EdgeVisit
     {
         /** @var EdgeClick $click */
         $click = $draft['click'];
@@ -332,13 +373,15 @@ final class EdgeVisitReader
                     fn (): bool => SignedInFromAddress::any($this->conn, $click->ip)
                 ),
                 static fn (): bool => CrawlerRanges::contains($click->ip),
-                static function (?int $within) use (&$seen, &$first, $userId, $ipId, $click): bool {
+                static function (?int $within) use ($seen, &$first, $userId, $ipId, $click): bool {
                     foreach ($seen["$userId:$ipId"] ?? [] as $at) {
-                        if ($within === null || abs($click->at - $at) <= $within) {
+                        // The daily cleanup's window (null) has no time of its own: a visit made after
+                        // this one, stored before it, is taken as that window's day.
+                        $most = $at > $click->at ? ($within ?? self::DAY) : $within;
+                        if ($most === null || abs($click->at - $at) <= $most) {
                             return true;
                         }
                     }
-                    $seen["$userId:$ipId"][] = $click->at;
                     $first = true;
 
                     return false;
@@ -421,9 +464,9 @@ final class EdgeVisitReader
     {
         /** @var EdgeClick $click */
         $click = $draft['click'];
-        $allows = $click->entry === EdgeClick::DIRECT
-            ? RequestSignals::trackerRowAllows($draft['row'])
-            : $this->campaignAllows($draft['userId'], $click->campaignId);
+        // The campaign the visitor was sent to; a direct link may have been given another since, which must allow it too.
+        $allows = $this->campaignAllows($draft['userId'], $click->campaignId)
+            && ($click->entry !== EdgeClick::DIRECT || RequestSignals::trackerRowAllows($draft['row']));
         $get = RequestSignals::withGlobalPrivacyControl($draft['get'], $draft['server']);
         $recognised = $draft['inFull'] && RequestSignals::consentGiven($get, $allows);
 
