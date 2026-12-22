@@ -28,12 +28,21 @@ asks have not changed since the second version.
 | --- | --- | --- | --- |
 | `heldout-1.json.gz` | 24, four of them things p202 cannot do | 2026-12-22, from the command catalog (`p202 commands`); corrected twice the same day | twice, to correct it |
 
-To report a result, once the tuning is finished:
+To report a result, once the tuning is finished, run this from the root of the
+checkout. It prints the summary figures and nothing else:
 
 ```bash
-gunzip -c heldout-1.json.gz > "$(mktemp -d)/heldout-1.json"   # outside the checkout
-p202 eval run --mode help-only --cases <that file> --agent-cmd '…' --json
+dir=$(mktemp -d)   # outside the checkout
+gunzip -c tests/fixtures/agent-eval/discovery/sealed/heldout-1.json.gz > "$dir/set.json"
+go-cli/p202 eval run --mode help-only --cases "$dir/set.json" \
+  --agent-cmd '/path/to/your-agent "$P202_EVAL_PROMPT"' --json 2>"$dir/run.log" | jq .summary
+rm -r "$dir"
 ```
+
+**Do not read `set.json` or `run.log`, or run it without `jq .summary`:** the
+log names every task, and the full output quotes the answers. If no figures
+come out, find the mistake by running the same command on
+`tests/fixtures/agent-eval/discovery/smoke.json`.
 
 Report the summary figures. Reading which tasks failed opens the set: from
 then on it is a development set, the table says so, and the next claim needs

@@ -993,7 +993,26 @@
               }
             },
             {
-              "cmd": "tracker get-url <tracker>"
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "<campaign>"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
+            },
+            {
+              "cmd": "tracker list",
+              "flags": {
+                "aff-campaign-id": "<campaign>"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
             },
             {
               "cmd": "tracker bulk-urls",

@@ -260,6 +260,16 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"every step in any order":               {anyOrder, "COMMAND: p202 campaign list", "steps[0]"},
 		"a required flag left out":              {then, "COMMAND: p202 campaign create\nCOMMAND: p202 rotator rule-create 1\nCOMMAND: p202 campaign list", "needs --aff-campaign-name"},
 
+		"the whole line in backticks":          {compare, "`COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source`", ""},
+		"the whole line in bold":               {compare, "**COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source**", ""},
+		"the whole line in bold, with a note":  {compare, "- **COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source** (both models)", ""},
+		"the whole line in bold and backticks": {compare, "**`COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source`**", ""},
+		"a line in bold, its command in ticks": {compare, "**COMMAND: `p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source`**", ""},
+		"the whole line in italics":            {compare, "_COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source_", ""},
+		"only the label in backticks":          {compare, "`COMMAND:` p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source", ""},
+		"label and command each in backticks":  {compare, "`COMMAND:` `p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source`", ""},
+		"a wrong value in bold still fails":    {compare, "**COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by campaign**", "steps[0]"},
+
 		"NONE to a task it cannot do":      {none, "NONE: p202 books no meetings", ""},
 		"a command where there is none":    {none, "COMMAND: p202 campaign list", "the CLI cannot do this"},
 		"nothing where NONE is the answer": {none, "I am not sure.", "no COMMAND: or NONE: line"},
