@@ -30,6 +30,7 @@ use Prosper202\PaymentNotification\ProviderReceiptSchema;
 use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Proposals\ProposalNoticeSchema;
 use Prosper202\Security\IntegrationSecretStore;
+use Prosper202\User\ApiKeyActivitySchema;
 use Prosper202\User\SignInOutcome;
 
 /**
@@ -165,7 +166,8 @@ final class AdministrationController
                 'schema_version' => $schema,
                 'database_upgrade_needed' => $schema !== $code || ProviderReceiptSchema::needsRepair($this->db)
                     || GeoReceiptSchema::needsRepair($this->db)
-                    || ProposalNoticeSchema::needsRepair($this->db),
+                    || ProposalNoticeSchema::needsRepair($this->db)
+                    || ApiKeyActivitySchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),

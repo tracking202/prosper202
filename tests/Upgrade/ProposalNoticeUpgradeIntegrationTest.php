@@ -7,6 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Tables\UserTables;
 use Prosper202\Proposals\ProposalNoticeSchema;
+use Prosper202\User\ApiKeyActivitySchema;
 use Prosper202\User\UserDataPurge;
 
 /** @group integration */
@@ -30,17 +31,20 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @dataProvider stamps */
-    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndCanDeleteAUser(string $stamp, string $damage): void
+    /**
+     * @dataProvider stamps
+     * @param class-string<ProposalNoticeSchema|ApiKeyActivitySchema> $schema
+     */
+    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndCanDeleteAUser(string $stamp, string $schema, string $table, string $damage): void
     {
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
-        $fresh = self::shape();
+        $fresh = self::shape($table);
         try {
-            self::q($damage);
+            self::q("$damage 202_$table" . ($damage === 'DROP TABLE' ? '' : ' DROP COLUMN ' . ($table === 'proposal_notices' ? 'retry_at' : 'last_at')));
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
-            self::assertTrue(ProposalNoticeSchema::needsRepair($db));
+            self::assertTrue($schema::needsRepair($db));
 
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
@@ -48,8 +52,8 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
 
             self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse(ProposalNoticeSchema::needsRepair($db));
-            self::assertSame($fresh, self::shape());
+            self::assertFalse($schema::needsRepair($db));
+            self::assertSame($fresh, self::shape($table));
 
             self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
             self::row('202_users', [
@@ -60,8 +64,8 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
             self::assertSame('1', (string) $db->query('SELECT user_deleted FROM 202_users WHERE user_id = ' . self::USER)
                 ->fetch_row()[0]);
         } finally {
-            self::q('DROP TABLE IF EXISTS 202_proposal_notices');
-            self::q(UserTables::proposalNotices()->createStatement);
+            self::q("DROP TABLE IF EXISTS 202_$table");
+            self::q(($table === 'proposal_notices' ? UserTables::proposalNotices() : UserTables::apiKeyActivity())->createStatement);
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
                 self::row('202_version', $row);
@@ -69,21 +73,19 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @return array<string, array{string, string}> */
-    public static function stamps(): array
+    /** @return iterable<string, array{string, class-string<ProposalNoticeSchema|ApiKeyActivitySchema>, string, string}> */
+    public static function stamps(): iterable
     {
-        $drop = 'DROP TABLE 202_proposal_notices';
-
-        return [
-            '1.9.81 without the table' => ['1.9.81', $drop],
-            '1.9.82 without the table' => ['1.9.82', $drop],
-            '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_proposal_notices DROP COLUMN retry_at'],
-        ];
+        foreach (['proposal_notices' => ProposalNoticeSchema::class, 'api_key_activity' => ApiKeyActivitySchema::class] as $table => $schema) {
+            yield "$table: 1.9.81 without the table" => ['1.9.81', $schema, $table, 'DROP TABLE'];
+            yield "$table: 1.9.82 without the table" => ['1.9.82', $schema, $table, 'DROP TABLE'];
+            yield "$table: 1.9.82 with a column missing" => ['1.9.82', $schema, $table, 'ALTER TABLE'];
+        }
     }
 
-    private static function shape(): string
+    private static function shape(string $table): string
     {
-        return (string) self::requireScratch()->query('SHOW CREATE TABLE 202_proposal_notices')->fetch_row()[1];
+        return (string) self::requireScratch()->query("SHOW CREATE TABLE 202_$table")->fetch_row()[1];
     }
 
     private static function runLadder(string ...$args): string

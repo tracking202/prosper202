@@ -2092,6 +2092,9 @@ class UPGRADE
                 if ($laddered) {
                     $laddered = \Prosper202\Proposals\ProposalNoticeSchema::repair(DB::getInstance()->getConnection());
                 }
+                if ($laddered) {
+                    $laddered = \Prosper202\User\ApiKeyActivitySchema::repair(DB::getInstance()->getConnection());
+                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
