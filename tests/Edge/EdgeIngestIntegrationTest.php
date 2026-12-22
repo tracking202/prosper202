@@ -196,6 +196,76 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertStringContainsString("click $bad is refused: ", self::serverLog());
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function refusingTables(): iterable
+    {
+        yield 'by one of its rows' => ['202_clicks_tracking'];
+        yield 'by its keyword, before a row is written' => ['202_keywords'];
+    }
+
+    /**
+     * What makes a click a repeat visit is a visit that is stored: one the
+     * database refused leaves the next from its address the first.
+     *
+     * @dataProvider refusingTables
+     */
+    public function testAVisitAfterARefusedOneFromItsAddressIsNotItsRepeat(string $table): void
+    {
+        $net = $table === '202_keywords' ? '81.2.70.' : '81.2.71.';
+        $ip = $net . '1';
+        $word = 'refused' . bin2hex(random_bytes(4));
+        $batch = [];
+        foreach ([$word, 'second', 'third', 'fourth'] as $n => $keyword) {
+            $batch[] = self::click([
+                'ip' => $ip, 'at' => time() - 100 + $n,
+                'url' => 'https://edge.example/tracking202/redirect/dl.php?t202id=' . self::TRACKER . "&t202kw=$keyword",
+            ]);
+        }
+        // Another address between them, which none of it touches.
+        $batch[] = self::click(['ip' => $net . '2', 'at' => time() - 99]);
+        $refused = $table === '202_keywords' ? "NEW.keyword = '$word'" : "NEW.click_id = {$batch[0]['id']}";
+        self::q("CREATE TRIGGER p202_test_refuses BEFORE INSERT ON $table FOR EACH ROW BEGIN IF $refused THEN"
+            . " SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = 1366, MESSAGE_TEXT = 'Incorrect string value'; END IF; END");
+        try {
+            self::assertSame(['refused', 'stored', 'stored', 'stored', 'stored'], self::statuses($batch), self::serverLog());
+        } finally {
+            self::q('DROP TRIGGER p202_test_refuses');
+        }
+        $filtered = array_map(
+            static fn (array $c): ?string => self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$c['id']}"),
+            $batch
+        );
+        self::assertSame([null, '0', '1', '1', '0'], $filtered);
+        self::assertSame((string) $batch[1]['at'], self::one('SELECT GROUP_CONCAT(l.time) FROM 202_last_ips AS l'
+            . " JOIN 202_ips AS i ON i.ip_id = l.ip_id WHERE i.ip_address = '$ip'"));
+        $ids = implode(', ', array_column($batch, 'id'));
+        self::assertSame('4', self::one("SELECT COUNT(*) FROM 202_edge_clicks WHERE finished = 1 AND click_id IN ($ids)"));
+        self::assertSame('4', self::one("SELECT COUNT(*) FROM 202_dataengine WHERE click_id IN ($ids)"));
+        self::assertSame(array_fill(0, 4, 'already_stored'), self::statuses(array_slice($batch, 1)));
+    }
+
+    /** Each refusal has the rest of its address read again: only so many a request, and every request ends some. */
+    public function testManyRefusedFromOneAddressAreNotReadAgainWithoutEnd(): void
+    {
+        $batch = array_map(static fn (int $n): array => self::click(['ip' => '81.2.72.1', 'at' => time() - 100 + $n]), range(1, 13));
+        $ids = array_column(array_slice($batch, 0, 12), 'id');
+        self::q('CREATE TRIGGER p202_test_refuses BEFORE INSERT ON 202_clicks_tracking FOR EACH ROW BEGIN'
+            . ' IF NEW.click_id IN (' . implode(', ', $ids) . ") THEN SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = 1366,"
+            . " MESSAGE_TEXT = 'Incorrect string value'; END IF; END");
+        try {
+            [$status, $body] = self::send($batch);
+            self::assertSame(503, $status);
+            self::assertSame(
+                [...array_fill(0, 10, 'refused'), ...array_fill(0, 3, 'retry')],
+                array_column($body['data']['clicks'], 'status')
+            );
+            self::assertSame(['refused', 'refused', 'stored'], self::statuses(array_slice($batch, 10)), self::serverLog());
+        } finally {
+            self::q('DROP TRIGGER p202_test_refuses');
+        }
+        self::assertSame('0', self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$batch[12]['id']}"));
+    }
+
     /** @return iterable<string, array{array<string, mixed>, string, string}> */
     public static function refusedClicks(): iterable
     {

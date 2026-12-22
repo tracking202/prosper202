@@ -75,7 +75,10 @@ final class EdgeVisitReader
         $visits = [];
         foreach ($drafts as $n => $draft) {
             try {
-                $visits[] = $this->visit($lookups, $draft, $seen);
+                $visits[] = $visit = $this->visit($lookups, $draft, $seen);
+                if ($visit->firstFromAddress) {
+                    $seen["{$visit->record->userId}:{$visit->record->ipId}"][] = $visit->click->at;
+                }
             } catch (\RuntimeException | \InvalidArgumentException $e) {
                 if (!EdgeIngest::isTheClicksOwn($e)) {
                     throw $e;
@@ -330,9 +333,9 @@ final class EdgeVisitReader
 
     /**
      * @param array<string, mixed> $draft
-     * @param array<string, list<int>> $seen by account and address row, when visits came from it; added to here
+     * @param array<string, list<int>> $seen by account and address row, when visits came from it
      */
-    private function visit(MysqlLookupBatch $lookups, array $draft, array &$seen): EdgeVisit
+    private function visit(MysqlLookupBatch $lookups, array $draft, array $seen): EdgeVisit
     {
         /** @var EdgeClick $click */
         $click = $draft['click'];
@@ -370,7 +373,7 @@ final class EdgeVisitReader
                     fn (): bool => SignedInFromAddress::any($this->conn, $click->ip)
                 ),
                 static fn (): bool => CrawlerRanges::contains($click->ip),
-                static function (?int $within) use (&$seen, &$first, $userId, $ipId, $click): bool {
+                static function (?int $within) use ($seen, &$first, $userId, $ipId, $click): bool {
                     foreach ($seen["$userId:$ipId"] ?? [] as $at) {
                         // The daily cleanup's window (null) has no time of its own: a visit made after
                         // this one, stored before it, is taken as that window's day.
@@ -379,7 +382,6 @@ final class EdgeVisitReader
                             return true;
                         }
                     }
-                    $seen["$userId:$ipId"][] = $click->at;
                     $first = true;
 
                     return false;

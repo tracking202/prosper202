@@ -56,6 +56,8 @@ final class EdgeIngest
 
     private const UNFINISHED = 'The click is stored and its report rows are not finished; send it again';
     private const ATTEMPTS = 4;
+    /** How often a chunk is read again for visits a refused one may have made repeats; the rest is asked for again. */
+    private const ROUNDS = 10;
     private const LOCK_WAIT = 5;
 
     /**
@@ -231,15 +233,35 @@ final class EdgeIngest
                     $answers[$n] = ['id' => $click->id, 'status' => self::ALREADY];
                 }
             }
-            $positions = array_keys($chunk);
-            $read = $this->reader->read(array_values($chunk));
-            foreach ($read['refused'] as $n => $why) {
-                $click = $chunk[$positions[$n]];
-                $answers[$positions[$n]] = $this->refused($click->id, $click->at, $why, $now);
+            $positions = [];
+            foreach ($chunk as $n => $click) {
+                $positions[$click->id] = $n;
             }
-            $written = $read['visits'] === []
-                ? ['stored' => [], 'refused' => []]
-                : $this->writeAgain($read['visits'], $now);
+            $stored = [];
+            $clicks = array_values($chunk);
+            for ($round = 0; $clicks !== [] && $round < self::ROUNDS; $round++) {
+                $read = $this->reader->read($clicks);
+                foreach ($read['refused'] as $n => $why) {
+                    $answers[$positions[$clicks[$n]->id]] = $this->refused($clicks[$n]->id, $clicks[$n]->at, $why, $now);
+                }
+                if ($read['visits'] === []) {
+                    $clicks = [];
+                    break;
+                }
+                $written = $this->writeAgain($read['visits'], $now);
+                foreach ($written['refused'] as $visit) {
+                    $click = $visit->click;
+                    $answers[$positions[$click->id]] = $this->refused($click->id, $click->at, new EdgeClickRefused(
+                        EdgeClickRefused::DATABASE,
+                        'The database refuses a value of the click; the install\'s PHP error log says which'
+                    ), $now);
+                }
+                array_push($stored, ...$written['stored']);
+                $clicks = array_map(static fn (EdgeVisit $v): EdgeClick => $v->click, $written['unsure']);
+            }
+            foreach ($clicks as $click) {
+                $answers[$positions[$click->id]] = self::retry($click->id, 'The install could not store it now');
+            }
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Prosper202 edge clicks: a chunk of ' . count($chunk)
                 . ' was not stored and is asked for again', $e));
@@ -249,25 +271,11 @@ final class EdgeIngest
                 $chunk
             );
         }
-        $status = [];
-        foreach ($written['stored'] as $visit) {
-            $status[$visit->click->id] = ['id' => $visit->click->id, 'status' => self::STORED];
-        }
-        foreach ($written['refused'] as $visit) {
-            $status[$visit->click->id] = $this->refused($visit->click->id, $visit->click->at, new EdgeClickRefused(
-                EdgeClickRefused::DATABASE,
-                'The database refuses a value of the click; the install\'s PHP error log says which'
-            ), $now);
-        }
-        foreach ($chunk as $n => $click) {
-            $answers[$n] ??= $status[$click->id];
-        }
-        if (!$this->finish($written['stored'])) {
-            foreach ($answers as $n => $answer) {
-                if ($answer['status'] === self::STORED) {
-                    $answers[$n] = self::retry((int) $answer['id'], self::UNFINISHED);
-                }
-            }
+        $finished = $this->finish($stored);
+        foreach ($stored as $visit) {
+            $answers[$positions[$visit->click->id]] = $finished
+                ? ['id' => $visit->click->id, 'status' => self::STORED]
+                : self::retry($visit->click->id, self::UNFINISHED);
         }
 
         return $answers;
@@ -325,7 +333,7 @@ final class EdgeIngest
 
     /**
      * @param non-empty-list<EdgeVisit> $visits
-     * @return array{stored: list<EdgeVisit>, refused: list<EdgeVisit>}
+     * @return array{stored: list<EdgeVisit>, refused: list<EdgeVisit>, unsure: list<EdgeVisit>}
      */
     private function writeAgain(array $visits, int $now): array
     {
@@ -352,15 +360,28 @@ final class EdgeIngest
     }
 
     /**
-     * @param non-empty-list<EdgeVisit> $visits
-     * @return array{stored: list<EdgeVisit>, refused: list<EdgeVisit>}
+     * @param list<EdgeVisit> $visits in the order they were made
+     * @param list<EdgeVisit> $before those refused before them
+     * @return array{stored: list<EdgeVisit>, refused: list<EdgeVisit>, unsure: list<EdgeVisit>} unsure are not
+     *         written: a visit refused may be what made them a repeat, so they are to be read again
      */
-    private function write(array $visits, int $now): array
+    private function write(array $visits, int $now, array $before = []): array
     {
+        $unsure = [];
+        foreach ($visits as $n => $visit) {
+            if (!$visit->firstFromAddress && self::firstOfItsAddress($visit, $before)) {
+                $unsure[] = $visit;
+                unset($visits[$n]);
+            }
+        }
+        $visits = array_values($visits);
+        if ($visits === []) {
+            return ['stored' => [], 'refused' => [], 'unsure' => $unsure];
+        }
         try {
             $this->conn->withSavepoint(fn () => $this->writeRows($visits, $now));
 
-            return ['stored' => $visits, 'refused' => []];
+            return ['stored' => $visits, 'refused' => [], 'unsure' => $unsure];
         } catch (\Throwable $e) {
             if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly() || !self::isTheClicksOwn($e)) {
                 throw $e;
@@ -368,14 +389,31 @@ final class EdgeIngest
             if (count($visits) === 1) {
                 error_log('Prosper202 edge clicks: click ' . $visits[0]->click->id . ' is refused: ' . $e->getMessage());
 
-                return ['stored' => [], 'refused' => $visits];
+                return ['stored' => [], 'refused' => $visits, 'unsure' => $unsure];
             }
         }
         [$first, $second] = array_chunk($visits, (int) ceil(count($visits) / 2));
-        $a = $this->write($first, $now);
-        $b = $this->write($second, $now);
+        $a = $this->write($first, $now, $before);
+        $b = $this->write($second, $now, [...$before, ...$a['refused']]);
 
-        return ['stored' => [...$a['stored'], ...$b['stored']], 'refused' => [...$a['refused'], ...$b['refused']]];
+        return [
+            'stored' => [...$a['stored'], ...$b['stored']],
+            'refused' => [...$a['refused'], ...$b['refused']],
+            'unsure' => [...$unsure, ...$a['unsure'], ...$b['unsure']],
+        ];
+    }
+
+    /** @param list<EdgeVisit> $refused */
+    private static function firstOfItsAddress(EdgeVisit $visit, array $refused): bool
+    {
+        foreach ($refused as $one) {
+            if ($one->firstFromAddress && $one->record->userId === $visit->record->userId
+                && $one->record->ipId === $visit->record->ipId) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param non-empty-list<EdgeVisit> $visits */
