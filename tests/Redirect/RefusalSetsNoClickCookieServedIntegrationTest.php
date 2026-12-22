@@ -428,8 +428,10 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
      */
     public function testTheHopOfASimplePagesOutboundCookieIsToldTheRefusal(): void
     {
-        $go = 'redirect/go.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
-        $hop = self::$base . '/tracking202/redirect/pci.php?pci=' . self::CLICK;
+        // The cookie names the page that set it (ClickCookie::outboundOf()).
+        $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
+        $go = 'redirect/go.php?' . $page;
+        $hop = self::$base . '/tracking202/redirect/pci.php?pci=' . self::CLICK . '&' . $page;
         $held = 'Cookie: tracking202subid=7650999; tracking202outbound=' . rawurlencode($hop);
         $follow = function (string $link, string $cookies): array {
             [$head] = $this->fetch($link, [$cookies]);
@@ -443,8 +445,8 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         foreach (['', '&p202_consent=1'] as $noRefusal) {
             self::assertSame((string) self::CLICK, $follow($go . $noRefusal, $held)['tracking202subid'] ?? null, $noRefusal);
         }
-        [$head] = $this->fetch($go . '&p202_consent=0', ['Cookie: tracking202outbound=' . rawurlencode('https://shop.example/a?b=1')]);
-        self::assertMatchesRegularExpression('~^Location:\s*https://shop\.example/a\?b=1\r?$~mi', $head, 'no other URL is told');
+        [$head] = $this->fetch($go . '&p202_consent=0', ['Cookie: tracking202outbound=' . rawurlencode('https://shop.example/a?' . $page)]);
+        self::assertMatchesRegularExpression('~^Location:\s*https://shop\.example/a\?' . $page . '\r?$~mi', $head, 'no other URL is told');
     }
 
     /** @return iterable<string, array{string}> */
