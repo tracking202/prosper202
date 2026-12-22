@@ -27,12 +27,15 @@ final class TestUrl
     /**
      * @param array<string, string> $values the URL's parameters, decoded
      * @param list<string> $clickIdNames
+     * @param string $directory the path above tracking202/static/, with its slashes
      */
     private function __construct(
         public readonly string $endpoint,
         public readonly string $host,
         private readonly array $values,
         private readonly array $clickIdNames,
+        private readonly string $directory,
+        private readonly string $base,
     ) {
     }
 
@@ -40,8 +43,9 @@ final class TestUrl
      * The URL in $text (a URL, or a pixel tag's src), or why it cannot be tested.
      *
      * @param list<string> $clickIdNames the parameters the account lists as carrying an ad click id (ClickIdParameters)
+     * @param string $base what the URLs Setup hands this account start with (TrackingBaseUrl); '' compares no address
      */
-    public static function parse(string $text, array $clickIdNames = []): self|string
+    public static function parse(string $text, array $clickIdNames = [], string $base = ''): self|string
     {
         $text = trim($text);
         if (strlen($text) > self::MAX_LENGTH) {
@@ -69,6 +73,9 @@ final class TestUrl
             if (!mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
                 return 'The URL holds an encoded character that is not UTF-8 text. Copy the URL again.';
             }
+            if (str_starts_with($name, 'amp;')) {
+                return 'The URL has &amp; between its parameters, as a web page\'s code does. Write & there, in your network too.';
+            }
             if ($name !== '') {
                 $values[$name] = $value;
             }
@@ -77,12 +84,24 @@ final class TestUrl
             return 'This URL carries a signature, which is made for each request. Paste the URL without p202_sig.';
         }
 
-        return new self($file[1], strtolower($m[1]), $values, $clickIdNames);
+        $directory = substr($m[2], 0, -strlen('tracking202/static/' . $file[1] . '.php'));
+
+        return new self($file[1], self::plainHost($m[1]), $values, $clickIdNames, self::plainPath($directory), $base);
     }
 
     /** Why no conversion the network sends could name its click, or null. */
     public function problem(): ?string
     {
+        [$host, $directory] = $this->setupAddress();
+        if ($host === $this->host && $directory !== $this->directory) {
+            $file = 'tracking202/static/' . $this->endpoint . '.php';
+
+            return 'The URL\'s path is ' . $this->directory . $file . ', and on ' . $host . ' this install is at ' . $directory . $file
+                . '. Copy the URL again from Setup › Postback / Pixel.';
+        }
+        if ($this->endpoint === self::POSTBACK && strtolower(trim($this->values['status'] ?? '')) === 'reversed') {
+            return 'status=reversed takes a sale back instead of recording one. Test the URL that reports a sale.';
+        }
         [$name, $problem] = $this->subid();
         if ($problem !== null) {
             return $problem;
@@ -109,7 +128,7 @@ final class TestUrl
 
         return 'The conversion was recorded, but not its amount: amount=' . $pasted
             . ($sent === $pasted ? '' : ' arrives as ' . $sent . ', which')
-            . ' is not a plain number, so each conversion is worth its campaign\'s payout.'
+            . (self::isOwnToken($pasted) ? ' is Prosper202\'s own token, which your network does not fill,' : ' is not a plain number,') . ' so each conversion is worth its campaign\'s payout.'
             . ' After amount=, put your network\'s payout macro alone, or a number such as 25.00.';
     }
 
@@ -175,12 +194,13 @@ final class TestUrl
     }
 
     /** @return list<string> what works, and may still not be what was meant */
-    public function notes(string $trackingDomain): array
+    public function notes(): array
     {
         $notes = [];
-        if ($trackingDomain !== '' && preg_replace('/:(?:80|443)\z/', '', $this->host) !== preg_replace('/:(?:80|443)\z/', '', strtolower($trackingDomain))) {
-            $notes[] = 'This URL is on ' . $this->host . ', and your tracking domain is ' . $trackingDomain . '. The test did not open '
-                . $this->host . ': check that it points to this install.';
+        [$host, $directory] = $this->setupAddress();
+        if ($host !== null && $host !== $this->host) {
+            $notes[] = 'This URL goes to ' . $this->host . rtrim($this->directory, '/') . ', and the one in Setup › Postback / Pixel goes to '
+                . $host . rtrim($directory, '/') . '. The test did not open ' . $this->host . ': check that it points to this install.';
         }
         [$subid, $problem] = $this->subid();
         $adClickId = $this->adClickIdName();
@@ -207,7 +227,8 @@ final class TestUrl
         if ($name === null) {
             $notes[] = 'The URL sends no transaction id, so a click converts once, however many sales follow. Add your network\'s macro as txid= to record each one.';
         } elseif (self::isFixed($transactionId)) {
-            $notes[] = $name . '=' . $transactionId . ' is the same for every sale, so a click converts once. Put your network\'s transaction id macro there.';
+            $notes[] = $name . '=' . $transactionId . (self::isOwnToken($transactionId) ? ' is Prosper202\'s own token, which your network does not fill, so it' : '')
+                . ' is the same for every sale, so a click converts once. Put your network\'s transaction id macro there.';
         }
         $guessed = array_filter(
             [$subid, $amount === '' ? null : 'amount', $name, $this->adClickIdKind() === null ? null : $adClickId],
@@ -254,6 +275,27 @@ final class TestUrl
         }
 
         return [null, $problem];
+    }
+
+    /** @return array{0: ?string, 1: string} the host and directory of the URLs Setup hands out; no host when they are not known */
+    private function setupAddress(): array
+    {
+        if (preg_match('~\Ahttps?://([^/]+)(/.*)?\z~is', $this->base, $m) !== 1) {
+            return [null, ''];
+        }
+
+        return [self::plainHost($m[1]), self::plainPath($m[2] ?? '/')];
+    }
+
+    private static function plainHost(string $host): string
+    {
+        return (string) preg_replace('/:(?:80|443)\z/', '', strtolower($host));
+    }
+
+    /** Web servers read // as /. */
+    private static function plainPath(string $path): string
+    {
+        return (string) preg_replace('~/{2,}~', '/', $path);
     }
 
     private function ownTokenProblem(): ?string
@@ -318,10 +360,14 @@ final class TestUrl
      * $value as it arrives once the network has put $with where its macro is.
      * Text around a macro stays, and so does a value that cannot be one: its
      * first letter or digit is a digit ($25, 1,50, 25USD) and nothing encloses
-     * it. Anything else may be a macro (xxC1xx has no delimiters).
+     * it, or is Prosper202's own token, which no network fills. Anything else
+     * may be a macro (xxC1xx has no delimiters).
      */
     private static function fill(string $value, string $with): string
     {
+        if (self::isOwnToken($value)) {
+            return $value;
+        }
         $filled = UnfilledPlaceholder::fill($value, $with);
         if ($filled !== $value) {
             // {{{payout}}} is one macro, not a macro in braces.

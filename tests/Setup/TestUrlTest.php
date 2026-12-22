@@ -12,9 +12,9 @@ final class TestUrlTest extends TestCase
 {
     private const ROOT = 'https://t.example.com/tracking202/static/';
 
-    private static function url(string $rest): TestUrl
+    private static function url(string $rest, string $base = ''): TestUrl
     {
-        $url = TestUrl::parse(self::ROOT . $rest, ['aff_sub3']);
+        $url = TestUrl::parse(self::ROOT . $rest, ['aff_sub3'], $base);
         self::assertInstanceOf(TestUrl::class, $url, is_string($url) ? $url : '');
 
         return $url;
@@ -73,9 +73,42 @@ final class TestUrlTest extends TestCase
     {
         $url = self::url('gpb.php?subid={s}&amount={p}&txid={t}&event=lead&email={email}&empty=');
         self::assertSame(['event', 'email'], $url->notSent());
-        self::assertSame(['Not tested: event, email.'], $url->notes('t.example.com'));
-        self::assertSame(['Not tested: event, email.'], $url->notes('T.example.com:443'));
-        self::assertStringContainsString('is on t.example.com, and your tracking domain is other.example', $url->notes('other.example')[0]);
+        foreach (['', 'https://t.example.com/', 'http://T.example.com:443/', 'https://t.example.com//'] as $base) {
+            $same = self::url('gpb.php?subid={s}&amount={p}&txid={t}&event=lead&email={email}&empty=', $base);
+            self::assertSame([null, ['Not tested: event, email.']], [$same->problem(), $same->notes()], $base);
+        }
+        foreach (['https://other.example/' => 'goes to other.example.', 'https://t.example.com:8443/' => 'goes to t.example.com:8443.',
+            'https://other.example/p202/' => 'goes to other.example/p202.'] as $base => $says) {
+            $other = self::url('gpb.php?subid={s}', $base);
+            self::assertNull($other->problem(), $base);
+            self::assertStringContainsString('This URL goes to t.example.com, and the one in Setup › Postback / Pixel ' . $says, $other->notes()[0]);
+        }
+    }
+
+    public function testAnotherPathOnThisInstallsHostIsAProblem(): void
+    {
+        $base = 'https://t.example.com/p202/';
+        self::assertStringContainsString('at /p202/tracking202/static/gpb.php', (string) self::url('gpb.php?subid={s}', $base)->problem());
+        foreach (['/p202/tracking202/static/' => true, '//p202//tracking202/static/' => true, '/old/tracking202/static/' => false, '/P202/tracking202/static/' => false] as $path => $right) {
+            $url = TestUrl::parse('https://t.example.com' . $path . 'gpb.php?subid={s}', [], $base);
+            self::assertInstanceOf(TestUrl::class, $url);
+            self::assertSame($right, $url->problem() === null, $path);
+        }
+    }
+
+    public function testOurOwnTokensAreNotTakenForTheNetworksMacros(): void
+    {
+        $url = self::url('gpb.php?subid={s}&amount=[[payout]]&txid=[[transactionid]]');
+        self::assertSame(['subid' => '77', 'amount' => '[[payout]]', 'txid' => '[[transactionid]]'], $url->request(77, 'T1')['query']);
+        self::assertStringContainsString("amount=[[payout]] is Prosper202's own token", (string) $url->amountProblem());
+        self::assertStringContainsString("txid=[[transactionid]] is Prosper202's own token", implode(' ', $url->notes()));
+    }
+
+    public function testAUrlThatTakesASaleBackIsNotAConversionsUrl(): void
+    {
+        self::assertStringContainsString('takes a sale back', (string) self::url('gpb.php?subid={s}&txid={t}&status=Reversed')->problem());
+        self::assertNull(self::url('gpb.php?subid={s}&status={status}')->problem());
+        self::assertNull(self::url('gpx.php?subid={s}&status=reversed')->problem(), 'a pixel reads no status');
     }
 
     /** The endpoints take the campaign's payout for an amount that is not a number, so the URL is not one that works. */
@@ -99,16 +132,16 @@ final class TestUrlTest extends TestCase
             'amount=${payout}' => 'took amount=${payout} for', 'amount=pay&txid=order' => 'took amount=pay and txid=order for'];
         foreach ($guesses as $rest => $says) {
             $subid = str_contains($rest, 'sid=') ? '' : '{s}';
-            self::assertStringContainsString($says, implode(' ', self::url('gpb.php?subid=' . $subid . '&' . $rest)->notes('')), $rest);
+            self::assertStringContainsString($says, implode(' ', self::url('gpb.php?subid=' . $subid . '&' . $rest)->notes()), $rest);
         }
         foreach (['amount={p}&txid=%t%', 'amount=$25&txid=5', 'amount=[p]'] as $rest) {
-            self::assertStringNotContainsString('The test took', implode(' ', self::url('gpb.php?subid={s}&' . $rest)->notes('')), $rest);
+            self::assertStringNotContainsString('The test took', implode(' ', self::url('gpb.php?subid={s}&' . $rest)->notes()), $rest);
         }
     }
 
     public function testNotesSayWhatNamesTheClickWhenNoSubidDoes(): void
     {
-        $notes = static fn (string $rest): string => implode(' ', self::url($rest)->notes(''));
+        $notes = static fn (string $rest): string => implode(' ', self::url($rest)->notes());
         self::assertStringContainsString('matched by the ad click id in gclid', $notes('gpb.php?gclid={g}'));
         self::assertStringNotContainsString('settings list', $notes('gpb.php?gclid={g}'));
         self::assertStringContainsString('aff_sub3 is one of the parameters your settings list', $notes('gpb.php?aff_sub3={x}'));
@@ -132,7 +165,7 @@ final class TestUrlTest extends TestCase
     {
         foreach (['', 'gpb.php?subid=1', 'ftp://t.example.com/tracking202/static/gpb.php', 'https://user:pass@t.example.com/tracking202/static/gpb.php',
             self::ROOT . 'gpb.php/../shopify.php', self::ROOT . 'pb.php?subid={s}', self::ROOT . 'gpb.php?p202_sig=x',
-            self::ROOT . 'gpb.php?subid={s}&%FF=1', self::ROOT . 'gpb.php?subid=[[%FF]]',
+            self::ROOT . 'gpb.php?amount=1&amp;subid={s}', self::ROOT . 'gpb.php?subid={s}&%FF=1', self::ROOT . 'gpb.php?subid=[[%FF]]',
             self::ROOT . 'gpb.php?subid=' . str_repeat('a', TestUrl::MAX_LENGTH)] as $text) {
             self::assertIsString(TestUrl::parse($text), $text);
         }

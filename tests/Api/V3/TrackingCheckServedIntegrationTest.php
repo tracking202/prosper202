@@ -278,7 +278,10 @@ final class TrackingCheckServedIntegrationTest extends TestCase
             'a wrong token' => ['token', '{root}gpb.php?amount={payout}&subid={aff_sub}&p202_token=wrong', 'failed', 'postback', null, 'HTTP 403'],
             'a pixel without its token answers its image, and records nothing' => ['token', '{root}gpx.php?amount={payout}&subid={aff_sub}', 'failed', 'postback', null, 'token'],
             'an account that takes signatures only' => ['signed', '{root}gpb.php?amount={payout}&subid={aff_sub}&p202_token={token}', 'failed', 'postback', null, 'HTTP 403'],
-            'another host' => ['off', 'https://tracker.example.net/tracking202/static/gpb.php?amount=5&subid={s}&event=signup', 'passed', null, 5.0, 'Not tested: event'],
+            'another host' => ['off', 'https://tracker.example.net/tracking202/static/gpb.php?amount=5&subid={s}&event=signup', 'passed', null, 5.0, 'This URL goes to tracker.example.net, and the one in Setup'],
+            'our own tokens for the amount and the transaction id' => ['off', '{root}gpb.php?amount=[[payout]]&subid={s}&txid=[[transactionid]]', 'failed', 'conversion', 0.0, 'which your network does not fill'],
+            'an old token while none is asked for' => ['off', '{root}gpb.php?amount=5&subid={s}&p202_token=old', 'passed', null, 5.0, 'is not your postback token'],
+            'no token while none is asked for' => ['off', '{root}gpb.php?amount=5&subid={s}', 'passed', null, 5.0, 'carries no postback token'],
         ];
     }
 
@@ -330,6 +333,10 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame(['failed', 'url', ['failed', 'skipped', 'skipped', 'skipped', 'skipped']], [
             $body['data']['status'], $body['data']['failed_step'], array_column($body['data']['steps'], 'status'),
         ], $raw);
+        // Another path on the host Setup's own URLs name.
+        [$http, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => self::$base . '/old/tracking202/static/gpb.php?subid={s}']);
+        self::assertSame([200, 'failed', 'url'], [$http, $body['data']['status'] ?? null, $body['data']['failed_step'] ?? null], $raw . $this->serverLog());
+        self::assertStringContainsString('this install is at /tracking202/static/gpb.php', $raw);
         self::assertSame($before, self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT));
     }
 

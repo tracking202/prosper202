@@ -22789,7 +22789,9 @@ paths:
         are replaced with the test's values, its fixed values and token are
         sent as pasted, and a first step, `url`, fails when no conversion
         could name its click: no SubID the network can fill in and, on a
-        postback, no ad click id sent back. An amount that does not arrive as
+        postback, no ad click id sent back. It also fails when the URL has
+        another path on the host Setup's own URLs name, or takes a sale back
+        (`status=reversed`). An amount that does not arrive as
         a plain number fails at `conversion`. The URL's own host is never requested; the call goes
         to this install, and `url.notes` says when the two differ. This check
         is not stored as the account's latest one (`check_id` is null).
