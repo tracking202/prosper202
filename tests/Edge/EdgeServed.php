@@ -85,7 +85,7 @@ trait EdgeServed
                 self::q("UPDATE 202_users_pref SET user_pref_privacy = '"
                     . self::$db->real_escape_string(self::$installPrivacy) . "' WHERE user_id = 1");
             }
-            foreach (['202_edge_keys', '202_edge_clicks', '202_edge_state', '202_edge_refusals'] as $table) {
+            foreach (['202_edge_keys', '202_edge_clicks', '202_edge_state', '202_edge_refusals', '202_edge_config', '202_edge_config_changes'] as $table) {
                 self::q("DELETE FROM $table");
             }
             self::q("DELETE FROM 202_deployment_secrets WHERE secret_name = 'edge_install_token'");

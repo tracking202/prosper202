@@ -1442,7 +1442,7 @@ echo p202_account_render_flashes($extraFlashes);
 										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_privacy'); ?>" name="user_pref_privacy" id="user_pref_privacy">
 											<?php echo $renderOptions($privacyChoices, $profileValue('user_pref_privacy', 'user_pref_privacy')); ?>
 										</select>
-										<div class="form-text"><?php echo $e($privacyHelp); ?></div>
+										<div class="form-text"><?php echo $e(trim($privacyHelp . ' ' . p202_edge_delay($db))); ?></div>
 										<?php echo p202_account_field_error($profileErrors, 'user_pref_privacy'); ?>
 									</div>
 									<div class="col-md-6">

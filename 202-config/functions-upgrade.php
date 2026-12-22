@@ -95,6 +95,9 @@ if (!function_exists('_upgrade_query_run')) {
             $error = '';
 
             try {
+                if ($conn instanceof \mysqli) {
+                    \Prosper202\Edge\ConfigChanges::beforeQuery($conn, $sql);
+                }
                 $result = $conn->query($sql);
                 if ($result !== false) {
                     return $result;
@@ -6218,6 +6221,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\EdgeTables::edgeState(),
                 \Prosper202\Database\Tables\EdgeTables::edgeRefusals(),
                 \Prosper202\Database\Tables\EdgeTables::edgeDeliveries(),
+                \Prosper202\Database\Tables\EdgeTables::edgeConfig(),
+                \Prosper202\Database\Tables\EdgeTables::edgeConfigChanges(),
             ]) && $partitions_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

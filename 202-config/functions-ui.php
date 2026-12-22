@@ -181,6 +181,25 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
 }
 
 /**
+ * What a page that edits something the edge redirects from says of the
+ * delay, or '' on an install with no edge, as nearly every install is.
+ */
+function p202_edge_delay(\mysqli $db): string
+{
+    try {
+        if (!(new \Prosper202\Edge\EdgeKeys(new \Prosper202\Database\Connection($db)))->anyWorking(time())) {
+            return '';
+        }
+    } catch (\Throwable $e) {
+        error_log('Whether this install has an edge could not be read, so the page does not say how long a change takes to reach it: ' . $e->getMessage());
+
+        return '';
+    }
+
+    return 'A change here can take about ' . \Prosper202\Edge\EdgeConfig::REACHES_IN . ' seconds to reach your edge.';
+}
+
+/**
  * One flash message, in the shape 202-account/ui-kit.php renders: the alert
  * carries the component class, an icon sits beside the text, and the text
  * itself lives in .p202-flash__body. The container alone styles nothing —

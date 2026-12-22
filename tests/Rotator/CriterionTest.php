@@ -39,6 +39,8 @@ final class CriterionTest extends TestCase
         '202-config/Database/Schema/TableRegistry.php' => 'names the table; reads no value',
         '202-config/functions-upgrade.php' => 'creates the table; reads no value',
         '202-config/Rotator/CriterionRepair.php' => 'reads',
+        '202-config/Edge/EdgeSnapshot.php' => 'reads',
+        '202-config/Edge/ConfigChanges.php' => 'names the table; reads no value',
     ];
 
     /** @return iterable<string, array{string, list<string>, bool, string}> */

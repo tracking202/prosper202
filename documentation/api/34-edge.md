@@ -177,6 +177,78 @@ install answered before. The edge then sends every batch it sent since
 in time order, so do not send by id. An edge key made after the backup was
 taken is not in it: the edge gets a 401, and needs a new key.
 
+## The configuration
+
+An edge answers visitors from a copy of the configuration it keeps in memory,
+not from the install. It asks for the version about every 10 seconds and
+fetches the copy when the version is another one.
+
+### `GET /edge/config/version`
+
+```json
+{"data": {"version": "1797900010-5b1f0c9ad2e7", "published_at": 1797900010}}
+```
+
+Compare `version` for equality only: it does not count up. A change to a
+tracking link, a campaign, a landing page, a redirector and its rules, or a
+setting below is a new version once it is 5 seconds old, together with
+whatever else was changed by then. So a change reaches an edge that asks
+every 10 seconds in about 15 seconds, and the Setup pages say so while an
+edge is set up. A change made straight in the database is found within 10 minutes.
+
+### `GET /edge/config`
+
+The copy itself, gzipped when `Accept-Encoding` takes it. Its `ETag` is the
+version in quotes: send it as `If-None-Match`, and a version you hold is a
+304 with no body. When the copy cannot be made, the answer is a 5xx and never
+part of one: go on with the copy you hold.
+
+```json
+{"data": {
+  "version": "1797900010-5b1f0c9ad2e7", "published_at": 1797900010, "install_id": "5f0c...",
+  "accounts": [{"id": 1, "privacy": "eu", "dynamic_bid": false, "keyword": "searched",
+    "referer": "browser", "isp_rules": false, "publisher_id": "1a2b"}],
+  "trackers": [{"id": 4101, "account_id": 1, "campaign_id": 12, "redirector_id": 0,
+    "traffic_source_account_id": 3, "cpc": "0.25000", "cpa": null, "cloaked": false}],
+  "redirectors": [{"id": 5, "account_id": 1,
+    "rules": [{"id": 9, "criteria": [{"type": "country", "statement": "is", "values": ["DE"]}],
+      "redirects": [{"id": 14, "weight": 50, "campaign_id": 12, "url": null, "landing_page_id": 0}]}],
+    "default": {"campaign_id": 0, "url": "https://example.com/", "landing_page_id": 0}}],
+  "campaigns": [{"id": 12, "account_id": 1, "urls": ["https://offer.example/?s=[[subid]]"],
+    "payout": "4.00", "cloaked": false, "identity_signals": true}],
+  "landing_pages": [{"id": 7, "account_id": 1, "url": "https://shop.example/"}]
+}}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `accounts.privacy` | The setting in force, the stricter of the account's and the install's: `disabled`, `eu` or `all` |
+| `accounts.dynamic_bid` | The link's `t202b` is the cost, when it is one |
+| `accounts.keyword`, `accounts.referer` | Which the account prefers: `searched` or `bidded`; `browser` or `t202ref` |
+| `accounts.isp_rules` | Whether ISPs are looked up. When `false`, an ISP rule with `is` matches no visitor and one with `is_not` matches every one |
+| `accounts.publisher_id` | What `[[t202pubid]]` is, for a link with no `t202pubid` of its own |
+| `trackers.id` | The link's `t202id` |
+| `trackers.cloaked` | The visitor goes through the cloaked page. Already decided from the link and its campaign |
+| `redirectors.rules` | The active rules with somewhere to go, in the order they are tried. A visitor who fits every criterion of one goes to one of its redirects, by weight (to the first when every weight is 0); one who fits none goes to `default` |
+| `criteria` | `values` holds the values of the list as they are compared, and is `["ALL"]` for a criterion every visitor fits, whatever its `statement`. How each `type` is compared is in [Rotators](12-rotators.md) |
+| `campaigns.urls` | One URL, or those to take in turn |
+| `campaigns.identity_signals` | Whether the visitor cookie `p202vid` may be set, with consent |
+
+Send these to the install, by passing the request on to the same path here
+as it came. The install then records the click itself, so do not send it:
+
+- A `t202id` that is not listed.
+- A `t202pubid` in the link that is not the account's own `publisher_id`.
+- A redirect whose `campaign_id`, `url` and `landing_page_id` are all empty.
+- A redirector with a rule the edge cannot decide: `fraud`, whose key the
+  edge is never given, `visitor`, which asks whether the click is filtered,
+  and any `type` or `statement` it does not know.
+- A `default` that is `null`.
+
+The copy lists only what a tracking link leads to, and holds no key, password,
+email address or name of anything. A secret somebody put in a campaign's URL
+is in it, as it is in every redirect to that URL.
+
 ## Postbacks
 
 An edge that answers a network's postback itself (202) passes the request on

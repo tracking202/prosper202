@@ -376,6 +376,7 @@ function _mysqli_query(mixed $db_or_sql, ?string $sql = null): \mysqli_result|bo
         $connection = p202Mysqli();
     }
 
+    \Prosper202\Edge\ConfigChanges::beforeQuery($connection, $sql);
     $result = $connection->query($sql);
     if ($result === false) {
         p202LogFailedQuery($connection, $sql, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0] ?? []);

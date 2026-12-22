@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\DatabaseException;
+use Prosper202\Edge\ConfigChanges;
 
 /**
  * Checked mysqli statement helpers shared by every v3 controller.
@@ -23,6 +24,7 @@ trait StatementHelpers
         if (!$stmt) {
             throw new DatabaseException('Prepare failed');
         }
+        ConfigChanges::prepared($this->db, $stmt, $sql);
         return $stmt;
     }
 
@@ -37,6 +39,7 @@ trait StatementHelpers
 
     protected function execute(\mysqli_stmt $stmt, string $message): void
     {
+        ConfigChanges::beforeExecute($stmt);
         // @phpstan-ignore-next-line this IS the checked-execute wrapper (analog of Connection::execute); no $this->conn exists, cannot self-route
         if (!$stmt->execute()) {
             $stmt->close();

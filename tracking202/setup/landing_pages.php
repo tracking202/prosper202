@@ -587,6 +587,7 @@ template_top('Landing Page Setup'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Landing Pages</h1>
 		<p class="p202-page-header__desc">The pages you send clicks to before an offer: a simple page promotes one campaign, an advanced page several.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 

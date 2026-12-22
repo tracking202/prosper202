@@ -197,6 +197,14 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | $from | AS income_currency FROM {$from} WHERE {implode(\' AND \', $where)} ) click_figures GROUP BY version_key' =>
                 'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through SplitTestVersions::clicks()',
         ],
+        '202-config/Edge/ConfigChanges.php' => [
+            'subquery table built at runtime | {TableRegistry::DEPLOYMENT_SECRETS} | SELECT 1 FROM {{TableRegistry::DEPLOYMENT_SECRETS}} WHERE secret_name = \'{2}\' )'
+                => '202_deployment_secrets holds the install\'s own keys; asked whether the edge\'s is there',
+        ],
+        '202-config/Edge/EdgeSnapshot.php' => [
+            'no user_id tie | 202_rotators | rt.id = ru.rotator_id'
+                => 'the redirector the rule is part of, which names its account: 202_rotator_rules has no user_id, and the campaign and page are tied to rt.user_id',
+        ],
         '202-config/Edge/EdgeDelivery.php' => [
             'no user_id tie | 202_inbound_log | l.inbound_id = 202_edge_deliveries.inbound_id AND l.replay_done = 1' =>
                 'the row the note was written for, by this install: whether it was recorded since, whoever\'s it is',

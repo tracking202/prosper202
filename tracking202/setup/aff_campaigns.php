@@ -190,7 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 		$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_POST['aff_campaign_id']);
 		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 		$aff_campaign_sql = "SELECT * FROM 202_aff_campaigns AS 2cp LEFT JOIN 202_aff_networks AS 2an USING (aff_network_id, user_id) WHERE 2cp.user_id='" . $mysql['user_id'] . "' AND 2cp.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+		$aff_campaign_result = _mysqli_query($db, $aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
 		if ($aff_campaign_result->num_rows == 0) {
 			$error['wrong_user'] = ($error['wrong_user'] ?? '') . '<div class="error">You are not authorized to modify another users campaign</div>';
 		} else {
@@ -271,7 +271,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 			$aff_campaign_sql .= "WHERE `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
                 . " AND `user_id`='" . $mysql['user_id'] . "'";
 		}
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+		$aff_campaign_result = _mysqli_query($db, $aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
 		$add_success = true;
 
         // A campaign paid in another currency: the rate its postbacks'
@@ -353,7 +353,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 								 	SET          	 `aff_campaign_id_public`='" . $mysql['aff_campaign_id_public'] . "'
 								 	WHERE        `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
                 . " AND `user_id`='" . $mysql['user_id'] . "'";
-			$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+			$aff_campaign_result = _mysqli_query($db, $aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
 
 			if (isset($_POST['dni_id']) && isset($_POST['dni_offer_id'])) {
 				$ddlci = false;
@@ -433,7 +433,7 @@ if (!empty($_GET['edit_aff_campaign_id'])) {
 						 WHERE  	`aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'
 						 AND    		`user_id`='" . $mysql['user_id'] . "'";
 
-	$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+	$aff_campaign_result = _mysqli_query($db, $aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
 	$aff_campaign_row = $aff_campaign_result->fetch_assoc();
 	if (!is_array($aff_campaign_row)) {
 		// Not this user's campaign, or gone: show the add form, as
@@ -458,7 +458,7 @@ if (!empty($_GET['copy_aff_campaign_id'])) {
 						 WHERE  	`aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'
 						 AND    		`user_id`='" . $mysql['user_id'] . "'";
 
-	$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+	$aff_campaign_result = _mysqli_query($db, $aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
 	$aff_campaign_row = $aff_campaign_result->fetch_assoc();
 	if (!is_array($aff_campaign_row)) {
 		// Nothing of this user's to copy: the add form, not "Copy campaign".
@@ -578,6 +578,7 @@ template_top('Campaign Setup');
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Campaigns</h1>
 		<p class="p202-page-header__desc">The offers you promote: where a click goes, and what a conversion pays.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 

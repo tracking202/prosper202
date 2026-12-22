@@ -1521,6 +1521,70 @@ paths:
         "401":
           description: The key is not one of this install's, or was revoked
 
+  /edge/config/version:
+    get:
+      tags: [Edge]
+      summary: Which configuration the edge should redirect from
+      description: |
+        For the edge, signed in with its key, about every 10 seconds. A
+        change to a tracking link, campaign, landing page, redirector or
+        privacy setting is a new version once it is 5 seconds old. Compare it
+        for equality only.
+      operationId: edgeConfigVersion
+      security:
+        - EdgeKey: []
+      responses:
+        "200":
+          description: The version published
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      version: { type: string }
+                      published_at: { type: integer }
+        "401":
+          description: The key is not one of this install's, or was revoked
+
+  /edge/config:
+    get:
+      tags: [Edge]
+      summary: The configuration the edge redirects from
+      description: |
+        For the edge, signed in with its key. Only what a tracking link leads
+        to, with no key, password, email address or name in it
+        (documentation/api/34-edge.md). The `ETag` is the version in quotes.
+      operationId: edgeConfig
+      security:
+        - EdgeKey: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+          description: The version held, in quotes; the answer is then a 304 while it is still the one published
+      responses:
+        "200":
+          description: The configuration, gzipped when Accept-Encoding takes it
+          headers:
+            ETag:
+              schema: { type: string }
+              description: The version, in quotes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/EdgeConfig"
+        "304":
+          description: The version in If-None-Match is the one published
+        "401":
+          description: The key is not one of this install's, or was revoked
+
   /edge/clicks:
     post:
       tags: [Edge]
@@ -24762,6 +24826,104 @@ components:
           nullable: true
           description: When a replaced key ends; null for the active one
 
+    EdgeConfig:
+      type: object
+      properties:
+        version: { type: string }
+        published_at: { type: integer }
+        install_id: { type: string }
+        accounts:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              privacy:
+                type: string
+                enum: [disabled, eu, all]
+                description: The stricter of the account's setting and the install's
+              dynamic_bid: { type: boolean }
+              keyword: { type: string, enum: [searched, bidded] }
+              referer: { type: string, enum: [browser, t202ref] }
+              isp_rules: { type: boolean }
+              publisher_id: { type: string }
+        trackers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, description: The link's t202id }
+              account_id: { type: integer }
+              campaign_id: { type: integer, description: 0 for a redirector's link }
+              redirector_id: { type: integer, description: 0 for a direct link }
+              traffic_source_account_id: { type: integer }
+              cpc: { type: string, nullable: true }
+              cpa: { type: string, nullable: true }
+              cloaked: { type: boolean }
+        redirectors:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              account_id: { type: integer }
+              rules:
+                type: array
+                description: The active rules, in the order they are tried
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    criteria:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          type: { type: string }
+                          statement: { type: string }
+                          values:
+                            type: array
+                            description: ALL alone for a criterion every visitor fits
+                            items: { type: string }
+                    redirects:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id: { type: integer }
+                          weight: { type: integer }
+                          campaign_id: { type: integer }
+                          url: { type: string, nullable: true }
+                          landing_page_id: { type: integer }
+              default:
+                type: object
+                nullable: true
+                properties:
+                  campaign_id: { type: integer }
+                  url: { type: string, nullable: true }
+                  landing_page_id: { type: integer }
+        campaigns:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              account_id: { type: integer }
+              urls:
+                type: array
+                description: One URL, or those to take in turn
+                items: { type: string }
+              payout: { type: string }
+              cloaked: { type: boolean }
+              identity_signals: { type: boolean }
+        landing_pages:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              account_id: { type: integer }
+              url: { type: string }
     EdgeClick:
       type: object
       required: [id, at, entry, tracker, url, ip, campaign_id, cpc, payout, destination]

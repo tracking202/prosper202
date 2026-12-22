@@ -81,6 +81,7 @@ final class EdgeKeys
             $working = count($this->working($now));
             $this->write('UPDATE `' . TableRegistry::EDGE_KEYS . '` SET revoked_at = ? WHERE revoked_at = 0', 'i', [$now]);
             InstallTokenKey::deleteEdge($this->conn);
+            EdgeConfig::forget($this->conn);
 
             return $working;
         });
