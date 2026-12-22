@@ -111,9 +111,8 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
         '202-cronjobs/index.php::ClearOldClicks' => [1, 'The day the Slack message names for a finished deletion'
             . ' scheduled by click id, from the marker\'s own click, which that deletion keeps.'],
         // Every visit's row.
-        '202-config/Conversion/Ledger/MysqlConversionLedger.php::lockVisits' => [1, 'Locks every visit. Before a'
-            . ' deletion, a pre-ledger purchase stays eligible if any visit of its account was a lead'
-            . ' (ClickRetention); an edge\'s click is finished when each visit is its account\'s (lockClicks()).'],
+        '202-config/Click/ClickRetention.php::preserveLegacyPurchaseStanding' => [1, 'Locks every visit before'
+            . ' deletion. A pre-ledger purchase stays eligible if any visit of its account was a lead.'],
         '202-config/Click/MysqlClickRepository.php::accountsClickTimes' => [1, 'Reads every visit\'s row'
             . ' (fetchAll): each must be the account\'s; the earliest time is the click\'s first, and'
             . ' filterAsFraud() updates the span of them all.'],
