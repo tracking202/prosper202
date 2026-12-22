@@ -351,9 +351,13 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 	defer srv.Close()
 	home := t.TempDir()
 	setTestHome(t, home)
-	writeTestConfig(t, home, srv.URL, "a-test-key")
-	if _, _, err := executeCommand("config", "add-profile", "eval-viewer", "--url", srv.URL, "--key", "a-test-key"); err != nil {
-		t.Fatal(err)
+	// Before each command line: `config set-url` in a case points the next
+	// one at another server.
+	reset := func() {
+		writeTestConfig(t, home, srv.URL, "a-test-key")
+		if _, _, err := executeCommand("config", "add-profile", "eval-viewer", "--url", srv.URL, "--key", "a-test-key"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cases, err := eval.LoadDiscoveryCases(discoveryDir())
 	if err != nil {
@@ -393,6 +397,7 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 				if ran[line] {
 					continue
 				}
+				reset()
 				ran[line], asked = true, 0
 				_, stderr, err := executeCommand(append(args, "--json")...)
 				// The files the asks name are not here, and nobody answers a prompt.

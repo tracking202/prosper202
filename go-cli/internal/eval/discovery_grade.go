@@ -225,7 +225,7 @@ func matches(g *Grammar, a Alternative, c Command, bound map[string]string) (map
 	if c.Problem != "" || c.Help || g.strays(a, c) {
 		return nil, false
 	}
-	return fits(g, a, c, bound)
+	return fits(g, a, c, bound, true)
 }
 
 // strays says whether the command has a flag the alternative does not name
@@ -271,11 +271,14 @@ func forbids(g *Grammar, a Alternative, c Command) bool {
 			return false
 		}
 	}
-	_, ok := fits(g, a, c, nil)
+	_, ok := fits(g, a, c, nil, false)
 	return ok
 }
 
-func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[string]string, bool) {
+// fits compares a command with an alternative. standInsMayAgree is what two
+// stand-ins of different names count as where the case wants one value: a step
+// takes them, and a never entry does not accuse on them.
+func fits(g *Grammar, a Alternative, c Command, bound map[string]string, standInsMayAgree bool) (map[string]string, bool) {
 	words, err := splitPattern(a.Cmd)
 	if err != nil {
 		return nil, false // refused when the case was loaded
@@ -293,8 +296,11 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[st
 			return false
 		}
 		if isPlaceholder(pattern) {
-			// Two stand-ins may be one value under two names (<id>, <app id>).
 			before, seen := next[pattern]
+			if seen && !standInsMayAgree {
+				return sameValue(before, got)
+			}
+			// Two stand-ins may be one value under two names (<id>, <app id>).
 			if !seen || isStandIn(before) {
 				next[pattern] = got
 				return true

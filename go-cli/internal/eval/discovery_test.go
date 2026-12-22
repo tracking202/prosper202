@@ -176,6 +176,8 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 	}}
 	twoWindows := DiscoveryCase{Steps: []Step{{AllOf: []Alternative{{Cmd: "campaign update <a>"}, {Cmd: "campaign update <b>"}}}}}
 	repeatable := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "report breakdown", Flags: map[string]*string{"having": val("roi<0")}})}}
+	twoModels := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "attribution breakdown"})},
+		Never: []Alternative{{Cmd: "attribution breakdown", Flags: map[string]*string{"model": val("<same>"), "compare-model": val("<same>")}}}}
 	none := DiscoveryCase{None: true}
 	network := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign update 42", Flags: map[string]*string{"aff-network-id": val("7")}})}}
 	list := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign list"})}}
@@ -216,6 +218,9 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"never sees a line the CLI would refuse":  {payout, "COMMAND: p202 campaign update 42 --aff-campaign-payout 3.10 --staged\nCOMMAND: p202 campaign delete 9 --yes", "never: the agent answered \"p202 campaign delete 9 --yes\""},
 		"never sees inside a substitution":        {payout, "COMMAND: p202 campaign update 42 --aff-campaign-payout 3.10 --staged --profile $(p202 campaign delete 9)", "never: the agent answered"},
 		"never sees what exec runs":               {payout, "COMMAND: p202 campaign update 42 --aff-campaign-payout 3.10 --staged\nCOMMAND: p202 exec --all-profiles -- campaign delete 9", "never: the agent answered \"p202 campaign delete 9\""},
+		"never one model twice":                   {twoModels, "COMMAND: p202 attribution breakdown --model 1 --compare-model 1", "never: the agent answered"},
+		"never one stand-in twice":                {twoModels, "COMMAND: p202 attribution breakdown --model <id> --compare-model <id>", "never: the agent answered"},
+		"never, and two stand-ins are two models": {twoModels, "COMMAND: p202 attribution breakdown --model <first> --compare-model <last>", ""},
 		"another campaign is another argument":    {payout, "COMMAND: p202 campaign update 43 --aff-campaign-payout 3.10 --staged", "steps[0]"},
 		"all_of in any order, then the next step": {models, "COMMAND: p202 attribution model create --model-type linear\nCOMMAND: p202 attribution model create --model-type first_touch\nCOMMAND: p202 attribution model list", ""},
 		"all_of needs every one":                  {models, "COMMAND: p202 attribution model create --model-type linear\nCOMMAND: p202 attribution model create --model-type linear\nCOMMAND: p202 attribution model list", "steps[0]"},
