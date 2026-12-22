@@ -90,6 +90,28 @@ final class ProposalNotices
         }
     }
 
+    /**
+     * Takes a proposal decided before its notice went out off the count, so
+     * nobody is told that it waits. One staged before the count began was
+     * never in it. Like noteStaged(), it never fails the request.
+     */
+    public static function noteDecided(\mysqli $db, int $userId, string $changeId, int $stagedAt): void
+    {
+        try {
+            $conn = new Connection($db);
+            // Assigned left to right: `waiting` still holds the old value until it is written, last.
+            $stmt = $conn->prepareWrite(
+                "UPDATE 202_proposal_notices SET first_change_id = IF(waiting = 1, '', first_change_id),"
+                . ' first_expires_at = IF(waiting = 1, 0, first_expires_at), waiting_since = IF(waiting = 1, 0, waiting_since),'
+                . ' waiting = waiting - 1 WHERE user_id = ? AND waiting > 0 AND waiting_since BETWEEN 1 AND ?'
+            );
+            $conn->bind($stmt, 'ii', [$userId, $stagedAt]);
+            $conn->executeUpdate($stmt);
+        } catch (\Throwable $e) {
+            error_log('Proposed change ' . $changeId . ': it was decided, and its notice was not called off: ' . $e->getMessage());
+        }
+    }
+
     /** Sends every notice that is due, and answers how many. One user's failure is logged and leaves the others'. */
     public function sendDue(int $now): int
     {

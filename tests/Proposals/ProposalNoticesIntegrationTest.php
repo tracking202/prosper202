@@ -155,6 +155,29 @@ final class ProposalNoticesIntegrationTest extends TestCase
         self::assertSame('[Prosper202] A change was proposed for your approval', $this->mailed[1][1]);
     }
 
+    public function testAProposalDecidedFirstIsNotToldOf(): void
+    {
+        $this->channels(self::USER, true, true);
+        ProposalNotices::save(self::conn(), self::USER, true);
+        self::stage(self::USER, 'a', self::T);
+        self::stage(self::USER, 'b', self::T + 5);
+        $decide = static fn (string $digit, int $stagedAt) => ProposalNotices::noteDecided(
+            self::requireScratch(), self::USER, 'chg_' . str_repeat($digit, 24), $stagedAt
+        );
+        $decide('z', self::T - 1); // staged before the count began, so never in it
+        $decide('b', self::T + 5);
+        self::assertSame(1, $this->run202(self::T + 300));
+        self::assertSame('[Prosper202] A change was proposed for your approval', $this->mailed[0][1]);
+
+        self::stage(self::USER, 'c', self::T + 2000);
+        $decide('c', self::T + 2000);
+        $decide('c', self::T + 2000);
+        self::assertSame(0, $this->run202(self::T + 3000), 'nothing waits');
+        self::stage(self::USER, 'd', self::T + 4000);
+        self::assertSame(1, $this->run202(self::T + 4000 + ProposalNotices::WAIT), 'and the next is told of');
+        self::assertCount(2, $this->mailed);
+    }
+
     public function testTheChannelsAreTheOnesTheAlertsUse(): void
     {
         foreach ([[true, false], [false, true], [false, false]] as [$slack, $email]) {

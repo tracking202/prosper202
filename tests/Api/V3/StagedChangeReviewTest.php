@@ -118,6 +118,34 @@ final class StagedChangeReviewTest extends TestCase
         self::assertSame('ann', $review['record_name']);
     }
 
+    public function testWhatAWriteEmptiesUnaskedIsShown(): void
+    {
+        $emptied = static fn (string $path, array $payload, array $record): array => array_map(
+            static fn (array $row): array => [$row['old'], $row['new']],
+            array_diff_key(self::rows(self::change($payload, 'PUT', $path), self::current($record)), $payload)
+        );
+        $link = ['click_cpc' => 0.5, 'click_cpa' => null];
+        self::assertSame(['click_cpc' => ['0.5', null]], $emptied('/trackers/7', ['click_cpa' => '3'], $link));
+        self::assertSame([], $emptied('/trackers/7', ['click_cpc' => '3'], $link), 'the other is empty already');
+        self::assertSame([], $emptied('/trackers/7', ['click_cpa' => null], $link), 'none is set, so none is emptied');
+        $redirector = ['default_url' => 'https://d.example/', 'default_campaign' => null, 'default_lp' => null];
+        self::assertSame(['default_url' => ['https://d.example/', null]], $emptied('/rotators/7', ['default_campaign' => 9], $redirector));
+        self::assertSame([], $emptied('/rotators/7', ['name' => 'x'], $redirector));
+        self::assertSame([], $emptied('/campaigns/7', ['default_campaign' => 9], $redirector));
+    }
+
+    public function testANewAccountCurrencySaysThatPayoutsAreConverted(): void
+    {
+        $note = static fn (array $payload): ?string => StagedChangeReview::build(
+            self::change($payload, 'PUT', '/users/7/preferences'),
+            self::current(['user_account_currency' => 'USD', 'user_pref_limit' => 50]),
+            static fn (): ?string => null
+        )['note'];
+        self::assertStringContainsString('payout is also converted', (string) $note(['user_account_currency' => 'EUR']));
+        self::assertNull($note(['user_account_currency' => 'USD']));
+        self::assertNull($note(['user_pref_limit' => 25]));
+    }
+
     public function testALongValueIsShownWhole(): void
     {
         $long = str_repeat('x', 20000) . 'END';

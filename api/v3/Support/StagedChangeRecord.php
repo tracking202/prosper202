@@ -60,9 +60,7 @@ final class StagedChangeRecord
             if ($method === 'DELETE') {
                 $preview = ($this->read)('DELETE', $path, [], 'delete_preview');
                 if (is_array($preview)) {
-                    $effect = $preview['effect'] ?? null;
-
-                    return self::answer('read', $preview['record'] ?? $preview['goal'] ?? null, is_string($effect) ? $effect : null, [], [
+                    return self::answer('read', $preview['record'] ?? $preview['goal'] ?? null, self::said($preview), [], [
                         'cascade' => $preview['cascade'] ?? [],
                         'in_use_by' => $preview['in_use_by'] ?? [],
                     ]);
@@ -132,6 +130,33 @@ final class StagedChangeRecord
         }
 
         return $this->names[$path] = $name;
+    }
+
+    /**
+     * What a delete's preview says in words, and that it would be refused
+     * when something still uses the record.
+     *
+     * @param array<array-key, mixed> $preview
+     */
+    private static function said(array $preview): ?string
+    {
+        $said = [];
+        foreach (['effect', 'note', 'kept'] as $key) {
+            if (is_string($preview[$key] ?? null) && $preview[$key] !== '') {
+                $said[] = rtrim($preview[$key], '.') . '.';
+            }
+        }
+        $users = [];
+        foreach (is_array($preview['blocked_by'] ?? null) ? $preview['blocked_by'] : [] as $kind => $ids) {
+            if (is_array($ids) && $ids !== []) {
+                $users[] = str_replace('_', ' ', (string) $kind) . ' ' . implode(', ', array_filter($ids, 'is_scalar'));
+            }
+        }
+        if ($users !== []) {
+            $said[] = 'It is refused for as long as these use it: ' . implode('; ', $users) . '.';
+        }
+
+        return $said === [] ? null : implode(' ', $said);
     }
 
     /** @return array<string, mixed>|null */

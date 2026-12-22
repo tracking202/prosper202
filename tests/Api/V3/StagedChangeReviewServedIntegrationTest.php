@@ -315,6 +315,96 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
         self::assertSame(['Signup', ["Spring offer (#$campaign)"]], [$detach['record_name'], array_column($detach['about'], 'value')]);
     }
 
+    /** Every field an apply changed was in the review it was approved by. */
+    public function testNothingIsAppliedThatWasNotShown(): void
+    {
+        self::q('UPDATE 202_user_role SET role_id = 1 WHERE user_id = ' . self::OWNER);
+        $all = self::key(self::OWNER, null, 'Everything');
+        $campaign = self::CAMPAIGN;
+        $source = self::make('/ppc-networks', ['ppc_network_name' => 'Search'], $all)['ppc_network_id'];
+        $account = self::make('/ppc-accounts', ['ppc_network_id' => $source, 'ppc_account_name' => 'Main'], $all)['ppc_account_id'];
+        $page = self::make('/landing-pages', ['landing_page_nickname' => 'Page', 'landing_page_url' => 'https://lp.example/',
+            'aff_campaign_id' => $campaign, 'landing_page_type' => 0], $all)['landing_page_id'];
+        $link = self::make('/trackers', ['aff_campaign_id' => $campaign, 'ppc_account_id' => $account, 'click_cpc' => '0.50'], $all)['tracker_id'];
+        $rotator = self::make('/rotators', ['name' => 'Geo split', 'default_url' => 'https://d.example/'], $all)['id'];
+        $writes = [
+            ["/campaigns/$campaign", ['aff_campaign_payout' => '7.5', 'aff_campaign_currency' => 'EUR']],
+            ["/ppc-accounts/$account", ['ppc_account_name' => 'Other']],
+            ["/landing-pages/$page", ['landing_page_type' => 1]],
+            ["/trackers/$link", ['click_cpa' => '3']],
+            ["/trackers/$link", ['click_cpc' => '0.4']],
+            ["/rotators/$rotator", ['default_campaign' => $campaign]],
+            ["/rotators/$rotator", ['default_lp' => $page]],
+            ["/rotators/$rotator", ['default_url' => 'https://e.example/']],
+            ['/users/' . self::OWNER, ['user_fname' => 'Ann']],
+            ['/users/' . self::OWNER . '/preferences', ['user_pref_limit' => 25]],
+            ['/users/' . self::OWNER . '/click-filter', ['repeat_window' => '7d']],
+        ];
+        foreach ($writes as [$path, $body]) {
+            $what = $path . ' ' . json_encode($body);
+            $before = self::api('GET', $path, $all)[1]['data'];
+            $id = self::stage('PUT', $path, $body, $all);
+            $review = self::review($id, $all);
+            [$status, , $raw] = self::api('POST', "/staged-changes/$id/apply", $all, ['shown' => $review['shown']]);
+            self::assertSame(200, $status, $what . $raw . self::serverLog());
+            $changed = [];
+            foreach (self::api('GET', $path, $all)[1]['data'] as $field => $value) {
+                if ($value !== $before[$field] && !in_array($field, ['version', 'etag'], true)) {
+                    $changed[] = $field;
+                }
+            }
+            self::assertNotSame([], $changed, $what);
+            self::assertSame([], array_values(array_diff($changed, array_keys(self::rows($review)))), $what . ' changed what it did not show');
+        }
+        $id = self::stage('PUT', "/rotators/$rotator", ['default_campaign' => $campaign], $all);
+        self::assertSame("Spring offer (#$campaign)", self::rows(self::review($id, $all))['default_campaign']['new']);
+    }
+
+    public function testADeleteThatOnlyNamesWhatItDoesIsStillSaid(): void
+    {
+        self::q('UPDATE 202_user_role SET role_id = 1 WHERE user_id = ' . self::OWNER);
+        $all = self::key(self::OWNER, null, 'Everything');
+        self::q('DELETE FROM 202_app_registrations WHERE user_id = ' . self::OWNER);
+        try {
+            $app = self::make('/apps', ['platform' => 'ios', 'app_key' => '3961396139', 'app_name' => 'Fitness'], $all)['registration_id'];
+            $also = array_column(self::review(self::stage('DELETE', "/apps/$app", null, $all), $all)['review']['also'], null, 'what');
+        } finally {
+            self::q('DELETE FROM 202_app_registrations WHERE user_id = ' . self::OWNER);
+        }
+        self::assertSame([null, 'removed'], [$also['app skan encodings']['count'], $also['app skan encodings']['effect']]);
+        self::assertStringContainsString('archive', (string) $also['goals']['effect']);
+
+        $user = self::review(self::stage('DELETE', '/users/' . self::OTHER, null, $all), $all)['review']['also'];
+        self::assertContains('api keys', array_merge(...array_column($user, 'names')), 'what goes with a user');
+
+        $goal = fn (string $name, array $more = []): int => (int) self::make('/goals', ['scope' => 'account',
+            'definition' => ['name' => $name, 'trigger' => ['event' => 'signup']] + $more], $all)['goal_id'];
+        $first = $goal('Signup');
+        $free = self::review(self::stage('DELETE', "/goals/$first", null, $all), $all)['review'];
+        self::assertStringContainsString('conversions are kept', (string) $free['note']);
+        self::assertStringNotContainsString('refused', (string) $free['note']);
+        $second = $goal('Paid', ['after' => [$first]]);
+        self::assertStringContainsString(
+            "refused for as long as these use it: dependents $second.",
+            (string) self::review(self::stage('DELETE', "/goals/$first", null, $all), $all)['review']['note']
+        );
+    }
+
+    public function testAProposalDecidedBeforeItsNoticeIsNotCounted(): void
+    {
+        $waiting = static fn (): array => array_map(intval(...), (array) self::requireScratch()
+            ->query('SELECT waiting, waiting_since > 0 FROM 202_proposal_notices WHERE user_id = ' . self::OWNER)->fetch_row());
+        self::q('INSERT INTO 202_proposal_notices (user_id, enabled) VALUES (' . self::OWNER . ', 1)');
+        $path = '/campaigns/' . self::CAMPAIGN;
+        $first = self::stage('PUT', $path, ['aff_campaign_payout' => '12.00']);
+        $second = self::stage('PUT', $path, ['aff_campaign_payout' => '13.00']);
+        self::assertSame([2, 1], $waiting());
+        self::assertSame(200, self::api('POST', "/staged-changes/$first/apply", self::$writer, [])[0]);
+        self::assertSame([1, 1], $waiting());
+        self::assertSame(200, self::api('POST', "/staged-changes/$second/discard", self::$writer, [])[0]);
+        self::assertSame([0, 0], $waiting());
+    }
+
     public function testWhoMayReadAReview(): void
     {
         $id = self::stage('PUT', '/campaigns/' . self::CAMPAIGN, ['aff_campaign_payout' => '12.00']);
