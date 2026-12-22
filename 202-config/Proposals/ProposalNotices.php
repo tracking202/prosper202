@@ -62,7 +62,7 @@ final class ProposalNotices
         $stmt = $conn->prepareWrite(
             'INSERT INTO 202_proposal_notices (user_id, enabled) VALUES (?, ?)'
             . " ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), waiting = 0, waiting_since = 0,"
-            . " first_change_id = '', first_expires_at = 0"
+            . " first_change_id = '', first_expires_at = 0, retry_at = 0"
         );
         $conn->bind($stmt, 'ii', [$userId, $enabled ? 1 : 0]);
         $conn->executeUpdate($stmt);
@@ -93,7 +93,8 @@ final class ProposalNotices
     /**
      * Takes a proposal decided before its notice went out off the count, so
      * nobody is told that it waits. One staged before the count began was
-     * never in it. Like noteStaged(), it never fails the request.
+     * never in it. The notice of the others then links to the page alone when
+     * it was the first. Like noteStaged(), it never fails the request.
      */
     public static function noteDecided(\mysqli $db, int $userId, string $changeId, int $stagedAt): void
     {
@@ -103,6 +104,7 @@ final class ProposalNotices
             $stmt = $conn->prepareWrite(
                 "UPDATE 202_proposal_notices SET first_change_id = IF(waiting = 1 OR first_change_id = ?, '', first_change_id),"
                 . ' first_expires_at = IF(waiting = 1, 0, first_expires_at), waiting_since = IF(waiting = 1, 0, waiting_since),'
+                . ' retry_at = IF(waiting = 1, 0, retry_at),'
                 . ' waiting = waiting - 1 WHERE user_id = ? AND waiting > 0 AND waiting_since BETWEEN 1 AND ?'
             );
             $conn->bind($stmt, 'sii', [$changeId, $userId, $stagedAt]);
@@ -119,10 +121,10 @@ final class ProposalNotices
             'SELECT n.user_id, n.waiting, n.waiting_since, n.first_change_id, n.first_expires_at'
             . ' FROM 202_proposal_notices n INNER JOIN 202_users u ON u.user_id = n.user_id'
             . ' AND u.user_active = 1 AND u.user_deleted = 0'
-            . ' WHERE n.waiting_since BETWEEN 1 AND ? AND n.sent_at <= ? AND n.enabled = 1'
+            . ' WHERE n.waiting_since BETWEEN 1 AND ? AND n.sent_at <= ? AND n.retry_at <= ? AND n.enabled = 1'
             . ' ORDER BY n.waiting_since, n.user_id LIMIT ' . self::BATCH
         );
-        $this->conn->bind($stmt, 'ii', [$now - self::WAIT, $now - self::BETWEEN]);
+        $this->conn->bind($stmt, 'iii', [$now - self::WAIT, $now - self::BETWEEN, $now]);
         $sent = 0;
         foreach ($this->conn->fetchAll($stmt) as $row) {
             try {
@@ -192,17 +194,19 @@ final class ProposalNotices
     {
         $stmt = $this->conn->prepareWrite(
             "UPDATE 202_proposal_notices SET waiting = 0, waiting_since = 0, first_change_id = '', first_expires_at = 0,"
-            . ' sent_at = ? WHERE user_id = ? AND enabled = 1 AND waiting = ? AND waiting_since = ?'
+            . ' sent_at = ? WHERE user_id = ? AND enabled = 1 AND waiting = ? AND waiting_since = ? AND first_change_id = ?'
         );
-        $this->conn->bind($stmt, 'iiii', [$now, (int) $row['user_id'], (int) $row['waiting'], (int) $row['waiting_since']]);
+        $this->conn->bind($stmt, 'iiiis', [
+            $now, (int) $row['user_id'], (int) $row['waiting'], (int) $row['waiting_since'], (string) $row['first_change_id'],
+        ]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /**
      * An email nobody took is tried again after RETRY, for as long as its
-     * first proposal can still be approved. sent_at holds it back, so that
-     * waiting_since still says when the count began (noteDecided()).
+     * first proposal can still be approved. waiting_since is put back as it
+     * was: noteDecided() tells by it whether a proposal is counted.
      *
      * @param array<string, mixed> $row
      */
@@ -213,17 +217,17 @@ final class ProposalNotices
         }
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_proposal_notices SET waiting = waiting + ?, waiting_since = ?, first_change_id = ?,'
-            . ' first_expires_at = ?, sent_at = ? WHERE user_id = ? AND enabled = 1'
+            . ' first_expires_at = ?, retry_at = ? WHERE user_id = ? AND enabled = 1'
         );
         $this->conn->bind($stmt, 'iisiii', [
             (int) $row['waiting'], (int) $row['waiting_since'], (string) $row['first_change_id'], (int) $row['first_expires_at'],
-            $now + self::RETRY - self::BETWEEN, (int) $row['user_id'],
+            $now + self::RETRY, (int) $row['user_id'],
         ]);
         $this->conn->executeUpdate($stmt);
     }
 
     /**
-     * A notice that failed before it was claimed waits behind the others, so
+     * A notice that failed before it was claimed is left for RETRY, so
      * a row that always fails never fills the batch.
      *
      * @param array<string, mixed> $row
@@ -232,9 +236,9 @@ final class ProposalNotices
     {
         try {
             $stmt = $this->conn->prepareWrite(
-                'UPDATE 202_proposal_notices SET sent_at = ? WHERE user_id = ? AND waiting_since = ?'
+                'UPDATE 202_proposal_notices SET retry_at = ? WHERE user_id = ? AND waiting_since = ?'
             );
-            $this->conn->bind($stmt, 'iii', [$now + self::RETRY - self::BETWEEN, (int) $row['user_id'], (int) $row['waiting_since']]);
+            $this->conn->bind($stmt, 'iii', [$now + self::RETRY, (int) $row['user_id'], (int) $row['waiting_since']]);
             $this->conn->executeUpdate($stmt);
         } catch (\Throwable $e) {
             error_log('User ' . (int) $row['user_id'] . ': the notice of proposed changes could not be put off: ' . $e->getMessage());

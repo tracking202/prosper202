@@ -109,7 +109,10 @@ class TrackersController extends Controller
     public function planned(array $payload, int|string|null $id = null): array
     {
         $planned = parent::planned($payload, $id);
-        if ($id === null && (int) ($payload['tracker_id_public'] ?? 0) <= 0) {
+        if ($id !== null) {
+            return array_intersect_key($planned, $payload); // StagedChangeReview::cleared() says which cost it empties
+        }
+        if ((int) ($payload['tracker_id_public'] ?? 0) <= 0) {
             unset($planned['tracker_id_public']); // made up at the write
         }
 

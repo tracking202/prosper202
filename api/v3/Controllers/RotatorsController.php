@@ -365,7 +365,8 @@ class RotatorsController
 
     /**
      * What create() ($id null) or update() would store, nothing written. A
-     * public id that is taken is not in it: another is made at the write.
+     * public id that is taken is not in it: another is made at the write. Nor
+     * is what an update empties unasked (StagedChangeReview::cleared()).
      *
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
@@ -374,7 +375,7 @@ class RotatorsController
     {
         PayloadKeys::refuseUnknown($payload, [...self::ROTATOR_FIELDS, 'public_id', ...self::READ_ONLY], 'a redirector');
         if ($id !== null) {
-            return $this->plannedFields($payload, (array) $this->get($id)['data'])['values'];
+            return array_intersect_key($this->plannedFields($payload, (array) $this->get($id)['data'])['values'], $payload);
         }
         self::refuseChangedReadOnly(array_diff_key($payload, ['rules' => 0]), null, self::READ_ONLY);
         $default = $this->destination($payload, self::DEFAULT_KEYS, false);

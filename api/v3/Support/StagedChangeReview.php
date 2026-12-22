@@ -130,6 +130,9 @@ final class StagedChangeReview
     /** Counts that move with traffic: no part of what an approval is of. */
     private const LIVE_COUNTS = ['live_outcomes'];
 
+    /** The same, of what a delete takes: an approval is of there being some, or none. */
+    private const LIVE_CASCADES = ['attribution-credits'];
+
     /**
      * What an approval of a Maxx write is compared by, with the fields it
      * sends. Maxx decides what its answers hold, live figures included; its
@@ -152,6 +155,16 @@ final class StagedChangeReview
         'default_campaign' => ['/campaigns/', 'Default campaign'],
         'default_lp' => ['/landing-pages/', 'Default landing page'],
     ];
+
+    /** A tracking link's costs: a value for one, 0 included, clears the other (TrackersController::beforeUpdate()). */
+    private const LINK_COSTS = ['click_cpc', 'click_cpa'];
+
+    /**
+     * A redirector's default: naming another one clears every other part and
+     * the auto-monetizer; one that restates it, or names none where there is
+     * none, writes nothing (RotatorsController::plannedDefault()).
+     */
+    private const DEFAULTS = ['default_url', 'default_campaign', 'default_lp'];
 
     private const LABELS = [
         'aff_campaign_payout' => 'Payout',
@@ -232,6 +245,11 @@ final class StagedChangeReview
                 ? array_intersect_key($current['record'], array_flip(self::MAXX_FIELDS) + (is_array($change['payload'] ?? null) ? $change['payload'] : []))
                 : array_diff_key($current['record'], array_flip(self::LIVE_COUNTS));
         }
+        foreach (is_array($current['also']['cascade'] ?? null) ? $current['also']['cascade'] : [] as $i => $entry) {
+            if (is_array($entry) && isset($entry['count']) && in_array($entry['resource'] ?? null, self::LIVE_CASCADES, true)) {
+                $current['also']['cascade'][$i]['count'] = $entry['count'] > 0;
+            }
+        }
         $json = json_encode(
             [
                 'v' => 2,
@@ -283,7 +301,8 @@ final class StagedChangeReview
         }
         if ($changes === []) {
             [$now, $complete] = self::comparedWith($words, $record);
-            foreach ($payload + $planned as $field => $new) {
+            $cleared = $record === null ? [] : self::cleared($method, $path, $payload, $record);
+            foreach ($payload + $cleared + $planned as $field => $new) {
                 $field = (string) $field;
                 $sent = array_key_exists($field, $payload);
                 $known = array_key_exists($field, $now);
@@ -334,6 +353,36 @@ final class StagedChangeReview
             'removed' => $removed,
             'also' => self::also($current['also']),
         ];
+    }
+
+    /**
+     * What the write empties without being sent it, as null.
+     *
+     * @param array<array-key, mixed> $payload
+     * @param array<array-key, mixed> $record
+     * @return array<string, null>
+     */
+    private static function cleared(string $method, string $path, array $payload, array $record): array
+    {
+        if (!in_array($method, ['PUT', 'PATCH'], true) || preg_match('#^/(trackers|rotators)/[^/]+$#D', $path, $m) !== 1) {
+            return [];
+        }
+        if ($m[1] === 'trackers') {
+            $sent = array_filter(array_intersect_key($payload, array_flip(self::LINK_COSTS)), static fn (mixed $cost): bool => $cost !== null);
+
+            return $sent === [] ? [] : array_fill_keys(array_filter(self::LINK_COSTS, static fn (string $field): bool => isset($record[$field])), null);
+        }
+        $held = static fn (mixed $value): mixed => in_array($value, [null, '', 0, '0'], true) ? null : $value;
+        foreach (array_intersect_key($payload, array_flip(self::DEFAULTS)) as $field => $value) {
+            if (!PayloadKeys::same($held($value), $held($record[$field] ?? null))) {
+                return array_fill_keys(array_filter(
+                    [...self::DEFAULTS, 'auto_monetizer'],
+                    static fn (string $part): bool => $held($record[$part] ?? null) !== null
+                ), null);
+            }
+        }
+
+        return [];
     }
 
     /**

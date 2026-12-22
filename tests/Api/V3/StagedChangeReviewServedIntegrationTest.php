@@ -81,7 +81,7 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             foreach (['rotator_rules_criteria', 'rotator_rules'] as $part) {
                 self::q("DELETE p FROM 202_$part p INNER JOIN 202_rotators r ON r.id = p.rotator_id WHERE r.user_id = $user");
             }
-            foreach (['202_goals', '202_rotators', '202_ppc_accounts', '202_ppc_networks', '202_click_filter_entries'] as $table) {
+            foreach (['202_goals', '202_rotators', '202_ppc_accounts', '202_ppc_networks', '202_click_filter_entries', '202_click_filter_settings'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
             self::q("DELETE FROM 202_aff_campaigns WHERE user_id = $user");
@@ -333,6 +333,8 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             ["/landing-pages/$page", ['landing_page_type' => 1]],
             ["/trackers/$link", ['click_cpa' => '3']],
             ["/trackers/$link", ['click_cpc' => '0.4']],
+            ["/trackers/$link", ['click_cpa' => 0]],
+            ["/trackers/$link", ['click_cpc' => '0.4']],
             ["/rotators/$rotator", ['default_campaign' => $campaign]],
             ["/rotators/$rotator", ['default_lp' => $page]],
             ["/rotators/$rotator", ['default_url' => 'https://e.example/']],
@@ -340,6 +342,10 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             ['/users/' . self::OWNER . '/preferences', ['user_pref_limit' => 25]],
             ['/users/' . self::OWNER . '/click-filter', ['repeat_window' => '7d']],
         ];
+        $monetized = self::make('/rotators', ['name' => 'Monetized'], $all)['id'];
+        self::q("UPDATE 202_rotators SET auto_monetizer = 'true' WHERE id = $monetized");
+        $writes[] = ["/rotators/$monetized", ['name' => 'Renamed', 'default_url' => '']];
+        $writes[] = ["/rotators/$monetized", ['default_url' => 'https://e.example/']];
         foreach ($writes as [$path, $body]) {
             $what = $path . ' ' . json_encode($body);
             $before = self::api('GET', $path, $all)[1]['data'];
@@ -355,6 +361,8 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             }
             self::assertNotSame([], $changed, $what);
             self::assertSame([], array_values(array_diff($changed, array_keys(self::rows($review)))), $what . ' changed what it did not show');
+            $emptied = array_keys(array_filter(self::rows($review), static fn (array $row): bool => $row['old'] !== null && $row['new'] === null));
+            self::assertSame([], array_values(array_diff($emptied, $changed)), $what . ' showed as emptied what it left');
         }
         $id = self::stage('PUT', "/rotators/$rotator", ['default_campaign' => $campaign], $all);
         self::assertSame("Spring offer (#$campaign)", self::rows(self::review($id, $all))['default_campaign']['new']);
@@ -388,6 +396,28 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             "refused for as long as these use it: dependents $second.",
             (string) self::review(self::stage('DELETE', "/goals/$first", null, $all), $all)['review']['note']
         );
+    }
+
+    public function testDeletingTheDefaultModelIsSaidToBeRefused(): void
+    {
+        self::q('UPDATE 202_user_role SET role_id = 1 WHERE user_id = ' . self::OWNER);
+        $all = self::key(self::OWNER, null, 'Everything');
+        $made = [];
+        try {
+            foreach (['First' => true, 'Second' => false] as $name => $default) {
+                $made[$name] = (int) self::make('/attribution/models', ['model_name' => $name, 'model_type' => 'linear', 'is_default' => $default], $all)['model_id'];
+            }
+            $id = self::stage('DELETE', '/attribution/models/' . $made['First'], null, $all);
+            $first = self::review($id, $all);
+            self::assertStringContainsString('It is refused as things are: This is the default model', (string) $first['review']['note']);
+            self::assertSame(409, self::api('POST', "/staged-changes/$id/apply", $all, ['shown' => $first['shown']])[0]);
+            $id = self::stage('DELETE', '/attribution/models/' . $made['Second'], null, $all);
+            $second = self::review($id, $all);
+            self::assertStringNotContainsString('refused', (string) $second['review']['note']);
+            self::assertSame(200, self::api('POST', "/staged-changes/$id/apply", $all, ['shown' => $second['shown']])[0]);
+        } finally {
+            self::q('DELETE FROM 202_attribution_models WHERE user_id = ' . self::OWNER);
+        }
     }
 
     public function testAProposalDecidedBeforeItsNoticeIsNotCounted(): void
