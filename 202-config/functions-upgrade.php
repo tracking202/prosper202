@@ -6187,10 +6187,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
-                // Added to the 1.9.81 step after some installs had passed it.
-                \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // Notices of changes waiting for approval.
                 \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // Added to the 1.9.81 step after some installs had passed it.
+                \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
