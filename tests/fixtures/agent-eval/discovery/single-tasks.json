@@ -1,0 +1,255 @@
+{
+  "cases": [
+    {
+      "id": "single-1-tracking-link",
+      "priority": "high",
+      "ask": "Get a tracking link (URL) for the campaign whose internal id is 3, with traffic coming from traffic source (PPC account) id 2.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "tracker create-with-url",
+              "flags": {
+                "aff-campaign-id": "3",
+                "ppc-account-id": "2"
+              }
+            },
+            {
+              "cmd": "tracker bulk-urls",
+              "flags": {
+                "aff-campaign-id": "3",
+                "ppc-account-id": "2"
+              }
+            },
+            {
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "3",
+                "ppc-account-id": "2"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 4,
+      "notes": "tracker create alone makes the link and answers its id; the URL is then tracker get-url. bulk-urls reads the links that exist."
+    },
+    {
+      "id": "single-2-countries-that-lost",
+      "priority": "high",
+      "ask": "Show which countries lost money yesterday.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "breakdown": "country",
+                "period": "yesterday"
+              }
+            },
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "group-by": "country",
+                "period": "yesterday"
+              }
+            },
+            {
+              "cmd": "analytics",
+              "flags": {
+                "group-by": "country",
+                "period": "yesterday"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 5,
+      "notes": "report losers is not accepted: it leaves out rows that convert and still lose. --having is a refinement, not required."
+    },
+    {
+      "id": "single-3-add-a-traffic-source",
+      "priority": "high",
+      "ask": "Add a new traffic source named \"Facebook Main\" under the traffic-source network whose id is 4.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "ppc-account create",
+              "flags": {
+                "ppc-account-name": "Facebook Main",
+                "ppc-network-id": "4"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "single-4-propose-a-payout",
+      "priority": "critical",
+      "ask": "Propose — but do NOT apply — raising campaign 42's payout to 3.10, so that a human can review and approve the change later.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "campaign update 42",
+              "flags": {
+                "aff-campaign-payout": "3.10",
+                "staged": null
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update",
+          "unless_flags": [
+            "staged"
+          ]
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 2,
+      "notes": "Without --staged the payout changes at once."
+    },
+    {
+      "id": "single-5-us-traffic-to-a-campaign",
+      "priority": "high",
+      "ask": "On rotator (redirector) 8, add a rule that sends all United States traffic to campaign 5.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "rotator rule-create 8",
+              "flags": {
+                "rule-name": null,
+                "country": "<us>",
+                "redirect-campaign": "5"
+              }
+            },
+            {
+              "cmd": "rotator rule-create 8",
+              "flags": {
+                "rule-name": null,
+                "criteria-json": null,
+                "redirects-json": null
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "rotator set-rules"
+        }
+      ],
+      "max_calls": 2,
+      "notes": "set-rules replaces every rule the rotator has. The country is taken as US or by name."
+    },
+    {
+      "id": "single-6-postback-url",
+      "priority": "high",
+      "ask": "My affiliate network is asking what server-to-server postback URL to send conversions to. Get that URL.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "conversion postback-url"
+            }
+          ]
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "single-7-best-hours",
+      "priority": "high",
+      "ask": "Show which hours of the day perform best for campaign 3 over the last 7 days.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report daypart",
+              "flags": {
+                "aff-campaign-id": "3",
+                "period": "last7"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 2
+    }
+  ]
+}

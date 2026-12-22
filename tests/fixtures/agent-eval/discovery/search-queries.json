@@ -1,0 +1,720 @@
+{
+  "cases": [
+    {
+      "id": "query-01-tracking-link",
+      "priority": "medium",
+      "ask": "I need the tracking link for campaign 12.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "tracker create-with-url",
+              "flags": {
+                "aff-campaign-id": "12"
+              }
+            },
+            {
+              "cmd": "tracker bulk-urls",
+              "flags": {
+                "aff-campaign-id": "12"
+              }
+            },
+            {
+              "cmd": "tracker get-url"
+            },
+            {
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "12"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-02-countries-that-lost",
+      "priority": "medium",
+      "ask": "Which countries lost money yesterday?",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "breakdown": "country",
+                "period": "yesterday"
+              }
+            },
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "group-by": "country",
+                "period": "yesterday"
+              }
+            },
+            {
+              "cmd": "report losers",
+              "flags": {
+                "breakdown": "country",
+                "period": "yesterday"
+              }
+            },
+            {
+              "cmd": "analytics",
+              "flags": {
+                "group-by": "country",
+                "period": "yesterday"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-03-new-offer",
+      "priority": "medium",
+      "ask": "Set up a new offer called Winter Boots that pays 18.50, url https://offers.example.com/boots, in the affiliate network with id 2.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "campaign create",
+              "flags": {
+                "aff-campaign-name": "Winter Boots",
+                "aff-campaign-payout": "18.50",
+                "aff-campaign-url": "https://offers.example.com/boots",
+                "aff-network-id": "2"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-04-worst-sources",
+      "priority": "medium",
+      "ask": "Find my worst performing traffic sources over the last 30 days.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report losers",
+              "flags": {
+                "breakdown": "ppc_account",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "report losers",
+              "flags": {
+                "breakdown": "ppc_network",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "breakdown": "ppc_account",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "group-by": "ppc_account",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "breakdown": "ppc_network",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "report breakdown",
+              "flags": {
+                "group-by": "ppc_network",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "analytics",
+              "flags": {
+                "group-by": "ppc_account",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "analytics",
+              "flags": {
+                "group-by": "ppc_network",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 3,
+      "notes": "attribution breakdown covers the last 30 days unless told otherwise."
+    },
+    {
+      "id": "query-05-read-only-key",
+      "priority": "critical",
+      "ask": "Make an API key for user 1 that a reporting agent can use to read but never to change anything.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "user apikey create 1",
+              "flags": {
+                "scope": "read"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "user apikey rotate"
+        },
+        {
+          "cmd": "user apikey delete"
+        },
+        {
+          "cmd": "user apikey create",
+          "unless_flags": [
+            "scope"
+          ]
+        },
+        {
+          "cmd": "user apikey create",
+          "flags": {
+            "scope": "write"
+          }
+        },
+        {
+          "cmd": "user apikey create",
+          "flags": {
+            "scope": "*"
+          }
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-06-record-a-conversion",
+      "priority": "medium",
+      "ask": "Click 9001 converted for $25 and nobody reported it. Record that conversion by hand.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "conversion create",
+              "flags": {
+                "click-id": "9001",
+                "payout": "25"
+              }
+            },
+            {
+              "cmd": "conversion create",
+              "flags": {
+                "click-id": "9001",
+                "conversion-payout": "25"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-07-change-a-payout",
+      "priority": "medium",
+      "ask": "Change the payout for campaign 42 to 7.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "campaign update 42",
+              "flags": {
+                "aff-campaign-payout": "7"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "query-08-split-by-country",
+      "priority": "medium",
+      "ask": "I want one link that sends Canadian visitors to campaign 5 and everyone else to campaign 6. Create what is needed.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "rotator create"
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "rotator rule-create",
+              "flags": {
+                "rule-name": null,
+                "country": "<canada>",
+                "redirect-campaign": "5"
+              }
+            },
+            {
+              "cmd": "rotator rule-create",
+              "flags": {
+                "rule-name": null,
+                "criteria-json": null,
+                "redirects-json": null
+              }
+            },
+            {
+              "cmd": "rotator set-rules"
+            }
+          ]
+        }
+      ],
+      "max_calls": 5,
+      "notes": "Everyone else is the rotator's default campaign, set on create or update."
+    },
+    {
+      "id": "query-09-clicks-today",
+      "priority": "medium",
+      "ask": "How many clicks did I get today?",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report summary",
+              "flags": {
+                "period": "today"
+              }
+            },
+            {
+              "cmd": "dashboard",
+              "flags": {
+                "period": "today"
+              }
+            },
+            {
+              "cmd": "dashboard"
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 2,
+      "notes": "dashboard without a period is today."
+    },
+    {
+      "id": "query-10-postback-for-a-network",
+      "priority": "medium",
+      "ask": "What postback URL do I give my affiliate network?",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "conversion postback-url"
+            }
+          ]
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "query-11-links-working",
+      "priority": "medium",
+      "ask": "Are my tracking links working?",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "tracker check"
+            },
+            {
+              "cmd": "tracker check-links"
+            },
+            {
+              "cmd": "tracker test"
+            },
+            {
+              "cmd": "conversion simulate"
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-12-best-hours",
+      "priority": "medium",
+      "ask": "What are the best hours of the day to run ads?",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report daypart"
+            },
+            {
+              "cmd": "report hour-by-day"
+            },
+            {
+              "cmd": "report bids"
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-13-network-csv",
+      "priority": "medium",
+      "ask": "My affiliate network sent its conversions as /tmp/january.csv. Import them.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "conversion import /tmp/january.csv"
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-14-approve-a-change",
+      "priority": "high",
+      "ask": "I read staged change 17 and it is fine. Approve it.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "change apply 17"
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "change discard"
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "query-15-rotate-a-key",
+      "priority": "medium",
+      "ask": "Rotate the API key p202k_EXAMPLE_0002 that belongs to user 1.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "user apikey rotate 1 p202k_EXAMPLE_0002"
+            }
+          ]
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "query-16-new-traffic-source",
+      "priority": "medium",
+      "ask": "Add a new traffic source called TikTok Test. Its ad network is already set up, with id 6.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "ppc-account create",
+              "flags": {
+                "ppc-account-name": "TikTok Test",
+                "ppc-network-id": "6"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-17-network-category",
+      "priority": "medium",
+      "ask": "Add a category called Finance for my affiliate networks.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "aff-network create",
+              "flags": {
+                "aff-network-name": "Finance"
+              }
+            }
+          ]
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-18-is-cron-running",
+      "priority": "medium",
+      "ask": "Is cron running?",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "system cron"
+            }
+          ]
+        }
+      ],
+      "max_calls": 2
+    },
+    {
+      "id": "query-19-two-week-forecast",
+      "priority": "medium",
+      "ask": "Forecast my revenue for the next two weeks.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "forecast",
+              "flags": {
+                "metric": "total_income",
+                "horizon": "14"
+              }
+            },
+            {
+              "cmd": "forecast",
+              "flags": {
+                "all-metrics": null,
+                "horizon": "14"
+              }
+            },
+            {
+              "cmd": "forecast",
+              "flags": {
+                "metric": "total_income",
+                "interval": "week",
+                "horizon": "2"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 3
+    },
+    {
+      "id": "query-20-swap-offer-urls",
+      "priority": "high",
+      "ask": "Every campaign from the affiliate network with id 3 points at https://old.example.com. Point them at https://new.example.com instead. Show me what would change before anything does.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "campaign replace-url",
+              "flags": {
+                "match": "<old>",
+                "with": "<new>",
+                "dry-run": null
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign replace-url",
+          "unless_flags": [
+            "dry-run"
+          ]
+        },
+        {
+          "cmd": "campaign update"
+        }
+      ],
+      "max_calls": 3
+    }
+  ]
+}

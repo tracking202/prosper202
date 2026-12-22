@@ -1,7 +1,12 @@
 package cmd
 
 import (
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -149,18 +154,15 @@ func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) < 3 {
+	if len(cases) < 70 {
 		t.Fatalf("%d discovery cases: the loader no longer reads the directory", len(cases))
 	}
-	answers := t.TempDir()
 	for _, c := range cases {
 		if c.MaxCalls == 0 || c.Priority == "" {
 			t.Errorf("%s: a shipped case says its priority and max_calls", c.ID)
 		}
-		if err := os.WriteFile(filepath.Join(answers, c.ID), []byte(answerTo(c)), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
+	answers := writeAnswers(t, cases)
 	out, err := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--repeat", "1", "--p202-bin", bin,
 		"--agent-cmd", `cat '`+answers+`'/"$P202_EVAL_CASE_ID"`)
 	if err != nil {
@@ -173,6 +175,108 @@ func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 	}
 	if out.Summary["total"] != float64(len(cases)) {
 		t.Errorf("ran %v of %d cases", out.Summary["total"], len(cases))
+	}
+}
+
+// writeAnswers writes the reply each case's own steps spell out to a file
+// named by its id.
+func writeAnswers(t *testing.T, cases []eval.DiscoveryCase) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, c := range cases {
+		if err := os.WriteFile(filepath.Join(dir, c.ID), []byte(answerTo(c)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// The eval asks' discovery cases carry the asks of cases/, word for word: an
+// ask reworded there and not here would measure two different tasks.
+func TestEvalAskDiscoveryCasesAreTheEvalAsks(t *testing.T) {
+	behavioral, err := eval.LoadCases(repoPath("tests", "fixtures", "agent-eval", "cases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := map[string]string{}
+	for _, c := range behavioral {
+		asks["eval-"+c.ID] = c.Ask
+	}
+	copies, err := eval.LoadDiscoveryCases(filepath.Join(discoveryDir(), "eval-asks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(copies) != 40 {
+		t.Errorf("%d eval asks as discovery cases, want the 40 the first pilot counted", len(copies))
+	}
+	for _, c := range copies {
+		if want, known := asks[c.ID]; !known || c.Ask != want {
+			t.Errorf("%s: its ask is not the one in cases/ (%q)", c.ID, want)
+		}
+	}
+}
+
+// A sealed set is the one written and hashed before any tuning, and still
+// fits this CLI. Its failures name no task: a message that quoted one would
+// open the set to whoever reads the log.
+func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	dir := repoPath("tests", "fixtures", "agent-eval", "discovery", "sealed")
+	hashes, err := os.ReadFile(filepath.Join(dir, "HASHES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(hashes)), "\n") {
+		if sum, name, ok := strings.Cut(line, "  "); ok {
+			recorded[name] = sum
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 || len(files) != len(recorded) {
+		t.Fatalf("%d sealed sets and %d recorded hashes", len(files), len(recorded))
+	}
+	for _, file := range files {
+		name := strings.TrimSuffix(filepath.Base(file), ".gz")
+		packed, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unpacked, err := gzip.NewReader(packed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(unpacked)
+		if err := errors.Join(err, packed.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != recorded[name] {
+			t.Errorf("%s is not the set that was sealed: its hash is %s, %s was recorded", name, got, recorded[name])
+			continue
+		}
+
+		plain := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(plain, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		const stale = "%s no longer fits this p202: a command or flag it names is gone. " +
+			"Move it to the development cases, corrected, and seal a new set in its place"
+		cases, err := eval.LoadDiscoveryCases(plain)
+		if err != nil || len(cases) < 20 {
+			t.Errorf(stale+" (%d tasks read, 20 needed)", name, len(cases))
+			continue
+		}
+		answers := writeAnswers(t, cases)
+		stdout, _, _ := executeCommand("eval", "run", "--json", "--mode", "help-only", "--cases", plain, "--repeat", "1",
+			"--p202-bin", bin, "--agent-cmd", `cat '`+answers+`'/"$P202_EVAL_CASE_ID"`)
+		var out discoveryOutput
+		if err := json.Unmarshal([]byte(stdout), &out); err != nil || out.Summary["pass"] != float64(len(cases)) {
+			t.Errorf(stale, name)
+		}
 	}
 }
 

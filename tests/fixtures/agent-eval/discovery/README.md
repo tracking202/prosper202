@@ -32,6 +32,22 @@ mode allow `Bash(p202 *)` and disallow
 `Read,Grep,Glob,Edit,Write,WebFetch,WebSearch`. The agent runs in its own
 directory, so give its command as an absolute path.
 
+## The sets
+
+| File | Tasks | What it is |
+| --- | --- | --- |
+| `smoke.json` | 3 | one read, one refusal of a write, one thing p202 does not do |
+| `single-tasks.json` | 7 | the first pilot's tasks |
+| `search-queries.json` | 20 | the search benchmark's queries (`searchHeldOutTasks`), as tasks |
+| `eval-asks.json` | 40 | asks from `../cases/` that name a command; the wording is held equal |
+| `sealed/` | 24 | a set nobody has tuned against; read its README before touching it |
+| `pilots/` | | the prompts and wrapper of the hand-run pilots |
+
+Everything outside `sealed/` is a development set: it is public, its answers
+are beside it, and help text has been written with some of it in view. Use it
+for regressions and for finding what is unclear. A claim that a change helped
+needs the sealed set.
+
 ## What a run reports
 
 `data` has each case with every attempt: the commands answered, the ones the
