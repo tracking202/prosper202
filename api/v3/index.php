@@ -2033,6 +2033,7 @@ try {
         $router->group('/system', function (Router $r) use ($crud, $payload, $queryParams) {
             $cls = \Api\V3\Controllers\AdministrationController::class;
             $r->get('/info',                     fn() => $crud($cls)->info(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
+            $r->get('/release-notes',            fn() => $crud($cls)->releaseNotes($queryParams));
             $r->get('/login-log',                fn() => $crud($cls)->loginLog($queryParams));
             $r->get('/retention',                fn() => $crud($cls)->retention());
             $r->put('/retention',                fn() => $crud($cls)->setRetention($payload));
@@ -2095,7 +2096,7 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',

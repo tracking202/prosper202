@@ -753,6 +753,66 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /system/release-notes:
+    get:
+      tags: [System]
+      summary: What changed in the installed version, or since another
+      description: |
+        The release notes this install ships (`202-config/changelogs.json`);
+        no network request is made. The installed version's, or with `since`
+        those of every version after it, newest first. When the file has none
+        for the installed version, `installed_version_has_notes` is false and
+        `releases` is empty.
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemReleaseNotes
+      parameters:
+        - name: since
+          in: query
+          description: List every version after this one; three or four numbers with dots and no v
+          schema:
+            type: string
+            pattern: '^\d+(?:\.\d+){2,3}(?:-[a-zA-Z0-9]+)?$'
+            example: 1.9.76
+      responses:
+        "200":
+          description: The notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      installed_version:
+                        type: string
+                      installed_version_has_notes:
+                        type: boolean
+                      latest_version_with_notes:
+                        type: string
+                        nullable: true
+                      since:
+                        type: string
+                        nullable: true
+                      releases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            version:
+                              type: string
+                            installed:
+                              type: boolean
+                            notes:
+                              type: array
+                              items:
+                                type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /system/login-log:
     get:
       tags: [System]

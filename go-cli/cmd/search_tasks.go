@@ -520,6 +520,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"try failed attribution again", "retry failed attribution"}},
 	{Run: "p202 system login-log",
 		Phrases: []string{"sign-in attempts", "login history", "failed logins"}},
+	{Run: "p202 system release-notes --since 1.9.76",
+		Phrases: []string{"what's new in prosper202", "changes in each release after an upgrade"}},
 	{Run: "p202 system retention show",
 		Phrases: []string{"request header retention", "how long request headers are kept", "retention setting"}},
 	{Run: "p202 system retention set",

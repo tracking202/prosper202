@@ -909,6 +909,13 @@ a.p202-pill:focus-visible {
     padding: 0.85rem;
 }
 
+/* A long list (a release's notes) scrolls inside its section. */
+.p202-disclosure__body--scroll {
+    max-height: 18rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 .p202-decided {
     display: inline-flex;
     align-items: center;

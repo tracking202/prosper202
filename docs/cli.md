@@ -2119,7 +2119,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `login-log`, `retention …`, `isp-lookup …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 
@@ -2131,6 +2131,9 @@ required.` (exit 2; the hint names the role and `p202 whoami`); an Admin whose
 role lacks the page's permission is refused naming it.
 
 ```bash
+p202 system release-notes           # what changed in the installed version
+p202 system release-notes --since 1.9.76   # and in every version after that one
+
 p202 system info                    # versions (and database_upgrade_needed), PHP limits, memcache,
                                     # clicks recorded, database size, cron last ran, DataEngine,
                                     # geoip_database (state, built_on, age_days) and geoip_refresh
