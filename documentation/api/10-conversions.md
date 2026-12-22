@@ -389,7 +389,9 @@ retried request without one records another conversion there.
 A request that matches a recorded conversion this way is that sale again
 only when it states what was recorded: the `payout` (compared as the ledger
 stores it, so `"10.00"` is `10`), `conv_time`, the customer it names and its
-`items`, each compared when the request sends it. A different one is a
+`items`, each compared when the request sends it. The `payout` of a refund that
+was taken from several goals is compared with what its reversal rows took in
+all. A different one is a
 `422` naming `transaction_id`, with what differs in the message (`payout
 recorded 10.00000, sent 20.00000`); nothing is written and an
 `Idempotency-Key` sent with it is not spent. It used to answer `201

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Goals;
 
+use Api\V3\Controllers\ConversionsController;
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\ReversalException;
@@ -203,5 +206,106 @@ final class GoalSaleRefundIntegrationTest extends TestCase
         }
 
         self::assertSame(ReversalException::NO_TARGET, $this->refusal(fn () => $this->refund('ORD-1', ['payout' => '-30'])));
+    }
+
+    /** @param array<string, mixed> $more */
+    private function send(array $more = []): array
+    {
+        return (new ConversionsController(self::$db, 1))->create(['click_id' => 100, 'transaction_id' => 'ORD-1'] + $more);
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function apiRefunds(): iterable
+    {
+        foreach (self::modes() as $name => [$mode]) {
+            yield $name . ', after the sale' => [$mode, false];
+            yield $name . ', before the sale' => [$mode, true];
+        }
+    }
+
+    /** @dataProvider apiRefunds */
+    public function testTheApiAnswersARetriedRefundWithTheOneRecorded(string $mode, bool $refundFirst): void
+    {
+        $this->shop($mode, '30', '5');
+        $refund = $refundFirst ? ['payout' => '-35'] : ['status' => 'reversed', 'payout' => 35];
+        $sale = [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')];
+        if (!$refundFirst) {
+            $this->ingest(100, $sale);
+        }
+        $first = $this->send($refund);
+        self::assertArrayNotHasKey('duplicate', $first);
+        if ($refundFirst) {
+            $this->ingest(100, $sale);
+        }
+        self::assertSame(['-30.00000', '-5.00000'], $this->takenBack());
+        $rows = $this->ledger(100);
+
+        $again = $this->send($refund);
+        self::assertTrue($again['duplicate']);
+        if (!$refundFirst) {
+            self::assertSame($first['data']['conv_id'], $again['data']['conv_id']);
+        }
+        self::assertTrue($this->send(['status' => 'reversed'])['duplicate'], 'stating no amount');
+        // One goal's part is not what the refund stated.
+        foreach ([30, 5, 34] as $other) {
+            try {
+                $this->send(['status' => 'reversed', 'payout' => $other]);
+                self::fail($other . ' was answered as the refund of 35');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('payout recorded -35.00000, sent -' . $other . '.00000', $e->getMessage());
+            }
+        }
+        self::assertSame($rows, $this->ledger(100));
+        self::assertSame('0.00000', $this->clickState(100)['payout']);
+    }
+
+    public function testARetriedRefundIsTheSameOneAfterAGoalOfItsSaleIsDeleted(): void
+    {
+        $this->shop('accumulate', '30', '5');
+        $this->ingest(100, [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')]);
+        $first = $this->send(['status' => 'reversed', 'payout' => 10]);
+        $sold = array_values(array_filter($this->ledger(100), static fn (array $r): bool => $r['click_payout'] === '30.00000'))[0];
+        (new MysqlConversionRepository($this->conn))->softDelete((int) $sold['conv_id'], 1);
+
+        $again = $this->send(['status' => 'reversed', 'payout' => 10]);
+        self::assertTrue($again['duplicate']);
+        self::assertSame($first['data']['conv_id'], $again['data']['conv_id']);
+        self::assertSame('5.00000', $this->clickState(100)['payout']);
+    }
+
+    public function testARefundOfAPartIsCompleteForItsReference(): void
+    {
+        $this->shop('accumulate', '30', '5');
+        $this->ingest(100, [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')]);
+        $first = $this->send(['status' => 'reversed', 'payout' => 10]);
+
+        $again = $this->send(['status' => 'reversed']);
+        self::assertTrue($again['duplicate']);
+        self::assertSame($first['data']['conv_id'], $again['data']['conv_id']);
+        self::assertSame('25.00000', $this->clickState(100)['payout']);
+    }
+
+    /** An earlier version took back one goal of the sale: the refund sent again takes the other. */
+    public function testARefundThatTookOneWholeGoalIsFinishedByItsRetry(): void
+    {
+        $this->shop('accumulate', '30', '5');
+        $this->ingest(100, [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')]);
+        $this->refund('ORD-1');
+        self::fixture("DELETE FROM 202_conversion_logs WHERE click_id = 100 AND click_payout = '-5.00000'");
+
+        self::assertFalse($this->refund('ORD-1')['duplicate']);
+        self::assertSame(['-30.00000', '-5.00000'], $this->takenBack());
+        self::assertSame('0.00000', $this->clickState(100)['payout']);
+    }
+
+    public function testARetryOfADeletedRefundIsRefused(): void
+    {
+        $this->shop('accumulate', '30', '5');
+        $this->ingest(100, [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')]);
+        $first = $this->send(['status' => 'reversed', 'payout' => 35]);
+        (new MysqlConversionRepository($this->conn))->softDelete((int) $first['data']['conv_id'], 1);
+
+        $this->expectException(ConflictException::class);
+        $this->send(['status' => 'reversed', 'payout' => 35]);
     }
 }

@@ -202,6 +202,30 @@ final class TransactionSale
     }
 
     /**
+     * The reversals, deleted ones too, of the paid goal rows the event of
+     * $row wrote under a transaction id, in the order they were recorded.
+     * One of a row deleted since is among them: its refund was still taken.
+     *
+     * @param array<string, mixed> $row from ReversalTarget's `event`
+     * @return list<array<string, mixed>> with the reversed row's amount as sale_payout
+     */
+    public static function eventReversals(Connection $conn, int $user, int $click, string $transaction, array $row): array
+    {
+        $event = DedupeKey::goalEvent((string) $row['dedupe_key']);
+        $stmt = $conn->prepareWrite('SELECT r.conv_id, r.reverses_conv_id, r.dedupe_key, r.deleted, r.click_payout,
+              c.click_payout AS sale_payout, c.dedupe_key AS sale_key, c.payable, c.superseded_reason
+            FROM 202_conversion_logs r
+            JOIN 202_conversion_logs c ON c.conv_id = r.reverses_conv_id AND c.user_id = r.user_id AND c.click_id = r.click_id
+            WHERE r.click_id = ? AND r.user_id = ? AND c.transaction_id = ? ORDER BY r.conv_id');
+        $conn->bind($stmt, 'iis', [$click, $user, $transaction]);
+
+        return array_values(array_filter(
+            $conn->fetchAll($stmt),
+            static fn (array $reversal): bool => self::paidGoalRow($reversal) && DedupeKey::goalEvent((string) $reversal['sale_key']) === $event
+        ));
+    }
+
+    /**
      * Whether a goal row stands for money: a paid goal's, and not one the
      * goals engine replaced by another outcome.
      *

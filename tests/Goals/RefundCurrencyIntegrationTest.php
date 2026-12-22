@@ -353,6 +353,48 @@ final class RefundCurrencyIntegrationTest extends TestCase
         self::assertSame(['-12.00000 EUR (-2000.00000 JPY)'], $this->takenBack());
     }
 
+    /** @return iterable<string, array{string, bool}> */
+    public static function resent(): iterable
+    {
+        yield 'one goal, the amount again' => ['one goal', true];
+        yield 'two goals, the amount again' => ['two goals', true];
+        yield 'one goal, no amount' => ['one goal', false];
+        yield 'two goals, no amount' => ['two goals', false];
+    }
+
+    /**
+     * An early refund left on file for want of a rate is the network's to
+     * send again: recorded then, it is taken once.
+     *
+     * @dataProvider resent
+     */
+    public function testAnEarlyRefundLeftOnFileCountsOnceWhenItIsSentAgain(string $as, bool $stated): void
+    {
+        $this->shop('JPY');
+        $this->goals($as, 'JPY');
+        self::fixture('DELETE FROM 202_exchange_rates');
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_payout=11 WHERE aff_campaign_id=7');
+        $early = $this->postback(['payout' => '-2000']);
+        $this->sale($as, 'JPY');
+        self::assertSame([], $this->takenBack());
+        $before = $this->ledger(100);
+        self::assertSame(ReversalException::NO_RATE, $this->refusalOf(fn () => $this->postback(['payout' => '-2000'])));
+        self::assertSame($before, $this->ledger(100), 'refused, it leaves the one on file');
+
+        if ($stated) {
+            $this->rate('JPY', 'EUR', '0.0060000000');
+        }
+        $refund = $stated ? ['payout' => '-2000'] : ['reversal' => true];
+        self::assertFalse($this->postback($refund)['duplicate']);
+        self::assertSame('0.00000', $this->clickState(100)['payout']);
+        $deleted = array_column($this->ledger(100), 'deleted', 'conv_id');
+        self::assertSame('1', (string) $deleted[$early['convId']]);
+
+        $rows = $this->ledger(100);
+        self::assertTrue($this->postback($refund)['duplicate'], 'and once more');
+        self::assertSame($rows, $this->ledger(100));
+    }
+
     public function testAnEarlyRefundWithNoCurrencyRecordedIsNotGivenItsSales(): void
     {
         $this->shop('JPY');
