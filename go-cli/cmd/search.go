@@ -20,10 +20,11 @@ import (
 
 const (
 	// confidentCoverage is the share of the query's words the first result
-	// must pass to be a confident answer. At exactly three words of four a
-	// first result was right 7 times in 26 and stood for 5 of 30 requests no
-	// command does, so three quarters itself is not enough. When it was, on 137 development queries (the
-	// UI's page names, ways of asking for Spy, the agent-eval asks, phrasings
+	// must pass to be a confident answer. At exactly three quarters a first
+	// result was right 15 times in 34, and 13 of 90 requests no command does
+	// reached it, so three quarters itself is not enough. When it was, on 137
+	// development queries (the UI's page names, ways of asking for Spy, the
+	// agent-eval asks, phrasings
 	// written before tuning, typos, the queries search_test pins) 90 first
 	// results reach it and 84 of those are right; 30 right answers fall below
 	// it, which is why it is a flag and not a refusal. Sets sealed until

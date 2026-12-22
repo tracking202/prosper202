@@ -78,18 +78,16 @@ import (
 // no command has, and any lead from 1.15 to 1.4 prints the same 17, all
 // right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
 //
-// Then four changes, each kept for what it did on 220 requests with a
-// command (153 first before, 167 after): phrases for the 233 commands that
-// had none (commandPhrases), the nearest phrase and the opening action
-// (queryFit), and totals and people's words for groupings in
-// search_intent.go. Tried and dropped: other weights and fusion settings,
-// word pairs, a third ranked list, a standard stopword list, and more
-// phrases for commands that had some (158, and confident on 14 requests no
-// command does instead of 9). On two sets written and hashed by agents that
-// had not seen the code, each scored once: first for 39 of 71 (31 before)
-// and in the first three for 59 (45); then, with good_match's bar raised,
-// 30 of 48 (22) and 39 (30), confident on 2 of 32 requests no command does
-// (5). TestSearchHeldOutTasks: 14 and 18 (10 and 15 before).
+// Then three changes: phrases for the 232 commands that had none
+// (commandPhrases), the nearest phrase, and the opening action (queryFit). On
+// the 339 requests with a command they were chosen on, five sets, first for
+// 220 (196 before). Tried and dropped: other weights and fusion settings, word
+// pairs, a third ranked list, a standard stopword list, and more phrases for
+// commands that had some (confident on more requests no command does). On 90
+// requests written and hashed by an agent that had not seen the code, scored
+// once: of the 62 with a command, first for 34 (23) and in the first three
+// for 45 (32); confident on none of the 28 no command does (4).
+// TestSearchHeldOutTasks: 13 and 18 (11 and 15 before).
 
 type searchFieldID int
 

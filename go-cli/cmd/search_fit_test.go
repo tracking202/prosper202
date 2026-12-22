@@ -41,6 +41,21 @@ func TestQueryFitReadsTheOpeningAction(t *testing.T) {
 	}
 }
 
+// "by" and "per" ask for a breakdown, so a page the grouping names is less
+// like the request than its words alone make it.
+func TestQueryFitCountsAGroupingAsAWord(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	c := buildBM25FCorpus(buildCommandTree(rootCmd))
+	terms := searchQueryTerms(strings.Fields("clicks campaign"))
+	plain, grouped := c.queryFit(terms, false), c.queryFit(terms, true)
+	if !(grouped["p202 campaign list"] < plain["p202 campaign list"]) {
+		t.Errorf("campaign list fits a grouped request %.3f, an ungrouped one %.3f", grouped["p202 campaign list"], plain["p202 campaign list"])
+	}
+	if len(terms) != 2 {
+		t.Errorf("the request's own words changed: %v", terms)
+	}
+}
+
 // phraseLikeness is 1 for the phrase itself, falls with each word either side
 // has alone, and is 0 with nothing shared.
 func TestPhraseLikeness(t *testing.T) {
