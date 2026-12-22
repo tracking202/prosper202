@@ -100,8 +100,9 @@ the clicks it did not reach as `retry`.
 - `conflict`: the id is stored with other contents. What is stored is kept,
   and the refusal is written to the PHP error log.
 - `tracker_unknown`: no tracking link has that `t202id`.
-- `not_the_accounts`: the campaign, landing page, redirector or rule named is
-  not one of the tracking link's account.
+- `not_the_accounts`: the campaign, landing page, rule or destination named is
+  not one of the tracking link's account. A rule or destination removed since
+  the visit is no reason: the click is stored with its id.
 - `value_refused`: the database refuses a value. The PHP error log says which.
 
 A body that is not a batch is a 400 or 422, one too large a 413, one in an

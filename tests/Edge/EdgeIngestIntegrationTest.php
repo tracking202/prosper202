@@ -412,6 +412,49 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** Editing a redirector removes rules that clicks still on their way were sent by. */
+    public function testAClickSentByARuleRemovedSinceIsStoredWithIt(): void
+    {
+        $redirector = static fn (int $rule, int $redirect): array => self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'rule_id' => $rule,
+            'redirect_id' => $redirect,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        self::row('202_rotators', [
+            'id' => 5351, 'public_id' => 5351, 'user_id' => self::OWNER, 'name' => 'r2', 'default_url' => 'https://d.example/',
+        ]);
+        self::row('202_rotators', [
+            'id' => 5352, 'public_id' => 5352, 'user_id' => self::OTHER, 'name' => 'r3', 'default_url' => 'https://d.example/',
+        ]);
+        foreach ([5391 => 5350, 5392 => 5351, 5393 => 5352] as $rule => $rotator) {
+            self::row('202_rotator_rules', [
+                'id' => $rule, 'rotator_id' => $rotator, 'rule_name' => 'x', 'splittest' => 0, 'status' => 1, 'position' => 1,
+            ]);
+            self::row('202_rotator_rules_redirects', [
+                'id' => $rule, 'rule_id' => $rule, 'weight' => '0', 'name' => '', 'redirect_url' => 'https://z.example/',
+            ]);
+        }
+        try {
+            $late = $redirector(5391, 5391);
+            self::q('DELETE FROM 202_rotator_rules WHERE id = 5391');
+            self::q('DELETE FROM 202_rotator_rules_redirects WHERE id = 5391');
+            $moved = $redirector(5392, 5392);
+            self::assertSame(['stored', 'stored'], self::statuses([$late, $moved]), self::serverLog());
+            foreach ([[$late, '5350 5391 5391'], [$moved, '5351 5392 5392']] as [$click, $route]) {
+                self::assertSame($route, self::one("SELECT CONCAT_WS(' ', rotator_id, rule_id, rule_redirect_id)"
+                    . " FROM 202_clicks_rotator WHERE click_id = {$click['id']}"));
+            }
+            foreach ([[5393, 5393, 'rule_id 5393'], [5392, 5393, 'redirect_id 5393'], [0, 5392, 'redirect_id 5392']] as [$rule, $redirect, $says]) {
+                $answer = self::send([$redirector($rule, $redirect)])[1]['data']['clicks'][0];
+                self::assertSame(['refused', 'not_the_accounts'], [$answer['status'], $answer['reason']]);
+                self::assertStringContainsString($says, $answer['message']);
+            }
+        } finally {
+            self::q('DELETE FROM 202_rotator_rules WHERE id BETWEEN 5391 AND 5393');
+            self::q('DELETE FROM 202_rotator_rules_redirects WHERE id BETWEEN 5391 AND 5393');
+        }
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {
