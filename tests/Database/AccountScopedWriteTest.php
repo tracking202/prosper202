@@ -296,7 +296,6 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_conversion_logs | conv_id = ?' => 'the row recordLocked() just inserted, by its insert id, under the click lock',
             'no user_id tie | 202_conversion_logs | conv_id = ? AND deleted = 1 AND superseded_reason IN ( \'replay\' , \'reevaluation\' ) AND superseded_by IS NULL' => 'a row read just before under the click lock `WHERE … AND user_id = ? … FOR UPDATE`, by its id',
             'no user_id tie | 202_conversion_logs | conv_id = ? AND deleted = 0 AND superseded_reason IN ( \'replay\' , \'reevaluation\' )' => 'a row read just before under the click lock `WHERE … AND user_id = ? … FOR UPDATE`, by its id',
-            'no user_id tie | 202_conversion_logs | conv_id = ? #2' => 'the rows read just before `WHERE click_id = ? AND user_id = ? … FOR UPDATE`, by their ids',
         ],
         '202-config/Conversion/RevenueUploadImporter.php' => [
             'no user_id tie | 202_conversion_uploads | batch_id = ?' => 'the upload batch this import inserted for the account, by its insert id',
@@ -307,7 +306,6 @@ final class AccountScopedWriteTest extends TestCase
         ],
         '202-config/Destinations/DestinationQueue.php' => [
             'no user_id tie | 202_destination_deliveries | delivery_id = ? AND status = \'pending\' AND attempts = ?' => 'the queue worker\'s claim of a delivery its due() read chose',
-            'no user_id tie | 202_destination_deliveries | delivery_id = ? AND status = \'pending\'' => 'the queue worker\'s own delivery, claimed above in sendDue()',
             'no user_id tie | 202_destination_deliveries | delivery_id = ?' => 'the queue worker\'s own delivery, claimed above in sendDue()',
         ],
         '202-config/Fraud/IpqsScoring.php' => [
@@ -363,11 +361,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_notification_pending | conv_id = ? AND pixel_id = ? AND destination = ? AND kind = \'reached\' AND status = \'pending\' AND attempts = 0' => 'notifications of a conversion its caller holds under the click lock for the account (onReplaced(userId, …)), read just above by conv_id',
             'no user_id tie | 202_notification_pending | notification_id = ? AND status = \'cancelled\' AND attempts = 0' => 'a notification read just above for the revived conversion, which its caller holds under the click lock',
             'no user_id tie | 202_notification_pending | conv_id = ? AND pixel_id = ? AND destination = ? AND kind = \'reached\' AND status = \'pending\' AND attempts = 0 #2' => 'notifications of a conversion its caller holds under the click lock for the account, read just above by conv_id',
-            'no user_id tie | 202_notification_pending | notification_id = ? AND status = \'pending\' AND attempts = ?' => 'the outbox worker\'s hold (consent withheld) of a notification its due read chose',
-            'no user_id tie | 202_notification_pending | notification_id = ? AND status = \'pending\' AND attempts = ? #2' => 'the outbox worker\'s claim of a notification its due read chose',
-            'no user_id tie | 202_notification_pending | notification_id = ?' => 'the outbox worker\'s own notification, claimed above',
-            'no user_id tie | 202_notification_pending | notification_id = ? #2' => 'the outbox worker\'s own notification, claimed above',
-            'no user_id tie | 202_notification_pending | notification_id = ? #3' => 'a notification read just above for a conversion its caller holds under the click lock',
+            'no user_id tie | 202_notification_pending | notification_id = ?' => 'a notification read just above for a conversion its caller holds under the click lock',
         ],
         '202-config/OfflineConversion/FeedStore.php' => [
             'no user_id tie | 202_offline_conversion_feeds | feed_id = ?' => self::R_CREDENTIAL,
@@ -461,7 +455,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 143;
+    private const REVIEWED_CEILING = 137;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
