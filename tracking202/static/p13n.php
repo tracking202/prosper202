@@ -10,7 +10,7 @@ declare(strict_types=1);
  * in a query string lands in web-server / proxy / CDN / browser-history logs
  * and it is a 30-day bearer capability (the bundled LP snippet has always
  * POSTed). Responds with the personalization payload as JSON, or `{}` — and
- * `{}` looks identical for GET delivery / unknown token / expired token /
+ * `{}` looks identical for GET delivery / unknown token / expired token / a refusal /
  * disabled feature / rate limit / internal error, so the endpoint is not an
  * oracle. Tokens are random 256-bit bearer capabilities; on first use the
  * payload is sealed and replays return the sealed snapshot only (see
@@ -37,7 +37,7 @@ $emptyResponse = static function (): never {
 // Body-only delivery: a token in a GET query string would be captured by
 // ordinary request logging, and it's the full replay capability.
 $token = isset($_POST['token']) && is_scalar($_POST['token']) ? trim((string) $_POST['token']) : '';
-if ($token === '') {
+if ($token === '' || \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET, $_POST)) {
     $emptyResponse();
 }
 
