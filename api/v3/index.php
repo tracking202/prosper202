@@ -30,6 +30,8 @@ use Api\V3\Support\AgentGuardGate;
 use Api\V3\Support\PathId;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
+use Api\V3\Support\StagedChangePeople;
+use Api\V3\Support\StagedChangeRecord;
 
 // ─── Security headers ────────────────────────────────────────────────
 header('X-Content-Type-Options: nosniff');
@@ -2430,11 +2432,37 @@ try {
         $r->post('/check', fn() => $make()->check($payload));
     });
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard) {
+    // The record a proposal is about, read in the PROPOSER's account by the
+    // routes this API serves, whose own checks run against the reader. Only
+    // a GET, a delete's preview or a route that previews is ever run here.
+    $stagedRecord = static fn (int $proposerId): StagedChangeRecord => new StagedChangeRecord(
+        $auth,
+        static function (string $m, string $p, array $body, string $as) use ($buildRouters, $writePreviewRouter, $proposerId): mixed {
+            $previews = $as === 'dry_run' && $writePreviewRouter->match($m, $p) !== null;
+            if (!($as === 'get' && $m === 'GET') && !($as === 'delete_preview' && $m === 'DELETE') && !$previews) {
+                return null;
+            }
+            $routers = $buildRouters($body, $previews ? ['dry_run' => '1'] : [], $proposerId);
+            $route = $routers['router']->match($m, $p);
+            $handled = $as === 'delete_preview' ? $routers['preview']->match($m, $p) : $route;
+            if ($route === null || $handled === null) {
+                return null;
+            }
+            foreach ($route['middleware'] as $mw) {
+                $mw();
+            }
+            $answer = ($handled['handler'])($handled['pathParams']);
+
+            return is_array($answer) ? ($answer['data'] ?? null) : null;
+        }
+    );
+
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $db) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
+        $r->get('/{id}/review', fn($ctx) => $stagedChanges()->review((string)$ctx['id'], $stagedRecord, new StagedChangePeople($db)));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
@@ -2465,7 +2493,9 @@ try {
                             $agentGuard->release($proposerId);
                         }
                     }
-                }
+                },
+                $payload,
+                $stagedRecord
             );
         });
     });
@@ -2692,6 +2722,16 @@ try {
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
+        if (!$signedInBySession) {
+            // A person proposing on their own page needs no notice of it.
+            \Prosper202\Proposals\ProposalNotices::noteStaged(
+                $db,
+                $userId,
+                (string) $response['data']['change_id'],
+                (int) $response['data']['expires_at_epoch'],
+                time()
+            );
+        }
     } else {
         // Run middleware stack
         foreach ($match['middleware'] as $mw) {

@@ -1033,7 +1033,7 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   runs a Maxx-only MCP server on Maxx itself; both reach the same sites and
   experiments.
 - With `--staged`, a write returns a change id and changes nothing; you apply
-  it with `p202 change apply <id>`. The assistant is not offered the apply and
+  it with `p202 change apply <id>`, or on Account › Proposed changes. The assistant is not offered the apply and
   discard tools.
 - A redirector's rules are one tool, `rotator_set_rules` (`p202 rotator
   set-rules`): it takes the whole rule set as a JSON list, as `rotator_get`
@@ -1054,7 +1054,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 For claude.ai and other hosted AI apps, Tracking202 runs an MCP server at
 `https://mcp.tracking202.com/mcp`. You add that address as a connector, then
 sign in and approve the connection on your own install (Prosper202 1.9.78 or
-later, on https), choosing read only, propose changes, or read and change. Under Advanced,
+later, on https), choosing read only, propose changes (from 1.9.82 each waits
+on Account › Proposed changes), or read and change. Under Advanced,
 "Also read my customers' records" (off unless ticked, from 1.9.81) lets it read
 Customer LTV too, which carries each customer's name, email, phone and
 address; without it, it still reads payback and LTV:CAC per traffic source

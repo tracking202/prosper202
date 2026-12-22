@@ -16131,7 +16131,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [staged, applying, applied, discarded]
+            enum: [staged, applying, applied, discarded, apply_interrupted]
         - name: all
           in: query
           schema:
@@ -16157,6 +16157,39 @@ paths:
         "404":
           description: Not found
 
+  /staged-changes/{changeId}/review:
+    parameters:
+      - $ref: "#/components/parameters/changeId"
+    get:
+      tags: [StagedChanges]
+      summary: Get a staged change in words, against its record now
+      description: |
+        What Account › Proposed changes shows: who proposed the change, the
+        record's name, and each field it sends with the value now and the
+        value after. Own changes, or any as admin. Requires
+        `staged-changes:read` and the read scope of the change's area.
+
+        `shown` is a digest of the change and of the record as read here.
+        Send it with the apply, and the apply is refused when either has
+        moved on since. It is null once the change is decided or expired:
+        the record is not compared then. Names and values are the words of
+        whoever wrote them.
+      operationId: reviewStagedChange
+      responses:
+        "200":
+          description: The change, who proposed it, and what it would do
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StagedChangeReview"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /staged-changes/{changeId}/apply:
     parameters:
       - $ref: "#/components/parameters/changeId"
@@ -16171,13 +16204,32 @@ paths:
         a change whose area cannot be told requires `write` for every area.
         The staged→applied transition is atomic; a concurrent second apply
         gets 409. A failed apply returns the change to staged with the
-        error recorded.
+        error recorded. With `shown`, from GET /staged-changes/{changeId}/review,
+        the apply is refused with 409 and `details.reason`
+        `changed_since_shown` when the change or its record is no longer
+        what that review showed; the change stays staged.
       operationId: applyStagedChange
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                shown:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The `shown` of the review this approval is of
       responses:
         "200":
           description: The applied change and the write's result
         "409":
-          description: Not staged, expired, or applied concurrently
+          description: >-
+            Not staged, expired, applied concurrently, or (with `shown`)
+            changed since it was shown
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /staged-changes/{changeId}/discard:
     parameters:
@@ -26942,6 +26994,97 @@ components:
           $ref: "#/components/schemas/Pagination"
 
     # ── Click filter ───────────────────────────────────────────────────
+
+    StagedChangeReview:
+      type: object
+      required: [change, proposed_by, decided_by, review, shown]
+      properties:
+        change:
+          type: object
+          description: The staged change, as GET /staged-changes/{changeId} answers it
+        proposed_by:
+          type: object
+          properties:
+            user_id: {type: integer}
+            user_name: {type: string, nullable: true}
+            by:
+              type: string
+              enum: [api_key, ai_connection, removed_key, session]
+              description: What sent it; `removed_key` is a key that no longer exists
+            key_label: {type: string, nullable: true}
+            key:
+              type: string
+              nullable: true
+              description: The key's first characters and a mask, never the key
+        decided_by:
+          type: object
+          nullable: true
+          properties:
+            user_id: {type: integer}
+            user_name: {type: string, nullable: true}
+        review:
+          type: object
+          properties:
+            action: {type: string, example: Change}
+            noun: {type: string, example: campaign}
+            record_name: {type: string, nullable: true}
+            record_state:
+              type: string
+              enum: [read, new, gone, unavailable, closed]
+              description: >-
+                `new` is a record that does not exist yet, `gone` one that no
+                longer does, `unavailable` one that could not be read, and
+                `closed` a decided or expired change, whose record is not
+                compared
+            note:
+              type: string
+              nullable: true
+              description: Why the record could not be read, or what the delete does beyond it
+            about:
+              type: array
+              description: The other records the write's path names, such as the redirector a rule is of or the role a user is given
+              items:
+                type: object
+                properties:
+                  field: {type: string}
+                  label: {type: string}
+                  value: {type: string}
+            changes:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: {type: string}
+                  label: {type: string}
+                  old: {type: string, nullable: true}
+                  new: {type: string, nullable: true}
+                  old_known:
+                    type: boolean
+                    description: False when the record's answer does not carry the field, so `old` says nothing
+                  same: {type: boolean}
+            removed:
+              type: array
+              description: What a delete takes from the record itself
+              items:
+                type: object
+                properties:
+                  field: {type: string}
+                  label: {type: string}
+                  value: {type: string, nullable: true}
+            also:
+              type: array
+              description: Other records the write touches
+              items:
+                type: object
+                properties:
+                  what: {type: string}
+                  count: {type: integer}
+                  effect: {type: string}
+                  names: {type: array, items: {type: string}}
+        shown:
+          type: string
+          nullable: true
+          description: Sent back with the apply, refuses it when the change or its record moved on
 
     AgentGuardPolicy:
       type: object

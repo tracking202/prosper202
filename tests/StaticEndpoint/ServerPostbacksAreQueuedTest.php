@@ -227,7 +227,7 @@ final class ServerPostbacksAreQueuedTest extends TestCase
             $read++;
             $t = self::tokens((string) file_get_contents(self::ROOT . $file));
             foreach ($t as $i => $token) {
-                if (strcasecmp($token[1], 'sendDue') === 0 && ($t[$i + 1][1] ?? null) === '(') {
+                if (strcasecmp($token[1], 'sendDue') === 0 && ($t[$i + 1][1] ?? null) === '(' && strcasecmp($t[$i - 1][1] ?? '', 'function') !== 0) {
                     $sending[] = $file . ':' . $token[2];
                 }
             }

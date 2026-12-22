@@ -23,7 +23,7 @@ var changeCmd = &cobra.Command{
 
 var changeListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List staged changes (yours; --all for every user's, admin only)",
+	Short: "List staged changes (yours; --all: every user's, admin only)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -46,7 +46,7 @@ var changeListCmd = &cobra.Command{
 
 var changeShowCmd = &cobra.Command{
 	Use:   "show <change_id>",
-	Short: "Show one staged change, including its payload and preview",
+	Short: "Show one staged change with its payload and preview",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -63,7 +63,7 @@ var changeShowCmd = &cobra.Command{
 
 var changeApplyCmd = &cobra.Command{
 	Use:   "apply <change_id>",
-	Short: "Apply a staged change (performs the recorded write)",
+	Short: "Apply a staged change (makes the recorded write)",
 	Long: "Apply a staged change. This performs the recorded write, re-validated on the\n" +
 		"server against current state and this key's authorization — a propose-only\n" +
 		"(`stage`-scoped) key cannot apply; the applier needs the write scope for the\n" +

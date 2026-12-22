@@ -106,6 +106,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: Click filtering (the checks, the repeat window, the address list, testing an address) | `/users/{id}/click-filter` | `p202 click-filter get/set/list/test` | ✅ |
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
+| Account › Proposed changes (each proposal in words, approve, discard) | `/staged-changes`, `/staged-changes/{id}/review`, `/staged-changes/{id}/apply`, `/staged-changes/{id}/discard` | `p202 change list/show/apply/discard` | ◐ the notice of a new proposal is set on the page |
 | Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
@@ -128,8 +129,8 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 
 ## Not on any page
 
-What the CLI and API add that the UI has no page for: staged changes
-(`--staged`, `p202 change …`), dry-run previews of every delete and Update
+What the CLI and API add that the UI has no page for: staging a write
+(`--staged`), dry-run previews of every delete and Update
 write, idempotent creates, `p202 sync`/`diff`/`export`/`import` across
 servers, forecasts and forecast events, goals evaluation, the change feed,
 `p202 commands --brief`, `p202 search` and `p202 commands --json` for

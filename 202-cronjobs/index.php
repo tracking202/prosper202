@@ -1103,6 +1103,17 @@ function RunSecondsCronjob()
             error_log('Notification outbox failed: ' . $e->getMessage());
         }
 
+        // Changes proposed since the last notice, for the users who asked to
+        // be told: Slack's joins the queue below, email goes out here.
+        try {
+            $proposals = \Prosper202\Proposals\ProposalNotices::forInstall($db, $_SERVER, dirname(__DIR__))->sendDue(time());
+            if ($proposals > 0) {
+                echo 'Proposed-change notices: ' . (int) $proposals . '<br>';
+            }
+        } catch (\Throwable $e) {
+            error_log('Proposed-change notices failed: ' . $e->getMessage());
+        }
+
         // Slack notices the pages queued (Prosper202\Notifications\SlackNoticeQueue),
         // claimed as the outbox's rows are and retried with its backoff.
         try {

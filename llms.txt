@@ -13,7 +13,7 @@ It is source-available under the Business Source License 1.1 (see LICENSE). The 
 
 ## What an AI app can and cannot do
 
-- Proposals: under `--staged`, `p202 mcp install`'s default, or the hosted connector's "propose changes", a write is recorded as a proposal with a change id instead of running. A person reviews it with `p202 change list` and `p202 change show` and applies it with `p202 change apply`, which re-runs the write under the applier's own key. A propose-only key cannot make the writes it proposes.
+- Proposals: under `--staged`, `p202 mcp install`'s default, or the hosted connector's "propose changes", a write is recorded as a proposal with a change id instead of running. A person reviews it with `p202 change list` and `p202 change show` and applies it with `p202 change apply`, or approves it on Account › Proposed changes (from 1.9.82), which re-runs the write under the applier's own key. A propose-only key cannot make the writes it proposes.
 - Scoped keys: an API key can be limited to reading, proposing or writing, per area (campaigns, trackers, reports, conversions and others). A scoped key cannot make a broader key. A hosted connection never gets access to users, system settings or sync, and reads customer records only when you tick "Also read my customers' records".
 - AI agent limits (from 1.9.81): Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign spend caps, limits on how far one change moves a budget or bid, approval rules, a kill switch and a spend-spike check, with a log of every decision.
 

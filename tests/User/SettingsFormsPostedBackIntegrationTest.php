@@ -363,6 +363,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             ['202-account/benchmarks.php', []],
             ['202-account/user-management.php', ['edit_user_id' => (string) self::EDITED]],
             ['202-account/agent-limits.php', []],
+            ['202-account/proposed-changes.php', []],
         ];
         $problems = [];
         $posted = [];

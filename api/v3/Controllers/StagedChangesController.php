@@ -11,7 +11,11 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ServerStateStore;
+use Api\V3\Support\StagedChangePeople;
+use Api\V3\Support\StagedChangeRecord;
+use Api\V3\Support\StagedChangeReview;
 
 /**
  * Staged writes: the model (or any caller) proposes an operator-surface
@@ -261,6 +265,45 @@ final class StagedChangesController
     }
 
     /**
+     * The change with what a person approves it by: who proposed it, what it
+     * does in words, the record as it is now, and `shown`, which an apply
+     * carries back so it is refused when either has moved on.
+     *
+     * @param callable(int): StagedChangeRecord $recordOf the reader of a proposer's records
+     */
+    public function review(string $changeId, callable $recordOf, StagedChangePeople $people): array
+    {
+        $change = $this->requireVisibleChange($changeId);
+        if (!$this->keyReads($change)) {
+            throw new NotFoundException('Staged change not found');
+        }
+        $record = $recordOf((int)$change['created_by']);
+        $open = ($change['status'] ?? '') === self::STATUS_STAGED && time() <= (int)($change['expires_at_epoch'] ?? 0);
+        // Naming a decided change's record is not worth asking OpenAI or Maxx.
+        $current = $open || !in_array(self::changeArea($change), ['ad-connections', 'maxx'], true) ? $record->read($change) : null;
+        $name = null;
+        if (!$open || $current === null) {
+            // What a decided change's record holds now is not what the change
+            // was decided against: only its name is taken from it.
+            $kept = is_array($change['preview'] ?? null) ? ($change['preview']['record'] ?? null) : null;
+            $name = StagedChangeReview::nameOf(is_array($current['record'] ?? null) ? $current['record'] : (is_array($kept) ? $kept : []));
+            $current = ['state' => 'closed', 'record' => null, 'note' => null, 'changes' => [], 'also' => null];
+        }
+        $review = StagedChangeReview::build($change, $current, $record->nameAt(...));
+        if (!$open && $review['record_name'] === null) {
+            $review['record_name'] = $name;
+        }
+
+        return ['data' => [
+            'change' => $this->present($change),
+            'proposed_by' => $people->proposer($change),
+            'decided_by' => $people->decider($change),
+            'review' => $review,
+            'shown' => $open ? StagedChangeReview::digest($change, $current) : null,
+        ]];
+    }
+
+    /**
      * Whether this key may read what a change records. Its payload and
      * preview show the write, so a key that may not read the change's area
      * (one made for an AI connection reaches only its tools' areas) does not
@@ -331,9 +374,18 @@ final class StagedChangesController
      *        The write is performed as the proposer so it lands in the
      *        account that proposed it; authorization still runs against the
      *        applier inside the dispatched route.
+     * @param array<array-key, mixed> $payload `shown`, the digest review() answered, when the caller showed it
+     * @param ?callable(int): StagedChangeRecord $recordOf review()'s, for comparing with it
      */
-    public function apply(string $changeId, callable $dispatch): array
+    public function apply(string $changeId, callable $dispatch, array $payload = [], ?callable $recordOf = null): array
     {
+        PayloadKeys::refuseUnknown($payload, ['shown'], 'an apply');
+        $shown = $payload['shown'] ?? null;
+        if (array_key_exists('shown', $payload) && (!is_string($shown) || preg_match('/^[0-9a-f]{64}$/D', $shown) !== 1)) {
+            throw new ValidationException('Validation failed', [
+                'shown' => 'The `shown` value GET /staged-changes/{id}/review answered, 64 hexadecimal characters.',
+            ]);
+        }
         $change = $this->requireVisibleChange($changeId);
         $ownerId = (int)$change['created_by'];
 
@@ -393,6 +445,10 @@ final class StagedChangesController
                 'Change %s has a malformed stored payload and cannot be applied — discard it and stage the write again.',
                 $changeId
             ));
+        }
+
+        if ($shown !== null) {
+            $this->requireAsShown($change, $shown, $recordOf);
         }
 
         try {
@@ -479,6 +535,40 @@ final class StagedChangesController
                 'result' => $result,
             ],
         ];
+    }
+
+    /**
+     * Refuses an apply of something else than its approver was shown. The
+     * change is claimed by now, so it goes back to staged either way.
+     */
+    private function requireAsShown(array $change, string $shown, ?callable $recordOf): void
+    {
+        $changeId = (string)$change['change_id'];
+        try {
+            if ($recordOf === null) {
+                throw new \LogicException('An apply that carries what was shown needs the record to compare with.');
+            }
+            $same = hash_equals(StagedChangeReview::digest($change, $recordOf((int)$change['created_by'])->read($change)), $shown);
+        } catch (\Throwable $e) {
+            $this->putBack((int)$change['created_by'], $changeId, 'the record could not be read, so nothing was applied');
+            throw $e;
+        }
+        if (!$same) {
+            $this->putBack((int)$change['created_by'], $changeId, null);
+            throw new ConflictException(
+                'The record has changed since you were shown this change, so nothing was applied. Look at it again, then decide.',
+                ['reason' => 'changed_since_shown', 'change_id' => $changeId]
+            );
+        }
+    }
+
+    private function putBack(int $ownerId, string $changeId, ?string $error): void
+    {
+        $this->store->updateStagedChange($ownerId, $changeId, static function (array $current) use ($error): array {
+            $current['status'] = self::STATUS_STAGED;
+            $current['last_error'] = $error ?? $current['last_error'] ?? null;
+            return $current;
+        });
     }
 
     public function discard(string $changeId): array
