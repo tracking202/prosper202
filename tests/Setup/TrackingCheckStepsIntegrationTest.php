@@ -6,6 +6,8 @@ namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionWorker;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TestAccount;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
@@ -143,6 +145,7 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             'a login in front' => [['status' => 401], 'HTTP 401 instead of a redirect to the offer. A password, firewall'],
             'a page instead of a redirect' => [['status' => 200], 'HTTP 200 instead of a redirect'],
             'another site' => [['status' => 301, 'location' => 'https://parked.example/?subid=5'], 'redirected to parked.example instead of the test offer'],
+            'a host that is no text' => [['status' => 301, 'location' => "https://caf\xe9.example/"], 'redirected to another address instead'],
             'an offer without its SubID' => [['status' => 302, 'location' => TestFixtures::OFFER], 'received no SubID'],
             'a SubID that is no click id' => [['status' => 302, 'location' => TestFixtures::OFFER . '12abc'], 'received no SubID'],
         ];
@@ -171,6 +174,52 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             return ['status' => 403];
         });
         $this->assertStoppedAt('postback', 'HTTP 403. The postback token is wrong.', $result);
+    }
+
+    /** @return array<string, array{0: PostbackAuthMode, 1: string, 2: string}> */
+    public static function credentials(): array
+    {
+        return ['the token' => [PostbackAuthMode::TOKEN, 'token_sealed', 'postback token'], 'the signing secret' => [PostbackAuthMode::SIGNED, 'secret_sealed', 'postback signing secret']];
+    }
+
+    /** @dataProvider credentials */
+    public function testACredentialThatCannotBeReadFailsTheCheckAndIsLeftAsItIs(PostbackAuthMode $mode, string $column, string $name): void
+    {
+        (new PostbackAuthStore(new Connection(self::$db)))->setMode(self::USER, $mode, time());
+        self::exec("UPDATE 202_postback_auth SET $column = CONCAT('v1.', TO_BASE64(REPEAT('x', 60))) WHERE user_id = " . self::USER);
+        $stored = self::storedCredentials();
+        $this->assertStoppedAt('postback', 'Your ' . $name . ' is saved but cannot be read', self::check(self::recordedClick(...)));
+        self::assertSame($stored, self::storedCredentials(), 'a check replaced a credential the networks hold');
+    }
+
+    /** The one the mode does not ask for is no part of the check, and an account in mode off presents none. */
+    public function testACredentialTheModeDoesNotAskForIsLeftAlone(): void
+    {
+        foreach ([[PostbackAuthMode::TOKEN, 'secret_sealed'], [PostbackAuthMode::OFF, 'token_sealed']] as [$mode, $column]) {
+            self::cleanUp();
+            (new PostbackAuthStore(new Connection(self::$db)))->setMode(self::USER, $mode, time());
+            self::exec("UPDATE 202_postback_auth SET $column = 'v1.unreadable' WHERE user_id = " . self::USER);
+            $stored = self::storedCredentials();
+            self::assertSame('passed', self::conversionCheck('1.00', true)['status'], $mode->value);
+            self::assertSame($stored, self::storedCredentials(), $mode->value);
+        }
+    }
+
+    public function testAnAccountThatNeverHadATokenGetsOneAndKeepsIt(): void
+    {
+        self::assertSame('passed', self::conversionCheck('1.00', true)['status']);
+        $stored = self::storedCredentials();
+        self::assertNotNull($stored['token_sealed']);
+        self::exec('DELETE FROM 202_clicks WHERE user_id = ' . self::TEST_ACCOUNT);
+        self::exec('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::TEST_ACCOUNT);
+        self::assertSame('passed', self::conversionCheck('1.00', true)['status']);
+        self::assertSame($stored, self::storedCredentials());
+    }
+
+    /** @return array<string, ?string> */
+    private static function storedCredentials(): array
+    {
+        return (array) self::$db->query('SELECT auth_mode, token_sealed, previous_token_sealed, secret_sealed, previous_secret_sealed FROM 202_postback_auth WHERE user_id = ' . self::USER)->fetch_assoc();
     }
 
     public function testA200WithNoConversionBehindItFails(): void

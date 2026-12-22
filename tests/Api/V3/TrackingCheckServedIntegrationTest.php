@@ -303,6 +303,20 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame($before, self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT));
     }
 
+    /** The networks hold the token: a check that made another would cut them all off. */
+    public function testATokenThatCannotBeReadIsNotReplaced(): void
+    {
+        self::requireScratch();
+        self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::USER . ", auth_mode = 'token', updated_at = " . time());
+        self::request('GET', '/conversions/postback-code', self::$keys['plain']);
+        self::q("UPDATE 202_postback_auth SET token_sealed = 'v1.unreadable' WHERE user_id = " . self::USER);
+        $stored = self::$db->query('SELECT * FROM 202_postback_auth WHERE user_id = ' . self::USER)->fetch_assoc();
+        [$status, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
+        self::assertSame([200, 'failed', 'postback'], [$status, $body['data']['status'], $body['data']['failed_step']], $raw . $this->serverLog());
+        self::assertStringContainsString('cannot be read', $body['data']['steps'][2]['message']);
+        self::assertSame($stored, self::$db->query('SELECT * FROM 202_postback_auth WHERE user_id = ' . self::USER)->fetch_assoc());
+    }
+
     public function testTheSeventhCheckInAMinuteIsRefused(): void
     {
         self::requireScratch();

@@ -156,6 +156,44 @@ final class PostbackAuthStore
     }
 
     /**
+     * The settings a request for the account presents, for a caller that
+     * hands no credential out (a tracking check): with the one the mode asks
+     * for, made when the account never had any. Unlike ensureCredentials(),
+     * one that is stored and cannot be read is left as it is, and throws:
+     * the networks still hold it, and it works again once its key is back.
+     *
+     * @throws UnreadableCredential
+     */
+    public function presentable(int $userId, int $now): PostbackAuthSettings
+    {
+        $required = $this->requirement($userId, $now);
+        $needed = match ($required->mode) {
+            PostbackAuthMode::OFF => null,
+            PostbackAuthMode::TOKEN => PostbackCredential::TOKEN,
+            PostbackAuthMode::SIGNED => PostbackCredential::SIGNING_SECRET,
+        };
+        if ($needed === null) {
+            return $required;
+        }
+
+        return $this->conn->transaction(function () use ($userId, $now, $needed): PostbackAuthSettings {
+            $row = $this->lockRow($userId, $now);
+            [$current, , $previous] = self::COLUMN[$needed->value];
+            $row[$previous] = null; // only the current one is presented
+            if (($row[$current] ?? null) === null) {
+                $this->writeCredential($userId, $needed, self::generate($needed), null, null, $now, $now);
+                $row = $this->row($userId, true) ?? throw new \RuntimeException(
+                    'The postback settings of account ' . $userId . ' were written but cannot be read back'
+                );
+            } elseif (self::tryOpen($row[$current], $this->loadKey(), $userId, $needed) === null) {
+                throw new UnreadableCredential($needed);
+            }
+
+            return $this->fromRow($userId, $row, [$needed], $now);
+        });
+    }
+
+    /**
      * A new token or signing secret. With $graceSeconds above 0 the one it
      * replaces keeps working that long, so the URLs or the senders already
      * using it can be moved one by one; with 0 it stops at once (one that
