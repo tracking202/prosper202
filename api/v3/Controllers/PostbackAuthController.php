@@ -40,6 +40,8 @@ final class PostbackAuthController
 {
     public const MAX_GRACE_HOURS = PostbackAuthStore::MAX_GRACE_SECONDS / 3600;
     public const DEFAULT_GRACE_HOURS = PostbackAuthStore::DEFAULT_GRACE_SECONDS / 3600;
+    /** The keys a rotation's body may hold, for the account's credentials and a saved postback's. */
+    public const ROTATION_KEYS = ['credential', 'grace_hours'];
 
     public function __construct(private readonly \mysqli $db, private readonly int $userId)
     {
@@ -96,6 +98,7 @@ final class PostbackAuthController
      */
     public function rotate(array $payload, ?int $now = null): array
     {
+        PayloadKeys::refuseUnknown($payload, self::ROTATION_KEYS, 'a postback credential rotation');
         [$credential, $grace] = self::rotation($payload);
         $now ??= time();
 
@@ -110,7 +113,7 @@ final class PostbackAuthController
      */
     public static function rotation(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, ['credential', 'grace_hours'], 'a postback credential rotation');
+        PayloadKeys::refuseUnknown($payload, self::ROTATION_KEYS, 'a postback credential rotation');
         $errors = [];
         $credential = PostbackCredential::TOKEN;
         if (array_key_exists('credential', $payload)) {

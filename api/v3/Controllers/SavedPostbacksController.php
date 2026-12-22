@@ -59,6 +59,7 @@ final class SavedPostbacksController
      */
     public function create(array $payload, ?int $now = null): array
     {
+        PayloadKeys::refuseUnknown($payload, ['name', 'mode'], 'a saved postback');
         [$name, $mode] = self::fields($payload, true);
         $now ??= time();
         $made = $this->refusingProblems(fn (): SavedPostback => $this->store()->create($this->userId, (string) $name, $mode, $this->userId, 'api', $now));
@@ -72,6 +73,7 @@ final class SavedPostbacksController
      */
     public function update(int $id, array $payload, ?int $now = null): array
     {
+        PayloadKeys::refuseUnknown($payload, ['name', 'mode'], 'a saved postback');
         [$name, $mode, $follow] = self::fields($payload, false);
         $now ??= time();
         $written = $this->refusingProblems(fn (): ?SavedPostback => $this->store()->update($this->userId, $id, $name, $mode, $now, $follow));
@@ -85,6 +87,7 @@ final class SavedPostbacksController
      */
     public function rotate(int $id, array $payload, ?int $now = null): array
     {
+        PayloadKeys::refuseUnknown($payload, PostbackAuthController::ROTATION_KEYS, 'a postback credential rotation');
         [$credential, $grace] = PostbackAuthController::rotation($payload);
         $now ??= time();
         $written = $this->store()->rotate($this->userId, $id, $credential, $grace, $this->userId, 'api', $now);
@@ -238,7 +241,6 @@ final class SavedPostbacksController
      */
     private static function fields(array $payload, bool $creating): array
     {
-        PayloadKeys::refuseUnknown($payload, ['name', 'mode'], 'a saved postback');
         $errors = [];
         $name = $payload['name'] ?? null;
         if (($creating || array_key_exists('name', $payload)) && !is_string($name)) {
