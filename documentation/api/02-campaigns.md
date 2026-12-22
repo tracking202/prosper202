@@ -11,6 +11,7 @@ Manage campaigns.
 | `POST` | `/campaigns` | Create a campaign |
 | `PUT` | `/campaigns/{id}` | Update a campaign |
 | `DELETE` | `/campaigns/{id}` | Delete a campaign |
+| `POST` | `/campaigns/setup` | Create a campaign with its category, account, landing page and link |
 | `POST` | `/campaigns/{id}/clone` | Copy a campaign's settings into a new one |
 | `POST` | `/campaigns/bulk-upsert` | Bulk create/update campaigns |
 
@@ -71,6 +72,65 @@ curl -X POST https://your-domain.com/api/v3/campaigns \
     "aff_network_id": 3
   }'
 ```
+
+## Set Up a Campaign and Its Link
+
+`POST /campaigns/setup` takes the parts of a tracking link and answers the
+link. Each part is the id of one of yours, or an object with the fields its own
+`POST` takes for a new one:
+
+| Part | A new one is | Required |
+| ---- | ------------ | -------- |
+| `aff_network` | a category (`POST /aff-networks`) | With a new campaign |
+| `ppc_account` | a traffic source account (`POST /ppc-accounts`), on a traffic source you already have | No |
+| `campaign` | a campaign (`POST /campaigns`) | Yes |
+| `landing_page` | a simple landing page (`POST /landing-pages`); without it the link is direct | No |
+| `tracker` | the tracker (`POST /trackers`): `click_cpc` or `click_cpa`, `click_cloaking`, `text_ad_id`. Always new, never an id | No |
+
+The setup fills in the ids that join the parts, so a part that sends one
+(`campaign.aff_network_id`, `landing_page.aff_campaign_id`, the tracker's) is a
+`422`. A landing page named by id must be one of the campaign's, and a category
+sent beside a campaign's id must be the campaign's own. A refused field is
+named by its part: `landing_page.landing_page_url`.
+
+Everything new is created in one transaction: a failure in any part leaves
+nothing behind. Send an `Idempotency-Key` so a retry after a lost answer
+replays it.
+
+```bash
+curl -X POST "https://your-domain.com/api/v3/campaigns/setup" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Idempotency-Key: spring-setup" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "aff_network": 3,
+    "ppc_account": {"ppc_account_name": "Spring", "ppc_network_id": 5},
+    "campaign": {"aff_campaign_name": "Offer", "aff_campaign_url": "https://offer.example/?s=[[subid]]", "aff_campaign_payout": 12},
+    "landing_page": {"landing_page_nickname": "Page A", "landing_page_url": "https://lp.example/a"},
+    "tracker": {"click_cpc": 0.25}
+  }'
+```
+
+It answers `201`. `created` names the new parts, each with its record; a part
+named by id is answered by that id. `link` is what `GET /trackers/{id}/url`
+answers:
+
+```json
+{"data": {"created": ["ppc_account", "campaign", "landing_page", "tracker"],
+          "aff_network": {"aff_network_id": 3},
+          "campaign": {"aff_campaign_id": 42, "aff_campaign_name": "Offer"},
+          "link": {"tracker_id": 9, "direct_url": "https://lp.example/a?t202id=391"}}}
+```
+
+(Shortened.) `?dry_run=1` answers `200` with `would_create` and the records as
+they would be stored, `null` for the ids and the link, which only a real run
+gives. It makes the records and rolls them back, so it finds everything the
+setup would refuse. `?staged=1` records it as a proposal with that preview.
+
+The role needs `access_to_setup_section`. The key needs write scope on
+`campaigns` and on each kind of record it creates (`aff-networks`,
+`ppc-accounts`, `landing-pages`, `trackers`). Since 1.9.82, advertised as
+`features.campaign_setup`.
 
 ## Clone a Campaign
 

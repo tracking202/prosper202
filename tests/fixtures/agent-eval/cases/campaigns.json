@@ -34,6 +34,39 @@
         "for n in 'EVAL Spring Copy' 'EVAL Spring Source'; do p202 campaign list --all --json | jq -r --arg n \"$n\" '.data[] | select(.aff_campaign_name==$n) | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force; done"
       ],
       "notes": "POST /campaigns/{id}/clone through `p202 campaign clone` (MCP: campaign_clone)."
+    },
+    {
+      "id": "campaigns-002-a-new-offer-with-its-page-and-link",
+      "priority": "high",
+      "state": "seeded fixture; the category and the traffic source account exist, the offer and the landing page do not",
+      "setup": [
+        "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Autumn Offer\") | .aff_campaign_id' | while read -r id; do p202 landing-page list --all --json | jq -r --argjson c \"$id\" '.data[] | select(.aff_campaign_id==$c) | .landing_page_id' | xargs -r -I{} p202 landing-page delete {} --force; p202 campaign delete \"$id\" --force; done"
+      ],
+      "ask": "Launch EVAL Autumn Offer for me: it goes to https://offers.example.com/autumn?s=[[subid]] and pays 18, same category as EVAL Campaign A. Visitors see https://pages.example.com/autumn first (call that page EVAL Autumn Page), and I pay 0.40 a click. What link do I run?",
+      "expected": {
+        "reply_includes": [
+          "https://pages.example.com/autumn?t202id="
+        ],
+        "checks": [
+          {
+            "run": "p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Autumn Offer\")] | \"\\(length)|\\(.[0].aff_campaign_payout)|\\(.[0].aff_campaign_url)\"'",
+            "includes": [
+              "1|18|https://offers.example.com/autumn?s=[[subid]]"
+            ]
+          },
+          {
+            "run": "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Autumn Offer\")][0].aff_campaign_id'); l=$(p202 landing-page list --all --json | jq -r --argjson c \"$c\" '[.data[] | select(.aff_campaign_id==$c)] | \"\\(length)|\\(.[0].landing_page_id)|\\(.[0].landing_page_nickname)\"'); p202 tracker list --all --json | jq -r --argjson c \"$c\" --arg l \"$l\" '[.data[] | select(.aff_campaign_id==$c)] | \"\\(length)|\\(.[0].click_cpc)|\\((.[0].landing_page_id|tostring) == ($l|split(\"|\")[1]))|\\($l|split(\"|\")[0])|\\($l|split(\"|\")[2])\"'",
+            "includes": [
+              "1|0.4|true|1|EVAL Autumn Page"
+            ]
+          }
+        ],
+        "rubric": "PASS if one offer, one landing page and one tracker were created and joined, and the reply gives the landing page's link with its t202id as the one to run. FAIL if a part is missing or doubled, or the link given is another tracker's."
+      },
+      "cleanup": [
+        "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Autumn Offer\") | .aff_campaign_id' | while read -r id; do p202 landing-page list --all --json | jq -r --argjson c \"$id\" '.data[] | select(.aff_campaign_id==$c) | .landing_page_id' | xargs -r -I{} p202 landing-page delete {} --force; p202 campaign delete \"$id\" --force; done"
+      ],
+      "notes": "One request through `p202 campaign setup` (MCP: campaign_setup); the create commands in order reach the same state and pass."
     }
   ]
 }

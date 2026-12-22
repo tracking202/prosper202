@@ -570,6 +570,25 @@ try {
             $r->patch('/{id}/economics', fn($ctx) => $crud($cls)->updateEconomics(PathId::of($ctx), $payload));
         }, [$setupSection]);
 
+        // A new campaign's parts and its link, in one transaction. A key needs
+        // write scope on each kind of record it creates, as its own POST asks;
+        // the parts it names by id are answered by that id alone. ?dry_run=1
+        // answers what would be created and spends no Idempotency-Key.
+        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams, $auth): void {
+            $r->post('/setup', function () use ($crud, $idempotent, $payload, $queryParams, $auth): array {
+                $scopes = ['aff_network' => 'aff-networks', 'ppc_account' => 'ppc-accounts', 'campaign' => 'campaigns',
+                    'landing_page' => 'landing-pages', 'tracker' => 'trackers'];
+                $mayCreate = static function (string $part) use ($auth, $scopes): void {
+                    $auth->requireScope($scopes[$part] . ':write');
+                };
+                $setup = fn(bool $dryRun): array => $crud(\Api\V3\Controllers\CampaignsController::class)->setup($payload, $dryRun, $mayCreate);
+
+                return writeDryRunRequested($queryParams)
+                    ? $setup(true)
+                    : ['_status' => 201] + $idempotent('campaigns/setup', $payload, fn() => $setup(false));
+            });
+        }, [$setupSection]);
+
         // A copy of a campaign, read and written in one transaction. ?dry_run=1
         // answers the copy as it would be stored; it spends no Idempotency-Key.
         $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams) {
@@ -2079,7 +2098,7 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns[/{id}[/economics|/clone]]',
+                'campaigns'     => '/campaigns[/setup|/{id}[/economics|/clone]]',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
@@ -2250,6 +2269,7 @@ try {
     // DryRunRoutesTest holds this list to the handlers that read the flag.
     $writePreviewRouter = new Router();
     $writePreview = static fn() => true;
+    $writePreviewRouter->post('/campaigns/setup', $writePreview);
     $writePreviewRouter->post('/campaigns/{id}/clone', $writePreview);
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
@@ -2305,6 +2325,7 @@ try {
             $r->delete('/{id}', $stageable);
         });
     }
+    $stageableRouter->post('/campaigns/setup', $stageable);
     $stageableRouter->post('/campaigns/{id}/clone', $stageable);
     $stageableRouter->group('/conversions', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
@@ -2702,10 +2723,11 @@ try {
                 $stagePreview = null;
             }
         }
-        if ($method === 'POST' && preg_match('#^/campaigns/[^/]+/clone$#', $path) === 1) {
-            // The approver sees the copy as the dry run answers it, and a
-            // proposal that names no campaign, or a field there is not, is
-            // refused now. A key that may not read campaigns stages it blind.
+        if ($method === 'POST' && preg_match('#^/campaigns/(?:setup|[^/]+/clone)$#', $path) === 1) {
+            // The approver sees what would be created as the dry run answers
+            // it, and a proposal that names no campaign, or a field there is
+            // not, is refused now. A key that may not read campaigns, or not
+            // create a setup's parts, stages it blind.
             try {
                 $auth->requireScope('campaigns:read');
                 $previewed = $buildRouters($payload, ['dry_run' => '1'], $userId)['router']->match($method, $path);

@@ -222,6 +222,9 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
 		Note:  "Only the figures given change; report_bids reads them for every later answer.",
 		Words: []string{"save unit economics", "set gross margin", "set churn rate", "set order value", "campaign economics"}},
+	{Name: "campaign_setup", Command: []string{"campaign", "setup"}, Title: "Set up a campaign and its link", Kind: mcpCreate,
+		Note:  "Each part is an id or a new one's fields, never both. dry_run shows what would be created.",
+		Words: []string{"set up a whole campaign", "campaign with its landing page and link", "launch a new offer", "campaign setup wizard"}},
 
 	// Maxx, the landing page optimizer (/maxx): sites and experiments at Maxx, reached with the install's
 	// Prosper202 customer API key. Every write reaches Maxx (OpenWorld) and previews with dry_run.

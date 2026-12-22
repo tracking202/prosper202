@@ -23,7 +23,7 @@ final class ApiUsage
         ['POST', '#^/campaigns(/\d+/clone)?$#', 'aff_campaign_added'],
         ['POST', '#^/aff-networks$#', 'aff_network_added'],
         ['POST', '#^/ppc-networks$#', 'traffic_source_added'],
-        ['POST', '#^/trackers$#', 'tracker_created'],
+        ['POST', '#^/(trackers|campaigns/setup)$#', 'tracker_created'],
         ['POST', '#^/rotators$#', 'rotator_created'],
         ['POST', '#^/landing-pages$#', 'landing_page_added'],
         ['POST', '#^/text-ads$#', 'text_ad_added'],
