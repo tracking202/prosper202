@@ -156,8 +156,9 @@ final class TransactionSale
         // A goal can reuse a receipt string without being its payment.
         // Prefer the exact shared key, retaining historical direct provider
         // rows and explicit non-provider reversals of a standalone goal.
+        // A negative row is a refund that came before its sale, never a sale.
         $stmt = $conn->prepareWrite("SELECT $columns, c.dedupe_key FROM 202_conversion_logs c
-            WHERE c.user_id = ? AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL"
+            WHERE c.user_id = ? AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL AND c.click_payout >= 0"
             . self::restriction('c.source', $source) . $direct . ' ORDER BY ' . self::order('c.', $source) . ' LIMIT 1'
             . ($lockClaim ? ' FOR UPDATE' : ''));
         $shared = DedupeKey::transaction($transaction);

@@ -496,6 +496,13 @@ curl -X POST https://your-domain.com/api/v3/conversions \
 value, voids its revenue event (a compensating adjustment) and corrects the
 customer's LTV rollups, in one transaction.
 
+A refund can arrive before its sale: a negative `payout` (or a postback's
+`amount`) under a `transaction_id` the click has no conversion for. It is
+recorded as the correction it states, once per `transaction_id`, and when the
+sale arrives the sale is recorded and the refund becomes its reversal: that
+first row is deleted and the reversal takes its place, with its time and
+amount. `status: "reversed"` still needs its sale on file.
+
 A reversal nets only while the sale it reverses counts, so deleting a sale
 that has a live reversal leaves the reversal row in place but no longer
 counting, and voids the reversal's revenue event in the same transaction: a

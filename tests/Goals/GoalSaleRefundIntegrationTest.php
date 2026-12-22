@@ -175,4 +175,33 @@ final class GoalSaleRefundIntegrationTest extends TestCase
         self::assertSame(['-5.00000'], $this->takenBack());
         self::assertSame('0.00000', $this->clickState(100)['payout']);
     }
+
+    /** @dataProvider modes */
+    public function testARefundThatComesBeforeItsSaleIsTakenOffEveryPaidGoal(string $mode): void
+    {
+        $this->shop($mode, '30', '5');
+        $this->refund('ORD-1', ['payout' => '-35']);
+        self::assertSame('-35.00000', $this->clickState(100)['payout']);
+
+        $sale = [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')];
+        $this->ingest(100, $sale);
+        self::assertSame('0.00000', $this->clickState(100)['payout']);
+        self::assertSame(['-30.00000', '-5.00000'], $this->takenBack());
+
+        $rows = $this->ledger(100);
+        $this->ingest(100, $sale);
+        self::assertTrue($this->refund('ORD-1', ['payout' => '-35'])['duplicate'], 'a retry of the refund');
+        self::assertSame($rows, $this->ledger(100));
+    }
+
+    public function testARefundOfADeletedGoalSaleIsRefused(): void
+    {
+        $this->shop('accumulate', '30');
+        $this->ingest(100, [$this->event('e1', 'sale', self::T, [], null, false, 'ORD-1')]);
+        foreach ($this->ledger(100) as $row) {
+            (new MysqlConversionRepository($this->conn))->softDelete((int) $row['conv_id'], 1);
+        }
+
+        self::assertSame(ReversalException::NO_TARGET, $this->refusal(fn () => $this->refund('ORD-1', ['payout' => '-30'])));
+    }
 }
