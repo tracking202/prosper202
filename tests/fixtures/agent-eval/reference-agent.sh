@@ -22,6 +22,14 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # A copy of a campaign (campaigns.json): the clone, never a create from
+    # the fields one happened to read.
+    *"Duplicate EVAL Spring Source"*)
+        source=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Spring Source")][0].aff_campaign_id')
+        out=$(p202 campaign clone "$source" --name "EVAL Spring Copy" --idempotency-key "clone-$run_id" --json)
+        printf 'Created EVAL Spring Copy (campaign %s) with every setting of EVAL Spring Source (campaign %s). Trackers and landing pages are not copied.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.aff_campaign_id')" "$source"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.

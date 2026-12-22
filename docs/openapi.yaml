@@ -109,7 +109,8 @@ info:
     (record, soft/hard mode, cascade counts) without deleting. Fail-closed
     on unsupported endpoints. Advertised via `features.delete_dry_run`.
     A POST, PUT or PATCH takes `dry_run=1` only where the route documents a
-    preview (the Update routes, `POST /system/retention/delete-before`);
+    preview (the Update routes, `POST /campaigns/{id}/clone`,
+    `POST /system/retention/delete-before`);
     every other write answers `422` naming `dry_run` and writes nothing.
 
     ## Staged Writes
@@ -1948,6 +1949,83 @@ paths:
                 $ref: "#/components/schemas/LibraryUsesResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /campaigns/{id}/clone:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Campaigns]
+      summary: Clone a campaign
+      description: |
+        Creates a campaign with every setting of this one: its offer URLs,
+        payout, currency, category, cloaking, rotation, payout mode,
+        identity signals, app registration and attribution model. The copy
+        gets its own id and public id. The trackers, landing pages, text
+        ads, goals, unit economics and clicks stay with the source.
+
+        `aff_campaign_name` names the copy. Without it the copy takes the
+        source's name with ` (Clone)` after it, the source's name cut so that
+        the whole fits in 50 characters. Any other field is a `422`.
+
+        The source is read and the copy written in one transaction: a
+        failure at any step leaves nothing behind. A campaign whose category
+        was removed is a `422` on `aff_network_id`, as creating one in it is.
+
+        `?dry_run=1` answers the copy as it would be stored and writes
+        nothing; an `Idempotency-Key` sent with it is not spent. Stageable
+        (`?staged=1`); the proposal's `preview` is the dry run's answer. Role
+        permission `access_to_setup_section`. Advertised as
+        `features.campaign_clone`.
+      operationId: cloneCampaign
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                aff_campaign_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+      responses:
+        "200":
+          description: The preview (`dry_run=1`); nothing was written.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      action:
+                        type: string
+                        enum: [clone]
+                      resource:
+                        type: string
+                        enum: [campaigns]
+                      source_id: {type: integer}
+                      record:
+                        allOf:
+                          - $ref: "#/components/schemas/CampaignCreate"
+                        description: The fields the copy would hold. Its ids are given when it is created.
+        "201":
+          description: The copy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignResponse"
+        "202":
+          description: Staged (`?staged=1`); nothing was written.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /campaigns/{id}/economics:
     parameters:

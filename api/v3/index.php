@@ -570,6 +570,19 @@ try {
             $r->patch('/{id}/economics', fn($ctx) => $crud($cls)->updateEconomics(PathId::of($ctx), $payload));
         }, [$setupSection]);
 
+        // A copy of a campaign, read and written in one transaction. ?dry_run=1
+        // answers the copy as it would be stored; it spends no Idempotency-Key.
+        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams) {
+            $r->post('/{id}/clone', function ($ctx) use ($crud, $idempotent, $payload, $queryParams): array {
+                $id = PathId::of($ctx);
+                $clone = fn(bool $dryRun): array => $crud(\Api\V3\Controllers\CampaignsController::class)->cloneCampaign($id, $payload, $dryRun);
+
+                return writeDryRunRequested($queryParams)
+                    ? $clone(true)
+                    : ['_status' => 201] + $idempotent("campaigns/$id/clone", $payload, fn() => $clone(false));
+            });
+        }, [$setupSection]);
+
         // Setup › Check Ad Copy: pasted copy or saved text ads checked against
         // the platforms' limits and rules. Stores nothing (a read scope suffices,
         // below), no preview and nothing to stage.
@@ -2066,7 +2079,7 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns[/{id}[/economics]]',
+                'campaigns'     => '/campaigns[/{id}[/economics|/clone]]',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
@@ -2237,6 +2250,7 @@ try {
     // DryRunRoutesTest holds this list to the handlers that read the flag.
     $writePreviewRouter = new Router();
     $writePreview = static fn() => true;
+    $writePreviewRouter->post('/campaigns/{id}/clone', $writePreview);
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
     $writePreviewRouter->group('/conversions', function (Router $r) use ($writePreview) {
@@ -2291,6 +2305,7 @@ try {
             $r->delete('/{id}', $stageable);
         });
     }
+    $stageableRouter->post('/campaigns/{id}/clone', $stageable);
     $stageableRouter->group('/conversions', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->delete('/{id}', $stageable);
@@ -2684,6 +2699,18 @@ try {
                 };
                 $stagePreview = $previewed['data'] ?? null;
             } catch (AuthException | \Api\V3\Exception\UpstreamUnavailableException | \Api\V3\Exception\TooManyRequestsException) {
+                $stagePreview = null;
+            }
+        }
+        if ($method === 'POST' && preg_match('#^/campaigns/[^/]+/clone$#', $path) === 1) {
+            // The approver sees the copy as the dry run answers it, and a
+            // proposal that names no campaign, or a field there is not, is
+            // refused now. A key that may not read campaigns stages it blind.
+            try {
+                $auth->requireScope('campaigns:read');
+                $previewed = $buildRouters($payload, ['dry_run' => '1'], $userId)['router']->match($method, $path);
+                $stagePreview = $previewed === null ? null : ($previewed['handler'])($previewed['pathParams'])['data'];
+            } catch (AuthException) {
                 $stagePreview = null;
             }
         }

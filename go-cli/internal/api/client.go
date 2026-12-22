@@ -653,6 +653,14 @@ func (c *Client) PostIdempotent(path string, body interface{}, idempotencyKey st
 	return c.doWithHeaders("POST", path, nil, body, map[string]string{"Idempotency-Key": key})
 }
 
+// PostDryRun asks a POST whose route previews (`?dry_run=1` on POST
+// /campaigns/{id}/clone) what it would write, and writes nothing. Like
+// PutDryRun, a server without the route answers 404, so no capability is
+// asked first; a dry run is a read, so --staged never stamps it.
+func (c *Client) PostDryRun(path string, body interface{}) ([]byte, error) {
+	return c.do("POST", path, map[string]string{"dry_run": "1"}, body)
+}
+
 // UpdateWriteTimeout is how long PostUpdate waits for an answer. The Update
 // endpoints write one transaction per subid or report line, so a long list
 // or a large report takes longer than the 30 seconds every other request
