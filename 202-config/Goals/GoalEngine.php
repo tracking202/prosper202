@@ -471,14 +471,7 @@ final class GoalEngine
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
         $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
-            try {
-                $done = $this->conn->transaction($work);
-            } catch (Throwable $e) {
-                if (!Connection::isRetryableLockError($e)) {
-                    throw $e;
-                }
-                $done = $this->conn->transaction($work);
-            }
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work));
         } catch (Throwable $failure) {
             // A refusing event whose batch failed (a conflict, the cap) rolled
             // its refusal back with it: the click's refusal is stored on its own.

@@ -222,17 +222,12 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 fn (?array $click): array => $this->recordLocked($userId, $prepared, $clickSideUpdate, $click)
             );
 
-            // Unique-key upserts on 202_customer_aliases under concurrency make a
-            // deadlock reachable, not theoretical. The transaction callback is a
-            // pure function of its arguments, so one full retry is safe.
-            try {
-                $result = $work();
-            } catch (Throwable $e) {
-                if (!self::isRetryableLockError($e)) {
-                    throw $e;
-                }
-                $result = $work();
-            }
+            // Sales that name a customer deadlock whenever two are recorded at
+            // once: each looks its transaction id up among the imported
+            // payments with a lock (findEventByIdempotencyKey()), which on an
+            // id not there locks the gap both then insert into. The callback
+            // is a pure function of its arguments, so it is safe to run again.
+            $result = Connection::retryLockErrors($work);
         } catch (Throwable $failure) {
             // A request that refused consent and then failed rolled its
             // refusal back with it: the refusal is stored on its own.
