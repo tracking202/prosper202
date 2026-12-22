@@ -1364,7 +1364,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_click_agents (click_id, agent_id, proof) VALUES (?, ?, ?)',
                 'iii',
                 [$click->clickId, $click->agent->agentId, $click->agent->proof()]
