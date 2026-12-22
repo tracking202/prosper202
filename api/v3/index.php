@@ -2012,6 +2012,7 @@ try {
 
             $r->get('/version',    fn() => $make()->version());
             $r->get('/db-stats',   fn() => $make()->dbStats());
+            $r->get('/partitions', fn() => $make()->partitions($queryParams));
             $r->get('/cron',       fn() => $make()->cronStatus());
             $r->get('/errors',     fn() => $make()->errors($queryParams));
             $r->get('/dataengine', fn() => $make()->dataengineStatus());
@@ -2095,7 +2096,7 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',

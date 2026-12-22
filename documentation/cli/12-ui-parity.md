@@ -108,6 +108,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
 | Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
+| Settings: tables that are not partitioned, and the SQL | `/system/partitions` | `p202 system partitions [--sql]` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
 | Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
 | Settings: ISP lookup | `/system/isp-lookup` | `p202 system isp-lookup show/enable/disable` | ✅ |

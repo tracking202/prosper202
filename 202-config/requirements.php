@@ -37,22 +37,16 @@ if (is_installed() == true) {
 		$version_error['xml_parser_create'] = 'Prosper202 requires xml_parser_create() function to be installed.';
 	}
 
-	// Check if partitioning is supported by querying INFORMATION_SCHEMA.PARTITIONS
-	// Whether the table can be read at all (a COUNT answers one row whatever
-	// it counts), asked of this database's tables: unscoped, MySQL lists every
-	// table's partitions on the server, seconds on a host with many databases.
-	$sql = "SELECT COUNT(*) as partition_support FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()";
-    // null: not known (no database, or the check failed and is logged).
+	// null: not known (no database, or the check failed and is logged).
     $partition_support = null;
     if ($db) {
-        $result = $db->query($sql);
-        if ($result === false) {
-            p202LogFailedQuery($db, $sql, ['file' => __FILE__, 'line' => __LINE__]);
-        } else {
-            $partition_support = $result->num_rows > 0 ? 1 : 0;
+        try {
+            $partition_support = \Prosper202\Database\Schema\PartitionStrategy::isSupported($db) ? 1 : 0;
+        } catch (\Throwable $e) {
+            error_log('Prosper202 server check: whether this server can partition tables was not read: ' . $e->getMessage());
         }
     }
- 
+
 $partners_data = getData('https://my.tracking202.com/api/v2/hostings');
 $partners = $partners_data ? json_decode((string) $partners_data, true) : null;
 $tone = static fn (bool $ok, string $whenNot = 'bad'): string => $ok ? 'good' : $whenNot;

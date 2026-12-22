@@ -435,6 +435,66 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /system/partitions:
+    get:
+      tags: [System]
+      summary: Large tables that are not partitioned
+      description: >-
+        A new install partitions 17 large tables, the click tables among them. An install made on
+        MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the same. Lists them,
+        and with `sql=1` answers the SQL that partitions them, for the operator to run with the mysql
+        client. No route runs it: each statement copies its table, and clicks wait while it does.
+        Admin with the role permission `access_to_settings`.
+      operationId: systemPartitions
+      parameters:
+        - name: sql
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Include the SQL
+      responses:
+        "200":
+          description: The tables in one piece
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      state:
+                        type: string
+                        enum: [partitioned, unpartitioned, unsupported]
+                        description: unsupported when this server cannot partition a table
+                      unpartitioned:
+                        type: array
+                        description: The tables in one piece, smallest first; sizes are the server's estimates
+                        items:
+                          type: object
+                          properties:
+                            table:
+                              type: string
+                            rows_estimate:
+                              type: integer
+                            size_bytes:
+                              type: integer
+                      notice:
+                        type: string
+                        nullable: true
+                        description: What Settings says about them; null when there is nothing to do
+                      sql:
+                        type: string
+                        nullable: true
+                        description: >-
+                          The statements, after comments saying what they cost; null without `sql=1` or
+                          when there is nothing to do
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "`sql` is not a true or false value"
+
   /system/cron:
     get:
       tags: [System]
@@ -638,6 +698,32 @@ paths:
                         type: string
                         nullable: true
                         enum: [searched, bidded]
+                      table_partitions:
+                        type: object
+                        description: >-
+                          Whether the tables a new install partitions are partitioned here; GET
+                          /system/partitions answers the SQL for those that are not.
+                        properties:
+                          state:
+                            type: string
+                            enum: [partitioned, unpartitioned, unsupported]
+                            description: unsupported when this server cannot partition a table
+                          unpartitioned:
+                            type: array
+                            description: The tables in one piece, smallest first; sizes are the server's estimates
+                            items:
+                              type: object
+                              properties:
+                                table:
+                                  type: string
+                                rows_estimate:
+                                  type: integer
+                                size_bytes:
+                                  type: integer
+                          notice:
+                            type: string
+                            nullable: true
+                            description: What Settings says about them; null when there is nothing to do
                       geoip_database:
                         type: object
                         description: >-

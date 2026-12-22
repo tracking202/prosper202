@@ -14,6 +14,7 @@ use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
 use Prosper202\Database\Connection;
+use Prosper202\Database\TablePartitions;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
 use Prosper202\InboundLog\InboundLog;
@@ -156,6 +157,7 @@ final class AdministrationController
             $geoip = CityDatabase::status(CityDatabase::PATH, $now);
             $geoipRefresh = (new RefreshStore($this->conn))->read();
             $unsaved = UnsavedClickRedirects::read(dirname(__DIR__, 3));
+            $partitions = TablePartitions::read($this->db);
 
             return ['data' => [
                 'version' => $code,
@@ -196,6 +198,9 @@ final class AdministrationController
                 'unsaved_click_redirects' => $unsaved + [
                     'warning' => UnsavedClickRedirects::warning($unsaved, $now),
                 ],
+                // The tables a new install partitions that are in one piece
+                // here; GET /system/partitions has the SQL.
+                'table_partitions' => $partitions + ['notice' => TablePartitions::notice($partitions)],
             ]];
         });
     }

@@ -489,6 +489,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"instance url", "api url", "install address", "server address", "connect the cli to an install"}},
 	{Run: "p202 system info", Pages: []string{"Settings"},
 		Phrases: []string{"install settings", "versions", "database size", "geoip database age", "geolite build date"}},
+	{Run: "p202 system partitions",
+		Phrases: []string{"table partitions", "tables not partitioned", "partition the click tables", "mysql 8 partitioning"}},
 	{Run: "p202 system integrations", Pages: []string{"3rd Party API Integrations"},
 		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
 	{Run: "p202 system integrations record-held",

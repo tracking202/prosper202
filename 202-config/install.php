@@ -264,7 +264,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$installer->install_database_partitions();
 			} catch (\Throwable $e) {
 				error_log('Prosper202 install: install_database_partitions failed: ' . $e->getMessage());
-				$install_warnings[] = 'Database partitioning was skipped (your MySQL build may not support it). Tracking works normally; high-volume tuning can be added later.';
+				$install_warnings[] = 'The large tables could not be partitioned; your server\'s PHP error log says why. Tracking works normally, and Account &rsaquo; Settings says how to do it later.';
 			}
 
 			//if this worked, show them the success screen

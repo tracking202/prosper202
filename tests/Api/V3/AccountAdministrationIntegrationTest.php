@@ -639,6 +639,11 @@ final class AccountAdministrationIntegrationTest extends TestCase
             $info['unsaved_click_redirects'],
             'this web server\'s count of clicks redirected unsaved, with the sentence Settings shows'
         );
+        $partitions = \Prosper202\Database\TablePartitions::read(self::$db);
+        self::assertSame(
+            $partitions + ['notice' => \Prosper202\Database\TablePartitions::notice($partitions)],
+            $info['table_partitions']
+        );
     }
 
     // ─── LTV ──────────────────────────────────────────────────────────
