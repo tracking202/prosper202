@@ -243,7 +243,7 @@ const reportFilterNote = "Filter with the *_id arguments (ids from the list tool
 
 var mcpToolSpecs = []mcpToolSpec{
 	// Reports
-	{Name: "report_summary", Command: []string{"report", "summary"}, Title: "Performance totals", Kind: mcpRead, Note: reportFilterNote, Omit: []string{"agent-kind"}},
+	{Name: "report_summary", Command: []string{"report", "summary"}, Title: "Performance totals", Kind: mcpRead, Note: reportFilterNote, Omit: []string{"agent-id", "agent-kind"}},
 	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Omit: []string{"agent-kind"}, Note: "The Overview and Analyze pages: choose the dimension with breakdown. " + reportFilterNote +
 		" Row filters see only the rows read; truncated: true means unfiltered rows remain."},
 	{Name: "report_timeseries", Command: []string{"report", "timeseries"}, Title: "Performance over time", Kind: mcpRead, Note: reportFilterNote, Omit: rareFilters},
@@ -781,7 +781,7 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 		case strings.HasPrefix(prop.Description, "Start: unix seconds, a date"):
 			prop.Description = "Unix seconds, account day start (YYYY-MM-DD) or ISO time with offset."
 		case strings.HasPrefix(prop.Description, "End, inclusive: unix seconds, a date"):
-			prop.Description = "Inclusive Unix seconds, account day end (YYYY-MM-DD) or ISO time with offset."
+			prop.Description = "Inclusive end, as time_from (a date: the whole day)."
 		case strings.HasPrefix(prop.Description, "Which clicks count (default all):"):
 			prop.Description = "all (default), real (unfiltered), filtered, filtered_bot (bots), leads (converted)"
 		}

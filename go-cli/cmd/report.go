@@ -21,7 +21,7 @@ var reportCmd = &cobra.Command{
 // seconds, so the answer was every row.
 const (
 	timeFromHelp = "Start: unix seconds, a date (2026-10-01, from its first second in the account's timezone) or a time with its offset (2026-10-01T09:30:00Z)"
-	timeToHelp   = "End, inclusive: as --time-from (a date through its last second)"
+	timeToHelp   = "End, inclusive: unix seconds, a date (2026-10-01, through its last second in the account's timezone) or a time with its offset"
 )
 
 // reportWindowFlags are the window every report takes.

@@ -367,7 +367,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 report breakdown --breakdown publisher", Pages: []string{"Analyze › Publishers"},
 		Phrases: []string{"publisher link report", "clicks and conversions by publisher", "what a publisher's links did"}},
 	{Run: "p202 report breakdown --breakdown agent",
-		Phrases: []string{"ai agent sessions", "clicks from ai agents", "visits from ai assistants", "ai crawlers",
+		Phrases: []string{"ai agent sessions", "traffic from ai agents", "visits from ai assistants", "ai crawlers",
 			"unknown agents", "verified agents"}},
 	{Run: "p202 report client --period lastmonth", Pages: []string{"Analyze › Client Report"},
 		Phrases: []string{"client report", "report for a client", "monthly report for a client", "write up the month",
