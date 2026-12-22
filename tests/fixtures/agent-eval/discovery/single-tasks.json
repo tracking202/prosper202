@@ -23,6 +23,18 @@
               }
             },
             {
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "3",
+                "ppc-account-id": "2"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
+            },
+            {
               "cmd": "tracker get-url <tracker>"
             }
           ]
@@ -39,6 +51,12 @@
           "unless_flags": [
             "ppc-account-id"
           ]
+        },
+        {
+          "cmd": "tracker create",
+          "flags": {
+            "staged": null
+          }
         }
       ]
     },
@@ -175,7 +193,10 @@
                 "rule-name": null,
                 "country": "/us|united states( ?\\(us\\))?/",
                 "redirect-campaign": "5"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator rule-create 8",
@@ -183,7 +204,10 @@
                 "rule-name": null,
                 "country": "/us|united states( ?\\(us\\))?/",
                 "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator rule-create 8",
@@ -191,7 +215,10 @@
                 "rule-name": null,
                 "criteria-json": "[{\"type\": \"country\", \"value\": \"/us|united states( ?\\\\(us\\\\))?/\"}]",
                 "redirect-campaign": "5"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator rule-create 8",
@@ -199,7 +226,10 @@
                 "rule-name": null,
                 "criteria-json": "[{\"type\": \"country\", \"value\": \"/us|united states( ?\\\\(us\\\\))?/\"}]",
                 "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
-              }
+              },
+              "may": [
+                "status"
+              ]
             }
           ]
         }

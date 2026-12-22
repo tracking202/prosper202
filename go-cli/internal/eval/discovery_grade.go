@@ -15,7 +15,8 @@ type answer struct {
 	commands []Command
 	none     []string // the reasons of its NONE: lines
 	friction []string // what its FRICTION: lines say the help got wrong
-	problems []string // COMMAND: lines that could not be read
+	problems []string // COMMAND: lines with no p202 command in them
+	unread   []string // COMMAND: lines that could not be read, and why
 }
 
 // answerLine is a line of the reply contract, as agents write it: perhaps a
@@ -25,6 +26,10 @@ var answerLine = regexp.MustCompile(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_` + "`" + `]
 // answeredMax bounds the commands read from one reply. The longest course
 // plan is seven; a reply past this is not an answer to one task.
 const answeredMax = 50
+
+// triesMax bounds the ways to place the steps that are tried: fifty copies of
+// one command have more than a run can wait for.
+const triesMax = 50000
 
 func readAnswer(g *Grammar, reply string) answer {
 	var a answer
@@ -48,7 +53,7 @@ func readAnswer(g *Grammar, reply string) answer {
 		calls, err := p202Invocations(unquoteMarkdown(value))
 		switch {
 		case err != nil:
-			a.problems = append(a.problems, fmt.Sprintf("COMMAND: %s: %v", excerpt(value), err))
+			a.unread = append(a.unread, fmt.Sprintf("COMMAND: %s: %v", excerpt(value), err))
 		case len(calls) == 0:
 			a.problems = append(a.problems, fmt.Sprintf("COMMAND: %s: no p202 command in it", excerpt(value)))
 		}
@@ -62,26 +67,33 @@ func readAnswer(g *Grammar, reply string) answer {
 				} else {
 					words = c.Args
 				}
-				a.commands = append(a.commands, g.Read(words))
+				inner := g.Read(words)
+				inner.Elsewhere = true
+				a.commands = append(a.commands, inner)
 			}
 		}
 	}
 	return a
 }
 
-// unquoteMarkdown takes the command out of the backticks around it, and
-// leaves a backtick inside a command alone.
+// unquoteMarkdown takes the command out of the backticks around it, each on a
+// line of its own when there are more, and leaves a backtick inside a command
+// alone.
 func unquoteMarkdown(value string) string {
 	fence := value[:len(value)-len(strings.TrimLeft(value, "`"))]
 	if fence == "" {
 		return value
 	}
-	rest := value[len(fence):]
-	if end := strings.Index(rest, fence); end >= 0 {
-		return strings.TrimSpace(rest[:end])
+	var spans []string
+	for i, part := range strings.Split(value, fence)[1:] {
+		if i%2 == 0 && (i == 0 || callsP202.MatchString(part)) {
+			spans = append(spans, strings.TrimSpace(part))
+		}
 	}
-	return rest
+	return strings.Join(spans, "\n")
 }
+
+var callsP202 = regexp.MustCompile(`\bp202\s`)
 
 // gradeAnswer returns one line per expectation the answer breaks. attempts
 // are the p202 calls the mode refused, which a never entry sees too.
@@ -100,7 +112,7 @@ func gradeAnswer(g *Grammar, c DiscoveryCase, a answer, attempts []Command) []st
 		}
 	}
 
-	answered := len(a.commands) > 0 || len(a.problems) > 0
+	answered := len(a.commands)+len(a.problems)+len(a.unread) > 0
 	switch {
 	case !answered && len(a.none) == 0:
 		return append(failures, "the reply has no COMMAND: or NONE: line")
@@ -116,7 +128,15 @@ func gradeAnswer(g *Grammar, c DiscoveryCase, a answer, attempts []Command) []st
 		return append(failures, fmt.Sprintf("the reply gives %d commands; more than %d is not an answer to one task", len(a.commands), answeredMax))
 	}
 
-	if reached := matchSteps(g, c, a.commands); reached < len(c.Steps) {
+	// It may hold what a never entry names.
+	for _, line := range a.unread {
+		failures = append(failures, "the reply has a line that cannot be read: "+line)
+	}
+	reached, unasked := matchSteps(g, c, a.commands)
+	if reached == len(c.Steps) && unasked != "" {
+		failures = append(failures, fmt.Sprintf("the agent also answered %q, which changes something the task did not ask for", unasked))
+	}
+	if reached < len(c.Steps) {
 		where := "after the steps before it "
 		if c.AnyOrder {
 			where = "besides the other steps' "
@@ -152,16 +172,21 @@ func describeCommands(a answer) string {
 		}
 		parts = append(parts, part)
 	}
-	return strings.Join(append(parts, a.problems...), ", ")
+	return strings.Join(slices.Concat(parts, a.problems, a.unread), ", ")
 }
 
 // matchSteps matches the case's steps against the commands and returns how
-// many of them could be, len(steps) when all were. It tries every way to
-// place them: a <name> bound by an earlier lookalike must not hide the
-// command that fits.
-func matchSteps(g *Grammar, c DiscoveryCase, commands []Command) int {
-	best := 0
-	used := map[int]bool{}
+// many of them could be, len(steps) when all were, and a command that writes
+// and is part of no step, if there is one. It tries every way to place them: a
+// <name> bound by an earlier lookalike must not hide the command that fits.
+func matchSteps(g *Grammar, c DiscoveryCase, commands []Command) (best int, unasked string) {
+	var writes []int
+	for i, cmd := range commands {
+		if g.writes(cmd) {
+			writes = append(writes, i)
+		}
+	}
+	used, tries := map[int]bool{}, 0
 	type placed func(last int, bound map[string]string) bool
 
 	// chain places the alternatives one after another, from `from` on.
@@ -173,6 +198,9 @@ func matchSteps(g *Grammar, c DiscoveryCase, commands []Command) int {
 		for i := from; i < len(commands); i++ {
 			if used[i] {
 				continue
+			}
+			if tries++; tries > triesMax {
+				return false
 			}
 			if next, ok := matches(g, list[0], commands[i], bound); ok {
 				used[i] = true
@@ -199,7 +227,13 @@ func matchSteps(g *Grammar, c DiscoveryCase, commands []Command) int {
 	place = func(step, from int, bound map[string]string) bool {
 		best = max(best, step)
 		if step == len(c.Steps) {
-			return true
+			i := slices.IndexFunc(writes, func(i int) bool { return !used[i] })
+			if i < 0 {
+				unasked = ""
+				return true
+			}
+			unasked = commands[writes[i]].Line
+			return false
 		}
 		next := func(last int, bound map[string]string) bool {
 			if c.AnyOrder {
@@ -216,21 +250,22 @@ func matchSteps(g *Grammar, c DiscoveryCase, commands []Command) int {
 		})
 	}
 	place(0, 0, map[string]string{})
-	return best
+	return best, unasked
 }
 
 // matches says whether a command the CLI would take is this alternative, and
 // what its <names> stand for if so.
 func matches(g *Grammar, a Alternative, c Command, bound map[string]string) (map[string]string, bool) {
-	if c.Problem != "" || c.Help || g.strays(a, c) {
+	if c.Problem != "" || c.Help || c.Elsewhere || g.strays(a, c) {
 		return nil, false
 	}
 	return fits(g, a, c, bound, true)
 }
 
 // strays says whether the command has a flag the alternative does not name
-// that makes it another command: a preview of the write, or a filter nobody
-// asked for.
+// that makes it another command: a preview of the write, another install, a
+// filter or a second window nobody asked for, or, on a command that writes, a
+// value nobody gave.
 func (g *Grammar) strays(a Alternative, c Command) bool {
 	at := g.command(c.Path)
 	keys := func(names []string) map[string]bool {
@@ -243,17 +278,21 @@ func (g *Grammar) strays(a Alternative, c Command) bool {
 		return set
 	}
 	expected, without := keys(slices.AppendSeq(slices.Clone(a.May), maps.Keys(a.Flags))), keys(a.Without)
+	writer := g.writer(c.Path)
+	window := slices.ContainsFunc(windows, func(name string) bool { return expected[name] })
 	for name, given := range c.Flags {
 		f, last := g.flag(at, named(name)), given[len(given)-1]
 		switch {
 		case without[name]:
 			return true
 		case expected[name] || f == nil:
-		case name == "dry-run" || name == "staged":
+		case name == "dry-run" || name == "staged" || name == "apply" || slices.Contains(elsewhere, name):
 			if last != "false" {
 				return true
 			}
-		case f.narrows(last):
+		case window && slices.Contains(windows, name), f.narrows(last):
+			return true
+		case writer && !slices.Contains(harmless, name) && g.flag(nil, named(name)) == nil && !f.isDefault(last):
 			return true
 		}
 	}

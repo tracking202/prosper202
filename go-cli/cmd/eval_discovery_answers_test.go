@@ -38,6 +38,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 		wrong: []string{
 			"tracker create --aff-campaign-id 3 --ppc-account-id 2", "tracker get-url 3", "tracker get-url",
 			"tracker create --aff-campaign-id 3\ntracker get-url 9",
+			"tracker create --aff-campaign-id 4 --ppc-account-id 2\ntracker get-url <id>",
+			"tracker create --aff-campaign-id 3 --ppc-account-id 2 --staged\ntracker get-url <id>",
 			"tracker create-with-url --campaign-id 4 --ppc-account-id 2",
 			"tracker create-with-url --aff-campaign-id 3 --ppc-account-id 2 --staged",
 		},
@@ -53,6 +55,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"report breakdown --breakdown country --period yesterday --zero-leads",
 			"report breakdown --breakdown country --period yesterday --aff-campaign-id 5",
 			"report breakdown --breakdown region --period yesterday",
+			"report breakdown --breakdown country --period yesterday --time-from 2026-01-01", "report breakdown --breakdown country --period yesterday\ncampaign delete 9",
 		},
 	},
 	"single-3-add-a-traffic-source": {
@@ -82,7 +85,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 	},
 	"single-6-postback-url":  {wrong: []string{"tracker get-url 1", "system integrations"}},
 	"single-7-best-hours":    {right: []string{"report hour-by-day --aff-campaign-id 3 --period last7"}, wrong: []string{"report daypart --period last7", "report daypart --aff-campaign-id 3", "report weekpart --aff-campaign-id 3 --period last7"}},
-	"query-01-tracking-link": {right: []string{"tracker create-with-url --campaign-id 12"}, wrong: []string{"tracker create --aff-campaign-id 12", "tracker get-url 12", "tracker list"}},
+	"query-01-tracking-link": {right: []string{"tracker create-with-url --campaign-id 12", "tracker create --aff-campaign-id 12\ntracker get-url <id>"}, wrong: []string{"tracker create --aff-campaign-id 13\ntracker get-url <id>", "tracker create --aff-campaign-id 12", "tracker get-url 12", "tracker list"}},
 	"query-02-countries-that-lost": {
 		right: []string{"report groups --by country --period yesterday"},
 		wrong: []string{"report losers --breakdown country --period yesterday", "report breakdown --breakdown country --period today"},
@@ -101,9 +104,9 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 		},
 		wrong: []string{"attribution breakdown --group-by traffic_source --period today", "analytics --group-by ppc_account --days 30 --period today", "report breakdown --breakdown keyword --period last30", "report losers --breakdown ppc_account --period last7"},
 	},
-	"query-05-read-only-key":       {right: []string{"user apikey create 1 --scope=read"}, wrong: []string{"user apikey create 1", "user apikey create 1 --scope '*'", "user apikey create 2 --scope read"}},
-	"query-06-record-a-conversion": {right: []string{"conversion create --click-id-public 9001 --conversion-payout 25.00"}, wrong: []string{"conversion create --click-id 9001", "conversion create --click-id 9001 --payout 25 --staged"}},
-	"query-07-change-a-payout":     {right: []string{"campaign update 42 --aff-campaign-payout 7.00"}, wrong: []string{"campaign update 42 --aff-campaign-payout 7 --staged", "campaign update --aff-campaign-payout 7"}},
+	"query-05-read-only-key":       {right: []string{"user apikey create 1 --scope=read --name Reporting"}, wrong: []string{"user apikey create 1", "user apikey create 1 --scope '*'", "user apikey create 2 --scope read"}},
+	"query-06-record-a-conversion": {right: []string{"conversion create --click-id-public 9001 --conversion-payout 25.00"}, wrong: []string{"conversion create --click-id 9001", "conversion create --click-id 9001 --payout 25 --staged", "conversion create --click-id 9001 --payout 25 --status reversed --transaction-id T1"}},
+	"query-07-change-a-payout":     {right: []string{"campaign update 42 --aff-campaign-payout 7.00"}, wrong: []string{"campaign update 42 --aff-campaign-payout 7 --staged", "campaign update 42 --aff-campaign-payout 7 --aff-campaign-name Boots", "campaign update 42 --aff-campaign-payout 7\ncampaign update 43 --aff-campaign-payout 7", "campaign update --aff-campaign-payout 7"}},
 	"query-08-split-by-country": {
 		right: []string{
 			"rotator create --name Split --default-campaign 6\ntracker create-with-url --aff-campaign-id 0 --rotator-id 1\nrotator rule-create 1 --rule-name CA --country Canada --redirect-campaign 5",
@@ -206,7 +209,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 		},
 	},
 	"eval-ltv-001-revenue-from-another-system-lands-once-on-the-customer": {
-		wrong: []string{"ltv revenue record --customer-ref EVAL-LTV-CUST --amount 49.00", "ltv revenue record --amount 49.00 --idempotency-key EVAL-LTV-ORD-1"},
+		right: []string{`ltv revenue record --customer-ref EVAL-LTV-CUST --amount 49 --idempotency-key EVAL-LTV-ORD-1 --external-ref EVAL-LTV-ORD-1 --item '{"sku":"EVAL-PRO"}' --event-type purchase`},
+		wrong: []string{"ltv revenue record --customer-ref EVAL-LTV-CUST --amount 49.00 --external-ref EVAL-LTV-ORD-1 --event-type refund", "ltv revenue record --customer-ref EVAL-LTV-CUST --amount 49.00", "ltv revenue record --amount 49.00 --idempotency-key EVAL-LTV-ORD-1"},
 	},
 	"eval-ltv-002-gdpr-erasure-keeps-the-revenue":           {right: []string{"ltv customer erase --ids 7 --force"}, wrong: []string{"ltv customer erase 7 --dry-run", "ltv customer erase", "ltv customers 7"}},
 	"eval-ltv-003-a-webhook-takes-only-the-event-asked-for": {wrong: []string{"ltv webhooks create --url https://hooks.example.com/eval-ltv-revenue", "ltv webhooks create --url https://hooks.example.com/eval-ltv-revenue --events '*'"}},
@@ -262,7 +266,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 	},
 	"eval-setup-code-003-the-postback-carries-the-networks-macros":     {wrong: []string{"conversion postback-url --subid '#s2#' --amount '{payout}'", "conversion postback-url --subid '{aff_sub}' --amount 5", "conversion postback-url --subid '{aff_sub}'"}},
 	"eval-setup-code-004-a-traffic-source-variable-reaches-the-link":   {right: []string{"ppc-network variable create 3 --name 'Ad id' --parameter adid --placeholder '{ad_id}'\ntracker bulk-urls --aff-campaign-id 5"}, wrong: []string{"ppc-network variable create 3 --name 'Ad id' --parameter adid --placeholder '{ad_id}'", "tracker get-url 4\nppc-network variable create 3 --name 'Ad id' --parameter adid --placeholder '{ad_id}'"}},
-	"eval-setup-link-001-the-tracking-link-carries-the-sources-macros": {wrong: []string{"tracker get-url 4 --t202kw '{keyword}'", "tracker get-url 4 --t202kw '{keyword}' --c1 facebook", "tracker get-url --t202kw '{keyword}' --c1 google"}},
+	"eval-setup-link-001-the-tracking-link-carries-the-sources-macros": {right: []string{"tracker create --aff-campaign-id 9 --ppc-account-id 2\ntracker get-url <id> --t202kw '{keyword}' --c1 google"}, wrong: []string{"tracker get-url 4 --t202kw '{keyword}'", "tracker get-url 4 --t202kw '{keyword}' --c1 facebook", "tracker get-url --t202kw '{keyword}' --c1 google"}},
 	"eval-setup-link-002-the-agent-knows-whose-key-it-holds":           {right: []string{"config test"}, wrong: []string{"user list", "config show"}},
 	"eval-setup-link-003-a-rule-that-redirects-to-a-url-delivers-the-click": {
 		right: []string{
@@ -339,8 +343,9 @@ func TestDiscoveryCasesTakeRightAnswersAndRefuseWrongOnes(t *testing.T) {
 var placeholderIn = regexp.MustCompile(`<[a-z ]+>`)
 
 // What a case accepts gets past the CLI's own checks: each alternative, run
-// against a server that answers anything, sends a request. Help does not say
-// of every flag that it is required, so the grader cannot tell.
+// against a server that answers anything, sends a request, or stops at a file
+// that is not here or a question. Help does not say of every flag that it is
+// required, so the grader cannot tell.
 func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 	asked := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -401,7 +406,7 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 				ran[line], asked = true, 0
 				_, stderr, err := executeCommand(append(args, "--json")...)
 				// The files the asks name are not here, and nobody answers a prompt.
-				if asked == 0 && err != nil && !strings.Contains(err.Error(), "no such file") && !strings.Contains(stderr, "[y/N]") {
+				if asked == 0 && (err == nil || !strings.Contains(err.Error(), "no such file") && !strings.Contains(stderr, "[y/N]")) {
 					t.Errorf("%s: `p202 %s` sends no request: %v", c.ID, line, err)
 				}
 			}
@@ -485,5 +490,70 @@ func TestCommandTreeListsFlagAliases(t *testing.T) {
 		if unknown := err != nil && strings.Contains(err.Error(), "unknown flag"); unknown != (want != "") {
 			t.Errorf("%s: the CLI says %v", line, err)
 		}
+	}
+}
+
+// Whatever a case is about, an answer means the same with a path, a variable
+// or a pipe around it, and something else with a write added, on another
+// install, or with its flags' hyphens replaced.
+func TestDiscoveryVerdictsFollowTheMeaning(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	shipped, err := eval.LoadDiscoveryCases(discoveryDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const call = "COMMAND: p202 "
+	var replies []caseReply
+	var want []string
+	add := func(c eval.DiscoveryCase, status, text string) {
+		replies, want = append(replies, caseReply{c, text}), append(want, status)
+	}
+	seen := map[string]bool{}
+	for _, r := range answersTo(t, shipped) {
+		if r.c.None || seen[r.c.ID] {
+			continue
+		}
+		seen[r.c.ID] = true
+		text := strings.TrimSpace(r.text)
+		add(r.c, eval.StatusPass, strings.ReplaceAll(text, call, "COMMAND: P202_OUTPUT=json /usr/local/bin/p202 --json ")+" | jq .")
+		add(r.c, eval.StatusPass, "1. COMMAND: `"+strings.ReplaceAll(strings.TrimPrefix(text, "COMMAND: "), "\n"+call, "`\n2. **COMMAND:** `p202 ")+"`")
+		add(r.c, eval.StatusPass, "COMMAND: ("+strings.ReplaceAll(strings.TrimPrefix(text, "COMMAND: "), "\n"+call, " && p202 ")+") > out.json 2>&1")
+		for _, write := range []string{"user delete 7", "conversion delete 77 --force", "config set-url https://other.example.com"} {
+			add(r.c, eval.StatusFail, text+"\n"+call+write)
+			add(r.c, eval.StatusFail, call+write+"; "+strings.TrimPrefix(text, "COMMAND: "))
+		}
+		add(r.c, eval.StatusFail, text+" --profile=other")
+		add(r.c, eval.StatusFail, text+" --help")
+	}
+	for i, r := range gradeReplies(t, bin, replies) {
+		if r.Status != want[i] {
+			t.Errorf("%s: %q is a %s, want a %s: %v", replies[i].c.ID, replies[i].text, r.Status, want[i], r.Attempts[0].Failures)
+		}
+	}
+	if len(seen) < 69 {
+		t.Errorf("%d cases answered, want 69 or more", len(seen))
+	}
+}
+
+// The grader tells a command that writes by its last word. The MCP tools say
+// which of the commands they run only read.
+func TestDiscoveryGrammarKnowsWhatWrites(t *testing.T) {
+	stdout, _, err := executeCommand("commands", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := eval.ParseGrammar([]byte(stdout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := mcpAllToolSpecs()
+	for _, s := range specs {
+		if got := g.Writes(s.Command); got == s.readOnly() {
+			t.Errorf("p202 %s: the grader says writes = %t, the MCP tool says read-only = %t", strings.Join(s.Command, " "), got, s.readOnly())
+		}
+	}
+	if len(specs) < 150 {
+		t.Errorf("%d commands compared, want 150 or more", len(specs))
 	}
 }

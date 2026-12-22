@@ -73,12 +73,11 @@ func (s Step) alternatives() []Alternative {
 // only that the flag is given (and, for a switch, on).
 //
 // A step's alternative refuses a command that has a flag it does not name
-// when that flag previews the write (--dry-run, --staged) or leaves part of
-// the answer out (a filter).
+// when that flag makes it another command (Grammar.strays).
 type Alternative struct {
 	Cmd   string             `json:"cmd"`
 	Flags map[string]*string `json:"flags,omitempty"`
-	// May names previewing and filtering flags that do no harm here, and
+	// May names flags that do no harm here though strays refuses them, and
 	// Without flags that do: a report whose default window is the one asked.
 	May     []string `json:"may,omitempty"`
 	Without []string `json:"without,omitempty"`

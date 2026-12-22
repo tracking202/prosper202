@@ -300,7 +300,7 @@ func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shim string) 
 			a.Problems = append(a.Problems, fmt.Sprintf("%s: %s", cmd.Line, cmd.Problem))
 		}
 	}
-	a.Problems = append(a.Problems, said.problems...)
+	a.Problems = slices.Concat(a.Problems, said.problems, said.unread)
 	a.None = strings.Join(said.none, "; ")
 	a.Friction = said.friction
 

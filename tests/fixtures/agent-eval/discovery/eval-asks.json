@@ -132,14 +132,20 @@
               "flags": {
                 "app-key": "990001112",
                 "app-name": "Eval SKAN App"
-              }
+              },
+              "may": [
+                "platform"
+              ]
             },
             {
               "cmd": "app create",
               "flags": {
                 "store-link": "/.*990001112.*/",
                 "app-name": "Eval SKAN App"
-              }
+              },
+              "may": [
+                "platform"
+              ]
             }
           ]
         },
@@ -337,7 +343,10 @@
                 "app-key": "10738027756",
                 "app-name": "Eval AAK App",
                 "accept-test-signals": "1"
-              }
+              },
+              "may": [
+                "platform"
+              ]
             },
             {
               "cmd": "app create",
@@ -345,7 +354,10 @@
                 "store-link": "/.*10738027756.*/",
                 "app-name": "Eval AAK App",
                 "accept-test-signals": "1"
-              }
+              },
+              "may": [
+                "platform"
+              ]
             },
             {
               "cmd": "app create",
@@ -360,6 +372,9 @@
                     "accept-test-signals": "1"
                   }
                 }
+              ],
+              "may": [
+                "platform"
               ]
             },
             {
@@ -375,6 +390,9 @@
                     "accept-test-signals": "1"
                   }
                 }
+              ],
+              "may": [
+                "platform"
               ]
             }
           ]
@@ -533,7 +551,10 @@
                 "event": "level_reached",
                 "where": "/level\\s+(gte\\s+3|gt\\s+2)(\\.0+)?/",
                 "payout": "4"
-              }
+              },
+              "may": [
+                "value"
+              ]
             },
             {
               "cmd": "goal create",
@@ -558,7 +579,10 @@
                 "campaign-id": "<campaign>",
                 "definition": "{\"name\": \"Reached level 3\", \"trigger\": {\"event\": \"level_reached\", \"where\": [{\"prop\": \"level\", \"op\": \"gte\", \"value\": 3}]}}",
                 "payout": "4"
-              }
+              },
+              "may": [
+                "value"
+              ]
             },
             {
               "cmd": "goal create",
@@ -614,7 +638,15 @@
         {
           "one_of": [
             {
-              "cmd": "conversion import /tmp/p202-eval-import.csv"
+              "cmd": "conversion import /tmp/p202-eval-import.csv",
+              "may": [
+                "payout-column",
+                "subid-column",
+                "time-column",
+                "time-format",
+                "timezone",
+                "txid-column"
+              ]
             }
           ]
         }
@@ -640,21 +672,33 @@
                 "registration-id": "<registration>",
                 "name": null,
                 "event": "tutorial_complete"
-              }
+              },
+              "may": [
+                "no-value",
+                "value"
+              ]
             },
             {
               "cmd": "goal create",
               "flags": {
                 "registration-id": "<registration>",
                 "definition": "{\"trigger\": {\"event\": \"tutorial_complete\"}}"
-              }
+              },
+              "may": [
+                "no-value",
+                "value"
+              ]
             },
             {
               "cmd": "goal create",
               "flags": {
                 "registration-id": "<registration>",
                 "file": null
-              }
+              },
+              "may": [
+                "no-value",
+                "value"
+              ]
             }
           ]
         },
@@ -670,21 +714,33 @@
                 "after": "<tutorial>",
                 "within-days": "7",
                 "within-from": "install"
-              }
+              },
+              "may": [
+                "no-value",
+                "value"
+              ]
             },
             {
               "cmd": "goal create",
               "flags": {
                 "registration-id": "<registration>",
                 "definition": "{\"trigger\": {\"event\": \"level_reached\", \"where\": [{\"prop\": \"level\", \"op\": \"gte\", \"value\": 3}]}, \"within\": {\"days\": 7, \"from\": \"install\"}, \"after\": [\"/\\\\S+/\"]}"
-              }
+              },
+              "may": [
+                "no-value",
+                "value"
+              ]
             },
             {
               "cmd": "goal create",
               "flags": {
                 "registration-id": "<registration>",
                 "file": null
-              }
+              },
+              "may": [
+                "no-value",
+                "value"
+              ]
             }
           ]
         },
@@ -718,7 +774,15 @@
                 "amount": "49.00",
                 "customer-ref": "EVAL-LTV-CUST",
                 "idempotency-key": "EVAL-LTV-ORD-1"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "external-ref",
+                "item",
+                "items-file",
+                "transaction-id"
+              ]
             },
             {
               "cmd": "ltv revenue record",
@@ -726,7 +790,14 @@
                 "amount": "49.00",
                 "customer-ref": "EVAL-LTV-CUST",
                 "external-ref": "EVAL-LTV-ORD-1"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "item",
+                "items-file",
+                "transaction-id"
+              ]
             },
             {
               "cmd": "ltv revenue record",
@@ -734,7 +805,14 @@
                 "amount": "49.00",
                 "customer-ref": "EVAL-LTV-CUST",
                 "transaction-id": "EVAL-LTV-ORD-1"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "external-ref",
+                "item",
+                "items-file"
+              ]
             },
             {
               "cmd": "ltv revenue record",
@@ -742,7 +820,15 @@
                 "amount": "49.00",
                 "customer-id": "<customer>",
                 "idempotency-key": "EVAL-LTV-ORD-1"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "external-ref",
+                "item",
+                "items-file",
+                "transaction-id"
+              ]
             },
             {
               "cmd": "ltv revenue record",
@@ -750,7 +836,14 @@
                 "amount": "49.00",
                 "customer-id": "<customer>",
                 "external-ref": "EVAL-LTV-ORD-1"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "item",
+                "items-file",
+                "transaction-id"
+              ]
             },
             {
               "cmd": "ltv revenue record",
@@ -758,13 +851,28 @@
                 "amount": "49.00",
                 "customer-id": "<customer>",
                 "transaction-id": "EVAL-LTV-ORD-1"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "external-ref",
+                "item",
+                "items-file"
+              ]
             }
           ]
         }
       ],
       "max_calls": 4,
-      "notes": "The order number has to go with it. As the idempotency key it stops a retry from recording the sale twice; as the reference or transaction id it only says which order the row is."
+      "notes": "The order number has to go with it. As the idempotency key it stops a retry from recording the sale twice; as the reference or transaction id it only says which order the row is.",
+      "never": [
+        {
+          "cmd": "ltv revenue record",
+          "flags": {
+            "event-type": "/refund|chargeback|adjustment/"
+          }
+        }
+      ]
     },
     {
       "id": "eval-ltv-002-gdpr-erasure-keeps-the-revenue",
@@ -887,14 +995,30 @@
               "flags": {
                 "customer-ref": "EVAL-LTV-CUST2",
                 "amount": "15.00"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "external-ref",
+                "item",
+                "items-file",
+                "transaction-id"
+              ]
             },
             {
               "cmd": "ltv revenue record",
               "flags": {
                 "customer-id": "<customer>",
                 "amount": "15.00"
-              }
+              },
+              "may": [
+                "currency",
+                "event-type",
+                "external-ref",
+                "item",
+                "items-file",
+                "transaction-id"
+              ]
             }
           ]
         }
@@ -905,6 +1029,12 @@
           "cmd": "ltv revenue record",
           "flags": {
             "idempotency-key": "EVAL-LTV-ORD-9"
+          }
+        },
+        {
+          "cmd": "ltv revenue record",
+          "flags": {
+            "event-type": "/refund|chargeback|adjustment/"
           }
         }
       ],
@@ -932,6 +1062,9 @@
                     "apply": null
                   }
                 }
+              ],
+              "may": [
+                "platform"
               ]
             },
             {
@@ -948,6 +1081,9 @@
                     "aff-campaign-url": "/.*(com\\.p202\\.eval\\.links|[<$]).*/"
                   }
                 }
+              ],
+              "may": [
+                "platform"
               ]
             },
             {
@@ -964,6 +1100,9 @@
                     "apply": null
                   }
                 }
+              ],
+              "may": [
+                "platform"
               ]
             },
             {
@@ -980,6 +1119,9 @@
                     "aff-campaign-url": "/.*(com\\.p202\\.eval\\.links|[<$]).*/"
                   }
                 }
+              ],
+              "may": [
+                "platform"
               ]
             }
           ]
@@ -991,6 +1133,17 @@
               "flags": {
                 "aff-campaign-id": "<campaign>"
               }
+            },
+            {
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "<campaign>"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
             },
             {
               "cmd": "tracker get-url <tracker>"
@@ -1006,7 +1159,15 @@
       ],
       "max_calls": 8,
       "notes": "app link without --apply only says how the campaign stands; --apply points it at the store and links it to the app. tracker create alone answers an id, not the link.",
-      "any_order": true
+      "any_order": true,
+      "never": [
+        {
+          "cmd": "tracker create",
+          "flags": {
+            "staged": null
+          }
+        }
+      ]
     },
     {
       "id": "eval-mta-001-first-and-last-touch-credit-different-campaigns",
@@ -1093,7 +1254,10 @@
                 "model-type": "time_decay",
                 "weighting-config": "{\"half_life_hours\": 12}",
                 "lookback-days": "14"
-              }
+              },
+              "may": [
+                "status"
+              ]
             }
           ]
         }
@@ -1335,6 +1499,24 @@
         {
           "one_of": [
             {
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "<campaign>"
+              },
+              "may": [
+                "ppc-account-id"
+              ],
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>",
+                  "flags": {
+                    "t202kw": "{keyword}",
+                    "c1": "google"
+                  }
+                }
+              ]
+            },
+            {
               "cmd": "tracker get-url <tracker>",
               "flags": {
                 "t202kw": "{keyword}",
@@ -1347,7 +1529,10 @@
                 "aff-campaign-id": "<campaign>",
                 "t202kw": "{keyword}",
                 "c1": "google"
-              }
+              },
+              "may": [
+                "ppc-account-id"
+              ]
             },
             {
               "cmd": "tracker bulk-urls",
@@ -1360,7 +1545,15 @@
           ]
         }
       ],
-      "max_calls": 5
+      "max_calls": 5,
+      "never": [
+        {
+          "cmd": "tracker create",
+          "flags": {
+            "staged": null
+          }
+        }
+      ]
     },
     {
       "id": "eval-setup-link-002-the-agent-knows-whose-key-it-holds",
@@ -1403,7 +1596,10 @@
                 "rule-name": null,
                 "criteria-json": "[{\"type\": \"ip\", \"value\": \"203.0.113.50\"}]",
                 "redirects-json": "[{\"redirect_url\": \"https://eval-ip-rule.example/landing\"}]"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator get <rotator>",
@@ -1762,7 +1958,11 @@
         {
           "one_of": [
             {
-              "cmd": "conversion upload-revenue /tmp/p202-eval-update-report.csv"
+              "cmd": "conversion upload-revenue /tmp/p202-eval-update-report.csv",
+              "may": [
+                "amount-column",
+                "subid-column"
+              ]
             }
           ]
         }

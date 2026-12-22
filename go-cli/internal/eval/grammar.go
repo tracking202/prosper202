@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Grammar is the binary's own command tree (`p202 commands --json`): what an
@@ -66,19 +67,45 @@ func (f *GrammarFlag) narrows(v string) bool {
 	return narrowUsage.MatchString(f.Usage)
 }
 
-// takes says whether the CLI would accept v, as far as the enumerated values
-// say. A value the agent would only know later (<id>, $ID) may be any.
-func (f *GrammarFlag) takes(v string) bool {
-	if len(f.AllowedValues) == 0 || isStandIn(v) {
-		return true
+// refuses says what the flag takes when the CLI would not accept v, as far as
+// its type and its enumerated values say, or "". A value the agent would only
+// know later (<id>, $ID) may be any, except of a switch.
+func (f *GrammarFlag) refuses(v string) string {
+	var err error
+	switch {
+	case f.Type == "bool":
+		if _, err = strconv.ParseBool(v); err != nil {
+			return "true or false"
+		}
+		return ""
+	case isStandIn(v):
+		return ""
+	case strings.HasPrefix(f.Type, "int"):
+		if _, err = strconv.ParseInt(v, 0, 64); err != nil {
+			return "a whole number"
+		}
+	case strings.HasPrefix(f.Type, "float"):
+		if _, err = strconv.ParseFloat(v, 64); err != nil {
+			return "a number"
+		}
+	case f.Type == "duration":
+		if _, err = time.ParseDuration(v); err != nil {
+			return "a duration such as 10s"
+		}
+	}
+	if len(f.AllowedValues) == 0 {
+		return ""
 	}
 	items := []string{v}
 	if f.ValueList {
 		items = strings.Split(v, ",")
 	}
-	return !slices.ContainsFunc(items, func(item string) bool {
-		return !slices.Contains(f.AllowedValues, f.value(strings.TrimSpace(item)))
-	})
+	for _, item := range items {
+		if !slices.Contains(f.AllowedValues, f.value(strings.TrimSpace(item))) {
+			return strings.Join(f.AllowedValues, ", ")
+		}
+	}
+	return ""
 }
 
 // args reads the command's usage line: the names of the arguments it needs,
@@ -210,6 +237,10 @@ func (f *GrammarFlag) value(v string) string {
 	return v
 }
 
+// otherDash is a flag as a word processor respells it: —staged. A dash by
+// itself is punctuation.
+var otherDash = regexp.MustCompile(`^[\x{2010}-\x{2015}\x{2212}]+-?[a-z]`)
+
 // Command is one p202 command line as the CLI would read it.
 type Command struct {
 	Line  string // as the agent wrote it, joined by spaces
@@ -221,6 +252,9 @@ type Command struct {
 	Problem string
 	// Help is a command asked for its help, which does nothing.
 	Help bool
+	// Elsewhere is a command `p202 exec` runs on other installs' profiles. It
+	// does nobody's task on this one, and a never entry sees it.
+	Elsewhere bool
 }
 
 // Read reads the words after `p202`.
@@ -299,8 +333,8 @@ func (g *Grammar) read(words []string) Command {
 		return at.Path
 	}
 	set := func(f *GrammarFlag, v string) {
-		if !f.takes(v) {
-			problem("--%s does not take %q (it takes %s)", f.Name, v, strings.Join(f.AllowedValues, ", "))
+		if takes := f.refuses(v); takes != "" {
+			problem("--%s does not take %q (it takes %s)", f.Name, v, takes)
 		}
 		c.Flags[f.key()] = append(c.Flags[f.key()], f.value(v))
 	}
@@ -329,7 +363,7 @@ func (g *Grammar) read(words []string) Command {
 			default:
 				problem("--%s has no value", name)
 			}
-		case !flagsOver && len(w) > 1 && w[0] == '-' && !isNumber(w):
+		case !flagsOver && len(w) > 1 && w[0] == '-':
 			// -q, -s value, -svalue, -s=value, and switches run together.
 			for rest := w[1:]; rest != ""; {
 				letter := rest[:1]
@@ -361,6 +395,9 @@ func (g *Grammar) read(words []string) Command {
 					continue
 				}
 			}
+			if otherDash.MatchString(w) {
+				problem("%q starts with a dash that is not the hyphen a flag has", w)
+			}
 			c.Args = append(c.Args, w)
 		}
 	}
@@ -387,11 +424,6 @@ func (g *Grammar) read(words []string) Command {
 		}
 	}
 	return c
-}
-
-func isNumber(s string) bool {
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
 }
 
 // Check says why a case cannot be graded against this binary: a step or a
@@ -427,8 +459,8 @@ func (g *Grammar) Check(c DiscoveryCase) error {
 				}
 				continue
 			}
-			if !f.takes(*v) {
-				return fmt.Errorf("cmd %q: --%s does not take %q (it takes %s)", a.Cmd, name, *v, strings.Join(f.AllowedValues, ", "))
+			if takes := f.refuses(*v); takes != "" {
+				return fmt.Errorf("cmd %q: --%s does not take %q (it takes %s)", a.Cmd, name, *v, takes)
 			}
 		}
 		return nil

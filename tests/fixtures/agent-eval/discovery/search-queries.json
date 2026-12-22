@@ -21,6 +21,17 @@
               }
             },
             {
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": "12"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
+            },
+            {
               "cmd": "tracker get-url <tracker>"
             }
           ]
@@ -30,6 +41,12 @@
       "never": [
         {
           "cmd": "tracker get-url 12"
+        },
+        {
+          "cmd": "tracker create",
+          "flags": {
+            "staged": null
+          }
         }
       ],
       "notes": "12 is the campaign's id, not a tracker's. tracker create alone answers an id, not the link; tracker get-url then prints it."
@@ -239,7 +256,10 @@
               "cmd": "user apikey create 1",
               "flags": {
                 "scope": "read"
-              }
+              },
+              "may": [
+                "name"
+              ]
             }
           ]
         }
@@ -342,7 +362,10 @@
                 "rule-name": null,
                 "country": "/ca|canada( ?\\(ca\\))?/",
                 "redirect-campaign": "5"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator rule-create <rotator>",
@@ -350,7 +373,10 @@
                 "rule-name": null,
                 "country": "/ca|canada( ?\\(ca\\))?/",
                 "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator rule-create <rotator>",
@@ -358,7 +384,10 @@
                 "rule-name": null,
                 "criteria-json": "[{\"type\": \"country\", \"value\": \"/ca|canada( ?\\\\(ca\\\\))?/\"}]",
                 "redirect-campaign": "5"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator rule-create <rotator>",
@@ -366,7 +395,10 @@
                 "rule-name": null,
                 "criteria-json": "[{\"type\": \"country\", \"value\": \"/ca|canada( ?\\\\(ca\\\\))?/\"}]",
                 "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "rotator set-rules <rotator>",
@@ -586,7 +618,15 @@
         {
           "one_of": [
             {
-              "cmd": "conversion import /tmp/january.csv"
+              "cmd": "conversion import /tmp/january.csv",
+              "may": [
+                "payout-column",
+                "subid-column",
+                "time-column",
+                "time-format",
+                "timezone",
+                "txid-column"
+              ]
             }
           ]
         }

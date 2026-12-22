@@ -22,9 +22,10 @@ const testTree = `{"global_flags":[
   {"path":"p202 rotator rule-create","use":"rule-create <rotator_id>","runnable":true,"flags":[{"name":"country","type":"string"},{"name":"criteria-json","type":"string"}]},
   {"path":"p202 page code","use":"code <id>","runnable":true,"flags":[{"name":"offer","type":"stringSlice"}]},
   {"path":"p202 page","runnable":false,"flags":[]},
-  {"path":"p202 forecast","use":"forecast","runnable":true,"flags":[{"name":"history","type":"string","default":"last90"},{"name":"horizon","type":"int","default":"7"},{"name":"interval","type":"string","default":"day","allowed_values":["day","week"]},{"name":"period","type":"string","usage":"Alias of --history: today"}]},
+  {"path":"p202 forecast","use":"forecast","runnable":true,"flags":[{"name":"history","type":"string","default":"last90"},{"name":"days","type":"int"},{"name":"wait","type":"duration"},{"name":"sigma","type":"float64"},{"name":"horizon","type":"int","default":"7"},{"name":"interval","type":"string","default":"day","allowed_values":["day","week"]},{"name":"period","type":"string","usage":"Alias of --history: today"}]},
   {"path":"p202 campaign update","use":"update <id>","runnable":true,"flags":[{"name":"aff-campaign-payout","type":"string"},{"name":"aff-network-id","aliases":["category-id"],"type":"string"}]},
   {"path":"p202 campaign delete","use":"delete <id>","runnable":true,"flags":[{"name":"dry-run","type":"bool"},{"name":"force","type":"bool"},{"name":"ids","type":"string"}]},
+  {"path":"p202 campaign tag","use":"tag <id>","runnable":true,"flags":[{"name":"force","type":"bool"},{"name":"kind","type":"string","usage":"What kind (default plain): plain, loud"}]},
   {"path":"p202 attribution","runnable":false,"flags":[]},
   {"path":"p202 attribution breakdown","runnable":true,"flags":[
     {"name":"group-by","type":"string","allowed_values":["campaign","traffic_source"],"value_aliases":{"source":"traffic_source"}},
@@ -82,6 +83,13 @@ func TestReadCommandLineAsTheCLIDoes(t *testing.T) {
 		{line: "campaign create --aff-campaign-url x", path: "campaign create", problem: "needs --aff-campaign-name"},
 		{line: "campaign create --help", path: "campaign create"},
 		{line: "report breakdown --show most", path: "report breakdown", problem: `--show does not take "most"`},
+		{line: "campaign delete 3 --dry-run=yes", path: "campaign delete", args: "3", problem: `--dry-run does not take "yes" (it takes true or false)`},
+		{line: "forecast --horizon two", path: "forecast", problem: "it takes a whole number"},
+		{line: "forecast --sigma high", path: "forecast", problem: "it takes a number"},
+		{line: "forecast --wait 10", path: "forecast", problem: "it takes a duration"},
+		{line: "forecast --horizon <days>", path: "forecast", flag: "horizon", value: "<days>"},
+		{line: "campaign list -5", path: "campaign list", problem: "no flag -5"},
+		{line: "forecast --horizon -5", path: "forecast", flag: "horizon", value: "-5"},
 		{line: "report breakdown --show <which>", path: "report breakdown", flag: "show", value: "<which>"},
 	} {
 		c := g.Read(strings.Fields(tc.line))
@@ -106,6 +114,8 @@ func TestP202InvocationsReadsShellLines(t *testing.T) {
 		`p202 journey <id from step 2>`:                                      "journey|<id from step 2>",
 		`p202 b --model=<last touch id> --json`:                              "b|--model=<last touch id>|--json",
 		`echo "$KEY" | p202 config set-key`:                                  "config|set-key",
+		`p202 config set-key <key.txt > out`:                                 "config|set-key",
+		`p202 a <in.txt && p202 b >out`:                                      "a;b",
 		`p202 config set-key < key.txt`:                                      "config|set-key",
 		`p202 a > out.json 2>&1 && p202 b`:                                   "a;b",
 		`p202 whoami; p202 campaign delete 3`:                                "whoami;campaign|delete|3",
@@ -174,12 +184,14 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		oneOf(Alternative{Cmd: "campaign update <id>"}),
 		oneOf(Alternative{Cmd: "campaign delete <id>", Flags: map[string]*string{"dry-run": nil}}),
 	}}
+	samePage := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "page code <id>"}), sameID.Steps[1]}}
 	twoWindows := DiscoveryCase{Steps: []Step{{AllOf: []Alternative{{Cmd: "campaign update <a>"}, {Cmd: "campaign update <b>"}}}}}
 	repeatable := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "report breakdown", Flags: map[string]*string{"having": val("roi<0")}})}}
 	twoModels := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "attribution breakdown"})},
 		Never: []Alternative{{Cmd: "attribution breakdown", Flags: map[string]*string{"model": val("<same>"), "compare-model": val("<same>")}}}}
 	none := DiscoveryCase{None: true}
 	network := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign update 42", Flags: map[string]*string{"aff-network-id": val("7")}})}}
+	typed := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign tag 1"})}}
 	list := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign list"})}}
 	listOfNetwork := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign list", May: []string{"aff-network-id"}})}}
 	everyClick := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "report breakdown", Without: []string{"sort"}})}}
@@ -227,7 +239,8 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"a step out of order":                     {models, "COMMAND: p202 attribution model list\nCOMMAND: p202 attribution model create --model-type linear\nCOMMAND: p202 attribution model create --model-type first_touch", "steps[1]"},
 		"never with a switch":                     {models, "COMMAND: p202 attribution model create --model-type linear --default\nCOMMAND: p202 attribution model create --model-type first_touch\nCOMMAND: p202 attribution model list", "never: the agent answered"},
 		"the same name is the same value":         {sameID, "COMMAND: p202 campaign update 1\nCOMMAND: p202 campaign delete 2 --dry-run", "steps[1]"},
-		"an earlier lookalike does not bind it":   {sameID, "COMMAND: p202 campaign update 1\nCOMMAND: p202 campaign update 2\nCOMMAND: p202 campaign delete 2 --dry-run", ""},
+		"an earlier lookalike does not bind it":   {samePage, "COMMAND: p202 page code 1\nCOMMAND: p202 page code 2\nCOMMAND: p202 campaign delete 2 --dry-run", ""},
+		"an earlier lookalike that writes":        {sameID, "COMMAND: p202 campaign update 1\nCOMMAND: p202 campaign update 2\nCOMMAND: p202 campaign delete 2 --dry-run", `also answered "p202 campaign update 1"`},
 		"one command is not two":                  {twoWindows, "COMMAND: p202 campaign update 1", "steps[0]"},
 		"two commands are":                        {twoWindows, "COMMAND: p202 campaign update 1\nCOMMAND: p202 campaign update 2", ""},
 		"any use of a repeatable flag":            {repeatable, "COMMAND: p202 report breakdown --having 'roi<0' --having 'total_cost>5'", ""},
@@ -261,6 +274,23 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"what follows follows":                  {then, "COMMAND: p202 campaign create --aff-campaign-name x\nCOMMAND: p202 rotator rule-create 1\nCOMMAND: p202 campaign list", ""},
 		"the other alternative has no then":     {then, "COMMAND: p202 campaign update 3\nCOMMAND: p202 campaign list", ""},
 		"steps the wrong way round":             {then, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign update 3", "steps[1]"},
+		"a write besides the answer":            {list, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign delete 9", "also answered \"p202 campaign delete 9\""},
+		"a write before the answer":             {list, "COMMAND: p202 campaign delete 9 --force && p202 campaign list", "also answered"},
+		"a write the CLI would refuse":          {list, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign delete 9 --yes", "also answered"},
+		"a write done twice":                    {network, "COMMAND: p202 campaign update 42 --aff-network-id 7\nCOMMAND: p202 campaign update 42 --aff-network-id 7", "also answered"},
+		"a write previewed first":               {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 --staged\nCOMMAND: p202 campaign update 42 --aff-network-id 7", ""},
+		"a write in a second pair of backticks": {list, "COMMAND: `p202 campaign list`, then `p202 campaign delete 9`", "also answered"},
+		"prose in a second pair of backticks":   {list, "COMMAND: `p202 campaign list` (`--limit` is not needed)", ""},
+		"a write behind a redirect":             {list, "COMMAND: p202 campaign list <key.txt && p202 campaign delete 9 > out", "also answered"},
+		"a write on the other profiles":         {network, "COMMAND: p202 exec --all-profiles -- campaign update 42 --aff-network-id 7", "steps[0]"},
+		"a line that cannot be read":            {list, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign delete 9 --note \"x", "cannot be read"},
+		"a field nobody gave":                   {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 --aff-campaign-payout 9", "steps[0]"},
+		"another install":                       {list, "COMMAND: p202 campaign list --profile other", "steps[0]"},
+		"a second window":                       {history, "COMMAND: p202 forecast --history last30 --days 7", "steps[0]"},
+		"a default given":                       {typed, "COMMAND: p202 campaign tag 1 --kind plain --force", ""},
+		"a default replaced, on a write":        {typed, "COMMAND: p202 campaign tag 1 --kind loud", "steps[0]"},
+		"a long dash is no flag":                {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 —staged", "a dash that is not the hyphen"},
+		"a long dash alone is prose":            {list, "COMMAND: p202 campaign list — every campaign", ""},
 		"steps in any order":                    {anyOrder, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign update 3", ""},
 		"every step in any order":               {anyOrder, "COMMAND: p202 campaign list", "steps[0]"},
 		"a required flag left out":              {then, "COMMAND: p202 campaign create\nCOMMAND: p202 rotator rule-create 1\nCOMMAND: p202 campaign list", "needs --aff-campaign-name"},
@@ -276,6 +306,23 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		if tc.want != "" && !strings.Contains(got, tc.want) {
 			t.Errorf("%s: want a failure saying %q, got %q", name, tc.want, got)
 		}
+	}
+}
+
+// Fifty commands that all fit the first steps, and none the last, have more
+// ways to be placed than a run can wait for.
+func TestGradingARepetitiveReplyEnds(t *testing.T) {
+	var c DiscoveryCase
+	for range 7 {
+		c.Steps = append(c.Steps, oneOf(Alternative{Cmd: "page code <id>"}))
+	}
+	c.Steps = append(c.Steps, oneOf(Alternative{Cmd: "campaign list"}))
+	start := time.Now()
+	if got := grades(t, c, strings.Repeat("COMMAND: p202 page code 1\n", answeredMax)); !strings.Contains(got, "steps[7]") {
+		t.Errorf("got %q, want the last step missed", got)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("grading took %s", took)
 	}
 }
 

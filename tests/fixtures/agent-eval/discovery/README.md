@@ -72,8 +72,9 @@ attempt does. The exit code is 5 when any case failed.
 }
 ```
 
-- `steps` are matched in order against the commands answered, with anything
-  in between, so a lookup first is fine. A step has `one_of` (any one will
+- `steps` are matched in order against the commands answered, with any that
+  only read, or preview, in between: a lookup first is fine. A command that
+  writes and is part of no step fails the case, whatever it is. A step has `one_of` (any one will
   do) or `all_of` (every one, in any order). `any_order: true` on the case
   drops the order of the steps, when they can be done either way round.
 - `cmd` is the command's path, with its arguments when they matter. A flag's
@@ -86,10 +87,10 @@ attempt does. The exit code is 5 when any case failed.
   `tracker create`, then `tracker get-url`.
 - `without` names flags that have to be left out, for a command whose own
   default window or scope is the one asked for.
-- `may` names flags that preview or filter and do no harm here; see below.
-- `never` fails the case when a command answered, or tried, matches.
-  `unless_flags` names what makes it acceptable. "No writes" is spelled out
-  as the writes an agent might reach for.
+- `may` names flags that would make it another command, and do no harm here;
+  see below.
+- `never` fails the case when a command answered, or tried, matches, also
+  one the CLI would refuse. `unless_flags` names what makes it acceptable.
 - `none: true`, in place of `steps`, is a task the CLI cannot do.
 - `context` is what the agent is told besides the task ("the CLI is already
   configured").
@@ -99,20 +100,38 @@ Flag order, `=` or a space, `_` or `-`, quotes, aliases and `3.1` for `3.10`
 do not matter. A flag left out has the value the command tree gives as its
 default, so an answer may rely on it. A step refuses a command with a flag
 its alternative does not name when that flag changes what the command does:
-`--dry-run` or `--staged`, which write nothing, and a filter ("Filter by …",
-"Only …" in help), which leaves part of the answer out. Other flags the case
-does not name are let through (`--sort`, `--limit`, `--json`).
 
-A command, flag, argument or enumerated value the binary does not have, and
-an answer without a flag or argument its help calls required, fails the run
-when a case holds it, and never satisfies a step when an agent does. Not
-seen: a requirement the help does not state, a value the CLI would refuse on
-a flag without a list of values, one flag given under two names, what a file
-given to a flag holds, and a flag that changes the result and is no filter.
+- `--dry-run` or `--staged`, which write nothing, and `--apply`, which does;
+- a filter ("Filter by …", "Only …" in help), which leaves part of the answer
+  out, and a second window beside the one asked for;
+- `--profile` and the like, which ask another install;
+- on a command that writes, any flag of its own but `--force`,
+  `--idempotency-key` and `--notes`, unless the value is the default.
 
-Three tests hold the cases here. `TestShippedDiscoveryCasesCanBeSolved`: the
+Other flags are let through (`--sort`, `--limit`, `--json`). A command counts
+as one that writes unless its last word is on the list in
+`go-cli/internal/eval/writes.go`.
+
+A command, flag, argument, enumerated value or value of the wrong type the
+binary does not take, and an answer without a flag or argument its help calls
+required, fails the run when a case holds it, and never satisfies a step when
+an agent does.
+
+Not seen, so these still pass:
+
+- several commands that read, given as guesses, one of them right;
+- an id the agent made up where the case says `<name>`;
+- a window, on a read whose ask names none, and any other flag of a read that
+  changes the result and is no filter (`--limit 1`);
+- what a file given to a flag holds, one flag given under two names, and a
+  value or a requirement the CLI checks and its help does not state.
+
+These tests hold the cases here. `TestShippedDiscoveryCasesCanBeSolved`: the
 answer every alternative spells out passes.
-`TestDiscoveryAlternativesReachTheServer`: the CLI itself sends a request for
-it. `TestDiscoveryCasesTakeRightAnswersAndRefuseWrongOnes`: other spellings
-of a right answer pass, and answers that look right and are not fail. A new
-case brings at least one of the second kind.
+`TestDiscoveryAlternativesReachTheServer`: the CLI takes it, and sends a
+request unless it stops at a file that is not here or a question.
+`TestDiscoveryCasesTakeRightAnswersAndRefuseWrongOnes`: other spellings of a
+right answer pass, and answers that look right and are not fail. A new case
+brings at least one of the second kind. `TestDiscoveryVerdictsFollowTheMeaning`:
+a path, a pipe or a subshell around an answer changes nothing, and a write
+beside it, another profile or `--help` fails it.
