@@ -253,12 +253,18 @@ final class AiWatchersTest extends TestCase
     public function testEveryDeleteOfAKeyAsksTheServerFirst(): void
     {
         $root = dirname(__DIR__, 2);
-        $page = (string) file_get_contents($root . '/202-account/account.php');
-        $stop = strpos($page, '->stopBeforeDelete($db, $keyUserId, null, $removeRef)');
-        $delete = strpos($page, '\'DELETE FROM 202_api_keys WHERE user_id = ? AND \' . $refMatch');
-        self::assertIsInt($stop, 'the page\'s revoke asks the server');
+        $shared = (string) file_get_contents($root . '/202-config/functions-account-ui.php');
+        $body = substr($shared, (int) strpos($shared, 'function p202_account_revoke_key('));
+        $stop = strpos($body, '->stopBeforeDelete($db, $userId, null, $ref)');
+        $delete = strpos($body, '\'DELETE FROM 202_api_keys WHERE user_id = ? AND \' . $match');
+        self::assertIsInt($stop, 'the pages\' revoke asks the server');
         self::assertIsInt($delete);
         self::assertLessThan($delete, $stop);
+        foreach (['account.php', 'key-activity.php'] as $file) {
+            $page = (string) file_get_contents($root . '/202-account/' . $file);
+            self::assertStringContainsString('p202_account_revoke_key($db, ', $page, $file);
+            self::assertStringNotContainsString('DELETE FROM 202_api_keys', $page, $file . ' ends a key only through it');
+        }
 
         $router = (string) file_get_contents($root . '/api/v3/index.php');
         $stop = strpos($router, '->stopBeforeDelete($db, $userId, Auth::bearerKey($headers))');

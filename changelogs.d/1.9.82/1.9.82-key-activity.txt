@@ -1,0 +1,2 @@
+-- New: Account › Key activity lists, for each API key and AI connection, the areas of API v3 it read, changed and proposed in and when, its latest single changes (from the change feed) and proposals, with Revoke beside it. An admin can pick another user they may manage. The areas are recorded in the new 202_api_key_activity, once the answer is out and at most once per key, area and kind in five minutes; the page says what it cannot know.
+app: New: See what each API key and AI connection read, changed and proposed on Account › Key activity, and revoke it there.

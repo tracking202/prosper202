@@ -67,6 +67,15 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
+### What a key did
+
+From 1.9.82, Account › **Key activity** lists each API key and AI connection of yours with the areas it read, changed and proposed in and when, its latest single changes and proposals, and a Revoke button that ends it as API keys' own does. An admin can pick another user they may manage.
+
+- An area counts when the API answered a request there; a refused request does not. Applying a staged change counts as a change by the key that applied it. A `dry_run` counts as a read.
+- Times are right to within five minutes: a key's further use of the same area inside five minutes is not written, so a busy key costs one write per area in that time. The record is made after the answer, and one that cannot be made is only logged.
+- Single changes come from the change feed: the newest 5,000 each of campaigns, categories, traffic sources, traffic source accounts, landing pages, text ads and tracking links, across the install. For other areas the page has only the time.
+- Not there: changes made on the web pages (a person made them, not a key), anything before 1.9.82, and API v1 and v2 calls beyond the key's last use. A revoked key's record is removed with it.
+
 ## Preference Endpoints
 
 | Method | Path | Auth | Description |

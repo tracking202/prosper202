@@ -128,39 +128,8 @@ if (isset($_POST['remove_rest_api_key'])) {
 		p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
 		p202_account_redirect('202-account/account.php#api-keys');
 	}
-	$keyUserId = (int)$_SESSION['user_id'];
-	// The page names a key by its ref (ApiKeyStore::ref()), never the key.
-	$removeRef = (string)($_POST['api_key_ref'] ?? '');
-	if (!\Prosper202\User\ApiKeyStore::isRef($removeRef)) {
-		p202_account_flash('warn', 'That API key was not found on this account; nothing was revoked.');
-		p202_account_redirect('202-account/account.php#api-keys');
-	}
-    // An AI connection's watchers end first; best effort, the key goes either way.
-    $watchersEnded = (new \Api\V3\Support\AiWatchers())->stopBeforeDelete($db, $keyUserId, null, $removeRef);
-	// scope to owner
-    try {
-        $keyConn = new \Prosper202\Database\Connection($db);
-        [$refMatch, $refTypes, $refValues] = \Prosper202\User\ApiKeyStore::matchRef($db, $removeRef);
-        $key_stmt = $keyConn->prepareWrite('DELETE FROM 202_api_keys WHERE user_id = ? AND ' . $refMatch);
-        $keyConn->bind($key_stmt, 'i' . $refTypes, [$keyUserId, ...$refValues]);
-        $removed = $keyConn->executeUpdate($key_stmt);
-    } catch (\Prosper202\Database\Exceptions\QueryException | \Api\V3\AuthException | \mysqli_sql_exception) {
-        p202_account_flash('bad', 'The API key could not be revoked. It still works; try again.');
-        p202_account_redirect('202-account/account.php#api-keys');
-    }
-
-	if ($removed < 1) {
-		p202_account_flash('warn', 'That API key was not found on this account; nothing was revoked.');
-		p202_account_redirect('202-account/account.php#api-keys');
-	}
-
-	if ($slack)
-		$slack->push('user_removed_app_api_key', ['user' => $username]);
-
-	p202_account_flash('ok', 'API key revoked. Anything still using it is refused from now on.');
-    if (!$watchersEnded) {
-        p202_account_flash('warn', 'Tracking202\'s MCP server did not confirm that this key\'s watchers stopped;'
-            . ' without the key they can read nothing more.');
+    if (p202_account_revoke_key($db, (int)$_SESSION['user_id'], $_POST['api_key_ref'] ?? null) && $slack) {
+        $slack->push('user_removed_app_api_key', ['user' => $username]);
     }
     p202_account_redirect('202-account/account.php#api-keys');
 }
@@ -1263,17 +1232,6 @@ $keyUseNote = $apiKeys && ($apiKeys[0]['use_recorded'] ?? false)
     : '';
 $newApiKey = $canPersonal && is_string($_SESSION['p202_new_api_key'] ?? null) ? $_SESSION['p202_new_api_key'] : '';
 unset($_SESSION['p202_new_api_key']);
-/** What a key may do, in words: the same reading api/v3/Auth.php applies. */
-$keyScope = static function (mixed $raw): array {
-	$scopes = \Api\V3\Auth::parseScopes((string)($raw ?? ''));
-	if (in_array('*', $scopes, true)) {
-		return ['full access', ''];
-	}
-	if (in_array(\Api\V3\Auth::MALFORMED_SCOPE, $scopes, true)) {
-		return ['scope unreadable · refused everywhere', ' p202-pill--bad'];
-	}
-	return [implode(', ', $scopes), ' p202-pill--accent'];
-};
 
 $currencyValue = (string)($_POST['account_currency'] ?? ($user_row['user_account_currency'] ?? 'USD'));
 $sel = static fn (string $code): string => $currencyValue === $code ? ' selected' : '';
@@ -1790,7 +1748,7 @@ echo p202_account_render_flashes($extraFlashes);
 					<span class="p202-pill"><?php echo count($apiKeys) === 1 ? '1 key' : count($apiKeys) . ' keys'; ?></span>
 				</div>
 				<div class="p202-panel__body">
-                    <p class="form-text mt-0">For the REST API, the p202 command line and agents. Make one key per integration, so revoking one stops only that one.<?php echo $e($keyUseNote); ?></p>
+                    <p class="form-text mt-0">For the REST API, the p202 command line and agents. Make one key per integration, so revoking one stops only that one.<?php echo $e($keyUseNote); ?> <a href="<?php echo $e(get_absolute_url()); ?>202-account/key-activity.php">What each key did</a>.</p>
 					<?php if ($newApiKey !== '') { ?>
 						<div class="mb-3" data-new-api-key>
 							<div class="form-text mt-0 mb-1"><strong>Your new key.</strong> Copy it now: Prosper202 keeps only a fingerprint of it, so it cannot be shown again.</div>
@@ -1818,7 +1776,7 @@ echo p202_account_render_flashes($extraFlashes);
 					<?php } else { ?>
 						<?php foreach ($apiKeys as $index => $apiKey) {
 							$keyRef = (string)$apiKey['ref'];
-							[$scopeLabel, $scopeTone] = $keyScope($apiKey['scope'] ?? null);
+							[$scopeLabel, $scopeTone] = p202_account_key_scope($apiKey['scope'] ?? null);
 							$keyId = 'api-key-' . $index;
                             $keyUse = p202_account_key_use($apiKey, time());
                             $keyUseHtml = '';
@@ -1832,7 +1790,7 @@ echo p202_account_render_flashes($extraFlashes);
                             }
 							?>
 							<div class="mb-3" data-api-key-row>
-                                <div class="form-text mt-0 mb-1"><?php echo (string)($apiKey['label'] ?? '') !== '' ? '<strong>' . $e((string)$apiKey['label']) . '</strong> · ' : ''; ?>Created <?php echo $e(date('M j, Y', (int)$apiKey['created_at'])); ?> · <span class="p202-pill<?php echo $scopeTone; ?>"><?php echo $e($scopeLabel); ?></span><?php echo $keyUseHtml; ?></div>
+                                <div class="form-text mt-0 mb-1"><?php echo (string)($apiKey['label'] ?? '') !== '' ? '<strong>' . $e((string)$apiKey['label']) . '</strong> · ' : ''; ?>Created <?php echo $e(date('M j, Y', (int)$apiKey['created_at'])); ?> · <span class="p202-pill text-wrap<?php echo $scopeTone; ?>"><?php echo $e($scopeLabel); ?></span><?php echo $keyUseHtml; ?></div>
 								<div class="p202-code">
 									<pre class="p202-code__value p202-code__value--masked" id="<?php echo $keyId; ?>"><?php echo $e($maskKey((string)$apiKey['prefix'])); ?></pre>
                                     <?php if ($keyUse['replaceable']) { ?>

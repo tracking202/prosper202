@@ -646,6 +646,63 @@ function p202_account_key_use(array $key, int $now): array
     ];
 }
 
+/**
+ * What a key may do, in words, and its pill's tone: the same reading
+ * api/v3/Auth.php applies.
+ *
+ * @return array{0: string, 1: string}
+ */
+function p202_account_key_scope(mixed $raw): array
+{
+    $scopes = \Api\V3\Auth::parseScopes((string) ($raw ?? ''));
+    if (in_array('*', $scopes, true)) {
+        return ['full access', ''];
+    }
+    if (in_array(\Api\V3\Auth::MALFORMED_SCOPE, $scopes, true)) {
+        return ['scope unreadable · refused everywhere', ' p202-pill--bad'];
+    }
+    return [implode(', ', $scopes), ' p202-pill--accent'];
+}
+
+/**
+ * Revokes the key of $userId's that a page names by its ref
+ * (ApiKeyStore::ref(), never the key), and says how it went as flashes. An
+ * AI connection is its key, so this ends one the same way. True when a key
+ * was removed. Whether this user may revoke $userId's keys is the page's to
+ * have asked.
+ */
+function p202_account_revoke_key(mysqli $db, int $userId, mixed $ref): bool
+{
+    $missing = 'That API key was not found on this account; nothing was revoked.';
+    if (!is_string($ref) || !\Prosper202\User\ApiKeyStore::isRef($ref)) {
+        p202_account_flash('warn', $missing);
+        return false;
+    }
+    // An AI connection's watchers end first; best effort, the key goes either way.
+    $watchersEnded = (new \Api\V3\Support\AiWatchers())->stopBeforeDelete($db, $userId, null, $ref);
+    try {
+        $conn = new \Prosper202\Database\Connection($db);
+        [$match, $types, $values] = \Prosper202\User\ApiKeyStore::matchRef($db, $ref);
+        $stmt = $conn->prepareWrite('DELETE FROM 202_api_keys WHERE user_id = ? AND ' . $match);
+        $conn->bind($stmt, 'i' . $types, [$userId, ...$values]);
+        $removed = $conn->executeUpdate($stmt);
+    } catch (\Prosper202\Database\Exceptions\QueryException | \Api\V3\AuthException | \mysqli_sql_exception $failed) {
+        error_log('An API key could not be revoked: ' . $failed->getMessage());
+        p202_account_flash('bad', 'The API key could not be revoked. It still works; try again.');
+        return false;
+    }
+    if ($removed < 1) {
+        p202_account_flash('warn', $missing);
+        return false;
+    }
+    p202_account_flash('ok', 'API key revoked. Anything still using it is refused from now on.');
+    if (!$watchersEnded) {
+        p202_account_flash('warn', 'Tracking202\'s MCP server did not confirm that this key\'s watchers stopped;'
+            . ' without the key they can read nothing more.');
+    }
+    return true;
+}
+
 /** The IPQualityScore card's description on Account › API integrations. */
 function p202_ipqs_card_desc(): string
 {

@@ -32,6 +32,7 @@ use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StagedChangePeople;
 use Api\V3\Support\StagedChangeRecord;
+use Prosper202\User\ApiKeyActivity;
 
 // ─── Security headers ────────────────────────────────────────────────
 header('X-Content-Type-Options: nosniff');
@@ -2432,6 +2433,8 @@ try {
         $r->post('/check', fn() => $make()->check($payload));
     });
 
+    // The path of the change an apply dispatched, for $noteUse below.
+    $applied = new \ArrayObject();
     // The record a proposal is about, read in the PROPOSER's account by the
     // routes this API serves, whose own checks run against the reader. Only
     // a GET, a delete's preview or a route that previews is ever run here.
@@ -2457,19 +2460,19 @@ try {
         }
     );
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $db) {
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $db, $applied) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}/review', fn($ctx) => $stagedChanges()->review((string)$ctx['id'], $stagedRecord, new StagedChangePeople($db)));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $applied) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $applied) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2481,6 +2484,7 @@ try {
                     // too: applying is not a way round them.
                     $guardArea = scopeAreaForPath($p);
                     $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
+                    $applied['path'] = $p;
                     try {
                         return ($target['handler'])($target['pathParams']);
                     } catch (\Throwable $e) {
@@ -2536,6 +2540,8 @@ try {
     }
 
     $scopeArea = scopeAreaForPath($path);
+    $usedArea = $scopeArea;
+    $scopeAction = 'read';
     if ($scopeArea === null && !Auth::isScopeExemptPath($path)) {
         // Default-deny. The route matched, so it exists; it just has no
         // scope area. Letting it through would hand every key unchecked
@@ -2654,6 +2660,25 @@ try {
     if ($scopeArea !== null) {
         $auth->requireScope($scopeArea . ':' . $scopeAction);
     }
+
+    // What Account › Key activity shows of this key, noted once the answer
+    // is out: the area a request read, wrote or proposed in, and for an
+    // apply the area of the change it applied.
+    $noteUse = static function () use ($db, $userId, $signedInBySession, $headers, $usedArea, $scopeAction, $dryRun, $stagedWrite, $applied): void {
+        $area = isset($applied['path']) ? scopeAreaForPath((string) $applied['path']) : $usedArea;
+        if ($signedInBySession || $area === null) {
+            return;
+        }
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        }
+        ApiKeyActivity::note($db, $userId, Auth::bearerKey($headers), $area, match (true) {
+            isset($applied['path']) => ApiKeyActivity::WRITE,
+            $stagedWrite => ApiKeyActivity::PROPOSE,
+            $dryRun, $scopeAction === 'read' => ApiKeyActivity::READ,
+            default => ApiKeyActivity::WRITE,
+        }, time());
+    };
 
     if ($stagedWrite) {
         // Record the proposal instead of executing. Fail-closed: a write
@@ -2817,6 +2842,7 @@ try {
         unset($response['_status']);
         Bootstrap::jsonResponse($response, $status);
     }
+    $noteUse();
 
 } catch (AuthException $e) {
     $code = $e->getCode() ?: 401;
@@ -2849,6 +2875,9 @@ try {
 } catch (WriteCommittedException $e) {
     error_log(p202UncaughtLogLine('API v3 write committed, then failed', $e));
     Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), ['code' => $e->errorCode()]);
+    if (isset($noteUse)) {
+        $noteUse();
+    }
 } catch (TooManyRequestsException $e) {
     header('Retry-After: ' . $e->retryAfter);
     Bootstrap::errorResponse(

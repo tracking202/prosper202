@@ -6154,6 +6154,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // Notices of changes waiting for approval.
                 \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // What each API key read, wrote and proposed, by area.
+                \Prosper202\Database\Tables\UserTables::apiKeyActivity(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

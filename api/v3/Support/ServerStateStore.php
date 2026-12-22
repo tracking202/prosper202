@@ -7,11 +7,15 @@ namespace Api\V3\Support;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\SyncException;
+use Api\V3\RequestContext;
 use Prosper202\Database\InstallId;
 
 class ServerStateStore implements QuotaStore
 {
-    private const int DEFAULT_RETENTION = 5000;
+    public const int DEFAULT_RETENTION = 5000;
+
+    /** Which key made a change ('' for a page): kept for changesByKey(), not served by the feed. */
+    private const string KEY_REF = 'key_ref';
 
     /**
      * How long a recorded Idempotency-Key stays replayable, and how many may
@@ -783,7 +787,8 @@ class ServerStateStore implements QuotaStore
     {
         $epoch = $this->noteRestoreSensitiveWrite();
         $path = $this->changesPath($entity);
-        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $operation, $record, $actorUserId, $epoch): array {
+        $keyRef = RequestContext::apiKeyRef();
+        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $operation, $record, $actorUserId, $keyRef, $epoch): array {
             $seq = (int)($state['next_seq'] ?? 1);
             $state['next_seq'] = $seq + 1;
 
@@ -794,6 +799,7 @@ class ServerStateStore implements QuotaStore
                 'changed_at' => gmdate('c'),
                 'changed_at_epoch' => time(),
                 'actor_user_id' => $actorUserId,
+                self::KEY_REF => $keyRef,
                 'natural_key_digest' => sha1(json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: ''),
                 'record' => $record,
             ], $epoch);
@@ -838,6 +844,7 @@ class ServerStateStore implements QuotaStore
                 continue;
             }
 
+            unset($item[self::KEY_REF]);
             $filtered[] = $item;
         }
 
@@ -860,6 +867,47 @@ class ServerStateStore implements QuotaStore
             'cursor' => $nextCursor,
             'cursor_expires_at' => $cursorExpiresAt,
         ];
+    }
+
+    /**
+     * The newest $limit changes the feed holds of each of these keys, newest
+     * first, without the records: their names and ids.
+     *
+     * @param array<string, array{0: string, 1: ?string}> $entities entity => its record's id and name fields
+     * @param list<string> $keyRefs Auth::apiKeyRef()
+     * @return array<string, list<array{entity: string, operation: string, at: int, user_id: int, id: string, name: ?string}>>
+     */
+    public function changesByKey(array $entities, array $keyRefs, int $limit): array
+    {
+        $this->checkAgainstARestore();
+        $wanted = array_flip($keyRefs);
+        $found = [];
+        foreach ($entities as $entity => [$idField, $nameField]) {
+            $state = $this->readJsonFile($this->changesPath($entity), ['items' => []], true);
+            foreach (is_array($state['items'] ?? null) ? array_reverse($state['items']) : [] as $item) {
+                $ref = is_array($item) ? ($item[self::KEY_REF] ?? '') : '';
+                if (!is_string($ref) || !isset($wanted[$ref])) {
+                    continue;
+                }
+                $record = is_array($item['record'] ?? null) ? $item['record'] : [];
+                $id = $record[$idField] ?? '';
+                $name = $nameField === null ? null : ($record[$nameField] ?? null);
+                $found[$ref][] = [
+                    'entity' => $entity,
+                    'operation' => (string)($item['operation'] ?? ''),
+                    'at' => (int)($item['changed_at_epoch'] ?? 0),
+                    'user_id' => (int)($item['actor_user_id'] ?? 0),
+                    'id' => is_scalar($id) ? (string)$id : '',
+                    'name' => is_string($name) && $name !== '' ? $name : null,
+                ];
+            }
+            unset($state);
+        }
+
+        return array_map(static function (array $changes) use ($limit): array {
+            usort($changes, static fn(array $a, array $b): int => $b['at'] <=> $a['at']);
+            return array_slice($changes, 0, $limit);
+        }, $found);
     }
 
     public function createJob(array $payload, int $actorUserId): array

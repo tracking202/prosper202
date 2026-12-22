@@ -34,6 +34,7 @@ final class UserTables
             self::clickFilterEntries(),
             self::ipqsScores(),
             self::ipqsProgress(),
+            self::apiKeyActivity(),
             self::alertSettings(),
             self::proposalNotices(),
             self::alertState(),
@@ -334,6 +335,27 @@ final class UserTables
                 `last_used_client` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `ends_at` int(10) unsigned DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * When each key last read, wrote and proposed in each area of API v3
+     * (Prosper202\User\ApiKeyActivity). From 1.9.82, added by its rung.
+     */
+    public static function apiKeyActivity(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::API_KEY_ACTIVITY,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::API_KEY_ACTIVITY . "` (
+                `key_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `area` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `kind` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `first_at` int(10) unsigned NOT NULL,
+                `last_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`key_hash`,`area`,`kind`),
+                KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

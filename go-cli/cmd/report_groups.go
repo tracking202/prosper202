@@ -55,7 +55,7 @@ func parseGroupLevels(by string) ([]string, error) {
 
 var reportGroupsCmd = &cobra.Command{
 	Use:   "groups",
-	Short: "Traffic grouped by up to four dimensions, nested, each group with its totals (Group Overview)",
+	Short: "Traffic grouped by up to four dimensions, nested, each group with its totals",
 	Long: "The Overview's Group Overview: traffic grouped by up to four dimensions, one inside\n" +
 		"the other, every group with its clicks, leads, income, cost, net and ratios. A group\n" +
 		"is the sum of its children: the clicks a level has no value for (no keyword, no\n" +

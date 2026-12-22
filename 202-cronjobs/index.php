@@ -725,6 +725,11 @@ function PruneEndedApiKeys(): void
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
     }
+    try {
+        \Prosper202\User\ApiKeyActivity::removeOrphans(new \Prosper202\Database\Connection(getDatabaseConnection()));
+    } catch (\Throwable $e) {
+        error_log('Removing the activity of deleted API keys failed: ' . $e->getMessage());
+    }
 }
 
 /**
