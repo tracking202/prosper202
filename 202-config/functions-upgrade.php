@@ -6223,6 +6223,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\EdgeTables::edgeState(),
                 \Prosper202\Database\Tables\EdgeTables::edgeRefusals(),
                 \Prosper202\Database\Tables\EdgeTables::edgeDeliveries(),
+                // late_from: the clicks an edge sent late, for fraud scoring.
+                \Prosper202\Database\Tables\UserTables::ipqsProgress(),
             ]) && $partitions_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
