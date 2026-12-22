@@ -110,6 +110,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE click_id BETWEEN " . self::CLICK . ' AND ' . (self::CLICK + 99));
         }
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
         self::keys(self::ACCOUNT, self::KEY_1 . "\n" . self::KEY_2);
         self::keys(self::OTHER, self::OTHER_KEY);
         self::keys(self::SHARING, null);
