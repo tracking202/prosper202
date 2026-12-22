@@ -103,7 +103,7 @@ page's script removes the token an earlier visit left (`tracking202p13n`, and
 its fingerprint `tracking202p13nh`), sends no event with it (`t202Track()`,
 scroll depth, video progress, time on page) and does not ask for the customer's
 fields. The tracker stores no such event, and answers no field, when the request
-carries a refusal, and stores no event for a token whose click was refused. A
+carries a refusal or the token's click was refused. A
 visitor the privacy setting holds back who has not answered has not refused, and
 keeps a token they already had.
 

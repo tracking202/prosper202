@@ -198,11 +198,15 @@ final class RefusalStopsCustomerEventsServedIntegrationTest extends TestCase
         self::assertSame('{"first_name":"Ada"}', self::answer('p13n.php', $token));
     }
 
-    public function testATokenOfARefusedClickRecordsNothing(): void
+    public function testATokenOfARefusedClickRecordsAndShowsNothing(): void
     {
         $before = self::customerRecord();
-        self::answer('p13n_event.php', ['token' => self::token(self::REFUSED_CLICK), 'event' => 'pricing_viewed']);
+        $token = self::token(self::REFUSED_CLICK);
+        self::answer('p13n_event.php', ['token' => $token, 'event' => 'pricing_viewed']);
         self::assertSame($before, self::customerRecord());
+        self::assertSame('{}', self::answer('p13n.php', ['token' => $token]), 'no field of the customer');
+        self::assertSame('0', self::requireScratch()->query('SELECT COUNT(redeemed_at) FROM 202_personalization_tokens WHERE click_id = '
+            . self::REFUSED_CLICK)->fetch_row()[0], 'the token is not used up');
     }
 
     /**

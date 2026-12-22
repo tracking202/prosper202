@@ -62,6 +62,11 @@ try {
 try {
     $conn = new \Prosper202\Database\Connection($db);
     $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
+    // As p13n_event.php: refused on the page of the token's click, whatever this request says.
+    $clickId = $repo->customerForToken($token, time())['clickId'] ?? null;
+    if ($clickId !== null && \Prosper202\Identity\ConsentRefusal::stands($conn, $clickId)) {
+        $emptyResponse();
+    }
     $payload = $repo->redeem($token, time(), (string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
 } catch (\Throwable $e) {
     error_log('p13n: redeem failed: ' . $e->getMessage());
