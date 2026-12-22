@@ -187,6 +187,61 @@ final class EdgeLedger
         }
     }
 
+    /**
+     * Clicks deleted by name, in the caller's transaction: their receipts
+     * stay, with nothing left to finish, so one sent again is answered as
+     * held and is not stored a second time, and the edge's count of their
+     * hour stays its own. dropReceipts() ends them.
+     *
+     * @param non-empty-list<int> $clickIds
+     */
+    public function keepReceipts(array $clickIds): void
+    {
+        $this->write(
+            'UPDATE `' . TableRegistry::EDGE_CLICKS . '` SET finished = 1 WHERE click_id IN ('
+                . implode(', ', array_fill(0, count($clickIds), '?')) . ')',
+            str_repeat('i', count($clickIds)),
+            $clickIds
+        );
+    }
+
+    /**
+     * Drops the receipts from before $cutoff whose click was deleted, of
+     * $limit clicks at a time. The cutoff is noted first (clicksDeleted()).
+     *
+     * @return int how many; 0 when none is left
+     */
+    public function dropReceipts(int $cutoff, int $limit): int
+    {
+        try {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT DISTINCT r.click_id FROM `' . TableRegistry::EDGE_CLICKS . '` AS r'
+                    . ' LEFT JOIN 202_clicks AS c ON c.click_id = r.click_id'
+                    . ' WHERE r.click_time < ? AND c.click_id IS NULL LIMIT ?'
+            );
+        } catch (\Throwable $e) {
+            // A database waiting for the upgrade that makes the table.
+            if (!Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                throw $e;
+            }
+
+            return 0;
+        }
+        $this->conn->bind($stmt, 'ii', [$cutoff, $limit]);
+        $ids = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+        if ($ids === []) {
+            return 0;
+        }
+        $this->clicksDeleted($cutoff);
+        $delete = $this->conn->prepareWrite(
+            'DELETE FROM `' . TableRegistry::EDGE_CLICKS . '` WHERE click_time < ? AND click_id IN ('
+                . implode(', ', array_fill(0, count($ids), '?')) . ')'
+        );
+        $this->conn->bind($delete, 'i' . str_repeat('i', count($ids)), [$cutoff, ...$ids]);
+
+        return $this->conn->executeUpdate($delete);
+    }
+
     /** Notes a click refused; one refused again for the same reason is the same row. */
     public function refuse(int $clickId, ?int $clickTime, EdgeClickRefused $why, int $now): void
     {

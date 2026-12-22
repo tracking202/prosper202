@@ -139,7 +139,7 @@ final class ConfigChangesReachTheEdgeTest extends TestCase
             }
             // The seam's own raw calls are the ones known here.
             $expected = [
-                '202-config/Database/Connection.php' => 2, // and ROLLBACK TO SAVEPOINT
+                '202-config/Database/Connection.php' => 3, // and ROLLBACK TO SAVEPOINT, and SET TRANSACTION for a consistent read
                 '202-config/functions-shared.php' => 3, // and p202CachedRead()'s reads and the error page's row
                 '202-config/functions-upgrade.php' => 2, // and the version it starts from
             ][$path] ?? 1;

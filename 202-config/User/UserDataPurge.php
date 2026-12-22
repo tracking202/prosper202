@@ -167,12 +167,18 @@ final class UserDataPurge
         'DELETE FROM 202_shopify_refund_transactions WHERE user_id = ?',
     ];
 
+    private const ACK_COUNTER_PURGE = 'DELETE FROM 202_notification_ack_counters WHERE user_id = ?';
+
     /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack notices: a deleted account's never go out. */
     private const NOTIFICATION_STATEMENTS = [
         'DELETE FROM 202_notification_pending WHERE user_id = ?',
+        self::ACK_COUNTER_PURGE,
         'DELETE FROM 202_notification_correction_urls WHERE user_id = ?',
         'DELETE FROM 202_destination_deliveries WHERE user_id = ?',
         'DELETE FROM 202_destinations WHERE user_id = ?',
+        'DELETE FROM 202_google_ads_geo_receipts WHERE user_id = ?',
+        'DELETE FROM 202_provider_receipt_claims WHERE user_id = ?',
+        'DELETE FROM 202_provider_payment_aliases WHERE user_id = ?',
         'DELETE FROM 202_ad_connections WHERE user_id = ?',
         // Slack notices still waiting: they would go to the account's webhook.
         'DELETE FROM 202_slack_notices WHERE user_id = ?',
@@ -356,7 +362,13 @@ final class UserDataPurge
                 // What the account shared goes from the benchmarks service too.
                 \Prosper202\Benchmarks\DeletedUserBenchmarks::queueDelete($conn, $userId, time());
                 foreach (self::statements() as $sql) {
-                    $this->run($sql, $userId);
+                    try {
+                        $this->run($sql, $userId);
+                    } catch (\Throwable $error) {
+                        if ($sql !== self::ACK_COUNTER_PURGE || !Connection::isMysqlError($error, 1146, "doesn't exist")) {
+                            throw $error;
+                        }
+                    }
                 }
                 $this->removeGrantsOfUser($conn, $userId);
                 // The clicks' browser references, by the click writer (ClickRowsWrittenOnlyByTheWriterTest).

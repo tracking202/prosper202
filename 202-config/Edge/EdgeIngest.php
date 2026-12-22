@@ -599,7 +599,7 @@ final class EdgeIngest
             if (!$this->clicks->isAccountsClick($visit->record->userId, $click->id)) {
                 return $this->refused($click->id, $click->at, new EdgeClickRefused(
                     EdgeClickRefused::NOT_ACCOUNTS,
-                    'The click re-clicked is not one of the tracking link\'s account'
+                    'The click re-clicked is not one of the tracking link\'s account, or was deleted here'
                 ), $now);
             }
             $lookups = new MysqlLookupBatch($this->conn);

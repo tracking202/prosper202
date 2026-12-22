@@ -178,6 +178,10 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Notifications/NotificationSchema.php' => [
+            'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
+                'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',
+        ],
         'api/v3/Controllers/PriceTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | l.click_id = de.click_id AND l.user_id = de.user_id AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated predicate only narrows its ledger rows',
@@ -242,6 +246,10 @@ final class AccountScopedJoinTest extends TestCase
                 . ' AS {$alias} {$where} {($groups === [] ? \'\' : \' GROUP BY \'.implode(\', \', $groups))}'
                 . ' ) AS {$resultAlias}'
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,
+        ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'no user_id tie | 202_clicks | c.click_id = r.click_id'
+                => 'the retention run\'s, of every account: whether any row of the receipt\'s click is left; nothing of it is read',
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
             'subquery table built at runtime | self::TABLE | AS cost FROM {self::TABLE} AS de '
