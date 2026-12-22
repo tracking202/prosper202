@@ -153,7 +153,11 @@ final class MysqlOfferPoolRepository
         return $this->rank($userId, $policy, $engine, $facts, $now, $revenueThrough, $source, single: $single);
     }
 
-    /** Use identical ownership and scoring on both sides of a comparison and on delivery. */
+    /**
+     * Use identical ownership and scoring on both sides of a comparison and on
+     * delivery. The purchase sequences differ: a comparison reads the daily
+     * 202_offer_transitions, preview and assignment the live ledger.
+     */
     private function rank(
         int $userId,
         array $policy,
