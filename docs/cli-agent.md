@@ -47,6 +47,23 @@ Deliberately **not** markers: `TERM_PROGRAM`, `VSCODE_*` and `CURSOR_TRACE_ID` (
 7. **Write flags in kebab-case** -- `--aff-campaign-id`, as `--help` shows them; `--aff_campaign_id` is accepted too.
 8. **Look a command up before concluding it does not exist** -- read `p202 commands --brief` (every command on one line, about 6,000 tokens) and choose; `p202 search <what you want to do>` and `p202 commands --json` answer offline too. See [Discovering commands](#discovering-commands).
 
+## Operating rules for analysis
+
+Twelve rules for an agent that answers questions with numbers. Each says what to do and which command does it.
+
+1. **Never do arithmetic in your head.** A number that is not in a command's answer comes from code you run on the answer (`jq`, `awk`, a script), simple sums and percentages included.
+2. **Ask a report for the figure before computing it from rows.** `p202 report summary`, `p202 report groups`, `p202 report breakdown`, `p202 analytics` and `p202 dashboard` total clicks on the server; do not pull `p202 click list` and add it up.
+3. **Read JSON, and check that the answer is whole.** Pass `--json` (a detected agent gets JSON anyway) and read `meta` where there is one. `"truncated": true` means rows are missing. A series is cut at its newest end: narrow the window or use a coarser `--interval`, or say it is cut. A breakdown answers 50 rows unless told otherwise: page with `--limit 500 --offset N` until `truncated` is `false`, or take the total from `p202 report summary`; never total one page. A server from before the flag says nothing, so read a full page as cut.
+4. **Compare before and after with `p202 analytics --split-at`**, not two reports and a subtraction. Give it `--days N` or `--time-from`/`--time-to`; it refuses `--period`. The two sides differ in length, so compare the `_per_day` figures.
+5. **One `--show` value and one kind of window per analysis.** `--period last30` starts at the account's midnight and `--days 30` is the last 30 x 24 hours, so their figures differ. Name the window and its timezone in the answer.
+6. **Show the work for every computed figure**: the command, the inputs read from it, the expression and the result.
+7. **Find commands, do not guess them.** `p202 commands --brief` or `p202 search <what you want to do>`, then `--help` for the flags.
+8. **Analyse with a key that cannot write** (`p202 user apikey create <user_id> --scope read`). When the task does write, run it with `--dry-run` first where the command has it, and with `--staged` so that a person applies it with `p202 change apply`.
+9. **On a non-zero exit, read the JSON error on stderr and follow its `hint`.** Do not repeat the same command. Exit 5 from a check still has its answer on stdout. See [Error handling](#error-handling).
+10. **Before giving recent figures, run `p202 system cron`** (admin only). When its `status` is not `ok`, call the figures partial. When the window ends less than 3 days ago, call its sales immature: later sales still count toward those clicks, and `p202 report late-sales` estimates how many are to come.
+11. **Do not rank or compare rates on a small sample.** Set a minimum, for example 100 clicks a row (`p202 report breakdown --min-clicks 100` filters the rows it read), and say what it left out. Name the attribution model when a figure comes from `p202 attribution breakdown`, and say whether revenue is net of reversals: `total_income` is, and `total_refund_amount` in `p202 report summary` is what was taken off.
+12. **Check one total in every answer against a second report and show both**, for example `p202 report groups` against `p202 report summary` for the same window and filters. The rows of a breakdown can add up to less than the summary, because clicks with no value for the dimension are in no row. With `--profiles`, `--all-profiles` or `--group`, take totals and ratios from the `TOTAL` row, never by adding or averaging the profiles' ratios; it leaves out a profile that failed (`errors`), and money when the currencies differ.
+
 ## Discovering commands
 
 Three commands answer "which command does this, and what values does it take?" without contacting a server:
