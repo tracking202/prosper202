@@ -9,6 +9,7 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PayloadKeys;
+use Prosper202\Click\ClickAgentSchema;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
@@ -163,7 +164,8 @@ final class AdministrationController
                 'version' => $code,
                 'schema_version' => $schema,
                 'database_upgrade_needed' => $schema !== $code || ProviderReceiptSchema::needsRepair($this->db)
-                    || GeoReceiptSchema::needsRepair($this->db),
+                    || GeoReceiptSchema::needsRepair($this->db)
+                    || ClickAgentSchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),

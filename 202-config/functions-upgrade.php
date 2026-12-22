@@ -2089,6 +2089,9 @@ class UPGRADE
                 if ($laddered) {
                     $laddered = \Prosper202\Destinations\GeoReceiptSchema::repair(DB::getInstance()->getConnection());
                 }
+                if ($laddered) {
+                    $laddered = \Prosper202\Click\ClickAgentSchema::repair(DB::getInstance()->getConnection());
+                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }

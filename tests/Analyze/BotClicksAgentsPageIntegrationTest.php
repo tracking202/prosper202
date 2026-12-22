@@ -201,8 +201,12 @@ final class BotClicksAgentsPageIntegrationTest extends TestCase
     {
         self::q('RENAME TABLE 202_click_agents TO 202_click_agents_kept');
         try {
+            // Not merely gone: a missing table sends the page to the upgrade. This one is there and cannot be read (1242).
+            self::q('CREATE VIEW 202_click_agents AS SELECT click_id, (SELECT 1 UNION ALL SELECT 2) AS agent_id, proof'
+                . ' FROM 202_click_agents_kept');
             $html = self::page();
         } finally {
+            self::q('DROP VIEW IF EXISTS 202_click_agents');
             self::q('RENAME TABLE 202_click_agents_kept TO 202_click_agents');
         }
         self::assertStringContainsString('The AI agents could not be read.', $html);
