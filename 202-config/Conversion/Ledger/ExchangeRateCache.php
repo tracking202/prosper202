@@ -222,8 +222,9 @@ final class ExchangeRateCache
      * another currency than their account's, and the pairs that convert a
      * refund into the currency its sale was recorded in when that is neither:
      * one the account counted in before, and USD for an account that records
-     * ClickBank's amounts (RecordsAmountsAsStated). Less those with a rate
-     * fetched within REFRESH_AFTER.
+     * ClickBank's amounts (RecordsAmountsAsStated). Those are the cron job's
+     * alone: a page that saved ($userId) does not wait for them. Less those
+     * with a rate fetched within REFRESH_AFTER.
      *
      * @return list<array{0: string, 1: string}>
      */
@@ -247,17 +248,14 @@ final class ExchangeRateCache
                 $pairs[$from . '>' . $to] = [$from, $to];
             }
         }
-        $stmt = $conn->prepareWrite(
+        $sales = $userId !== null ? [] : $conn->fetchAll($conn->prepareWrite(
             "SELECT h.from_currency, p.user_account_currency AS to_currency
              FROM 202_currency_changes AS h JOIN 202_users_pref AS p ON p.user_id = h.user_id
-             WHERE h.from_currency <> p.user_account_currency" . ($userId !== null ? ' AND h.user_id = ?' : '') . "
+             WHERE h.from_currency <> p.user_account_currency
              UNION SELECT 'USD', p.user_account_currency FROM 202_users_pref AS p
-             WHERE COALESCE(p.cb_key, '') <> '' AND p.user_account_currency <> 'USD'" . ($userId !== null ? ' AND p.user_id = ?' : '')
-        );
-        if ($userId !== null) {
-            $conn->bind($stmt, 'ii', [$userId, $userId]);
-        }
-        foreach ($conn->fetchAll($stmt) as $row) {
+             WHERE COALESCE(p.cb_key, '') <> '' AND p.user_account_currency <> 'USD'"
+        ));
+        foreach ($sales as $row) {
             $to = UsersController::normalizeCurrency($row['to_currency'] ?? null);
             $from = RowCurrency::read($row['from_currency'] ?? null);
             if ($from !== RowCurrency::UNKNOWN && $from !== $to) {

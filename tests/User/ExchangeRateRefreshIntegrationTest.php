@@ -178,8 +178,7 @@ final class ExchangeRateRefreshIntegrationTest extends TestCase
         $due = ExchangeRateCache::duePairs($this->conn, time());
         sort($due);
         self::assertSame([['EUR', 'USD'], ['GBP', 'USD'], ['USD', 'EUR']], $due);
-        self::assertSame([['USD', 'EUR']], ExchangeRateCache::duePairs($this->conn, time(), 2));
-        self::assertSame([], ExchangeRateCache::duePairs($this->conn, time(), 3));
+        self::assertSame([], ExchangeRateCache::duePairs($this->conn, time(), 2), 'a page that saved does not wait for them');
     }
 
     public function testAServiceThatFailsOrAnswersNonsenseKeepsTheRatesItHadAndIsLoggedOnce(): void

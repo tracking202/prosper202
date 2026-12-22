@@ -196,7 +196,7 @@ final class MysqlConversionLedger
             $paidIn = $now;
         }
         $paidIn ??= RowCurrency::UNKNOWN;
-        $named = RowCurrency::read($row['aff_campaign_currency']);
+        $named = RowCurrency::read($row['aff_campaign_currency'] ?? null);
         $own = (int) ($row['aff_campaign_deleted'] ?? 0) === 0 && $named === ($accountCurrency ?? $now) ? $named : RowCurrency::UNKNOWN;
         $foreign = \Prosper202\Setup\CampaignCurrency::paidIn($row, $now) !== null
             ? Amount::toUnits((string) ($row['aff_campaign_foreign_payout'] ?? '0')) : 0;
