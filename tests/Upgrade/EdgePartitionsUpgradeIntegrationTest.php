@@ -99,7 +99,8 @@ final class EdgePartitionsUpgradeIntegrationTest extends TestCase
         $ips = self::partitions('202_ips');
 
         for ($pass = 1; $pass <= 2; $pass++) {
-            self::upgradeFrom('1.9.81', $pass);
+            // As on a server set to utf8_unicode_ci, whose collation MySQL 8 does not compare with its own words'.
+            self::upgradeFrom('1.9.81', $pass, 'utf8_unicode_ci');
             foreach (self::clickTables() as $table) {
                 self::assertSame($fresh[$table], self::partitions($table), "$table, pass $pass");
             }
@@ -183,11 +184,13 @@ final class EdgePartitionsUpgradeIntegrationTest extends TestCase
     private static function insertClick(string $table, int $clickId): void
     {
         $columns = ['click_id' => $clickId];
-        $found = self::$db->query('SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE()'
-            . " AND TABLE_NAME = '$table' AND COLUMN_DEFAULT IS NULL AND IS_NULLABLE = 'NO' AND COLUMN_NAME <> 'click_id'");
+        $found = self::$db->query('SELECT COLUMN_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE()'
+            . " AND TABLE_NAME = '$table' AND COLUMN_DEFAULT IS NULL");
         self::assertInstanceOf(\mysqli_result::class, $found);
-        foreach ($found->fetch_all(MYSQLI_NUM) as [$column]) {
-            $columns[$column] = 0;
+        foreach ($found->fetch_all(MYSQLI_NUM) as [$column, $nullable]) {
+            if ($nullable === 'NO' && $column !== 'click_id') {
+                $columns[$column] = 0;
+            }
         }
         self::row($table, $columns);
     }
@@ -217,14 +220,14 @@ final class EdgePartitionsUpgradeIntegrationTest extends TestCase
         return (int) $found->fetch_row()[0];
     }
 
-    private static function upgradeFrom(string $version, int $pass): void
+    private static function upgradeFrom(string $version, int $pass, string $collation = ''): void
     {
-        $err = self::runUpgrade($version);
+        $err = self::runUpgrade($version, $collation);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
     }
 
     /** @return string what the ladder logged */
-    private static function runUpgrade(string $version): string
+    private static function runUpgrade(string $version, string $collation = ''): string
     {
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => $version]);
@@ -233,7 +236,7 @@ final class EdgePartitionsUpgradeIntegrationTest extends TestCase
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             null,
-            getenv()
+            ['P202_TEST_COLLATION' => $collation] + getenv()
         );
         self::assertIsResource($proc);
         $out = trim((string) stream_get_contents($pipes[1]));

@@ -23,7 +23,10 @@ final class MysqlLookupBatchIntegrationTest extends TestCase
 
     public static function setUpBeforeClass(): void
     {
-        self::connectScratch();
+        // The values hold emoji, which a connection takes the server's word on otherwise.
+        if (self::connectScratch()) {
+            self::assertTrue(self::$db->set_charset('utf8mb4'));
+        }
     }
 
     public static function tearDownAfterClass(): void
