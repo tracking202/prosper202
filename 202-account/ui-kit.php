@@ -677,7 +677,7 @@ $sections = [
 
 <section class="p202-section" id="standalone">
 	<h2 class="p202-section__title">Standalone</h2>
-	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole.</p>
+	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole. The sign-in page puts its ad under the card with <code>p202_sign_in_banner()</code>, marked Ad.</p>
 	<div class="row g-4">
 		<div class="col-md-6">
 			<div class="p202-standalone__column mx-auto">

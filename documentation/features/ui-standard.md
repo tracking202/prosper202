@@ -279,9 +279,8 @@ the build. `tests/Api/V3/ShellIsolationTest.php` closes the other half: the shel
 may name a bare path only for a first-party file it lists, so a new third-party
 file cannot be added without a manifest entry, and it sweeps every PHP, JS and
 HTML file in the tree for a `<script src>`, a stylesheet `<link>` or a quoted
-`.js`/`.css` URL on an external host. The hosted-service loaders (the Google ad
-tags on the standalone and mobile pages, and the Meta Pixel base code the Bot202
-Facebook Pixel Assistant places on an advertiser's landing page) are listed there
+`.js`/`.css` URL on an external host. The hosted-service loaders (the pixels
+Prosper202 places on an advertiser's landing page) are listed there
 with their reason; everything else must be served from the install. Highcharts is the
 one library on a CDN, because its licence does not allow redistribution here;
 its URL pins the version instead of following the CDN's rolling build.
@@ -385,9 +384,12 @@ signed-out v2 page, one centred column (`.p202-standalone__column`, `--wide`
 for the installer's forms and tables) over the partner wallpaper, and
 Bootstrap cards in it opened with `p202_standalone_card($title, $line)`.
 There is no navigation because there is nothing to navigate to yet, and the
-theme follows the saved or system choice with no switch. The Google
-Publisher Tag loads only on the sign-in page, which has its slot
-(`info_top(['ads' => true])`). A `_die()` message is its caller's markup —
+theme follows the saved or system choice with no switch. The sign-in page
+shows an ad under its form, marked Ad: an image and a link, never a script,
+from the same answer as the wallpaper (`getWallpaper()`, one request).
+`Prosper202\User\SignInAds` checks the scheme and host of both, and an answer
+with no banner shows nothing. An admin of a paid install can hide it on
+Account › Settings. These pages send no referrer to another site. A `_die()` message is its caller's markup —
 a heading and a sentence — shown in a card; write it without classes.
 
 The pre-login forms carry the session token exactly as
