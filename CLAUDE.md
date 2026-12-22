@@ -556,8 +556,8 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   `UpgradePendingAnswerServedIntegrationTest`,
   `ServerFailureAnswersAreListedTest`); a committed write keeps its 500.
 - A decision that cannot be undone (stepping over a click in
-  `ReClickBackfill`) counts only failures shown to be that item's, not the
-  moment's (`MOMENT_ERRNOS`) or the install's (`INSTALL_ERRNOS`).
+  `ReClickBackfill`) counts only failures listed as that item's
+  (`CLICK_ERRNOS`); one nobody listed holds the walk.
 
 ### 36. A lock does not move the snapshot
 - Under REPEATABLE READ a plain read answers from the snapshot taken at the
