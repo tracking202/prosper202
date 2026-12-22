@@ -1,0 +1,667 @@
+[tracker bulk-urls]
+get all my tracking links
+export links for every tracker
+links for all ads in campaign
+copy many tracking links at once
+Fetch tracking URLs for multiple trackers
+tracker bulk-urls
+all my tracking links
+export every link
+links for campaign 12
+urls for every link on my Google account
+40 tracking urls I can paste into a spreadsheet
+grab all links that use landing page 8
+print every tracking url with c1 set to {placement}
+the actual address for each tracker, not just ids
+all TikTok urls at once with their macros
+moving everything to a new ad account and need the full url of every link for campaign 31
+one by one is taking forever, can you fetch the ready to paste address for the whole lot
+media buyer wants a sheet of every link we use on traffic account 5 with utm_source filled in
+all tracking urls
+addresses of all links
+export campaign 12's links
+give me the ready-to-paste urls for all of them
+addresses for everything running on ad account 7
+fetch 200 ad addresses at once, 10 in parallel
+every link that points at landing page 4
+batch of links with utm_source set to tiktok
+print every ad link's full address, one per line
+i'm filling in a sheet for the media team and need the actual urls of all links under campaign 31
+we moved domains and every ad has to be repointed; fetch the current url for each link in one pass
+building an upload sheet for bing: get the urls of ad account 15's links with {keyword} filled in as t202kw
+every ad link's address
+links for every ad
+copy all links together
+thirty links to paste in a spreadsheet, print them
+write out each link for the shoe offer
+every web address to put in my google ads
+my tiktok account's links with full addresses written out
+i don't want to open them one at a time, just print the actual address of every link i made
+my helper is setting up the ads tomorrow and needs the full addresses for everything under the garden offer
+we moved to a new web address so i need fresh versions of all our ad links to swap them
+all campaign 12 links
+dump every tracking url
+mass export links
+give me the live urls for every meta tracker
+pull links for all trackers on lander 6
+every tracking link with {campaignid} in c1
+sheet of urls for the media team, whole account
+swapping domains tonight, need every link we run in one shot so buyers can repaste them into their ad sets
+launching 40 ad sets on taboola account 3, print the urls for all its trackers with utm_source filled in
+one by one takes forever, fetch links for the first 200 trackers in parallel, c2 set to the site macro
+all my tracking links at once
+get the urls for every tracker
+tracking links for all trackers on campaign 10
+export every link for my Facebook account
+give me all the links that go to landing page 4
+all links with utm_source filled in as newsletter
+batch of tracking urls for the media buyer
+list the full click urls for all trackers, not just their ids
+links for all my trackers with the keyword macro in them
+bulk copy tracking links
+every tracker's url with {campaignid} in c2 and {adgroupid} in c3
+I need the links for 40 trackers, not one by one
+urls for all trackers on ad account 6 with utm_medium=cpc
+fetch many tracking links together
+we moved to a new tracking domain and need fresh links for every tracker in the account
+
+[tracker check]
+find broken tracking links
+links that go nowhere
+Resolve tracker links and flag blank/dropped destinations
+tracker check
+Exits non-zero if any checked tracker resolves to a blank Location or a non-3xx status.
+check all links work
+any broken trackers
+test every tracking link
+do any of my links go nowhere
+find tracking links with an empty redirect
+are all our live links still redirecting properly
+make sure none of my trackers drop the visitor
+scan every tracker for dead or blank destinations
+nightly run that fails if any link breaks
+changed a bunch of offers yesterday and I'm scared some links land on a blank page, go through them all
+want a cron job that goes through each tracker we have and errors out if one doesn't redirect
+visitors said they got a white page from one of our ads, not sure which, so check the lot
+find blank redirects
+any broken tracking links
+links 4,9 resolve?
+fail my deploy if a tracking link goes nowhere
+which of our links lead to an empty destination
+sweep the existing trackers and flag dead redirects
+make sure links 12, 13, 14 still redirect somewhere
+visitors land on a blank page, find guilty links
+health test for all my live tracking links
+after yesterday's bulk edit i want to be certain no tracker sends people to an empty location or an error
+ci step: resolve these six trackers and exit with an error code when one doesn't answer with a redirect
+before raising budgets, go through the trackers and tell me which ones drop the visitor instead of passing them on
+are any links dead
+do links go nowhere
+quickly test every link
+are people landing on blank pages from my links
+run through my links and say which are broken
+do links 4, 7 and 12 still lead somewhere
+make sure no saved link sends folks into nothing
+i pay for every click so before the weekend make sure not one of my links ends up empty
+we changed a lot yesterday, go over all the links we've set up and flag any that lost their destination
+a friend clicked my ad and got a white screen, are other links of mine doing the same thing
+any dead tracking links
+blank redirects, find them
+do all trackers resolve
+preflight all links before I turn traffic on
+which trackers land nowhere after the offer swap
+flag links not returning a 302
+sweep trackers 14, 15 and 16 for empty destinations
+network paused a bunch of offers overnight, tell me which of my links now send people to nothing
+cron job should fail loudly if any of our links stops redirecting, what do I run every hour
+burned 600 bucks last month on a link with an empty location header, scan the whole set for that
+dead links
+broken tracking links
+links not working
+check my tracking links
+
+[tracker check-links]
+validate a tracking template
+final url suffix
+utm parameters wrong
+missing click id
+Setup Check Links
+Check tracking links before they go into an ad platform
+tracker check-links
+Checks each link, tracking template ({lpurl}?...) or final URL suffix (a=1&b=2) the way Google Ads, Microsoft Ads, Meta, TikTok or LinkedIn will be handed it:
+invisible characters from copying, a second ?, parameters after #, an unencoded link inside a parameter, a click id fixed to one value (gclid=Cj0...
+A link that carries t202id is held to your trackers:
+whether it names one, whether its campaign is live, whether it carries the variables its traffic source passes, and t202kw.
+Each link is ok, warn or break, with each issue and the link with every fix made, when that no longer breaks.
+Give the links as arguments, with --link (repeat it), or one a line with --file (- reads stdin);
+blank lines and # comments are skipped.
+At most 300 links and 1 MiB of encoded JSON at once.
+--platform reads them as that platform's;
+left out, each link's platform is told from its macros or utm_source.
+Reads only and stores nothing;
+exits 0 whatever is found:
+read `counts` or each `status` under --json.
+--quiet prints each link with its fixes made, one a line, and a link that still breaks as a # comment.
+check my ad links
+validate final url suffix
+wrong macros in url
+is this link safe to paste into Meta
+did I mess up utm tags on these urls
+check this tracking template for Google Ads
+find mistakes in links.txt before I upload it
+is having two question marks in my url bad
+hidden characters in a url copied from a doc
+about to launch on TikTok and want these urls looked over first for bad macros or missing parameters
+I copied this link out of my browser and there's a gclid stuck in it, can you clean it
+Google Analytics keeps putting our paid visits under Unassigned, are the utm values in these links wrong
+lint my ad urls
+validate google tracking template
+check final url suffix
+is this link ok to paste into meta ads
+double question marks or bad macros in this url
+are the utm tags consistent across these 30 links
+read links.txt and tell me what tiktok would reject
+catch a pasted gclid in this final url
+review {lpurl}?utm_source=Google before i upload it
+the client sent final urls copied from a word doc, so look for hidden characters and wrong macros
+my user is about to launch on linkedin and wants the url text reviewed for missing or miscased utm parameters
+google analytics keeps filing our paid clicks under referral; inspect the urls we use and return corrected versions
+did i paste right
+is this link okay
+look over ad address
+i copied this link from an email, anything odd
+will google accept this long web address as written
+my link has two question marks, a problem?
+find mistakes in my text file of facebook links
+before i put these five addresses in my ads, tell me if there are typos or missing pieces in them
+someone sent me a long web address full of weird codes for tiktok, look it over and correct it
+my visits show up as "unknown" in google's own numbers, is the ending i stuck on my link written wrong
+final url clean
+gclid pasted in link
+check this meta url for wrong macros
+double question mark in my tracking template
+utms are cased three ways, audit these links
+validate links.txt before upload to tiktok
+buyer copies links out of a doc and google keeps rejecting them, look for hidden characters in this one
+ga4 dumps our paid traffic in unassigned, see if the utm values on these five urls are why
+final url suffix for microsoft, make sure it's valid and carries what the source needs before it goes in
+
+[tracker create]
+Create a new tracker
+tracker create
+create a tracker
+add new tracker record
+tracker for redirector 4
+tie campaign 12 to traffic account 3
+cloaked link record for offer 21, no url
+save a link setup for text ad 15, Bing
+register a tracker but don't fetch the link
+our script makes these and may retry, so add one for campaign 40 with an idempotency key, link comes later
+just save the pairing of offer 18 with ppc account 2 and a 30 cent cpc, no url needed yet
+I need another entry that sends people through rotator 7 from the Outbrain account, only the record itself
+new tracker, campaign 12
+add a cloaked tracker
+make a link record for redirector 5
+new record joining ad account 3 and campaign 18
+new link entry at 0.45 per click, cloaking on
+register a tracker for the keto lander, id only
+add a link entry billed 22 dollars per action
+brand new link record with text ad 9 attached
+the provisioning script only needs a new link's record back, with a retry key so running it twice won't duplicate
+i need another tracker for campaign 40 on ad account 6 with its own cost; i'll fetch the url later
+split traffic should enter through redirector 14, so make a tracker with campaign 0 that points at that redirector
+add another link record
+tie facebook to shoes
+add link, no address
+register a link joining bing ads and tea offer
+make the entry connecting this ad to this page
+add a link record, each visit costs 40 cents
+new link entry for the quiz page
+i have an offer, a page and a place i advertise, now join the three together as one new entry
+my script adds a link for offer 14 and must not make two if it runs again by accident
+save a fresh link that sends people to my traffic splitter instead of straight to one offer
+set up taboola tracker
+tracker, offer to lander
+add a cpc tracker at 0.35 for account 6
+tracker for rotator 3, cloaking on
+make one on text ad 22, meta account 5
+register a tracker paid per action at 14 dollars
+opening a second ad account on native, need the tracker record for it pointing at the same campaign and lp
+script this so a retry can't make two, one tracker on campaign 31 with cloaking off
+testing direct link vs lander, so make a tracker on offer 18 with no landing page at 0.12 a click
+
+[tracker create-with-url | tracker create]
+tracker on landing page 6 at 0.45 a click
+new CPA tracker, 12 dollars per action, campaign 9
+add a tracker
+new tracker
+create a tracker
+set up a tracker
+make a new tracker
+i need another tracker
+add a tracking link
+new tracking link
+create a tracking link
+set up a tracking link
+make a new tracking link
+i need another tracking link
+
+[tracker create-with-url]
+tracking link
+generate a tracking link
+new tracking link
+campaign link
+several tracking links at once
+tracking link with the ad network's macros
+keyword macro in the link
+Setup Get Links
+Create a tracker and return its tracking URL
+tracker create-with-url
+make a tracking link
+new link for Facebook
+generate campaign link
+need a new url for my Google ad
+make a fresh link for the Keto Trial offer
+build a tracked link, Taboola to landing page 4
+make five new links, one per ad account
+new tracking url with t202kw as the keyword macro
+link for my newsletter that counts clicks
+launching the spring sale on Reddit today and need something to paste in as the destination, 60 cents a click
+how do I get a trackable address for a brand new ad, I have the offer and traffic account ready
+create a link through redirector 3 and hand me the finished address with utm_campaign=blackfriday on it
+new ad link please
+generate campaign url
+i need a url for my new facebook ad
+trackable link for campaign 12 on ad account 3
+create five links and give me their urls
+new bing link with the keyword macro in it
+build a tracked lander link at 0.30 a click
+get a fresh url for the native ads test
+my user is launching the solar offer on taboola today and needs a working link to put in the ad
+set up a link for the Black Friday campaign with c1 as {adset} and hand back the finished url too
+i want new links for three ad accounts all sending to landing page 8, returned with urls ready to use
+give me a link
+need an ad link
+make link, show address
+make something for my facebook ad so visits count
+build a link to put behind my ad's button
+i made an offer, now make its ad address
+new counted link for the newsletter, ready to copy
+i'm about to start my first google ad and need a special web address showing me who came from it
+want a separate link for my cousin's instagram page so that i can tell how many people he sends me
+my ad goes up in ten minutes, make me a candle offer link and hand me the address right now
+fresh offer 9 url
+spin up a tracker and hand me the link
+need a new link, push traffic to campaign 44
+build a link, c1 is {placement}, 0.08 cpc
+ten new links for ten adsets, one call
+buyer in manila is waiting, set up campaign 27 on the tiktok account and give me the url to paste
+influencer deal starts today, generate a new link to lander 8 with utm_source set to her handle
+launching mgid with site and teaser macros in c1 and c2, create it and return the finished link
+make me a tracking link for campaign 12
+new tracking link for my facebook account
+give me a link to put in my google ad
+i need a url to run traffic to landing page 7
+link that sends people through rotator 3
+tracking link with a $0.45 click cost
+new link where i pay per action, $12 each
+cloaked link for the diet offer
+link without cloaking even though the campaign has it on
+build a link with the site id macro in c1 and the ad id in c2
+put {keyword} into t202kw and hand me the finished link
+create links for ten campaigns in one go and return the urls
+tracking url with utm_source=newsletter and utm_medium=email filled in
+i want to start sending taboola clicks to offer 30, what url do i use
+link for text ad 8 on the bing account, ready to paste
+new link that passes the bid macro and referrer macro
+
+[tracker delete]
+remove a tracking link
+get rid of old links
+bulk remove tracking links
+Delete a tracker
+tracker delete
+remove tracking link
+trash tracker 88
+get rid of links we never used
+I made a duplicate link, remove it
+drop trackers 14, 15 and 19 without asking
+what would I lose by deleting link 52
+that old Pinterest link should be gone
+take tracker 301 out of the system
+client left and none of their links are running, so wipe out numbers 70 through 73 for me
+clicked create twice by mistake and now there are two of the same link, take out the second, 119
+show me what goes along with it first, then I'll decide whether to remove tracking link 44
+delete tracker 44
+remove an old link
+drop three unused trackers
+get rid of a link i made by accident
+bulk remove links 10, 11 and 12 without prompts
+what goes away if i remove this tracking link
+retire the link for the finished taboola test permanently
+link 73 shouldn't be in the system any longer
+take the duplicate ad link out of the account
+the campaign ended last year and its links only clutter the screen, so remove them by id after a preview
+i accidentally made two identical links for ad account 5; keep the first and throw the second one away
+clean up after a demo: links 201 to 204 were never used in any ad and can go for good
+throw away a link
+don't need link 9
+remove old ad links
+the summer ad is finished, remove its link
+i made the same link twice, drop one
+get rid of links 3, 5 and 8 together
+what do i lose if i remove link 27
+there's a pile of practice links from when i was learning, get them out of here, starting with number 6
+the place where i used that link closed down and nobody will click it again, take it out for good
+i set one up with the wrong offer and would sooner start over, so please get rid of that link
+kill tracker 55
+remove dead links
+bin my test tracker
+get rid of tracker 81, source got banned
+trackers 60 through 63 are dupes, delete them
+preview what goes if I drop tracker 17
+drop the old bing link, no prompt please
+we quit propellerads for good, so its trackers 101, 102 and 107 should be gone from the account
+buyer set up the wrong offer twice, take out the extra tracker number 212 before someone runs traffic on it
+cleaning house after the audit, permanently remove tracker 39 but tell me first what depends on it
+remove a tracker
+get rid of a tracker
+delete tracker 5
+erase a tracker
+delete a tracking link
+get rid of a tracking link
+delete tracking link 5
+erase a tracking link
+
+[tracker get]
+show one tracking links settings
+look up link by public id
+what campaign does this link use
+Get a tracker by ID
+tracker get
+Get a tracker by id.
+Accepts the internal tracker_id (from `tracker list`).
+If you pass the public tracker_id_public (the value in tracking links / the UI), it is resolved automatically;
+use --public to force the public lookup.
+show tracker 27
+tracker details
+tracker public id 4417
+what campaign is link 63 tied to
+which cpc is set on tracker 105
+what landing page does this tracker use, id 9
+what is t202id 88213 set up as
+is cloaking on for tracker 16
+view the settings of one tracking link, number 240
+an ad is running with t202id 55120 in its link, which offer and account does that belong to
+cost looks off on one link, pull up the setup for number 38 so I can see its click price
+before I edit number 71 show me how it is configured, just that one
+show tracker 44
+details of one tracker
+find public id 7391842
+which campaign and ad account does link 27 use
+what click cost is saved on tracker 63
+is cloaking on for this particular tracking link
+our ad has t202id=55120934, which setup is that
+read back the tracker i just made
+where do link 19's settings say it sends people
+i found a number in the ad's url and need to know which tracker and campaign it belongs to
+before editing tracker 88 let me see its current values: ad account, lander, cost per click and cloaking
+the user asks why link 30 reports 0.10 a click; open that single record and read what cost it holds
+what is link 14
+details on one link
+who owns link 5519
+which offer does this one link belong to
+my ad's address says 88231, what's behind it
+what visit cost did i put on link 6
+tell me how link 21 was set up
+i found an old ad with t202id=40417 in its address and don't remember what i connected it to
+look at just one of my links, number 33, and tell me which page and ad account it's joined with
+is number 12 the one for the soap offer or the candle offer, show me what's saved for it
+what's tracker 55
+whose t202id is 7741823
+tracker 18 settings
+which offer and lp is tracker 90 on
+what cpc is stored on tracker 26
+decode this public id from my ad url
+is cloaking on for tracker 73
+found t202id=3390127 in a live ad and nobody remembers it, look it up and tell me which campaign it feeds
+costs look off on one link, show me tracker 48's record so I can see if it's CPC or CPA
+before I touch number 15 I want its current source account, lander and rotator on screen
+show one tracker
+look up a tracker by id
+details of tracker 12
+open tracker 7
+show one tracking link
+look up a tracking link by id
+tracking link details
+details of tracking link 12
+open tracking link 7
+
+[tracker get-url]
+chatgpt tracking template
+ads manager tracking template
+openai ads destination url
+Get tracking URL for a tracker
+tracker get-url
+Accepts the internal tracker_id (from `tracker list`).
+If you pass the public tracker_id_public (the value in the tracking link), it is resolved automatically.
+link for tracker 27
+url of tracker 90
+copy existing tracking link
+what's the actual link for tracker 33
+lost the url for link 58, print it again
+give me link 12 with c1={adset.name}
+paste-ready address for the link I already made
+same tracker but with utm_medium=cpc in the link
+need the tracking template for tracker 71
+I set up link 46 last month and want to use it in a new ad, what do I paste
+the Microsoft macro for keyword should go in t202kw, give me number 104's link with that filled in
+a colleague asked for the exact address of our Snapchat link, it's number 65, can you spit it out
+url for tracker 44
+copy my existing link
+get tracking link 27
+lost the ad url for tracker 19, show it
+what goes into google ads for link 63
+same link but with c2 set to {placement}
+give me the finished address for an existing tracker
+print tracker 8's url with utm_campaign=winter
+need the web address of yesterday's new link
+the tracker exists since last week, i just need its address so the user can finish the ad
+for tracker 51, produce the link with tiktok's __CID__ in c1 and __AID__ in c3 in place of the defaults
+the designer is testing the ad and asks for the address of link 90; no changes, just hand it over
+copy link 14's address
+lost my ad link
+address for link 30
+the link i made last week, what's its address
+show me link 7's actual web address again
+i need link 18 with "spring" tagged on
+the candle ad needs link 11's address back
+i already set up number 25 but closed the window before copying the long address, show it once more
+my ad person deleted the web address from the ad by accident, give us the same one again, link 9
+give me the ready-to-paste address of an existing link, with instagram written in as where people come from
+link for tracker 55
+grab tracker 12's url
+url for t202id 7741823
+lost the link for the outbrain tracker, number 31
+tracker 8's link with {keyword} as t202kw
+need the paste ready url, tracker 64, utm_campaign spring
+same tracker's link, ad id macro in c3
+buyer deleted his notes, he needs the link that belongs to tracker 71 again, nothing new made
+giving link 29 to an email partner, so print it with utm_medium email and their list name in c1
+meta wants its own macros in the string, output tracker 40's url with c1 as {{ad.id}} and c2 as {{placement}}
+
+[tracker list]
+see all tracking links set up
+which links belong to a campaign
+find a tracking links id
+List trackers (tracking links that tie a traffic source to a campaign and landing page)
+tracker list
+list trackers
+which links exist
+trackers on campaign 12
+show all my tracking links with campaign names
+which trackers use landing page 6
+what links are set up for the LinkedIn account
+find the id of my Quora link
+every tracker pointed at redirector 2
+how many tracking links have we made in total
+I need to see which link goes with which offer and traffic source, with real names instead of numbers
+retiring landing page 11 next week, are there any links still using it, and which ones
+lost track of what's set up, just give me all of them, every page, so I can clean house
+list all trackers
+links using campaign 12
+links feeding redirector 5
+what tracking links are on ad account 3
+every link with campaign and source names, not ids
+which links send traffic to landing page 9
+how many tracking links are set up already
+find the tracker id for the taboola link
+all pages of our tracking links as rows
+i'm about to retire a lander, so first show me each tracking link that depends on it, with readable names
+the user says "the google one" without an id; look through the existing links to find the likely match
+take inventory of the links in this account: what each connects, by names, all pages, no urls needed
+which links i've made
+see all my links
+how many ad links
+show the links i've set up and their offers
+do i already have a candle offer link
+what links are tied to my old facebook account
+find the number of the link made friday
+i've been making links for months and lost track, let me look through them with the names of the offers
+which of my links use the quiz page, because i am about to change that page and want to know
+i'd like a tidy table of every link, where its visitors come from and what it leads to, no addresses
+show my trackers
+links running lander 6
+every tracker with names, not ids
+what's set up under the taboola account
+which trackers feed rotator 3
+how many links do we run to offer 9
+pausing an offer tomorrow, I need to know which trackers point at it so I can warn the buyers
+new hire is mapping our setup, print all trackers with their source, campaign and lp names spelled out
+lander 14 is getting retired, tell me every tracker that still uses it before I kill the page
+show all trackers
+what trackers do i have
+which trackers are there
+all my trackers
+list tracking links
+show all tracking links
+show my tracking links
+what tracking links do i have
+which tracking links are there
+all my tracking links
+
+[tracker test]
+where does this link end up
+try a link from another country
+does my link work on mobile
+Resolve a tracking link's live destination (follows the redirect)
+tracker test
+Fetches the tracker's link and issues a real request per --geo/--device, reporting the HTTP status and final destination.
+Flags a blank/dropped link.
+test tracker 27
+where link 40 goes
+check mobile redirect
+follow this tracking link and show the final page
+does tracker 81 work on phones
+what do visitors from Brazil see on link 19
+is my link sending people to the right offer
+try tracker 55 from US, UK and CA
+blank page from tracker 72, see where it goes
+before I spend money, click through link 93 like a tablet user would and tell me the end page
+Germans complain they land on the wrong site from link 28, see where it actually sends a DE visitor
+just made a new link, number 310, make sure it answers and lands where it should on desktop
+test tracker 44
+where's this link land
+simulate german mobile click
+does link 27 send canadians to the right offer
+check a tracking link from us, uk and au
+follow tracker 9's redirect and show the final page
+what do tablet visitors get from this link
+is this one link working for phones
+status code and end address for clicking link 61
+the affiliate manager says french visitors get the wrong page; request link 18 as FR and show where it ends
+i just switched the offer behind tracker 77 and want proof that desktop and mobile both reach the new page
+before the ad goes live, open this one link like a visitor in BR would and report the final destination
+where link 14 lands
+try link on phone
+follow my link through
+what would someone in canada see clicking this link
+click link 9 and say which page opens
+does link 16 take phone users somewhere different
+pretend you're a french tablet user opening link 5
+a buyer in australia says my ad took her to the wrong shop, open that link as if you're there
+i changed where one link goes this morning and want to see with my own eyes where it ends
+same link, three countries, germany, spain and italy, tell me the final web page each of them reaches
+where tracker 55 lands
+follow link 12 live
+test DE mobile redirect
+does tracker 31 geo route right for CA, AU
+hit the link like an iphone would
+final url and http status for tracker 44
+desktop vs tablet, same destination on link 19
+network says UK clicks land on the US page, fake a GB visit through tracker 23, show where it ends
+rotator rules just changed, fire a real request at link 67 from three countries and tell me each final page
+affiliate manager wants proof the link isn't blank, open tracker 5 and give me the end destination
+
+[tracker update]
+change the cpc on a link
+point a link at another campaign
+edit an existing tracking link
+turn cloaking on for one link
+swap landing page on link
+Update a tracker
+tracker update
+edit a tracker
+change link's cpc
+swap landing page
+set tracker 27 to 0.80 per click
+point link 44 at a different offer
+turn cloaking off for tracker 15
+move tracker 61 over to my second Google account
+switch link 39 from cpc to 18 dollar cpa
+use landing page 9 on link 52 going forward
+bids went up so clicks on number 77 now cost 1.15, fix that going forward without making a new link
+don't want to touch the ad itself, so keep link 23 as it is but send people through redirector 5
+change the click cost on trackers 4, 5 and 6 all at once, I've got the new numbers as json
+update tracker 44
+change link's click cost
+point link 27 elsewhere
+switch tracker 19 to landing page 6
+link 63 now costs 0.62 a click, set it
+turn cloaking off for one existing link
+move tracker 8 over to a different ad account
+bill link 35 per action at 18 now
+edit several links at once with a json list
+the ad is already approved so the url can't change, but link 51 should now send people to campaign 90
+ten existing links need their cost per click lowered to 0.25, in a single call if that's possible
+link 72 should go through the new redirector instead of straight to the offer, keeping the ads' url the same
+point link 14 elsewhere
+link's visits cost $0.50
+link has wrong offer
+switch link 8 over to the new page
+my link has the wrong ad account, correct it
+link 12 is paid per sale now, not visit
+keep the same address but send people elsewhere
+the offer behind one link has closed and i can't change the ad, so swap what the link leads to
+i typed 5 dollars a visit rather than 5 cents on link 19 and my numbers look horrible, fix that
+ten of my links should all use the new quiz page from now on, change them in one go
+bump tracker 55 cpc
+repoint tracker 12
+turn link's cloaking off
+swap the lander on tracker 40 to 17
+bids went up, set tracker 8 to 0.62
+move tracker 20 over to the new ad account
+switch link 77 from cpc to 18 dollar cpa
+offer got capped, repoint trackers 14, 15 and 16 to campaign 52 in one go and keep the same links
+network raised our rate, tracker 33's cost is stale, correct it to 0.41 a click from here on
+buyer built it on the wrong lp, change tracker 58 to lander 22 without making a new link
+change a tracker
+modify a tracker
+edit tracker settings
+rename a tracker
+edit a tracking link
+update a tracking link
+change a tracking link
+modify a tracking link
+edit tracking link settings
+rename a tracking link

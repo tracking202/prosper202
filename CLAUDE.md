@@ -622,16 +622,19 @@ sync.
 
 Commands are found through `p202 commands --brief` (one line each, held to a
 token budget by `TestCommandsBriefIsTheCatalogAnAgentReads`) or
-`p202 search`, which matches words. A command that does what a UI page does
-gets an entry in `searchTasks` (`cmd/search_tasks.go`) with its command
-line, pages and the words people use
-(`TestEveryUIMenuLabelHasASearchTask`, `TestSearchFindsTheEvalAsksCommand`,
-`searchKnownMisses`). Write phrases from the task, never from an eval ask.
-Search returns candidates with `coverage` and `good_match`; it fails only
-when nothing matches or the query names a page no command does. There is no
-fuzzy matching, and unknown words are reported (`unknown_terms`), which says
-the commands lack the word, not the capability. Measurements are in
-`cmd/search_rank.go`'s header.
+`p202 search`, which ranks with a table learned from example requests
+(`cmd/search.idx`, built from `cmd/searchdata/`). A new command needs requests
+there and a rebuild (`TestEveryCommandHasSearchExamples`,
+`TestSearchIndexIsCurrent`; steps in `documentation/cli/10-go-cli.md`, "Teaching
+search a new command"). A command that does what a UI page does also gets an
+entry in `searchTasks` (`cmd/search_tasks.go`) with its command line and pages
+(`TestEveryUIMenuLabelHasASearchTask`). Write requests from the task, never from
+an eval ask or a test (`TestSearchFindsTheEvalAsksCommand`, `searchKnownMisses`).
+A command that takes something away is named so `takesAway()` knows it
+(`TestEveryCommandThatTakesAwayIsKnownAsOne`). Search returns candidates with
+`coverage` and `good_match`; it fails only when nothing matches or the query
+names a page no command does. Unknown words are reported (`unknown_terms`),
+which says the table lacks the word, not the capability.
 
 ## Development environment notes (sandboxed/CI sessions)
 

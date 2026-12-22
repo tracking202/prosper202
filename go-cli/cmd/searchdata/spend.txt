@@ -1,0 +1,405 @@
+[spend conversions]
+chatgpt ads conversions
+conversions openai reports per ad
+reconcile platform conversions
+compare ad platform conversions with mine
+OpenAI's conversions per ad per day beside Prosper202's
+spend conversions
+Per day (in the ad account's time zone, as OpenAI reports it) and ad:
+OpenAI's goal conversions, click-through and view-through, and the purchase value it attributed, beside prosper202_conversions, the conversions of your clicks that carried the ad that day.
+openai vs prosper202 conversions
+chatgpt ad conversions daily
+chatgpt view-through sales
+does openai count more sales than i do
+compare chatgpt's reported purchases with mine per ad
+which chatgpt ad has the biggest conversion mismatch
+what purchase value does openai say it drove
+chatgpt claimed conversions next to my own, last30
+per ad per day, openai goals versus tracked sales
+the chatgpt ads dashboard says 60 sales and i only see 41, show me day by day where they differ
+how many of openai's conversions were just views and not clicks, for each ad since december 1
+before i spend more on chatgpt i need its own sale numbers lined up against what we actually recorded yesterday
+openai claimed sales
+chatgpt ads conversion comparison
+openai view-through conversions
+does OpenAI count more sales than us per ad?
+daily ChatGPT ad conversions beside our own
+how many view-through sales did ChatGPT report last week?
+OpenAI's purchase value for each ad in October
+why does ChatGPT's dashboard show more purchases than us?
+compare both conversion counts per ad per day
+ChatGPT Ads says 31 purchases and our tracker says 22, so line the two up by day and ad
+I want OpenAI's own click-through and view-through figures next to what our clicks produced on the same dates
+check for which individual ad the two sides disagree most, using the figures pulled from OpenAI
+does chatgpt's count match
+chatgpt says more sales
+their count versus mine
+openai claims 40 sales, what do we have
+which chatgpt ads show different sale numbers from ours
+compare daily chatgpt ad sales to my own records
+is chatgpt counting people who only saw it
+the chatgpt ads page brags about lots of purchases but i doubt it, put both daily counts side by side
+day by day last week, how many sales does openai say each ad made and how many did we see
+i suspect my chatgpt ads get too much praise, so let me see their own sale figures against real ones
+openai convs vs ours
+chatgpt ads view-through conversions
+openai's count vs tracker
+is ChatGPT overclaiming sales per ad, last 14
+daily openai attributed purchase value by ad
+per-ad discrepancy between openai goals and our leads
+click-through vs view-through on chatgpt ads this month
+openai dashboard shows 48 sales and we show 31, line both up by day and ad
+which chatgpt ads get credit on their side that never turned into a tracked conversion on ours, last30
+sanity check before scaling ChatGPT: their reported goals next to what our clicks produced, since Nov 1
+
+[spend import]
+import ad spend
+import spend
+record ad spend
+record spend
+upload ad platform spend
+load spend from the ad platform
+send hourly spend per ad
+write the spend ledger
+Record ad spend per ad per hour from a JSON file
+spend import
+Sends the rows in a JSON file (- for stdin) to the spend ledger in one write:
+a list of rows, or {"rows":
+[...]}, 1 to 2000 rows.
+Each row is one UTC hour of one ad:
+platform, account_ref, campaign_ref, ad_group_ref, ad_ref, hour_start (the unix second the hour starts at, a multiple of 3600), impressions, clicks (the platform's count), spend (major units, e.g.
+18.42) and currency (the account's).
+campaign_ref and ad_group_ref may be null.
+Sending an hour again replaces it and the same rows again change nothing, so a retry is safe.
+Any refused row (rows.3.spend counts from 0) refuses the whole file and nothing is written.
+--dry-run answers the same counts and writes nothing.
+Needs a role with the Update section and a key with spend-ledger:write.
+import hourly ad spend
+push cost json
+load spend.json
+send ad costs for each ad by the hour
+fix the cost for one ad's hour, new file
+upload what i spent on reddit ads per hour
+dry run my spend file, don't write yet
+pipe hourly costs from my script into the tracker
+backfill last week's ad cost from a json
+no direct connection for snapchat so i pull the hourly costs myself and want to feed them in per ad
+the platform revised yesterday's costs, i've got new rows with impressions, clicks and spend and want to overwrite those hours
+my script gets hourly cost per ad from the ad network api, how do i get that json into prosper202
+load ad costs json
+upload hourly spend
+record platform spend file
+push hourly cost per ad from our own script
+write impressions, clicks and spend rows from costs.json
+we pull costs from Reddit ourselves, get them in
+pipe yesterday's ad cost rows through stdin
+validate my hourly cost file without saving it
+send corrected cost for one ad's 3pm hour
+our connector fetches cost from a platform you do not support, and I have to hand those hourly rows over
+the figures for Sunday changed on the platform, so submit the same hours again with the new amounts
+I built an array with ad_ref, hour_start, spend and currency per item, and it needs to land in the ledger
+put in ad costs
+file of hourly costs
+costs from another program
+my file says what each ad cost hourly
+my script writes ad costs to costs.json, load it
+replace the wrong hourly costs with this file
+check my cost file for mistakes without saving
+another tool gives me every ad's cost by hour and i want those amounts counted in my profit
+my profit looks too good without ad costs, but i do have them in a json file by hour
+i want to feed in what openai charged me for each ad on tuesday from a file i prepared myself
+push hourly cost json
+load spend.json into ledger
+record hourly cost file
+custom platform, no connector, feed cost from json
+overwrite 14:00 spend for these ads with corrected numbers
+validate my hourly cost rows without writing them
+script outputs spend rows on stdin, record them
+our DSP only dumps via API, I've shaped it to one row per ad per UTC hour, load it
+platform restated yesterday's spend, resend all 24 hours for each ad so ROAS reads right
+2000 rows of impressions, clicks and spend by ad ref, take the file in one go or refuse it
+
+[spend list]
+ad spend
+spend ledger
+what the ad platform billed
+what an ad cost
+cost per ad per hour
+spend per ad
+spend by day
+what the ad platform charged
+unallocated spend
+spend no click matched
+how far spend data reaches
+what did chatgpt ads cost
+chatgpt ads spend per ad
+openai ads spend by day
+Ad spend per ad per day or hour, with the clicks it matched
+spend list
+Lists the spend ledger summed per day (in the account's timezone) or per hour, and per platform, ad account, campaign, ad group and ad, newest first:
+impressions, the platform's clicks, spend, matched_clicks (the clicks it was shared over) and unallocated_spend (spend in hours no click carried it).
+reaches is the end of the latest hour the ledger holds.
+Reports read this spend as cost.
+list ad spend
+hourly spend per ad
+yesterday's cost by ad
+how much did each ad cost me this week
+spend that didn't match any clicks
+show openai_ads costs for each day in november
+what's the latest hour of cost data i have
+cost, impressions and clicks per ad group by day
+which hours ate the most money today, per ad
+profit looks too low so i want to see the raw daily cost rows that were loaded for each ad
+i think some cost never got spread over clicks, show the unallocated amounts per ad for the last two weeks
+did the numbers i pushed this morning land, let me see the cost rows for today hour by hour
+daily cost per ad
+hourly ad spend
+imported spend rows
+what did each ad cost daily this month?
+how far does our stored cost data reach?
+spend that no click could be matched to
+break ad cost down by hour for yesterday
+show openai_ads cost and impressions for last14
+did the cost rows I pushed actually land?
+the cost in our reports seems low, so look at the raw amounts stored per ad and what stayed unallocated
+I need impressions, platform clicks and money spent for every ad group on each day of last month
+find out how recent our stored ad cost is, since the report for today still shows nothing
+ad costs by day
+what each ad cost
+daily ad bill
+how much did every ad eat up yesterday
+hour by hour, what was i charged for ads
+did i pay for hours where nobody clicked through
+which day last week cost most per ad
+my card was charged 600 and i'd like to see day by day which ads that money went on
+i want to check that the ad costs were stored here and up to what hour they reach
+some of what i paid can't be tied to any visitor, show me how much per ad and per day
+today's hourly ad cost
+per-ad spend this week
+unallocated spend rows
+which cost never matched a click, last 7
+daily outlay per ad group, openai_ads only
+what's the latest hour of cost data we hold
+spend vs matched clicks by ad, yesterday
+cost in the ledger looks light, show it hour by hour per ad so I can find the gap
+want platform clicks next to our matched clicks for each ad, day by day over last month
+profit is off because some spend isn't tied to traffic, show me the amounts sitting unallocated
+ad spend per ad per day
+what did each ad cost yesterday
+hourly spend by ad
+imported ad costs for last week
+impressions and spend per ad for the last 30 days
+chatgpt ads spend per ad this month
+which spend had no clicks to attach to
+show the spend ledger
+spend not allocated to any click
+platform clicks next to the clicks we matched, per ad
+cost per ad group and ad by day since november 24
+hour by hour ad cost today
+daily cost rows for one ad platform only
+spend per ad account and ad, whole year
+
+[spend list | spend sync list]
+how recent is the cost data we've pulled in
+did yesterday's spend import make it in
+
+[spend sync disable]
+stop importing chatgpt ad costs
+turn off automatic cost import
+pause hourly ad spend pull
+Stop a connection's hourly spend pull (the ledger keeps its rows)
+spend sync disable
+stop spend sync 3
+turn off hourly costs
+disable chatgpt cost pull
+quit pulling cost from that openai account every hour
+stop automatic spend updates but keep the old numbers
+connection 2 keeps erroring, turn its spend pull off
+i'll enter chatgpt costs myself, stop the auto pull
+no more hourly spend from connection 5
+shut off the cost feed for my old account
+we paused all chatgpt ads for the winter so there's no point fetching cost each hour, switch it off
+i'm importing costs from a file now and don't want the automatic hourly pull from openai anymore, kill it
+client moved their chatgpt account elsewhere, stop getting its spend but don't delete the history or the connection
+stop pulling chatgpt spend
+turn off spend sync
+halt hourly cost import
+no more automatic cost pulls from connection 2
+quit fetching OpenAI spend but keep what we have
+switch the hourly cost pull off for this connection
+we'll upload ChatGPT costs by hand, stop automatic pulls
+cost sync keeps erroring, shut it off for now
+end the scheduled spend fetch on our ad connection
+we ended our ChatGPT campaigns, so there is no point asking OpenAI for the cost every hour any longer
+the user wants the past cost rows left alone while the automatic hourly fetch for that connection ends
+costs are being counted twice since we also send them ourselves, so switch the built-in fetch off
+stop fetching ad costs
+quit pulling chatgpt bills
+costs shouldn't update themselves
+my chatgpt ads account closed, stop collecting costs
+turn off the automatic cost updates for connection 2
+no more hourly checks of what openai charged
+keep old cost numbers but don't collect new ones
+i'll type in what my ads cost from now on, so the automatic hourly collecting should be switched off
+the chatgpt link keeps giving errors every hour since we stopped advertising there, so make it stop collecting costs
+we're taking a break from chatgpt ads this winter and i don't want their costs fetched while we're away
+stop chatgpt cost pull
+halt hourly spend fetch
+disable connection 3 sync
+paused ChatGPT for good, quit pulling its spend
+don't fetch cost for ad connection 5 any more
+turn off automatic spend on the test ad account
+keep old cost rows, just stop new pulls
+I'm importing cost from my own file now, so the hourly fetch on connection 2 is redundant, switch it off
+client revoked us, shut down the recurring spend pull on their connection but leave the ledger as is
+openai key is expired and the hourly job errors every time, have connection 6 stop trying
+
+[spend sync enable]
+pull chatgpt ads spend
+sync openai ad spend hourly
+turn on spend sync
+real cost from chatgpt ads instead of cpc
+Pull a ChatGPT Ads connection's spend hourly (first run: 30 days)
+spend sync enable
+auto pull chatgpt costs
+start hourly cost updates
+get my chatgpt spend in automatically every hour
+i'm tired of typing in openai ad costs
+connection 4 is ready, start bringing in spend
+switch the cost feed back on for connection 2
+make chatgpt ads cost show up in my reports
+begin fetching spend each hour, including the past month
+my chatgpt campaigns show zero cost in every report, i connected the account so make it bring the spend in
+i turned off the hourly cost pull in the summer and we're running those ads again, start it back up
+want roi on chatgpt ads without exporting by hand, have it fetch what i spend from openai every hour
+auto import chatgpt costs
+hourly openai spend
+start bringing in ChatGPT ad cost automatically
+have connection 3's cost fetched every hour
+stop me typing ChatGPT costs by hand, automate it
+begin the hourly cost pull, including the past month
+ChatGPT reports show zero cost, start the feed
+switch automatic spend on for the new ad connection
+I connected the ChatGPT Ads account just now and next its cost should flow into our reports every hour
+profit on the OpenAI campaigns is overstated because no cost comes in, so make it arrive every hour
+we had the automatic cost fetch switched off during the migration, and it can start again now
+fetch ad costs automatically
+keep chatgpt costs updated
+collect ad bills hourly
+i hate typing in what chatgpt ads cost me
+make openai's charges show up here by themselves
+start automatic cost updates for my chatgpt connection
+turn the hourly cost collecting back on
+i linked chatgpt ads but my profit ignores what the ads cost, so have costs come in regularly
+from today on i want to see fresh chatgpt ad costs every hour without lifting a finger
+we paused collecting the ad costs over the holidays and now i'd like it to carry on every hour again
+auto-pull chatgpt spend
+start hourly cost fetch
+autopull cost, connection 4
+want ChatGPT Ads cost flowing in without csvs
+switch on the hourly spend feed for connection 7
+have openai cost backfill 30 days and keep going
+begin tracking ChatGPT ad cost automatically
+connected the ad account yesterday but ROAS shows zero cost, set it to fetch spend each hour from here
+re-upped the client's ChatGPT budget, so the recurring cost pull on connection 2 should go back on
+tired of keying in ChatGPT costs, make the tracker grab them on a schedule for connection 9
+
+[spend sync list]
+is ad cost import working
+when was spend last imported
+cost import errors by connection
+Each connection's spend sync: on or off, last run, error
+spend sync list
+spend sync status
+is cost syncing on
+last spend pull time
+which chatgpt accounts are pulling cost automatically
+any errors on the hourly spend pulls
+when did my openai costs last update
+show each connection and whether spend sync is on
+why did chatgpt spend stop coming in
+is the cost feed still working for all accounts
+chatgpt cost has been flat since tuesday and i suspect the pull broke, show me the last run and error
+i have four connected openai accounts and can't remember which ones i turned the hourly cost pull on for
+end of month tomorrow, i want to be sure every account's cost feed ran today without failing before i report
+last cost pull
+which connections sync spend
+is ChatGPT cost still being pulled every hour?
+any errors on our automatic cost imports?
+when did each connection last fetch its spend?
+see which ad connections have cost import on
+has the hourly spend pull been failing?
+check all cost feeds at a glance
+ChatGPT costs stopped at Tuesday noon, so check whether the hourly fetch is on and what error it hit
+two ad accounts are connected and I do not know for which of them the automatic cost feed is active
+confirm that the feed I switched on an hour ago has run at least once without a problem
+are costs updating themselves
+last cost update when
+is cost collecting on
+chatgpt costs look old, did the updates break
+which of my ad accounts bring in costs automatically
+any errors while fetching what my ads cost
+did the hourly cost update work this morning
+ad costs seem frozen since sunday, so is the automatic fetching on and what went wrong
+i linked two chatgpt accounts and can't remember which one has its costs coming in by itself
+before trusting today's profit i'd like to know the last time the ad charges were picked up
+active cost pulls
+spend sync errors
+last cost pull times
+is the ChatGPT cost feed healthy
+when did each connection last fetch spend
+any ad accounts with cost sync switched off
+did the hourly spend job fail on any connection
+chatgpt cost stopped at 9am, show me the state of every connection's pull and the error
+agency with six ad connections, need one view of which bring in spend automatically and which don't
+before blaming the platform for missing cost, confirm our fetchers all ran in the last hour
+
+[spend sync run]
+import chatgpt ad costs now
+refresh ad spend immediately
+force a cost pull
+Pull a connection's spend now
+spend sync run
+pull chatgpt spend now
+refresh openai costs now
+refresh spend, connection 1
+don't wait for the hour, get the cost now
+fetch the latest openai ad spend for connection 3
+i need up to the minute chatgpt costs
+trigger one spend pull by hand
+update my chatgpt cost before i read the report
+run the cost sync again, last one failed
+the hourly pull errored on a timeout an hour ago, just do it again now so today's numbers are right
+about to jump on a client call and the chatgpt cost is 50 minutes old, bring it up to date
+i just replaced the api key on connection 2, grab its spend immediately so i know the new one works
+pull openai spend now
+refresh chatgpt costs
+fetch latest ad spend
+don't wait for the hour, get ChatGPT costs now
+update cost for connection 1 this minute
+force one spend pull after I fixed the key
+bring today's OpenAI cost up to date right now
+trigger the cost fetch manually once
+I need the current ChatGPT spend before the report
+the client call starts in ten minutes and cost for this morning is missing, so ask OpenAI for it immediately
+the last scheduled fetch failed on a timeout, and I want to try that connection again by hand
+grab fresh cost from the ChatGPT ad account a single time without altering its schedule
+get today's costs now
+fetch latest ad charges
+don't wait for the hour, bring in the costs
+bring chatgpt ad bills up to date now
+pull what openai charged me right away
+go grab costs for connection 3 one time
+i'm about to show my partner our profit and need the newest chatgpt ad charges in there first
+the last automatic cost fetch failed and i don't feel like waiting an hour, so do it by hand
+i raised my chatgpt ads budget this morning and want to see straight away what it has cost so far
+refresh cost, connection 3
+force spend fetch
+client call soon, get the latest openai cost in
+don't wait an hour, grab connection 5's cost
+one-off spend refresh for the ChatGPT account
+top up today's ad cost right this minute
+just fixed the api key, so do a single cost pull on connection 8 to see if it takes
+budget went up an hour ago and CPA looks too good, bring in connection 2's newest spend immediately
+trigger the fetch by hand once, connection 6, I'm about to kill ads based on today's cost
+

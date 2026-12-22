@@ -1,0 +1,1260 @@
+[maxx experiment archive]
+end a split test permanently
+retire a finished ab test
+shut down a test for good
+Archive an experiment (it stops for good)
+maxx experiment archive
+archive maxx experiment
+retire old headline test
+end exp_7f2k permanently
+shut the pricing page experiment down for good
+we're done with this ab test, put it away
+stop the hero image test, it's not coming back
+archive the black friday experiment in maxx
+finish this split test forever but keep its history
+permanently end a maxx test without deleting it
+the winner is already hardcoded on our page so close out the test, we'll never run it again
+i don't want it paused, i want the maxx experiment ended for good, show me what gets sent first
+old summer quiz test is finished, move it out of the active ones permanently but dont erase it
+retire headline test permanently
+end this test forever
+archive exp_7Kd2
+shut down the finished pricing page test for good
+move the old hero experiment into the archive
+wrap up a page test we will never resume
+the checkout button test is over, close it out
+stop exp_q81 permanently but keep its record
+can i end a maxx test without erasing it?
+the user picked a winner on the spring landing page test, so i need to end it with no resuming
+before i retire exp_44ab for good, preview what would be sent so nothing changes on the site yet
+our agency finished with the free shipping banner trial and wants it out of the active ones, though not removed
+retire that test forever
+we're finished testing headlines
+close exp_5 permanently
+the button colour contest is over, close it permanently
+never run the summer page comparison again
+end this for good but keep the record
+i don't want this comparison ever coming back on
+the shop closed that product line, so its page comparison should stop now and never start again
+we learned what we needed from the two-photo trial, how do i shut it down once and for all
+my boss wants the old checkout test wound up permanently, not just put on hold until next month
+retire Maxx test permanently
+shelve exp_9fk2, keep history
+kill hero MVT forever
+offer got pulled, end its Maxx test for good
+Q3 headline bandit is done, never restarting it
+sunset the quiz lander's Maxx test, data stays
+close out exp_77ab so nobody can relaunch it
+advertiser cut the vertical, so stop the on-page test permanently but don't wipe its numbers
+we hardcoded the winning hero into the lander; the Maxx test behind it can now be put away for good
+client churned, dry run what goes to Maxx if I end their CTA button test with no way back
+
+[maxx experiment changes]
+who edited this split test
+ab test edit history
+audit log for a test
+Who changed an experiment, dashboard edits included
+maxx experiment changes
+who touched my test
+test edit history
+who edited the checkout experiment last week
+someone messed with my headline test, who was it
+show everything that was modified on exp_44ab
+did anybody alter the variants from the maxx dashboard
+last 20 edits made to the homepage experiment
+audit trail for exp_5d since entry 118
+the win condition on our test isnt what i set, need to see which person altered it and when
+my va has a login there and i think she's been tweaking the headline test, any log of that
+numbers shifted tuesday on the button color test, was its setup modified around then and by whom
+experiment edit history
+who touched this test?
+audit trail for exp_9c1
+see which person altered the headline test last week
+someone edited the variants and i need a name
+show dashboard edits made to exp_55tr
+list the last 100 modifications on one page test
+what was modified on exp_h20 since entry 412?
+has anybody besides me been tweaking this split test?
+conversion rate on the quiz page test dropped overnight and i want to know if a teammate altered its setup
+my user says he never raised the variant count, so pull the log of edits to that maxx test
+i store the last change id i saw, so fetch only newer edits on exp_h20 for our audit sheet
+someone altered my contest
+page test's recent edits
+did Priya alter the page test on Monday
+my trial looks different and i didn't do it
+history of edits people made to the headline trial
+did my partner or i alter this test
+three of us share the login and one of us swapped something in the page contest, find out who
+the trial was fine friday and odd monday, show me each edit and whose name is on it
+a freelancer had access last week, did they fiddle with our headline comparison through the website screens
+exp_41c edit trail
+who touched the MVT
+Maxx test audit log
+somebody swapped the hero copy midflight, who was it
+junior buyer edits on exp_6d2 since change id 340
+did anyone mess with this bandit in Maxx
+last 100 edits made to the pricing block test
+CR tanked Tuesday, I want to see whether someone altered the variants or goal on that Maxx test
+client swears they never touched the test, pull every modification with the name of whoever made it
+before I sign off the readout I need proof the setup was not altered while the flight was running
+
+[maxx experiment create]
+create a landing page test
+new a/b test on my landing page
+split test a landing page section
+test a banner on my page
+Create an experiment (a draft until published)
+maxx experiment create
+new maxx experiment
+start a headline test
+try two hero images
+make a maxx experiment for example.com/offer with 2 headlines
+i want to try three different buy button colors
+put a self learning test on our quiz page
+build a landing page experiment that learns by itself
+start a test called "free shipping banner"
+begin a new onpage ab test, conversions win
+got two versions of the hero text for our roofing page, can you put together a fresh test with both
+create an experiment on the site i just added, 3 day attribution window, only on the /checkout url
+want maxx to figure out which testimonial block sells better, nothing exists yet so make it as a draft
+draft a page test
+set up an a/b test on our signup page
+try two hero images against each other on example.com/offer
+make a new contextual experiment for the insurance page
+i want to begin testing button copy with maxx
+build a fresh test with three headlines, unpublished
+create an experiment that credits conversions for 72 hours
+the user wants visitors to /pricing to see one of two guarantees, so i have to set that up first
+next i will define a brand new test with its page rules, sections and goal, leaving it as a draft
+given the site key from maxx, register a new fast-learning test called summer hero running only on the keto page
+try two headlines
+pit two photos together
+begin a page contest
+can half my visitors see a different heading
+find out if a green button sells better
+set my old wording against my new wording
+let the computer figure out which opening line works
+i keep arguing with my wife about which banner is better, let's set something up so real visitors decide
+i've got two ways to describe my candles and want to begin showing both to see which people buy from
+nothing is being tried on my sign-up page yet, help me set up the first comparison without going live
+new on-page MVT
+draft a hero bandit
+spin up Maxx test
+4 headlines rotating on the keto lander, contextual learning
+set up a fresh CTA test, 48h credit window
+new bandit on /offer only, leave it unpublished
+build an above-the-fold test for the VSL page
+dev gave me three hero sections in JSON, start a new Maxx test with them on the solar quote page
+need a brand new multi-variant on the insurance advertorial, fast algorithm, conversions as the goal, not live yet
+onboarding a DTC client, first an unpublished test on their PDP buy box with auto segmentation from day one
+add a maxx experiment
+create a maxx experiment
+set up a maxx experiment
+make a new maxx experiment
+i need another maxx experiment
+
+[maxx experiment delete]
+remove a draft split test
+throw away an unused ab test
+clear out archived tests
+Delete a draft or archived experiment
+maxx experiment delete
+delete maxx experiment
+trash my unpublished test
+remove exp_19cd completely
+get rid of the maxx draft i never published
+wipe three archived maxx experiments in one go
+erase that junk ab test i made by accident
+bulk remove these tests: exp_a1, exp_b2, exp_c3
+can you delete an archived test in maxx
+clean out leftover tests we never launched, no confirmation
+made a duplicate of the hero headline test by mistake, please remove the second one entirely, it never ran
+preview what we'd lose if i threw away the old valentines headline test, it's been retired since march
+there's a half finished button test sitting there nobody ever launched, i want it gone not just hidden
+delete draft experiment
+erase abandoned page tests
+remove exp_t3st
+get rid of a test i never published
+wipe three archived experiments in one go
+clean out the junk drafts in maxx
+i made a duplicate headline test, throw it away
+permanently erase the retired quiz page test
+what would vanish if i removed exp_0lda?
+the sandbox left half finished page tests lying around that never went live, and they should be gone completely
+after archiving last year's banner test the client wants every trace of it erased, so remove it without asking me
+i have a list of five stale experiment keys and need all of them deleted together, previewing the impact first
+bin my practice test
+erase the unfinished trial
+wipe that abandoned contest
+i made this trial by mistake, erase it
+clear out the ones we already closed down
+remove the half-made one i never switched on
+throw away exp_test1 and exp_test2 together
+i was just playing around and made three junk trials, i'd like them gone from my account completely
+that comparison was stopped ages ago and still clutters the screen, make it disappear altogether please
+before i throw out the unfinished page test, tell me what else would vanish along with it
+trash draft MVT
+purge archived exp_3b0
+nuke dead Maxx tests
+never launched that button test, get rid of it
+wipe exp_aa1, exp_aa2 and exp_aa3 in one go
+retired tests cluttering the Maxx account, clear them out
+erase the duplicate hero draft I made by mistake
+intern left six half-built drafts in Maxx, bin them all without prompting me for each one
+show me what goes with it if I bin the archived nutra bandit, then I will pull the trigger
+archived it months ago and client's contract says we must erase their test data, so remove exp_c90 completely
+delete a maxx experiment
+remove a maxx experiment
+get rid of a maxx experiment
+delete maxx experiment 5
+erase a maxx experiment
+
+[maxx experiment edit-link]
+open the visual editor
+edit test copy on the page
+url to change variants visually
+Link to the on-page editor (saves drafts only)
+maxx experiment edit-link
+maxx editor link
+change variants visually
+point-and-click headline changes
+give me the url for tweaking this test visually
+how do i change the headline by clicking it
+my designer wants to tweak the variants visually
+visual editor for my maxx test
+where do i open the wysiwyg for exp_5510
+link to edit the experiment right on the site
+i hate json, can i just get something i open in the browser to change the variant text visually
+send me the address of the on-page editor for the plumber quote test so i can draft new button copy
+copywriter wants to play with the test copy visually without anything going live, what do i send her to open
+open visual editor
+experiment on-page editor link
+url for editing variants
+let my designer change the hero variant visually
+where do i click to change website copy myself?
+get the on-page editor address for exp_m4x
+i would rather point and click than write json
+open the live website in edit mode for exp_81
+let the copywriter tweak headline wording right on screen
+the user does not want to touch json, so give him a url for adjusting the variant visually on screen
+our designer needs to adjust the hero block in the browser, saving only drafts, so produce the address for exp_81
+i am about to message the client a link to the maxx point and click editor for their landing page
+change my versions visually
+where do i edit
+open the page editor
+i'd rather point and click on my actual page
+where do i rewrite the headline by hand
+my designer wants to tweak the versions visually
+can i edit versions while seeing the site
+i can't read code, is there a web address where i can change the text right on the page itself
+something i can forward to our copywriter so she can type new wording onto the page itself
+i'd like to see the real page and swap the picture there, without visitors noticing yet
+visual editor URL
+WYSIWYG for exp_2d8
+on-page builder link
+copywriter wants to tweak variant text on the lander
+give the designer a point-and-click way into exp_51f
+where do I open the overlay to edit variants
+URL to mock up heroes on the page itself
+my creative guy can't do JSON, send him something he can click to change the headline blocks himself
+want to drag sections around on the actual page and save it as a draft without going live
+client wants to rewrite their own CTA copy, get me the address that opens the on-page editor
+
+[maxx experiment get]
+show one ab test setup
+what variants does this test have
+current settings of a split test
+One experiment: version, rules, sections, goal
+maxx experiment get
+show exp_9a3f
+maxx experiment details
+exp_2b71 current setup
+what's configured on the pricing headline test
+which pages does my hero test run on
+i need the version number of the maxx test
+pull up the sections and goal for exp_c08e
+what counts as a win on the quiz test
+look at one maxx test and how it's configured
+before i publish i need the version it's at and want to double check the url rules on this test
+show me everything configured on the hero video test, which copy, which pages, what it targets, not the results
+someone asked if the spring promo test ever went live, bring up that one with its settings
+show experiment exp_b7
+one test's full setup
+open exp_c3d
+which pages does the hero test run on?
+look up the version number of exp_c3d before editing
+what goal is the pricing test using now?
+pull everything defined for the guarantee badge test
+let me inspect how exp_aa19 is configured
+is this particular page test still a draft?
+i need to send back an expected version with my edit, so read exp_k55 and note the number it has
+before proposing any changes, load the complete definition of the guarantee badge test, including variants and what counts as winning
+the developer asks whether exp_k55 covers the mobile url, so fetch that single test and check its page rules
+exp_2b's whole setup
+describe exp_k41 to me
+which pages it covers
+what is my pricing page trial actually trying
+show the setup of the free shipping comparison
+what wording do visitors see in exp_9d
+read me back everything about this one trial
+i set up the banner trial weeks ago, remind me which page it's on and what counts as success
+before i touch anything in the holiday contest, let me look at the whole thing as it stands today
+someone asked me what exactly we're comparing on the booking page and i need the details of that one trial
+pull exp_7e4 config
+current version of exp_19d
+what's exp_5ca running
+which URL rules is the hero bandit scoped to
+need the version number before I push exp_8b3
+dump one Maxx test's variants and win condition
+is exp_e07 optimizing to payout or raw conversions
+dev is asking for the exact section JSON on the mortgage calculator test so he can edit it
+handing the account over, need the full setup of that single checkout test: pages, goal, segments, algorithm
+got a stale version error pushing exp_f12, so show me what version Maxx has it at right now
+show one maxx experiment
+look up a maxx experiment by id
+details of maxx experiment 12
+open maxx experiment 7
+
+[maxx experiment insights]
+which audiences respond differently
+visitor groups to split by
+does the test differ by segment
+Segments worth splitting a test by
+maxx experiment insights
+maxx segment insights
+personalize by visitor type?
+mobile vs desktop different
+should i split my test by mobile vs desktop
+do some visitors like a different headline than others
+who should see a different version in exp_61de
+does maxx think i should segment this experiment
+find groups that respond differently to my headlines
+any suggestion for splitting the test by visitor type
+the overall winner is meh, wondering if there's a type of visitor that deserves its own version
+iphone people seem to act nothing like desktop people on this page, should they get their own winner in maxx
+before i turn segments on for the solar quote experiment, tell me which split maxx would actually suggest
+segments worth splitting
+visitor groups that differ
+insights for exp_v9
+do mobile and desktop visitors prefer different headlines?
+which audiences should this test treat separately?
+suggest how to segment the hero experiment
+find out if personalizing the variants would pay off
+are certain visitor types reacting differently to variant b?
+recommend a split of traffic for smarter page testing
+the overall test looks flat, and i suspect one group loves the new page while another hates it, so check
+before turning segmentation on for exp_31f i want maxx's own suggestions about which visitor attributes matter
+our user asks whether returning customers deserve their own winning version, so look for groups maxx thinks are worth separating
+phone people act differently
+visitor types reacting differently
+hidden groups of visitors
+maybe one version suits germans and another suits americans
+do some people prefer the other headline
+should new and returning visitors get different pages
+what crowds react differently enough to treat separately
+overall both versions look the same, but could it be that some type of visitor strongly prefers one of them
+i suspect older laptop users and phone users want different things from my page, does the test show that
+tell me which way of grouping my visitors would make it worthwhile to show each group its own winner
+segment lift in Maxx
+split test by device?
+personalization pockets exp_30a
+does the hero test behave differently on mobile
+which audiences deserve their own winner on this MVT
+find cuts where one variant wins and another loses
+any geo or device worth breaking out of exp_b44
+flat result overall but I bet iOS and Android disagree, tell me which cuts of that test are worth separating
+before I turn segmentation on for the sweeps lander, which visitor groups actually respond differently to the variants
+one pool feels wrong for that test, does Maxx suggest a dimension to divide it on
+
+[maxx experiment list]
+maxx experiments
+landing page tests
+which a/b tests are running
+landing page optimizer tests
+List experiments: key, status, version
+maxx experiment list
+list maxx experiments
+all my page tests
+which tests are running
+what onpage tests do we have going right now
+i forgot the exp_ key for the headline test
+show every maxx experiment and whether its live
+how many of my tests are paused now
+overview of all our maxx experiments with status
+need the exp_ ids for everything in maxx
+just took over this account, what page tests did the last guy leave behind and are any live
+i need to clean up maxx, give me the whole set of experiments so i can see which are archived
+can you tell me what headline tests exist, i think there's an old one still published somewhere
+which page tests exist?
+all my headline tests
+show every test in maxx with its status
+need a page test's key, only know its name
+what page tests are currently running across our sites?
+find which experiments are still drafts
+do we have anything being tested right now?
+print the keys and versions of all experiments
+the user mentioned "the quiz test" without a key, so enumerate everything in maxx and match it by name
+for a monthly review i want an overview of all our site tests and whether each is live or paused
+an agent took over this account and first has to learn which landing page tests were ever set up here
+which tests exist
+everything we're trying out
+any contests still going
+show me all the page comparisons and their state
+which of my page tests aren't switched on
+i lost count of how many things we're testing
+what's the code for the headline trial
+i took over this website from someone else and want to see every page trial they ever set up
+is anything being tried on my site right now, or did they all finish, i need the whole set
+my assistant wants the trial's code starting with exp and i have no idea where to find any
+all Maxx tests
+exp keys please
+which MVTs are live
+roll call of on-page tests and their status
+how many bandits do we have running across clients
+lost the key for the solar hero test
+anything still sitting in draft over in Maxx
+taking over this account Monday, give me every on-page test with its key and whether it's running, paused or archived
+checking we're under the plan limit, so I need a count of published tests on the Maxx side
+which tests got left paused after Black Friday? need the lot with status so I can clean house
+show all maxx experiments
+show my maxx experiments
+what maxx experiments do i have
+which maxx experiments are there
+all my maxx experiments
+
+[maxx experiment live]
+split test numbers right now
+how is the test doing today
+real time ab test counts
+Today's live counters
+maxx experiment live
+maxx live counters
+headline test right now
+visitors on test now
+is anyone hitting my maxx test right now
+how many people saw each version this morning
+real time view of the hero experiment
+just published, are visitors coming into the test yet
+current day impressions and conversions for exp_3e90
+today's live count on the maxx test
+i launched the new headline test an hour ago and want to watch the numbers as they come in
+email blast just went out, show me what the hero test is getting at this very moment
+dont need history, only want todays running totals on the free trial button experiment in maxx
+experiment counters today
+test getting traffic now?
+today so far, exp_r2
+how many people saw the hero test this morning?
+real time numbers for the pricing page experiment
+we went live an hour ago, any visitors yet?
+check that impressions are ticking up on exp_f00
+watch right now activity on one page test
+current day's conversions for the banner test in maxx
+i published the guarantee test ten minutes ago and want to confirm that visitors and wins are being counted already
+the client is calling to ask for up to the minute counts on the signup test, not finished daily results
+after changing the snippet i should verify that today's tallies for exp_p6 are still moving and not stuck at zero
+test numbers right now
+people in it today
+is anyone seeing it
+just turned it on, are people coming through
+buyers in the page trial since this morning
+watch the headline contest as it happens
+has my new version had any buyers today
+the newsletter went out ten minutes ago and i want to see people landing in the page test this minute
+i launched at breakfast and i'm nervous, is the trial actually counting anybody since midnight or is it dead
+the tv spot airs now, show me the numbers for the page trial moving as they come in
+today's variant counters
+exp_64d right now
+MVT intraday numbers
+just pushed the new hero, are impressions landing yet
+how many visitors hit exp_0c9 since midnight
+is the bandit serving both variants this morning
+conversions on the checkout test so far today
+flipped the test on twenty minutes ago and I want to watch the counts tick before I scale spend
+big email drop at noon, need to see traffic hitting the test as it happens, not yesterday's rollup
+launch-day sanity check: are all four headlines actually getting seen today or is one stuck at zero
+
+[maxx experiment pause]
+pause a maxx test
+stop the landing page test
+Pause: visitors get the control page
+maxx experiment pause
+pause maxx experiment
+hold the headline test
+show everyone the original
+temporarily stop exp_77fa from showing variants
+put the checkout test on hold for the weekend
+everybody should see the control page for now
+version b looks broken, halt the test until fixed
+turn my maxx test off for a bit
+stop testing on the page till the sale ends
+our dev is redoing the layout tomorrow so take the test offline for a couple days, ill resume later
+someone said the new layout is glitchy on android, quickly put people back on the normal one while we look
+want to freeze the quiz experiment during cyber monday but not end it, everyone gets the original version
+pause exp_z12
+halt the headline test
+send everyone the original
+temporarily stop the pricing page experiment
+the new variant is broken, show visitors the control
+put the hero test on hold over black friday
+freeze this page test, we will resume it monday
+take the variants offline without ending the experiment
+can i suspend a maxx test for three days?
+checkout is throwing errors on variant c, so put all visitors back on the normal page until it is fixed
+legal wants the guarantee wording off the site while they review, but the test should be able to continue later
+do a dry run of holding exp_w40 at version 6, then i will ask the user before really doing it
+hold the test briefly
+show the original again
+freeze the comparison temporarily
+typo in version b, put the old page back
+stop it for the weekend, i'll restart monday
+we're out of stock, halt the page trial briefly
+send people to the normal page for now
+customers are complaining about the new layout, quick, give everyone the old page while i sort it out
+i don't want to lose the contest, just take a break from it until our payment problem is solved
+the sale starts tomorrow and i want nothing experimental on the site until it ends, then carry on
+halt exp_d3e
+everyone sees control
+hold the hero bandit
+variant C breaks checkout, serve the original for now
+compliance flagged a headline, take variants down till Monday
+freeze the MVT over the holiday weekend
+temporarily stop the CTA test, will resume later
+advertiser is auditing the lander this afternoon so only the original page can show, then we switch it back on
+LP is throwing a layout bug on Safari, pull the variants until dev ships a fix, don't end the test
+promo running for 48 hours and I want no test noise, put exp_a17 on ice and keep its learning
+
+[maxx experiment publish]
+publish a maxx test
+start the landing page test
+launch the a/b test
+Publish: visitors see the variants
+maxx experiment publish
+publish maxx experiment
+make the test live
+launch exp_08bd
+push my maxx draft live to visitors
+start showing people the new headlines
+the hero test looks good, go live
+turn the paused headline experiment back on in maxx
+nobody sees my new versions, its still a draft
+release version 4 of the pricing test live
+i finished editing the button copy, now make people actually get it when they land on the page
+everything checks out on the bathroom remodel quiz test, put it live but do a dry run first
+resume the maxx test we stopped on friday so traffic gets the variants again, version is 6
+publish exp_g8
+launch the headline experiment
+the draft looks good, push it to the site
+turn on the hero image test we prepared
+my variants are saved but nobody sees them yet
+resume the paused pricing page test
+go live with version 4 of the signup experiment
+the user approved the wording this morning, so the drafted page test should now begin serving real traffic
+i edited sections on exp_n77 as a draft and visitors still get the previous copy, so release the new version
+first simulate it, then put the free trial button test in front of real people using version 7
+make it live
+switch my test on
+show people both versions
+my page comparison is ready, let visitors in
+i finished editing, how do people get it
+nobody sees my new headline yet, turn it on
+let the paused page test start running again
+i built the comparison last night and it's still sitting there unfinished-looking, how do i let the public in
+the typo is fixed, so please put the new versions back in front of customers starting now
+everything looks right in the free shipping page contest, go ahead and open it up to actual shoppers
+push exp_28f live
+launch the hero MVT
+resume paused bandit
+client signed off, start serving the new variants
+QA passed on version 7, send it to traffic
+turn exp_c5a back on after the freeze
+draft looks good, go live with the pricing test
+Safari bug is fixed so put the checkout test back in front of visitors at version 12
+media goes up at 9am, need the drafted headline test showing to real people before the first click lands
+dry run taking the auto insurance test live first, then I'll fire it for real if the payload looks clean
+
+[maxx experiment results]
+maxx test results
+which landing page variant is winning
+a/b test results by variant
+chance each maxx variant is best
+how long until the maxx test is done
+is the maxx test significant
+Which variant is winning, and the days left
+maxx experiment results
+Each section's variants as a split test:
+A call waits for a week, 30 conversions per variant between them and the visitors to confirm it (verdict.held).
+A comparison requires Maxx to confirm that the measurements are settled and from the current setup.
+who's ahead, exp_d15c
+is version b better
+can i call the maxx headline test yet
+how many more days until exp_6a is conclusive
+which button converts best and how sure is maxx
+what's the lift over the original on exp_e15c
+maxx test verdict at 90 percent confidence
+did the new hero beat the original in maxx
+been running the quiz headline test in maxx for 3 weeks, is there a clear winner or do i wait
+my partner wants to keep the red button version of exp_72 now, what's the risk if it's not better
+how confident is maxx that the short form wins, i need a yes or no plus time remaining
+which variant is winning?
+maxx test verdict
+experiment results, 90 confidence
+is the new headline really beating the old one?
+how many days until the hero test is decided?
+can we call the pricing page experiment yet?
+chance that variant b converts best on exp_d5
+how much do we lose if the challenger stays?
+lift over control for each section of the test
+the client wants to stop testing the quiz page today, so tell me whether there is a trustworthy winner yet
+report to my user which button copy came out ahead over 60 days and how certain that conclusion is
+i need the odds, the expected loss and remaining time for the maxx test before recommending we keep variant c
+which headline won
+trust this winner yet
+how many more days before we know
+should i keep the new photo or go back
+is the difference just luck or is it real
+what do i lose by picking wrong
+the new page seems ahead by a little but i'm scared to decide too early, tell me honestly who's winning
+my husband says the red button already won after four days, is he right or must we wait
+plain yes or no, does the shorter form beat the long one, and how certain is that
+exp_90b verdict
+call the CTA test
+hero bandit: is B beating control at 90
+how many more days before we can call exp_3fd
+expected loss if I roll out variant C now
+real lift on the MVT or just noise?
+client wants a yes or no on the new hero with confidence and interval, not daily rows
+burned 12k on this on-page test, is there a winner or how much longer must I feed it
+one variant shows plus 14 percent CR, how likely is it truly best and what if not
+
+[maxx experiment set-goal]
+change the ab test success metric
+choose what the test optimizes for
+define a winning outcome
+Set what counts as a win
+maxx experiment set-goal
+change maxx goal
+optimize for payout instead
+judge by leads instead
+make the experiment's win a conversion not a click
+switch what exp_90b2 is optimizing toward
+the headline test should be judged by money made
+my test uses the wrong win condition, fix it
+set goal type conversion on the pricing experiment
+redefine success for the free trial test
+right now the test picks its favorite off button clicks and i want it going by actual sales
+we got maxx pro so please set the checkout test to treat payout as the win, it's on version 3
+the dentist booking test should be scored on completed conversions from now on, replace whatever it uses today
+set experiment goal
+redefine the win
+optimize test for conversions
+make the hero test judge variants by payout
+the experiment is chasing the wrong success metric
+switch exp_u4 to count a purchase as the win
+tell maxx which action means a variant succeeded
+define success for the draft signup test
+our page test should reward sales instead of clicks
+the test currently celebrates button clicks but the user only cares about real sales, so redefine what a win is
+i have the goal as a json object and the current version number, so write just that onto exp_i93
+before publishing the webinar test i must state that a registration conversion is the outcome maxx should learn from
+count sales, not clicks
+success means money made
+judge by sign-ups instead
+the page contest rewards the wrong thing, use purchases
+revenue matters, not how many people press buttons
+tell the page test what a good outcome is
+make booking an appointment the thing we score by
+it's picking the version with the most clickers, but i want it to pick the one with the most buyers
+we changed our mind, from now on a version should be called better only if people actually pay us
+the page contest never got told what we're hoping visitors do, let me say it's filling in the form
+optimize to payout instead
+exp_4a4 success metric change
+MVT KPI swap
+bandit chases the wrong event, point it at conversions
+make revenue the win condition on exp_be2
+score the hero test on sales, not opt-ins
+redefine a win for the quiz test, nothing else
+variant with cheap leads keeps winning while EPC drops, so have Maxx learn on payout dollars from now on
+advertiser moved us from CPL to CPS, the running on-page test must count the sale as success
+goal JSON is wrong on version 5 of the checkout test, overwrite only that piece with type conversion
+
+[maxx experiment set-sections]
+swap out everything being tested
+overwrite every test variant
+redefine the page parts under test
+Replace the sections and variants
+maxx experiment set-sections
+replace maxx variants
+swap out test copy
+exp_e3 needs different headlines
+overwrite all the headlines in my ab test
+load a whole new set of versions into exp_33
+throw out the old buttons and use these three
+replace every section on the quiz test with this
+keep only hero and cta sections in the experiment
+put completely different copy options on this maxx test
+i rewrote every variation for the insurance page, load this full list in and drop whatever the test had before
+here's a json file with 2 sections and 5 variants total, it should become the entire contents of exp_44ab
+we're redoing the testing blocks from scratch, wipe the existing versions from this test and use my new ones
+replace experiment sections
+swap in new wording
+overwrite all test copy
+put a different set of headlines into exp_e61
+the headlines are stale, substitute my full new set
+load my json of page blocks over the present
+drop the subheading section, keep only the button one
+rewrite every variant in the pricing page test
+send the full variant list back with one fix
+i read the test, rewrote two headlines, and must now send the entire set of page blocks over the old
+the copywriter delivered six fresh hero versions, and they should fully take over from what exp_s0s is showing now
+since this overwrites what is there, dry run my new sections file against version 9 of the banner test first
+swap in fresh wording
+replace every version shown
+new headlines, drop these
+throw out the old choices and use these four
+i rewrote every title and button choice completely
+here's the full fresh set of texts to compare
+none of these versions work, use mine instead
+my copywriter sent a new batch of headings and button texts, put them in place of the trial's
+the trial compares three photos but i want it comparing two photos and two captions instead, overwrite the lot
+keep the same comparison running but change out every alternative it shows people for the ones in my file
+swap variants on exp_12e
+overwrite MVT creative blocks
+new hero set, exp_70c
+drop headline D, add E in that Maxx test
+replace every block being tested with this JSON file
+load fresh CTA variants into the existing bandit
+old angles are burnt, refresh all variants under test
+copy team sent a whole new round of headlines, load them in place of the current ones, same experiment key
+legal killed two of the claims, so send the full variant list again without them for the weight loss test
+dev exported the final sections array, it should become exactly what exp_f3b tests, anything not in it goes
+
+[maxx experiment sources]
+maxx test results by traffic source
+which landing page variant wins on each traffic source
+a/b test results per traffic source account
+maxx experiment results by traffic source
+experiment breakdown by ad network account
+Results by Prosper202 traffic source
+maxx experiment sources
+maxx results by source
+winner per ad platform
+facebook vs google, exp_1c
+does the new headline work better on tiktok visitors
+break my maxx test down by visitor origin
+which ad platform likes version c the most
+maxx test performance split by traffic source, 30 days
+are taboola visitors converting different on exp_77
+show exp_1f6a by prosper202 traffic source
+version b wins overall but i suspect its only because of google clicks, can i check that for exp_4d
+we're buying from meta, taboola and bing for this test page, how did each one's visitors do in maxx
+want to know if the long headline in our maxx test only works for push before i roll it out
+which ad channel converts?
+exp_x3 by traffic source
+does facebook traffic like variant b more than google?
+break the headline test down by visitors' ad network
+compare page test performance across our ad networks
+is the winning variant only winning on tiktok clicks?
+hero experiment outcome for each channel, last 30 days
+did newsletter visitors respond differently in the maxx test?
+the new page won overall, but the media buyer suspects native ads drag it down, so split it by channel
+to decide where the shorter page should run, i need the experiment's conversions for each traffic source over 45 days
+taboola and bing send very different people, so show how each group did in the guarantee badge test
+facebook people prefer b?
+winner per ad company
+b's buyers, by origin
+does the new page work only for google visitors
+split the headline contest by who sent people
+tiktok folks may like the video version more, check
+is one website sending me all the trial's buyers
+the new page does great overall but i buy visitors from three places, how did each lot respond
+i wonder whether the version that wins with people from microsoft loses with people from instagram, over two weeks
+before i show version b to everyone, make sure it isn't only doing well with one place i advertise
+hero test by source
+Taboola vs Meta, exp_5d0
+MVT CR per source
+does variant B only win on native
+which channel is feeding the losing headline
+exp_81a broken out by Prosper202 ppc network, 30 days
+is TikTok traffic dragging down my on-page test
+search and native behave nothing alike, show how each headline converts for each of them over the last two weeks
+before I ship the winner everywhere I need to know it holds on Outbrain clicks and not just Google
+the sweeps lander takes four buys at once, which of them is the CTA test actually working on
+
+[maxx experiment stats]
+maxx daily results
+a/b test results by day
+maxx visitors by variant by day
+Daily results by variant
+maxx experiment stats
+maxx daily stats
+exp_2f numbers by day
+headline test per day
+how did each version do every day last week
+visitors and conversions per day for exp_aa07
+give me 60 days of maxx data per variant
+chart data for exp_9b, one row per day
+when did button b start dropping off in exp_31
+i want the raw daily counts from my experiment
+seems like the original had a weird spike on thursday, can i see per day figures for exp_c7's versions
+need the last 14 days of the signup button experiment broken out daily by variant for a spreadsheet
+not looking for a verdict, just the plain day to day numbers for each version in the maxx test
+daily variant numbers
+exp_l7 day by day
+experiment stats, 14 days
+visitors and conversions per variant for each date
+chart data for the hero test over last month
+did variant c drop off after the weekend?
+raw daily counts from the pricing page experiment
+pull 90 days of per-day counts for exp_l7
+how did each headline version perform every single day?
+i am building a spreadsheet for the client and need each version's visitors and wins listed by date, no verdict
+conversions on the signup test seemed to spike on tuesday, so get the figures by date and version to confirm
+feed our own dashboard with the per day tallies of exp_j2 for the last 180 days, split by version
+day by day numbers
+fourteen days, each version
+each headline, every day
+raw figures for every version each day
+did version c drop off after tuesday
+visitors and sales per version, one row daily
+last month of the page test as a table
+i like making my own charts, so give me each version's visitors and buyers for every date
+something happened around the 9th, show me how each photo did on each date for the past three weeks
+no verdict please, only the plain daily counts for the original and the new page since we began
+exp_c08 day by day
+daily variant CR
+MVT raw dailies
+last 14 days per variant, visitors and conversions
+when did headline B start sliding on that bandit
+need dailies for the hero test in my spreadsheet
+90 day history of each version's conversions, exp_1b7
+want the numbers behind the test, one row per variant per date, analyst will do his own math
+CR dropped over the weekend, was it every variant in that test or just the red button one, by date
+building a trend chart for the client deck, pull the per-variant daily figures from Maxx for the past month
+
+[maxx experiment test-plan]
+how long should the maxx experiment run
+experiment sample size
+Size a Maxx test
+maxx experiment test-plan
+A Maxx experiment's section sized from Maxx's daily results, from GET /maxx/experiments/{key}/test-plan:
+the baseline is the section's conversion rate in --days of results (default 180), the visitors per day its pace in the 7 most recent days, the start its first day.
+--section names the section when there are several.
+--baseline, --visitors-per-day and --start replace what it measured, and the answer says which were measured.
+A test plan says how big a split test has to be before it starts:
+With --end it checks the power at that day (power_check);
+with clicks already in, how far along it is (progress, by the version furthest behind).
+The visitors are what the split test results need to call the lift at --confidence (default 95) with --power (default 80):
+their sequential test, read as often as you like, two-sided, challengers sharing the confidence (Bonferroni), no call before a week and 30 conversions a version (settings.rule).
+Over 4 weeks is status warn, over 8 bad:
+long tests drift with seasons and cookie loss.
+Maxx calls with its own rule, so this plan is for a two-proportion z-test read once at its end (settings.rule fixed), two-sided unless --one-sided, Bonferroni unless --correction none.
+Maxx sends more visitors to the variants that convert, so they reach their visitors sooner and the others later;
+the plan assumes an even split.
+Its days are Maxx's (UTC).
+size my maxx test
+visitors needed for maxx
+exp_b9c4 sample size
+how much traffic does this maxx experiment need
+how long should exp_12 run before i trust it
+can exp_8a prove a 5% lift by january 15
+what would finishing exp_05 cost at $0.80 a visitor
+is 200 visitors a day enough for exp_f1
+people needed for exp_b9 at 90 percent confidence
+exp_20 starts from about a 3.2% conversion rate, how many people per version until it can prove anything
+i only have budget til the end of the month, will the pricing maxx experiment have enough power by then
+planning the cta part of our maxx test, tell me days needed if i only care about lifts over 20%
+visitors needed, exp_o5
+how long must exp_o5 run to detect 5%?
+is there enough traffic to finish by march 15?
+work out the required visitors per variant in maxx
+what lift could our page experiment even detect?
+cost of finishing exp_o5 at $0.80 a visitor
+when can we stop exp_b1, planned end date?
+the signup page gets about 300 visitors daily, so calculate whether testing a 10% improvement on exp_y8 is realistic
+the client insists on a deadline, so check the statistical power of our maxx test if it ends february 1
+i want the week count for the button section at 90 power and 95 confidence before committing to this test
+how long to run
+enough visitors to tell
+are two weeks enough
+only 80 people a day, can this work
+how many people must see each version first
+could we finish the page comparison by christmas eve
+what would running this trial properly cost me
+i have a tiny shop with few visitors and worry this page contest will never be able to prove anything
+the exp_7c trial has to end on 15 january, tell me what size of improvement it could spot by then
+my client wants a date for when the headline trial can be stopped fairly, work that out from its traffic
+sample size, exp_2c2
+MVT runtime estimate
+Maxx hero power calc
+uniques per headline to catch a 15% lift
+can exp_a9d wrap by January 31
+cost of the checkout bandit at $0.85 a visitor
+smallest lift exp_a2f can detect in two weeks
+client wants an answer in 14 days at 80 percent power, is that Maxx test even feasible at current traffic
+section hero at 3.1 percent baseline, tell me visitors needed per variant and the date we can stop
+before we fund that on-page test, price it out: days, traffic per version, and any way to shorten it
+
+[maxx experiment update]
+rename a split test
+change how the test learns
+adjust the test conversion window
+stop splitting test visitors by segment
+Change only the fields given
+maxx experiment update
+rename maxx experiment
+change test page urls
+switch algorithm to fast
+make the headline test run on /pricing-new too
+shorten the attribution window on exp_38fe to 48 hours
+stop splitting visitors by segment in this experiment
+turn on auto segments for the hero test
+rename my test to "hero v2 q1"
+move the experiment to a different maxx site key
+our offer page address is different since last night so point the running test at the new one instead
+conversions take around 5 days for us so the test should credit versions longer than it does now
+maxx found that mobile visitors differ, apply that segment split to the running test using its warm start
+rename exp_h5
+edit experiment settings
+test algorithm to deep
+extend the hero test's attribution window to two weeks
+have the page test run on /offer-b as well
+turn off visitor segmentation for the pricing experiment
+the test has a typo in its title
+change the learning algorithm from fast to contextual
+adjust only the url rules on an existing test
+apply the suggested mobile versus desktop split to exp_n2, warm starting it from what maxx has already learned
+the landing page moved to a new address, so alter the page rule on the existing test and nothing else
+sales come in slowly, so let a variant keep credit for 14 days on the experiment we already have
+rename my contest
+make it learn faster
+test another page too
+page test has the wrong name, fix that
+stop treating phone and computer visitors separately in it
+buyers take ten days, so wait longer
+also show the headline contest on my pricing page
+i typed the wrong web address when i set up the trial, correct that bit and leave the wording alone
+it's called untitled 3 and nobody knows what that is, call it spring banner and don't touch anything else
+i'd like the computer to be more cautious in the way it shifts people between versions of this trial
+exp_33b attribution to 72h
+rename Maxx test
+switch exp_e8e to contextual
+add /offer-v2 to the pages the hero test covers
+turn off segmentation on exp_71f, one pool
+widen exp_40c's credit window to 14 days
+bandit learning too slow, move it to fast
+Maxx suggested breaking out mobile, apply that segment with its warm start to the running test
+we moved the lander to a new subdomain so the test's URL rule needs repointing, leave everything else alone
+name says Q2 but we are still running it, relabel to evergreen and bump the conversion window to 96 hours
+edit a maxx experiment
+update a maxx experiment
+change a maxx experiment
+modify a maxx experiment
+edit maxx experiment settings
+rename a maxx experiment
+
+[maxx site connect]
+pair a site with this tracker
+Connect a site to this install
+maxx site connect
+connect site to maxx
+pair maxx with tracker
+hook maxx up here
+tie my maxx site to this prosper202 install
+maxx isnt talking to my tracker yet
+get maxx and my tracking server linked together
+send my page test conversions to track.example.com
+pair key p202_8dk with our tracking server
+maxx doesn't know about my prosper202, join them
+i already set up my domain in the maxx dashboard, now attach it to my own tracking server
+we moved to a new tracking domain and the maxx site needs hooking to that address, dry run first
+conversions can't get matched because our shop's p202_ key was never linked to this tracker, can you do that
+connect site to prosper202
+hook maxx to tracker
+attach our shop here
+tie the storefront in maxx to this prosper202
+maxx knows our shop but nothing reaches the tracker
+link an existing maxx website with our installation
+use https://t.example.com as the install url when linking
+pair the shop's page tests with our click data
+make maxx and our tracker talk to each other
+i made the site in maxx already, and the next step is joining it to this tracker for source reports
+our public address differs from the one the cli uses, so give the right install address while linking the site
+preview the call that would associate the shop's maxx site with this installation, then i will run it for real
+tie shop to tracker
+hook these two up
+make them talk together
+the page tester doesn't know my tracking program
+let sales recorded here reach the page contests
+my website isn't joined to my tracker yet
+the two programs don't share visitors, link them
+my website is in there for page trials, now it must pass information to my own tracking server
+we moved the tracker to track.example.com, so tie the page testing website to it at that new address
+the person helping me says my website and my own tracking server must be introduced to each other first
+pair site with Prosper202
+link lander site here
+Maxx site isn't tied to our install, wire it
+tie Maxx site p202_8fd1 to track.example.com
+existing Maxx site, now join it to this tracker
+want source data in Maxx, attach the domain here
+moved the tracker to a new host, point the existing Maxx site at this install's address again
+client already has a Maxx property for their funnel, we just need it married to our self-hosted box
+source breakdowns are empty because nobody ever tied the Maxx domain to our install, do that now
+
+[maxx site create]
+add a maxx site
+new site for landing page tests
+maxx snippet for a new site
+Create a site: snippet and postback URL
+maxx site create
+add site to maxx
+start using maxx
+register example.com for testing
+get our store ready for headline testing
+i need a maxx snippet for a new website
+i want headline testing on example.com, set it up
+make a maxx entry for our second store
+add "vegas hvac" to maxx with two allowed domains
+first time setup of page testing for my shop
+want to run onpage tests on our new domain, get me the code to paste for it
+client number three just launched, get their domain registered so we can start testing headlines over there
+the staging and live urls should both be allowed to run the snippet, add this as a new maxx site
+add website to maxx
+new maxx site
+get testing snippet, shop.example.com
+register a domain for running page tests there
+set up maxx on a brand new website
+i need a snippet for a brand new site
+start using maxx on example.com
+create acme store in maxx with one allowed origin
+nothing is set up for on-page testing, first step?
+the user launched a second storefront and wants page tests there, so register that domain and obtain its script tag
+before any experiment can exist i have to add the client's website, allowing both the www and the bare origin
+dry run adding example.com as a new testing property, then hand the developer the code and postback address
+add my website there
+set up another shop
+code for new website
+i want page trials on example.com, start me off
+my second website isn't in the page tester yet
+give me code for a brand new website
+register our blog so page tests can run
+i never set up page trials anywhere before, add my website and give me what goes in it
+we just bought example.com and want page trials there, but only that address should be allowed to run them
+starting from zero with my florist website, i need it added so versions of the headline can be swapped there
+register new lander domain
+snippet for example.com
+add domain to Maxx
+onboarding a client funnel, need its JS and postback
+new Maxx property, whitelist www and checkout subdomains
+first test on example.com, set it up in Maxx
+separate new Maxx property for the UK lander
+new brand signed, their domain isn't in Maxx yet, I need the tag for dev and the conversion postback
+launching a second storefront next week and want it under its own key, not mixed with the main one
+agency setup: add example.com with two allowed origins and hand me what goes in the head
+create a maxx site
+set up a maxx site
+make a new maxx site
+i need another maxx site
+
+[maxx site list]
+maxx snippet
+maxx sites
+maxx postback url
+List sites, snippets and postback URLs
+maxx site list
+list maxx sites
+maxx site keys
+where's my maxx javascript
+where's the headline testing script for my shop again
+which of our domains are signed up for testing
+i lost the maxx postback url, show it
+show all sites with their snippets
+i need the p202_ key for example.com
+how many websites are hooked up in maxx
+new developer is asking for the maxx javascript for our store, it was set up months ago, where is it
+give me every site on our maxx account plus the postback address that goes with each
+before i start a headline test i have to know which of my domains are already registered for testing
+our maxx domain keys
+show installed testing scripts
+which websites are set up in maxx?
+find the site key for the acme store
+i lost the testing script, print it again
+what postback url belongs to each maxx site?
+how many domains are hooked into page testing?
+look up the script tag for last month's domain
+creating a test asks for a key starting with p202_, so show the sites we have along with their keys
+the developer cleared the theme and needs the same testing script once more, so read back what each website uses
+i want to paste the conversion postback for our second maxx site into the network, so fetch the existing addresses
+which websites are added
+all my testing sites
+find my paste-in code
+i lost the code for my website's header
+which of my businesses have i added already
+where's my shop's address for reporting sales back
+is my second shop already in there or not
+my web guy wants the snippet again, show me what each of my websites uses
+i think i added the same website twice, let me look at every one that's set up for page tests
+something wants a site key that starts with p202 and i don't know mine, show them all to me
+all Maxx domains
+site keys please
+resend me the snippet
+which client domains are already in Maxx
+dev lost the head tag for the VSL domain
+what's the postback URL Maxx gave our main funnel
+need the p202_ key for example.com
+building tests by API and it asks for a site key, show every property we have with theirs
+auditing agency accounts, which funnels are registered on the Maxx side and what tag does each carry
+advertiser needs the conversion postback for the property we already set up, where do I grab it
+show all maxx sites
+show my maxx sites
+what maxx sites do i have
+which maxx sites are there
+all my maxx sites
+
+[maxx site revoke]
+cut off a website permanently
+remove a domain from testing
+disconnect a maxx website
+Revoke a site (no un-revoke)
+maxx site revoke
+revoke maxx site
+kill key p202_x91
+permanently cut off client
+permanently disable maxx on example.com
+that p202_ key leaked, shut it down forever
+we sold the domain, take away its maxx access
+make this maxx key stop working permanently
+remove a website from maxx for good
+no more page tests on our old domain, ever
+the agency we fired still has our snippet on their page, make their key dead and never usable again
+i know there's no going back, just invalidate the maxx site for the store we closed in november
+do a dry run of permanently cutting off the old wordpress site from maxx before i commit to it
+cut off old domain
+kill leaked site key
+we sold example.com, disconnect it from maxx for good
+permanently disable testing on the retired shop
+stop a former client's website from using our account
+this site should never run our snippet again
+invalidate the site key for the staging domain
+remove maxx access from a website, no way back
+the partnership ended and their pages still load our testing script, so shut that website out of maxx permanently
+i know it cannot be undone, but show me first what ending the old blog's maxx registration would send
+our key was copied onto a scam domain, and we no longer use that site, so make it stop forever
+i sold that website
+cut off old shop
+permanently disconnect example.com
+that domain isn't mine now, end its access
+stop page tests on my old blog forever
+website got hacked, shut it out for good
+an ex-client still has our code, make it useless
+we closed the pottery shop last month and its website should never be able to use our page tester again
+i understand it can't be undone, but that website belongs to somebody else now so end its permission
+our former partner kept the domain and i don't want his pages connected to my account from today on
+cut off Maxx domain
+kill site key p202_4b77
+offboard client's Maxx property
+domain sold, its snippet must stop working for good
+site key leaked publicly, burn the whole Maxx site
+permanently disconnect oldfunnel.biz from Maxx
+we lost the lander domain, deauthorize it
+client left for another agency, shut their Maxx property down with no way to bring it back
+snippet is still firing on a domain we no longer own, invalidate that property, not just its token
+dry run shutting down the expired sweepstakes domain in Maxx so I can see what gets sent first
+
+[maxx site rotate-ingest]
+reset the test postback url
+get a fresh maxx conversion url
+New postback token; the old URL stops counting
+maxx site rotate-ingest
+rotate maxx postback token
+new maxx postback url
+page test secret leaked
+someone posted our maxx conversion address in a forum
+get a fresh conversion token for the maxx site
+kill the old maxx postback address, issue another
+fake sales inflate my headline test, swap the secret
+regenerate the secret maxx uses for incoming conversions
+replace the conversion address for key p202_m4z
+our ex contractor knows the address that feeds maxx conversions so i want a different one and his dead
+i pasted the maxx postback in a public slack by accident, can we change whatever secret is in it
+quarterly security thing, we have to change the secret that lets sales reach our page tests on the main shop
+new ingest url
+leaked conversion address, replace
+someone is faking sales in our maxx page tests
+invalidate the old postback address and issue another
+our shop's maxx conversion address leaked, issue another one
+swap the secret in the shop's maxx sales callback
+i want a fresh conversion secret for acme store
+make the previous maxx sales link worthless today
+an ex contractor still has the address that reports wins to our page tests, so change its secret right away
+fake sales are skewing the page test, so generate a different conversion address for me to repaste at the network
+as a quarterly security chore, dry run changing the shop's maxx postback secret before telling the network to update theirs
+my secret address leaked
+replace sales reporting link
+fake sales coming in
+i posted the private sales link in public
+fresh private address for reporting this website's sales
+old developer knows the link, make it stop
+i need a new code for sending sales in
+a stranger seems to be sending made-up purchases into my page trials, replace the secret link so his stops counting
+our intern shared a screenshot with the long private sales address, how do i swap it for another
+the website stays the same, but the hidden key it uses to tell us about purchases must be replaced today
+new Maxx postback token
+burn old conversion URL
+fake conversions hitting Maxx
+ex-network rep still has our Maxx postback, reissue it
+Maxx S2S URL got leaked, swap the token
+invalidate the current ingest URL but keep the site
+quarterly secret rotation for the Maxx conversion endpoint
+someone is stuffing bogus sales into the hero test through the postback, give me a fresh one and kill that
+fired a freelancer who had the Maxx conversion URL, so the one he knows should stop counting today
+security audit wants the token in our Maxx postback changed, I will paste the replacement into the network after
+
+[maxx site seen]
+is the maxx snippet installed
+is maxx running on my page
+When the site's snippet was last seen
+maxx site seen
+is maxx installed right
+maxx snippet last seen
+testing script detected yet
+is the headline testing script firing for me
+i pasted the maxx code, did it detect it
+when did maxx last hear from example.com
+is the maxx snippet still on the page
+is our shop's headline testing tag alive
+verify the maxx javascript got installed properly
+my developer swears he added the testing tag this morning, how can i tell if it's actually phoning home
+we redesigned the theme on friday and im worried the maxx code got wiped, when was it last detected
+no visitors in any headline test for two days, maybe the script is gone from our pages, check its heartbeat
+is the snippet working?
+snippet last seen
+maxx script check
+did the developer really install the testing code?
+when did the shop last load our maxx tag?
+confirm the page test script is firing on example.com
+no visitors in any experiment, is the tag there?
+has the site phoned home since the theme change?
+verify maxx installation on the new storefront
+the client says the code is pasted in the header, so check when maxx last heard from that website
+yesterday's site redesign may have dropped the testing script, so find the latest time it reported in
+before publishing the first test i should make sure the snippet on the acme store has been detected recently
+is the code working
+was it pasted right
+my website reporting in?
+did it notice the code on my page
+when did my shop last check in
+zero visitors in the test, did code fall off
+we redid the website, is the code there
+i pasted that strip of code into my site an hour ago and have no clue whether it's doing anything
+the theme got updated last night and i'm scared it removed the code, when was it last heard from
+the web guy swears he installed it on the bakery site, how can i check that he really did
+is Maxx tag firing
+snippet last ping
+Maxx JS dead?
+did dev actually put Maxx's code on the lander
+when did example.com last phone home to Maxx
+site redeployed last night, Maxx tag still on it
+zero visitors in test, is Maxx's snippet even loading
+dev says the head script is live on the new theme, I want proof with a timestamp from Maxx
+before I send 5k of native traffic at that test, confirm the page is really reporting in
+client changed their page builder and tests went quiet, when was the last time Maxx heard from that domain

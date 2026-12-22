@@ -11,32 +11,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// `p202 search <words>` finds the command for a task: an offline index over
-// the same records `p202 commands --json` prints, ranked by search_rank.go.
-// Like Cloudflare's `cf cli search` it hands back candidates, best first,
-// for the caller to check with --help or --dry-run; unlike it, each carries
-// how much of the query it matched, and good_match says whether the first
-// is a confident answer.
+// `p202 search <words>` finds the command for a task, offline, with the table
+// in search_index.go. It hands back candidates, best first, for the caller to
+// check with --help or --dry-run; each carries how much of the query it
+// matched, and good_match says whether the first is a confident answer.
 
 const (
-	// confidentCoverage is the share of the query's words the first result
-	// must match to be a confident answer. On 137 development queries (the
-	// UI's page names, ways of asking for Spy, the agent-eval asks, phrasings
-	// written before tuning, typos, the queries search_test pins) 90 first
-	// results reach it and 84 of those are right; 30 right answers fall below
-	// it, which is why it is a flag and not a refusal. Sets sealed until
-	// measured hold it less well: 13 right of 19 on 30 phrasings, 24 of 30 on
-	// 36 tasks an agent phrased, where 2 of the 4 tasks the CLI cannot do
-	// also reached it. The
-	// score says little: fusion scores by rank, and the median right and
-	// wrong first results score 0.0328 and 0.0325. Requiring the first to
-	// beat the runner-up's coverage kept 35 of the 92: many right answers tie
-	// with a neighbour that also matches every word.
-	confidentCoverage  = 0.75
 	defaultSearchLimit = 5
-	// quietLead is the lead over the next command, in either ranker, --quiet
-	// wants of the first result; measured in search_rank.go's header.
-	quietLead = 1.25
+	// goodScore is the score that makes a first result a confident answer.
+	goodScore = 7.75
+	// quietShare is the likelihood --quiet, which prints a command for a
+	// script to run, wants of the first result besides.
+	quietShare = 0.5
+	// spokenFor is how much of a score a word must give before it counts as
+	// matching a command whose own text does not have it.
+	spokenFor = 0.5
 )
 
 // weakMatchHint is what a search with no confident answer says to do next.
@@ -190,28 +179,7 @@ func splitPage(page string) (section, label string) {
 
 // searchQueryTerms turns the query into the words searched for.
 func searchQueryTerms(words []string) []string {
-	terms, _ := parseSearchQuery(words)
-	return terms
-}
-
-// groupingCues ask for a breakdown ("clicks per campaign", "stats by
-// country") without naming it; they add groupingTerm as a bonus word.
-var groupingCues = map[string]bool{"per": true, "by": true, "grouped": true}
-
-const groupingTerm = "breakdown"
-
-// parseSearchQuery returns the words searched for and whether the query
-// asked for a grouping.
-func parseSearchQuery(words []string) ([]string, bool) {
-	query := strings.Join(words, " ")
-	grouping := false
-	for _, t := range searchTokens(query) {
-		if groupingCues[t] {
-			grouping = true
-		}
-	}
-	terms := meaningfulTokens(query)
-	return terms, grouping && !containsString(terms, groupingTerm)
+	return meaningfulTokens(strings.Join(words, " "))
 }
 
 type searchResult struct {
@@ -229,12 +197,9 @@ type searchResult struct {
 type searchAnswer struct {
 	Query string   `json:"query"`
 	Terms []string `json:"terms"`
-	// UnknownTerms are the query's words no command's text has, as written,
-	// as a synonym or as the start of a word: the commands lack the thing or
-	// call it something else ("approve" where they say apply), or, from a
-	// person, it is a typo. Not a verdict: on 40 tasks an agent phrased, it
-	// named a word in 6 the CLI does under another name and in none of the 4
-	// it does not do.
+	// UnknownTerms are the query's words the index does not have: a name or
+	// id of the asker's own, a thing the commands lack, or a typo. Not a
+	// verdict.
 	UnknownTerms []string `json:"unknown_terms"`
 	GoodMatch    bool     `json:"good_match"`
 	// Hint is the next step when the first result is not a confident answer.
@@ -246,83 +211,245 @@ type searchAnswer struct {
 	// notInCLI is the UI page (or task) no command does, when the query
 	// names it.
 	notInCLI *taskInfo
-	// lead is the first result's score over the next command's in the ranker
-	// that separates them most; named, that the query is its page or phrase.
-	lead  float64
+	// share is how likely the first result is among all commands, by its
+	// score; named, that the query is its page or phrase.
+	share float64
 	named bool
 }
 
+// inflectedBases are what an inflected word may be a form of: "imported" →
+// import, "charged" → charge, "putting" → put, "matche" (the plural fold of
+// "matches") → match.
+func inflectedBases(w string) []string {
+	n := len(w)
+	doubled := func(stem string) bool {
+		k := len(stem)
+		return k >= 2 && stem[k-1] == stem[k-2] && !strings.ContainsRune("aeiouls", rune(stem[k-1]))
+	}
+	switch {
+	case n > 4 && strings.HasSuffix(w, "ied"):
+		return []string{w[:n-3] + "y"}
+	case n > 4 && strings.HasSuffix(w, "ed"):
+		stem := w[:n-2]
+		out := []string{stem, w[:n-1]} // imported → import, charged → charge
+		if doubled(stem) {
+			out = append(out, stem[:len(stem)-1]) // stopped → stop
+		}
+		return out
+	case n > 5 && strings.HasSuffix(w, "ing"):
+		stem := w[:n-3]
+		out := []string{stem, stem + "e"} // tracking → track, updating → update
+		if doubled(stem) {
+			out = append(out, stem[:len(stem)-1]) // putting → put
+		}
+		return out
+	case n > 3 && strings.HasSuffix(w, "e"):
+		return []string{w[:n-1]}
+	}
+	return nil
+}
+
+// foldTerm puts an inflected word the index does not know into the form it
+// does. Only a word the index has is an answer, so a suffix rule never
+// invents a match; an irregular form stays unknown.
+func foldTerm(ix *searchIndex, w string) (string, bool) {
+	if ix.has(w) {
+		return w, true
+	}
+	for _, base := range inflectedBases(w) {
+		if ix.has(base) {
+			return base, true
+		}
+	}
+	return w, false
+}
+
+// searchWords are the words the index is asked for: every word of the text,
+// "how" and "my" included, since what kind of request it is hangs on them.
+// A word a grouping cue names ("clicks per campaign") is asked for as that
+// too, by:campaign: "per campaign" is a breakdown, where "cost per click" is
+// a price.
+func searchWords(text string) []string {
+	tokens := searchTokens(text)
+	out := append([]string{}, tokens...)
+	for i, t := range tokens {
+		if !groupingCues[t] {
+			continue
+		}
+		for _, next := range tokens[i+1:] {
+			if !searchStopwordSet[next] {
+				out = append(out, "by:"+next)
+				break
+			}
+		}
+	}
+	return out
+}
+
+var groupingCues = map[string]bool{"per": true, "by": true, "each": true, "grouped": true}
+
+func distinct(words []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range words {
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
-	terms, grouping := parseSearchQuery(words)
-	answer := searchAnswer{Query: strings.Join(words, " "), Terms: terms, UnknownTerms: []string{}, Results: []searchResult{}}
-	if len(terms) == 0 {
+	query := strings.Join(words, " ")
+	answer := searchAnswer{Query: query, Terms: searchQueryTerms(words), UnknownTerms: []string{}, Results: []searchResult{}}
+	if len(answer.Terms) == 0 {
 		return answer
 	}
-	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
-	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
+	ix := loadedSearchIndex()
+	var terms []string
+	for _, t := range answer.Terms {
+		folded, known := foldTerm(ix, t)
+		if !known {
+			answer.UnknownTerms = append(answer.UnknownTerms, t)
+		}
+		terms = append(terms, folded)
+	}
+	terms = distinct(terms)
 	answer.Terms = terms
-	bySummed, byBM25F := rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping)
-	fused := fuseRankings(bySummed, byBM25F, terms)
-	docs := map[string]*rankDoc{}
-	for i := range bm25f.docs {
-		docs[bm25f.docs[i].key] = &bm25f.docs[i]
+	asked := searchWords(query)
+	for i, w := range asked {
+		asked[i], _ = foldTerm(ix, w)
+	}
+
+	commands, shorts := map[string]*commandInfo{}, map[string]string{}
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		commands[c.Path], shorts[c.Path] = c, c.Short
+	}
+	var ranked []tableScore
+	// "how do I xyzzy" is no question about "how do I".
+	if len(answer.UnknownTerms) < len(terms) {
+		for _, s := range ix.score(asked) {
+			if commands[s.command] != nil && s.score > 0 {
+				ranked = append(ranked, s)
+			}
+		}
+	}
+	keepActionInCharge(ranked, searchTokens(query))
+	answer.named = putNamedTaskFirst(tree, &ranked, terms)
+	if len(ranked) > 0 {
+		answer.share = likelihoodShare(ranked)
+		_, takes, _ := statedActions(searchTokens(query))
+		unasked := takesAway(ranked[0].command) && !takes
+		answer.GoodMatch = answer.named || ranked[0].score >= goodScore && !unasked
 	}
 	// "No command does this" is a refusal, so it answers only a query that
-	// names the page or phrase in full: "is the server up" reached the
-	// upgrade entry through a synonym (server → install upgrade) and a prefix
-	// (up → upgrade), and was told the CLI cannot do what `system health`
-	// does.
-	if len(fused) > 0 && fused[0].notInCLI != nil && namesAGroup(docs[fused[0].key], termSetOf(terms)) {
-		answer.notInCLI = fused[0].notInCLI
+	// names the page or phrase in full and has no confident answer.
+	if t := namedNotInCLI(tree, terms); t != nil && !answer.GoodMatch {
+		answer.notInCLI = t
+		answer.GoodMatch = false
 		return answer
 	}
-	for _, f := range fused {
-		if f.notInCLI != nil || f.cmd == nil {
-			continue // a page with no command is an answer only when it is the best one
+	for _, s := range ranked[:min(limit, len(ranked))] {
+		c := commands[s.command]
+		text := textOf(c, shorts)
+		matched, reasons := 0, []string{}
+		for _, q := range terms {
+			why := text.reason(q)
+			if why == "" && s.words[q] > spokenFor {
+				why = fmt.Sprintf("people ask for it with %q", q)
+			}
+			if why == "" {
+				continue
+			}
+			matched++
+			if !containsString(reasons, why) {
+				reasons = append(reasons, why)
+			}
 		}
 		answer.Results = append(answer.Results, searchResult{
-			Command:  f.key,
-			Short:    f.cmd.Short,
-			Score:    math.Round(f.fused*1e4) / 1e4,
-			Coverage: math.Round(f.coverage*100) / 100,
-			Matched:  matchedReasons(bm25f, docs[f.key], terms),
-			Try:      f.try,
+			Command:  s.command,
+			Short:    c.Short,
+			Score:    math.Round(s.score*100) / 100,
+			Coverage: math.Round(float64(matched)/float64(len(terms))*100) / 100,
+			Matched:  reasons,
+			Try:      tryLine(s.command, text.taskLine(terms), text.values, text.slots, terms, termSetOf(terms)),
 		})
-		if len(answer.Results) == limit {
-			break
-		}
 	}
-	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage >= confidentCoverage
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
-	}
-	if len(answer.Results) > 0 {
-		first := answer.Results[0].Command
-		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
-		answer.named = namesAGroupExactly(docs[first], termSetOf(terms))
 	}
 	return answer
 }
 
-// leadOver is key's score in one ranking over the best other command's:
-// under 1 where the ranking puts another command first.
-func leadOver(ranked []rankedCommand, key string) float64 {
-	own, next := 0.0, 0.0
-	for _, r := range ranked {
-		switch {
-		case r.key == key:
-			own = r.score
-		case r.cmd != nil && r.score > next:
-			next = r.score
+// putNamedTaskFirst moves the command of the page or phrase the query is,
+// word for word, to the front, and reports whether there is one: "Traffic
+// Sources" is that page, however the words score.
+func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string) bool {
+	set := termSetOf(terms)
+	rank := map[string]int{}
+	for i, s := range *ranked {
+		rank[s.command] = i
+	}
+	best, bestRank := "", len(*ranked)+1
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if len(c.Tasks) == 0 || !searchable(c) {
+			continue
+		}
+		text := &commandText{}
+		taskFieldsOf(text, c.Tasks)
+		if !namesAGroupExactly(text, set) {
+			continue
+		}
+		r, ok := rank[c.Path]
+		if !ok {
+			r = len(*ranked)
+		}
+		if r < bestRank {
+			best, bestRank = c.Path, r
 		}
 	}
-	switch {
-	case own == 0:
-		return 0
-	case next == 0:
-		return math.Inf(1)
+	if best == "" {
+		return false
 	}
-	return own / next
+	out := []tableScore{{command: best}}
+	if bestRank < len(*ranked) {
+		out[0] = (*ranked)[bestRank]
+	}
+	for _, s := range *ranked {
+		if s.command != best {
+			out = append(out, s)
+		}
+	}
+	*ranked = out
+	return true
+}
+
+// namedNotInCLI is the page or task no command does that the query names in
+// full, nil when it names none.
+func namedNotInCLI(tree commandTree, terms []string) *taskInfo {
+	set := termSetOf(terms)
+	for i := range tree.NotInCLI {
+		text := &commandText{}
+		taskFieldsOf(text, tree.NotInCLI[i:i+1])
+		if text.namesAGroup(set) {
+			return &tree.NotInCLI[i]
+		}
+	}
+	return nil
+}
+
+// likelihoodShare is the first result's share of the likelihood, by the
+// model's own reading of the scores. Two commands that answer a request
+// equally well split it.
+func likelihoodShare(ranked []tableScore) float64 {
+	sum := 0.0
+	for _, s := range ranked {
+		sum += math.Exp(s.score - ranked[0].score)
+	}
+	return 1 / sum
 }
 
 // quietRefusal is why --quiet does not print the first result, or "": a
@@ -332,50 +459,13 @@ func quietRefusal(a searchAnswer) string {
 	case len(a.Results) == 0:
 		return "nothing matched"
 	case !a.GoodMatch:
-		return fmt.Sprintf("the first result matches %.0f%% of its words", a.Results[0].Coverage*100)
+		return "the first result is a weak match"
 	case len(a.UnknownTerms) > 0:
 		return "no command mentions " + strings.Join(a.UnknownTerms, ", ")
-	case !a.named && a.lead < quietLead:
-		return "the first two results are too close to call"
+	case !a.named && a.share < quietShare:
+		return "the first results are too close to call"
 	}
 	return ""
-}
-
-// foldTerms puts an inflected word the index does not know into the form it
-// does ("imported" → import), drops a repeat that makes, and lists the words
-// that still match nothing. Both corpora index the same text, so either one's
-// vocabulary answers.
-func foldTerms(c *rankCorpus, terms []string) (folded, unknown []string) {
-	unknown = []string{}
-	seen := map[string]bool{}
-	for _, t := range terms {
-		if !c.known(t) {
-			if l := c.lemmaOf(t); l != "" {
-				t = l
-			} else {
-				unknown = append(unknown, t)
-			}
-		}
-		if !seen[t] {
-			seen[t] = true
-			folded = append(folded, t)
-		}
-	}
-	return folded, unknown
-}
-
-// namesAGroup reports whether the query names one of d's pages or phrases in
-// full.
-func namesAGroup(d *rankDoc, terms map[string]bool) bool {
-	if d == nil {
-		return false
-	}
-	for _, g := range d.groups {
-		if coveredBy(g.tokens, terms) {
-			return true
-		}
-	}
-	return false
 }
 
 // searchError is the failure for a search that has no answer to hand back:
@@ -410,30 +500,31 @@ func quietWeakError(a searchAnswer, why string) error {
 var searchCmd = &cobra.Command{
 	Use:   "search <what you want to do>",
 	Short: "Find the command for a task: ranks commands, flags, flag values and UI pages by your words (offline)",
-	Long: "Searches every command's name, aliases, description, examples, flags, the values\n" +
-		"its flags accept, and the tasks it runs: the web UI page that does the same (\"Spy\",\n" +
-		"\"Update CPC\") and the words people use for it (\"realtime traffic\"). Lists the best\n" +
-		"matches (5 by default), best first, each with why it matched, the share of your\n" +
-		"words it matched (coverage) and a command line to try. Plural forms, common\n" +
-		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url,\n" +
-		"create/add/new/set up), inflected forms (imported, charged) and split words (real\n" +
-		"time, real-time) match.\n" +
-		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
-		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
-		"No server is contacted.\n\n" +
-		"good_match says whether the first is a confident answer (it matched at least three\n" +
-		"quarters of your words); a table says so above the list when it is not. --quiet\n" +
-		"prints that first command alone, and asks more before it does, so a script never\n" +
-		"runs a guess: a confident answer, every word one a command has, and a first\n" +
-		"result scoring at least 1.25 times the next command (unless your words are a\n" +
-		"page's or a task's own name). Otherwise it exits 1 with the candidates in its\n" +
-		"hint. Without --quiet it fails (exit 1) only when nothing matches, or when the\n" +
-		"words name a web UI page no command does, and then it says where that is done\n" +
-		"instead.\n\n" +
-		"Search matches words, not meaning: on 36 tasks as an agent phrased them, written\n" +
-		"before this version was measured, the first result was right for 27 and the first\n" +
-		"five held the right command for 34. A model reading `p202 commands --brief` chose\n" +
-		"right first for 34: an agent choosing a command does better reading the catalog.",
+	Long: "Ranks every command for your words with a small table built into this program:\n" +
+		"for each word people use, how strongly it speaks for or against each command,\n" +
+		"learned from thousands of ways of asking. A web UI page's own name (\"Spy\",\n" +
+		"\"Update CPC\") finds the command that does the same. Lists the best matches (5 by\n" +
+		"default), best first, each with why it matched, the share of your words it matched\n" +
+		"(coverage) and a command line to try. Say what you want in your own words:\n" +
+		"\"who are my best customers\" finds ltv customers. No server is contacted and\n" +
+		"nothing you type is kept.\n\n" +
+		"The action you ask for counts: a request to add a thing never finds a delete\n" +
+		"first, and a command that takes something away is never a confident answer to\n" +
+		"words that do not ask for that.\n\n" +
+		"good_match says whether the first is a confident answer; a table says so above the\n" +
+		"list when it is not. Words no command knows are listed above the results\n" +
+		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +
+		"first command alone, and asks more before it does, so a script never runs a guess:\n" +
+		"a confident answer, every word a known one, and no other command as likely (unless\n" +
+		"your words are a page's or a task's own name). Otherwise it exits 1 with the\n" +
+		"candidates in its hint. Without --quiet it fails (exit 1) only when nothing\n" +
+		"matches, or when the words name a web UI page no command does, and then it says\n" +
+		"where that is done instead.\n\n" +
+		"On 154 tasks two writers phrased without seeing how search works, the first\n" +
+		"result was right for 119 and the first three held the right command for 138; it was\n" +
+		"sure of 86 first results and right about 78 of them. Of 67 tasks no command does it\n" +
+		"was sure of 3. An agent that can afford the catalog still does well to read\n" +
+		"`p202 commands --brief`.",
 	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(searchQueryTerms(args)) == 0 {
@@ -481,7 +572,7 @@ func writeSearchAnswer(w io.Writer, a searchAnswer) error {
 		fmt.Fprintf(w, "No command mentions: %s.\n", strings.Join(a.UnknownTerms, ", "))
 	}
 	if !a.GoodMatch {
-		fmt.Fprintf(w, "No confident match for %q (the first matches %.0f%% of its words); the closest:\n\n", a.Query, a.Results[0].Coverage*100)
+		fmt.Fprintf(w, "No confident match for %q; the closest:\n\n", a.Query)
 		defer fmt.Fprintln(w, "\n"+a.Hint)
 	}
 	for _, r := range a.Results {

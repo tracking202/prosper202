@@ -1,0 +1,431 @@
+[click conversions]
+why did this sale not count
+sales recorded on one click
+how was click revenue worked out
+Explain a click's value: every conversion on it, whether it counts, and why not
+click conversions
+click_id, ad_click_id, cookie, visitor_id, same_ip or unknown), its transaction id, and whether it counts toward the click's value, with the reason when it does not.
+The table shows one line per conversion and ends with the click's value;
+--json and --ndjson return the API's rows unchanged, and --json adds the "click" summary (value, payout mode, whether the rows add up to what the reports show).
+why this click's value
+conversions on click 88213
+click shows wrong payout
+which sales are counted on subid 5512
+click 7040 has two sales but shows one
+where did the money on this visit come from
+was the refund taken off subid 31877
+why isn't the sale on subid 902 counting
+was subid 4410's sale matched by cookie or ip
+network says they paid 45 but we show 0, tell me what happened to the sale on click 66201
+one visit has 120 bucks on it which seems crazy, list everything that got recorded there and what counts
+click 1093 had a revenue upload and a postback, did it double up or did one replace the other
+conversions on click 90417
+why's this visit $0
+explain subid 5512's value
+network paid 40 but subid 6613 shows 20, why
+is subid 88120's sale counted or superseded
+all sales tied to one visit, and their source
+was subid 7207's sale matched by cookie or id
+was a sale on visit 7031 reversed
+which postback gave click 6420 its amount
+a customer upgraded after buying, and i want to see whether both sales count for subid 41877 or just one
+the user says a sale is missing from the report; look at subid 230951 and find why it isn't counted
+click 9004 has three transactions, so list each with its amount and the reason any of them is ignored
+why's this visit counted
+sales from this visit
+visit shows $0, why
+this visitor bought twice, i see one sale
+where did the $18 on visit 90233 come from
+i got paid for him but he isn't counted
+was this visitor's purchase cancelled or refunded later
+one person who clicked my ad bought something, then sent it back, show me how that adds up
+the worth shown for visit 77120 doesn't match what the shop paid, take me through each sale tied to it
+two payments came in for one visitor and i suspect one was ignored, show both and the reason
+why click pays $0
+click 88412, what paid
+two sales, one click
+did the refund net out on click 5512
+which goal fired on click 90233
+why wasn't the second upsell counted
+payout on click 7718 doesn't match the network
+network shows 2 leads on subid 443190, we show one, list everything booked on it and why some don't count
+click says 40 but the postback said 55, break down each conversion on it with its source and transaction id
+buyer thinks this sale was matched by same ip, not by click id, show how each conversion found click 61204
+
+[click delete]
+delete test clicks
+remove my own test traffic
+clean up clicks from testing a link
+Preview and delete test clicks with their visits and goal outcomes
+click delete
+Deletes clicks of the account, each with every visit, its conversions and its goal outcomes, so reports stop counting them:
+test clicks, for instance.
+A filter selects a click when any of its visits matches, and the whole click goes.
+At most 500 clicks a run.
+It lists the clicks first (POST /clicks/delete?dry_run=1) with what goes with them, then asks (--force skips the question;
+--dry-run stops after the list).
+By filter, the server deletes only the click IDs shown in that preview.
+To act on a list you were shown earlier, use --ids and the profile you used for the preview.
+A filter invocation makes a fresh selection.
+Conversion rows stay, marked deleted;
+a customer's revenue from them is voided.
+Postbacks that may have reached their destination get a retraction record.
+Delivery requires a configured correction URL.
+A click an app install is attributed to is refused.
+It cannot be undone.
+Needs a role that may delete in the Update section, and a key with conversions:write.
+remove my own clicks
+wipe click 5512
+get rid of the visits I made while testing
+clear yesterday's visits from ip 203.0.113.40
+take clicks 101, 102, 103 out of my reports
+test visits are messing up numbers, erase them
+remove bot clicks on campaign 12 from last week
+preview which clicks would go for keyword test
+I clicked my own ad like 20 times checking the setup, take those out so the stats aren't skewed
+our QA team hammered landing page 6 today, get those visits and their fake conversions out of the reports
+before launch I sent a bunch of junk traffic through campaign 48, show it to me and then clear it
+delete my test clicks
+remove clicks from 203.0.113.9
+purge click 5512
+i opened my own ad fifty times, erase those
+wipe today's visits with the keyword "test"
+remove clicks 881, 882 and 883 with their conversions
+what would go if i clear yesterday's bot visits
+get my qa team's visits out of the reports
+throw out this morning's fake visits on campaign 12
+we ran a load test against the lander from one address and numbers are inflated; get rid of those visits
+the developer tried the postback on ten clicks before launch, and those clicks and sales should disappear from every report
+show what would be erased for campaign 9 between monday and tuesday, and then erase only those junk visits
+remove my test visits
+wipe my practice clicks
+fake visits, get rid
+i clicked my own ad ten times, erase those
+erase the visits from my home internet address today
+visits 501 and 502 were me, throw them out
+my kid kept pressing the link, clean that up
+we tried everything out before opening and now the numbers include our own visits and pretend sales, remove those
+last week a friend checked the page from her phone and her visits mess up my results, erase them
+show me first which visits would go if i cleared out everything from the office address yesterday, then i'll decide
+wipe my test clicks
+drop our office clicks
+delete click 88412
+remove yesterday's QA traffic on campaign 12
+purge everything from 203.0.113.9 today
+clear junk clicks, keyword has test in it
+clicks 501, 502 and 509 are mine, trash them
+I hammered the link 30 times checking redirects and now the CTR is trash, take those hits out of reports
+contractor's bot test hit the lander on dec 9, get rid of those clicks but show me the count first
+prelaunch checks on the new geo are counted as real traffic, delete them so day one CVR is honest
+remove the clicks i made while testing yesterday
+get rid of all clicks from my own ip 203.0.113.9
+wipe click 88123
+remove these click ids for me, 5512, 5513 and 5520
+purge bot clicks from today
+drop filtered clicks in the last 7 days
+erase clicks that came from a crawler
+delete repeat visit clicks this month
+clear out clicks flagged by the fraud score
+remove clicks filtered because i was signed in from that address
+show me what would be deleted if i removed campaign 3's test traffic, without deleting
+my office visits are messing up the stats, take them out for good
+delete test conversions along with the clicks that made them
+throw away clicks where the keyword contains "test"
+remove desktop clicks on landing page 6 from this morning
+delete clicks between december 1 and december 3 on campaign 9
+delete last month's clicks with no traffic source
+get rid of clicks sent by one publisher
+clean up clicks whose referrer has localhost in it
+delete the direct link clicks from my QA run
+remove the junk visits from India on campaign 31
+those clicks never happened, take them off the reports
+delete without asking, clicks 700 to 702
+delete the clicks my address block list caught last week
+kill off tablet clicks from the qa session last week
+remove clicks from one isp that is just our own monitoring
+permanently erase human clicks that never converted on the dummy campaign
+delete a click
+remove a click
+get rid of a click
+delete click 5
+erase a click
+
+[click get]
+look up a single visitor click
+why was this click filtered
+find gclid or fbclid for click
+inspect details of one click
+Get a click by ID
+click get
+Gets one click with what `click list` shows for it, plus its c1-c4 values.
+The ad platforms' click ids it arrived with are gclid, gbraid and wbraid (Google Ads), ttclid (TikTok), msclkid (Microsoft Advertising), fbclid (Meta) and oppref (ChatGPT ads), each null for none;
+--json gives them whole.
+A filtered click (click_filtered 1) says why in filter_reason:
+sign_in_address, crawler_range, repeat_visit, filter_list (with the list's filter_entry_id), fraud_score (IPQualityScore, after the click) or bot;
+null for a click filtered before 1.9.79, which recorded no reason.
+show click 88213
+single click details
+gclid for a click
+what country and device was subid 5512 from
+why was subid 7040 filtered
+what c1 and c2 came in on click 402
+which ad did visitor 9931 come from
+does click 61550 have an fbclid
+show me everything about one subid, 220418
+the network flagged subid 77120 as fraud, I want to see the ip, browser and referrer for just that one
+Google support asked for the gclid of a specific visit, it's number 48096 on our side
+a sale came in on 30551 and I'm curious what keyword and page that person came through
+show click 90417
+look up one subid
+details for click 5512
+which country and device was visit 88120 from
+what gclid did this particular click arrive with
+why was click 7031 filtered out
+what c1 to c4 values does subid 41877 carry
+landing url and referrer of a single visit
+tell me everything recorded for subid 230951
+the network rejected a lead and quoted a subid, so tell me that visit's keyword, ip address and campaign
+google wants proof for one conversion; find whether click 6420 came with a gclid or wbraid and give it whole
+a visitor's click isn't in the totals, so open that one record and read the reason it was excluded
+details, visit 90233
+who was this visitor
+one visit, full details
+what phone was the person on for visit 61150
+why wasn't visit 40012 counted as real
+which town did this one visitor come from
+the shop gave me a visit number, check it
+a buyer's order has number 77120 on it and i want to know which ad and word brought that person
+does this visit carry the code google gives people who press an ad, i need it for their support team
+i have a single visit here that got thrown out, show everything saved about it including the reason
+look up click 88412
+subid 443190 details
+gclid for this click
+what device and isp was click 7718
+why did click 5512 get filtered
+c1 through c4 on click 90233
+where did subid 61204 come from
+network disputes one lead, I need that subid's ip, referrer, user agent info and timestamp to send them
+is there an fbclid stored on click 30871, need it to debug why meta didn't match the sale
+advertiser flagged subid 77120 as fraud, show me everything recorded about that one visit
+show one click
+look up a click by id
+click details
+details of click 12
+open click 7
+
+[click list]
+realtime traffic
+realtime clicks
+live traffic
+live clicks
+watch clicks
+watch traffic
+tail clicks
+stream clicks
+monitor traffic
+clicks as they arrive
+clicks as they come in
+incoming clicks
+Spy
+visitor log
+recent clicks
+click history
+individual clicks
+Visitors
+List tracked clicks with optional filters by campaign, time range, or bot status
+click list
+Lists clicks newest first, with what the Visitors page shows for each:
+campaign, traffic source, keyword, IP, location, device, referrer and landing URLs, and the ad platforms' click ids it arrived with (gclid, gbraid, wbraid, ttclid, msclkid, fbclid, oppref;
+null for none, and none on a redirector click recorded before 1.9.80).
+--keyword and --referer (contains), --ip, --device-type, --show real|filtered|filtered_bot|leads, location, browser and platform ids, and --period.
+--follow is the Spy page:
+it prints the newest --limit clicks (default 10), then each new click as it arrives, polling every --interval, until interrupted or --stop-after elapses.
+Under --json or --ndjson it writes one JSON object per click per line.
+watch clicks live
+yesterday's visitors
+show me the latest people who hit my links
+clicks from mobile on campaign 12 today
+which visits came in with keyword running shoes
+all clicks from ip 198.51.100.7
+stream new visitors as they come in
+which clicks got filtered last week and why
+export every click on campaign 30 since 2026-12-01 to csv, I need the raw rows for the client
+just switched my ad on and want to sit here and see people arrive one at a time
+the network is disputing traffic so I need the individual visits that turned into leads last month with their gclids
+latest clicks
+watch clicks arrive live
+mobile clicks from today
+is anyone hitting my campaign right now
+show visitors who came in on keyword "running shoes"
+all visits from ip 198.51.100.23 this week
+export every click on campaign 12 since october 1
+which visits were filtered as repeats yesterday
+individual visitors that converted in the last 7 days
+i just turned the ad on and want to see each visitor appear as they arrive, for about ten minutes
+the client disputes our traffic, so give me raw visit rows for ad account 3 last month with their addresses
+sales dropped at noon; pull the most recent hundred visits on landing page 6 to see what they share
+who visited today
+visitors as they arrive
+anyone clicking right now
+the ad's on, let me watch people come in
+every phone visitor from yesterday, one by one
+see each visitor who actually bought this week
+which visits were thrown out as robots
+my ad has been up an hour and i'm nervous, show the actual people landing on it one after another
+a shop owner next door says he looked at my page around noon, find his visit among the others
+i want a spreadsheet with one row for each person who pressed the candle ad since the first of october
+tail incoming hits
+today's raw clicks
+clicks from one ip
+watch traffic hit as it comes in
+last 200 clicks on campaign 12
+which clicks got filtered as repeat visits
+raw log of mobile clicks that converted this week
+just flipped the push campaign on, I want to see hits rolling in and stop after ten minutes
+network wants subids and ips for all of october on campaign 31, dump every row to csv
+suspicious burst at 3am, show the individual visits from yesterday with isp and referrer so I can eyeball them
+show me the latest visitors
+watch clicks come in as they happen
+follow new clicks for the next 15 minutes
+individual clicks from today with their keyword and ip
+every click from 203.0.113.44
+clicks that converted yesterday, one row each
+list visits that got filtered as bots
+which clicks were thrown out for being repeat visits
+clicks filtered because they came from my own sign in address
+clicks blocked for a high fraud score this week
+show clicks from known crawler ranges
+visits caught by my filter list
+all visitors who searched for running shoes
+clicks referred by reddit.com in the last 7 days
+tablet clicks on campaign 31
+dump every click for november to csv
+gclid of each click on the winter coats campaign
+clicks that arrived with a fbclid
+only human clicks for the last 90 days
+raw click log for landing page 6
+people who clicked straight through without a landing page
+clicks with no traffic source attached
+last 50 clicks from the bing account
+clicks sent by publisher 12 this month
+is anyone clicking my ad right now, let me see each one
+stream clicks as json for ten minutes
+desktop visits from canada that never converted
+why were these clicks filtered, list them with the reason
+list clicks
+show all clicks
+show my clicks
+what clicks do i have
+which clicks are there
+all my clicks
+
+[click not-fraud]
+unmark a click as fraud
+restore a click wrongly flagged fraudulent
+whitelist an ip with fraud score
+false positive from ipqualityscore
+Count a click IPQualityScore filtered again, and always count its address (Visitors > Not fraud)
+click not-fraud
+For a click filtered for its fraud score (filter_reason fraud_score):
+Needs a role with access_to_personal_settings and a key that may write clicks.
+not fraud
+unfilter fraud click
+false fraud flag
+5512 was flagged but a real customer, count it
+IPQualityScore blocked a good visitor, undo that
+this address is fine, stop marking it as fraud
+restore a visit filtered for its fraud score
+real buyer got flagged by the ip checker
+fraud score wrong on 80417, put it back
+my client's office visits got a bad fraud score and vanished from the numbers, click 2290 is one, restore them
+paying customer on a vpn was thrown out as fraud, bring click 61007 back and always trust that address
+fraud score is too strict on this one visitor, clear 45120 and don't check that ip again
+click 5512 isn't fraud
+unflag this real visitor
+fraud score was wrong
+that filtered visit was a real customer, count it
+ipqualityscore blocked a real buyer, put the click back
+restore a visit dropped for its risk score
+always trust the address behind click 88120
+this visitor was wrongly scored as a bad actor
+false positive on click 7031, include it in reports
+our biggest client browses through a corporate proxy and the scoring service marked the visit as bad, so count it
+a sale came in on click 41877, yet a high risk score got it thrown out; it's plainly genuine
+the scoring service flagged a whole office; vouch for subid 230951 so others from that address count too
+that visitor was real
+she wasn't a scammer
+wrongly flagged as fake
+my aunt got marked a cheat, count her visit
+stop treating this address as suspicious from now on
+visit 55410 was called shady but he's genuine
+bring back a visit the scoring service got wrong
+a paying buyer was thrown out because her connection looked risky, count her and trust her in future
+the scam checker keeps rejecting people from the local library's internet, take this visit as proof that they are fine
+i spoke to the man on the phone, he exists, but his visit is marked as probably fake, undo that
+that fraud click's legit
+unflag click 88412
+undo ipqs false positive
+real buyer got scored as fraud, count him
+stop ipqualityscore flagging this customer's address
+click 5512 was filtered by score, put it back
+vpn user bought twice, whitelist him from fraud scoring
+fraud score nuked a click that turned into a $400 sale, bring it back and trust that ip
+our best affiliate's carrier ip keeps scoring high, mark one of his clicks as genuine so the rest count too
+ipqs got this one wrong, his order shipped, put the visit back in reports and never score that address again
+
+[click update-cpc]
+set what clicks cost
+record click cost
+Update Update CPC
+Set what a set of past clicks cost, after counting them
+click update-cpc
+Sets the cost (CPC) of the account's clicks between --from 00:00:00 and --to 23:59:59 in the account's time zone, narrowed by any of the id filters and --method-of-promotion.
+It counts the clicks first (POST /clicks/cpc?dry_run=1) and says how many, then asks (--force skips the question;
+--dry-run stops after the count).
+run the command again).
+Needs a role with access_to_update_section and a key with clicks:write.
+Reports show the new cost once the data engine rebuilds the hours (its cron job).
+update past click costs
+fix last week's cpc
+change old click cost
+Dec 1 to Dec 7 clicks really cost 0.38
+November spend is wrong, correct the cost per click
+set cost to 0.62 on yesterday's Taboola visits
+how many clicks would change if I set 0.25
+backdate a new cpc on campaign 12's clicks
+roi is off because old traffic has zero cost
+Bing's invoice came out to 41 cents a visit for October, make our recorded traffic on that account match
+forgot to enter a click price at launch, so give everything from 2026-12-10 to 2026-12-14 a cost of 0.90
+only the direct link traffic in the first week of the month was charged wrong, correct those to 0.15 each
+fix last week's costs
+past clicks cost 0.42
+backfill cpc for october
+facebook charged 0.31 each on the 5th, not 0.50
+costs are wrong for visits already recorded
+change what we paid for campaign 12's november visits
+how many visits would a new cost affect
+ad account 3's old visits show zero cost, fix
+make every direct link click from friday cost 0.18
+the invoice came out at 0.27 a click for december 1 to 7, so the recorded visits should carry that
+profit looks too high because nobody entered costs for the native campaign last month; apply 0.095 to its past visits
+i set the wrong price on a traffic source for two days, so correct those visits without touching later ones
+last week's costs wrong
+past visits cost $0.32
+fill past visit prices
+google charged me more per visit in october, correct
+i forgot to enter what visits cost in may
+bing visits from 3rd to 9th cost 0.18
+old visits show as free, put their cost in
+the bill came and each visitor in november worked out at 45 cents, so go back and put that on
+how many visits would change if i set early june's cost to twelve cents each, just count them
+i never entered what i paid for quiz page visitors last month, put 27 cents on each of them
+fix yesterday's click costs
+backfill cpc, taboola
+recost past clicks 0.42
+true up last week's cost on account 6
+clicks came in at zero cost, price them
+real cpc was 0.18 on dec 3, not 0.25
+recost only the direct link clicks from october
+invoice from the network says 0.311 average for november, load that onto campaign 12's clicks so ROI is right
+macro broke and cost never passed for three days, put 0.09 on every click from that source for those dates
+how many clicks would change if I set november's bing cpc to 1.14, count first and don't write

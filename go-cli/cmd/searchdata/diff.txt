@@ -1,0 +1,49 @@
+[diff]
+compare two installs
+what differs between staging and production
+find setup missing on other server
+Compare entities between two profiles
+diff
+staging vs live differences
+whats different between servers
+which campaigns are on prod but not on staging
+do both my trackers have the same landing pages
+check acme against acme-eu before i copy anything
+mismatched traffic sources between two servers
+did someone change stuff on one install only
+show what the new server is missing vs old
+i moved everything to a new host and want to be sure nothing got left behind on the old tracker
+have two setups that should be identical, tell me which offers or links dont line up, change nothing
+before i overwrite the client's copy i wanna see how from riverside to riverside-new is different
+staging versus production differences
+what differs between profiles
+which campaigns exist on live but not on staging
+check that both servers have the same setup
+find drift between client-a and client-b configuration
+are landing pages identical on the two trackers
+show mismatched trackers across our us and eu servers
+list differences first, don't copy anything
+we moved to a new server last week, so check that nothing is missing there compared with the old one
+before i copy campaigns across installs, tell me what is different between the source and the target right now
+two trackers should be mirror images but reports disagree, so compare their campaigns, sources and pages side by side
+are both sites identical
+what the copy lacks
+test versus real site
+which offers exist here but not over there
+moved to a new server, did everything arrive
+does my backup install match the main one
+spot what differs between shop-one and shop-two
+before i switch over to the new website i want to see what it lacks compared with the old one
+my colleague added links on her server and i added some on mine, show me where the two don't agree
+don't copy anything yet, only tell me which campaigns differ between the spanish site and the main one
+staging vs prod drift
+what's missing on uk?
+compare two client installs
+which campaigns exist on acme but not bluepeak
+are both trackers set up the same
+offers that differ between main and backup box
+check landers match across the two servers
+moving to a new vps, before i flip dns show me anything on the old install missing from the new
+someone edited payouts on staging, i want the differences against live before anything gets copied over
+two buyers ran separate installs for the same client, find where their campaigns and rotators don't agree
+

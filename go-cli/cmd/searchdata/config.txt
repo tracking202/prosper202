@@ -1,0 +1,713 @@
+[config add-profile]
+add a profile
+new profile for another install
+set up a second install
+Create a named profile
+config add-profile
+add second install
+save another server login
+new profile for client
+i have two prosper installs, add the other one
+staging connection next to my live one please
+make a profile called agency with its own key
+store url and key for client Marlow separately
+add track.example.com as a named connection
+want to switch between trackers, register the new one
+i manage trackers for 6 clients and need each address and key saved under a name, starting with this one
+just launched a second tracker on another domain, let the cli know about it without replacing the first
+create an entry named eu with this url and api key so i can hop to it later
+add a second server
+new cli profile staging
+save another install
+store the url and key for client bravo's tracker
+the cli should know about our eu instance
+register production as its own named connection
+keep separate login details for a second prosper202
+set up a profile called agency-west with its key
+let me work with two trackers from one terminal
+we just installed a copy for testing, so remember its address and api key under the name sandbox
+the agency runs four installs and the fourth is missing from the cli, so put it in under its name
+i want to copy campaigns between servers later, so first save the other server's address and key here
+save second server's login
+remember client's website too
+save new shop's install
+i have two of these websites, store both
+keep the test site's address and password code here
+i want a nickname for my friend's server
+set up a separate login called holiday shop
+i help three companies, each with their own copy of this, so store the next one's address and key
+we just installed another one for the spanish market, store its web address and secret code under the name spain
+besides my own site i now look after my sister's, let me save hers without touching mine
+register second install
+save client login, acme
+new profile for staging
+add the eu tracker box with its own key
+won another client, store their install url and key
+i run three installs, set up the third one
+put bluepeak's instance on my machine as 'bluepeak'
+each client has a separate tracker, give the new one a name here so i can target it later
+key and address for the uk server just came in, save them under uk without touching the others
+new media buyer's laptop needs the prod box saved as a named connection, url and token are in slack
+
+[config get-default]
+see my saved default flags
+which defaults are preset
+look up a preset flag value
+Get one default value or list all defaults
+config get-default
+show my defaults
+default period value
+what defaults are saved
+which campaign does it assume when i dont say
+why is it always filtering to last7
+is there a preset for time period stored
+did i save a standard limit or not
+see every flag value i preset
+whats the stored default for aff_campaign_id
+reports keep coming back for one campaign only, i think i saved something, can you show me what
+i set some flags to fill in by themselves a while ago and forgot, print them all
+before i change it, tell me what value is remembered for the period flag right now
+show saved flag defaults
+what's my default period
+which defaults are set
+is there a preset campaign id being applied
+read what's stored for the time period flag
+why does every report filter to campaign 7 automatically
+list the flag values the cli fills in automatically
+check which limit gets used when i omit it
+look up the preset traffic account
+reports keep coming back for only seven days though i never pass a period, so see whether one is stored
+before setting a new preset, tell me what value the cli uses when i leave out the campaign flag
+print all the values added to my commands when i don't type them, so i can explain odd results
+is something preset?
+what's filled in automatically
+which campaign is assumed
+it keeps showing one offer only, is that preset
+what time range does it use by itself
+read back the choices it remembers for me
+do i have a standing choice for ad account
+every report seems to be about last week even though i never asked, is there a saved choice doing that
+i once told it to always use offer 7, or was it 9, look up what it has stored
+a colleague set this computer up and i want to see which answers it fills in without asking me
+show saved flag values
+is a campaign id being applied behind my back
+check what limit gets used when i omit it
+reports look filtered, what's preset on this machine
+read back the default time range only
+numbers don't match the ui, i suspect a stored flag value from months ago, show me them all
+someone set up this laptop before me, what does it silently fill in when i skip flags
+script assumes last7 when no period is passed, confirm that's what is stored
+
+[config list-profiles]
+which installs have i set up
+show all saved connections
+see every instance i can use
+List all configured profiles
+config list-profiles
+show all profiles
+what servers are saved
+profiles tagged client
+how many installs do i have in here
+names of every tracker connection ive added
+which trackers can i switch to
+list connections with the prod tag
+do i still have the old staging one saved
+all my client instances please
+ive added a bunch of client trackers to this cli over the year and cant remember what i called them
+need the names of the eu tagged installs before i run something across them
+print every saved url and which one im on, theres like five of them i think
+all saved profiles
+which installs are configured
+list profiles tagged client
+what servers can this cli talk to
+show me the names of every connection we stored
+do i already have a staging connection saved
+how many trackers are set up on this machine
+profiles with the eu tag only
+name every install i could switch to
+i need the exact names of the saved servers before i run a comparison between two of them
+the user has several clients on separate installs, so show which of them this command line already knows about
+find out which connections carry the production tag so i can run the same report on each of them
+which servers are saved
+my saved logins
+sites it knows about
+what did i name the client's server
+does this laptop know about the german site
+show the ones i labelled as customers
+how many different installs have i stored
+i inherited this computer from someone who managed lots of trackers and need to see every one it remembers
+i can't recall whether i called it shop-two or second-shop, so print the names of everything i've saved
+just show me the saved servers that have the word bakery stuck on them, not the rest
+every client install saved
+trackers i can hit
+profiles tagged emea
+names of all the instances on this laptop
+is there already an entry for bluepeak
+which connections carry the 'agency' tag
+all the boxes i have keys for
+before running this across clients, show me which installs are configured and which one is current
+forgot what i called the canadian server, list out all the names i saved
+quarterly access review, need the complete set of p202 installs this workstation can log into
+
+[config remove-profile]
+forget a saved instance
+drop an old connection profile
+remove login details for an install
+Remove a named profile
+config remove-profile
+delete a profile
+forget old server
+drop the staging profile
+client left, take his tracker out of my cli
+remove the connection called acme, no confirmation
+i dont need the test install saved anymore
+get rid of login details for the eu tracker
+clean out the duplicate profile named prod2
+erase saved key and url for harborview
+we shut down that server last month so i want its entry gone from my command line settings
+handed the account back to the client and shouldnt have his api key on this laptop, delete that entry
+typed the name wrong when adding it so just remove the one called stagign and ill redo it
+delete the staging profile
+forget old server login
+remove client connection
+we shut down the sandbox install, drop it here
+take zenith's url and key off this computer
+that saved server no longer exists, clean it up
+stop keeping credentials for the uk tracker
+erase the profile named demo2 without asking
+one of the stored connections is duplicated, remove it
+the client left us last month, so their install's address and key should no longer be stored in this cli
+i misconfigured a connection called tset, so throw it away and i'll add it again properly
+our contractor is handing back the laptop, so wipe the saved acme connection from the command line settings
+forget old client's server
+delete that saved login
+client left, erase login
+we shut down the test site, drop its entry
+i don't want my ex-partner's server stored here
+wipe the login called spain from this machine
+take out the saved server i never use
+i stopped working for the florist and shouldn't keep their login on my laptop any longer, get rid of it
+i'm giving this computer to an intern and one of the stored sites must not be on it any more
+i typed the wrong address when i saved shop-three, throw that whole entry away so i can start over
+drop acme's saved login
+forget staging box
+client left, delete profile
+wipe the old uk install off my laptop
+take bluepeak out of my saved connections
+clear out the dead test instance entry, no prompt
+contractor's machine shouldn't have prod creds saved, strip it
+we lost the roofing account, remove their url and key from this cli, leave their server alone
+migrated off the hetzner box last month so that named connection is useless, get rid of it
+two entries point to the same tracker, delete the one called old-main
+
+[config rename-profile]
+give a saved connection another name
+change what a profile is called
+Rename a profile
+config rename-profile
+change profile name
+call staging something else
+profile acme should be acme-us now
+fix the typo in my saved server name
+default is a dumb name, make it mainstore
+give the prod connection a new label, same key
+swap the name old-client to riverside
+keep the url and key but call it demo
+the client rebranded from Kelso to Brightline so the saved connection should have the new name
+i named it test1 when i added it and now its my live tracker, can i change just the name
+want shorter names for my installs, turn customer-northwest-main into nw without adding it all over again
+rename profile default
+staging is now production
+fix profile name typo
+call the acme connection acme-us instead
+give my saved server a clearer name
+change prod1 to live-east, same url and key
+profile label is misspelled, correct it
+switch the name of the client-a connection to harbor
+the connection named test is really our main one
+we now have two german installs, so the saved one called de should be known as de-berlin from here on
+keep the address and key exactly as they are but call the bravo connection by its new name, lumen
+my scripts expect a server called primary, so the entry currently saved as main needs to go by that
+nicer name, saved server
+"test2" should be "bakery"
+change the nickname only
+i spelled the client's name wrong, saved login
+call it main instead of default
+the company rebranded, relabel their saved server
+swap the name, keep address and key
+i saved it as asdf in a hurry and now i can't tell which site it is, relabel it
+my saved login is called john but john left and mary runs that site now, make it say mary
+two of my stored sites have nearly the same name, i'd like one to become summer-shop from now on
+call 'default2' acme instead
+relabel the eu connection
+rename staging to uat
+client rebranded, change what their profile is called
+typo in the saved install name, fix it
+make 'box3' read 'canada' in my connections
+same url and key, just a different profile name
+agency naming convention changed to client-region, so bluepeak needs to become bluepeak-us on my machine
+i keep running things on the wrong install because prod and prod2 look alike, give prod2 a clearer name
+'new' made sense a year ago, now that connection should be called main
+
+[config set-default]
+always use the same flag value
+stop typing the same flag
+Set a default value for supported command flags
+config set-default
+always use last30
+remember my campaign id
+set default period
+stop making me type the campaign every time
+make 7 days the standard range for reports
+use limit 100 unless i say otherwise
+save campaign 12 as the one i mean
+always show only real clicks by default
+preset my traffic source id for all commands
+im only working on one offer this month so have every report assume campaign 41 till i change it
+nearly every time i want this month, can it just fill that in when i leave the time off
+i keep forgetting to add the country filter, store US as the value it uses by itself
+default period last7
+always use campaign 14
+preset the row limit
+stop making me type the traffic account every time
+make reports cover 30 days unless told otherwise
+remember aff campaign id 22 for future commands
+have the cli assume json-friendly limits of 200
+fill in landing page 5 automatically from now on
+save a standing value for the time period flag
+i only ever work on one campaign, so have every command use its id without me passing the flag
+the user wants yesterday to be shown whenever no dates are given, so store that as the usual period
+set it up so the traffic source account flag is filled with 3 on each command i run this week
+always assume campaign 7
+stop asking every time
+make last week standard
+i only have one offer, always assume it
+remember my ad account so i needn't type it
+show thirty days when i don't say
+fill in the same page number each time
+every single time i have to add the same number on the end, can it just remember that for me
+i mostly work on the garden tools offer, so treat that as my usual choice until i change my mind
+my reports should start with this month unless i say different, please keep that as the normal setting
+always use last7
+stick campaign 90008 everywhere
+default limit to 500
+stop making me type the date range
+preset the traffic source filter for my reports
+make thismonth the standard window for this machine
+only work one offer, bake its id in
+i buy for a single client, so assume their campaign id on each report unless i say otherwise
+tired of passing the period every damn time, save yesterday as the fallback value
+every buyer here should get the same reporting window, store last30 on this laptop as the standing choice
+
+[config set-key]
+save my api key
+log in the command line
+switch to a new api token
+enter credentials without showing them
+Set the API key (omit the argument to be prompted without echoing)
+config set-key
+change my api key
+enter new api key
+swap my cli credentials
+paste my token without it showing on screen
+made fresh credentials, tell the cli
+getting unauthorized, need to give it new credentials
+where do i put the api key here
+cli is using the old key, swap it
+first time setup, i have the key ready
+rotated my credentials on the website and now the command line cant log in, let me give the new one
+just installed this and it wants a key, i copied one from my account page, how do i save it
+someone saw my token on a call so i made another, make this computer use that one from now on
+replace the cli key
+enter new api token
+i rotated the key, put the new one in
+let me paste the secret without it showing
+cli gets 401, give it the right credentials
+use this token for calls from now on
+where does the key from my account page go
+store credentials so the commands can log in
+the user generated a fresh token in the web app, so the command line has to start using it
+prompt me for the secret so it doesn't end up in shell history, then keep it for later commands
+the address is already right but authentication fails, so swap in the working key for this machine's setup
+paste my access code
+enter new secret code
+where to paste key
+my website gave me a code, enter it
+old code stopped working, replace it on my laptop
+type the code without it showing on screen
+not allowed, let me enter my code
+someone sent me a string of letters and numbers that the program needs before it talks to my site
+the old code leaked so i made a fresh one on the website, now this tool must use it
+i'm sharing my screen on a call and need to give the program its secret code without anyone reading it
+paste new api token
+key got rotated, update
+swap cli credentials
+getting 401s, let me enter the new key
+change the token without it showing on screen
+replace the revoked key on this machine
+admin gave me a fresh key, store it
+old buyer's key was still saved here, overwrite it with mine but keep the server address
+screen sharing with a client, so prompt me for the token instead of echoing it
+last thing left after pointing at the server is auth, save this 64 character key
+
+[config set-url]
+instance url
+api url
+install address
+server address
+connect the cli to an install
+base url
+api base url
+Set the Prosper202 instance URL the API is reached at (the install's address)
+config set-url
+change server address
+point cli at example.com
+set tracker url
+we moved to a new domain, update the cli
+its connecting to localhost, should be track.example.com
+where do i tell it my install's address
+use https instead of http for my server
+wrong host saved, fix the web address
+cli keeps hitting the old server ip
+moved hosting over the weekend and the tracker lives at a different address, make the command line go there
+fresh install, i have to tell this thing where my prosper lives before anything else right?
+prosper is in a subfolder on my site, go.example.com/p202, how do i set that as the place to connect
+change the server address
+point cli at tracker.example.com
+set the install url
+tell the command line where our prosper202 lives
+switch from http to https in the saved address
+connect to localhost:8000 rather than the live site
+every command fails because the host is wrong
+first-time setup, i need to enter my tracker's address
+the site migrated to track.example.com last night, so requests from this tool should go to that address now
+i typed the domain wrong during setup and get connection refused, so correct where the cli sends its requests
+the key is fine but the tool still calls the old hosting provider, so give it the new base address
+site has moved address
+tell it my website
+point at my domain
+we switched hosts, it calls the old address
+my tracker lives at ads.example.com, tell the program
+typo in the site address, correct it
+it's looking on this computer instead of my website
+i just installed the website part and now this command thing needs to know which address to talk to
+our site got the little padlock last week, so the saved address should begin with https now
+the company changed its web address on monday and nothing here loads since then, give it the new one
+point cli at track.example.com
+server moved, new domain
+switch to https address
+tracker's on a new vps, update the address
+wrong hostname saved, it should be go.example.com
+tell this thing where our install lives
+install sits in a /tracker subfolder, fix the path
+fresh laptop, first step is giving it the address of our prosper box before the key
+we changed tracking domains after a google flag, so the cli needs to talk to the new host
+requests go to localhost still, set the base address to the production one at example.com
+
+[config show]
+see my cli settings
+which server am i pointed at
+view current cli setup
+Show current configuration
+config show
+show my settings
+current cli config
+which server am i on
+what url and key is this using
+am i pointed at live or staging right now
+where does the config file live
+print whats saved for this connection
+is there even a key set
+which profile is active
+before i change anything on this machine show me how the command line is set up now
+helping a coworker over zoom and need to see what address and key his cli has stored
+not sure whether im looking at the client's tracker or mine, display what im currently set to
+current cli settings
+which server is active
+print cli config
+what url and profile are active right now
+see how this command line tool is set up
+is a key saved on this machine
+where is the cli configuration file
+display my connection settings with the key masked
+am i pointed at live or staging
+before running anything that writes, i want to see which install and which profile the tool is currently using
+the user isn't sure what they entered during setup, so print the saved address and key status back to them
+help me debug by dumping everything the tool has stored locally, no network call needed
+tool's current settings
+which website it uses
+see my current setup
+did my code get saved or not
+where does this program think my site is
+look at the settings stored on this laptop
+which login am i on right now
+i've been changing addresses and codes all morning and lost track, just print what it is using at the moment
+tech support asked me to send them how the program on my computer is configured, how do i see it
+before i touch anything i want to be sure i'm on my own site and not the customer's one
+current server and key
+print current cli settings
+active profile and url
+am i pointed at prod or staging
+what address and key is this using
+where does the config file sit
+dump my local setup before i touch it
+before i bulk delete anything, tell me which install this terminal is currently set up to talk to
+support wants to know what my cli is configured with, url, active connection and any defaults
+cron on this server hits the wrong tracker, print the settings it's reading
+
+[config tag-profile]
+label a saved connection
+group client installs together
+put a label on a profile
+Add tags to a profile
+config tag-profile
+tag a profile
+label acme as client
+mark servers as prod
+put my three eu installs under one label
+add the agency tag to riverside
+group my trackers so i can run stuff together
+attach ecommerce and us labels to shop1
+flag the staging install as test
+want harborview in the dental group
+i wanna run the same report on just my lead gen clients so give this saved connection a leadgen label
+add vip to the brightline connection, keep the other labels it has already
+got 14 installs saved and its chaos, let me start marking them by region beginning with nw as west
+tag profile as production
+label the client installs
+add tag eu
+mark the acme connection as a client server
+put staging and internal labels on sandbox
+group my saved servers under a shared label
+attach the word retail to the lumen profile
+flag two installs as belonging to the west team
+give the berlin connection another label, keeping existing ones
+i want to run reports on all client installs at once, so mark this one with the same client label
+the new server should be included whenever we act on production ones, so give its saved profile that marker
+organize our twelve connections by region, starting by putting apac on the one called sydney
+label a saved server
+mark these as clients
+group my saved logins
+stick the word bakery on that saved site
+put shop-one and its label europe together
+group the servers by who pays me
+add a second label to the saved spain site
+i've got eleven stored sites and it's a mess, let me put a word like retail on some of them
+all my customers' servers should carry the same marker so later i can run something on just those
+flag the saved login called harbor as important and west coast, so i can find it by those words
+label acme as emea
+group client installs, 'ecom'
+mark prod with 'live'
+add 'leadgen' to the three finance boxes
+flag bluepeak's connection as belonging to dana
+want to run by vertical, tag these installs
+put a 'whitelabel' label on the uk profile
+i'll be running commands over all nutra clients at once, so attach nutra to each of their profiles
+bucket the installs by account manager, start by adding 'marco' to roofing and dental
+new client belongs with the high spend group, give their saved connection that tag too
+
+[config test]
+is my api key valid
+check the cli can connect
+verify login to my install
+can i reach my tracker server
+Test the connection to the Prosper202 instance and that the API key works
+config test
+The health check alone is answered before authentication, so it passed with any key.
+test my connection
+is my key working
+can cli reach server
+check that url and key are right
+did i set this up correctly
+why cant the cli log in, url or token
+make sure my api login gets accepted
+does it talk to my tracker ok
+just pasted the key in, verify it works
+finished putting in the address and the key, whats the quickest way to know that both are good
+everything errors out and i cant tell if its the domain or the key thats wrong, try both
+want a sanity check that this laptop gets through to our tracker before i leave for the airport
+does my key work
+check the cli connection
+verify url and key
+can this tool reach our install
+did i set the cli up correctly
+ping the tracker and confirm login succeeds
+make sure the credentials i saved are accepted
+is it the address or the key that's wrong
+quick sanity check of access before i start
+i just saved a new address and key, so confirm the server answers and that it accepts them
+every command fails and i don't know why, so check that the site responds and my key is valid
+new machine is configured, and i want proof it can talk to the tracker before handing it to the user
+reaching my site okay?
+is my code accepted
+nothing works, connection okay?
+typed the address and code, is it right
+is the problem my internet or the secret code
+make sure this laptop can talk to my website
+does the program get in with that code
+every command gives me an error and i can't tell if the site is down or my code is wrong
+i just finished the setup steps and before going any further i want to know it truly gets in
+my hosting company says the site is fine but the tool complains, try the saved address and code for me
+is my key good
+ping server, verify auth
+cli connected or not
+does this token work against our install
+fresh setup, confirm it can reach the tracker
+key rejected or is the server down
+whose account does this key log in as
+just typed in the address and key, make sure both are right before i script anything on it
+reports started erroring after the server move, first check whether we can still connect and authenticate
+deploy step: bail out if the tracker doesn't answer or refuses our credential
+
+[config unset-default]
+clear a saved flag value
+stop using a preset option
+undo a default setting
+Remove a configured default value
+config unset-default
+remove saved default
+clear default campaign
+forget default period
+stop filtering everything to campaign 12
+i dont want last7 filled in automatically anymore
+undo that preset limit of 100
+get rid of the default country i stored
+go back to asking me for the traffic source
+drop the standing value for aff_campaign_id
+done with that one offer, so reports should cover everything again instead of the campaign i had it remember
+i preset a flag months ago and its messing up my numbers, take it off
+no more automatic real clicks only filter, delete that stored value so i see all of them
+clear the default period
+stop presetting campaign 14
+remove saved limit
+don't fill in the traffic account automatically any more
+forget the standing value for landing page
+i want reports without that stored campaign filter
+drop the preset i saved for dates
+go back to the built-in row limit
+undo the automatic flag i set last week
+everything is still limited to one campaign because of a value i stored earlier, so take that value away
+the client project is finished, so commands should no longer assume its campaign id when i leave the flag out
+i saved last7 as the usual period and now it confuses people, so get rid of it without replacing it
+stop assuming offer 7
+forget my usual choice
+undo the remembered period
+it keeps assuming an old campaign, stop that
+i don't want last week used automatically any more
+clear the ad account it always picks
+ask me again instead of using the saved answer
+i ended the garden offer months ago but every report is still limited to it, take away that standing choice
+once i told it to always use one page, now i have five, so it should forget that
+someone preset the country on this machine and i'd like that single setting gone, leaving the others alone
+stop forcing last7
+clear saved campaign filter
+drop preset limit
+quit applying source 3 to every report
+get rid of the stored time range
+remove the standing date window i saved
+i work all offers now, unpin the campaign
+numbers are always stuck on one offer because i saved its id once, take that preset off
+new buyer took over the uk geo from me, so my machine shouldn't assume that campaign anymore
+period fallback is causing wrong client numbers, delete it so i have to type one
+
+[config untag-profile]
+take a label off a profile
+ungroup a saved connection
+Remove tags from a profile
+config untag-profile
+remove profile tag
+take off client label
+untag acme
+nw isnt west region anymore, drop that label
+brightline shouldnt be in the vip group now
+stop including shop1 when i run eu stuff
+remove prod mark from the old server
+wrong tag on harborview, take dental off
+strip the test and temp tags from staging2
+riverside went live so it shouldnt say staging on it anymore, just lose the label not the connection
+a client stopped paying for the agency plan, pull that tag off his install but keep it saved
+i put the same label on every server by accident, take it off this one
+remove the production tag
+untag the sandbox profile
+drop label from acme
+berlin isn't a client now, take off that label
+the staging marker is wrong on this connection
+unlabel lumen but keep the connection itself
+take two tags off the sydney profile
+stop including the demo server in our production group
+this install left the west team, fix its labels
+bulk runs over the client group keep hitting our test server, so take the client marker off it
+the saved server moved from the eu group to the us one, so first strip the eu label
+someone marked the old install as live by mistake, so clear that tag but leave its url and key
+unlabel a saved server
+not a client, unmark
+remove the word europe
+i put the wrong word on that saved site
+harbor isn't important any more, peel off that label
+keep the login but drop its group
+that server shouldn't be in the retail bunch
+the florist stopped being a paying customer but i still need the login, just remove the word customer from it
+i marked my own site as a test by mistake and now it gets included in things, clear that mark
+spain carries both old and new as labels, which is confusing, take off old and leave the rest
+take 'emea' off acme
+unlabel the staging box
+strip nutra tag, bluepeak
+roofing isn't marco's anymore, remove that label
+pull this install out of the ecom group
+wrong tag on the uk profile, take it off
+dental shouldn't be in the 'live' bucket
+client paused spend, so drop them from the high-spend set but keep the connection saved
+batch jobs keep hitting a client who left the finance vertical, remove that tag from their profile
+tagged canada twice under two verticals, get the 'sweeps' one off and leave leadgen
+
+[config use]
+switch to another install
+change which server commands go to
+work on a different client instance
+Set the active profile
+config use
+switch to staging
+change active profile
+use client acme now
+go back to my main tracker
+i want commands to run against the eu server
+make riverside the current one
+work on the other install for a bit
+flip over to the live server
+select brightline as my connection from here on
+done with that customer, now put me on harborview so whatever i run next hits their tracker
+im on the test server by mistake and dont want that, move me to prod for everything
+i have both saved already, i just need to change which one the command line talks to
+switch to staging profile
+make production active
+change current install
+work against the client's server from now on
+go back to my main tracker connection
+all following commands should hit the berlin install
+swap which saved server is in use
+select agency-west as the one i'm on
+get me off the sandbox and onto live
+i have both servers saved already, and now i need the next commands to run on the second one
+the last report came from the wrong company's install, so change over to acme before running it again
+done testing, so put the tool back on the live connection that we already stored under the name primary
+switch to client's server
+back to my site
+change to bakery login
+everything from here happens on spain's site
+change which saved login is in charge
+i'm done with the customer, return to mine
+make shop-two the one it talks to
+both sites are saved but it keeps answering with numbers from the wrong one, move me to the other
+this afternoon i'm working for the florist, so every command should go to their server until i say otherwise
+yesterday i was looking at the test copy, please put me on the real one before i change anything
+switch to acme's install
+go back to prod
+flip over to staging
+work on the bluepeak tracker now
+make the uk server my active one
+done with this client, move to the next
+commands should hit canada from here on
+i've got five installs saved, set roofing as the one every command goes to until i change it
+about to start the dental account's weekly optimization, change the session over to their box
+wrong client is active, i almost paused the wrong campaigns, put me on northside
+

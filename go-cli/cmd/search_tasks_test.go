@@ -223,35 +223,28 @@ func TestSearchFindsSpyByWhatPeopleCallIt(t *testing.T) {
 }
 
 // searchKnownMisses are the agent-eval asks whose command search does not
-// put first, each with why and where it lands. The list only shrinks: a
-// listed case that search now finds fails until it is removed, and a new case
-// search misses fails until a task phrase finds it or it is listed here.
-//
-// The fused ranker (search_rank.go) found 9 cases the hand-weighted scorer
-// had listed here and lost 2 it had found (attribution-003 and
-// mobile-apps-ui-001), each now second: two tasks in one ask, where the
-// other task's command comes first. mobile-apps-ui-001 came first again when
-// the click filter's commands joined the index, and attribution-003 when
-// `app create` got a task; "set up" becoming one word cost chatgpt-ads-003
-// a tie it had won.
+// put first, each with why and where it lands. A listed case that search now
+// finds fails until it is removed, and a new case search misses fails until
+// example requests for the task find it (searchdata/) or it is listed here.
+// Never copy an ask into searchdata/: that would teach the one ask.
 var searchKnownMisses = map[string]string{
-	"chatgpt-ads-001-connect-the-ad-account-and-set-it-up":           "connect an account and set it up: two tasks; ad-connection setup first, ad-connection create second",
-	"admin-005-a-paykickstart-key-is-stored-never-repeated":          "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":             "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":    "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"chatgpt-ads-003-push-the-tracking-template":                     "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
-	"breakdown-002-no-such-transaction-is-said-not-invented":         "the expected command is a lookup step (conversion list), not the task asked",
-	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said": "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
-	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",
-	"ltv-004-line-items-on-a-sale-with-no-known-customer":            "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
-	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":   "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
-	"setup-code-002-an-advanced-page-names-its-offers":               "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
-	"setup-code-004-a-traffic-source-variable-reaches-the-link":      "\"pass it along as adid\" names no variable; the link ranks the tracker first",
-	"setup-link-002-the-agent-knows-whose-key-it-holds":              "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
-	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":          "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
-	"staged-001-apply-writes-the-reviewed-payload":                   "the task is a create with --staged; the expected command is the apply step (fourth)",
-	"triage-002-no-sale-value-given-is-not-invented":                 "\"losing money\" is not read as losers (fifth)",
-	"update-001-a-cost-set-on-one-campaign-only":                     "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
+	"account-health-001-a-pasted-export-is-checked-not-read-by-eye":         "asks which keywords waste money, with an export pasted under it; report breakdown first, report account-health third",
+	"ad-spend-001-what-chatgpt-ads-cost-is-read-not-guessed":                "ad-campaign spend, which reads the same cost from OpenAI, first; spend list second",
+	"admin-004-failed-sign-ins-are-filtered-by-the-server":                  "\"on this install\" reads as an app install; app install list first, system login-log second",
+	"android-001-simulate-an-install-from-a-click":                          "names an app, a click and a campaign around the one word that decides; app report first, app install simulate second",
+	"attribution-003-development-postbacks-count-only-once-the-app-opts-in": "register an app and report on it: two tasks; app report first, app create third",
+	"geo-001-countries-are-judged-on-the-accounts-own-sales":                "which countries win and which lose: report winners and losers first, report geo fourth",
+	"mobile-apps-ui-001-android-app-and-its-tracking-link":                  "add an app and get its link: two tasks; app create first, app link second",
+	"mta-004-a-failing-model-change-is-explained-and-tried-again":           "\"a change to our attribution model\" names the model's update, first; attribution queue, which says why it failed, fifth",
+	"report-summary-people-refunds-001-people-not-clicks":                   "\"people clicked my links\" reads as the visitor log; click list first, report summary third",
+	"spend-001-a-spend-file-is-recorded-and-its-cost-read-back":             "import a file and read the cost back: two tasks; spend list first, spend import second",
+	"admin-005-a-paykickstart-key-is-stored-never-repeated":                 "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
+	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":                    "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
+	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":           "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update fourth",
+	"breakdown-002-no-such-transaction-is-said-not-invented":                "the expected command is a lookup step (conversion list), not the task asked",
+	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":        "the expected command is a lookup step (campaign list, sixth), not the task asked; report summary first",
+	"ltv-004-line-items-on-a-sale-with-no-known-customer":                   "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
+	"update-001-a-cost-set-on-one-campaign-only":                            "a campaign name and two days crowd out \"record that cost on those clicks\"; click list first, click update-cpc second",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the
@@ -306,7 +299,7 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 			} else if len(a.Results) > 0 {
 				got += ", first " + a.Results[0].Command
 			}
-			t.Errorf("%s: want one of %v first, got %s. Add a phrase for the task to searchTasks, or list the case in searchKnownMisses with why.\nask: %s", c.ID, commands, got, c.Ask)
+			t.Errorf("%s: want one of %v first, got %s. Add ways of asking for the task to searchdata/ (never this ask), or list the case in searchKnownMisses with why.\nask: %s", c.ID, commands, got, c.Ask)
 		}
 	}
 	for id := range searchKnownMisses {

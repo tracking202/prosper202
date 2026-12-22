@@ -1,0 +1,474 @@
+[review-plan create]
+save a review plan
+new review plan
+Save a plan
+review-plan create
+Build the plan from the quick flags, or pass it as JSON with --plan/--file (- for stdin);
+quick flags given with the JSON replace their part of it.
+Each --check is <check>:<cadence>.
+new plan, $40 cpa
+create plan from json
+set up weekly waste checks and monthly fatigue checks
+schedule account checkups with a 3x roas goal
+make a recurring audit called Q1 Checkup
+have the tracker look for bad spend every week
+save this plan.json as my checkup schedule
+pacing check weekly, budget is 30k a month
+i keep forgetting to look at my accounts, set something that checks for wasted money weekly and tracking every month
+start a fresh checkup schedule for the new brand, target is 25 dollars per sale, quarterly test review included
+i already know which checks i want and how often, just store it with a name and a monthly budget
+save new review plan
+weekly waste check plan
+build recurring account checks
+have it look for wasted spend every week
+make a checkup schedule, target cpa of 40
+store this plan json as our monthly routine
+plan called "Q1 hygiene" with fatigue checks monthly
+set recurring checks for a 3x roas goal
+new audit routine, budget 20k a month, pacing weekly
+nobody remembers to look for tired ads, so set up a standing schedule that checks for them each month
+I drafted the checks and their cadence in plan.json and now they have to be saved as a new plan
+the client wants tracking verified every quarter and overspending every week, so put both in one new routine
+set up regular checkups
+new ad check routine
+schedule weekly waste check
+i forget to look at my ads, schedule it
+every month make sure i'm not overspending my 3000
+save the checklist my consultant wrote in plan.json
+new pet shop routine, keep sales under $40
+i only look at ads when something breaks, so set up a routine that looks for me every week
+start a checking schedule called spring sale that looks for wasted money weekly and worn out ads each month
+i know which checks i want and how often, so put them down as my regular routine from today
+save weekly waste check
+50 CPA review plan
+3x ROAS audit schedule
+schedule fatigue weekly and tracking monthly, call it Core
+load my audit cadence from plan.json
+set up a recurring account review, 60k monthly budget
+new optimization calendar for the lead gen client
+I know which audits I want: waste weekly, bids monthly, pacing weekly, at a 35 dollar CPA, put that in
+agency SOP says every account gets a standing checklist, so store ours under Acme Q1 with roas target 4
+piping the finished plan body in from a script on stdin, keep it as a new scheduled review
+add a review plan
+create a review plan
+set up a review plan
+make a new review plan
+i need another review plan
+
+[review-plan delete]
+remove a scheduled report check plan
+stop a recurring account review
+get rid of review schedule
+Delete a review plan
+review-plan delete
+delete review plan 3
+drop old checkup schedule
+remove audit schedules 4,5
+stop checking the account on that schedule for good
+we lost that client, erase their review plan
+get rid of the duplicate audit schedule
+wipe checkup schedule 9, don't ask me
+i don't want those weekly checkups anymore
+what would i lose by deleting review plan 2
+i made two checkup plans while playing around and only need one, so throw the second out, number 6
+the q3 audit plan is over and it still flags things every monday, i want the whole plan gone
+clean up plans 11, 12 and 13 from the test account, they're all junk from when i was learning
+remove review plan
+delete plan 4
+scrap account audit routine
+we don't want the monthly checkup schedule any more
+get rid of the old audit routine entirely
+drop review plans 2 and 6
+erase the checkup schedule for a client who left
+preview deleting a plan before I confirm
+that duplicate checkup plan should go
+the account is being wound down, so throw away its scheduled checks along with the plan that holds them
+I saved the suggested routine twice and only need one, so take the second out for good
+we moved to a different set of checks, and last year's routine is just noise that should be erased
+stop the regular checkups
+scrap that checking routine
+no more weekly checks
+the christmas routine is over, get rid of it
+that product is discontinued, drop its checkup schedule
+two routines do the same thing, remove number 4
+erase the ad check schedule my old agency made
+that weekly routine keeps nagging me about ads i stopped running ages ago, so take it away for good
+i made three practice checkup schedules while learning and want numbers 1, 2 and 3 all gone
+before you throw out my checkup routine, tell me whether its past results would vanish as well
+drop review plan 4
+kill old audit schedule
+remove review plans 2,6
+client's gone, stop and erase their review plan
+what run history goes if plan 9 is removed
+scrap the Q3 audit checklist entirely, id 7
+bin review plan 11, no confirmation
+two overlapping check schedules are flagging the same waste, get rid of plan 5 altogether
+paused that account for good, so the recurring audits under plan 8 shouldn't exist any more
+cleaning up after a trial, wipe review plans 13, 14 and 15 in one call
+remove a review plan
+get rid of a review plan
+delete review plan 5
+erase a review plan
+
+[review-plan get]
+show one review schedule
+see which checks a plan has
+open a single review plan
+Get a review plan
+review-plan get
+show review plan 2
+open checkup schedule 2
+checks inside schedule 3
+what does checkup 4 look at and how often
+which target is review plan 1 judged against
+see the budget set on checkup schedule 7
+next check due on audit schedule 3
+i need the check ids from review plan 5
+pull the full json of plan 8 to edit
+i set up an account checkup months ago, id 2, and want to see what it's looking at each week
+before i change anything on plan 6 let me look at its cadence for every check and the cpa goal
+does plan 10 have a fatigue check in it already or do i need to add one, let me look
+show review plan 3
+one plan's checks
+plan target and budget
+what does our weekly checkup include?
+how often does plan 5 run each check?
+find the item ids inside one audit routine
+read a single routine's cadences before I edit it
+when is routine 2's next fatigue check due?
+open the "Holiday season" review plan, id 8
+I want to run only one item of our checkup routine, so read that routine with its item ids
+the user asks which target cost the saved routine judges by, and I have its number
+get the complete definition of that one routine so I can edit the json and send it back
+what's in routine 6
+open my spring checklist
+routine 7's check dates
+which things does my pet shop checkup look at
+what spending goal is written in schedule 3
+when is the next check due in routine 8
+is worn-out-ads part of my weekly routine number 2
+i set up one checking routine back in may and can't recall what it looks for or how often
+let me read the schedule called slow season, with its budget and the goal i gave it
+i need the number of one particular check inside routine 5, so open that routine for me
+open review plan 3
+checks inside plan 6
+plan 8's target CPA?
+which audits are in the Acme plan, id 12
+check ids for review plan 2 please
+when's the next tracking check due on plan 5
+how often does plan 10 look at fatigue
+need the id of the waste check inside plan 7 so I can fire only that one
+client asked what we audit and how often, print plan 9 with its cadences, budget and target
+someone edited plan 4 last week, show me what's in it now, target mode included
+show one review plan
+look up a review plan by id
+review plan details
+details of review plan 12
+open review plan 7
+
+[review-plan list]
+review plan
+saved review plans
+scheduled report checks
+action points
+weekly account review
+alert when a keyword goes over target cpa
+Analyze Review Plans
+List plans
+review-plan list
+list review plans
+my audit schedules
+all checkup plans
+what recurring account checks do i have saved
+do i have any account audits yet
+which review plans are set up, with ids
+show every audit plan on this account
+how many review schedules are we running
+names of all my saved checkups
+my partner and i both set up account checkups, show me all of them so we can cut the extras
+need to find the number for the plan called Q1 Checkup because i forgot it, show me everything saved
+new here, is there anything already scheduled to look over these ad accounts or do i start from nothing
+our review plans
+saved checkup schedules
+any recurring checks
+do we have any account checkups scheduled?
+which audit routines are saved on this account?
+all review plans with their ids
+is a monthly review already set up?
+what standing checks do we have in place?
+find the id of the pacing checkup plan
+before I set up another routine I should see whether somebody already made one for this account
+I inherited this install and want to know every scheduled checkup that exists on it
+the user mentioned "the plan" but there may be several, so show me each of them by name
+list the checkups
+my checking routines
+any ad reviews scheduled
+did we ever plan regular looks at the ads
+how many checkup schedules do we have going
+which routines did the agency leave behind
+see all my ad checklists together
+i think somebody already made a schedule for looking over the ads, so show me whatever is there
+i run four little shops and want to see whether each of them has its own regular checkup
+before i make another routine i'd rather see the names and numbers of the ones we already have
+all our audit schedules
+which review plans exist
+review plan ids
+do we have recurring account checks set up already
+how many optimization plans are saved here
+show every standing audit across clients
+what's the id of the lead gen review plan
+inherited this install and want to know what scheduled account reviews are already running before adding mine
+I need to pick the right plan to edit, so show them all with names and ids
+is there one plan for the store and one for the app, or did we only save one
+show all review plans
+show my review plans
+what review plans do i have
+which review plans are there
+all my review plans
+
+[review-plan run]
+run review plan now
+which rows to cut or scale
+check my plan now
+Run a plan now
+review-plan run
+Runs the checks on the account's own data now, records each run beside the scheduled ones and answers them:
+The schedule is left as it was.
+do my checkup today
+run check 14 only
+don't wait till monday, check the account right now
+what does checkup 2 say i should cut today
+start plan 5's checks without changing the schedule
+do the waste check from my plan immediately
+run plan 3 and tell me what got flagged
+go through my saved checklist on fresh data
+client call in an hour, go through everything in our plan now and tell me what to cut or scale
+just paused a bunch of keywords, check if plan 1 still flags anything today before the scheduled one
+the weekly check isn't due until friday but spend jumped today so kick off audit 4 right away
+run checks now
+execute review plan 2
+do our checkup today
+don't wait for Monday, run the weekly review now
+start only check 14 from our plan
+go through the account checks right away
+trigger the saved audit and show what to cut
+give me fresh results from the checkup plan
+manually fire our monthly review without changing its schedule
+the meeting is in an hour and I need up to date findings from our routine rather than last week's
+we changed bids this morning, so perform the plan's waste check again on current data
+the scheduled check is not due until next month, but the user wants its verdict immediately
+do my checkup now
+start monday's check early
+run routine 3 today
+go through my ad checklist this minute
+is anything on my checklist wrong right now
+only do the wasted money check from my routine
+check my ads now per the plan
+i have a call with my partner in an hour, so go through our usual checks straight away
+sales fell off a cliff today, please do everything on my regular checklist early and say what to cut
+i just finished writing my checking routine and want to see what it says without waiting for its first date
+run audit plan 3
+fire plan 7 now
+execute just check 14
+don't wait till Monday, do the waste audit now
+which rows to cut today according to plan 5
+go through every check in the Core plan immediately
+client call at 2, kick off plan 9's checks
+CPA blew up overnight, so put the saved audit through its paces right now without moving its schedule
+changed bids this morning and want plan 6 to re-judge the account on fresh data, on demand
+trigger only the fatigue check, id 31, from plan 4 and tell me flagged or clear
+
+[review-plan runs]
+history of scheduled report checks
+when did my review last run
+previous account review results
+Past runs
+review-plan runs
+review plan history
+last month's checkup results
+past runs, plan 2
+what did my weekly checks find before today
+was plan 3 flagged last time it ran
+show earlier results for just check 9
+has the scheduled audit actually been running
+how often did the waste check come back clear
+last 10 results from checkup 6
+want to see if the same campaigns keep getting flagged every week, show me what the plan found over time
+i was away for three weeks, what did the automatic checkups turn up on plan 1 while i was gone
+one of the scheduled checks says failed, i want to look back over that plan's results and see since when
+past review results
+checkup history
+earlier plan runs
+what did last month's scheduled check find?
+has the weekly audit been running as planned?
+previous outcomes of check 9 only
+when did our review plan last get flagged?
+look back at the last 5 checkups
+did any scheduled check fail recently?
+the user missed the last few reviews and wants to know what each one flagged, without running anything new
+I want to see whether the waste check has come back clear several times in a row
+show how the results of our recurring audit changed over the previous dozen times it ran
+earlier checkup results
+last month's check results
+weekly check, any history
+has my routine been finding problems over time
+when was the last time my ads got checked
+show the last ten results from routine 2
+i missed monday's checkup, what came out of it
+i've been away for three weeks and want to read what each of the automatic checkups found meanwhile
+did the wasted money check complain every single week or only once, i want to look back at its history
+my boss asks for proof that we look at the ads regularly, so show dates and results of earlier checks
+last audit results history
+plan 3's previous runs
+waste check's past results
+how often has the pacing check flagged this quarter
+show earlier results for check 22 only
+did Monday's scheduled audit actually go off
+last 10 outcomes on plan 8
+client wants evidence we review their account weekly, pull the record of completed checks on plan 6
+waste was flagged a while back, trying to find which week, so go through the old results of plan 2
+any of our scheduled checks failing lately, look back over what plan 11 logged
+
+[review-plan suggest]
+suggest a review plan
+what should I check every week
+reporting cadence
+review schedule
+Suggest a plan
+review-plan suggest
+Answers the checks a plan for your answers holds, how often each runs and why, where this install does each, and data.draft:
+the body `create` saves.
+--save saves the draft at once.
+what to check weekly
+recommend an audit schedule
+which checks make sense for a saas business
+running google and meta, what routine to follow
+draft a checkup plan from my last 30 days
+how often should i look for ad fatigue
+$20k a month in spend, what needs regular checking
+suggest a plan for lead gen and save it
+i'm new to buying ads and don't know what to look at each week, tell me based on my business
+my problems are wasted spend and bots, target is 40 bucks a sale, what checkups belong on my calendar
+online store, average order 85 dollars, want 3x return, tell me what to review monthly versus weekly and why
+propose review schedule
+recommend account checks
+suggest checkup plan
+what should I be checking, and how often?
+saas on google and linkedin, recommend a routine
+draft an audit calendar from our last 30 days
+which regular checks suit an ecommerce store on Meta?
+worried about bots and wasted money, propose checks
+recommend a review routine for a 15k monthly budget
+the user is new to buying ads and does not know what to check each week, so propose something sensible
+we run lead gen on three channels with a 35 dollar cost goal, so what review cadence would you recommend?
+come up with a yearly calendar of checks for our app business and keep the draft if it looks fine
+what needs regular checking
+how often check ads
+recommend a checkup routine
+i'm new, what should i look at every week
+spending 5000 monthly on facebook, what needs watching
+help me decide which checks my little shop needs
+what do careful advertisers check and when
+no idea what to keep an eye on, so propose a routine for a clothing shop using google ads
+look at how my last month went and come up with a sensible checking schedule for me
+i sell a phone app and worry about fake clicks, which regular checks would you advise and why
+recommend an audit cadence
+which weekly checks, ecom
+review plan for saas
+google plus meta at 80k, what should I audit
+draft me a checklist for catching wasted spend
+propose an account review schedule from our last30 data
+ecom, 4x roas, 95 aov, which checks matter
+new lead gen client on tiktok and linkedin, target 60 CPL, what audits would you put on the calendar
+not sure what to monitor or how often, look at our own data and come up with a sensible plan
+worried about bots, broken tracking and creative wearing out, what review routine covers that, and save it straight away
+what should i be checking in my ad account every week
+make me a routine for reviewing my ads
+suggest an account review schedule
+i run google and meta at $30 a sale, what should i look at and how often
+recommend checks for a shopify store
+review checklist for a saas business
+we sell leads, propose what to monitor weekly and monthly
+what should an agency look over for its clients each week
+weekly checks for a mobile app advertiser
+base the plan on my last 30 days of data
+propose a plan from my own numbers and save it
+plan aimed at a 3x roas with a $70 average order
+how often should i check for wasted spend and tired ads
+i keep overspending by month end, what checks would catch that
+suggest reviews that would spot bot traffic
+i want to know when conversion tracking breaks, what routine catches it
+plan for catching platforms that claim too many sales
+which checks help me decide when to scale
+help me stay on top of split tests, what should i review
+draft a review plan for tiktok, linkedin and microsoft
+budget is 20k a month, how often do i need to review bids
+review routine for customer retention and reporting
+suggest what to watch if one channel starts carrying everything
+i run four other channels besides google, what should my routine cover
+new to paid ads, what do i look at daily versus monthly
+ideas for next year's account review calendar, 2027 dates
+plan in euros for a 15k budget at 22 per lead
+don't save anything, just show me a proposed audit schedule
+
+[review-plan update]
+change how often a review runs
+add a check to my review
+set cpa target for reviews
+edit monthly budget for pacing check
+Change a plan
+review-plan update
+The quick flags read the plan and change only their part:
+--check adds a check or changes its cadence, --remove-check drops one (with its runs).
+--plan/--file replace the plan whole:
+a check sent with its id keeps its runs and schedule, one left out is deleted.
+change review plan target
+add fatigue check monthly
+rename checkup schedule 2
+make the waste check monthly instead of weekly
+drop the bots check from plan 4
+raise the cpa goal on checkup 1 to 55
+account checkup 3's budget is now 60k monthly
+switch plan 2 to a 2.5 roas goal
+take the monthly budget off plan 6
+weekly checks on audit 5 are too much noise, move them all to once a month but keep the rest
+we're adding tests to the routine, put a quarterly tests check into the plan we already have, number 1
+edited the json for plan 8 by hand, replace the saved one with this file, keeping the check history
+edit review plan
+move check to monthly
+drop bots check
+raise the target cpa in plan 3 to 55
+add a pacing check to our existing routine
+rename the checkup plan to "Spring audit"
+our budget grew to 60k, tell the review plan
+switch plan 6 from cpa to roas 4
+make the fatigue check weekly instead of quarterly
+the current routine nags us about retention, which we do not track, so take just that check out of it
+I edited the exported plan json by hand and want it to replace what plan 7 holds
+the saved schedule is mostly right, but overspending should be looked at every week rather than once a month
+check weekly, not monthly
+add fake clicks check
+raise my routine's budget
+stop looking at worn out ads in routine 2
+my goal is $25 now, fix the plan
+rename the spring checkup to summer checkup
+we have no fixed budget now, take it off
+the routine i made is fine but i'd like it to also look for broken tracking every three months
+once a month turned out to be too slow for spotting wasted money, so make that check happen every week
+i wrote a new checklist in a file and it should take the place of what routine 6 has
+plan 4 target: 32
+make fatigue check monthly
+plan 6, drop bots
+raise budget on review plan 3 to 90k
+add a weekly pacing check to plan 7
+rename audit plan 5 to Holiday Push
+switch plan 9 from cpa to 3.5 roas goal
+client cut spend to 25k a month, so the budget in their saved review plan needs to follow
+weekly claims audits are overkill, make that one quarterly in plan 8 and leave the rest alone
+replacing the whole of plan 2 with the json I edited, check ids kept so history survives
+edit a review plan
+update a review plan
+change a review plan
+modify a review plan
+edit review plan settings
+rename a review plan

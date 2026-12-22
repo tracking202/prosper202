@@ -1,0 +1,727 @@
+[landing-page check]
+check my page
+is the tracking code installed
+verify the code is on the page
+Check that a landing page carries its tracking code (Setup > Get LP Code's Check my page)
+landing-page check
+The answer says what was found:
+The answer is kept, and Setup > Landing Pages shows it beside the page.
+Only public addresses are fetched.
+Code a tag manager adds after the page loads is not seen.
+The command exits 0 whatever was found;
+read `found` or `status` under --json.
+A page checked in the last 30 seconds is answered from that check (`fetched:
+false`, with `fetch_again_in_seconds`) rather than fetched again.
+Each API key may have 10 pages fetched a minute;
+past that the server answers 429 and the error says when to try again.
+Accepts the internal landing_page_id, or the public id the code carries (lpip=).
+Needs a role with access_to_setup_section;
+a read-only key may run it.
+is my page tracking
+check lp 12 code
+tracking script installed?
+did my dev paste the tracking script right
+no clicks from my advertorial, is the script there
+does landing page 8 have the right snippet
+make sure our quiz page has our own code
+look at the live site, is tracking on it
+is my quiz using the old landing.js still
+i pasted the script on the new advertorial, look at the url and tell me if its found
+moved the quiz to webflow last night and clicks stopped, is the tracking snippet still on it
+i copied a page from another campaign so it might have the wrong ids code in it, check number 23
+is the code installed
+verify landing page tracking
+script missing on page?
+look whether our snippet is on lander 14
+no clicks from the presell, is its script there
+did the web developer paste our script correctly
+fetch the live advertorial and look for our javascript
+does lander 31 hold another lander's snippet
+confirm the advertorial kept our script after the redesign
+the site was rebuilt last night and i want to be sure our script survived on the presell
+the client swears they added our snippet to the quiz, please have the server look
+visits to landing page 9 went to zero, find out if the code got commented out
+page set up right?
+did pasting snippet work
+page missing the snippet?
+i pasted the snippet, is it there
+nothing is counted, is my page missing something
+page was redesigned, is the counting bit still in
+look whether page 6 online is hooked up
+i copied that bit of code into my wordpress site but have no idea if it worked, go and look
+the page shows zero visits though friends opened it, is the snippet absent or from another page
+before i pay for ads tonight, visit our welcome page and confirm that the counting script is really in there
+lander 12 pixel there?
+verify lp code installed
+lander 30 not tracking
+did the dev paste our script on page 8
+lp shows zero clicks, is the tag even there
+make sure the presell carries the right tracking snippet
+page 19 might have another lander's code in it
+client's dev swears the script went live on their quiz page, fetch it and prove it
+moved hosting last night, confirm lander 44 still loads our tracker and not the old domain's
+about to push 5k a day to this advertorial, does its html have our tag or is it commented out
+
+[landing-page code]
+landing page code
+landing page tracking script
+lp code
+Setup Get LP Code
+Print a landing page's tracking code (Setup > Get LP Code)
+landing-page code
+Prints what Setup > Get LP Code hands out for the landing page:
+the script to put above </body> of the page visitors arrive on, and the ways out to the offer.
+A simple page (landing_page_type 0) links out to its own campaign:
+an outbound link (go.php?lpip=), a PHP redirect page, or a JavaScript redirect page.
+An advanced page (landing_page_type 1) links out to each offer you name, in order:
+The links are scheme-relative (//host/...), as the page writes them, so they work on an http or an https landing page.
+Accepts the internal landing_page_id, or the public id the code carries (lpip=).
+Needs a role with access_to_setup_section.
+get lp code
+script for my lander
+landing page snippet
+what do i paste before the closing body tag
+code for landing page 14
+outbound link for the button on my presell
+give me the php redirect page for lp 9
+need the html my web guy has to add
+links for a page promoting campaigns 3 and 8
+built a review site with three offers, i need the tracking js plus an out link for each one
+wordpress person is asking what script goes on our advertorial so visits get counted
+the buy now button on our quiz needs to go through the tracker, which link do i put there
+landing page 8 code
+get the tracking snippet
+lp javascript
+what do i paste above the closing body tag
+outbound link from the presell to the offer
+php redirect page for landing page 25
+snippet for a presell with campaigns 12 and 15
+send my web developer the script for lander 27
+which href should the presell's buy button use
+the advertorial is ready in wordpress and now i need the script plus the button link for it
+page 40 promotes two offers and one redirector, print everything that has to go into its html
+i must hand the freelancer whatever makes our quiz page report its visitors to prosper202
+page snippet to paste
+snippet for my page
+bit before body ends
+what goes on the page to count visitors
+how do i make my page's button count
+text to paste onto the quiz page
+what goes behind each of my page's buttons
+i have a page on squarespace and was told to add something so visits are recorded, what is it
+the developer lost the piece of script for our sleep tips page, print it again so i can mail it
+which special address should my order now button have so people leaving page 14 are followed to the shop
+lp script for 12
+snippet for the advertorial
+CTA link, lander 30
+outbound go.php link for presell 8
+multi-offer lander click-out links for campaigns 4 and 9
+js redirect version of the click-out, lander 21
+dev is building the listicle and wants the embed plus one exit url per offer, three offers in order
+how do i send lander clicks to a rotator, page 17, redirector 6, give me the links
+unbounce page needs our tracking tag, hand me the exact html for that lander
+
+[landing-page create]
+add a landing page
+new landing page
+new pre-sell page
+Create a new landing-page
+landing-page create
+add my presell
+create advanced lp
+put https://sleepbetter.example.com/quiz in as a lander
+i made an advertorial, add it to campaign 40
+set up a page that promotes several offers
+save my new bridge page url in the tracker
+add keto-story.example.com, call it Keto Story v2
+register a second page for the solar campaign
+just finished a listicle with 5 offers, i need to put it in here before i get the script
+testing a new angle for the insurance offer, add example.com/save-now under campaign 72
+the designer sent the quiz and it isnt in the tracker yet, name it Quiz B under campaign 18
+register a presell page
+new campaign 73 lander
+save https://reviews.example.com/air-fryer as our presell
+we built an advertorial, put it into the tracker
+set up an advanced lander that promotes several offers
+enter our quiz funnel under the keto campaign
+make a record for our second advertorial variant
+another presell called Sleep Quiz, please store it
+the copywriter finished a review article and i need the tracker to know about it before we buy clicks
+create the pre-sell page for campaign 119 and include the exit page address people see afterwards
+there is no presell for the solar offer yet, so add one named Solar Savings with its url
+i've built another page
+add my quiz page
+save sales page address
+we have another welcome page, put it in
+the page people see before the shop is example.com/start
+start keeping track of a page at example.com/dogs
+add a page that promotes four offers
+my designer finished the article people read before the shop, enter it here under the name sleep story
+our ad currently goes straight to the shop and i'd rather show an explainer first, it's at example.com/why, add that
+i need the new comparison page in the system before making links, it belongs to the mattress offer
+add new presell
+register advertorial url
+new lander, campaign 88
+put example.com/quiz-v3 in the tracker as a lander
+set up a listicle promoting five offers
+new bridge page for the keto offer
+add this lp with an exit pop leave-behind url
+copywriter finished the spanish advertorial, get it into the system under campaign 140 so i can cut links
+we're testing a comparison page that sends to several brands, load it as an advanced type
+direct linking got disapproved on meta, so add a bridge page at go.example.com/health for offer 52
+create a landing page
+set up a landing page
+make a new landing page
+i need another landing page
+add a lander
+new lander
+create a lander
+set up a lander
+make a new lander
+i need another lander
+
+[landing-page delete]
+remove a lander
+drop an old presell page
+take down several landers from tracker
+Delete a landing-page
+landing-page delete
+landing page 9, delete
+remove old lp
+trash presell 12
+take the keto story advertorial out of the tracker
+get rid of pages 14, 15 and 16
+that advertorial is offline, delete it here too
+i added the same lander twice, drop one
+what gets lost if i delete page 30
+remove test page without the confirm question
+domain expired so the review site is useless now, please remove number 27 from my landers
+cleaning up after the solar campaign, all its presells 41,42,44 can be removed for good
+the client asked us to take down his quiz so remove its record, not only change the url
+delete landing page 13
+remove an old lander
+drop three presell pages
+our advertorial is offline, take it out of here
+get rid of the duplicate quiz entry
+what disappears if i erase presell 36
+bulk remove presells 5, 9 and 12 without prompts
+we do not use that bridge url any more
+clear out the test page i saved this morning
+the domain expired, so the advertorial we had on it should no longer be in our setup at all
+preview first, then throw away the two review articles the client asked us to retire
+someone added the same sales page twice, keep number 18 and get rid of number 19
+page is offline, delete
+drop old quiz page
+page 19 can go
+that explainer page is offline now, remove it
+i saved the wrong web page, scrap it
+clear out these five outdated sales pages at once
+get rid of my practice page called test test
+the domain for our old mattress story expired and i don't want that page showing up in the choices
+we have two entries for the same welcome page, remove number 33 and keep the other one as it is
+the client wants their sales page erased from the account, tell me what goes with it, then do it
+kill lander 12
+trash old quiz page
+remove lps 4,5,9
+advertorial got a cease and desist, remove it
+drop presell 33, no confirm
+which links die if lander 20 goes? dry run
+clear out the unused bridge pages by id
+domain expired and the page is gone for good, remove its record from our setup
+facebook flagged that lander's domain, we're never using it again, get it off the account
+purging losers from the Q1 test, eight landers, show the cascade then delete in bulk
+delete a landing page
+remove a landing page
+get rid of a landing page
+delete landing page 5
+erase a landing page
+delete a lander
+get rid of a lander
+delete lander 5
+erase a lander
+
+[landing-page get]
+look up one lander
+find lander by public id
+see the url of one lander
+Get a landing-page by ID
+landing-page get
+Get a landing-page by id.
+Accepts the internal landing_page_id (from `landing-page list`).
+If you pass the public landing_page_id_public (the value in tracking links / the UI), it is resolved automatically;
+use --public to force the public lookup.
+landing page 9 info
+lp 14 details
+page 22 url
+what campaign is presell 31 tied to
+look up the page with public id 7719203
+is landing page 18 simple or advanced
+whats the leave behind url on lander 5
+pull up one advertorials record, id 40
+which lander has lpip 3340917 on it
+there is an lpip number in my link and i want to know what it belongs to, 5582140
+before i edit the quiz, id 26, show me its current address, nickname and type
+a report row only says landing page 33 and i dont know what that is, open that one
+show landing page 24
+one lander's details
+look up page 7
+which url is saved for advertorial 33
+what campaign does quiz lander 16 belong to
+resolve public lander id 48213 from the tracking link
+is presell 28 a simple or an advanced one
+read the record of the presell with id 11
+check the leave-behind address on presell 39
+the snippet on the site carries an lpip number, tell me which of our presells that public id is
+i am about to edit advertorial 21 and want its nickname, url and type as saved right now
+the user gave me a presell id in chat, pull up that one so we talk about the same thing
+open page number 12
+page 8's web address
+one sales page's details
+which address was saved for the sleep story page
+which offer does page 23 belong to
+link contains 7716, which page is that
+show what's on file for our quiz page
+an ad link contains a long page number and i need to know which web page it refers to
+i think someone typed the address of page 41 with a mistake in it, show me what was entered
+is page 15 set up for a single offer or for several, show me how it is saved
+lander 12 details
+url on lp 30
+look up lpip 48291
+which campaign is presell 8 tied to
+is lander 17 simple or advanced
+what leave-behind url is saved for page 21
+public id 773120, which lander's that
+saw an lpip in a competitor's screenshot of our link, resolve that public id to one page
+need the exact saved url of a single lander before i brief the designer, it's number 26
+buyer says page 14 promotes the wrong offer, pull its record and check the campaign id
+show one landing page
+look up a landing page by id
+landing page details
+details of landing page 12
+open landing page 7
+show one lander
+look up a lander by id
+lander details
+details of lander 12
+open lander 7
+
+[landing-page list]
+Setup Landing Pages
+List landing pages (pre-sell pages visitors see before the offer)
+landing-page list
+Lists landing pages (pre-sell pages visitors see before the offer):
+the same records as Setup › Landing Pages.
+which landing pages exist
+my presells
+all bridge pages
+which pages do we have for campaign 40
+find landers on the old domain sleepbetter.example
+whats the id of the quiz lander
+show every advertorial we have set up
+how many landers are in here
+pages with campaign names next to them
+switching domains next week so i need every presell whose url still has getlean.example in it
+the new guy wants to see all the pages we send traffic to before the offer, pull them up
+i forget which number the listicle is, just give me all our landers and ill find it
+all landing pages
+list our presell pages
+landers for campaign 44
+find presells whose url contains keto
+which advertorials does this account have
+give me the id of the sleep quiz presell
+show our advertorials together with their campaign names
+how many bridge sites are saved in the tracker
+do we already have a presell on offers.example.net
+the user says there is a review article somewhere, so go through all of them until i find it
+we are moving domains and i need to know which saved presells still use the former address
+make a sheet of every page visitors see before the offer, with ids and urls
+all pages before checkout
+which pages are saved
+every sales page
+how many explainer pages does the mattress offer have
+which saved pages are on the old domain
+find the number of my quiz page among all
+web pages people see before the shop, all
+i'm taking over the marketing, so show every web page our ads might send people to first
+we're moving away from example.com, so find all the saved pages whose address still has that name in it
+did anyone already add a page about dog food, let me look through what's there before i add it
+all our landers
+presells for campaign 88
+lps on example.com
+which advertorials do we have live in setup
+every page url containing /quiz
+lander ids for the nutra vertical, with campaign names
+how many bridge pages are on file
+migrating domains friday, find each lander still sitting on the old host so i can fix them
+new buyer starts monday, give them the inventory of pre-sell pages and what each promotes
+can't remember which id the listicle has, print the lot
+list landing pages
+show all landing pages
+show my landing pages
+what landing pages do i have
+which landing pages are there
+all my landing pages
+list landers
+show all landers
+show my landers
+what landers do i have
+which landers are there
+all my landers
+
+[landing-page price-test]
+price test results
+which price wins
+which price earns more per visitor
+should i raise my price
+revenue per visitor by price
+price test with refunds
+best price by country
+Read a landing page's split test as a price test: which price wins on revenue per visitor
+landing-page price-test
+The price test verdict:
+which price wins on revenue per visitor.
+For each version the test sends visitors to:
+No call is made before the test has run a week and its prices have 30 buyers each between them:
+verdict.held names the call it leans to.
+plan gives the visitors each price needs to find a --mde difference in revenue per visitor (default 10%), and the days that takes.
+prices_differ says whether the versions sell at different prices at all.
+Without --prices the report shows observed average sales only.
+For a verdict, state fixed prices, one per version the test sends visitors to, in order.
+--segment judges the biggest groups of the test's clicks by that breakdown at the same prices, and says where the pick differs.
+Counts are real clicks (not filtered) unless --show says otherwise.
+Takes the window and the filters every report takes.
+Needs a key with read scope on reports.
+landing page price test
+$39 or $49 lander
+best price lander
+which price on my sales page makes more each
+testing 27 vs 37 on page 12, who wins
+does the cheaper version of our lander earn more
+is $59 or $79 making more on my lander
+did $24 win on lander 20 after refunds
+page 20 shows 3 prices 19,24,29, which to keep
+half of visitors to my advertorial see $89 and half see $119, which one leaves me more money
+product costs me 14 so tell me which of the $45 and $55 versions of lander 16 is better
+fewer orders on the $97 version of our lander but theyre bigger, so whats the verdict by revenue
+page price test winner
+lander 15, best price
+29 or 37 dollars?
+which price variant of the sales page earns most
+does charging more on our presell pay off
+earnings per person for each amount our advertorial shows
+compare 19 and 24 after refunds on lander 8
+is it safe to keep 59 on the presell
+who wins, 9.99 or 14.99, on the order form
+half the people on our presell see 47 and half see 67, which should we charge
+fewer people bought when the advertorial asked for more, but did we still make more money per person
+the user wants to settle pricing on landing page 30, give a verdict that counts returned orders
+page's best price
+39 better than 29?
+higher price pay off?
+half my page's visitors saw 20, others 15, verdict
+at 99 fewer buy, do we earn more
+which course page amount makes most per visitor
+with its refunds, does the expensive price still win
+i've been showing two different prices for the same ebook on one page and need to know which to keep
+each box costs me 8, so out of the three prices on page 11, which leaves the most money
+i raised the price for some visitors to my sales page, am i losing or making money by it
+$29 vs $39 lander
+lp 12 pricing verdict
+best price, order page
+which sales page price earns most per visitor
+page 30 at 19, 29, 49, who wins?
+refund heavy at the high price, still worth it?
+product costs me 8, which lp price nets more
+sales page shows two price points in the variants, tell me which leaves more money after refunds
+DTC client's testing 59 against 79 on lander 41, revenue per visitor and how sure we are
+aov went up with the higher price but CR tanked, settle it for page 18, mobile only
+which price is winning
+$29 or $39: which earns more per visitor
+read my pricing test
+did the higher price make more money overall
+results of the price test on landing page 8
+are we losing money by charging 49 instead of 59
+price test result by country
+does the best price differ on mobile and desktop
+which price works best for each traffic source
+price test split by browser
+compare prices per ad account
+should iphone visitors see a different price than android ones
+what price suits each state
+three prices, 19, 24 and 29, tell me which to keep
+include my $6 cost per sale when picking the price
+how many more visitors before i can call the price test
+call the price test at 90% confidence
+find a 5% difference in revenue per visitor between prices
+is it safe to keep the cheaper price
+what do i lose if i stick with $99
+revenue per visitor for each price
+refunds counted, which price really won
+price test for the last 30 days only
+fewer people buy at the high price, but is it still better
+have the prices got enough buyers yet
+buyers and refunds at every price point
+price experiment outcome for US visitors
+does charging more hurt us, going by the test on the supplement page
+
+[landing-page split-test]
+split test results
+a/b test results
+ab test results
+which variant is winning
+is my split test significant
+statistical significance
+chance to beat control
+sample ratio mismatch
+how long to run a split test
+is the split test done
+Read a landing page's split test: which variant is ahead, how sure, and how much longer it needs
+landing-page split-test
+A landing page's split test (Setup > Landing Pages > Split test), read from its clicks by the variant each visitor was shown (the click's C4), from GET /landing-pages/{id}/split-test.
+For each version, the chance it really converts best and the conversion rate given up by keeping it if it does not (expected loss);
+for each challenger, its lift over the control with a range, the chance it beats the control, and a sequential test that stays right however often the test is read;
+a sample ratio mismatch check (did traffic split as the weights say);
+how many more clicks and days would find the smallest difference worth finding;
+and, when the versions earned in one currency, revenue per click compared the same way.
+verdict.summary says it in one sentence.
+No call is made before the test has run a week and has 30 conversions a version between them, and the summary of a held call quotes no chance.
+A version is the clicks that reached it in the window;
+a version with weight 0 is listed and not compared.
+A conversion is a click that kept a sale (one refunded in full does not count).
+Counts are real clicks (not filtered) unless --show says otherwise.
+Takes the window and the filters every report takes (all time when no window is given);
+a landing page's test counts from when its variants or weights were last set (counted_from).
+--confidence is how sure a verdict must be (a percent, default 95);
+--mde the smallest difference worth finding (a percent of the control's rate, default 10);
+--control the version compared against (default the first).
+--metric click_throughs compares clicks out to the offer instead of conversions.
+Needs a key with read scope on reports.
+page split test results
+headline test winner
+lander 12 winner
+is the new headline on my lander really better
+which version of the quiz converts best
+do we have a winner on lander 9 yet
+how sure is it that headline b wins
+page test by click throughs instead of sales
+are the visitors split evenly between my page versions
+ran the red button against the green button on our quiz for two weeks, was there a real difference
+version c looks 30 percent better but only has a few sales, can i trust it on lander 17
+compare each version of our advertorial to the original for mobile visitors only, last30, and tell me when to stop
+lander test results
+which headline is winning
+page 18 variant performance
+is version b of the quiz truly better
+can i call the test on landing page 26
+did both advertorial versions get equal traffic
+judge the lander variants by click-throughs instead of sales
+how much longer must the advertorial test run
+chance the new hero image beats the control
+we show two versions of the presell and the user asks which one turns more visitors into buyers
+the red button looks 12 percent better so far, is that real or could it be noise
+read the experiment on lander 35 for mobile visitors only and say how certain the leader is
+which page version wins
+new headline beating old?
+finished comparing pages yet?
+half see a red button, does it sell more
+is page 7's version b better or just lucky
+did the photo change on our welcome page help
+how many days until my page's versions are decided
+half of the visitors saw a shorter copy of my sales page, did more of them buy
+my husband likes the first design and i like the second, let the visitors decide, which one persuades more people
+only looking at people on phones, which look of page 18 gets the most orders and how sure are we
+headline test, lander 12
+hero b or a
+lp 30 winner yet
+did the new above the fold beat control
+page 8, which variant has better offer CTR
+sample ratio off on lander 21's test?
+safe to kill variant c on the advertorial
+designer's shorter form is up two points after nine days on page 17, is that real or noise
+running video hero against static on the quiz lander, chance the challenger wins and clicks left to go
+judge page 26's variants on click-throughs not sales, offer converts too slowly to wait on
+who is winning my split test
+is variant B really better
+a/b test results for landing page 4
+how sure are we about the new headline version
+how many more days does the test need
+can i stop the split test yet
+did the page test find a winner
+check whether traffic split evenly between the two page versions
+compare all versions against the original
+use the long form page as the control and compare the rest
+results at 99% confidence
+accept a winner at 90 percent sure
+which version sends more people through to the offer
+click through rate of each page variant, with odds of being best
+only care about lifts of 20% or more, is there one
+revenue per click for each version of the page
+split test numbers for mobile visitors only
+how is the test going since last monday
+which lander variant converts best on facebook traffic
+the test has run three weeks, is the difference real or noise
+chance that the challenger beats the current page
+what do i give up by just keeping version A
+did the video version lose
+include filtered clicks in the split test results
+conversions per variant for visitors from Germany
+sales page experiment, what's the verdict
+three versions of the quiz page are running, which one pulled ahead
+lift of the red button page over the old one
+
+[landing-page test-plan]
+when can my split test end
+landing page test end date
+is my split test big enough
+Size a landing page's test
+landing-page test-plan
+A landing page's split test (Setup > Landing Pages > Split test) sized from its own clicks, from GET /landing-pages/{id}/test-plan:
+--baseline, --visitors-per-day and --start replace what it measured;
+A test plan says how big a split test has to be before it starts:
+With --end it checks the power at that day (power_check);
+with clicks already in, how far along it is (progress, by the version furthest behind).
+The visitors are what the split test results need to call the lift at --confidence (default 95) with --power (default 80):
+their sequential test, read as often as you like, two-sided, challengers sharing the confidence (Bonferroni), no call before a week and 30 conversions a version (settings.rule).
+Over 4 weeks is status warn, over 8 bad:
+long tests drift with seasons and cookie loss.
+Takes the window and filters every report takes (all time when no window is given);
+counts are real clicks unless --show says otherwise.
+--metric click_throughs plans for clicks out to the offer.
+Needs a key with read scope on reports.
+size my page test
+lander test length
+visitors needed, two headlines
+how long to run two headlines on my lander
+do i have enough traffic to test my lander
+can the test on page 14 end by 2027-01-31
+how many people should see each lander version
+headline test cost at 60 cents a visitor
+how close to done is lander 6s experiment
+want to try a new hero image on my advertorial, it gets 500 visits a day, how many weeks
+my lander converts at 3.2 percent and i only care about 15 percent lifts, how much traffic is needed
+if i cut the lander 18 experiment short next friday what difference could it still detect
+size my lander test
+visitors needed per variant
+page test duration
+when will the test on landing page 17 finish
+does the quiz get enough traffic to compare headlines
+visitors needed to detect a 20% lift, lander 6
+can the headline experiment end by 2027-02-14
+budget for the advertorial experiment at 0.60 a click
+plan sample size with 90 percent power, page 41
+we want to try a new headline on the presell, tell me upfront how many weeks that will take
+only 500 people a day see our presell, so what improvement could we even notice in a month
+before promising the client an answer, estimate how much traffic each version of the advertorial has to get
+how long comparing pages
+visitors needed before deciding
+page comparison, one week?
+how long should i try another page headline
+with 80 visitors daily, can i compare page designs
+can my page designs be judged before christmas
+what will comparing three page versions properly cost
+i'm showing two designs of my welcome page and don't want to stop too soon, when is fair
+only an improvement of 25 percent or more matters to me, how many people must see each page version
+page 9 is already being shown in two versions, how far along and which day is it finished
+lp test size
+how long, headline test
+lander traffic per variant
+is 400 visits a day enough for page 30
+earliest stop date, hero test on lander 8
+price up the test at 1.20 per visitor
+three variants, 3.2 baseline, 20 percent lift, how long?
+client wants a new advertorial tested by the 15th, will page 41 have enough power by then
+before i build four variants of the quiz page, how many visitors does each need at our CR
+low volume lander, can we run a test at all or should i aim for bigger lifts, id 19
+how many visitors does my landing page test need
+how long to run the landing page split test
+sample size for the page variants we're testing
+landing page test: how big a sample to detect a 5% lift
+is there enough traffic to a/b test this landing page
+is my page test going to have enough data by january 31
+days needed to split test the presell page at 400 visitors a day
+what lift could we catch if the page test ends in two weeks
+how much would testing this landing page cost at 60 cents a visitor
+plan a landing page test with 90% confidence
+90 percent power for the page test, how many clicks per version
+size the page test on clicks out to the offer rather than sales
+finish the landing page test sooner, what are my options
+baseline is 2.8 percent, how many visits per page version
+visitors required per variant on the lander, only counting mobile traffic
+how many weeks for a 20% improvement on page 15
+landing page experiment length using last 30 days of traffic
+would testing click-through on the advertorial be quicker than testing purchases
+minimum detectable lift for the lander test
+smallest improvement worth testing on the checkout page and what it takes
+do I need more traffic before splitting landing page 22
+plan the headline page test using facebook visitors only
+three landing page versions, how many people per version for 99% certainty
+is the lander test too long, will it take more than 8 weeks
+sizing for a lander test in germany only
+
+[landing-page test-plan | landing-page split-test]
+when can I stop the test on landing page 8
+how far along is the test on our quiz page
+the page test started december 3, when does it end
+
+[landing-page update]
+change a lander url
+rename a lander
+point lander at another campaign
+swap the presell page link
+Update a landing-page
+landing-page update
+modify my landing page
+change lp url
+change presell nickname
+the quiz moved to a new domain, fix it
+switch page 22 to campaign 51
+make page 7 an advanced one with many offers
+the address on our advertorial is wrong, correct it
+call lander 30 Solar Quiz v3 instead
+remove the leave behind url from lander 16
+went from http to https and the quiz still has the old address in the tracker, change it
+campaign got replaced so the bridge page number 19 should belong to campaign 84 now, same page otherwise
+added a leave behind page for exit traffic, put example.com/last-chance on page 12 please
+rename landing page 10
+change the lander url
+switch lander's campaign
+the advertorial has a new address, correct it
+landing page 32 should become an advanced one
+fix the nickname of our quiz presell
+remove the leave-behind url from advertorial 19
+point the saved presell at the https version
+assign presell 27 to a different offer
+we moved the site to another domain, so presell 14 needs its stored address replaced
+the advertorial was filed under the wrong offer, put it with campaign 203 and keep everything else
+call the presell Spring Sales v2 in the tracker so the team can tell it apart
+my page moved
+correct page 5's address
+rename the quiz page
+new domain, so change the sleep story page address
+i mistyped my sales page address, correct it
+page 22 should go with the pillow offer instead
+switch the welcome page to three offers now
+our website moved to https and the saved address of the explainer page is still the old one, change it
+when people leave my article another page should open behind it, add that to the existing page
+rename page 30 to something the client understands, like spring guide, and leave the rest of it alone
+lander 12 new url
+rename lp 30
+swap leave-behind, page 8
+presell moved to https, fix its saved address
+repoint the advertorial at campaign 140
+convert lander 21 from simple to multi-offer
+blank out the exit page on lander 17
+domain got flagged so we cloned the quiz elsewhere, change the url on 26 and keep its stats
+naming is a mess, call page 14 keto-us-listicle-v2 like the rest of the landers
+offer got pulled, that bridge page should now belong to campaign 203, edit the existing one
+edit a landing page
+update a landing page
+change a landing page
+modify a landing page
+edit landing page settings
+rename a landing page
+edit a lander
+update a lander
+change a lander
+modify a lander
+edit lander settings

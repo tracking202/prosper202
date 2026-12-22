@@ -1,0 +1,583 @@
+[ppc-network add-chatgpt-ads]
+add chatgpt ads
+set up chatgpt ads
+openai ads traffic source
+chatgpt traffic source
+Add ChatGPT Ads as a traffic source, with an account and its variables
+ppc-network add-chatgpt-ads
+Makes the traffic source ChatGPT Ads, an account on it, and the custom variables campaign_id={campaign_id} and ad_id={ad_id} that Ads Manager fills in.
+Safe to run again:
+an account that already has the ChatGPT Ads source gets no second one, only what it lacks (an account, either variable);
+nothing you changed is touched.
+the destination URL and the tracking template to paste into Ads Manager.
+track openai ads
+buying inside chatgpt
+i want to track what i spend on chatgpt
+start tracking ads inside chatgpt
+make chatgpt ads a traffic source with its variables
+how do i get openai's platform in here
+set up campaign_id and ad_id tracking for chatgpt ads
+get my tracker ready for chatgpt advertising
+just got into the openai beta and need it in here with everything filled in so my clicks get tracked
+can prosper202 do chatgpt ads in one step so i don't have to make the source and account by hand
+i think i half set up chatgpt before, run the setup again and fill in whatever is missing
+add chatgpt ads source
+set up openai advertising
+track chatgpt ads
+we are starting to advertise with openai, prepare everything
+make chatgpt a traffic source with its variables included
+get prosper202 ready for advertising on openai
+i want openai's id macros recorded on every visit
+one step setup for openai's paid placements
+does the tracker have a ready-made preset for openai?
+the client got access to advertising in chatgpt, and i want the source and both id variables made at once
+my chatgpt ads source is missing its ad_id variable, so run the setup again to fill in what it lacks
+before generating links for our first openai promotion, the tracker needs that whole channel to exist with everything it passes
+i'm advertising inside chatgpt
+get openai ads ready
+add chatgpt's own ads
+i bought ads in chatgpt answers, prepare this
+set up everything needed to follow visitors from chatgpt
+do the whole chatgpt advertising setup at once
+half my chatgpt ad setup is missing, finish it
+i just got access to put ads in chatgpt and don't know what this tracker needs, do it
+people will soon come from ads in chatgpt conversations and i want to know which ad each one saw
+i tried adding openai's ads by hand and forgot the ad number bits, can you complete it without doubling it
+prep for ChatGPT ads
+OpenAI ads source setup
+ChatGPT placement tracking
+got into OpenAI ads beta, make the source
+wire campaign_id and ad_id tokens for ChatGPT ads
+buying inside ChatGPT now, get source and account built
+fill in what's missing on my ChatGPT ads source
+first ChatGPT buy goes live Thursday, build the traffic source with the right macros so ad level data comes through
+someone on my team half built the OpenAI source, run the built-in setup so the account and variables exist
+testing ChatGPT as a channel next to Google, one shot setup of the source with an account under it please
+
+[ppc-network create]
+add a traffic source
+new ad network
+add an ad network
+Create a new ppc-network
+ppc-network create
+add traffic source
+new source called snapchat
+create traffic network "taboola"
+i'm starting on tiktok, add it as a source
+add reddit ads to my traffic sources
+need a place to track pinterest traffic, make one
+register propellerads as a new network
+put bing in as a brand new traffic source
+where do i add another ad network
+trying out newsletter sponsorships next month so i need a separate source named "newsletters" to track them
+about to buy pops from a network i never used before, get zeropark into the tracker first
+fresh install, nothing in it yet, let's begin by adding google as where i buy clicks
+new source called mgid
+create taboola network
+we started buying on tiktok, add it as channel
+set up a place to file our reddit ads
+put outbrain in the tracker as a new network
+i need to track a push network not listed
+register pinterest among the platforms we buy from
+how do i enter propellerads as somewhere we advertise?
+the buyer opened his first campaign on kuaishou, and that platform does not exist in our setup, so make it
+an account must sit under a source, and there is none for quora, so i will make that parent first
+we send our own newsletter traffic through the tracker too, so make a source named email list for it
+i'm starting on reddit
+add pinterest as option
+new advertising place
+i'm about to buy visitors from outbrain, add it
+quora isn't in the choices, put it there
+we advertise in a newsletter now, add that place
+make an entry for the podcast we're sponsoring
+i've only used google until now, but next week i start with snapchat and it isn't one of my options
+the little forum where i'm paying for a banner should show up as its own place people come from
+i can't pick x when making a link because it doesn't exist here yet, so add it by name
+add Zeropark source
+new source: MGID
+set up Kwai
+starting on push, get RichAds in as a source
+buying Snapchat now, it's missing from my source dropdown
+need Reddit alongside Meta and Google in the tracker
+new DSP seat with Epom, register it by name
+client is adding Pinterest and I need that platform in the tracker before I hang accounts off it
+testing native on Dianomi for a finance offer, it does not exist in our sources so put it in
+we got a direct buy with a newsletter publisher, call the platform Morning Ledger and add it
+new traffic source
+create a traffic source
+set up a traffic source
+make a new traffic source
+i need another traffic source
+create an ad network
+set up an ad network
+make a new ad network
+i need another ad network
+
+[ppc-network delete]
+remove an ad platform
+drop a traffic source entirely
+get rid of an ad network
+Delete a ppc-network
+ppc-network delete
+delete traffic source 6
+remove old ad network
+get rid of zeropark
+i quit using outbrain, take that source out
+delete sources 4, 7 and 11 together
+drop the duplicate facebook traffic source
+what would i lose by deleting the bing source
+clear out networks we never buy from anymore
+remove the test source i made yesterday
+we stopped buying push traffic last year and i don't want that network showing up when i make links
+someone added tiktok twice, erase the second one, id 19, no need to ask me
+check what's attached to the mgid source, accounts and stuff, before i wipe it out, dry run please
+delete traffic source 11
+remove the bing network
+drop unused ad platform
+we quit buying on zeropark, take it out
+get rid of the duplicate facebook source, id 27
+erase two traffic sources we never used
+what would be lost by removing the snapchat source?
+clear out platforms 4, 8 and 15 together
+the source named "test" should be gone
+yahoo gemini closed years ago, and it still clutters our list of ad platforms, so remove it from the tracker
+i created the wrong platform a minute ago, id 42, and nothing uses it, so take it out without prompting
+before removing revcontent as a source, preview which accounts and links hang off it so that the user can decide
+we quit using yahoo
+remove the banner place
+drop outbrain from choices
+we stopped buying visitors from revcontent, take it out
+i added linkedin twice, get rid of the second
+snapchat never worked, remove it from the options
+throw out places 6 and 7, never used
+the newsletter we sponsored shut down so it shouldn't be offered any more when i make a new link
+i typed a nonsense name when i was learning and it still appears among the places i advertise, remove it
+tell me what disappears if i take taboola out of my places to advertise, then i'll decide
+drop PropellerAds
+remove source 12
+ditch dead networks
+done with pops, take ExoClick out of my sources
+what breaks if I pull Outbrain off the tracker
+strip sources 7, 8 and 15 in one hit
+two Taboola entries, bin the unused one
+Revcontent banned us for good so I don't want it in the setup any more, check the cascade before removing
+cleaning the source dropdown for new buyers, get rid of the junk platform called test123 without a prompt
+RTB seat closed last quarter and nobody buys there, wipe that network from setup
+delete a traffic source
+remove a traffic source
+get rid of a traffic source
+delete traffic source 5
+erase a traffic source
+delete an ad network
+remove an ad network
+delete ad network 5
+erase an ad network
+
+[ppc-network get]
+show one ad platform
+details of a single traffic source
+look up ad network by number
+Get a ppc-network by ID
+ppc-network get
+show traffic source 5
+source 13 details
+look up network 8
+what's traffic source number 22 called
+which ad network is id 3
+pull up a single traffic source by its id
+open the record for source 17
+tell me what source 40 is
+get info on one traffic network, id 9
+a report only shows ppc_network_id 14 and i have no clue which source that is, look it up
+i need the stored record for traffic source 26, just that one not the whole list
+about to rename source 11, first show me what it's currently saved as
+show traffic source 6
+name of source 31
+look up one network
+which ad platform is network id 19?
+fetch the single source record for number 8
+does traffic source 45 still exist?
+a report shows source id 31, what's it called?
+read back the platform i just made, id 52
+check one platform's entry, number 3, by its id
+a tracker refers to source 22, and i want to tell the user its name, so load that one record
+my last step made a new platform and returned id 60, so read that entry back to confirm the spelling
+the error mentions network 14 not belonging to us, so try to open just that one and see
+what is place 11
+just the reddit one
+name behind source 4
+report says source id 9, which is that
+open the entry for our podcast sponsorship
+is number 3 google or microsoft
+show me that single ad site's record
+the number 17 is on my sticky note, which of the places we advertise is it
+my colleague mentioned entry 5 among the ad sites, pull up that one and nothing else please
+before i change anything on the snapchat entry i want to see how it's saved at the moment
+source 9, which platform
+look up network 27
+ppc network 5 record
+which ad platform is id 18 in my report
+API returned ppc_network_id 33, what's that called
+pull the single entry for source number 21
+name behind traffic network 6
+export shows a source as just 14 and I need to know what it is before I bid up
+script needs to verify that network id 40 exists and is spelled Taboola before pushing accounts under it
+buyer keeps referencing source 11 in Slack, show me that one entry so I know what he's on about
+show one traffic source
+look up a traffic source by id
+traffic source details
+details of traffic source 12
+open traffic source 7
+show one ad network
+look up an ad network by id
+ad network details
+details of ad network 12
+open ad network 7
+
+[ppc-network list]
+traffic sources
+ad networks
+Setup Traffic Sources
+List traffic source networks (PPC networks)
+ppc-network list
+list traffic sources
+all my ad networks
+source ids
+which places am i buying clicks from
+show every traffic source we've set up
+do i already have taboola in here
+what platforms are in prosper202 right now
+google, bing, whatever, show me what's been added
+all sources, every page not just the first
+i inherited this account and want to know what ad platforms have been added so far
+before i add snapchat let me see the ones that exist so i don't make a duplicate
+how many different places do we buy from in here, facebook, bing, native, give me the lot
+which ad platforms exist?
+all our networks
+where are we buying visitors from in this setup?
+i need the id of the taboola source
+is tiktok already added as a platform here?
+print every ad network configured in the tracker
+show the full set of sources, all pages
+what channels has the previous buyer set up?
+before adding microsoft ads i should see whether that platform is already there, so bring up everything we have
+the user says "our native sources", so get the names and ids of all platforms and i will pick
+i am documenting this install for a new hire and need each advertising platform that was entered in setup
+where do i advertise
+everywhere i buy visitors
+is tiktok in there
+which ad sites have i added so far
+what numbers do google and facebook have here
+i forgot which places i set up last year
+show every ad company i can choose from
+i'm new in this job and want to know all of the places the company gets paid visitors from
+the link maker asks for a source number and i don't know any of them, show me what we have
+did we ever add quora or was that only an idea, let me look through the whole set
+all traffic sources
+ad platforms already configured
+network ids please
+do we already have Mgid in the tracker
+rundown of every ad platform we buy from
+need ids for Meta, TikTok and Taboola
+how many sources has this account got
+onboarding a new buyer, show him all the platforms in our setup so he doesn't add duplicates
+writing a script that adds accounts per platform and I need every network's id and name, all pages
+taking over from another agency, which ad networks did they have configured in here
+show all traffic sources
+show my traffic sources
+what traffic sources do i have
+which traffic sources are there
+all my traffic sources
+list ad networks
+show all ad networks
+show my ad networks
+what ad networks do i have
+which ad networks are there
+
+[ppc-network update]
+rename traffic source
+rename ad network
+Update a ppc-network
+ppc-network update
+rename traffic source 7
+fix source name typo
+change "facebook" to "meta"
+my source is spelled "gogle", correct it
+twitter should be called x ads now
+give traffic source 12 a new name
+rename my adwords source to google ads
+relabel the "misc" network as "influencers"
+can i edit what a traffic source is called
+we split bing out from the search bucket, so source 4 should just say microsoft ads from now on
+i typed "test source" when i made it and now it has real clicks, change the label to tiktok us
+want to keep all the history but the network rebranded to teads, so rename it instead of making another
+rename traffic source 5
+fix network name typo
+change source name
+the "facebook" source should be called meta ads
+correct "tabola" to taboola on source 12
+give ad platform 33 a clearer label
+call the google source "google search" instead
+twitter is now x, reflect that in our sources
+edit the title of traffic source 18
+reports show a misspelled platform name, and the fix belongs on the existing source, id 7, without touching its accounts
+we now have two bing buyers, so relabel the present source as bing team a to tell them apart
+the client dislikes our internal nickname for the push source, so give number 26 a name fit for reports
+twitter's called x now
+fix taboola's spelling
+rename the newsletter entry
+i wrote goggle instead of google, correct it
+the podcast changed its name, change ours to match
+make the label say meta instead of facebook
+call place 8 something clearer, like local radio
+bing isn't bing any more, so our entry should read microsoft but keep all the history it already has
+i named it test when i was setting up and now real visitors use it, give it a proper name
+my reports show an ugly name for the forum banner, could it say garden forum there instead
+rename source 16
+Facebook should say Meta
+typo in Taboola name
+source 4 rebranded, Verizon Media is now Yahoo DSP
+call network 23 Google Search instead of AdWords
+fix the spelling on my Outbrian source
+change what source 10 is called to Bing Native
+reports go to the client and one platform is labelled junk pops, give it a presentable label
+Twitter is X now and the client nags about it, relabel that platform in our setup, keep its accounts
+splitting brand and nonbrand, so the existing Google source needs the name Google Brand from here on
+edit a traffic source
+update a traffic source
+change a traffic source
+modify a traffic source
+edit traffic source settings
+rename a traffic source
+edit an ad network
+update an ad network
+change an ad network
+modify an ad network
+edit ad network settings
+rename an ad network
+
+[ppc-network variable create]
+add a traffic source variable
+new tracking token for an ad network
+Add a custom variable to a traffic source
+ppc-network variable create
+add adid variable
+new source parameter
+pass {placement} from taboola
+capture the ad set id from facebook
+add a custom token to traffic source 5
+i need tiktok's creative id in my reports
+make my links carry site_id={site}
+track zone id from propellerads, add the parameter
+set up an extra tracking field for google
+taboola can send the publisher site name and i want it coming through on my links, set that up
+new token for source 8: parameter crid, placeholder {creative_id}, should be called creative in my reports
+reports don't show which widget the click came from, mgid has a macro for it, so add that token
+add custom variable
+track outbrain ad id
+capture the publisher name that mgid's links pass
+i want {campaign_id} from taboola recorded on each click
+make links for source 9 carry adid={ad_id}
+start recording the widget id from native ads
+teach the tracker a new url parameter for tiktok
+our reports cannot tell apart reddit ad sets yet
+the buyer wants stats per placement on source 14, so its links need an extra parameter filled in by it
+reddit can put the post id in the url, and nothing in our setup stores it, so define that there
+add one called creative, with parameter crid and placeholder {creative_id}, to the snapchat source so that we can compare ads
+remember which ad too
+also record ad group
+capture one more detail
+i want each facebook visitor's ad number saved too
+taboola can tell me the website, start collecting that
+get the picture number passed along from pinterest
+add another thing google fills in for me
+the ad company can put the page's name into the link, how do i get that saved here
+i can see that visitors come from meta but not which ad set, make it note that as well
+outbrain gives something in curly brackets for the publisher's name, start storing that with every visit
+add {site_id} on Taboola
+pass creative id through
+new macro for MGID
+want placement in reports, append &plc={placement} to TikTok links
+capture zone id from PropellerAds clicks
+need adset_id tracked on source 3 going forward
+have Outbrain links carry publisher id
+can't whitelist sites because the widget id isn't in my links, make the native source send it as wid
+Kwai has a campaign name token and I need it coming through on every new link from that source
+buyers want to cut by creative on Snapchat, so register crid mapped to their ad ID macro on it
+new traffic source variable
+create a traffic source variable
+set up a traffic source variable
+make a new traffic source variable
+i need another traffic source variable
+
+[ppc-network variable delete]
+drop an extra link parameter
+stop passing ad id in links
+remove a custom url token
+Remove a traffic source's custom variable (new links stop carrying it)
+ppc-network variable delete
+Retires the variable, as the Setup dialog does:
+new tracking links stop carrying it, and clicks already recorded with it keep their values.
+remove variable from source
+delete adid parameter
+stop passing placement
+drop the unused token off taboola
+my links shouldn't include site_id anymore
+take custom variables 14 and 15 off
+get rid of an extra parameter on facebook
+retire the keyword token but keep old clicks' values
+delete the variable i misspelled on source 9
+my mgid links are too long, the widget id one isn't useful so quit adding it
+i added the same creative token twice for tiktok, take the second away without touching past data
+the network doesn't support {device_model} any more, so that token should come off for good
+remove custom variable 8
+drop source parameter
+stop passing siteid
+we no longer want widget id in native links
+take the unused creative token off the outbrain source
+new links should stop carrying the zone parameter
+delete variables 3 and 5 from the push source
+get rid of a tiktok tag i added mistakenly
+retire the placement token but keep past click values
+the taboola links have become too long, and nobody reads the banner size, so take that parameter out of them
+preview taking the keyword match type parameter off our bing source, as i am unsure whether older clicks lose it
+somebody defined adgroup twice on the google source, so the second definition, number 17, has to go
+stop recording ad position
+one detail too many
+take adset off links
+my links are too long, drop the publisher bit
+nobody reads the picture number, stop collecting it
+remove the extra field from new facebook links
+the device thing from taboola is useless, drop it
+nobody uses the time of day field i added to our google links, leave it out in future
+links carry six extra bits and i want five, will older visits keep theirs if i drop one
+the ad company stopped filling in that blank, it shows up as brackets, so quit asking for it
+drop {gender} macro
+stop passing utm_junk
+retire variable 34
+links too long, take zone param off MGID
+source dropped {bid}, pull it from new links
+remove 18 and 19 from Taboola's tokens
+don't need device model on TikTok links any more
+policy team says no age data in URLs, take that parameter off the Meta source but keep past clicks' values
+the platform killed the matchtype token and it comes through blank, get it out of future tracking links
+two macros on the push source carry the same thing, get rid of the second and leave the first
+delete a traffic source variable
+remove a traffic source variable
+get rid of a traffic source variable
+delete traffic source variable 5
+erase a traffic source variable
+
+[ppc-network variable list]
+which extra parameters do links carry
+show url tokens for a source
+custom tracking parameters per ad platform
+List a traffic source's custom variables
+ppc-network variable list
+custom variables on source
+taboola parameters
+which macros are set
+what extra parameters does facebook pass us
+which macros are set up for google
+show the custom fields for traffic source 12
+is the ad id token already on tiktok
+need the variable ids for the mgid source
+what tokens get tacked onto my outbrain links
+i'm making links for a new buyer and want to know which tokens get filled in automatically for bing
+not sure if we're capturing placement on native, show the parameters and placeholders outbrain has
+before adding another token let me see the ones the bing source already carries with their names
+list source variables
+taboola's url parameters
+custom variables, source 10
+which parameters does tiktok put in its links?
+what extra values do we collect from mgid clicks?
+is google already set to record the ad group?
+show the tokens configured on traffic source 24
+i need the variable ids for the outbrain source
+see what placeholders our push provider fills in
+clicks from revcontent arrive without a widget, so i want to check which parameters are defined for that platform
+before defining a creative id for snapchat, look at the ones it has so that i avoid adding it twice
+the user asks what we can break native clicks down by, so read all the parameters set on that platform
+extra details we capture
+what facebook passes along
+fields on source 3
+which details do we save from google visitors
+is the ad number already being collected from tiktok
+what are those extra pieces in my pinterest links
+show every added field for that ad site
+my link has things like adid and placement at the end, i'd like to know which ones we set up
+before i ask for another detail from outbrain, let me see everything we're already picking up from them
+i need the number of the field holding the ad set, show them all for facebook
+Taboola tokens configured
+macros on source 8
+params MGID passes
+are we capturing site id on Outbrain
+what does each TikTok link carry besides the tid
+variable ids for the Meta source
+see all tokens mapped on the push network
+site report is blank for native, check which macros we have registered on that source and what fills them
+before I add creative ID to Snapchat I want to see what is already passed so I don't double up
+handing link specs to the client's trafficker, give me every parameter and placeholder defined on our DV360 source
+list traffic source variables
+show all traffic source variables
+show my traffic source variables
+what traffic source variables do i have
+which traffic source variables are there
+all my traffic source variables
+
+[ppc-network variable update]
+rename a custom link parameter
+change the ad id macro
+fix a wrong url token
+Change a traffic source's custom variable
+ppc-network variable update
+edit source variable
+change placeholder to {adgroupid}
+fix wrong token
+my tiktok macro is wrong, should be __CID__
+rename the "sid" variable to site name in reports
+switch parameter from adid to ad_id on variable 21
+correct the placeholder for our taboola site token
+update a custom field on traffic source 6
+creative id shows as literal {crid}, fix the macro
+facebook changed how they spell the ad set macro so the existing token needs the new spelling
+number 33 should show as "placement" in the reports instead of "var3", keep the parameter as is
+i set the token up with the wrong curly braces text, it fills {campaignid} not {campaign}, correct it
+change variable placeholder
+rename custom variable 4
+fix source parameter
+taboola changed its macro from {site} to {site_id}
+the adid parameter should be ad_id on source 11
+relabel c-pub as "publisher" in our reports
+clicks record the literal text {adid}, wrong placeholder
+edit variable 19 so it uses crid
+correct a typo in the token outbrain fills in
+the platform renamed one of its url macros this week, so switch our stored token to the new spelling
+that parameter works, but its label in reports confuses the client, so give the existing one the name "ad set"
+our tiktok clicks show an unfilled macro as the value, so set __CID__ on the variable we already have
+ad number arrives blank
+fix the bracket name
+relabel that extra field
+it says creative, make it read photo
+tiktok renamed their ad id, adjust our field
+i mistyped meta's curly bracket part, correct it
+that field's link part should say pid instead
+the ad site renamed their fill-in code so ours stopped working, how do i change it on the existing field
+the column heading in my report makes no sense to my boss, give that captured detail a friendlier name
+everything arrives as the literal words ad_id in brackets, let me fix how i spelled the existing one
+fix variable 21's macro
+{adid} should be {ad_id}
+rename token label
+Taboola changed {site} to {site_name}, fix the existing one
+param clashes with the lander's own, make it zid
+literal {placement} showing up, correct the placeholder on TikTok
+label variable 40 Widget instead of var3
+clicks arrive with the raw token unreplaced because the case is wrong, edit that MGID parameter to the right spelling
+column header says c_x and nobody knows what it is, change its display name to Creative Size
+the platform renamed its campaign macro last week, swap in the new one on our source, same param
+edit a traffic source variable
+update a traffic source variable
+change a traffic source variable
+modify a traffic source variable
+edit traffic source variable settings
+rename a traffic source variable

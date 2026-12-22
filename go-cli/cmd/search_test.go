@@ -46,7 +46,9 @@ func TestSearchFindsTheCommandForEachTask(t *testing.T) {
 	}
 
 	a = searchJSON(t, "dead links")
-	if !a.GoodMatch || rankOf(a, "p202 campaign check-urls") != 1 || !containsString(a.Results[0].Matched, `command name "check-urls" (for "link")`) {
+	// A dead link is a tracking link or an offer URL: each has its command.
+	r := rankOf(a, "p202 campaign check-urls")
+	if !a.GoodMatch || r == 0 || r > 2 || rankOf(a, "p202 tracker check") > 2 || !containsString(a.Results[r-1].Matched, `command name "check-urls" (for "link")`) {
 		t.Errorf("dead links: %+v", a.Results)
 	}
 
@@ -71,6 +73,11 @@ func TestSearchFindsTheCommandForEachTask(t *testing.T) {
 		t.Errorf("clicks per campaign: try = %q", a.Results[0].Try)
 	}
 
+	// The example the help and the docs give.
+	a = searchJSON(t, "who are my best customers")
+	if !a.GoodMatch || rankOf(a, "p202 ltv customers") != 1 {
+		t.Errorf("who are my best customers: %+v", a.Results)
+	}
 	// --group-by is report breakdown's alias for --breakdown: a flag taking
 	// the same values as one already set is not offered as well.
 	a = searchJSON(t, "Which IP addresses clicked on my keyword 'cheap flights'?")
@@ -158,14 +165,13 @@ func TestSearchQuietPrintsOnlyAConfidentAnswer(t *testing.T) {
 	}
 }
 
-// good_match counts matched words, and a wrong first result matches them too:
-// --quiet also refuses an unknown word and a first result the next all but ties.
+// good_match reads the first result's score alone: --quiet also refuses an
+// unknown word and a first result others are as likely as.
 func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
-		// The command is `change apply`: no command says "approve".
-		"approve staged url change":    "no command mentions approve",
-		"show conversions for a click": "too close to call",
+		"delete the campain campaign": "no command mentions campain",
+		"show clicks":                 "too close to call",
 	} {
 		words := strings.Fields(query)
 		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {
@@ -192,14 +198,14 @@ func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 		}
 	}
 
-	clear := searchAnswer{GoodMatch: true, Results: []searchResult{{Command: "p202 a", Coverage: 1}, {Command: "p202 b", Coverage: 1}}, lead: quietLead}
+	clear := searchAnswer{GoodMatch: true, Results: []searchResult{{Command: "p202 a"}, {Command: "p202 b"}}, share: quietShare}
 	if why := quietRefusal(clear); why != "" {
-		t.Errorf("a lead of %v: want it printed, got %q", quietLead, why)
+		t.Errorf("a share of %v: want it printed, got %q", quietShare, why)
 	}
 	close := clear
-	close.lead = quietLead - 0.01
+	close.share = quietShare - 0.01
 	if why := quietRefusal(close); !strings.Contains(why, "too close") {
-		t.Errorf("a lead of %v: want it withheld as too close, got %q", close.lead, why)
+		t.Errorf("a share of %v: want it withheld as too close, got %q", close.share, why)
 	}
 	close.named = true
 	if why := quietRefusal(close); why != "" {
@@ -322,38 +328,6 @@ func TestSearchTryLineSetsOneFlagPerWord(t *testing.T) {
 	}
 }
 
-// Two commands each ranked first by one ranker and second by the other tie
-// in the fusion. The one that matched more of the query goes first; at equal
-// coverage, the BM25F ranker's first (it weighs a page or phrase named in
-// full); never the one whose name sorts first.
-func TestSearchFusionSettlesATieByCoverageThenBM25F(t *testing.T) {
-	terms := []string{"live", "click"}
-	both := map[string]bool{"live": true, "click": true}
-	one := map[string]bool{"click": true}
-	order := func(summed, bm25f []rankedCommand) []string {
-		var keys []string
-		for _, f := range fuseRankings(summed, bm25f, terms) {
-			keys = append(keys, f.key)
-		}
-		return keys
-	}
-	a := rankedCommand{key: "p202 a", terms: one}
-	b := rankedCommand{key: "p202 b", terms: both}
-	if got := order([]rankedCommand{a, b}, []rankedCommand{b, a}); !reflect.DeepEqual(got, []string{"p202 b", "p202 a"}) {
-		t.Errorf("more coverage should win the tie: %v", got)
-	}
-	if got := order([]rankedCommand{b, a}, []rankedCommand{a, b}); !reflect.DeepEqual(got, []string{"p202 b", "p202 a"}) {
-		t.Errorf("more coverage should win the tie whichever ranker put it first: %v", got)
-	}
-	a.terms = both
-	if got := order([]rankedCommand{a, b}, []rankedCommand{b, a}); !reflect.DeepEqual(got, []string{"p202 b", "p202 a"}) {
-		t.Errorf("at equal coverage BM25F's first should win: %v", got)
-	}
-	if got := order([]rankedCommand{b, a}, []rankedCommand{a, b}); !reflect.DeepEqual(got, []string{"p202 a", "p202 b"}) {
-		t.Errorf("at equal coverage BM25F's first should win, not the name sorting first: %v", got)
-	}
-}
-
 // Search has no fuzzy matching: the askers are mostly agents, which spell,
 // and on their asks edit distance only ever turned a real word into another
 // one ("came" into name, "tmp" into tcp, "404" into 405) and counted it as
@@ -361,20 +335,20 @@ func TestSearchFusionSettlesATieByCoverageThenBM25F(t *testing.T) {
 // or call it something else, or (from a person) it is a typo.
 func TestSearchReportsWordsNoCommandKnowsInsteadOfGuessing(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	a := searchJSON(t, "clicks", "by", "language")
-	if !reflect.DeepEqual(a.UnknownTerms, []string{"language"}) || a.GoodMatch {
-		t.Errorf("clicks by language: unknown %v, good_match %v", a.UnknownTerms, a.GoodMatch)
-	}
-	a = searchJSON(t, "watch", "our", "traffic", "live", "and", "tell", "me", "what", "came", "in")
-	if !containsString(a.UnknownTerms, "came") {
-		t.Errorf("came: unknown %v", a.UnknownTerms)
+	a := searchJSON(t, "clicks", "by", "campain")
+	if !reflect.DeepEqual(a.UnknownTerms, []string{"campain"}) || a.GoodMatch {
+		t.Errorf("clicks by campain: unknown %v, good_match %v", a.UnknownTerms, a.GoodMatch)
 	}
 	for _, r := range a.Results {
 		for _, m := range r.Matched {
-			if strings.Contains(m, `(for "came")`) {
+			if strings.Contains(m, "campain") {
 				t.Errorf("%s matched %q for a word no command has", r.Command, m)
 			}
 		}
+	}
+	// No report has a language: the word is one people use, for other things.
+	if a = searchJSON(t, "clicks", "by", "language"); a.GoodMatch {
+		t.Errorf("clicks by language: a confident answer: %+v", a.Results)
 	}
 	a = searchJSON(t, "campain", "list")
 	if !containsString(a.UnknownTerms, "campain") {
@@ -384,13 +358,17 @@ func TestSearchReportsWordsNoCommandKnowsInsteadOfGuessing(t *testing.T) {
 		t.Errorf("every word known: unknown %v", a.UnknownTerms)
 	}
 
-	stdout, _, err := executeCommand("search", "clicks", "by", "language")
-	if err != nil || !strings.HasPrefix(stdout, "No command mentions: language.\n") {
+	stdout, _, err := executeCommand("search", "clicks", "by", "campain")
+	if err != nil || !strings.HasPrefix(stdout, "No command mentions: campain.\n") {
 		t.Errorf("human form: %v\n%s", err, stdout)
 	}
 	message, _ := searchFails(t, "xyzzy", "plugh")
 	if message != `No command matches "xyzzy plugh": no command mentions xyzzy, plugh.` {
 		t.Errorf("nothing known: %q", message)
+	}
+	// The words around it are no reason to answer.
+	if message, _ = searchFails(t, "how", "do", "I", "xyzzy"); !strings.Contains(message, "no command mentions xyzzy") {
+		t.Errorf("only filler known: %q", message)
 	}
 }
 
@@ -399,8 +377,10 @@ func TestSearchReportsWordsNoCommandKnowsInsteadOfGuessing(t *testing.T) {
 // say import and charge. Only a word the index has is an answer, so a rule
 // never invents a match, and an irregular form stays unknown.
 func TestSearchFoldsInflectionsTheIndexKnows(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	c := buildBM25FCorpus(buildCommandTree(rootCmd))
+	ix := &searchIndex{words: map[string]indexWord{}}
+	for _, w := range []string{"import", "charge", "update", "stop", "copy", "match"} {
+		ix.words[w] = indexWord{}
+	}
 	for word, want := range map[string]string{
 		"imported": "import", // -ed
 		"charged":  "charge", // -d
@@ -411,23 +391,20 @@ func TestSearchFoldsInflectionsTheIndexKnows(t *testing.T) {
 		"came":     "",       // irregular
 		"xyzzyed":  "",       // no base the index has
 	} {
-		if !c.has(want) && want != "" {
-			t.Fatalf("the index has no %q any more; pick another example", want)
+		got, known := foldTerm(ix, word)
+		if !known {
+			got = ""
 		}
-		if got := c.lemmaOf(word); got != want {
-			t.Errorf("lemmaOf(%q) = %q, want %q", word, got, want)
+		if got != want {
+			t.Errorf("foldTerm(%q) = %q, want %q", word, got, want)
 		}
-	}
-	a := searchJSON(t, "imported", "conversions", "import")
-	if !reflect.DeepEqual(a.Terms, []string{"import", "conversion"}) || len(a.UnknownTerms) != 0 {
-		t.Errorf("imported conversions import: terms %v, unknown %v", a.Terms, a.UnknownTerms)
 	}
 }
 
 // A query that is a page, with or without its section, or a phrase, word for
 // word, names that task; a query with a word more or less does not.
 func TestSearchNamesAGroupOnlyWordForWord(t *testing.T) {
-	d := &rankDoc{groups: []searchGroup{{tokens: []string{"landing", "page"}, section: []string{"setup"}}, {tokens: []string{"lp", "code"}}}}
+	d := &commandText{groups: []searchGroup{{tokens: []string{"landing", "page"}, section: []string{"setup"}}, {tokens: []string{"lp", "code"}}}}
 	set := func(w ...string) map[string]bool {
 		m := map[string]bool{}
 		for _, x := range w {

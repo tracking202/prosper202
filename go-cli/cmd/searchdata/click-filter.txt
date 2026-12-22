@@ -1,0 +1,376 @@
+[click-filter get]
+why are clicks filtered
+click filtering settings
+repeat visit window
+Show the click filter's checks, repeat window and address list
+click-filter get
+show click filter settings
+current filter rules
+whats being thrown out
+are clicks from my login ip skipped right now
+are googlebot visits being thrown out right now
+how long before a repeat visit counts again
+which click checks are switched on
+does the same person coming twice count here
+see the full filter setup for user 4
+i changed how we ignore junk traffic last week and forgot what i did, show how it stands now
+my real clicks are lower than facebook says, what rules are throwing clicks out at the moment
+need to know the repeat window and which checks are on before i explain the numbers to a client
+click filter settings
+is repeat filtering on
+current filter setup
+are search engine crawlers being left out right now
+how long until a returning visitor counts again
+which exclusions are active for user 6
+does our own team's traffic get ignored
+tell me how prosper202 decides what to filter
+show the repeat window along with everything else configured
+our numbers are lower than google's, so i want to see which exclusions are turned on
+before touching anything, read out how click filtering is configured on this account
+a colleague asks whether two visits from one ip both count, look at the present configuration
+how are visits ignored
+are repeat visitors blocked
+visitor checks switched on
+how does the system decide a visit doesn't count
+do my own visits get counted or not
+how long before the same person counts again
+are google's robots being left out of my numbers
+my ad company says 500 visits and i see 430, so show me all the settings that throw visits away
+the last person who ran this may have switched off some protection against fake visits, how is it set
+could you show me everything about how visits get ignored in this account, the checks as well as any exceptions
+dedupe window setting
+which checks are on
+filter config
+are we counting repeat clicks right now
+is my own ip being excluded from stats
+how long before the same ip counts as fresh
+does the tracker drop googlebot by default here
+network counts 12 percent more clicks than us, what filtering rules do we have switched on
+took over the install, before changing anything show me the bot and repeat settings plus the ip entries
+what's the filter setup for user 14's account, their click counts look thin
+
+[click-filter list]
+show blocked and allowed ips
+which ip addresses are excluded
+see my ip whitelist and blacklist
+Show the address list: addresses and blocks always counted or always filtered
+click-filter list
+filter address list
+blocked ips
+my whitelisted ips
+which addresses did we say to always ignore
+see all the ips we blocked by hand
+is the client office on the always count list
+show entry ids for the ip blocks we added
+what networks are we always throwing away
+every address with a special rule and its note
+last buyer blocked a bunch of ips and i want to see which ones and why he did it
+can you pull the ips we manually allow or ban, i need to clean them up
+before i add this click farm range tell me if its already in our block list
+blocked ip addresses
+list whitelisted ips
+our filter exceptions
+which ips have we permanently excluded
+show the ips we exempted by hand
+is the client's office exempted already
+every ip range we ban, with its note
+entry ids for the filtered networks
+who did we exclude by hand so far
+someone added ranges for a bot farm last month and i want to see all of them
+i need the number of the entry for 198.51.100.0/24 so i can change it afterwards
+audit the ip blocks and exemptions on user 4's account and check their notes
+our block list entries
+addresses we always ignore
+offices always counted
+is my home internet on the exceptions list
+which computers did we say should never be counted
+show the internet addresses we've marked as click cheats
+is the client's office already among the exceptions
+i was told we keep a list of internet addresses always let in or kept out, show me
+before i block this suspicious address again, let me look through the ones already on the always ignore list
+every row of our trusted and unwanted visitor addresses please, with the remarks people wrote next to them
+our ip blacklist
+whitelisted offices
+blocked ranges
+which addresses do we always throw out
+is the client's office ip whitelisted already
+show the CIDR blocks someone added by hand
+entry ids for the ip rules
+last buyer blacklisted a bunch of datacenter ranges, print them all with the notes
+IPs we force to count versus force to drop, i want both sides in one table
+someone may have blocked a whole carrier block by accident, show every address rule we've got
+
+[click-filter list add]
+always count clicks from an office
+filter a click farm
+click filter address list
+Always count or always filter clicks from an address or a CIDR block
+click-filter list add
+Adds an IPv4 or IPv6 address, or a CIDR block, to the list.
+its clicks are always counted, whatever the checks say (a client's office that tests your links).
+always filtered (a click farm).
+An address can be claimed through a proxy header, so keep count for addresses you trust.
+block an ip
+ignore 203.0.113.44
+whitelist our office ip
+always throw out clicks from 198.51.100.0/24
+never throw out visits from the clients office, 192.0.2.17
+ban this click farm range, note says vietnam farm
+one address keeps clicking my ads, stop counting it
+add my home ip so my clicks dont count
+allow 2001:db8:44::/48 no matter what the checks say
+a competitor is clicking our ads all day from 203.0.113.9, i want all of it ignored from now on
+the agency tests our links from their own network and those get thrown out, make 198.51.100.77 always count
+found a datacenter block sending junk, put 192.0.2.128/25 in as always filtered with a note saying bots
+block an ip address
+whitelist our office
+exclude 203.0.113.0/24
+never count clicks from 198.51.100.23
+always count the client's testing address
+ignore a competitor who keeps clicking our ads
+add a whole subnet as a click farm
+make sure 2001:db8:44::/48 is thrown out
+our qa team gets filtered, let their ip through
+somebody at 192.0.2.77 has clicked forty times today, so keep that address out of our numbers
+the agency tests links from one fixed ip and those visits should be included no matter what
+a data center range is wasting budget, bar it and note that it is a proxy farm
+never count my home
+block 203.0.113.40
+always trust client's office
+a competitor keeps tapping my ads, ignore their address
+our staff's at 198.51.100.7, always leave them out
+always count the customer who tests our links daily
+shut out this entire range of cheating computers
+someone at 192.0.2.15 has opened my ad ninety times today and i want them left out of the numbers
+my mother in law keeps looking at the shop and she's not a customer, stop counting visits from her address
+the agency in 203.0.113.0/24 tries our links often and must still be counted every time, set that up
+blacklist 45.83.12.0/24
+whitelist client office ip
+block this click farm
+always count hits from 203.0.113.9
+never count anything out of this hetzner range
+new bot subnet, ban it and note "pop bots"
+add 2001:db8::/48 as always filtered
+one ip in vietnam sent 4,000 clicks overnight, make sure it never counts again
+advertiser reviews our links daily from their HQ and gets dropped, let 198.51.100.20 through every time
+competitor is click-bombing us from a single subnet, put 91.240.118.0/24 on the drop list
+add a filtered ip address
+new filtered ip address
+create a filtered ip address
+
+[click-filter list remove]
+unblock an ip address
+take an ip off the blacklist
+drop an address from whitelist
+Remove an entry; its addresses are filtered by the other rules again
+click-filter list remove
+unblock an ip
+remove filter entry 12
+take ip off list
+never mind about 203.0.113.44, count it like normal
+i blocked the wrong range, undo that
+delete ip entries 5, 6 and 9
+that office moved so drop their always count exception
+let clicks from that address count normally again
+clear out an old ip exception we made
+we banned a mobile carrier range by mistake and lost real buyers, take that entry out please
+client left us so his office shouldnt get special treatment anymore, delete whitelist entry 21
+check what removing filter entry 17 does first, then get rid of it if its the bot range
+delete filter entry 12
+remove from allow list
+stop always counting clicks from the old office
+that subnet was blocked by mistake, lift it
+take ip exceptions 5 and 8 away
+let 203.0.113.9 be judged normally from now on
+the client changed offices, drop their exemption
+preview taking a banned range off again
+we banned a whole mobile carrier by accident, so lift that ban straight away
+the contractor is finished and their home ip should no longer get special treatment
+entry 21 has served its purpose, erase it from the ip exceptions without asking me
+unblock 203.0.113.40
+stop trusting that office
+unlist my home address
+we blocked a good customer by mistake, undo it
+client moved, take their old address off the list
+clear three old entries from the ignored addresses
+take number 6 off the always ignore list
+i put my own address on the never count list while testing and now want to be treated normally again
+that address belonged to a cheater but someone else has it now, take it off our block list
+delete the exception for the old agency, they don't work with us and their visits should be judged like anyone's
+unblock 45.83.12.0/24
+take entry 9 off
+drop ip rule 14
+client left, stop force-counting their office address
+that carrier range was a mistake, pull the ban
+delete ip entries 3,5,8 in bulk
+preview lifting entry 22 from the address list
+we blacklisted a t-mobile block by accident and lost real clicks, get that rule out
+datacenter range got reassigned to a residential isp, so our old ban on it has to go
+agency moved offices, their old address shouldn't get special treatment any more, remove the row
+remove a filtered ip address
+delete a filtered ip address
+take a filtered ip address off
+
+[click-filter list update]
+edit a blocked ip entry
+switch address from blocked to allowed
+change note on an ip rule
+Change an entry's address, action or note
+click-filter list update
+fix filter entry 12
+change blocked ip note
+entry 8 count instead
+the office got a new ip, change it there
+switch that address from always filter to always count
+widen block 15 to the whole /24
+fix the typo in the ip on entry 4
+put a better note on entry 19
+update whitelisted client address to 192.0.2.60
+the click farm moved ranges so change theirs to 198.51.100.128/25 now, keep the same note
+turns out number 23 is a real partner not a bot, flip it to always counted
+nobody knows why entry 7 is there, write in the note that its the qa vpn
+edit filter entry 7
+change a blocked range
+fix ban 8's note
+exemption 14 should be a ban instead
+widen the banned ip to a /24
+our office ip changed, replace it in the exemption
+turn an exempted ip into a banned one
+correct the typo in blocked ip entry 3
+clear the comment on the click farm entry
+we exempted 198.51.100.4 but the provider moved us to .9, so alter the existing exemption
+the comment on banned range 16 says temporary, make it say permanent and leave the rest
+this range was meant to be excluded and somebody saved it as counted, flip it
+entry 3: block instead
+correct listed office address
+rewrite entry 4's note
+switch that ignored address to always counted instead
+one digit in the blocked address is wrong, fix
+widen entry 7 to cover the whole building
+write "warehouse wifi" beside the second listed address
+the client's office got new internet, so change the address on their entry but keep them as always counted
+we marked an agency as always counted and now suspect them of cheating, flip that same entry to always ignored
+nobody knows why entry 12 is on our special address list, put a remark on it saying it's karen's laptop
+entry 9 to count
+fix entry 14's cidr
+edit ip entry note
+flip that office ip from drop to always count
+widen the blocked /24 to a /16, entry 21
+ip entry 8 has a typo, correct it
+relabel ip rule 17 as "competitor click bomb"
+client's office got a new static ip, swap the address on their existing whitelist row, id 6
+we were too kind to that subnet, entry 12 currently counts, make it filtered instead
+row 30 has no explanation, put "adspy crawler, seen october" on it so nobody lifts it
+edit a filtered ip address
+update a filtered ip address
+change a filtered ip address
+modify a filtered ip address
+edit filtered ip address settings
+rename a filtered ip address
+
+[click-filter set]
+stop ignoring my own clicks
+turn off duplicate click filtering
+count repeat visitors again
+exclude search engine bots from clicks
+change how long repeats are ignored
+Switch the built-in checks on or off, and choose the repeat window
+click-filter set
+Changes only the settings given;
+the rest keep their values.
+Changes apply to clicks from now on.
+The defaults are every check on and a 24h window, which keeps an address until the daily cleanup.
+turn off repeat filter
+count crawler clicks
+change repeat window
+let second visits from the same ip count
+only filter repeats within one hour
+stop throwing out visits from my own login ip
+i want search engine bots thrown out again
+treat clicks within 7 days as duplicates
+disable the sign in address check for user 3
+im testing my own links today and nothing shows up, let traffic from where im logged in count
+whole offices share one ip and we lose their clicks, stop dropping second visits from the same address
+people come back after lunch and it doesnt count, shorten the repeat period to 6h but keep everything else
+turn off repeat filtering
+repeat window 6 hours
+let clicks from our own logins count
+treat a second visit within a week as duplicate
+stop excluding search engine bots
+start ignoring visits from our own team again
+same ip twice in an hour should not count
+stop dropping people who come back quickly
+many visitors share one mobile ip, so duplicate detection drops good traffic, turn it off
+the user wants googlebot hits excluded and returning visitors ignored for seven days
+i am testing links from my own login and they never show, so allow signed-in addresses for now
+count people coming back
+ignore repeats, one week
+start leaving out robots
+my own visits should be counted while i'm testing
+same person twice in an hour, only count once
+let search engine robots be counted again
+turn off all the checks that throw visits away
+a whole school shares one internet address and we lose most of their visits as repeats, so stop ignoring repeats
+somebody who returns the next day should be a repeat too, stretch the waiting time to seven days
+google's crawlers are making my ads look more popular than they are, switch on whatever keeps them out
+dedupe window 1h
+count repeat clicks
+stop filtering crawlers
+quit excluding my own logged-in ip
+same ip should be fresh after 6 hours
+turn repeat filtering off, shared carrier ips
+stretch the duplicate window to a week
+mobile carrier traffic all comes through a few gateways, so repeat clicks need to count from today
+let search engine bots show in the numbers, i'm debugging why ad review never seems to visit
+network dedupes on 7 days and we use 24h, bring our repeat period in line with theirs
+
+[click-filter test]
+would this address be filtered
+Test whether a click from an address would be filtered, and by which rule
+click-filter test
+Asks every rule about one address and answers the decision (filtered, reason), the list entry it falls in, and each check's own answer.
+repeat_visit says whether the address has a click in the window already, so its next one would be filtered.
+would 203.0.113.5 be filtered
+test an ip
+is my ip filtered
+why isnt my traffic counting from 203.0.113.61
+does 66.249.66.1 count as a crawler here
+which rule catches clicks from 198.51.100.20
+will the next visit from 192.0.2.8 count
+does our office address get thrown out or not
+is this visitor's ip one we throw out
+client swears he clicked the ad but its not in the numbers, his ip is 203.0.113.88, would we drop it
+i added the click farm range yesterday, prove that 198.51.100.140 really gets caught now
+got an ipv6 address from a customer and i need to know if and why wed ignore it
+test ip 203.0.113.50
+would this address count
+filtered click, which rule
+is 198.51.100.200 going to be ignored
+which rule catches clicks from our vpn
+see if googlebot's ip gets thrown out
+does the block list cover 192.0.2.131
+will the next visit from 198.51.100.61 be a duplicate
+check an ipv6 address against every filter rule
+the client visited the ad and it never appeared, find out if their ip is being excluded
+i just banned a network range and want to confirm that an ip inside it is caught
+explain what happens to a visit from 203.0.113.88 and which setting is responsible
+would you ignore me
+is 198.51.100.23 being blocked
+why's my phone ignored
+would this address be counted or thrown out
+would a tap from my address be left out
+which check is catching the client's office at 192.0.2.88
+try this address, would it get through
+my friend opened the ad but i don't see her visit, her address is 203.0.113.9, would you ignore her
+the client says their visits aren't showing, take their address and explain which rule is keeping them out, change nothing
+i just added an address to the trusted ones and want to be sure visits from there will be counted
+would 45.83.12.7 count
+why's this ip filtered
+check 203.0.113.9
+is my home address getting dropped, and by what
+does 8.8.8.8 trip any of our rules
+office clicks vanish from 198.51.100.20, which rule drops them
+next click from this address, real or filtered?
+just whitelisted a range, confirm an address inside it, 91.240.118.33, would pass now
+i clicked my own ad for QA and it never counted, tell me which check hits 72.14.201.5
+buyer claims we're discarding a t-mobile gateway, run that one address past every filter, record nothing

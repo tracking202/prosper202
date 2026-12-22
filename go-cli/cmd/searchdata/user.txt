@@ -1,0 +1,958 @@
+[user apikey create]
+new api key
+generate an api key
+api key for a script or an agent
+scoped api key
+api key that cannot write
+Create an API key for a user
+user apikey create
+Create an API key.
+--scope attenuates the key:
+`read` for a key that can never write (reporting agents), `write` for full read/write, or granular `stage` for a propose-only key, or granular `<area>:read`/`<area>:write`/ `<area>:stage` tokens (comma-separated), e.g.
+Without --scope the key has full access (`*`).
+A scoped key cannot mint a key broader than itself.
+--name says what will use the key (up to 100 characters on one line, not starting with "AI:");
+make read only key
+key for reporting bot
+i need a key for my zapier hookup
+give user 4 api access
+generate a token that can only look at reports
+credentials for an agent that only proposes changes
+api key named Nightly store sync for user 2
+can i make a key limited to reports:read,forecast-events:read
+hooking up a google sheet to pull stats and i want a key that can't change anything if it leaks
+my dev is building an integration against our tracker, get him full read and write credentials under his own user
+want a separate key per script with a label so i know which is which, add one called slack bot
+read-only token
+mint reporting key
+give our dashboard script its own credentials
+I need a key that can never change data
+issue user 4 a token called "Looker sync"
+make credentials that can only propose changes
+key limited to reports and forecast events, reading only
+the new integration needs api access under Priya's account
+a contractor is building a report for us and should get a token that reads figures but cannot edit anything
+I am wiring up a nightly job and want a separate labelled credential for it that we can revoke later
+generate an additional access key with full rights for the admin user, for use on the build server
+let another program in
+access code for zapier
+password for my robot
+my developer needs a code to connect his script
+give my helper a code that can't change anything
+how can our online store connect to this
+need a token for user 3's spreadsheet
+my cousin is building a little dashboard and needs some kind of key that can only look
+i want an assistant to be able to suggest changes but never make them, what code do i hand it
+the wordpress plugin is asking me to paste a key from here and i don't have one to give
+mint read-only key
+api key for looker
+propose-only key, my agent
+client's BI tool needs reports access, no writes
+issue user 6 a key labelled Zapier sync
+new token scoped to spend-ledger write only
+give the junior dev their own api credential
+hooking up a reporting bot, want a credential that can never touch campaigns or bids, named Slack ROAS bot
+freelancer is wiring our Shopify store, generate a separate key for user 14 with conversions write and nothing else
+AI agent should only queue changes for my approval, so make it a key with stage rights plus read
+add an api key
+create an api key
+set up an api key
+make a new api key
+i need another api key
+
+[user apikey delete]
+revoke an api key
+end a leaked key at once
+Delete an API key
+user apikey delete
+revoke api key
+kill leaked key now
+remove contractor's api key
+delete an api key from user 3
+cut off an old script by killing its key
+key got pushed to github, shut it off instantly
+we stopped using zapier, get rid of its key
+disable api access for one integration permanently
+drop key ending 9f2c from user 7, no prompt
+a freelancer still has a key to my tracker, i want it to stop working today, not in 24 hours
+we have a key from an old dashboard tool nobody uses, take it off user 1 and don't replace it
+pasted my key in a public chat like an idiot, how do i make that one dead right this second
+kill leaked key
+remove old token
+an ex-employee still has our key, cut it off
+api key got pushed to github, disable it immediately
+delete the unused key belonging to user 6
+stop the old script's credentials from working
+preview removing one of my api keys
+that access token should be refused from now on
+we shut down the integration that used this credential, so take its key away for good with no replacement
+the key was exposed in a screenshot, so with no day of overlap it has to stop working this second
+after moving everything to the new token, get rid of the previous one on Marco's account
+cancel that access code
+cut off the script
+freelancer's key must die
+our access code was on a stolen laptop
+the old zapier connection should not get in anymore
+end one program's access but keep the others
+remove the key we gave the agency
+a developer we dropped still has a code to our data, and it must stop working now
+i pasted my secret key into a forum by mistake, make that key useless this second, no replacement needed
+there's an access code nobody uses for user 6 and leaving it around feels risky, get rid of it
+revoke leaked api key
+kill freelancer's key
+cut off zapier's token
+key landed in a public repo, end it immediately
+contractor finished, remove their api credential from user 9
+drop the unused key on user 3's account
+preview then remove the old looker key
+agency we fired still has API access through a key on my login, shut that one key down for good
+swapped every script to the new token, so get rid of the previous one now instead of waiting
+someone pasted user 11's key in Slack, make it stop working this second, no replacement needed
+remove an api key
+get rid of an api key
+delete api key 5
+erase an api key
+
+[user apikey list]
+my api keys
+which api keys are active
+List API keys for a user
+user apikey list
+list api keys
+who has api keys
+keys for user 5
+which api keys are active on my account
+what integrations have a key to my tracker
+see the names and scopes of my api keys
+does user 8 have any api credentials
+how many keys did i hand out so far
+are any of admin's keys full access
+doing a security check and want to see every key that exists under user 1 and what each can do
+i forgot which key the slack bot uses, show them all with their labels so i can figure it out
+before the contractor leaves i need to know if there are api credentials still sitting on his user, id 12
+which keys exist
+user 3's api keys
+active access tokens
+how many tokens does Dana have?
+what is each of our api credentials used for?
+see the labels and scopes on my keys
+who set up a key for the store sync?
+audit the access keys on the admin account
+does this account have any full-access tokens left?
+security review today, so I need every credential issued to user 2 along with what each is allowed to do
+I must find the old key's entry before revoking it, so show all the ones on this account
+check whether the Zapier integration already has its own key on the account before I make another
+which programs have access
+codes handed out already
+who can connect remotely
+how many access codes does my assistant's account have
+what apps are plugged into user 2's login
+is there a key called nightly sync here
+i forgot which keys i made
+doing a security tidy up, i want to see every access code on my account and its purpose
+i worry some old tool can still get into our numbers, so what keys does user 9 hold
+can i check whether any of our keys are allowed to change things or just look
+keys on user 4
+who holds api tokens
+active credentials, my login
+what integrations have a key under user 12
+audit user 7's api keys and scopes
+how many tokens does the agency user have
+which key belongs to the nightly sync
+security review Monday, show me every api key hanging off user 2 with its label and scope
+not sure if the old BI key is still alive on my account, print what's there
+before I add another one, which keys has user 15 already got and what can they do
+show all api keys
+show my api keys
+what api keys do i have
+which api keys are there
+all my api keys
+
+[user apikey rotate]
+replace an api key
+api key leaked
+swap a key without an outage
+Replace an API key: a new key with the same scope and label, while the old one works for 24 hours more
+user apikey rotate
+Replace an API key, as Replace does in My Account > Personal Settings > API keys.
+The new key has the old key's scope and label and is shown once.
+The old key keeps working for 24 hours, so whatever holds it can be switched without an outage, and is then refused with a message saying it was replaced.
+To end the old key at once, delete it:
+An AI app's key is replaced by connecting the app again.
+rotate api key
+swap key without downtime
+renew my api key
+replace my key and update the cli config too
+new key same permissions, old one for a day
+quarterly key change for the reporting script
+fresh api key but nothing should break today
+exchange the store sync key for a new one
+refresh the credentials the cli is using
+our policy says change keys every 90 days, give me the replacement and keep the current one alive while switching
+the bot's key is a year old, get a new one with the same scope so i can move over
+change the key on user 2 and also write it into my local config so my commands keep working
+renew my token
+replace our key, old one valid another day
+same permissions, new api key, no outage
+refresh the credential and update my local config
+key is a year old, trade it for another
+change the token the servers use without breaking them
+cycle user 5's access key, same scope and label
+policy says credentials change every ninety days, so get a successor for this key while running jobs keep working
+the CLI on this machine should use a fresh key that replaces the present one, written into its config
+the production sync cannot go down, so give me a new token with a day's handover from the old
+fresh code, same powers
+refresh old access code
+change our key, old one lasts until tomorrow
+our store sync uses an ancient code, renew it
+new token for the plugin without breaking it meanwhile
+replace my key and update this computer too
+policy says codes must change every few months, and the nightly job can't stop while i do it
+the key our dashboard uses may have been seen by someone, give me its replacement with the same permissions
+i'd like a different code in place of number one, with a day to put it into all our tools
+roll my api key
+swap key, no downtime
+replace zapier key, overlap
+quarterly key change for user 5 with overlap
+new key, but keep current one working a day
+cycle my cli token and update the local config
+refresh the reporting bot's credential without breaking it
+compliance wants keys changed every 90 days, same permissions and label, old one alive while I redeploy
+key's a year old, exchange it for a fresh one and write the new value into my p202 config
+servers can't all switch at once, so hand me a successor to user 8's key with a grace day
+
+[user create]
+add a user
+new team member
+invite a teammate
+give someone a login
+Create a new user
+user create
+new login for va
+create teammate account
+set up my media buyer with their own login
+invite jenna@example.com to the tracker
+make a sign in for our new analyst
+add someone on los angeles time with username mike_b
+don't want to share my password, make another login
+register a new person but inactive for now
+hired a va who starts monday, she needs her own account with email tara@example.com and username tara
+client wants to log in and look at stats so i need to make an account for him first
+we're bringing on two buyers this week, start with one, first name Luis last name Ortega, new york time
+add team member
+new login for Priya
+invite another user
+set up an account for our new media buyer
+make a user with email jo@example.com
+give my assistant their own sign-in
+register a second person on this install, Berlin timezone
+onboard Luis with username luis.m
+create a login that starts out inactive
+we hired somebody to run campaigns and they need their own username and password on the tracker
+the client wants to log in and look at numbers, so I must make them a profile first
+stop sharing one admin login: make a separate one for Hannah Weiss with her work address
+login for my wife
+new login for assistant
+add a teammate
+we hired somebody, how do they get in
+my bookkeeper needs her own username and password
+stop sharing my login, make one for tom
+set up an account for priya@example.com
+my business partner lives in berlin and should have his own way in, with times shown for his city
+two of us use the same password at the moment, so i want a separate login for her
+i'm bringing on an agency person next month and want their login made now but not working yet
+add a media buyer
+new login, jr analyst
+seat for client viewer
+onboarding Priya, priya@example.com, needs her own sign-in
+set up an account for our new account manager
+make a user for the VA, Manila timezone
+add teammate dcole with first and last name
+hired a second buyer for native, spin up a login named tomas_n with his work email, New York time
+contractor starts Monday, provision their account now but leave it switched off until then
+stop sharing my password with the team, I want a separate login for ops@example.com
+new user
+create a user
+set up a user
+make a new user
+i need another user
+add a team member
+create a team member
+set up a team member
+make a new team member
+i need another team member
+
+[user delete]
+remove a team member
+get rid of someones login
+bulk remove accounts
+Delete a user (soft-delete); supports --ids for bulk
+user delete
+delete user 6
+remove old employee login
+fire access for contractor
+my va quit, take her account off the tracker
+get rid of users 8,9,10 at once
+erase a teammate's login for good
+what gets removed if i delete user 4
+clean out the accounts of people who left
+drop the test user without a confirmation
+agency is gone and their login is still there, id 15, i want it removed not just switched off
+there are a bunch of junk accounts from when we were setting up, numbers 20 through 23, get them out
+we let a buyer go this morning so his account, user 11, should be gone from the tracker entirely
+remove team member
+delete user 9
+drop former employee's login
+Tom left the agency, take his account off
+get rid of the three demo users
+erase the account of a client we stopped serving
+what else goes when I remove user 14?
+bulk delete user ids 21, 22 and 25
+that login was made by mistake, remove it
+the contractor's project is over and their account should be gone entirely, not just switched off
+we have leftover test people on the install, so take out ids 5 through 8 and skip the prompt
+after her handover is finished, remove Nadia's profile so she no longer appears among the people here
+my assistant quit
+remove tom's login forever
+erase bob's account
+we let someone go, take their account away
+clear out logins of people who left
+wipe out the test person i made, number 14
+get rid of my ex-partner's account
+a freelancer finished their work with us and i don't want their name or login in here any longer
+three people from the old agency still have logins, numbers 5, 8 and 9, and all of them should go
+if i take away dana's account what else goes with it, show me first before anything is lost
+remove ex-buyer's login
+offboard user 9
+delete logins 12,15,18
+contractor's gone, take their account off the install
+buyer left on bad terms, erase user 21 now
+what goes with user 6 if I remove them
+clear out the test logins, ids 30 and 31
+client churned last month and doesn't need a seat any more, permanently take out user 17
+agency merger left us with five dead accounts, get rid of them in one shot: 22 to 26
+we don't want user 8 parked as inactive, we want that account gone, skip the confirmation
+delete a user
+remove a user
+get rid of a user
+delete user 5
+erase a user
+delete a team member
+get rid of a team member
+delete team member 5
+erase a team member
+
+[user get]
+show one team members details
+what role does this person have
+look up a user account
+Get a user with roles
+user get
+show user 7
+one user's details
+look up login 3
+what email is on file for account 5
+what roles does user 9 have
+is user 12 active or turned off
+what timezone is account number 2 set to
+check what access tara's account has, id 14
+pull up the profile of a single teammate
+user 6 says he can't open the setup pages, let me see which roles are on his account right now
+i want to double check i typed the new guy's email right, his id is 18, show me his record
+someone's reports are in the wrong time, look at user 10 and tell me which zone is saved for them
+Sam's account details
+what roles has Priya
+look up one person's email and time zone
+is user 12 active or switched off?
+which permissions group is Oskar in?
+pull a single user's profile by id
+check what access user 4 has at the moment
+read back the person I just added, id 18
+Marta says she cannot open the setup pages, so tell me which roles her account holds
+I need to know one person's username, address and status before I edit anything about them
+open the record for user number 3, including what they are allowed to do
+what can maria do
+look up person 4
+tom's account details
+which email address does user 12 sign in with
+is my assistant's login switched on or off
+show just one teammate, number 7, and their permissions
+does user 3 have full control
+i can't recall whether i gave the bookkeeper permission to change things, let me see her account alone
+someone says they can't get in, so open up the details of that one person, id 10, for me
+what time zone and permissions are set for the single login called priya, whose number is 16
+look up user 7
+user 13's roles?
+user 4's email?
+is user 19 switched on or off
+which timezone is buyer 10's login set to
+pull the profile on account 25, roles included
+can user 6 edit campaigns or just view
+ticket says user 11 can't see Setup, show me that person's record and what they're assigned
+reports look a day off for one buyer, id 14, check what zone and status their login has
+single account check, number 28: username, email, roles, active flag
+show one user
+look up a user by id
+user details
+details of user 12
+open user 7
+show one team member
+look up a team member by id
+team member details
+details of team member 12
+open team member 7
+
+[user identity-key get]
+secret for signing customer ids
+find the customer id signing key
+key to link known customers
+Show the identity linking key (minted on first use)
+user identity-key get
+show identity key
+identity linking secret
+key for signing visitors
+what key do i sign logged-in user ids with
+need the secret that links visitors across devices
+where is the visitor signing secret
+developer wants the key for signing customer ids
+get the cross device linking secret for my site
+secret to sign customer emails for person matching
+to connect the same customer on phone and laptop my site has to sign their id, what's the secret
+setting up signed identity on the landing page and the docs mention a linking key, print mine please
+the backend guy lost the secret we use for tying visits to one person, show it again without changing it
+visitor signing value
+show identity secret
+secret for signing visitors
+our site must sign logged-in visitors, with what?
+where is the secret for hashing customer ids?
+secret that ties visits to a known person
+get the identity linking secret for our backend
+what signs member ids on our landing pages?
+print the current cross-device linking key
+our developers want to pass a signed member id so phone and laptop visits join up; print the secret
+I am writing server code that vouches for who a visitor is, so I need to read the signing value
+nobody has set up identity linking yet, so produce the initial key that our web app will sign with
+secret for recognising customers
+my members' id code
+visitor joining key
+what proves to you a visitor is member 500
+where's the secret my site signs customer ids with
+my developer needs the code for recognising logged-in shoppers
+same person on phone and laptop, which key helps
+my website knows who is logged in and needs a secret from here to join up their visits
+the programmer asks for the thing used to sign our customers' ids, i don't want it changed, only shown
+people browse on their phone then buy on a computer, which secret lets my site link them
+visitor linking secret
+customer-id signing key
+cross-device identity key value
+dev needs our identity secret for the lander script
+where's the key that signs visitor emails on site
+print the linking key, don't change it
+what secret do logged-in user signatures use
+stitching phone and desktop clicks for the same buyer, my backend has to sign the id, so what key
+client's site team is wiring signed customer ids into the LP and asked for the shared key we use
+moving the signing service to a new box and need to copy over the current identity linking secret
+
+[user identity-key rotate]
+replace the customer id signing key
+new secret for customer linking
+Replace the identity linking key; signatures made with the old key stop linking
+user identity-key rotate
+rotate identity key
+identity key leaked
+new visitor linking secret
+swap the key that signs visitor identities
+make old visitor signatures stop working
+replace the cross device secret, no confirmation
+someone got our person matching secret, change it
+i need a different identity linking key
+invalidate signatures made with the current linking key
+the key we sign customer ids with ended up in the page source, need another and the old one dead
+fake signed ids are merging strangers into one person, cut them off by changing the secret they were signed with
+the ex developer has the secret used to tie visits together and i want whatever he signs to be ignored
+new identity linking key
+visitor signing secret leaked
+replace identity secret
+stop old visitor signatures from linking people
+regenerate the key our site signs customer ids with
+our identity signing secret was exposed, invalidate it
+change the cross-device linking key, skip the question
+someone could forge visitor identities, get a fresh secret
+old signatures must no longer join visits together
+the secret our web app uses to vouch for logged-in shoppers ended up in frontend code, so issue another
+an agency that knew our person-matching key left, and anything signed with it should be ignored from now on
+yearly hygiene: swap out the value that signs member ids, and I will redeploy the site with the new one
+customer-id secret got out
+new member recognition secret
+change visitor linking code
+an ex developer knows our visitor joining key, swap
+people could impersonate our members, swap that secret
+make the code my site signs customers with useless
+make a different key for matching people across devices
+the secret my shop uses to vouch for logged-in people was printed in public code, so i need another one
+we had a break-in on the website, and the code which ties a member's visits together must be replaced
+i understand that old signatures will stop joining people up, go ahead and give me another secret for it
+identity key got exposed
+regenerate visitor linking secret
+new identity signing key
+kill the old customer-id signing key, issue another
+someone committed the identity linking secret, swap it
+reset the key that stitches visitors, no prompt
+fake signed identities coming in, change the linking secret
+ex-developer knows the secret our site signs customer ids with, invalidate it and give me a new one
+fine with old signatures no longer stitching devices, I need a different identity key as of today
+agency handover: replace the cross-device linking key so the previous team's scripts stop tying visitors together
+
+[user list]
+team members
+User Management
+List all users
+user list
+who has access
+team logins
+how many people can log into my tracker
+show everybody on this install with their ids
+all logins and which accounts exist here
+which logins are active and which are switched off
+i need tara's user id
+see all the usernames and emails we have
+just took over this install from another buyer and want to see who else can still get in
+going to clean up old staff logins but first i need to see everyone that's in there
+i have to give somebody a role but don't know their user number, show me the whole team
+all team logins
+list every user
+how many people can sign in here?
+which accounts are inactive on this install?
+find the user id for Priya
+show everyone set up on our tracker
+is there already a login for hello@example.com?
+names and emails of all the people here
+the owner wants an access review, so print every person with an account on this install
+I need to assign somebody a role but only know their name, so get all accounts with their ids
+check whether the people who left in spring still have accounts, by going through the complete roster
+who can sign in
+everybody with a login
+all my team's accounts
+how many people have a username on this
+show every person who can sign in
+did i ever make a login for grandma
+is that agency still in our list of people
+i took over this business from someone else and have no idea which people can open this thing
+to change someone's password i need their number, so show me all the people we have in here
+we pay per person elsewhere, so i want to count how many logins we have on this one
+who's on this install
+all logins, with ids
+seat count check
+how many buyers have access to our tracker
+is anyone from the old agency still on here
+print every account so I can find Marco's id
+which of our logins are deactivated
+access review for SOC2, need the complete roster of people who can sign in here
+client asked who can see their numbers, show me everybody with an account on this box
+need the user id for the VA before I touch her permissions, show them all
+list users
+show all users
+show my users
+what users do i have
+which users are there
+all my users
+list team members
+show all team members
+show my team members
+what team members do i have
+which team members are there
+all my team members
+
+[user prefs get]
+show my account settings
+what are my current preferences
+is a secret saved in settings
+Get user preferences
+user prefs get
+A secret is never shown, only whether one is stored:
+(stored) or (not stored), and {"stored":
+show my preferences
+current account currency
+user 3 settings
+what currency is my account set to
+is my clickbank secret key saved
+what's the default date range on my reports
+do i have an ipqs key stored
+is my overview chart on hours or days
+check the consent banner text i have set
+revenue looks like the wrong money, what currency is saved in my settings and is it cpc or cpv
+i can't remember if i ever put in the shopify webhook secret, just tell me whether one is stored
+before i change anything show me how my personal settings, report defaults and integration keys look now
+show my settings
+is shopify secret stored
+what currency is this account set to?
+which report defaults are saved for user 1?
+do we already have an ipqs key on file?
+read the consent banner wording we use now
+are costs shown per click or per view?
+look at someone's preferences without changing them
+amounts in the reports look odd, so tell me which currency and cost display this account is configured with
+before I overwrite the banner text I should read what the title, body and buttons say today
+check whether the JVZoo and ClickBank secrets have been saved, since notifications from both are failing verification
+my current settings
+which currency is mine
+my account's choices
+did i ever save my clickbank secret in here
+is my account counting in dollars or euros
+show how my personal options are set now
+what does our cookie message currently say
+before i change things on my account i want to see how everything stands
+my numbers look different from my partner's so i want to see what options her login, user 5, has chosen
+has anyone put in the shop's webhook secret yet, or is that box still empty on my account
+my current report defaults
+is ipqs key stored?
+account currency setting?
+what privacy and date defaults is user 3 on
+check whether the Shopify webhook secret is saved
+show consent banner wording as it's set now
+are we on cpc or cpv display
+numbers look like euros, tell me what currency user 5's account is actually configured in
+JVZoo sales aren't verifying, so first confirm whether their secret key is on file at all
+dump one account's settings, integration keys stored or not, chart resolution, daily email flag
+
+[user prefs update]
+my preferences
+report defaults
+privacy setting
+same ip fallback
+Personal Settings
+consent banner
+cookie banner
+visitor consent
+ask visitors before tracking
+gdpr consent
+privacy policy link
+consent tool
+tcf consent
+google consent mode
+Update user preferences (profile, report defaults, integration keys, LTV settings)
+user prefs update
+Sets the preferences the settings pages set:
+Personal settings (time zone is on `user update`), the report defaults, Integrations' network keys and LTV › Settings.
+Each value is checked against the page's own choices before any request;
+a free-text value given as "" clears it.
+Changing --user-account-currency re-prices every campaign's payout into the new currency, as Personal settings does, through the exchange-rate service.
+A secret is shown back only as (stored) or (not stored).
+change account currency
+save clickbank secret
+set consent banner text
+switch my account from usd to euros
+add my ipqualityscore key for fraud checks
+show costs per view with 5 decimals instead
+make the overview chart go by hours
+put my jvzoo secret in so sales verify
+clear the paykickstart keys i saved
+i moved to london and want everything in pounds, my payouts are in dollars right now, how do i switch
+shopify orders come in unverified, i copied the signing secret from their webhooks page, where do i put it
+my lawyer wants the cookie popup to say No thanks on the reject button and link to our privacy policy
+switch currency to EUR
+save clickbank secret key
+edit consent banner
+change the cookie notice text on our pages
+store the IPQualityScore key for fraud checks
+show costs per view with more decimals
+overview chart should be hourly instead of daily
+paste in the signing secret Shopify gave me
+set the privacy policy link on the banner
+our books are in pounds, so every campaign's payout should be converted and shown in GBP from now on
+PayKickstart notifications fail verification because we never entered their secret, and I have it here to save
+legal wants the reject button to read "No thanks" and the notice to link to our new policy page
+switch everything to euros
+reword my cookie popup
+show money in pounds
+put my shopify secret into my account
+let the graph show hours rather than days
+i moved to canada, change the money sign everywhere
+save the clickbank key they gave me
+the little box asking visitors for permission sounds rude, i'd like friendlier words and a link to our privacy page
+i was given a secret by jvzoo so that their messages can be trusted, where do i put it in
+my prices are in american money by mistake, make it australian dollars from here on
+switch account to GBP
+cpv instead of cpc
+default my charts to hourly
+change the cookie banner reject button to No thanks
+paste in our IPQualityScore key for click fraud checks
+clear the stored PayKickstart ipn secret
+billing moved to a Canadian entity, set the money unit to CAD and re-price campaign payouts with it
+running pop traffic at fractions of a cent, so have costs shown per view at five decimals
+Shopify gave me a new webhook signing secret, put it on the account so order hooks verify
+save my clickbank secret key
+set the overview chart to hourly points
+i want the chart on the overview drawn per day, not per hour
+add our ipqualityscore api key so clicks get fraud scored
+put in the jvzoo ipn secret so their sale notifications verify
+store the paykickstart secret keys for both of my products
+enter the shopify webhook signing secret
+paste in my zaxaa signature
+remove the zaxaa key, we stopped selling there
+switch the whole account from dollars to euros
+change account currency to GBP
+we moved to brazil, show and pay everything in reais
+make japanese yen my reporting currency
+change what the consent banner's accept button says to "Sounds good"
+reword the reject button on the cookie notice
+point the privacy policy link in the cookie banner at our new legal page
+give the consent popup a different headline and body text
+rename the policy link text on the consent notice
+turn on the cookie consent banner for landing pages
+stop showing visitors a consent popup
+make landing pages listen to our Google Consent Mode setup
+use the answer from our IAB TCF consent tool on my landers
+show costs per view instead of per click
+i buy pops, so costs need five decimals like cpv
+record the keyword i bid on rather than what they searched
+track the actual search term people typed, not the bidded one
+c2 carries our customer id, link clicks to customers with it
+stop reading customer ids from the c variables
+let landing pages greet people by first name and city
+limit how often the same next offer is shown to 3 times in 21 days
+weight video watching more heavily in the engagement score
+hide the offers panel, i never look at it
+bring back the offers panel
+our network sends the click id back in aff_sub3, teach the tracker to read it
+cloaked links should show no referrer at all
+have cloaked links pass our domain as the referrer
+take the click cost from the bid in the link instead of the tracker setup
+show 100 rows per page in reports by default
+mask visitor IPs for european traffic only
+strictest privacy mode for every visitor, not just the EU
+use the t202ref parameter as the referer rather than the browser's
+don't guess a sale's click from a matching ip address anymore
+open reports on the last 7 days by default
+report all my payouts in mexican pesos from now on
+send notifications to our Slack channel through this webhook URL
+
+[user role assign]
+make someone an admin
+give a user more permissions
+grant access level to teammate
+Assign a role to a user
+user role assign
+make user an admin
+give jenna campaign manager
+assign role 3
+let my va into the setup pages
+promote account 5 to admin
+jake needs permission to upload revenue
+add the campaign optimizer role to user 4
+grant a teammate more access
+make the client's login view only with role 5
+the new buyer keeps getting access denied when he makes campaigns, give his account, number 13, the right access
+i created a login for my analyst but it has no permissions yet, put role 4 on user 16
+going on vacation and my partner needs to run everything, give user 2 the same admin rights i have
+make Priya admin
+give user 6 role
+grant setup access
+Luis should be able to edit campaigns now
+promote our analyst to campaign manager
+add role 2 to user 11
+let the new hire manage everything
+she gets permission errors, make her a manager
+give read-only viewer rights to the client's login
+the account exists but cannot do anything yet, so attach the right permission group to it
+our media buyer needs to upload conversions and lacks the rights, so grant them the group that has those
+after creating the login, the next step is putting user 15 into the campaign optimizer group
+let maria change things
+make him a boss
+give tom more access
+my assistant can't edit yet, allow her to
+give my partner the same powers as me
+bookkeeper should only see reports, set that up
+hand user 8 the campaign person's permissions
+my brother has a login but every page tells him he isn't allowed, give him the right
+the new hire should run our ads, so put her in whatever group is allowed to set those up
+i'm going on holiday and want user 4 to have full control on top of what she already has
+make user 5 admin
+user 12, campaign manager
+give buyer publisher rights
+promote the junior to campaign optimizer
+user 18 can't edit offers, grant the right role
+let the new AM into setup, user 23
+attach role 4 to user 9
+buyer is taking over the account while I'm away, bump user 7 up to admin level
+created a login for the client but it can't open anything yet, put role id 6 on user 20
+ops lead needs to run revenue uploads, so add whatever permission level role 3 is to user 16
+
+[user role list]
+what permission levels exist
+which roles can i give
+find a role id
+List all available roles
+user role list
+list roles
+available access levels
+what roles are there
+what's the role id for campaign manager
+which permission types can i give people
+difference between admin and campaign optimizer here
+is there a view only role
+what kinds of access can a teammate have
+all the roles this install knows about
+about to set up a va and don't want her touching settings, what access levels can i choose from
+need the number for the publisher role before i put it on somebody, print all the options with their ids
+client wants limited access and i'm not sure what's possible, show me every role i could hand out
+what roles exist
+available permission levels
+role ids
+which access levels can I give somebody?
+is there a view-only role in this system?
+names and ids of every permission group
+what are my options for a client's access?
+see the kinds of roles before I grant one
+which number is the campaign manager role?
+I have to give a freelancer limited rights and do not know which permission groups this install offers
+the grant command wants a number, so look up all the permission groups with their ids
+we are planning who should do what, and I need the full set of access levels to choose from
+kinds of access
+types of permission
+possible access levels
+what choices are there for someone's access
+is there a look-only kind of login
+which permission groups come with this
+difference between admin and the others, what's available
+my nephew should get very limited access, but first i need to know what levels there are
+someone asked me to make them a "manager" and i don't know if that's even one of the options
+i need the number that belongs to each permission level before i can hand one out to anybody
+role ids please
+access tiers available
+is there a view-only level for clients
+which roles can I hand out here
+number for the campaign viewer role
+what's between admin and plain user
+client wants to log in but not touch bids, what access levels does this thing even offer
+about to set permissions for four new hires and I need the names and ids of each level
+does this tool have a super user separate from admin, show the full set
+list user roles
+show all user roles
+show my user roles
+what user roles do i have
+which user roles are there
+all my user roles
+
+[user role remove]
+take away admin rights
+revoke a users permissions
+strip a role from teammate
+Remove a role from a user
+user role remove
+remove admin from user
+revoke role 2
+demote account 8
+take setup access away from my va
+strip campaign manager off login 6
+account 11 shouldn't be an admin anymore
+pull somebody's permissions but keep their login
+unassign role 4 from user 3, skip confirmation
+he moved teams, drop his optimizer role
+gave the intern admin by accident, need to undo that on account 19, she still needs to log in though
+partner is back from covering for me so user 2 doesn't need the super user rights any more
+preview what happens if i take the publisher role away from user 7 since he's the only one with it
+demote user 6
+revoke admin rights
+take away manager role
+Luis should no longer be an administrator
+strip role 1 from user 8, login stays
+pull back the extra access we gave the contractor
+remove Hannah from the campaign manager group
+she changed teams, drop her publisher permissions
+too many admins here, unassign one of them
+the audit found that an intern has full administrator permissions, so detach that and leave the account otherwise as is
+he only needed upload rights for the migration, and now that group should come off his account
+preview unassigning the optimizer group from user 13 before really doing it
+he's not admin anymore
+revoke her editing rights
+less access for tom
+my assistant breaks things, stop her being a manager
+keep his login but take away the power
+user 11 has two access levels, drop one
+the intern got full control by mistake, undo that
+our contractor will stay on just to read numbers, so please strip the part that lets him change campaigns
+my brother stepped down from running the business, he may still sign in but not as the person in charge
+someone was handed the top permission while i was away, and i want that one permission gone from them
+strip user 8's admin
+demote user 14
+unassign user 21's role
+take campaign manager off the intern
+unassign setup access from user 10, no longer needed
+preview revoking user 6's publisher role
+unhook role 5 from user 17, keep the login
+buyer moved to a reporting job, so take away the optimizer permission but leave the account alive
+gave the client admin by mistake, get that level off user 24 fast and without a prompt
+two roles on user 13 and only one is right, drop role id 2
+remove a user role
+delete a user role
+take a user role off
+
+[user update]
+change my password
+deactivate a user login
+change a users email
+set account time zone
+rename a login
+Update a user: rename, name, email, timezone, active, password
+user update
+change user's email
+reset teammate's password
+rename user 4
+switch off a login but don't delete it
+my reports are in utc, set me to chicago
+fix the spelling of tara's last name
+i need a new password for my own account
+reactivate user 12, he's back from leave
+change the username from admin to something else
+va is on a break for two months, make her account inactive so she can't sign in, id 14
+moved from new york to lisbon and all my days are cut at the wrong hour, change my time zone
+user 9 forgot his password and the server can't send email, how do i put a new one in
+reset Priya's password
+deactivate user 5
+change login email
+rename the account from admin2 to maria.k
+set my time zone to America/Chicago
+block a person's sign-in without deleting them
+correct the spelling of a colleague's last name
+turn a switched-off user back on
+fix user 3's email address
+reports split days at the wrong hour because the profile is on UTC, so move it to Europe/Madrid
+an employee is on leave for three months, so disable their account until they return but keep it
+a teammate forgot their password and I have to give them another, typed so it stays out of shell history
+sarah got married, rename
+reset tom's password
+pause his login
+my work email changed, put the new one in
+all my times are off, i live in denver
+stop user 9 signing in until she's back
+let my old assistant's paused login work again
+my password is my dog's name and that's probably bad, so i want to set a better one
+she's on maternity leave until june, so keep her account but make sure nobody can use it meanwhile
+the reports think midnight is in london while i'm in sydney, can my account go by my own clock
+deactivate user 11
+reset user 4's password
+change buyer's login email
+move user 9 to Europe/London
+rename the login jsmith to jane.ops
+buyer's back from leave, switch account 15 on again
+fix the surname on user 20, she married
+former employee, don't wipe the account, just stop user 16 from signing in and keep the history
+my day boundaries are wrong since I relocated, set my login's time zone to America/Chicago
+client forgot their password and the reset mail never lands, set a new one for user 22 from here
+edit a user
+update a user
+change a user
+modify a user
+edit user settings
+rename a user
+edit a team member
+update a team member
+change a team member
+modify a team member
+edit team member settings
+rename a team member
+change my timezone
+change my email
+update my account details
+change my name

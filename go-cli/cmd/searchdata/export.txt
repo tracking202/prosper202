@@ -1,0 +1,52 @@
+[export]
+back up my setup
+save campaigns to a file
+dump configuration as json
+download setup to move servers
+Export entities to JSON
+export
+export to json
+backup my setup
+dump campaigns to file
+save all my campaigns into a json file
+i want my setup saved outside the server
+download everything as json, call it backup.json
+write my trackers out to a file
+get my landing pages and offers out as json
+make a file i can load into another install
+before i mess around with settings i'd like a file with all my campaigns and sources saved on my laptop
+dev team wants our tracker setup in json so they can load it somewhere else, produce that file
+we're cancelling this server friday so take the campaigns, sources and links out to a file first
+export campaigns to json
+back up our setup
+save everything to file
+dump all trackers into a json file
+keep a copy of the campaigns before my edits
+write our landing pages out to backup.json
+get the traffic sources in a machine readable file
+i want a snapshot of the configuration on disk
+download the entire account setup as json
+i am about to make sweeping changes to the offers, so store the present state in a reloadable file
+our developer wants the tracker's entities as json to feed another tool, so produce that file at /tmp/p202.json
+the client is leaving and asked for a file with all of their campaigns, links and pages from this install
+save everything as file
+i want a backup
+take my setup along
+put all my offers and links in one file
+a copy on my computer if the server dies
+download my whole configuration before i break something
+write my products out to backup-dec.json
+i'm nervous about tonight's upgrade and want a file with all of my setup that i could load back in
+my hosting contract ends friday, how do i get everything i entered out of here and onto my laptop
+the developer wants my products and landing pages as a file she can read with her own program
+dump setup to JSON
+backup all campaigns
+trackers to a file
+JSON copy of every offer before I mass edit
+save the landers and sources to /backups/oct.json
+pull rotators out as raw JSON for git
+offline copy of our campaign setup, one file
+nuking and rebuilding the VPS tonight, get my offers and trackers saved off as a file I can load back
+integrator wants our campaign configuration in machine readable form, write it to disk so I can send it
+version controlling the account, so every Friday I want the setup written out as JSON to diff
+

@@ -1,0 +1,902 @@
+[attribution breakdown]
+multi touch attribution
+attribution report
+Attribution
+Attributed conversions, revenue, cost and ROI by a click dimension; --compare-model puts two models side by side
+attribution breakdown
+Attributed conversions (sum of credit) and revenue for conversions in the range, grouped by a dimension of the credited clicks;
+clicks and cost from the dimension's own clicks;
+and assisted conversions (journeys where the dimension had a touch before the converting click).
+Without --model the report is "effective":
+each conversion under its campaign's model override when that model is active, otherwise the account default.
+--cohort click reads credits and assists by the date of the click they land on instead of the sale's date:
+each row is what its own clicks in the range earned (whenever they converted) against their cost, the population the classic reports count.
+attributed revenue by keyword
+compare two attribution models
+assisted conversions by source
+which channel deserves credit for my sales
+first click vs last click side by side
+roi per traffic source counting every touch
+what ads helped even when they didn't close
+credit and cost by landing page, last90
+which countries start sales that finish somewhere else
+facebook says it's useless on last click but i think it starts the buyers, show what credit it really earns
+run model 3 next to model 5 for last month by campaign so i can see who wins and loses
+i want what each c1 value earned from the clicks it got in november, even if they bought later
+credited revenue by source
+assisted conversions by keyword
+which channels help sales without closing them?
+first click versus last click, by traffic source
+fractional sales credit per country for last30
+roi per campaign using our time decay model
+does TikTok deserve more credit than last click gives?
+what did October's clicks eventually earn, by landing page
+the client says Facebook starts most purchases, so put model 2 and model 5 next to each other by source
+judge spend by the date people clicked rather than the date they bought, split by campaign with multi-touch credit
+I want to see which keywords had an earlier touch in the path of a sale somebody else closed
+who deserves credit
+which ad really helped
+fair share per ad
+buyers see several ads, which ones earned it
+does facebook help even when google gets the sale
+split sales between every ad touched, by country
+credit the first ad or the last, compare
+buyers click three or four things before paying and i want what each traffic source truly brought
+someone said judging ads by the last click is unfair, so show the results both ways next to each other
+i want to know which pages quietly helped people along to a purchase even though they weren't the final stop
+multi-touch ROAS by source
+first click vs last
+assisted convs by keyword
+which sources open sales but never close them
+credited revenue per geo under linear, last 90
+model 3 against model 5, by campaign
+prospecting looks dead on last click, check its assists
+want to defend the top of funnel budget, show traffic sources under position-based next to last touch, side by side
+what did November's clicks eventually earn versus their cost, credited by click date and split by landing page
+device split of attributed conversions and cost with our default model, past 14 days, top 20 rows
+credit for sales by campaign across the whole customer journey
+compare first touch and last touch by traffic source
+which keywords assist conversions without closing them
+multi-touch revenue per landing page
+attributed roi by country
+attributed sales by day last month
+how does model 2 credit my campaigns compared with model 5
+which sources start sales that another source finishes
+fractional conversions by device
+attributed revenue for each c1 value
+c4 credit under the time decay model
+which campaigns look better under linear than last click
+credit counted on the day of the click, not the day of the sale, by source
+assisted conversions per traffic source this quarter
+what did October's clicks end up earning, by campaign, with credit shared between touches
+blog ads seem to start journeys but never get the last click, show credit and assists by source
+
+[attribution export create]
+export an attribution breakdown
+schedule an attribution export
+Queue an export of a breakdown: now, or at --run-at; optionally to a signed https webhook
+attribution export create
+Without --model it exports the account default model (stored as its id, so the job reads a fixed model);
+without a range, the last 30 days.
+The response carries webhook_secret once when the export has a webhook:
+keep it with the receiver.
+queue attribution export
+attribution csv to webhook
+export attribution by country
+make me a csv of credited sales per campaign
+schedule the multi touch report file for tonight
+post the credit numbers to my server when done
+start a background file of model 4 by keyword
+get last quarter's touch credit into a spreadsheet job
+file comparing models 2 and 6 by day
+my analyst needs the full credit by landing page table for last month, start a file she can grab later
+have it generate the first touch numbers at 6am and push them to our https endpoint with a signature
+too many rows to read on screen, set up a job that writes the traffic source credit report to csv
+schedule attribution csv
+queue model report export
+webhook attribution data
+build a credited revenue csv by campaign for lastmonth
+push the attribution csv to our warehouse endpoint
+start a background job for multi-touch figures by country
+prepare a downloadable file comparing models 1 and 4
+build the credit report file tonight at 23:00
+have the server build a credited-sales csv by day
+our BI tool should receive the touch credit data as a signed POST, so set up that one-off job
+the analyst wants a spreadsheet of credit per keyword for this year, so have the server build it
+kick off a new file job for the position based model grouped by c2, covering the last ninety days
+email-ready credit file
+shared-credit spreadsheet please
+build the shared-credit file
+my analyst wants the credit-per-ad figures as a file
+csv of which keywords earned credit last month
+generate the ad credit file tonight at 2
+have the who-gets-credit table sent to our own server
+i can't work with it on screen, so put together a file of sale credit divided by country
+our bookkeeping software listens on a web address and i'd like the credit-per-ad table delivered there when it's ready
+get a new file going with the first-ad and last-ad credit in neighbouring columns for the past 90 days
+queue multitouch csv
+attributed revenue file, scheduled
+export credits by campaign
+generate last quarter's attribution file by traffic source
+webhook me the attribution csv at 6am tomorrow
+build downloadable csv, linear vs last touch by country
+kick off an attribution dump for BI, last month
+client's warehouse wants credited revenue by campaign posted to their https endpoint, so set up that job signed
+start a job that writes keyword-level credit for last90 to a file, the report is too big for the terminal
+need the day-by-day attributed numbers rendered as csv in the background, I'll fetch it when it's done
+export attributed conversions by campaign to csv
+csv of attribution by keyword for last month
+send the attribution report to my webhook
+schedule an attribution export for tonight
+queue a file of attributed revenue by country
+generate an attribution csv comparing two models
+new export of multi-touch credit by traffic source
+post attribution data to https://hooks.example.com/attr when it's ready
+make a spreadsheet file of credit per landing page, last 90 days
+start an attribution export by day for this year
+export model 3 credit by device
+attribution file by c2, run at 6am tomorrow
+prepare a signed delivery of attribution results to our data warehouse
+attributed sales by c1 as a download, last week
+kick off the attribution dump for lastmonth
+analyst wants a csv of who gets credit for each sale by source, please build one
+add an attribution export
+new attribution export
+create an attribution export
+set up an attribution export
+make a new attribution export
+i need another attribution export
+
+[attribution export delete]
+remove an old attribution csv
+clean up finished attribution exports
+bulk remove export files
+Delete an export and its file (not while it is running); supports --ids for bulk
+attribution export delete
+delete attribution export 12
+remove old export files
+trash credit report 45
+clear out finished attribution files i don't need
+get rid of credit csv jobs 3,4,5 together
+old credit report file still on server, remove
+cancel and drop the export i queued by mistake
+erase that sales credit file, it has client data
+what would go if i removed export 19
+we have a pile of credit report files from october on disk and i'd like jobs 20 to 24 gone
+i made the credit csv with the wrong date range so just bin number 31 before someone uses it
+client left and i have to destroy the attribution csv we generated for them, job number 57, no confirmation please
+remove credit csv
+drop finished csv job
+purge old attribution files
+get rid of model csv jobs 4 and 6
+that generated credit csv holds client data, erase it
+clean up a touch-credit csv nobody needs
+throw away the failed attribution file job
+what would removing csv job 31 take along?
+bulk remove attribution files by their ids
+the warehouse already picked up the credited sales file, so the job and its csv can go
+I queued the same model csv twice by accident and want the second one gone along with its file
+disk space is tight, so drop these completed export ids and the csvs that belong to them
+bin that credit file
+throw out report 19
+old credit files, gone
+i made the ad credit file twice, remove one
+clear away finished credit sheets 3 to 6
+that who-gets-credit file has private figures, destroy it
+i don't want report file 52 sitting there anymore
+our contractor should not see the ad credit sheet i made in june, so get rid of it
+too many of those prepared credit files have piled up and i want numbers 11, 12 and 13 cleared out
+i asked for the wrong dates on that credit spreadsheet, so scrap the finished file entirely
+purge attribution export 14
+drop old export files
+remove export jobs 3,4,8
+get export 27 and its csv off the server
+client data in attribution file 19, wipe it
+clean out finished attribution csvs, ids 40 to 44
+bin the failed export, number 6
+report files are piling up on disk, erase attribution exports 11, 12 and 15 without asking me
+exported with the wrong model, toss job 52 so nobody pulls that csv by accident
+offboarding an agency client today, so attribution export 33 and its stored file have to go
+delete an attribution export
+remove an attribution export
+get rid of an attribution export
+delete attribution export 5
+erase an attribution export
+
+[attribution export download]
+save attribution csv to my computer
+get the finished export file
+pull down attribution spreadsheet
+Download an export's CSV to --output, or to stdout
+attribution export download
+download attribution export 22
+save export csv
+fetch finished credit csv
+grab the credit report file that just finished
+put export 8 into attribution.csv on my laptop
+where's the actual csv for credit report 14
+pipe the finished credit csv to stdout
+i need the file from the attribution job
+get me attribution export 27's file for excel
+the export says completed now, how do i actually get the csv out of it and onto my desktop
+webhook never delivered the file so i'll just pull the csv for credit report 61 down by hand
+my analyst asked for the model comparison spreadsheet we ran last night, save number 38 as nov-models.csv
+save attribution csv
+download export 22
+fetch finished export file
+the credit job is complete, give me its csv
+write csv job 9's contents to credit.csv
+pipe the generated attribution file to stdout
+grab the file that job 40 produced
+pull down the credited revenue spreadsheet we queued
+I need the actual rows from finished csv 44
+the background job finished our model comparison, so bring the file onto this machine to load into pandas
+status says completed with 1,204 rows for that export and the next step is getting the csv itself
+the user asked for the attribution sheet I queued earlier, so store it locally under reports/q4.csv
+save finished credit file
+save report 27's file
+finished sheet to laptop
+the credit file is ready, hand it over
+save the finished ad credit sheet to my desktop
+i want to open file 33 in excel
+fetch the csv i asked for this morning
+it says the who-gets-credit file is completed, but where is the actual spreadsheet and how do i save it
+i ordered the table of ad credit an hour ago, now put it in a file called june-credit.csv
+my accountant wants the prepared credit sheet number 8 so i need to pull it down to this computer
+fetch attribution csv 18
+save export 22 locally
+pull finished export file
+job 9 is done, give me the csv
+write attribution export 31 to roas_nov.csv
+pipe export 12 to stdout for my script
+grab the credited revenue file from job 45
+the attribution job I queued last night finished, bring the file down so I can pivot it in sheets
+BI pipeline needs the contents of export 60 streamed out so it can load them into BigQuery
+get me the actual csv behind attribution export 7, saved in the client folder
+
+[attribution export get]
+is my attribution export finished
+why did this export fail
+check export webhook response
+One export: its status, rows, webhook answer and last error
+attribution export get
+attribution export 22 status
+is export 9 done
+credit csv 62 status
+why did attribution export 17 fail
+how many rows did job 40 end up with
+did the webhook accept the file from export 12
+last error on credit report file 33
+is my credit report file ready yet, number 50
+what's going on with export 6, still running?
+i queued a big attribution file an hour ago, its id is 71, can you tell me if it finished
+our server says it never got the credit csv from job 25, what response came back when it posted
+before i download number 44 i want to be sure it completed and see how many lines are in it
+status of export 14
+is csv 8 done
+export webhook answer
+did credit csv job 27 finish yet?
+why did that credit csv job fail?
+how many rows did queued csv 16 get?
+check on one attribution file job by its id
+what did our endpoint reply to csv 33?
+poll a single export until it completes
+I queued a csv a minute ago and must know whether that job is still running before fetching it
+the warehouse never received the file from export 51, so show me that job's delivery response and last error
+one model csv job looks stuck, and I want its current state and any error message it stored
+is file 21 ready
+report 40, what happened
+credit file 9, done?
+did our server actually receive credit report 16
+how many rows ended up in credit file 5
+why did my credit spreadsheet number 12 not finish
+check on the one credit report numbered 70
+i asked for credit file 23 ages ago and want to know whether it's still being made or broke
+the bookkeeping system says nothing arrived from report file 14, so what answer did it give when you sent it
+tell me about just that single prepared file, number 38, including any error it ran into
+export 16 done yet?
+attribution job 21 status
+export 38 webhook response
+did the client endpoint accept export 25
+why did attribution export 13 fail
+row count on export job 44
+poll attribution export 50 until complete
+client says our csv never hit their server, what did their webhook answer for export number 29
+queued export 8 an hour ago with a run time of 6am, is it still pending or running
+before I pull the file, how many rows did attribution job 36 write and did it throw an error
+show one attribution export
+look up an attribution export by id
+attribution export details
+details of attribution export 12
+open attribution export 7
+
+[attribution export list]
+show past attribution exports
+which attribution exports failed
+exports still running or waiting
+List exports, newest first
+attribution export list
+list attribution exports
+failed attribution exports
+recent credit report files
+what credit csvs have i generated so far
+show every export still running
+any credit csv jobs stuck in pending
+which credit reports are ready to grab
+last 5 sales credit csv jobs, newest on top
+did anyone on the team already export attribution
+made an attribution csv last week but forgot its number, show me all of them so i can find it
+want to clean up disk space, what attribution files are sitting there and which of them actually completed
+my nightly job creates sales credit files, show me the ones that failed so i know which nights are missing
+all attribution exports
+show failed exports
+recent export jobs
+what attribution files have been generated so far?
+any credit report jobs still pending?
+newest ten model file jobs
+I lost the id of the csv I queued
+which export jobs are running at the moment?
+overview of every credit csv on the server
+somebody queued a comparison file last Thursday and I need its id, so go through the jobs newest first
+before I clean things up, enumerate the attribution files we have with their state
+check whether any of the scheduled model files broke overnight by filtering for the ones that failed
+which credit files exist
+credit reports still cooking
+all prepared credit sheets
+have any of my ad credit files failed lately
+i forgot what credit spreadsheets i've asked for
+show the newest credit files at the top
+are there credit reports still waiting their turn
+my colleague made several of those who-gets-credit files and i want to see all of them with their state
+i need the number of the credit spreadsheet i requested yesterday, so show me everything that has been requested
+before asking for another one, i'd like to see what credit sheets were already made this month
+all attribution export jobs
+recent credit csv jobs
+which attribution files are ready to pull
+anything still pending in the attribution export queue
+find the export id for last week's source report
+show completed attribution csv jobs, latest 10
+three of us queue attribution files for clients, show me what jobs exist and where each stands
+lost the job id for the linear by country csv, show recent ones so I can spot it
+any attribution csv jobs erroring overnight, just the ones that didn't complete
+show all attribution exports
+show my attribution exports
+what attribution exports do i have
+which attribution exports are there
+all my attribution exports
+
+[attribution export retry]
+rerun a failed attribution export
+try the csv export again
+requeue a broken export
+Queue a failed export again, with its attempts reset
+attribution export retry
+rerun failed attribution export
+retry export 17
+try that export again
+the credit report file died halfway, queue it again
+webhook was down, redo credit csv 29
+restart export 52 now that the endpoint works
+give the failed credit report csv another shot
+export hit max attempts, reset it
+put job 36 back in the queue
+the csv job for november's credit report failed because our server was offline, it's back so run 41 again
+i don't want to set up the whole credit csv again with the same options, just redo the failed one
+export 66 failed with a timeout, can it start over with a clean attempt count instead of a new job
+rerun failed csv
+requeue export 12
+retry attribution csv
+export 45 failed, try building it again
+our webhook was down, resend that credit csv
+give the broken export another go with fresh attempts
+restart the attribution file that errored out
+endpoint is fixed, run failed csv job 29 again
+csv job used up its attempts, reset them
+the receiving server had a bad certificate and the csv job gave up, so queue that same one again
+rather than building a new job from scratch, put the failed attribution file back in line
+one overnight csv died halfway, and I want that same job run again instead of a duplicate
+try that file again
+report 31 broke, redo
+redo failed credit sheet
+my credit spreadsheet failed halfway, start it over
+receiving server is back up, resend credit file 18
+run the failed credit report 51 again
+file 44 gave up, make it try once more
+our website was down when the credit table was due to arrive, so please have another shot at number 26
+it says my ad credit file failed after several tries and i want it back in line from zero
+the finished sheet never came out because of some error that's now sorted, so please attempt number 61 again
+rerun failed export 17
+requeue attribution export 23
+export 5, another attempt
+client webhook is back up, resend export job 28
+attribution csv 41 died, kick it off again
+restart attribution export 10 with clean attempt count
+attribution job 34 exhausted its tries, requeue it
+their server was throwing 502s so export 47 gave up, endpoint's fixed now, send it through once more
+disk was full when attribution export 20 ran, space is freed, have that same job go again
+don't want to rebuild the job from scratch, just give the errored export 56 a fresh go
+
+[attribution journey]
+path one customer took to buy
+which clicks led to this sale
+touchpoints behind a single conversion
+compare model credit for one sale
+One conversion's journey: its touches, the identity signals that linked them, and every model's credit
+attribution journey
+path for conversion 3301
+clicks before this sale
+touchpoints on one order
+what did this buyer click before they purchased
+how was credit split on conversion 780
+every ad this one customer touched before buying
+why did conversion 1290 get credited to google
+which signal linked these clicks to the same person
+show how each model scores conversion 455
+a client doesn't believe their $900 order came from tiktok first, show all the steps that led to sale 6120
+conversion 2087 has two campaigns fighting over it, i want the full history of that person and who gets what
+i think two different people got stitched together on sale 5533, show me what tied the visits to each other
+path behind one sale
+touches for conversion 812
+trace a buyer's clicks
+what clicks led up to sale 5073?
+show every touch before this one purchase
+how did each model credit conversion 291?
+why were these two visits linked to one person?
+full click history of a single order
+which ad did this customer see first before buying?
+the user is asking how one particular buyer found us, so walk through each visit up to conversion 6640
+someone disputes the credit split on a sale, and I need its touches with the share every model gave
+explain how the system knew the phone visit and the laptop visit belonged to the same buyer on that order
+buyer 512's whole path
+path to one sale
+story behind order 2209
+which ads did this particular customer click before paying
+walk me through what led to sale 640
+why does sale 77 link those visits together
+the steps this one buyer took, start to finish
+a big order came in, number 7105, and i'm curious about every ad that person saw along the way
+sale 330 was credited to facebook but i think google brought them, show me each stop they made
+for one purchase, i want to see how the credit would be shared under each way of counting
+touch path, conv 5210
+clicks before sale 8841
+credit split, conversion 377
+which ads touched the buyer behind conv 6194
+why did branded search take conversion 2056
+clicks and credit split for order conversion 9015
+how were these devices linked on conversion 1733
+Meta rep claims they started this $900 sale, show me conversion 40127's full click sequence with each model's credit
+one conv, id 3388, has two sources arguing over it, lay out every touch and what each got
+buyer switched phone to laptop, I want to see what tied the clicks together on conversion 7460
+
+[attribution journeys]
+how long until people buy
+average number of touches before sale
+how many clicks before converting
+single touch conversions by browser
+conversion path length
+Journey metrics: length distribution, time to convert, one-touch share by browser
+attribution journeys
+average path length
+time to convert stats
+one touch share safari
+how long do people take to buy after clicking
+how many clicks does a typical buyer need
+is safari breaking my multi touch tracking
+do most buyers purchase on the first visit
+days between first click and sale, last90
+what share of sales had just one click
+trying to pick a lookback window, how many days usually pass between the first ad click and the order
+ios users look like they all buy on one click which seems fake, compare that by browser for me
+is multi touch even worth it for us or do nearly all buyers click a single time before ordering
+clicks before buying
+average time to convert
+single touch share
+how many days do people take to buy?
+do most sales happen after just one click?
+typical number of visits before a purchase, last90
+is Safari hiding repeat visits compared with Chrome?
+how long is our sales path this year?
+distribution of path lengths for all buyers
+we are deciding on a lookback window, so tell me how long it usually takes from first click to sale
+I doubt multi-touch models matter for this account, so check what portion of buyers only ever clicked once
+summarise overall how buyers get to a sale: how many steps, how many hours, and whether browsers differ
+time before people buy
+clicks needed per sale
+do buyers decide quickly
+on average how many visits come before a purchase
+do most people buy the first time they click
+how many days do shoppers think about it
+are iphone browser buyers showing only a single visit
+no sales on day one makes me panic, so how long do people normally take to decide
+my friend says people need to see an ad seven times before buying, what is it really for mine
+i'd like to know if customers this quarter took more visits to decide, and how many came just once
+avg touches per sale
+time lag to convert
+path length distribution
+how many days from first click to purchase, typically
+what share of buyers convert on one touch
+do Safari users look single-touch more than Chrome
+click lag stats for the past 90 days
+deciding on a lookback window, so how long do our buyers actually take and how many clicks do they need
+ITP is probably breaking paths, compare one-click sale share across browsers for last30
+is multi-touch even worth it for us, or is nearly every sale a single click, this year
+
+[attribution model create]
+add an attribution model
+new attribution model
+Create an attribution model; its credits are computed for existing conversions by the next worker run
+attribution model create
+create attribution model
+add linear model
+new 40/20/40 credit model
+split credit evenly across every click
+make first click the default way sales get credited
+give recent clicks more weight, 48 hour half life
+set up position based with 30 day lookback
+i want a model that rewards the first ad
+add an inactive time decay one called Test Decay
+we only look at last click today and i want a second model that shares the sale across all touches
+build one where the first and last ad each get 45 percent and the middle ones split what's left
+boss wants to see facebook get credit for starting sales, add a first touch model with a 60 day window
+new time decay rule
+set up position based
+make a first-touch model with a 60 day lookback
+I want credit split evenly across all touches
+create a decay model with 72 hour half life
+new way of sharing credit, 30/30 ends, rest middle
+add a second model so we can compare later
+start a U-shaped credit scheme and make it default
+last click undervalues our prospecting ads, so define a scheme that gives everything to the first ad they saw
+the client has a two week sales cycle, so I need another credit scheme whose recent clicks weigh more
+we only have last touch so far, and I should add an evenly shared one called "Even Split"
+new credit sharing rule
+reward first ad seen
+split credit evenly, please
+new rule where every ad touched counts equally
+make a rule where recent clicks matter more
+add a second way of deciding which ad won
+new rule favouring the first and last ad
+right now the last ad gets all the glory and i'd like to set up a fairer way beside it
+people take a month to decide on my sofas, so make a credit rule looking back 30 days
+could you make a rule called "early birds" that thanks whichever ad brought the person in at the start
+new 40/20/40 model
+add time-decay, 7d half-life
+set up linear attribution
+want a U-shaped model with 30 day lookback
+build first-click credit for prospecting reads
+add a decay model and make it our default
+create an inactive position-based one to test later
+last click is starving our native spend, so spin up a model giving equal credit across touches, 60 day window
+client wants 30 percent first, 50 percent last, rest in the middle, save that as Client Weighted
+need a second model on file, half life 48 hours, so I can compare it with what we run today
+create an attribution model
+set up an attribution model
+make a new attribution model
+i need another attribution model
+
+[attribution model delete]
+remove a credit model
+get rid of unused attribution model
+drop a model and its credits
+Delete an attribution model and its credits (not the default); supports --ids for bulk
+attribution model delete
+delete attribution model 4
+remove old credit rules
+drop models 5,6,7
+get rid of the linear model i never use
+too many ways of splitting credit, kill number 9
+throw out the test decay model and its credits
+can i preview deleting model 3 first
+clean up an attribution model somebody made by accident
+wipe credit rule 8 without asking me
+we settled on position based so the time decay experiment, id 11, can go along with everything it computed
+i cloned the same credit setup twice and the reports are confusing, permanently remove the second one, number 14
+an intern added three bogus credit rules while testing, ids 21 22 23, i want them all gone
+remove credit scheme
+delete model 7
+drop unused weighting rule
+nobody uses the linear credit rule, scrap it
+erase the test model and the credits it computed
+delete credit schemes 3, 4 and 8 together
+preview what goes away with the first touch model
+that experimental decay rule has to go
+clean out credit rules nobody compares against
+I made a position based model by mistake with the wrong name, and it should be removed instead of renamed
+storage is filling with credit rows for schemes we abandoned, so delete those by id
+the user picked their final credit rule, so the two alternatives we tried can be wiped permanently
+drop that credit rule
+credit rule 6, gone
+remove unused credit method
+get rid of the equal share way of counting
+i made a credit rule by accident, erase it
+throw out the two old ways of sharing credit
+don't want the "early birds" rule any longer
+we tried three ways of crediting ads and only like one, so the other two can go
+what else disappears if i get rid of credit rule 4, tell me before you do it
+an old helper left a strange rule for dividing sales between ads and i want it gone completely
+drop attribution model 6
+remove unused decay model
+kill attribution models 4,7
+get rid of the linear model, id 3
+what credits vanish if model 9 goes
+nobody uses the old U-shaped model, scrap it
+test model 12 is clutter, erase it no prompt
+we settled on time decay, so clear out the three experimental models 5, 8 and 11 with their credits
+client's custom weighting model is obsolete since they left, wipe model 14, preview the damage first
+credit recompute is slow with so many models, cut number 10 entirely
+delete an attribution model
+remove an attribution model
+get rid of an attribution model
+delete attribution model 5
+erase an attribution model
+
+[attribution model get]
+view settings of one attribution model
+look up lookback of a model
+details of a single credit model
+Get an attribution model
+attribution model get
+show attribution model 4
+credit rule 7 settings
+look up one model
+how many days back does credit rule 2 look
+credit setup 6, first and last click weights
+is attribution model 9 active or not
+check the half life on model id 5
+is credit rule 3 linear or first touch
+weighting json of our sale credit rule 10
+numbers from credit rule 8 look weird, i want to see exactly how that one is configured before touching it
+client asked how we split credit, i just need the exact percentages set on our position model, id 12
+is model 1 the account default or did someone change it, just show me that one's details
+show model 3
+one model's settings
+read half life setting
+what lookback does the decay model use?
+details of a single credit scheme by id
+is credit model 6 active or inactive?
+which weights does the U-shaped model have?
+look up the config of one credit rule
+check scheme 11's settings before I edit it
+I have a credit rule's id from a report and need its type and how far back it looks
+the user asked what first and last weights our position based setup holds, and I know its id
+before changing the half life I want to read what that particular scheme is set to now
+credit rule 3, how
+one credit rule's settings
+explain rule 8
+how far back does my "sofas" credit rule look
+what percent does rule 5 give the first ad
+is the credit rule called fairshare switched on
+open up credit method number 2 for me
+i need the details of a single credit rule, number 7, such as how many days it reaches back
+in our fading credit rule, i want to see how quickly old clicks lose their value
+just one of the ways we divide credit, the one with id 11, what are its exact numbers
+settings on model 4
+lookback for model 2?
+model 7 half life
+what weights is model 5 using first vs last
+is attribution model 8 active or parked
+show the config of time decay model 3
+pull one model by id, 11
+client is asking what lookback window and weighting sit behind their numbers, they're on model 6
+before I tweak it, print attribution model 9 as it stands today, type, days and weights
+does model 13 give 40/40 to the ends or did someone change that, read it back
+show one attribution model
+look up an attribution model by id
+attribution model details
+details of attribution model 12
+open attribution model 7
+
+[attribution model list]
+which attribution models do i have
+show all credit rules
+what is my default attribution model
+List attribution models
+attribution model list
+which credit rules exist
+show linear models only
+what ways of crediting sales are set up
+which attribution model is the default right now
+all credit rules on this account with their ids
+do we already have a first touch credit rule
+any sale credit rules turned off right now
+every time decay model we've made
+need the id of our position based model so i can run a report with it, show what's there
+new to this account and want to see how many different credit setups the last guy left behind
+before i add another one i want to check what models we already have and what window each uses
+which models exist
+our credit models
+default credit rule
+what ways of splitting credit are set up here?
+find the id of our linear model
+show only the time decay models we have
+is any credit rule besides last click configured?
+all attribution models with their types and status
+which credit rule is this account using by default?
+I need model ids to compare two of them in a report, so enumerate everything that is defined
+new to this account, and I want to know what credit rules somebody already set up before adding my own
+look through the position based ones and see whether there are duplicates we should clean up
+ways we share credit
+all my credit methods
+how is credit for sales being decided here
+do we already have an equal split rule
+what options have been set up for judging ads
+which credit rule is the main one
+i was told there's more than one way this account decides which ad gets a sale, what are they all
+before i add another rule for sharing credit, let me see the ones that somebody already made
+i need the numbers of our credit rules so i can compare two of them side by side
+which attribution models exist
+all credit models, ids
+any time_decay models?
+what's our default model right now
+show every model we've got configured, active or not
+need model ids to run a side by side
+position-based ones only, what do we have
+took over this account from another agency, what crediting setups did they leave in here
+about to compare two models but I don't know their numbers, print them all with types
+did anyone already build a linear one, or are we only on last touch
+show all attribution models
+show my attribution models
+what attribution models do i have
+which attribution models are there
+all my attribution models
+
+[attribution model update]
+change default attribution model
+switch from last to first touch
+adjust attribution lookback window
+change time decay half life
+turn off an attribution model
+Update an attribution model (changing its type resets its weighting config to that type's defaults)
+attribution model update
+change attribution model lookback
+rename credit rule 3
+switch default attribution model
+make the linear one our default from now on
+extend credit rule 6 to look back 90 days
+turn off model 4 but keep it around
+bump model 2 first click weight to 50 percent
+convert model 5 from last touch to time decay
+credit rule 8 needs a 72 hour half life
+our buyers take two months so the 30 day window on credit rule 7 is too short, make it 60
+someone deactivated our main credit setup last week, turn number 1 back on and set it as the default
+model 10 has a dumb name nobody understands, call it Position 40-40 instead and leave the rest alone
+rename attribution model
+change lookback to 14
+deactivate linear model
+make the time decay model our default
+switch model 2 from linear to first touch
+half life should be 24 hours instead of 48
+give the last click more weight in scheme 9
+switch off a credit rule without deleting it
+extend scheme 5's credit window to 90 days
+buyers take over a month to decide, so the existing scheme has to look further back than it does
+the user wants all reports to use the evenly split scheme from now on, so make it the account's standard
+our U-shaped scheme should give fifty percent to the first ad, and I only want to alter its weights
+adjust my credit rule
+stretch credit rule's reach
+fairshare becomes main rule
+switch off the equal split credit rule for now
+rule 2 should give the first ad half
+rename "early birds" to something the team understands
+old clicks should fade faster in credit rule 9
+buyers take longer to decide than i thought, so stretch how far back our existing credit rule looks
+i like the rule we have but want it to become the one everything uses unless told otherwise
+our credit rule currently shares evenly and i'd rather that same rule reward the last click only
+model 3, 45d lookback
+make model 5 default
+deactivate attribution model 8
+stretch half life to 96 hours on model 6
+rename model 2 to Agency Standard
+switch model 4 from linear to first touch
+shift model 7 weights to 50 first 30 last
+sales cycle is longer than we thought, so widen the credit window on model 9 from 30 to 90 days
+client signed off on position-based, so point the account default at model 12 from today
+keep model 10 on file but stop it computing credits, set it inactive
+edit an attribution model
+update an attribution model
+change an attribution model
+modify an attribution model
+edit attribution model settings
+rename an attribution model
+
+[attribution queue]
+attribution worker backlog
+why attribution is failing
+failing model recompute
+The attribution worker's backlog: conversions waiting, failing (with the error), and why each was queued
+attribution queue
+attribution backlog
+credits not calculated yet
+attribution worker errors
+how many sales are waiting to get credited
+why haven't today's sales shown in attribution
+which conversions keep failing attribution and with what error
+is the credit calculation falling behind
+attribution report looks stale, is something stuck
+what reason was each waiting conversion queued for
+i changed a model an hour ago and the numbers haven't moved, how much is still left to process
+yesterday's orders are in the log but the credit report doesn't have them, is there a pile waiting somewhere
+list up to 200 of the conversions the credit worker couldn't process so i can see what broke
+conversions awaiting credit
+stuck attribution work
+why don't new sales show any credit yet?
+how many conversions is the worker still behind on?
+see what error keeps failing the credit calculation
+is attribution caught up after the model change?
+sales waiting for the attribution worker, with reasons
+anything blocked in the multi-touch processing?
+attribution totals are lower than the sales report, so check whether some conversions have not been processed yet
+I just created a model and want to watch how much computing remains before its numbers are complete
+some sales never got credit split, and I need the stored error for each before I try anything
+credit still pending?
+sales missing ad credit
+credit calculations stuck?
+why do yesterday's sales have no ad credited yet
+how many sales are waiting to be given credit
+something fails when working out who earned a sale
+is it behind on dividing up credit
+i changed how credit is shared an hour ago and nothing looks different, is work still waiting
+three orders never got matched to any ads and i want to read the error that is holding them up
+before poking anything, i want to know what's piled up in the credit calculations and why it got there
+convs awaiting credit
+attribution job errors
+credited revenue is lagging, what's stuck
+how many conversions haven't been scored yet
+why are credits not computing for yesterday's sales
+show failing attribution rows with their last error
+attributed total is 60 short of the sales count, is something sitting unprocessed and what put it there
+changed a model an hour ago and the numbers haven't moved, how deep is the pile still to work through
+want the first 100 pending conversions and the reason each one was lined up for recompute
+
+[attribution retry]
+try failed attribution again
+retry failed attribution
+Try failed attribution work again now: failed conversions, visitor merges and model changes are made due and the worker run once
+attribution retry
+Try the account's failed attribution work again now.
+Every conversion, visitor merge and model change that failed is made due at once and the attribution worker is run once, briefly.
+The answer says how many of each were made due (made_due), what became of the run (worker:
+each failing row carries last_error.
+Fix what it names, then run this.
+rerun stuck credits
+kick the attribution worker
+fixed the database error, process failed credits again
+push the failing conversions through attribution right now
+visitor merges failed, give them another go
+don't wait for cron, redo the failed credit work
+make all errored attribution jobs due immediately
+model change failed to apply, try it again
+db was full so a bunch of sales never got credited, there's space now so have it go again
+the backlog shows 40 failures with a lock timeout, i think it was temporary, just run those once more
+i sorted out whatever the last error was complaining about, now get the sales that failed credited without waiting
+rerun failed attribution
+reprocess stuck credits
+kick attribution worker
+cause is fixed, try the failed credits again
+force another attempt at the failing visitor merges
+don't wait for cron, recompute the failed credit work
+clear the attribution errors by running them once more
+push failing model changes through again
+give the stuck conversions in attribution a new try
+the database was full and credit calculation failed for dozens of sales, but there is room now, so repeat it
+I read the backlog errors and repaired the bad setting, so make all the failed items due immediately
+attribution items keep saying they will be tried later, and the user wants them attempted this minute
+redo failed credit work
+unstick the credit calculations
+retry stuck sales credit
+problem fixed, now work out the credit again
+push the failed ones through right away
+don't wait for the timer, finish the credit now
+sales that errored out need their ads credited again
+the database was full and credit for some sales failed, there's space now so have another go at them
+i read the errors holding up who gets credit and sorted them, so start on those again this minute
+some visitors couldn't be joined together last night, and i'd like that failed work attempted once more
+reprocess failed attribution
+kick attribution worker again
+fixed the db issue, have failed credits go again
+force another pass on errored visitor merges
+don't wait for cron, redo failed attribution now
+clear the attribution failures by running them again
+found and fixed what last_error complained about, so push all the failed conversions back through the credit worker
+model change errored halfway through, make it due and let the worker take another swing immediately
+twelve conversions show failing in the attribution backlog, give all of them one more attempt right away
