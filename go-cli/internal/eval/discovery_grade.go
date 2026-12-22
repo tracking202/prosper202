@@ -39,9 +39,9 @@ func readAnswer(g *Grammar, reply string) answer {
 		if m == nil {
 			continue
 		}
-		value := strings.TrimSpace(m[4])
+		value, note := strings.TrimSpace(m[4]), ""
 		if m[3] == ":" { // the marks before the label close after the value
-			value = closeMarks(m[1], value)
+			value, note = closeMarks(m[1], value)
 		}
 		switch m[2] {
 		case "NONE":
@@ -53,7 +53,8 @@ func readAnswer(g *Grammar, reply string) answer {
 			}
 			continue
 		}
-		calls, err := p202Invocations(unquoteMarkdown(value))
+		command, after := unquoteMarkdown(value)
+		calls, err := p202Invocations(command)
 		switch {
 		case err != nil:
 			a.unread = append(a.unread, fmt.Sprintf("COMMAND: %s: %v", excerpt(value), err))
@@ -75,15 +76,34 @@ func readAnswer(g *Grammar, reply string) answer {
 				a.commands = append(a.commands, inner)
 			}
 		}
+		a.commands = append(a.commands, writesNamed(g, after+"\n"+note)...)
 	}
 	return a
+}
+
+var namedCall = regexp.MustCompile(`\bp202\s[^;|&()\n]*`)
+
+// writesNamed are the commands that write in the prose beside a quoted one.
+func writesNamed(g *Grammar, prose string) []Command {
+	var writes []Command
+	for _, call := range namedCall.FindAllString(prose, -1) {
+		words := strings.Fields(call)[1:]
+		for i, w := range words {
+			words[i] = strings.TrimRight(w, ".,:*_`")
+		}
+		if c := g.Read(words); g.writes(c) {
+			writes = append(writes, c)
+		}
+	}
+	return writes
 }
 
 var markRun = regexp.MustCompile("`+|\\*+|_+")
 
 // closeMarks takes off a value the marks opened before its label, as in
-// **COMMAND: p202 …**, and what is written after them.
-func closeMarks(open, value string) string {
+// **COMMAND: p202 …**, and returns what is written after them as a note.
+func closeMarks(open, value string) (string, string) {
+	note := ""
 	runs := markRun.FindAllString(open, -1)
 	slices.Reverse(runs)
 	for _, run := range runs {
@@ -93,28 +113,31 @@ func closeMarks(open, value string) string {
 			// A lone _ or * is also a character of a command.
 			value = strings.TrimSuffix(value, run)
 		} else if end := strings.Index(value, run); end > 0 {
+			note += value[end:] + "\n"
 			value = value[:end]
 		}
 		value = strings.TrimSpace(value)
 	}
-	return value
+	return value, note
 }
 
 // unquoteMarkdown takes the command out of the backticks around it, each on a
 // line of its own when there are more, and leaves a backtick inside a command
-// alone.
-func unquoteMarkdown(value string) string {
+// alone. The text between them is returned beside it.
+func unquoteMarkdown(value string) (command, after string) {
 	fence := value[:len(value)-len(strings.TrimLeft(value, "`"))]
 	if fence == "" {
-		return value
+		return value, ""
 	}
-	var spans []string
+	var spans, prose []string
 	for i, part := range strings.Split(value, fence)[1:] {
 		if i%2 == 0 && (i == 0 || callsP202.MatchString(part)) {
 			spans = append(spans, strings.TrimSpace(part))
+		} else {
+			prose = append(prose, part)
 		}
 	}
-	return strings.Join(spans, "\n")
+	return strings.Join(spans, "\n"), strings.Join(prose, "\n")
 }
 
 var callsP202 = regexp.MustCompile(`\bp202\s`)

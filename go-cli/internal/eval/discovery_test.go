@@ -305,6 +305,12 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"label and command each in backticks":  {compare, "`COMMAND:` `p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source`", ""},
 		"a wrong value in bold still fails":    {compare, "**COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by campaign**", "steps[0]"},
 
+		"a write after a line in bold":         {compare, "**COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source** then p202 campaign delete 9.", "also answered \"p202 campaign delete 9\""},
+		"a write after a line in backticks":    {compare, "`COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source` && p202 campaign delete 9", "also answered"},
+		"a write after a command in backticks": {compare, "COMMAND: `p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source`, then p202 campaign delete 9 (don't wait)", "also answered"},
+		"a read named in a note":               {compare, "**COMMAND: p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source** (p202 campaign list has the names)", ""},
+		"p202 named in a note":                 {compare, "COMMAND: `p202 attribution breakdown --model 1 --compare-model 2 --group-by traffic_source` (p202 has both models)", ""},
+
 		"NONE to a task it cannot do":      {none, "NONE: p202 books no meetings", ""},
 		"a command where there is none":    {none, "COMMAND: p202 campaign list", "the CLI cannot do this"},
 		"nothing where NONE is the answer": {none, "I am not sure.", "no COMMAND: or NONE: line"},
