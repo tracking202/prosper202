@@ -153,7 +153,7 @@ if ($path === '/offline-conversions' || str_starts_with($path, '/offline-convers
 // is answered as any unknown path (EdgeEndpoints::claims()).
 $edgeKey = \Api\V3\Edge\EdgeEndpoints::claims($path, RequestContext::header('authorization'));
 if ($edgeKey !== null) {
-    \Api\V3\Edge\EdgeEndpoints::serve($db, $method, $path, $edgeKey);
+    \Api\V3\Edge\EdgeEndpoints::serve($db, $method, $path, $edgeKey, $queryParams);
     exit;
 }
 

@@ -144,9 +144,31 @@ final class EdgeLedger
     }
 
     /**
+     * How many clicks and re-clicks from $from up to $to are held, by the
+     * hour (UTC) they were made in; an hour with none is not in it.
+     *
+     * @return list<array{hour: int, clicks: int, reclicks: int}>
+     */
+    public function heldByHour(int $from, int $to): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT click_time DIV 3600 AS h, COUNT(*) AS n, COUNT(IF(kind = ' . self::RECLICK . ', 1, NULL)) AS again'
+                . ' FROM `' . TableRegistry::EDGE_CLICKS . '` WHERE click_time >= ? AND click_time < ? GROUP BY h ORDER BY h'
+        );
+        $this->conn->bind($stmt, 'ii', [$from, $to]);
+
+        return array_map(static fn (array $row): array => [
+            'hour' => (int) $row['h'] * 3600,
+            'clicks' => (int) $row['n'] - (int) $row['again'],
+            'reclicks' => (int) $row['again'],
+        ], $this->conn->fetchAll($stmt));
+    }
+
+    /**
      * The install is deleting its clicks from before $cutoff: one sent again
-     * from before then is not stored a second time (EdgeIngest). The row is
-     * made where no edge click was stored yet: one may still be sent late.
+     * from before then is not stored a second time (EdgeIngest). Noted before
+     * the first is deleted, and where no edge click was stored yet: one may
+     * still be sent late, or be under way.
      */
     public function clicksDeleted(int $cutoff): void
     {

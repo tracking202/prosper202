@@ -895,33 +895,48 @@ final class EdgeIngestIntegrationTest extends TestCase
     }
 
     /**
-     * An install put back to an earlier backup: the handshake says when it
-     * last stored a click, and what the edge sent from then on, sent again,
-     * leaves every click once.
+     * An install put back to an earlier backup, whose edge has sent new
+     * clicks since: last_stored_at is after the gap by then, and the counts
+     * by hour are what finds it.
      */
-    public function testAfterARestoreTheHandshakeLeadsToTheMissingClicksAndNoOthers(): void
+    public function testAfterARestoreTheCountsLeadToTheMissingClicksAndNoOthers(): void
     {
-        $batches = [];
-        $send = static function (int ...$offsets) use (&$batches): void {
-            $batch = array_map(static fn (int $n): array => self::click(['id' => self::FIRST + 50000 + $n]), $offsets);
-            self::assertSame(array_fill(0, count($batch), 'stored'), self::statuses($batch), self::serverLog());
-            $batches[] = [time(), $batch];
+        // An hour the other tests store no click in.
+        $hour = intdiv(time(), 3600) * 3600 - 400 * 3600;
+        $redirector = [
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ];
+        $click = static fn (int $n, int $at, array $more = []): array => self::click(['id' => self::FIRST + 50000 + $n, 'at' => $at] + $more);
+        /** @var array<int, array{0: array<string, mixed>, 1: bool}> $archive what the edge keeps: a visit, and whether it was answered stored or already_stored */
+        $archive = [];
+        $send = static function (array $batch) use (&$archive): array {
+            $statuses = self::statuses($batch);
+            foreach ($batch as $n => $visit) {
+                $archive[json_encode($visit)] = [$visit, in_array($statuses[$n], ['stored', 'already_stored'], true)];
+            }
+
+            return $statuses;
         };
-        $send(3, 1);
+        $shared = $click(1, $hour - 30 * 3600);
+        $send([$shared, $click(2, $hour - 50 * 3600), $click(3, $hour - 30 * 3600 + 60, $redirector)]);
         $tables = [...ClickRetention::TABLES, '202_edge_state', '202_last_ips'];
         $held = static fn (): array => array_map(static fn (string $table): int => (int) self::one("SELECT COUNT(*) FROM $table"), array_combine($tables, $tables));
-        $backup = self::handshake();
         foreach ($tables as $table) {
             self::q("DROP TABLE IF EXISTS backup_$table");
             self::q("CREATE TABLE backup_$table AS SELECT * FROM $table");
         }
-        sleep(1);
-        $send(5, 2);
-        $send(9);
+        $backup = self::handshake();
+        // Lost with the restore: a click in an hour the backup holds others of, an hour of its own, and
+        // re-clicks more than a day old, one of a click that is lost too.
+        $lost = $click(5, $hour - 28 * 3600, $redirector);
+        self::assertSame(array_fill(0, 5, 'stored'), $send([
+            $click(4, $hour - 30 * 3600 + 5), $lost, $click(6, $hour - 5 * 3600),
+            ['reclick' => true, 'at' => $hour - 27 * 3600] + $lost,
+            ['reclick' => true, 'at' => $hour - 26 * 3600] + $click(3, $hour - 30 * 3600 + 60, $redirector),
+        ]), self::serverLog());
         $whole = $held();
         $before = self::handshake();
-        self::assertSame(self::FIRST + 50009, $before['highest_click_id']);
-        self::assertSame($backup['clicks_stored'] + 3, $before['clicks_stored']);
         try {
             foreach ($tables as $table) {
                 self::q("DELETE FROM $table");
@@ -932,24 +947,101 @@ final class EdgeIngestIntegrationTest extends TestCase
                 self::q("DROP TABLE backup_$table");
             }
         }
+        self::assertSame(array_diff_key($backup, ['time' => 0]), array_diff_key(self::handshake(), ['time' => 0]), 'it answers what the backup held');
 
-        $restored = self::handshake();
-        self::assertSame(array_diff_key($backup, ['time' => 0]), array_diff_key($restored, ['time' => 0]), 'it answers what the backup held');
-        self::assertNotSame($whole, $held());
-        // The edge's rule (documentation/api/34-edge.md): every batch sent from then on, and one that overlaps.
-        self::assertLessThan($before['clicks_stored'], $restored['clicks_stored'], 'the gap the edge sees');
-        $again = [];
-        foreach ($batches as [$sentAt, $batch]) {
-            if ($sentAt >= $restored['last_stored_at'] - 3600) {
-                $again = [...$again, ...self::statuses($batch)];
-            }
+        // The edge goes on as before, and looks at the install only then.
+        self::assertSame(['stored', 'stored'], $send([$click(7, $hour), $click(8, $hour - 30 * 3600 + 7)]));
+        self::assertLessThan($before['clicks_stored'], self::handshake()['clicks_stored']);
+        self::assertGreaterThanOrEqual($before['last_stored_at'], self::handshake()['last_stored_at'], 'it is after the gap');
+
+        // Its rule (documentation/api/34-edge.md): the hours that hold fewer are sent again, clicks before re-clicks.
+        $hourOf = static fn (array $visit): int => intdiv($visit['at'], 3600) * 3600;
+        $installs = self::heldHours($hour - 60 * 3600, $hour + 3600);
+        $edges = [];
+        foreach ($archive as [$visit, $answered]) {
+            $edges[$hourOf($visit)] ??= ['clicks' => 0, 'reclicks' => 0];
+            $edges[$hourOf($visit)][isset($visit['reclick']) ? 'reclicks' : 'clicks'] += (int) $answered;
         }
-        self::assertSame(['already_stored', 'already_stored', 'stored', 'stored', 'stored'], $again);
-        self::assertSame($whole, $held(), 'every table as before the restore, no click twice');
-        $after = self::handshake();
-        foreach (['install_id', 'clicks_stored', 'highest_click_id', 'clicks_deleted_before'] as $field) {
-            self::assertSame($before[$field], $after[$field], $field);
+        $short = array_keys(array_filter($edges, static fn (array $n, int $at): bool => $n !== ($installs[$at] ?? null), ARRAY_FILTER_USE_BOTH));
+        sort($short);
+        self::assertSame([$hour - 30 * 3600, $hour - 28 * 3600, $hour - 27 * 3600, $hour - 26 * 3600, $hour - 5 * 3600], $short);
+        $again = array_filter(array_column($archive, 0), static fn (array $visit): bool => in_array($hourOf($visit), $short, true));
+        $first = array_values(array_filter($again, static fn (array $visit): bool => !isset($visit['reclick'])));
+        self::assertSame(
+            ['already_stored', 'already_stored', 'stored', 'stored', 'stored', 'already_stored'],
+            self::statuses($first)
+        );
+        self::assertSame(['stored', 'stored'], self::statuses(array_values(array_filter($again, static fn (array $visit): bool => isset($visit['reclick'])))));
+
+        ksort($edges);
+        self::assertSame($edges, self::heldHours($hour - 60 * 3600, $hour + 3600), 'every hour is whole');
+        $now = $held();
+        self::assertSame($whole['202_edge_clicks'] + 2, $now['202_edge_clicks']);
+        self::assertSame($whole['202_clicks'] + 2, $now['202_clicks'], 'no click twice');
+        self::assertSame($before['clicks_stored'] + 2, self::handshake()['clicks_stored']);
+    }
+
+    /** @return array<int, array{clicks: int, reclicks: int}> by the hour's start */
+    private static function heldHours(int $from, int $to): array
+    {
+        [$status, , $body] = self::request('GET', "/api/v3/edge/held?from=$from&to=$to", ['Authorization: Bearer ' . self::$key]);
+        self::assertSame(200, $status, $body . self::serverLog());
+        $data = json_decode($body, true, 8, JSON_THROW_ON_ERROR)['data'];
+        self::assertSame([$from, $to], [$data['from'], $data['to']]);
+        $hours = [];
+        foreach ($data['hours'] as ['hour' => $hour, 'clicks' => $clicks, 'reclicks' => $reclicks]) {
+            $hours[$hour] = ['clicks' => $clicks, 'reclicks' => $reclicks];
         }
+
+        return $hours;
+    }
+
+    public function testTheCountsAreByTheClicksOwnHourAndLeaveEmptyHoursOut(): void
+    {
+        $hour = intdiv(time(), 3600) * 3600 - 200 * 3600;
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => $hour + 3599,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        self::assertSame(array_fill(0, 5, 'stored'), self::statuses([
+            self::click(['at' => $hour]), $click, self::click(['at' => $hour + 3 * 3600]),
+            ['reclick' => true, 'at' => $hour + 3600] + $click, ['reclick' => true, 'at' => $hour + 3601] + $click,
+        ]), self::serverLog());
+        $held = [
+            $hour => ['clicks' => 2, 'reclicks' => 0], $hour + 3600 => ['clicks' => 0, 'reclicks' => 2],
+            $hour + 3 * 3600 => ['clicks' => 1, 'reclicks' => 0],
+        ];
+        self::assertSame($held, self::heldHours($hour, $hour + 4 * 3600));
+        $twice = ['reclick' => true, 'at' => $hour + 3601] + $click;
+        self::assertSame(['already_stored', 'already_stored'], self::statuses([$twice, $twice]));
+        self::assertSame($held, self::heldHours($hour, $hour + 4 * 3600), 'the same re-click is held once');
+        self::assertSame(array_slice($held, 0, 2, true), self::heldHours($hour, $hour + 3 * 3600), 'to is not in it');
+        self::assertSame([], self::heldHours($hour + 5 * 3600, $hour + 6 * 3600));
+        self::assertArrayNotHasKey($hour, self::heldHours($hour - 31 * 86400, $hour), 'the longest span');
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function badSpans(): iterable
+    {
+        yield 'no from' => ['to=3600', 'from'];
+        yield 'no to' => ['from=3600', 'to'];
+        yield 'an empty to' => ['from=3600&to=', 'to'];
+        yield 'not a number' => ['from=3600x&to=7200', 'from'];
+        yield 'below 0' => ['from=-3600&to=7200', 'from'];
+        yield 'a list' => ['from[]=3600&to=7200', 'from'];
+        yield 'not the start of an hour' => ['from=3600&to=7201', 'to'];
+        yield 'an empty span' => ['from=7200&to=7200', 'to'];
+        yield 'the wrong way round' => ['from=7200&to=3600', 'to'];
+        yield 'more than 31 days' => ['from=0&to=' . (31 * 86400 + 3600), 'to'];
+        yield 'a parameter it does not read' => ['from=3600&to=7200&tz=UTC', 'tz'];
+    }
+
+    /** @dataProvider badSpans */
+    public function testASpanThatIsNotOneIsRefusedNamingWhatIsWrong(string $query, string $field): void
+    {
+        [$status, , $body] = self::request('GET', '/api/v3/edge/held?' . $query, ['Authorization: Bearer ' . self::$key]);
+        self::assertSame(422, $status, $body);
+        self::assertSame([$field], array_keys(json_decode($body, true)['field_errors']));
     }
 
     public function testTheHandshakeNamesTheInstallAndTheKeyAndNoSecret(): void
@@ -993,6 +1085,44 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame(0, self::tablesHolding($old['id']));
         self::assertSame($total, self::handshake()['clicks_stored']);
         self::q('UPDATE 202_edge_state SET clicks_deleted_before = 0');
+    }
+
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function visitsDeletedInBetween(): iterable
+    {
+        yield 'a click' => [[]];
+        yield 'a re-click' => [['reclick' => true]];
+    }
+
+    /**
+     * A retention run that starts while a batch is stored, and deletes
+     * between the batch's start and the moment its click is looked for.
+     *
+     * @dataProvider visitsDeletedInBetween
+     * @param array<string, mixed> $as
+     */
+    public function testAClickDeletedWhileItsBatchIsStoredIsNotStoredASecondTime(array $as): void
+    {
+        $old = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => time() - 40 * 86400,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        self::assertSame(['stored'], self::statuses([$old]), self::serverLog());
+        $db = self::hooked('HEX(fingerprint)');
+        $deleted = 0;
+        $db->before = static function () use (&$deleted): void {
+            $deleted = (new ClickRetention(new Connection(self::requireScratch())))
+                ->deleteOlderThan(time() - 30 * 86400, time() + 60)['clicks'];
+        };
+        try {
+            $answers = (new EdgeIngest($db, new Connection($db)))->store([$as + $old], time());
+            self::assertGreaterThan(0, $deleted);
+            self::assertSame(['refused', 'deleted'], [$answers[0]['status'], $answers[0]['reason'] ?? null]);
+            self::assertSame(0, self::tablesHolding($old['id']));
+        } finally {
+            $db->close();
+            self::q('UPDATE 202_edge_state SET clicks_deleted_before = 0');
+        }
     }
 
     /** A deletion before the first edge click is stored is noted too: an older click may still come. */

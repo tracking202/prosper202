@@ -77,9 +77,6 @@ final class EdgeIngest
     /** @var \Closure(): float */
     private readonly \Closure $clock;
 
-    /** Clicks from before this time were deleted here; 0 when none were. */
-    private int $deletedBefore = 0;
-
     /** @param (\Closure(): float)|null $clock seconds, for the request's budget */
     public function __construct(
         private readonly \mysqli $db,
@@ -148,7 +145,6 @@ final class EdgeIngest
             return array_values($answers);
         }
         try {
-            $this->deletedBefore = $this->ledger->totals()['clicks_deleted_before'] ?? 0;
             foreach ($this->chunks($clicks) as $chunk) {
                 $answers += ($this->clock)() - $started < self::RUN_SECONDS
                     ? $this->storeChunk($chunk, $now)
@@ -216,11 +212,12 @@ final class EdgeIngest
         $unfinished = [];
         try {
             $held = $this->ledger->held(array_values(array_map(static fn (EdgeClick $c): int => $c->id, $chunk)));
+            $deletedBefore = $this->deletedBefore();
             foreach ($chunk as $n => $click) {
                 $before = $held[$click->id]['click'] ?? null;
                 if ($before === null) {
-                    if ($click->at < $this->deletedBefore) {
-                        $answers[$n] = $this->refused($click->id, $click->at, $this->deleted(), $now);
+                    if ($click->at < $deletedBefore) {
+                        $answers[$n] = $this->refused($click->id, $click->at, self::deleted($deletedBefore), $now);
                         unset($chunk[$n]);
                     }
                     continue;
@@ -548,11 +545,21 @@ final class EdgeIngest
         }
     }
 
-    private function deleted(): EdgeClickRefused
+    /**
+     * Clicks from before this time were deleted here; 0 when none were. Read
+     * after held() has said a click is not held: a deletion notes its time
+     * before it deletes, so one that took the click is seen here.
+     */
+    private function deletedBefore(): int
+    {
+        return $this->ledger->totals()['clicks_deleted_before'] ?? 0;
+    }
+
+    private static function deleted(int $before): EdgeClickRefused
     {
         return new EdgeClickRefused(
             EdgeClickRefused::DELETED,
-            'The install has deleted its clicks from before ' . gmdate('Y-m-d H:i', $this->deletedBefore) . ' UTC'
+            'The install has deleted its clicks from before ' . gmdate('Y-m-d H:i', $before) . ' UTC'
         );
     }
 
@@ -571,8 +578,9 @@ final class EdgeIngest
                     : self::retry($click->id, self::UNFINISHED);
             }
             if ($held['click'] === null) {
-                if ($click->at < $this->deletedBefore) {
-                    return $this->refused($click->id, $click->at, $this->deleted(), $now);
+                $deletedBefore = $this->deletedBefore();
+                if ($click->at < $deletedBefore) {
+                    return $this->refused($click->id, $click->at, self::deleted($deletedBefore), $now);
                 }
                 if ($ends) {
                     return $this->refused($click->id, $click->at, new EdgeClickRefused(

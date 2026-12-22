@@ -132,7 +132,8 @@ Account > Settings, are the install's own clicks and the edge's together.
 Clicks are written 500 to a transaction, one INSERT a table. A click the
 database refuses is found by halving its chunk, undone and answered alone;
 the others are stored. New clicks are stored before re-clicks, so a re-click
-may be in its click's batch. One batch is stored at a time; a second one
+may be in its click's batch; one whose click is answered `retry` there is
+`retry` too, however old it is. One batch is stored at a time; a second one
 waits 5 seconds and is then answered `retry`.
 
 A click may arrive long after it was made. It is reported at its own time,
@@ -158,7 +159,8 @@ request takes no more.
 
 ## `GET /edge/handshake`
 
-What the edge resumes from, when it starts and now and then after:
+Which install this is and what it has stored, for the edge to ask when it
+starts and now and then after:
 
 ```json
 {"data": {"install_id": "5f0c...", "key": {"status": "active", "expires_at": null},
@@ -173,18 +175,52 @@ What the edge resumes from, when it starts and now and then after:
 | `key` | `active`, or `replaced` with the time it ends (`expires_at`): fetch the new key before then |
 | `clicks_stored` | How many clicks an edge sent that were ever stored |
 | `highest_click_id`, `highest_fallback_click_id` | The highest id stored below 90,000,000,000, and from there up. An allocator that lost its number starts above this and above every id in the edge's own archive |
-| `last_stored_at` | When a click was last stored, by the install's clock; `null` when none was |
+| `last_stored_at` | When a click was last stored, by the install's clock; `null` when none was. Not where to resume from ([After a restore](#get-edgeheld)) |
 | `clicks_deleted_before` | Clicks from before then are answered `deleted` |
 
-**After a restore.** A database put back from a backup answers what it held
-then. The gap shows as a `clicks_stored` or `highest_click_id` lower than the
-install answered before. The edge then sends every batch it sent since
-`last_stored_at`, less an hour for clocks that differ, again: a click held is
-`already_stored`, the rest are stored, and none twice. When `last_stored_at`
-is `null`, the backup is from before the first click an edge sent: send every
-batch in the archive. Ids are not given out in time order, so do not send by
-id. An edge key made after the backup was
-taken is not in it: the edge gets a 401, and needs a new key.
+An edge key made after a backup was taken is not in the database it is
+restored to: the edge gets a 401, and needs a new key.
+
+## `GET /edge/held`
+
+`GET /edge/held?from=1797897600&to=1797984000` answers how many clicks and
+re-clicks of the edge's the install holds, for each hour (UTC) by the time
+they were made (`at`):
+
+```json
+{"data": {"from": 1797897600, "to": 1797984000, "clicks_deleted_before": null,
+  "hours": [{"hour": 1797897600, "clicks": 412, "reclicks": 9},
+            {"hour": 1797904800, "clicks": 388, "reclicks": 0}]}}
+```
+
+`from` and `to` are Unix times at the start of an hour, `to` not included, 31
+days apart at most. An hour with none is left out: read it as 0 and 0.
+
+**After a restore.** A database put back from a backup has lost what was
+stored since, and the edge finds it by counting. It keeps every click and
+re-click it sent with the last answer to each. When it starts and once a day,
+and at once when `clicks_stored` is lower than the install answered before, it
+asks for the counts of every hour it keeps and compares them with its own: the
+clicks, and the re-clicks, of that hour last answered `stored` or
+`already_stored`. Re-clicks that are the same in every field, their second
+included, are held as one, so the edge counts them as one.
+
+- An hour with both counts equal is whole.
+- An hour with any other count is sent again, all of it: first the clicks of
+  every such hour, then the re-clicks. What is held is `already_stored`, the
+  rest is stored, and nothing twice.
+- An hour is compared once it is over and every click and re-click of it has
+  been answered other than `retry`. Until then the counts may differ, or agree
+  by chance.
+- Hours that start before `clicks_deleted_before` are not compared: the
+  install deleted clicks of them itself.
+- An hour that holds more than the edge's own count after it was sent again
+  has clicks the edge kept no record of. There is nothing to send.
+
+`last_stored_at` is not where to resume from. It is when the newest click was
+stored, so the first batch the edge sends after the restore moves it past
+everything that was lost. Nor are the ids: they are not given out in the order
+of time.
 
 ## App installs
 
