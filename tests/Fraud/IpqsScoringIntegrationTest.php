@@ -567,7 +567,8 @@ final class IpqsScoringIntegrationTest extends TestCase
         self::assertSame(self::FRAUD, self::filtered($late));
         $asked = self::$stub->addresses();
         self::assertSame(array_unique($asked), $asked, 'the clicks walked again took their cached scores');
-        $cursor = 'SELECT CONCAT(cursor_time, \' \', COALESCE(late_from, \'none\')) FROM 202_ipqs_progress WHERE user_id = ';
+        $cursor = "SELECT CONCAT(cursor_time, ' ', COALESCE(late_from, 'none')) FROM 202_ipqs_progress"
+            . ' WHERE user_id = ';
         self::assertSame((self::NOW - 300) . ' none', self::one($cursor . self::OWNER), 'and it went on to the end');
     }
 
