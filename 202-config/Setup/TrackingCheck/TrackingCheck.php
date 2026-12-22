@@ -28,6 +28,8 @@ use Prosper202\Setup\TestAccount;
 final class TrackingCheck
 {
     public const AMOUNT = '1.00';
+    /** What the install's own check starts its transaction id with; an operator's URL is tested under another. */
+    public const OWN_TRANSACTION = 'p202-check-';
     public const EVIDENCE_FORMAT = 'p202-tracking-check/1';
     /** Seconds a record written after its answer (a click, the log row) is waited for. */
     public const WAIT = 5.0;
@@ -69,7 +71,7 @@ final class TrackingCheck
     {
         $startedAt = time();
         $testAccount = TestAccount::idFor($userId);
-        $transactionId = 'p202-check-' . bin2hex(random_bytes(8));
+        $transactionId = ($url === null ? self::OWN_TRANSACTION : 'p202-url-') . bin2hex(random_bytes(8));
         $expected = ['amount' => self::AMOUNT, 'transaction_id' => $transactionId];
 
         $steps = [];

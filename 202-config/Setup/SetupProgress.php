@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Prosper202\Setup;
 
-use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Setup\TrackingCheck\TrackingCheck;
 
 /**
  * How far an account is from its first recorded conversion, read from its own
  * records: the one answer behind Home's "Get started", GET /setup/progress
  * and `p202 setup progress`.
  *
- * `complete` is the checklist done, which a test conversion is enough for.
+ * `complete` is the checklist done, which a test conversion through the
+ * network's URL is enough for. The install's own check is not: it says the
+ * install works, not that the network was given a URL that does.
  * `activated` is stricter: a click and a conversion of the account's own, not
  * the test account's.
  */
@@ -49,10 +51,15 @@ final class SetupProgress
             . ' JOIN 202_aff_networks n ON c.aff_network_id = n.aff_network_id AND n.user_id = c.user_id'
             . ' WHERE c.user_id = ? AND c.aff_campaign_deleted = 0 AND n.aff_network_deleted = 0 ORDER BY c.aff_campaign_id LIMIT 1');
         $link = self::link($conn, $userId, self::id($campaign) ?? 0);
-        $click = self::first($conn, $userId, 'SELECT c.click_id AS id, c.click_time AS at FROM 202_clicks c'
-            . ' WHERE c.user_id = ? AND ' . LatestVisit::isLatest('c') . ' ORDER BY c.click_time LIMIT 1');
-        $conversion = self::conversion($conn, $userId);
-        $test = $userId >= 1 && $userId <= TestAccount::MAX_OPERATOR ? self::conversion($conn, TestAccount::idFor($userId)) : null;
+        $click = self::click($conn, $userId);
+        $conversion = self::conversion($conn, $userId)
+            // A lead older than the ledger has no row there until the backfill reaches its click.
+            ?? self::first($conn, $userId, 'SELECT NULL AS id, NULL AS at FROM DUAL WHERE EXISTS (SELECT 1 FROM 202_clicks WHERE user_id = ? AND click_lead = 1)');
+        $test = $userId >= 1 && $userId <= TestAccount::MAX_OPERATOR ? self::conversion(
+            $conn,
+            TestAccount::idFor($userId),
+            " AND (transaction_id IS NULL OR transaction_id NOT LIKE '" . TrackingCheck::OWN_TRANSACTION . "%')"
+        ) : null;
 
         $counted = $conversion ?? $test;
         $steps = [
@@ -103,11 +110,25 @@ final class SetupProgress
             . ' ORDER BY t.aff_campaign_id = ? DESC, t.tracker_id LIMIT 1', $campaignId);
     }
 
-    /** @return array<string, mixed>|null the account's first conversion in the ledger */
-    private static function conversion(Connection $conn, int $userId): ?array
+    /** @return array<string, mixed>|null the account's first click, at its first visit: read off user_click_time */
+    private static function click(Connection $conn, int $userId): ?array
+    {
+        $row = self::first($conn, $userId, 'SELECT MIN(click_id) AS id, MIN(click_time) AS at FROM 202_clicks WHERE user_id = ?'
+            . ' AND click_time = (SELECT MIN(click_time) FROM 202_clicks WHERE user_id = ?)', $userId);
+
+        return isset($row['id']) ? $row : null;
+    }
+
+    /**
+     * The account's first conversion in the ledger: no refund, and no goal
+     * that pays nothing. One replaced since still arrived.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function conversion(Connection $conn, int $userId, string $and = ''): ?array
     {
         return self::first($conn, $userId, 'SELECT conv_id AS id, conv_time AS at FROM 202_conversion_logs'
-            . ' WHERE user_id = ? AND deleted = 0 ORDER BY conv_time LIMIT 1');
+            . ' WHERE user_id = ? AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL' . $and . ' ORDER BY conv_time LIMIT 1');
     }
 
     /** @return array<string, mixed>|null */
@@ -131,12 +152,12 @@ final class SetupProgress
     /** @param array<string, mixed>|null $row */
     private static function id(?array $row): ?int
     {
-        return $row === null ? null : (int) $row['id'];
+        return isset($row['id']) ? (int) $row['id'] : null;
     }
 
     /** @param array<string, mixed>|null $row */
     private static function at(?array $row): ?int
     {
-        return $row === null ? null : (int) $row['at'];
+        return isset($row['at']) ? (int) $row['at'] : null;
     }
 }

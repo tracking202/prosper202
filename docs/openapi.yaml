@@ -22859,8 +22859,10 @@ paths:
         account it names are not removed, and `url` prefers a link of the
         campaign the `campaign` step names.
 
-        A test conversion (`POST /setup/tracking-check`) does the last step,
-        and `from` says so. `complete` is every step done. `activated` is
+        A test conversion through the network's URL
+        (`POST /setup/tracking-check` with `url`) does the last step, and
+        `from` says so; the same check without `url` does not. A refund, or a
+        goal that pays nothing, is no conversion. `complete` is every step done. `activated` is
         stricter: the account has a conversion of its own, and
         `activated_at` is when the first one happened. Nothing is written.
 

@@ -48,7 +48,7 @@ How far the account is from its first conversion, read from its own records:
 | `campaign` | there is a campaign whose category is not removed |
 | `link` | there is a tracking link, and the campaign, landing page, redirector and traffic source account it names are not removed; `url` is that link, for the ad, the named campaign's first |
 | `click` | a click has been recorded |
-| `conversion` | a conversion has been recorded; `from` is `real`, or `test` for one a tracking check made |
+| `conversion` | a conversion has been recorded, not a refund or a goal that pays nothing; `from` is `real`, or `test` for one made by testing your network's URL (`p202 setup check --url`). Help's own test does not count: it never tries that URL |
 
 `next` is the first step left. `complete` is every step done, and Home then
 drops the card. `activated` is the count to use for installs in use: it needs a

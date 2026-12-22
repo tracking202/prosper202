@@ -41,7 +41,6 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         '/maxx/experiments' => 'asks the Maxx service',
         '/system/isp-lookup' => 'asks a service outside the install',
         '/setup/tracking-check' => 'answers the last check; the test reads its other parts itself',
-        '/setup/progress' => 'a test conversion does its last step; the test reads the rest itself',
     ];
 
     /** Tables something is sent from. A check adds a row to none. */
@@ -250,7 +249,13 @@ final class TrackingCheckServedIntegrationTest extends TestCase
     public function testProgressCountsATestConversionAsATestAndNeedsEveryReadScope(): void
     {
         self::requireScratch();
+        self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::USER . ", auth_mode = 'off', updated_at = " . time());
+        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::TEST_ACCOUNT);
         self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
+        [, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['readers']);
+        self::assertSame(0, $body['data']['done'] ?? null, 'the install\'s own check tries no network\'s URL: ' . $raw);
+        [, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => self::$base . '/tracking202/static/gpb.php?subid={s}&txid={t}']);
+        self::assertSame('passed', $body['data']['status'] ?? null, $raw . $this->serverLog());
         [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['readers']);
         self::assertSame(200, $status, $raw . $this->serverLog());
         self::assertSame([1, 5, 'traffic_source', false, false], array_map(static fn (string $k): mixed => $body['data'][$k], ['done', 'total', 'next', 'complete', 'activated']), $raw);

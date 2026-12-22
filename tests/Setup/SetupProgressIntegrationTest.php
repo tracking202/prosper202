@@ -9,6 +9,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Setup\ProgressPanel;
 use Prosper202\Setup\SetupProgress;
 use Prosper202\Setup\TestAccount;
+use Prosper202\Setup\TrackingCheck\TrackingCheck;
 
 require_once dirname(__DIR__, 2) . '/202-config/functions-ui.php';
 
@@ -111,17 +112,17 @@ final class SetupProgressIntegrationTest extends TestCase
         return [$step['done'], $step['tracker_id']];
     }
 
-    private static function conversion(int $userId, int $clickId, int $at, int $deleted = 0): void
+    private static function conversion(int $userId, int $clickId, int $at, int $deleted = 0, string $set = ''): void
     {
         self::q("SET SESSION sql_mode = ''");
-        self::q("INSERT INTO 202_conversion_logs SET user_id = $userId, click_id = $clickId, conv_time = $at, click_time = $at, deleted = $deleted, dedupe_key = 'k$clickId$at'");
+        self::q("INSERT INTO 202_conversion_logs SET user_id = $userId, click_id = $clickId, conv_time = $at, click_time = $at, deleted = $deleted, dedupe_key = 'k$clickId$at'$set");
         self::q(self::$strict);
     }
 
-    private static function click(int $userId, int $clickId, int $at): void
+    private static function click(int $userId, int $clickId, int $at, int $lead = 0): void
     {
         self::q("SET SESSION sql_mode = ''");
-        self::q("INSERT INTO 202_clicks SET user_id = $userId, click_id = $clickId, click_time = $at");
+        self::q("INSERT INTO 202_clicks SET user_id = $userId, click_id = $clickId, click_time = $at, click_lead = $lead");
         self::q(self::$strict);
     }
 
@@ -240,6 +241,46 @@ final class SetupProgressIntegrationTest extends TestCase
         self::conversion(self::USER, 91000021, self::AT);
         $steps = array_column(self::read()['steps'], null, 'id');
         self::assertSame([true, null, null], [$steps['click']['done'], $steps['click']['click_id'], $steps['click']['at']]);
+    }
+
+    public function testAClickVisitedAgainIsStillTheFirst(): void
+    {
+        self::click(self::USER, 91000041, self::AT);
+        self::click(self::USER, 91000042, self::AT + 5);
+        self::click(self::USER, 91000041, self::AT + 60);
+        self::q('INSERT INTO 202_click_latest_visits SET click_id = 91000041, click_time = ' . (self::AT + 60));
+        try {
+            $step = array_column(self::read()['steps'], null, 'id')['click'];
+            self::assertSame([91000041, self::AT], [$step['click_id'], $step['at']]);
+        } finally {
+            self::q('DELETE FROM 202_click_latest_visits WHERE click_id = 91000041');
+        }
+    }
+
+    public function testARefundOrAGoalThatPaysNothingIsNoConversion(): void
+    {
+        self::conversion(self::USER, 91000051, self::AT, 0, ', payable = 0');
+        self::conversion(self::USER, 91000052, self::AT, 0, ', reverses_conv_id = 7');
+        self::assertSame([false, null], [self::read()['activated'], self::read()['activated_at']]);
+        self::conversion(self::USER, 91000053, self::AT + 30, 0, ", superseded_reason = 'replace'");
+        self::assertSame([true, self::AT + 30], [self::read()['activated'], self::read()['activated_at']], 'one replaced since still arrived');
+    }
+
+    public function testALeadOlderThanTheLedgerIsAConversionWithNoRow(): void
+    {
+        self::click(self::USER, 91000061, self::AT, 1);
+        $progress = self::read();
+        $step = $progress['steps'][4];
+        self::assertSame([true, null, true, null, SetupProgress::REAL], [$progress['activated'], $progress['activated_at'], $step['done'], $step['conversion_id'], $step['from']]);
+    }
+
+    public function testTheInstallsOwnCheckIsNotANetworksUrlTested(): void
+    {
+        $own = TrackingCheck::OWN_TRANSACTION;
+        self::conversion(self::TEST_ACCOUNT, 91000071, self::AT, 0, ", transaction_id = '{$own}1'");
+        self::assertFalse(self::read()['steps'][4]['done']);
+        self::conversion(self::TEST_ACCOUNT, 91000072, self::AT + 3, 0, ", transaction_id = 'p202-url-1'");
+        self::assertSame([true, SetupProgress::TEST, self::AT + 3], [self::read()['steps'][4]['done'], self::read()['steps'][4]['from'], self::read()['steps'][4]['at']]);
     }
 
     public function testThePanelSaysWhatIsDoneAndEscapesNames(): void
