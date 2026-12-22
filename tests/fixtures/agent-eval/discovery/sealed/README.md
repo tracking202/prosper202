@@ -7,12 +7,17 @@ sealed set says whether they helped.
 **Do not open one while working on help, search or the cases.** It is
 compressed so that a grep, an editor or an agent reading the directory does
 not show it by accident, and `eval run` on the directory above does not load
-it. `HASHES` holds the SHA-256 of each file's uncompressed JSON, recorded
-before any discovery case or mode existed.
+it. `HASHES` holds the SHA-256 of each file's uncompressed JSON.
+
+`heldout-1` was written before any discovery case or mode existed, and
+corrected on 2026-12-22, before any agent or search was run on it: some of its
+answer keys took a command that does not do the task. Its author made the
+corrections, against the commands' help and code. `HASHES` holds the corrected
+file's hash, not that of the file as first written.
 
 | Set | Tasks | Written | Opened |
 | --- | --- | --- | --- |
-| `heldout-1.json.gz` | 24, four of them things p202 cannot do | 2026-12-22, from the command catalog (`p202 commands`), before any run | no |
+| `heldout-1.json.gz` | 24, four of them things p202 cannot do | 2026-12-22, from the command catalog (`p202 commands`); corrected the same day, before any run | only to correct it |
 
 To report a result, once the tuning is finished:
 

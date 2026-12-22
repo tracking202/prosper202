@@ -216,9 +216,9 @@ func TestEvalAskDiscoveryCasesAreTheEvalAsks(t *testing.T) {
 	}
 }
 
-// A sealed set is the one written and hashed before any tuning, and still
-// fits this CLI. Its failures name no task: a message that quoted one would
-// open the set to whoever reads the log.
+// A sealed set is the one whose hash is recorded, and still fits this CLI. Its
+// failures name no task: a message that quoted one would open the set to
+// whoever reads the log.
 func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 	bin := realCLI(t)
 	setTestHome(t, t.TempDir())
