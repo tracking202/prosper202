@@ -564,7 +564,8 @@ final class InboundReplay
 
         // An event goes to the click's goals first, as on the endpoint; a campaign without goals records its plain conversion.
         // Dated when it arrived, as the plain conversion below is: it counts on the day it happened.
-        $event = p202RecordWebEvent($this->db, $clickId, $request, $matchedBy, $scope + ['browser' => false, 'at' => (int) $row['received_at']]);
+        $event = p202RecordWebEvent($this->db, $clickId, $request, $matchedBy, $scope + ['browser' => false, 'at' => (int) $row['received_at'],
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::OPERATOR]);
         if ($event !== null && $event['status'] !== 'no_goals') {
             return match ($event['status']) {
                 'recorded' => self::eventRecorded($event['result']),
@@ -591,6 +592,8 @@ final class InboundReplay
             'reversal_ref' => $plan['reversal_ref'],
             // As the endpoint read it; a value the log redacted is no 1, so it withholds.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($request),
+            // The owner said it is real (question()), whatever the request proved.
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::OPERATOR,
         ] + $scope);
 
         if ($outcome['conv_id'] <= 0) {

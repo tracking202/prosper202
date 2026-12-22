@@ -519,6 +519,8 @@ final class Processor
             'ip' => $request->senderAddress,
             'user_agent' => $request->userAgent,
             'source' => $provider->source()->value,
+            // Verification passed for the click's account (owner()).
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::PROVIDER,
             // A sale is the traffic source's conversion too: its server postbacks are queued with the row,
             // as gpb.php's, and sent after the answer or by the worker (QZ3M). A reversal announces nothing.
             'notify_traffic_source' => true,

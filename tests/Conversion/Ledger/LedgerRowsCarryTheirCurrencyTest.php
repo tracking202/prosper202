@@ -56,6 +56,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         'api/v3/Controllers/ConversionsController.php' => [self::ROW, 'each conversion is answered with its currency; the match-method totals list other currencies beside them'],
         '202-config/functions-upgrade.php' => [self::ROW, 'the upgrade: it gives the rows their currency'],
         '202-config/PaymentNotification/Processor.php' => [self::NETS, 'compares a refund with the sale it reverses, on one click, and reads the account\'s currency to say when a provider states another'],
+        '202-config/Conversion/BotHold.php' => [self::NETS, 'compares the amount a confirming report states with the sale\'s own, in the currency the report names'],
         '202-config/Update/SubidBatch.php' => [self::NETS, 'compares an uploaded line with the sale already on its click; the message mentions a currency sign'],
         '202-config/Attribution/CountedAmount.php' => [self::NETS, 'a sale less its own reversals, which take the sale\'s currency'],
         '202-config/Notifications/NotificationOutbox.php' => [self::NETS, 'the traffic source\'s postback URL has a payout token and none for a currency: the number is sent as recorded'],

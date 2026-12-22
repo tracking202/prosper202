@@ -82,15 +82,19 @@ if ($pbSignedSubid === null && ($pbLegacy ?? null) === null) {
     \Prosper202\InboundLog\RequestLog::current()?->matched($click_id, $matchedBy);
 }
 
+// What the request proved is kept with what it records, whatever the account's mode.
+$confirmedBy = p202PostbackConfirmedBy($db, $aff_campaign_row['user_id'] ?? null, 'pb');
+
 // An event (plan §2.2), on a click of this campaign: stored and evaluated
 // by the campaign's goals. A campaign without goals records its plain
 // conversion below, as always, with the event's name kept on the row.
 try {
 	$webEvent = $pbSignedSubid !== null
-		? p202RecordPurLinkWebEvent($db, (string) $pbRawSubid, $pbSignedSubid['key'], $_GET)
+		? p202RecordPurLinkWebEvent($db, (string) $pbRawSubid, $pbSignedSubid['key'], $_GET, $confirmedBy)
         : p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, [
             'campaign_id' => (int) $aff_campaign_row['aff_campaign_id'],
             'browser' => false,
+            'confirmed_by' => $confirmedBy,
         ]);
 } catch (\Throwable $webEventError) {
 	error_log('pb: event recording failed for click ' . $click_id . ': ' . $webEventError->getMessage());
@@ -126,6 +130,7 @@ try {
 		'notify_traffic_source' => true,
         // The visitor's refusal, relayed: no destination is sent it.
         'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+        'confirmed_by' => $confirmedBy,
 	] + p202ExtractReversal($_GET));
 } catch (\Prosper202\Conversion\PurLinkCampaignChanged $campaignError) {
 	p202RespondJsonError(404, 'Unknown subid for this campaign');

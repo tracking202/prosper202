@@ -351,7 +351,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($action === 'resend' && $deliveryId === null) {
                     $errors['delivery'] = 'The form did not name a delivery; nothing was changed.';
                 } else {
-                    $again = (new DestinationQueue($conn, $store))->resend($userId, $id, $deliveryId, $status, time());
+                    // The log's own button on a conversion held back because its click looks like a bot (BotHold).
+                    $realSale = $action === 'resend' && ($_POST['real_sale'] ?? null) === '1';
+                    $again = (new DestinationQueue($conn, $store))->resend($userId, $id, $deliveryId, $status, time(), $realSale);
                     if ($again === null) {
                         $errors['destination'] = 'That destination is not one of yours, or was deleted.';
                     } elseif ($again['queued'] === 0) {

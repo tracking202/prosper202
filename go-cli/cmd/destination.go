@@ -918,9 +918,12 @@ var destinationResendCmd = &cobra.Command{
 		"that ran out of tries stay failed until they are sent again. --status takes the deliveries of the last\n" +
 		"90 days, 5,000 a call (the answer's `more` says to run it again); a withheld one is checked again and\n" +
 		"withheld again if it is still held back. A conversion already sent is never sent twice.\n\n" +
+		"One withheld by the \"bot check\" is on a click filtered as a bot or fraud, with nothing that confirmed the\n" +
+		"sale. If you know it is real, send it with --real-sale; offline conversion files then take it too.\n\n" +
 		"  p202 destination deliveries 1 --status failed\n" +
 		"  p202 destination resend 1 --status failed\n" +
-		"  p202 destination resend 1 --delivery-id 4812",
+		"  p202 destination resend 1 --delivery-id 4812\n" +
+		"  p202 destination resend 1 --delivery-id 4812 --real-sale",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := destinationArg(args[0]); err != nil {
@@ -932,6 +935,11 @@ var destinationResendCmd = &cobra.Command{
 			return validationError("pass --delivery-id for one delivery or --status for every delivery of it, not both").
 				WithHint("`p202 destination deliveries %s --status failed` lists the failed ones with their delivery_id.", args[0])
 		}
+		realSale, _ := cmd.Flags().GetBool("real-sale")
+		if realSale && !byID {
+			return validationError("--real-sale is said of one delivery and needs --delivery-id").
+				WithHint("`p202 destination deliveries %s --status withheld` lists the withheld ones with their delivery_id and reason.", args[0])
+		}
 		body := map[string]interface{}{"status": status}
 		if byID {
 			id, _ := cmd.Flags().GetInt("delivery-id")
@@ -940,6 +948,9 @@ var destinationResendCmd = &cobra.Command{
 					WithHint("`p202 destination deliveries %s` shows each row's delivery_id.", args[0])
 			}
 			body = map[string]interface{}{"delivery_id": id}
+			if realSale {
+				body["real_sale"] = true
+			}
 		}
 		c, err := destinationClient("resend")
 		if err != nil {
@@ -1049,6 +1060,7 @@ func init() {
 	destinationResendCmd.Flags().Int("delivery-id", 0, "The one delivery to send again (from `destination deliveries`)")
 	destinationResendCmd.Flags().String("status", "", "Send every delivery of this status again, one of {values}")
 	enumFlag(destinationResendCmd, "status", destinationResendStatuses)
+	destinationResendCmd.Flags().Bool("real-sale", false, "With --delivery-id: the sale is real although its click looks like a bot, so send it")
 	destinationTestCmd.Flags().Int64("check-sent-at", 0, "Read OpenAI's recent events again for the real test event sent at this Unix time (its sent_at); sends nothing")
 	destinationTestCmd.Flags().Bool("real", false, "ChatGPT Ads with an ad connection: send a real event, which OpenAI saves and counts as a conversion, and read it back")
 	destinationBackfillCmd.Flags().Int("days", 0, "How many days back (1-3 for GA4, 1-7 for ChatGPT Ads, Meta and TikTok, 1-90 for Google Ads and LinkedIn)")

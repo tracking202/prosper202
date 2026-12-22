@@ -92,6 +92,12 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('reversal_requested', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN reversal_requested');
         }
+        // Added after the 1.9.79 rung (1.9.82): dropped, so the ladder puts it back after match_method.
+        foreach (self::TABLES as $table) {
+            if (in_array('confirmed_by', array_column(self::columns($table), 'COLUMN_NAME'), true)) {
+                self::q("ALTER TABLE $table DROP COLUMN confirmed_by");
+            }
+        }
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.78']);
     }
@@ -142,6 +148,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertSame('0', (string) self::$db->query('SELECT explicit_zero_payout FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT reversal_cap FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT reversal_requested FROM 202_conversion_logs')->fetch_row()[0]);
+        self::assertSame('', (string) self::$db->query('SELECT confirmed_by FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
 
         // A second run finds nothing to do.

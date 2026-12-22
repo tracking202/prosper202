@@ -81,6 +81,7 @@ final class RollupWritersAreMarkedTest extends TestCase
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => 'ledger rows change counted state through the outbox, and the worker marks every journey and credit it rewrites; the click columns it writes (click_lead, click_payout) are summed by no part of the rollup',
         '202-config/Conversion/Ledger/RowCurrency.php' => 'writes a ledger row\'s currency, which no sum reads: the amounts, and which rows count, stay as they are',
         '202-config/Conversion/MysqlConversionRepository.php' => 'ledger rows change counted state through the outbox, and the worker marks every journey and credit it rewrites; campaign_id and user_id, which the effective rows read, are written only when a row is inserted',
+        '202-config/Conversion/BotHold.php' => 'writes confirmed_by, what proved a conversion\'s report, which no sum reads',
         '202-config/functions-upgrade.php' => 'upgrade rungs below the one that creates the rollup tables: no database they run on has a rollup yet',
         '202-config/migrations/run_ltv_migration.php' => 'schema only (customer_id columns and keys)',
         '202-config/migrations/run_ltv_backfill.php' => 'writes customer_id, which no sum reads; tracking rows it creates go through stampClickCustomer(), which marks',

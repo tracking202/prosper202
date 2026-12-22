@@ -44,7 +44,7 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 | `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (the developer token, access, the customer IDs or the conversion action). |
 | `sent` | The platform accepted it. |
 | `failed` | Tries ran out, or the platform refused it, or it was not sent (a GA4 event more than 72 hours old, a private address). `last_error` says which. It stays failed until you send it again. |
-| `withheld` | Nothing was sent: the click was guessed, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
+| `withheld` | Nothing was sent: the click was guessed, it looks like a bot and nothing confirmed the sale, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
 | `cancelled` | The conversion or the destination was deleted before it went out. |
 
 A destination you turn off queues nothing; what it had queued waits and goes
@@ -65,7 +65,9 @@ click in Conversion Logs.
   every failed conversion of the last 90 days back in the queue with all
   its tries; the log has the same button on each failed or withheld row. A
   withheld conversion is checked again, and withheld again if it is still
-  held back. A conversion already sent is never sent twice.
+  held back. A conversion already sent is never sent twice. One held back
+  because [its click looks like a bot](#a-click-that-looks-like-a-bot) has
+  its own button, *real sale, send it*.
 - **Send earlier conversions.** A new destination starts with the next
   conversion. *Send earlier conversions* queues the paid conversions of the
   last days you pick that its campaigns take and its log has no row for:
@@ -77,6 +79,43 @@ Both take 5,000 conversions a press and say when more remain. The cron job
 sends about 200 a minute for all destinations together, so the page says how
 many were queued and about how long they take, and each destination shows
 how many are still to send; reload the page to see the counts move.
+
+## A click that looks like a bot
+
+A conversion is withheld from every destination, and left out of the
+[offline conversion files](offline-conversions.md), when both hold:
+
+- its click has a bot or fraud verdict: the bot detector's, a known
+  crawler's address range, or IPQualityScore's fraud score;
+- nothing confirmed the sale: it came from a pixel, a landing page's script,
+  an app, or a postback with no valid token or signature. A pixel's token is
+  in the page it is loaded from, so it confirms nothing.
+
+A sale confirmed by a postback with your token or signature, a payment
+platform's verified notification, an API key, or an upload is sent: that is
+evidence the verdict was wrong. When a confirmed report repeats a sale
+already withheld (the same transaction id on the same click, at the amount
+it stated or with none; or, with no transaction id, the click's one
+conversion), the withheld one is sent.
+
+A click filtered for any other reason (a repeat visit, your own address, your
+IP list) is not a bot's, and its conversions are sent. A click filtered
+before 1.9.79 has no reason on record, so its conversion is withheld and the
+log says that nothing says why. One such click that converted before 1.9.82
+reads as an ordinary click: that conversion erased its filter flag, and
+nothing else had recorded it. A conversion recorded before 1.9.82 has no
+record of what confirmed it, and on a bot's click counts as unconfirmed.
+
+The log's reason begins `withheld: bot check`. If you know the sale is real,
+press *real sale, send it* on its row (`p202 destination resend <id>
+--delivery-id <n> --real-sale`, or `real_sale` in the API). Your other
+destinations and the offline files take it from then on too; in another
+destination's log it is sent again from there. *Not fraud* on a click, in
+Visitors, also sends what its fraud score held back. Sending all the withheld
+ones again checks them again and releases none of these.
+
+Reports are not changed by any of this: a filtered click that converts counts
+in them, with its revenue, as it always did.
 
 ## Editing a destination
 
