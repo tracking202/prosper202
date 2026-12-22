@@ -81,12 +81,13 @@ final class HeldReplay
             foreach ($rows as $row) {
                 $id = (int) $row['held_id'];
                 $after = $id;
-                // A refund waits while the sale it takes back is still held: recorded first, it would
-                // find no sale, and the sale would later stand at its full amount.
+                // A refund waits while the sale it takes back is still held in its currency: recorded
+                // first, it would find no sale, and the sale would later stand at its full amount. One
+                // whose sale is held in another currency alone is refused by the processor, and stays held.
                 if (
                     NotificationKind::from((string) $row['kind'])->reverses()
                     && $row['original_transaction_id'] !== null
-                    && $held->holdsSale($userId, $source, (string) $row['original_transaction_id'])
+                    && $held->holdsSale($userId, $source, (string) $row['original_transaction_id'], $currency)
                 ) {
                     $done['failed']++;
                     continue;

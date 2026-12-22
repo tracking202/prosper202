@@ -326,13 +326,13 @@ and `POST /system/integrations/record-held` (`p202 system integrations
 record-held shopify`) is the same button.
 A notification is held for 90 days, and only in a currency an account can
 count in; a refund is recorded after the sale it takes back, and waits while
-that sale is still held. A refund that arrives while its sale is held is held
+that sale is still held in the refund's currency. A refund that arrives while its sale is held is held
 with it, also when the account already counts in that currency and the sale has
 not been recorded yet, or when the refund names no click (a Shopify refund of
 an amount alone): the held sale says which click. One in another currency than
 its held sale's is refused and not held, since the two would never net; a
-Shopify one is then listed on Setup › Inbound Log to settle by hand. ClickBank is different: its amounts are always USD
-and are recorded as stated.
+Shopify one is then listed on Setup › Inbound Log to settle by hand. ClickBank
+is different: its amounts are always USD and are recorded as stated.
 
 ## Shopify
 
