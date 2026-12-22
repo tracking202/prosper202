@@ -381,6 +381,8 @@ final class EdgeIngestIntegrationTest extends TestCase
             'user_id' => self::OWNER, 'model_name' => 'm', 'model_slug' => 'm',
             'model_type' => 'last_touch', 'weighting_config' => '{}', 'created_at' => 1, 'updated_at' => 1,
         ]);
+        // Every edge click of the account writes its row; this one is a run that got past the clicks below.
+        self::q('DELETE FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER);
         self::row('202_ipqs_progress', ['user_id' => self::OWNER, 'cursor_time' => $at + 500, 'cursor_click_id' => 7, 'last_run_at' => 1]);
         $visitor = str_repeat('7b', 16);
         $converted = self::click(['at' => $at + 200, 'visitor_id' => $visitor]);
@@ -400,7 +402,7 @@ final class EdgeIngestIntegrationTest extends TestCase
         $hour = intdiv($at, 3600);
         self::assertSame('1', self::one('SELECT 1 FROM 202_attribution_rollup_dirty WHERE user_id = ' . self::OWNER
             . " AND hour_from <= $hour AND hour_to >= $hour"));
-        self::assertSame((string) $at, self::one('SELECT cursor_time FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
+        self::assertSame((string) $at, self::one('SELECT late_from FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
         self::assertSame('late_click', self::one('SELECT reason FROM 202_attribution_pending WHERE conv_id = 5390'));
     }
 
@@ -765,7 +767,7 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::row('202_ipqs_progress', ['user_id' => self::OWNER, 'cursor_time' => $at + 500, 'cursor_click_id' => 7, 'last_run_at' => 1]);
         try {
             self::assertSame(['stored'], self::statuses([['reclick' => true, 'at' => $at + 100, 'visitor_id' => $visitor] + $click]));
-            self::assertSame((string) ($at + 100), self::one('SELECT cursor_time FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
+            self::assertSame((string) ($at + 100), self::one('SELECT late_from FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
             self::assertSame('late_click', self::one('SELECT reason FROM 202_attribution_pending WHERE conv_id = 5389'));
         } finally {
             self::q('DELETE FROM 202_conversion_logs WHERE conv_id = 5389');

@@ -124,7 +124,8 @@ final class IpqsScoring
         );
         $conn->bind($stmt, 'i', [$userId]);
         $row = $conn->fetchOne($stmt);
-        if ($row === null) {
+        // A row takeBack() made has no run yet.
+        if ($row === null || (int) $row['last_run_at'] === 0) {
             return null;
         }
 
@@ -181,7 +182,6 @@ final class IpqsScoring
             return $counts;
         }
         [$cursorTime, $cursorId, $failures] = $this->progress($userId);
-        $startedAt = $cursorTime;
         $floor = $now - self::WINDOW_SECONDS;
         if ($cursorTime < $floor) {
             [$cursorTime, $cursorId] = [$floor, 0];
@@ -224,7 +224,7 @@ final class IpqsScoring
                 break;
             }
         }
-        $this->saveProgress($userId, $startedAt, $cursorTime, $cursorId, $now, $looked, $failure, $failures);
+        $this->saveProgress($userId, $cursorTime, $cursorId, $now, $looked, $failure, $failures);
         $counts['failed'] = $failure === null ? 0 : 1;
 
         return $counts;
@@ -324,21 +324,41 @@ final class IpqsScoring
 
     /**
      * Clicks from $time on were stored after a run may have passed it (an
-     * edge sends its clicks late): the next run starts there. Clicks scored
-     * already take their address's cached score again, with no lookup.
+     * edge sends its clicks late): the next run to start goes back there.
+     * Clicks scored already take their address's cached score again, with no
+     * lookup. The time is written whatever the cursor says: a run under way
+     * may be past it, and only the run knows.
      */
     public static function takeBack(Connection $conn, int $userId, int $time): void
     {
         $stmt = $conn->prepareWrite(
-            'UPDATE 202_ipqs_progress SET cursor_time = ?, cursor_click_id = 0 WHERE user_id = ? AND cursor_time >= ?'
+            'INSERT INTO 202_ipqs_progress (user_id, late_from) VALUES (?, ?)'
+            . ' ON DUPLICATE KEY UPDATE late_from = LEAST(COALESCE(late_from, VALUES(late_from)), VALUES(late_from))'
         );
-        $conn->bind($stmt, 'iii', [$time, $userId, $time]);
+        $conn->bind($stmt, 'ii', [$userId, $time]);
         $conn->executeUpdate($stmt);
+    }
+
+    /**
+     * The cursor goes back to the late clicks (takeBack()) and their time is
+     * cleared, in one statement before the walk: a time found at the end of
+     * the run is then always one the run did not start from.
+     */
+    private function goBackForLateClicks(int $userId): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'UPDATE 202_ipqs_progress SET cursor_click_id = IF(late_from <= cursor_time, 0, cursor_click_id),'
+            . ' cursor_time = LEAST(cursor_time, late_from), late_from = NULL'
+            . ' WHERE user_id = ? AND late_from IS NOT NULL'
+        );
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /** @return array{int, int, int} the cursor's time and click id, and the failures in a row */
     private function progress(int $userId): array
     {
+        $this->goBackForLateClicks($userId);
         $stmt = $this->conn->prepareWrite(
             'SELECT cursor_time, cursor_click_id, failures FROM 202_ipqs_progress WHERE user_id = ?'
         );
@@ -370,10 +390,9 @@ final class IpqsScoring
         $this->conn->executeUpdate($stmt);
     }
 
-    /** A cursor below $startedAt, where this run found it, was taken back meanwhile (takeBack()) and stays. */
+    /** late_from is left as it is: set by now, it is of clicks stored during the run, for the next one. */
     private function saveProgress(
         int $userId,
-        int $startedAt,
         int $cursorTime,
         int $cursorId,
         int $now,
@@ -388,14 +407,13 @@ final class IpqsScoring
                 'INSERT INTO 202_ipqs_progress (user_id, cursor_time, cursor_click_id, last_run_at, failures,'
                 . ' retry_at, last_error, last_error_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
                 . ' ON DUPLICATE KEY UPDATE'
-                . ' cursor_click_id = IF(cursor_time < ?, cursor_click_id, VALUES(cursor_click_id)),'
-                . ' cursor_time = IF(cursor_time < ?, cursor_time, VALUES(cursor_time)),'
+                . ' cursor_click_id = VALUES(cursor_click_id),'
+                . ' cursor_time = VALUES(cursor_time),'
                 . ' last_run_at = VALUES(last_run_at), failures = VALUES(failures), retry_at = VALUES(retry_at),'
                 . ' last_error = VALUES(last_error), last_error_at = VALUES(last_error_at)'
             );
-            $this->conn->bind($stmt, 'iiiiiisiii', [
+            $this->conn->bind($stmt, 'iiiiiisi', [
                 $userId, $cursorTime, $cursorId, $now, $failures, $now + $wait, mb_substr($failure, 0, 255), $now,
-                $startedAt, $startedAt,
             ]);
             $this->conn->executeUpdate($stmt);
 
@@ -406,15 +424,15 @@ final class IpqsScoring
             'INSERT INTO 202_ipqs_progress (user_id, cursor_time, cursor_click_id, last_run_at, last_lookup_at)'
             . ' VALUES (?, ?, ?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE'
-            . ' cursor_click_id = IF(cursor_time < ?, cursor_click_id, VALUES(cursor_click_id)),'
-            . ' cursor_time = IF(cursor_time < ?, cursor_time, VALUES(cursor_time)),'
+            . ' cursor_click_id = VALUES(cursor_click_id),'
+            . ' cursor_time = VALUES(cursor_time),'
             . ' last_run_at = VALUES(last_run_at),'
             . ' last_lookup_at = COALESCE(VALUES(last_lookup_at), last_lookup_at),'
             . ' failures = IF(VALUES(last_lookup_at) IS NULL, failures, 0),'
             . ' retry_at = IF(VALUES(last_lookup_at) IS NULL, retry_at, 0)'
         );
-        $this->conn->bind($stmt, 'iiiiiii', [
-            $userId, $cursorTime, $cursorId, $now, $looked ? $now : null, $startedAt, $startedAt,
+        $this->conn->bind($stmt, 'iiiii', [
+            $userId, $cursorTime, $cursorId, $now, $looked ? $now : null,
         ]);
         $this->conn->executeUpdate($stmt);
     }
