@@ -9,3 +9,9 @@ app: Fixed: p202 user apikey rotate always shows the new key, even when it could
 
 -- Fixed: Go CLI: an error about an address that could not be fetched leaves out what the address carries: its query (a postback's token or signature), a sign-in and an API key. It covers p202 conversion simulate, tracker test and check, campaign check-urls --http and every API request.
 app: Fixed: p202 errors no longer print the postback token or an API key from the address they name.
+
+-- Fixed: Go CLI: when a p202 ad-campaign pause, activate, set-template or attach-events on an ad group or ad was not confirmed, the ad-campaign get command in its hint carries --level ad-groups or --level ads. Without it the command looked for a campaign.
+app: Fixed: The command p202 suggests after an unconfirmed ad group or ad change now opens that ad group or ad.
+
+-- Fixed: Go CLI: a table of p202 ad-campaign list says when more rows remain and names the --after for the next page, and the paging warning offers --all only where the command has it. p202 destination deliveries, goal outcomes and the ltv lists without --all now name the next --offset.
+app: Fixed: p202 lists say when more rows remain and name an option the command has to read them.

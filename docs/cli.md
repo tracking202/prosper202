@@ -274,7 +274,7 @@ p202 campaign list --aff-network-id 5
 | `--resolve-names` | Resolve foreign key IDs to human-readable names |
 | Entity-specific filter flags (for example `--aff-network-id`) | Filter by related entity |
 
-When the response contains more rows than shown, a truncation warning appears on stderr: `Warning: Showing N of M results. Use --all to fetch all.` This warning is suppressed in `--json` mode.
+When the response contains more rows than shown, a truncation warning appears on stderr: `Warning: Showing N of M results. Use --all to fetch all.` A command without `--all` names the next `--offset` instead. This warning is suppressed in `--json` mode.
 
 `--resolve-names` adds companion fields (for example `campaign_name`) without removing original ID fields. If a lookup fails, the fallback value is `id:<n>`.
 

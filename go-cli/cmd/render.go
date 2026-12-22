@@ -21,6 +21,7 @@ func renderOpts() output.Opts {
 		Wide:       wideOutput,
 		RawHeaders: rawHeaders,
 		Compact:    compactJSON,
+		NoAll:      activeCommandLacks("all"),
 	}
 	if strings.TrimSpace(fieldsFlag) != "" {
 		for _, f := range strings.Split(fieldsFlag, ",") {
@@ -30,6 +31,17 @@ func renderOpts() output.Opts {
 		}
 	}
 	return opts
+}
+
+// activeCommandLacks reports whether the command that is running has no flag
+// of that name; false when none is known to be running.
+func activeCommandLacks(flag string) bool {
+	path := strings.Fields(activeCommandPath)
+	if flagRoot == nil || len(path) < 2 {
+		return false
+	}
+	cmd, rest, err := flagRoot.Find(path[1:])
+	return err == nil && len(rest) == 0 && cmd.Flags().Lookup(flag) == nil
 }
 
 // render writes an API payload using the global output flags, and refuses an

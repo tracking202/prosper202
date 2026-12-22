@@ -55,9 +55,10 @@ each marker is in `docs/cli-agent.md`.
 
 **One page of a list.** A command that reads one page (`--limit`, `--offset`) passes the server's
 `truncated` through under `--json`: `true` when rows remain after the page. A table says so on
-stderr, naming the next `--offset`; `--all` reads on while `truncated` is `true` and stops when it is
+stderr, naming the next `--offset`, and `--all` where the command has it; `--all` reads on while `truncated` is `true` and stops when it is
 `false`, whatever `pagination.total` says (from a server before `truncated`, the total and a short
-page decide, as before).
+page decide, as before). `p202 ad-campaign list` pages by cursor: its note names the next `--after`,
+which `--json` has as `meta.after` beside `meta.has_more`.
 
 ## Finding a Command
 

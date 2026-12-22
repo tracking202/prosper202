@@ -23,6 +23,7 @@ type Opts struct {
 	RawHeaders bool     // keep raw API keys as headers instead of friendly names
 	Fields     []string // explicit column selection (in order)
 	Compact    bool     // JSON on one line, HTML characters unescaped (for agents)
+	NoAll      bool     // the command has no --all that reads every page, so none is offered
 }
 
 // friendlyHeaders maps raw API field names to human-readable column headers.
@@ -111,7 +112,7 @@ func RenderWith(data []byte, opts Opts) error {
 		if items, ok := v["data"].([]interface{}); ok {
 			renderTable(items, opts)
 			if pg, ok := v["pagination"].(map[string]interface{}); ok {
-				renderPagination(pg, v["truncated"], len(items))
+				renderPagination(pg, v["truncated"], len(items), !opts.NoAll)
 			}
 		} else if inner, ok := v["data"].(map[string]interface{}); ok {
 			renderObject(inner)
@@ -608,8 +609,9 @@ func renderObject(obj map[string]interface{}) {
 // stderr, keeping stdout strictly data.
 // renderPagination prints a list page's pagination and, when rows remain after the page, a warning naming how to
 // read them. truncated is the answer's own `truncated` (every v3 answer to a request taking offset carries it), which
-// decides when it is a boolean; from a server before it, the total and the limit do. rows is the page's row count.
-func renderPagination(pg map[string]interface{}, truncated interface{}, rows int) {
+// decides when it is a boolean; from a server before it, the total and the limit do. rows is the page's row count;
+// all is whether the command has the --all that reads every page.
+func renderPagination(pg map[string]interface{}, truncated interface{}, rows int, all bool) {
 	parts := []string{}
 	if total, ok := pg["total"]; ok {
 		parts = append(parts, fmt.Sprintf("Total: %v", total))
@@ -629,8 +631,12 @@ func renderPagination(pg map[string]interface{}, truncated interface{}, rows int
 	offset, hasOffset := numericValue(pg["offset"])
 	if more, ok := truncated.(bool); ok {
 		if more {
-			fmt.Fprintf(os.Stderr, "Warning: more rows remain after rows %.0f-%.0f. Use --offset %.0f for the next page, or --all to fetch all.\n",
-				offset+1, offset+float64(rows), offset+float64(rows))
+			orAll := ""
+			if all {
+				orAll = ", or --all to fetch all"
+			}
+			fmt.Fprintf(os.Stderr, "Warning: more rows remain after rows %.0f-%.0f. Use --offset %.0f for the next page%s.\n",
+				offset+1, offset+float64(rows), offset+float64(rows), orAll)
 		}
 		return
 	}
@@ -648,7 +654,11 @@ func renderPagination(pg map[string]interface{}, truncated interface{}, rows int
 		shown = 0
 	}
 	if shown > 0 && shown < total {
-		fmt.Fprintf(os.Stderr, "Warning: Showing %.0f of %.0f results. Use --all to fetch all.\n", shown, total)
+		next := "Use --all to fetch all."
+		if !all {
+			next = fmt.Sprintf("Use --offset %.0f for the next page.", offset+shown)
+		}
+		fmt.Fprintf(os.Stderr, "Warning: Showing %.0f of %.0f results. %s\n", shown, total, next)
 	}
 }
 

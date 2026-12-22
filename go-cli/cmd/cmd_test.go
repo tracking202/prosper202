@@ -4760,6 +4760,45 @@ func TestPaginationWarningAppearsInTableMode(t *testing.T) {
 	}
 }
 
+// The warning names the flag that reads the rest, and only one the command has.
+func TestPaginationWarningNamesTheCommandsOwnFlags(t *testing.T) {
+	answer := ""
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	const current = `{"data":[{"id":1},{"id":2}],"truncated":true,"pagination":{"total":50,"limit":2,"offset":4}}`
+	const older = `{"data":[{"id":1},{"id":2}],"pagination":{"total":50,"limit":2,"offset":4}}`
+	for _, c := range []struct {
+		args []string
+		all  bool
+	}{
+		{[]string{"campaign", "list"}, true},
+		{[]string{"conversion", "list"}, true},
+		{[]string{"destination", "deliveries", "1"}, false},
+		{[]string{"goal", "outcomes", "1"}, false},
+		{[]string{"ltv", "products"}, false},
+		{[]string{"ltv", "companies"}, false},
+	} {
+		for _, answer = range []string{current, older} {
+			_, stderr, err := executeCommand(append(c.args, "--table")...)
+			if err != nil {
+				t.Errorf("%v: %v", c.args, err)
+				continue
+			}
+			if !strings.Contains(stderr, "Warning: ") || strings.Contains(stderr, "--all") != c.all {
+				t.Errorf("%v: stderr %q, want a warning naming --all: %v", c.args, stderr, c.all)
+			}
+			if !c.all && !strings.Contains(stderr, "--offset 6") {
+				t.Errorf("%v: stderr %q does not name the next --offset", c.args, stderr)
+			}
+		}
+	}
+}
+
 func TestPaginationWarningAbsentInJSONMode(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
