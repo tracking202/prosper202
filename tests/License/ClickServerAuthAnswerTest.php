@@ -139,17 +139,17 @@ final class ClickServerAuthAnswerTest extends TestCase
         self::assertSame(2, substr_count($branch, "\$_POST['clickserver_api_key']"));
     }
 
-    public function testTheRequestIsEncodedBoundedAndFollowsNoRedirect(): void
+    public function testTheRequestSendsNoKeyIsBoundedAndFollowsNoRedirect(): void
     {
         $src = (string)file_get_contents(self::root() . '/202-config/functions-tracking202.php');
-        $pattern = '/function clickserver_api_key_validate\(\$key\): \?bool\s*\{(.*?)\n\}/s';
+        $pattern = '/function clickserver_api_key_validate\(\): \?bool\s*\{(.*?)\n\}/s';
         self::assertSame(1, preg_match($pattern, $src, $m));
         foreach (
             [
                 'CURLOPT_FOLLOWLOCATION => false,',
                 'CURLOPT_CONNECTTIMEOUT => 5,',
                 'CURLOPT_TIMEOUT => 10,',
-                "'https://my.tracking202.com/api/v1/auth/?' . http_build_query([",
+                "CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/',",
                 '$status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);',
                 'return clickserver_auth_answer(is_string($result) ? $result : null, $status);',
             ] as $line

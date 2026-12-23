@@ -70,7 +70,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/License/Entitlement/CurlLicencePortal.php' => [
             1,
-            "the licence's renewal: my.tracking202.com, through WebhookGuard::check(), PostbackSender's options ("
+            "the licence's renewal: my.tracking202.com, or the issuer of a tenant's licence that the root-signed key"
+            . " document lists, through WebhookGuard::check(), PostbackSender's options ("
             . self::ROUTED . '), no redirects, body capped; the override (P202_LICENCE_ORIGIN) is loopback only',
             self::GUARDED,
         ],
@@ -136,7 +137,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             self::FIXED_ROUTE,
         ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
-        '202-config/functions-tracking202.php' => [17, self::FIXED, self::FIXED_ROUTE],
+        '202-config/functions-tracking202.php' => [16, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,
             'getData() and getUrl(): only https://my.tracking202.com (ReleaseSignature::allowedUrl()), each redirect'
@@ -177,7 +178,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 self::assertSame(0, $fixed, "$path is listed as $route, not as a fixed host");
             }
         }
-        self::assertSame(17, substr_count(self::code($files['202-config/functions-tracking202.php']), 'FixedHostRoute::exec('));
+        self::assertSame(16, substr_count(self::code($files['202-config/functions-tracking202.php']), 'FixedHostRoute::exec('));
     }
 
     /** Calls of a function by name, read as the scan reads curl_init(). */

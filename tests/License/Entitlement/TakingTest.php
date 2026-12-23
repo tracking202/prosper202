@@ -44,6 +44,28 @@ final class TakingTest extends TestCase
         self::assertSame($third, $renewed->held->entitlement);
     }
 
+    /** A newer issue time is not enough to end a licence that still works. */
+    public function testANewerLicenceThatIsWorthNothingDoesNotReplaceOneThatWorks(): void
+    {
+        $clock = self::NOW + 3 * self::DAY;
+        $held = $this->take(new Held(), Vectors::licence(self::NOW))->held;
+        $short = Vectors::licence(self::NOW + 10, ['exp' => self::NOW + self::DAY, 'grace_until' => self::NOW + self::DAY]);
+        $taken = $this->take($held, $short, clock: $clock);
+        self::assertTrue($taken->refused());
+        self::assertStringContainsString('still works, so it stays', $taken->message);
+        self::assertSame($held->entitlement, $taken->held->entitlement);
+
+        $withdrawn = Vectors::licence(self::NOW + 20);
+        $list = Vectors::revocationsAt(self::NOW + 30, [Vectors::claims($withdrawn)['jti']]);
+        $taken = $this->take($held, $withdrawn, null, $list, $clock);
+        self::assertTrue($taken->refused());
+        self::assertSame($held->entitlement, $taken->held->entitlement);
+        self::assertSame([Vectors::ISSUER => $list], $taken->held->revocations, 'the list that came with it is kept');
+
+        $ended = self::NOW + 40 * self::DAY;
+        self::assertSame(Taken::INSTALLED, $this->take($held, $withdrawn, clock: $ended)->outcome, 'the held one ran out too');
+    }
+
     /** An older licence cannot come back after the newer one ran out either. */
     public function testReplayIsRefusedAfterTheNewerOneRanOut(): void
     {
@@ -158,8 +180,10 @@ final class TakingTest extends TestCase
         self::assertSame(Standing::Revoked, $this->state($held)->standing);
         $held = $this->take($held, null, null, Vectors::revocations('empty'))->held;
         self::assertSame(Standing::Revoked, $this->state($held)->standing, 'the older, empty list does not undo it');
-        $held = $this->take($held, null, null, 'x.y.z')->held;
-        self::assertSame(Standing::Revoked, $this->state($held)->standing, 'nor does a broken one');
+        $broken = $this->take($held, null, null, 'x.y.z');
+        self::assertTrue($broken->refused());
+        self::assertStringContainsString('list of withdrawn licences was refused', $broken->message);
+        self::assertEquals($held, $broken->held, 'nor does a broken one');
         self::assertSame(Taken::INSTALLED, $this->take($held, Vectors::licence(self::NOW + 1))->outcome);
     }
 

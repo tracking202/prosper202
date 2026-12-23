@@ -8,7 +8,7 @@ use Tests\Support\ScratchDir;
 
 /**
  * tests/fixtures/licence/fake_portal.py, my.tracking202.com's licence
- * endpoints over real TLS on 127.0.0.1, answering what the test signs. Null
+ * endpoints and a hosting partner's, over real TLS on 127.0.0.1, answering what the test signs. Null
  * when python3 or the openssl CLI is missing.
  */
 final class FakePortal
@@ -72,6 +72,16 @@ final class FakePortal
         $this->write($as, ['code' => 200, 'msg' => 'Entitlement issued', 'entitlement' => $licence] + $documents
             + ['renew_after' => $renewAfter ?? Vectors::claims($licence)['iat'] + 17 * Vectors::DAY]);
         $this->write('documents', ['code' => 200] + $documents);
+    }
+
+    /** As a hosting partner's service: the licence it gives for $held, and its list. */
+    public function partnerIssues(string $licence, string $held, ?string $revocations = null): void
+    {
+        $documents = ['key_document' => Vectors::lastingDocument(), 'revocations' => $revocations];
+        file_put_contents($this->dir . '/held.txt', $held);
+        $this->write('renew', ['code' => 200, 'msg' => 'Entitlement issued', 'entitlement' => $licence] + $documents
+            + ['renew_after' => Vectors::claims($licence)['iat'] + 18 * Vectors::DAY]);
+        $this->write('partner-documents', ['code' => 200] + $documents);
     }
 
     /** The licence it mints when asked for one with reissue=1, at most once in 24 hours. */

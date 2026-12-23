@@ -74,6 +74,18 @@ final class Jws
         return ['kid' => $kid, 'payload' => $payload];
     }
 
+    /**
+     * What $token says of itself, with nothing about it checked.
+     *
+     * @return array<mixed>|null
+     */
+    public static function unchecked(string $token): ?array
+    {
+        $parts = explode('.', $token);
+
+        return count($parts) === 3 ? self::object($parts[1]) : null;
+    }
+
     /** Canonical unpadded base64url, or null: re-encoded, it must be the same text. */
     public static function decode(string $text): ?string
     {
