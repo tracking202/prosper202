@@ -7,3 +7,4 @@
 -- Changed: p202 autopilot suggest plans no move for a traffic source account that earned in another currency too, and lists it under not_modelled with why; with --payout it is planned, each sale at that value.
 -- Changed: p202 report summary and p202 dashboard over several profiles add money within each currency: totals_by_currency under --json, a TOTAL row for each currency in the table. The money was left out of the TOTAL entirely. p202 report winners and losers and p202 campaign optimize say when a profit is not known because part of the income is in another currency.
 app: Fixed: Reports, downloads and the chart no longer add money recorded in different currencies; each currency has its own totals.
+-- Fixed: A report read while a sale in a new currency was being recorded no longer counts that sale as money in your account's currency: every figure of one answer is from one moment.

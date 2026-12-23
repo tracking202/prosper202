@@ -422,6 +422,11 @@ class ReportsController
 
     public function summary(array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->summaryNow($params));
+    }
+
+    private function summaryNow(array $params): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('summary'));
         $compare = $params['compare'] ?? '';
         unset($params['compare']);
@@ -671,6 +676,11 @@ class ReportsController
      */
     public function salesBySource(array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->salesBySourceNow($params));
+    }
+
+    private function salesBySourceNow(array $params): array
+    {
         [$where, $binds, $types] = $this->filtered($params);
         $counted = LedgerReportSql::countedPredicate('l');
         $refund = 'l.reverses_conv_id IS NOT NULL';
@@ -872,6 +882,11 @@ class ReportsController
      */
     public function breakdownPages(array $params, int $pages): array
     {
+        return $this->atOneMoment(fn (): array => $this->breakdownPagesNow($params, $pages));
+    }
+
+    private function breakdownPagesNow(array $params, int $pages): array
+    {
         if ($pages < 1 || array_key_exists('limit', $params) || array_key_exists('offset', $params)) {
             throw new \InvalidArgumentException('breakdownPages() sets limit and offset itself, over at least one page');
         }
@@ -894,6 +909,11 @@ class ReportsController
     }
 
     public function breakdown(array $params): array
+    {
+        return $this->atOneMoment(fn (): array => $this->breakdownNow($params));
+    }
+
+    private function breakdownNow(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('breakdown'));
 
@@ -981,6 +1001,11 @@ class ReportsController
      * @return array<string, mixed>
      */
     public function waste(array $params, ?int $now = null): array
+    {
+        return $this->atOneMoment(fn (): array => $this->wasteNow($params, $now));
+    }
+
+    private function wasteNow(array $params, ?int $now = null): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('waste'));
         if (!array_key_exists('show', $params) || $params['show'] === '' || $params['show'] === null) {
@@ -1649,6 +1674,11 @@ class ReportsController
      */
     public function groups(array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->groupsNow($params));
+    }
+
+    private function groupsNow(array $params): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('groups'));
         $by = $params['by'] ?? '';
         $levels = is_string($by) && $by !== '' ? array_map('trim', explode(',', $by)) : [];
@@ -1898,6 +1928,11 @@ class ReportsController
 
     public function timeseries(array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->timeseriesNow($params));
+    }
+
+    private function timeseriesNow(array $params): array
+    {
         return $this->readTimeseries($params);
     }
 
@@ -1908,6 +1943,11 @@ class ReportsController
      * @return array<string, mixed>
      */
     public function pacingDays(array $params): array
+    {
+        return $this->atOneMoment(fn (): array => $this->pacingDaysNow($params));
+    }
+
+    private function pacingDaysNow(array $params): array
     {
         return $this->readTimeseries($params, includeRevenueEvidence: true);
     }
@@ -1920,6 +1960,11 @@ class ReportsController
      * @return array<string, mixed>
      */
     public function channelMixTotals(array $params): array
+    {
+        return $this->atOneMoment(fn (): array => $this->channelMixTotalsNow($params));
+    }
+
+    private function channelMixTotalsNow(array $params): array
     {
         return $this->readTimeseries($params, true);
     }
@@ -2108,6 +2153,11 @@ class ReportsController
      */
     public function lateSales(array $params, ?int $now = null): array
     {
+        return $this->atOneMoment(fn (): array => $this->lateSalesNow($params, $now));
+    }
+
+    private function lateSalesNow(array $params, ?int $now = null): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('late-sales'));
         $days = QueryInt::param($params, 'days', 14, 1, self::LATE_SALES_MAX_DAYS, 'how many recent days, today included');
         $horizon = QueryInt::param($params, 'horizon', self::LATE_SALES_HORIZON, LagCurve::HOURLY_DAYS + 1, 120, 'the days a click has to convert to count as final');
@@ -2214,6 +2264,11 @@ class ReportsController
      */
     public function salesDelayCurve(array $filters, int $now, int $horizon, int $history): LagCurve
     {
+        return $this->atOneMoment(fn (): LagCurve => $this->salesDelayCurveNow($filters, $now, $horizon, $history));
+    }
+
+    private function salesDelayCurveNow(array $filters, int $now, int $horizon, int $history): LagCurve
+    {
         $to = $now - $horizon * 86400;
         $lags = [];
         foreach ($this->lateSalesLags($filters, $to - $history * 86400, $to, $horizon) as $row) {
@@ -2237,6 +2292,11 @@ class ReportsController
      * @return array{share: float, basis: string, median_days: float, horizon_days: int}
      */
     public function salesArrived(array $filters, ?int $from, int $to, int $clicks, ?int $now = null): array
+    {
+        return $this->atOneMoment(fn (): array => $this->salesArrivedNow($filters, $from, $to, $clicks, $now));
+    }
+
+    private function salesArrivedNow(array $filters, ?int $from, int $to, int $clicks, ?int $now = null): array
     {
         ReportFilter::rejectUnknown($filters, ReportFilter::filterNames());
         $now ??= time();
@@ -2413,6 +2473,11 @@ class ReportsController
 
     public function daypart(array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->daypartNow($params));
+    }
+
+    private function daypartNow(array $params): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('daypart'));
         $sortBy = self::sortField($params, 'hour_of_day', self::DAYPART_ALLOWED_SORTS);
         $sortDir = self::sortDirection($params, 'ASC');
@@ -2472,6 +2537,11 @@ class ReportsController
     }
 
     public function weekpart(array $params): array
+    {
+        return $this->atOneMoment(fn (): array => $this->weekpartNow($params));
+    }
+
+    private function weekpartNow(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('weekpart'));
         $sortBy = self::sortField($params, 'day_of_week', self::WEEKPART_ALLOWED_SORTS);
@@ -2550,6 +2620,11 @@ class ReportsController
      * @return array<string, mixed>
      */
     public function clientReport(array $params, ?int $now = null): array
+    {
+        return $this->atOneMoment(fn (): array => $this->clientReportNow($params, $now));
+    }
+
+    private function clientReportNow(array $params, ?int $now = null): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('client'));
         $options = ClientReportOptions::read($params);
@@ -2800,6 +2875,11 @@ class ReportsController
      */
     public function botClicks(array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->botClicksNow($params));
+    }
+
+    private function botClicksNow(array $params): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('bot_clicks'));
         $options = BotClickAnswer::options($params);
         $scoped = BotClickAnswer::trafficSourceScoped($params);
@@ -3009,6 +3089,11 @@ class ReportsController
      * @return array<string, mixed>
      */
     public function hourByDay(array $params, ?int $now = null): array
+    {
+        return $this->atOneMoment(fn (): array => $this->hourByDayNow($params, $now));
+    }
+
+    private function hourByDayNow(array $params, ?int $now = null): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('hour_by_day'));
         $options = HourByDayAnswer::options($params);
@@ -3382,6 +3467,11 @@ class ReportsController
      */
     public function rotatorStats(int $rotatorId, array $params): array
     {
+        return $this->atOneMoment(fn (): array => $this->rotatorStatsNow($rotatorId, $params));
+    }
+
+    private function rotatorStatsNow(int $rotatorId, array $params): array
+    {
         ReportFilter::rejectUnknown($params, ReportFilter::params());
 
         $stmt = $this->prepare('SELECT id, name FROM 202_rotators WHERE id = ? AND user_id = ? LIMIT 1');
@@ -3479,6 +3569,11 @@ class ReportsController
      * @return array<string, mixed>
      */
     public function geo(array $params, ?int $now = null, bool $includeObservations = false): array
+    {
+        return $this->atOneMoment(fn (): array => $this->geoNow($params, $now, $includeObservations));
+    }
+
+    private function geoNow(array $params, ?int $now = null, bool $includeObservations = false): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('geo'));
         $level = $params['level'] ?? '';
@@ -4422,6 +4517,19 @@ class ReportsController
                 : LedgerCost::forReport($conn, $this->userId, $from, $to, $currency),
             ClickCurrencies::forReport($conn, $this->userId, $currency, $from, $to)
         );
+    }
+
+    /**
+     * Every read of one answer from one snapshot: which currencies the
+     * window holds is read before the figures it splits.
+     *
+     * @template T
+     * @param callable(): T $read
+     * @return T
+     */
+    private function atOneMoment(callable $read): mixed
+    {
+        return (new Connection($this->db))->atOneMoment($read);
     }
 
     /** The income's part of ledger() alone, for a read that costs nothing from the spend ledger. */

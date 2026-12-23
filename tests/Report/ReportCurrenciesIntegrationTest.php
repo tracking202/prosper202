@@ -7,7 +7,9 @@ namespace Tests\Report;
 use Api\V3\Controllers\PlatformClaimsController;
 use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Report\ReviewPlan\AccountReports;
@@ -299,6 +301,84 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         self::assertArrayNotHasKey('other_currencies', $row);
         self::assertSame([], self::reports(self::PLAIN)->summary(self::WINDOW)['other_currencies']);
         self::assertArrayNotHasKey('other_refund_amounts', self::reports(self::PLAIN)->summary(self::WINDOW)['data']);
+    }
+
+    /** @return array<string, array{0: string, 1: \Closure(ReportsController): array<string, mixed>}> */
+    public static function reportsReadInParts(): array
+    {
+        $now = self::TO + 86400;
+        $all = [];
+        foreach (['another currency' => 'GBP', 'the account\'s first other currency' => 'EUR'] as $which => $currency) {
+            foreach ([
+                'summary' => static fn (ReportsController $r): array => $r->summary(self::WINDOW),
+                'breakdown' => static fn (ReportsController $r): array => $r->breakdown(self::WINDOW + ['breakdown' => 'campaign']),
+                'groups' => static fn (ReportsController $r): array => $r->groups(self::WINDOW + ['by' => 'campaign']),
+                'timeseries' => static fn (ReportsController $r): array => $r->timeseries(self::WINDOW + ['interval' => 'day']),
+                'daypart' => static fn (ReportsController $r): array => $r->daypart(self::WINDOW),
+                'client report' => static fn (ReportsController $r): array => $r->clientReport(self::WINDOW, $now),
+                'late sales' => static fn (ReportsController $r): array => $r->lateSales(['days' => '7'], $now),
+            ] as $name => $report) {
+                $all["$name, $which"] = [$currency, $report];
+            }
+        }
+
+        return $all;
+    }
+
+    /**
+     * A sale recorded between two statements of one report is in none of its
+     * figures: read on its own, the split did not know the sale's currency
+     * and the sum after it added the sale as the account's money.
+     *
+     * @dataProvider reportsReadInParts
+     * @param \Closure(ReportsController): array<string, mixed> $report
+     */
+    public function testASaleRecordedWhileAReportIsReadIsInNoneOfIt(string $currency, \Closure $report): void
+    {
+        $user = $currency === 'EUR' ? self::PLAIN : self::EURO;
+        $click = self::FIRST + ($currency === 'EUR' ? 21 : 4);
+        $before = $report(self::reports($user));
+        $sold = false;
+        for ($n = 1; $n === 1 || $sold; $n++) {
+            $sold = false;
+            $db = new class (function () use ($user, $click, $currency, &$sold): void {
+                $sold = true;
+                (new MysqlConversionRepository(new Connection(self::$db)))->record($user, ['click_id' => $click, 'source' => 'postback',
+                    'transaction_id' => 'mid', 'payout' => '500', 'currency' => $currency], MatchMethod::CLICK_ID);
+                self::roll($click);
+            }, $n) extends \mysqli {
+                public function __construct(private \Closure $write, private int $before)
+                {
+                    parent::__construct((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                        (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+                }
+
+                public function prepare(string $query): \mysqli_stmt|false
+                {
+                    if (--$this->before === 0) {
+                        ($this->write)();
+                    }
+
+                    return parent::prepare($query);
+                }
+            };
+            try {
+                $answer = $report(new ReportsController($db, $user));
+            } finally {
+                $db->close();
+                if ($sold) {
+                    self::q("DELETE FROM 202_conversion_logs WHERE click_id = $click");
+                    self::q("UPDATE 202_clicks SET click_lead = 0, click_payout = 0 WHERE click_id = $click");
+                    self::roll($click);
+                }
+            }
+            // A sale before the first statement is in the snapshot, and so in the answer.
+            if ($n > 1) {
+                self::assertSame($before, $answer, "$currency sale before statement $n");
+            }
+        }
+        self::assertGreaterThan(4, $n, 'the report was read in several statements');
+        self::assertSame($before, $report(self::reports($user)));
     }
 
     /** The split adds up to what the ledger says of the period, currency by currency. */
