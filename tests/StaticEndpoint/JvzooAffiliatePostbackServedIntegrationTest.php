@@ -36,7 +36,7 @@ final class JvzooAffiliatePostbackServedIntegrationTest extends TestCase
     private const TABLES = [
         '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_rotator',
         '202_clicks_record', '202_clicks_site', '202_attribution_rollup_dirty_clicks', '202_dataengine',
-        '202_click_latest_visits', '202_conversion_logs',
+        '202_click_latest_visits', '202_conversion_logs', '202_provider_receipt_claims',
     ];
 
     private static string $token = '';
