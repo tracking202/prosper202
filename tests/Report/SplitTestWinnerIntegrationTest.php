@@ -258,7 +258,6 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         }
     }
 
-    /** Changed and set back: the weights are those shown, the visitors counted are not. */
     /** The same request, answered between this one's reading and its write: one of the two writes, and neither reads as failed. */
     public function testARequestThatLosesTheRaceToItsTwinIsAnsweredAsDone(): void
     {
@@ -302,6 +301,7 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::assertSame(['0', '100', '0'], array_values(self::weights($t['rule'])));
     }
 
+    /** Changed and set back: the weights are those shown, the visitors counted are not. */
     public function testASplitChangedAndSetBackIsNotTheOneShown(): void
     {
         $t = self::wonByB();
