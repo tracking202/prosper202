@@ -35,6 +35,7 @@ on:
       - 'tests/fixtures/app-sdk-contract/customer-id.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
       - '202-config/Skills/skills.json'
+      - '.claude/skills/install-prosper202/SKILL.md'
   pull_request:
     paths:
       - 'go-cli/**'
@@ -60,6 +61,7 @@ on:
       - 'tests/fixtures/app-sdk-contract/customer-id.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
       - '202-config/Skills/skills.json'
+      - '.claude/skills/install-prosper202/SKILL.md'
 
 # A new push to a pull request cancels that PR's older run, which no longer
 # describes its head and would hold runners the newer run is queued for.

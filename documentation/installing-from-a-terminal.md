@@ -106,6 +106,32 @@ did. The files are put in place as the in-app upgrade does, `202-config.php`
 stays, and the database step follows. If that step stops, `php
 bin/p202-install upgrade-database` carries on from there.
 
+## Have your agent do it
+
+The `install-prosper202` skill takes an agent from "set up Prosper202 on my
+server and connect my Meta account" to a tracked first click. It leaves you two
+things: creating the account, and typing in keys, which it never asks for in
+the chat. Get its folder from the repository:
+
+```bash
+git clone --depth 1 https://github.com/tracking202/prosper202 prosper202-src
+```
+
+| App | Put the folder where |
+|-----|----------------------|
+| Claude Code | `mkdir -p ~/.claude/skills && cp -R prosper202-src/.claude/skills/install-prosper202 ~/.claude/skills/` |
+| Codex, and the ChatGPT desktop app | `mkdir -p ~/.agents/skills && cp -R prosper202-src/.claude/skills/install-prosper202 ~/.agents/skills/` |
+| ChatGPT Business, Enterprise, Healthcare or Edu | Plugins › Skills › Add › Upload from your computer, if your workspace allows it |
+| ChatGPT on another plan | Paste `SKILL.md` into a new chat, then your request |
+
+ChatGPT on the web has no shell on your server, so there it gives you each
+command to run and reads what you paste back. Leave passwords, keys and the
+claim link out of what you paste.
+
+"Connect my Meta account" sets up tracking for your Meta ads and sends your
+conversions to Meta's Conversions API. It does not sign in to the ad account,
+read its spend or change its ads.
+
 ## For programs: `--json`
 
 With `--json`, stdout holds one line, whatever happens:
