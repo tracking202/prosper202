@@ -145,14 +145,15 @@ final class ConnectionSnapshotTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $conn = new Connection($write);
+        $why = null;
         try {
             $conn->transaction(static function () use ($conn): void {
                 $conn->beforeCommit('a', 1, static fn () => throw new RuntimeException('boom'));
             });
-            self::fail('it was committed');
         } catch (RuntimeException $e) {
-            self::assertSame(['boom', false, true], [$e->getMessage(), $write->commitCalled, $write->rollbackCalled]);
+            $why = $e->getMessage();
         }
+        self::assertSame(['boom', false, true], [$why, $write->commitCalled, $write->rollbackCalled]);
         $conn->transaction(static fn (): bool => true);
         self::assertTrue($write->commitCalled);
     }
