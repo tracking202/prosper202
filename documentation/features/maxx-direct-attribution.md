@@ -41,7 +41,7 @@ A refund, chargeback or other reversal is sent to the paired Maxx webhook alone,
 | `idempotency_key` | `<click_id>:<transaction_id>:refund:<conv_id>`, never the sale's key |
 | `paid_order` | Always `false` |
 
-The refund is queued in the transaction that writes it to the ledger, so one that was not recorded is never sent. If it cannot be queued, it is still recorded and the error log says so. A Maxx service that reads refunds keeps the conversion and takes the money off. One that does not yet answers them as ignored, and they are not sent to it again later.
+The refund is queued in the transaction that writes it to the ledger, so one that was not recorded is never sent. If it cannot be queued, it is still recorded and the error log says so. A deadlock or a lock timeout is the exception: the refund fails whole, and the notice sent again records and queues it. A Maxx service that reads refunds keeps the conversion and takes the money off. One that does not yet answers them as ignored, and they are not sent to it again later.
 
 Only a refund or chargeback of a recorded sale is sent. Maxx can take money off an order and never put it back.
 
@@ -49,13 +49,15 @@ Only a refund or chargeback of a recorded sale is sent. Maxx can take money off 
 | --- | --- |
 | A full or partial refund, or a chargeback, from a payment notification, a postback, `POST /conversions` (`status` `reversed`, or a negative `payout` with the sale's `transaction_id`), or recorded from the inbound log | Yes, once each. A repeated notice sends nothing |
 | A payment notification's refund, or `status` `reversed`, before its sale | Not until the sale is recorded. It takes nothing back then, and counts when it is sent again after the sale |
-| A refund stated in another currency than its sale | In the sale's currency when the ledger recorded it. A payment notification whose currency does not match its sale's is not recorded, so nothing is sent |
-| A sale deleted, or cleared with its subid or by a campaign reset | No. Maxx keeps the sale. Corrected subids are often uploaded next, uploads are never sent to Maxx, and the sale would stay off there |
+| A refund stated in another currency than its sale | In the sale's currency when the ledger recorded it. ClickBank's amounts are recorded as stated, in the sale's currency, and sent that way. Any other payment notification that names a currency other than its sale's is not recorded, so nothing is sent |
+| A sale deleted, or cleared with its subid or by a campaign reset | No. Maxx keeps the sale. A corrected subid list or a revenue upload often follows. Maxx answers the list's sale as a duplicate and is never sent an upload's, so a sale taken off there would stay off |
 | A revenue upload that changes a sale's amount, and undoing one | No. An upload's rows are never sent to Maxx |
 | A refund of a sale an upload has replaced | Yes. It comes off the sale Maxx was sent, although the ledger counts the upload's amount |
 | A refund deleted | Not if it was still waiting and its sale stands. One already sent stays off in Maxx, and the same refund recorded again under another refund id is taken off twice there |
 | A refund of a sale whose visitor refused consent | No. It is withheld because of the refusal, so Maxx may keep a sale it was sent before it |
 | A refund of the second of two payment platforms' sales under one transaction id on a click | No. Maxx knows only the first |
+| A refund of an order that a goal reports under the same transaction id on the click | Yes, once, whichever of the goal and the payment came first. Maxx counts the two as one order, at the amount of the one it was sent first, and takes the refund off it. The ledger takes it off the payment, and keeps what the goal's conversion counts: always in `accumulate` mode, and in `replace` mode when the goal came after the payment |
+| A refund taken off the goal's conversion before the payment arrived, and sent again after it | Not again. The ledger takes it off the payment as well, and Maxx is sent only what the second notice takes back beyond the first |
 | A goal's conversion withdrawn when goals are evaluated again | No, because the goal can restore it |
 | A click deleted with its conversions | No |
 | A negative amount recorded as a correction of its own because it names no recorded sale, a refund of 0, or a refund of a sale of 0, of a conversion that is only tracked, or of the value carried from before the ledger | No. Maxx has no order to take it off |

@@ -1352,11 +1352,12 @@ final class ClickBankInsIntegrationTest extends TestCase
             $sent = [];
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$sent, $hook): array {
                 if ((int) $row['webhook_id'] === $hook) {
-                    $sent[] = $row['event_name'];
+                    $sent[] = [$row['event_name'], json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['payout']];
                 }
                 return [true, 204, ''];
             });
-            self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
+            self::assertEquals([['conversion.recorded', 3], ['conversion.recorded', 37.62], ['conversion.recorded', -37.62]], $sent,
+                'the goal, the sale and its refund, and no paid confirmation');
         } finally {
             self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");

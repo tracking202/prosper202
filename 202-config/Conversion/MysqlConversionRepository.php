@@ -479,9 +479,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         $keyedByOwnRow = false;
+        $reversalRef = '1';
         if ($reverses !== null) {
             $reversalRef = trim((string) ($data['reversal_ref'] ?? ''));
-            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef !== '' ? $reversalRef : '1');
+            $reversalRef = $reversalRef !== '' ? $reversalRef : '1';
+            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef);
         } elseif (isset($data['dedupe_key']) && $data['dedupe_key'] !== '') {
             $dedupeKey = (string) $data['dedupe_key'];
         } elseif ($transactionId !== null) {
@@ -991,7 +993,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         if ($reverses !== null && $payable && empty($data['skip_bridge'])) {
-            $this->queueMaxxRefund($userId, (int) $reverses['conv_id'], $convId, -$amountUnits, $convTime);
+            $this->queueMaxxRefund($userId, (int) $reverses['conv_id'], $convId, -$amountUnits, $convTime, $reversalRef);
         }
 
         if ($clickSideUpdate !== null) {
@@ -1033,11 +1035,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * error: that ends the transaction and the refund with it, so it is
      * passed on for the transaction's owner to retry.
      */
-    private function queueMaxxRefund(int $userId, int $saleId, int $convId, int $units, int $at): void
+    private function queueMaxxRefund(int $userId, int $saleId, int $convId, int $units, int $at, string $reference): void
     {
         try {
-            $this->conn->withSavepoint(function () use ($userId, $saleId, $convId, $units, $at): void {
-                MaxxRefund::queue($this->conn, $userId, $saleId, $convId, $units, $at);
+            $this->conn->withSavepoint(function () use ($userId, $saleId, $convId, $units, $at, $reference): void {
+                MaxxRefund::queue($this->conn, $userId, $saleId, $convId, $units, $at, $reference);
             });
         } catch (Throwable $e) {
             if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {

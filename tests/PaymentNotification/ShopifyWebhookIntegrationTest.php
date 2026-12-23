@@ -707,11 +707,12 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             $sent = [];
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$sent, $hook): array {
                 if ((int) $row['webhook_id'] === $hook) {
-                    $sent[] = $row['event_name'];
+                    $sent[] = [$row['event_name'], json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['payout']];
                 }
                 return [true, 204, ''];
             });
-            self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
+            self::assertEquals([['conversion.recorded', 3], ['conversion.recorded', 59.0], ['conversion.recorded', -59.0]], $sent,
+                'the goal, the sale and its refund, and no paid confirmation');
         } finally {
             self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
         }

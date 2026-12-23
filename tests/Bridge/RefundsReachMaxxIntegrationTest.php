@@ -16,6 +16,11 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\RevenueUploadImporter;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Goals\GoalDefinition;
+use Prosper202\Goals\GoalEngine;
+use Prosper202\Goals\GoalEvent;
+use Prosper202\Goals\GoalScope;
+use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\WebhookDispatcher;
@@ -73,6 +78,8 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
             '202_aff_campaigns', '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_click_latest_visits', '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_users', '202_users_pref',
             '202_click_consent_refusals', '202_provider_receipt_claims', '202_aff_networks', '202_dirty_hours',
+            '202_goals', '202_goal_versions', '202_campaign_goals', '202_goal_subjects', '202_goal_events', '202_goal_progress',
+            '202_goal_outcomes',
         ] as $table) {
             self::q('DELETE FROM ' . $table);
         }
@@ -365,8 +372,195 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
     }
 
     /**
-     * Corrected subids are often uploaded after these, and an upload is never
-     * sent to Maxx: a sale taken off there would stay off.
+     * A goal reports an order under the id its payment has. Maxx counts the
+     * two as one order, whichever comes first, and a refund reverses the
+     * payment's row. What the goal's row counts beside it stays in the ledger.
+     *
+     * @dataProvider ordersAGoalReportsToo
+     */
+    public function testARefundOfAnOrderAGoalReportsTooIsSentOnce(string $mode, bool $goalFirst, string $left): void
+    {
+        [$engine] = $this->purchaseGoal($mode);
+        $payment = 0;
+        foreach ($goalFirst ? ['goal', 'payment'] : ['payment', 'goal'] as $next) {
+            if ($next === 'goal') {
+                $this->reachGoal($engine, 'e1');
+            } else {
+                $payment = $this->sale(more: ['source' => 'shopify']);
+            }
+        }
+        $orders = array_map(static fn (array $s): array => [$s['data']['payload']['transaction_id'], (float) $s['data']['payload']['payout']], $this->dispatch());
+        self::assertSame([['ORDER-1', 10.0], ['ORDER-1', 10.0]], $orders, 'Maxx is sent both, under one id');
+        $refund = $this->refund('-10', 'R1', more: ['source' => 'shopify']);
+
+        $sent = array_map(static fn (array $s): array => $s['data']['payload'], $this->dispatch());
+        self::assertSame([[$refund, -10.0]], self::amounts($sent));
+        self::assertSame([$payment, 'ORDER-1'], [$sent[0]['reverses_conv_id'], $sent[0]['transaction_id']]);
+        self::assertSame($left, $this->clickPayout());
+    }
+
+    /** @return iterable<string, array{string, bool, string}> */
+    public static function ordersAGoalReportsToo(): iterable
+    {
+        yield 'replace, goal first' => ['replace', true, '0.00000'];
+        yield 'replace, payment first' => ['replace', false, '10.00000'];
+        yield 'accumulate, goal first' => ['accumulate', true, '10.00000'];
+        yield 'accumulate, payment first' => ['accumulate', false, '10.00000'];
+    }
+
+    /**
+     * A refund that comes between the goal and the payment reverses the
+     * goal's row. Sent again after the payment it reverses the payment's too.
+     *
+     * @dataProvider refundsSentAgain
+     * @param list<float> $sent
+     */
+    public function testARefundTakenOffTheGoalIsNotTakenOffThePaymentAgain(string $mode, string $again, string $ref, array $sent): void
+    {
+        [$engine] = $this->purchaseGoal($mode);
+        $this->reachGoal($engine, 'e1');
+        $early = $this->reversed('-4', 'R1');
+        $this->sale();
+        $late = $this->reversed($again, $ref);
+
+        self::assertGreaterThan($early, $late, 'the ledger takes it off the payment as well');
+        self::assertSame($sent, array_column(self::amounts($this->refundsQueued()), 1));
+    }
+
+    /** @return iterable<string, array{string, string, string, list<float>}> */
+    public static function refundsSentAgain(): iterable
+    {
+        foreach (['replace', 'accumulate'] as $mode) {
+            yield "$mode, the same refund" => [$mode, '-4', 'R1', [-4.0]];
+            yield "$mode, the same refund of more" => [$mode, '-10', 'R1', [-4.0, -6.0]];
+            yield "$mode, another refund" => [$mode, '-4', 'R2', [-4.0, -4.0]];
+        }
+    }
+
+    /**
+     * @dataProvider goalRefundsMaxxWasNotSent
+     * @param array<string, bool> $how
+     */
+    public function testARefundTakenOffAGoalButNotSentIsSentOnceItComesOffThePayment(bool $payable, int $worth, array $how, bool $deleted): void
+    {
+        [$engine] = $this->purchaseGoal('replace', $payable, $worth);
+        $this->reachGoal($engine, 'e1');
+        $early = $this->reversed('-4', 'R1', $how);
+        self::assertSame($deleted ? [[$early, -4.0]] : [], self::amounts($this->refundsQueued()));
+        if ($deleted) {
+            $this->ledger->softDelete($early, 1);
+        }
+        self::assertSame([], array_filter($this->dispatch(), static fn (array $s): bool => $s['data']['payload']['payout'] < 0));
+        $this->sale();
+        $refund = $this->reversed('-4', 'R1');
+
+        self::assertSame([$refund, -4.0], array_slice(self::amounts($this->refundsQueued()), -1)[0] ?? null);
+    }
+
+    /** @return iterable<string, array{bool, int, array<string, bool>, bool}> */
+    public static function goalRefundsMaxxWasNotSent(): iterable
+    {
+        yield 'a goal that is only tracked' => [false, 10, [], false];
+        yield 'a goal of 0' => [true, 0, [], false];
+        yield 'a refund that is not counted' => [true, 10, ['payable' => false], false];
+        yield 'a refund deleted before it was sent' => [true, 10, [], true];
+    }
+
+    public function testRefundsOfTwoOrdersUnderOneReferenceAreBothSent(): void
+    {
+        [$engine] = $this->purchaseGoal('accumulate');
+        $this->reachGoal($engine, 'e1');
+        $goal = $this->reversed('-10', '1');
+        $this->sale('ORDER-2');
+        $payment = $this->reversed('-4', '1', ['transaction_id' => 'ORDER-2']);
+
+        self::assertSame([[$goal, -10.0], [$payment, -4.0]], self::amounts($this->refundsQueued()));
+    }
+
+    public function testARefundOfTheSecondPlatformsSaleHoldsBackNoneOfTheFirsts(): void
+    {
+        $this->sale(more: ['source' => 'jvzoo']);
+        $this->sale(more: ['source' => 'zaxaa']);
+        $this->refund('-4', '1', more: ['source' => 'zaxaa']);
+        self::assertSame([], $this->refundsQueued());
+        $first = $this->refund('-4', '1', more: ['source' => 'jvzoo']);
+
+        self::assertSame([[$first, -4.0]], self::amounts($this->refundsQueued()));
+    }
+
+    /** @dataProvider modes */
+    public function testAGoalWithdrawnBesideItsPaymentSendsNothingAndHidesNoRefund(string $mode): void
+    {
+        [$engine, $goals, $goal] = $this->purchaseGoal($mode);
+        $this->reachGoal($engine, 'e1');
+        $payment = $this->sale(more: ['source' => 'shopify']);
+        $goals->addVersion(1, $goal, GoalDefinition::parse(['name' => 'Purchase', 'trigger' => ['event' => 'another']], $goal), time());
+        self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals']['retire']);
+        self::assertSame([], $this->refundsQueued());
+        self::assertSame('10.00000', $this->clickPayout(), 'the payment stands');
+        $refund = $this->refund('-10', 'R1', more: ['source' => 'shopify']);
+
+        self::assertSame([[$refund, -10.0]], self::amounts($this->refundsQueued()));
+        self::assertSame($payment, $this->refundsQueued()[0]['reverses_conv_id']);
+        self::assertSame('0.00000', $this->clickPayout());
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function modes(): iterable
+    {
+        yield 'replace' => ['replace'];
+        yield 'accumulate' => ['accumulate'];
+    }
+
+    /** @return array{GoalEngine, MysqlGoalRepository, int} */
+    private function purchaseGoal(string $mode, bool $payable = true, int $worth = 10): array
+    {
+        self::q("INSERT INTO 202_aff_campaigns SET aff_campaign_id=7, user_id=1, aff_network_id=3, aff_campaign_name='c',"
+            . " aff_campaign_url='https://c.example', aff_campaign_payout=1, aff_campaign_foreign_payout=0, aff_campaign_time=0,"
+            . " payout_mode='$mode'");
+        $goals = new MysqlGoalRepository($this->conn);
+        $goal = $goals->create(1, GoalScope::CAMPAIGN, 7, GoalDefinition::parse(
+            ['name' => 'Purchase', 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'fixed', 'amount' => $worth]]
+        ), 1);
+        if ($payable) {
+            $goals->attach(1, 7, $goal, null, true, 1);
+        }
+
+        return [new GoalEngine($this->conn, $goals), $goals, $goal];
+    }
+
+    private function reachGoal(GoalEngine $engine, string $event): void
+    {
+        $reached = $engine->ingest(1, $engine->clickSubject(1, self::CLICK), [
+            new GoalEvent($event, 'purchase', time(), time(), [], null, false, 'ORDER-1'),
+        ], MatchMethod::CLICK_ID);
+        self::assertCount(1, $reached['outcomes']);
+    }
+
+    /**
+     * A network's own reversal postback (status=reversed), which names no platform.
+     *
+     * @param array<string, mixed> $more
+     */
+    private function reversed(string $payout, string $ref, array $more = []): int
+    {
+        return (int) $this->record($more + [
+            'transaction_id' => 'ORDER-1', 'payout' => $payout, 'reversal' => true, 'reversal_ref' => $ref,
+        ])['convId'];
+    }
+
+    private function clickPayout(): string
+    {
+        $click = self::$db?->query('SELECT click_payout FROM 202_clicks WHERE click_id=' . self::CLICK);
+        self::assertInstanceOf(\mysqli_result::class, $click);
+
+        return (string) ($click->fetch_row()[0] ?? '');
+    }
+
+    /**
+     * A corrected subid list or a revenue upload often follows these. Maxx
+     * takes the list's sale as a duplicate and is never sent an upload's, so
+     * a sale taken off there would stay off.
      *
      * @dataProvider removals
      * @param callable(MysqlConversionRepository, Connection, int): mixed $remove
