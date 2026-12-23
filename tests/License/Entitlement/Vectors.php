@@ -49,6 +49,18 @@ final class Vectors
         return self::all()['key_documents'][$name];
     }
 
+    /** A key document whose licence key signs at any time, for a test that runs by the real clock. */
+    public static function lastingDocument(): string
+    {
+        $claims = self::claims(self::document());
+        $claims['keys'] = array_map(
+            static fn (array $key): array => ['not_before' => 1, 'not_after' => null] + $key,
+            $claims['keys']
+        );
+
+        return self::sign('p202-key-document+jws', $claims, 'root');
+    }
+
     public static function revocations(string $name = 'list'): string
     {
         return self::all()['revocations'][$name];
