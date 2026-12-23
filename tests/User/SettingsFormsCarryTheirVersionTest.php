@@ -75,6 +75,16 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="delete_all"' => 'deletes what the account shared; posts no shown values',
             'name="delete_tool"' => 'deletes what the account shared from the tool it names',
         ],
+        '202-account/extensions.php' => [
+            'name="action" value="review"' => 'reads a manifest and shows what it asks for; stores nothing',
+            'name="action" value="install"' => 'installs or upgrades to the manifest it posts, which was the one reviewed',
+            'name="action" value="activate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="deactivate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="rotate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="health"' => 'asks the extension it names; posts no values',
+            'name="action" value="rollback"' => 'acts on the extension it names; posts no values',
+            'name="action" value="uninstall"' => 'removes the extension it names; posts no shown values',
+        ],
         '202-account/learning.php' => [
             'name="action" value="refresh"' => 'learns again from the data; posts no values',
             'name="subject"' => 'holds or releases the setting and subject it names; posts no values',

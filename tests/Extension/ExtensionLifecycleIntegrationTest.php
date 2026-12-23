@@ -19,6 +19,8 @@ use Prosper202\Database\Connection;
 use Prosper202\Extension\CompatibilitySweep;
 use Prosper202\Extension\ExtensionCaller;
 use Prosper202\Extension\ExtensionLifecycle;
+use Prosper202\Extension\HealthSweep;
+use Prosper202\Extension\UiSlots;
 use Prosper202\Ltv\LtvInputException;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\User\ApiKeyStore;
@@ -353,6 +355,46 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         self::assertStringContainsString('HTTP 500', $health['message']);
     }
 
+    public function testTheHourlyHealthChecksAskEachActiveExtensionOnceAnHour(): void
+    {
+        $this->activate();
+        $this->sent = [];
+        $this->answer = 503;
+        $sweep = new HealthSweep(new Connection(self::$db), new ExtensionCaller($this->sender()));
+        self::assertSame(['ok' => 0, 'failing' => 0, 'unknown' => 0], $sweep->run(time() - 1), 'past the deadline nothing is asked');
+        self::assertSame(['ok' => 0, 'failing' => 1, 'unknown' => 0], $sweep->run(time() + 60));
+        self::assertSame('https://analytics.example.com/health', $this->sent[0]['url']);
+        self::assertSame(0, array_sum($sweep->run(time() + 60)), 'not due again');
+        $view = $this->api()->get(ManifestFixture::ID)['data'];
+        self::assertSame(['failing', 'active'], [$view['health']['status'], $view['status']]);
+
+        self::q('UPDATE 202_extensions SET health_checked_at = 1');
+        $this->api()->deactivate(ManifestFixture::ID, []);
+        self::assertSame(0, array_sum($sweep->run(time() + 60)), 'one that is off is not asked');
+    }
+
+    public function testItsPagesAreShownToItsAccountWhileItWorksHere(): void
+    {
+        $conn = new Connection(self::$db);
+        $this->install();
+        $this->setToken();
+        self::assertSame([], UiSlots::ofAccount($conn, self::OWNER, time()), 'not before it is active');
+        $this->api()->activate(ManifestFixture::ID, []);
+        $slots = UiSlots::ofAccount($conn, self::OWNER, time());
+        self::assertSame(['navigation.extensions', 'campaign.sidebar'], array_column($slots, 'slot'));
+        self::assertSame(
+            ['https://analytics.example.com', '/ui/campaign', 240, false],
+            [$slots[1]['origin'], $slots[1]['path'], $slots[1]['height'], $slots[1]['signed']]
+        );
+        self::assertSame([], UiSlots::ofAccount($conn, self::OTHER, time()), 'another account has none of them');
+
+        // An upgraded core checks it before showing it, without waiting for the cron job.
+        self::q("UPDATE 202_extension_versions SET manifest = REPLACE(manifest, '^1.0', '^9.0')");
+        self::q("UPDATE 202_extensions SET checked_for = ''");
+        self::assertSame([], UiSlots::ofAccount($conn, self::OWNER, time()));
+        self::assertSame('quarantined', $this->api()->get(ManifestFixture::ID)['data']['status']);
+    }
+
     public function testAnAccountsRemovalTakesItsExtensions(): void
     {
         $this->activate();
@@ -369,7 +411,12 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
 
     private function controller(int $user, Auth $auth): ExtensionsController
     {
-        $sender = new WebhookSender(
+        return new ExtensionsController(self::$db, $user, $auth, 'api', new ExtensionCaller($this->sender()), self::FEATURES);
+    }
+
+    private function sender(): WebhookSender
+    {
+        return new WebhookSender(
             new WebhookGuard(static fn (): array => ['93.184.216.34'], ''),
             function (array $options): array {
                 $this->sent[] = [
@@ -381,8 +428,6 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
                 return ['status' => $this->answer, 'error' => null, 'primary_ip' => '93.184.216.34', 'location' => null, 'body' => ''];
             }
         );
-
-        return new ExtensionsController(self::$db, $user, $auth, 'api', new ExtensionCaller($sender), self::FEATURES);
     }
 
     /**

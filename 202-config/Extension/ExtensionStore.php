@@ -362,6 +362,26 @@ final class ExtensionStore
     }
 
     /**
+     * Active extensions of every account whose health was last checked before
+     * $before, the longest ago first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function healthDue(int $before, int $limit): array
+    {
+        $stmt = $this->conn->prepareRead(
+            "SELECT e.installation_id, e.user_id, v.manifest FROM 202_extensions e
+             JOIN 202_extension_versions v
+               ON v.installation_id = e.installation_id AND v.version = e.version AND v.user_id = e.user_id
+             WHERE e.status = 'active' AND (e.health_checked_at IS NULL OR e.health_checked_at < ?)
+             ORDER BY e.health_checked_at, e.installation_id LIMIT ?"
+        );
+        $this->conn->bind($stmt, 'ii', [$before, $limit]);
+
+        return $this->conn->fetchAll($stmt);
+    }
+
+    /**
      * The scope an extension's key is stored with.
      *
      * @param list<string> $grant

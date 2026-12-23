@@ -660,6 +660,12 @@ if ($error) {
 	</div>
 
 	<div class="col-12 col-lg-6">
+		<?php
+		if ($editing && $editId > 0) {
+			require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
+			echo p202_extension_panels('campaign.sidebar', ['campaign_id' => $editId]);
+		}
+		?>
 		<section class="p202-panel">
 			<div class="p202-panel__head">
 				<h2 class="p202-panel__title">Your campaigns</h2>

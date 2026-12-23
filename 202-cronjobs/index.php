@@ -323,6 +323,7 @@ function RunHourlyCronJob()
         // trailing 72 hours from OpenAI into the spend ledger. After the hour
         // is recorded: these are outbound fetches.
         SyncAdSpend();
+        CheckExtensionHealth();
 
         // The GeoIP database, refreshed with the operator's MaxMind account
         // when a refresh is due (weekly once one has succeeded). After the
@@ -767,6 +768,20 @@ function SyncAdSpend(): void
     }
 }
 
+/** The hourly health checks of extensions, under their own time budget. */
+function CheckExtensionHealth(): void
+{
+    try {
+        $health = (new \Prosper202\Extension\HealthSweep(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->run(time() + \Prosper202\Extension\HealthSweep::RUN_SECONDS);
+        if ($health['failing'] > 0) {
+            echo 'Extensions: ' . (int) $health['failing'] . ' failing their health check, ' . (int) $health['ok'] . ' ok<br>';
+        }
+    } catch (\Throwable $error) {
+        error_log('Extension health checks failed: ' . $error->getMessage());
+    }
+}
+
 /**
  * The hourly automatic split of traffic sources. Hourly, not every minute:
  * since 1.9.79 nothing puts an account on another user's source, so what
@@ -1134,6 +1149,18 @@ function RunSecondsCronjob()
             }
         } catch (\Throwable $e) {
             error_log('IPQualityScore scoring failed: ' . $e->getMessage());
+        }
+
+        // After an upgrade, the extensions made for another version are
+        // stopped, before the events below reach them.
+        try {
+            $swept = \Prosper202\Extension\CompatibilitySweep::forInstall(new \Prosper202\Database\Connection($db))->run(time());
+            if ($swept['quarantined'] + $swept['restored'] + $swept['failed'] > 0) {
+                echo 'Extensions: ' . (int) $swept['quarantined'] . ' stopped, ' . (int) $swept['restored'] . ' started again, '
+                    . (int) $swept['failed'] . ' could not be checked<br>';
+            }
+        } catch (\Throwable $e) {
+            error_log('The extension compatibility check failed: ' . $e->getMessage());
         }
 
         // LTV webhooks, the Landing Page Optimizer's pairing among them:
