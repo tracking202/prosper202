@@ -135,6 +135,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' or without an event: whether any visit of the click, of its account, was on the campaign the'
             . ' postback names, where the sale was made before a re-click moved the visitor on. The conversion and'
             . ' the goals credit the latest visit, read through LatestVisit::of().'],
+        'api/v3/Controllers/ClicksController.php::matchesDeletionFilter' => [1, 'An existence check: deletion\'s filter matches the click when any visit matches. The read locks the current rows under the click lock.'],
         '202-config/Conversion/RevenueUploadImporter.php::preview' => [1, 'Which ids are the account\'s clicks:'
             . ' click_id under user_id, both of which agree across visits, from an id list read at runtime.'],
         '202-config/Ltv/MysqlRecommendationRepository.php::engagedCampaignInterest' => [1, 'The LIMIT 1 takes the'
