@@ -37,8 +37,7 @@ final class AuditTrail
         }
         if (!$held instanceof AuditedMysqli) {
             // The operator's own DB class. The pages work; the log says it does not see them (isWatching()).
-            error_log('p202: 202-config.php\'s DB class cannot hold the connection that keeps the audit log, so changes are not logged.'
-                . ' Copy the DB class from 202-config-sample.php.');
+            self::sayNotLogged();
 
             return $held;
         }
@@ -64,6 +63,11 @@ final class AuditTrail
         if ($db instanceof AuditedMysqli) {
             return $db;
         }
+        if (!ConnectionFactory::opensPlainly('DB')) {
+            self::sayNotLogged();
+
+            return $db;
+        }
         $mode = $db->query('SELECT @@SESSION.sql_mode AS m');
         if ($mode === false) {
             throw new \RuntimeException('The session\'s sql_mode could not be read: ' . $db->error);
@@ -79,6 +83,13 @@ final class AuditTrail
         $audited->watch(static fn (): AuditContext => $context);
 
         return $audited;
+    }
+
+    private static function sayNotLogged(): void
+    {
+        error_log('p202: 202-config.php sets its database connection up in its own way, so it was left as it is and changes are'
+            . ' not in the audit log. To log them, open the connection as the DB class in 202-config-sample.php does, with'
+            . ' P202_DB_CLASS in place of mysqli.');
     }
 
     /** Whether this request's connection keeps the log. */

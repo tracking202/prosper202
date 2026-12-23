@@ -12,6 +12,18 @@ namespace Prosper202\Database;
  */
 final class ConnectionFactory
 {
+    /** The statements of the samples' constructors, without their spaces (opensPlainly()). */
+    private const PLAIN = '/\A(?:global(?:\$db(?:host|hostro|user|pass|name),?)+'
+        . '|\$class=defined\(\'P202_DB_CLASS\'\)\?P202_DB_CLASS:(?:mysqli::class|\'mysqli\')'
+        . '|@?\$this->_connection=new(?:\\\\?mysqli|\$class)\(\$dbhost,\$dbuser,\$dbpass,\$dbname\)'
+        . '|@?\$this->_connectionro=new\\\\?mysqli\(\$dbhostro,\$dbuser,\$dbpass,\$dbname\))\z/';
+    /** What sets a connection up beyond opening it. set_charset is not here: the character set is carried over. */
+    private const SETS_A_CONNECTION_UP = [
+        'query', 'real_query', 'multi_query', 'prepare', 'execute_query', 'options', 'set_opt', 'ssl_set', 'real_connect', 'init', 'autocommit',
+        'mysqli_query', 'mysqli_real_query', 'mysqli_multi_query', 'mysqli_prepare', 'mysqli_execute_query', 'mysqli_options',
+        'mysqli_set_opt', 'mysqli_ssl_set', 'mysqli_real_connect', 'mysqli_init', 'mysqli_autocommit', '_mysqli_query',
+    ];
+
     private static ?Connection $instance = null;
 
     /**
@@ -159,7 +171,7 @@ final class ConnectionFactory
      * Put the connection $open answers in place of the primary $database
      * holds, closing the old one first so that one is held at a time. Null,
      * with nothing changed, for a config class whose slot is not the samples'
-     * `_connection`. What $open throws is passed on, and the old connection
+     * `_connection`, or that sets its connection up itself (opensPlainly()). What $open throws is passed on, and the old connection
      * is then closed: the caller is out of a database, as if the first
      * connection had been refused.
      *
@@ -169,7 +181,7 @@ final class ConnectionFactory
      */
     public static function replacePrimary(object $database, callable $open): ?\mysqli
     {
-        if (!property_exists($database, '_connection')) {
+        if (!property_exists($database, '_connection') || !self::opensPlainly($database::class)) {
             return null;
         }
         $property = new \ReflectionProperty($database, '_connection');
@@ -191,6 +203,46 @@ final class ConnectionFactory
         }
 
         return $opened;
+    }
+
+    /**
+     * Whether the config class $class opens its connection from the host,
+     * user, password and database alone, as every shipped sample does. Only
+     * then is another opened from those four the same connection: TLS, a port
+     * or a session setting the operator added would be lost without a word.
+     *
+     * Read from the source, before anything is connected. What is not
+     * recognised is not plain.
+     */
+    public static function opensPlainly(string $class): bool
+    {
+        $constructor = class_exists($class, false) ? (new \ReflectionClass($class))->getConstructor() : null;
+        $file = $constructor?->getFileName();
+        $source = is_string($file) ? file_get_contents($file) : false;
+        if ($constructor === null || $source === false) {
+            return false;
+        }
+        $body = null;
+        $code = [];
+        foreach (\PhpToken::tokenize($source) as $token) {
+            if ($token->isIgnorable()) {
+                continue;
+            }
+            // Anywhere in the file: the setting up may follow the class.
+            if ($token->is([T_STRING, T_NAME_FULLY_QUALIFIED])
+                && in_array(strtolower(ltrim($token->text, '\\')), self::SETS_A_CONNECTION_UP, true)) {
+                return false;
+            }
+            if ($token->line >= $constructor->getStartLine() && $token->line <= $constructor->getEndLine()) {
+                $code[] = $token->text;
+            }
+        }
+        if (preg_match('/__construct\(\)\{(.*?)\}/s', implode('', $code), $found) === 1) {
+            $body = array_filter(explode(';', $found[1]), static fn (string $line): bool => $line !== '');
+        }
+
+        return $body !== null && array_filter($body, static fn (string $line): bool => preg_match(self::PLAIN, $line) !== 1) === []
+            && preg_grep('/\A@?\$this->_connection=/', $body) !== [];
     }
 
     /**

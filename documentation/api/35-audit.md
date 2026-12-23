@@ -121,9 +121,11 @@ Not logged:
 - conversions, customers and events that no signed-in person or key wrote;
 - tables the app keeps for itself: rollups, caches, queues, locks and other logs;
 - a change made in the database by hand;
-- an install whose `202-config.php` holds a `DB` class of its own that the app
-  cannot give a connection to. The pages work, `recording` is false, and the
-  PHP error log says so. Copy the `DB` class from `202-config-sample.php`.
+- an install whose `202-config.php` sets its database connection up in its own
+  way, such as TLS, a port or a session setting. That connection is left as it
+  is, `recording` is false, and the PHP error log says so. To keep the log,
+  open the connection with the class `P202_DB_CLASS` names, as the `DB` class in
+  `202-config-sample.php` does.
 
 ## When an entry cannot be stored
 
