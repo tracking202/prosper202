@@ -18,6 +18,8 @@ System health checks, diagnostics, and administration.
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
+| `GET` `POST` | `/system/licence` | Admin + `access_to_settings` | This install's signed licence; `POST` installs a licence file |
+| `POST` | `/system/licence/renew` | Admin + `access_to_settings` | Ask my.tracking202.com for the licence now |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
@@ -403,6 +405,55 @@ redirects read it for the trackers the caller owns), `database_file`
 (JSON booleans only). Turning it on while no ISP database file is in place is
 a `422` naming the directory. Live traffic picks a change up within five
 minutes.
+
+### Licence
+
+`GET /system/licence` answers what Account › Licence shows: `state`,
+`licensed`, `pro`, `headline` and `what_to_do` in words, `expires_at` (and
+`works_until`, later when the licence has a grace period), the `install_id`
+and `tracking_domain` a licence for this install names, and how the last
+request to my.tracking202.com went. Times are unix seconds.
+
+| `state` | Means |
+|---|---|
+| `licensed` | Good until `expires_at` |
+| `grace` | Ran out, still works until `works_until` |
+| `expired`, `revoked` | Ran out, or was withdrawn: install or ask for a new one |
+| `not_this_install` | Made out to another install or tracking domain |
+| `refused` | Its signature or contents do not verify |
+| `none`, `unreadable`, `unavailable` | No signed licence decides: the ClickServer API key does, as before. `unavailable` is a version that does not use signed licences yet |
+
+A signed licence is checked on the server itself, without asking anyone. The
+cron job asks for the next one half way through its life, and at most once an
+hour while that fails; no failure ends the one installed. Once a day, at a
+time of day of the install's own, it also reads the list of withdrawn
+licences. Clicks, conversions, pixels, postbacks and redirects never read any
+of it.
+
+What the check on the server itself cannot do:
+
+- A licence is judged by the latest time the install has seen, so setting the
+  clock back does not extend one. A clock that once ran past the end of a
+  licence ends it: `state` is `expired`, the headline says the clock was
+  ahead, and the next request asks Tracking202 for a licence to replace it (one a day at
+  most; an offline server gets a new file from the licence file page). A
+  server whose clock is frozen altogether is not detected.
+- A licence names a tracking domain. An install that has saved none (Personal
+  Settings, as the first user) is not given one, and stays on its ClickServer
+  API key as before.
+- An install a partner company hosts does not ask for its licence: that company
+  sends it, by the page, the API or the CLI.
+
+`POST /system/licence` installs the licence file my.tracking202.com shows for
+a server that cannot reach it. The body is the file as it is:
+`{"p202_licence": 1, "entitlement": "…", "key_document": "…", "revocations": "…" or null}`.
+A `422` says why it was refused; the licence installed stays.
+
+`POST /system/licence/renew` asks for one now. `409` says why there is none to
+be had, `503` that no usable answer came.
+
+These three are served to the Go CLI on an install without a licence, so that
+it can be given one.
 
 ### Integration URLs
 

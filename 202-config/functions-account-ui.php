@@ -66,6 +66,9 @@ function p202_check_typed_key(string $key): ?string
  */
 function p202_record_key_answer(string $key, ?array $licence): void
 {
+    if (($licence['valid'] ?? false) === true) {
+        \Prosper202\License\InstallLicence::askSoon();
+    }
     \Prosper202\License\ShellAccessCache::recordLicence(
         \Prosper202\License\MysqlLicenceAnswerStore::ofThisInstall(),
         trim($key),

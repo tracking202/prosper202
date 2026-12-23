@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Prosper202\License\ClickServerKeyValidator;
+use Prosper202\License\Entitlement\LicenceState;
+use Prosper202\License\InstallLicence;
 use Prosper202\License\LicenceAnswerStore;
 use Prosper202\License\MysqlLicenceAnswerStore;
 use Prosper202\License\ShellAccessCache;
@@ -67,9 +69,10 @@ class CapabilitiesController
     /**
      * The requests the Go CLI may make without a licence: the API root and
      * /capabilities, so it can explain a refusal, the reads that say what is
-     * wrong with an install (health, version, info), and /system itself,
-     * which no route serves (the router answers it). Exact paths only; every
-     * other route, every /system write included, is gated.
+     * wrong with an install (health, version, info), /system itself, which
+     * no route serves (the router answers it), and the licence, which has to
+     * be read and installed without one. Exact paths only; every other
+     * route, every other /system write included, is gated.
      */
     public static function isCliGateExempt(string $method, string $path): bool
     {
@@ -78,7 +81,10 @@ class CapabilitiesController
             return true;
         }
         return in_array(strtoupper($method), ['GET', 'HEAD'], true)
-            && in_array($path, ['/system', '/system/health', '/system/version', '/system/info'], true);
+            && in_array($path, ['/system', '/system/health', '/system/version', '/system/info'], true)
+            // An install without a licence is given one here.
+            || $path === '/system/licence' && in_array(strtoupper($method), ['GET', 'HEAD', 'POST'], true)
+            || $path === '/system/licence/renew' && strtoupper($method) === 'POST';
     }
 
     /**
@@ -530,6 +536,13 @@ class CapabilitiesController
             return true;
         }
 
+        // A signed licence this install holds decides first, offline.
+        $held = $this->heldLicence();
+        if ($held->admits()) {
+            return true;
+        }
+        $settledUntil = $held->settledUntil();
+
         $customerKey = self::licenceKeyFor($this->db, $this->userId);
         if ($customerKey === null) {
             return true; // the install's key lookup failed: unknown, open
@@ -543,13 +556,13 @@ class CapabilitiesController
             return $cached;
         }
         if (ShellAccessCache::recentlyUnknown($customerKey)) {
-            return $this->withinGrace($customerKey);
+            return $this->withinGrace($customerKey, $settledUntil);
         }
 
         $verdict = $this->checkKey($customerKey);
         if ($verdict === null) {
             // checkKey() recorded the hold-off: no confirmed answer.
-            return $this->withinGrace($customerKey);
+            return $this->withinGrace($customerKey, $settledUntil);
         }
         return $verdict;
     }
@@ -570,9 +583,9 @@ class CapabilitiesController
      * The verdict with no answer: the grace period, from the durable record.
      * Remembers when it refused for want of an answer (cliRefusal()).
      */
-    private function withinGrace(string $customerKey): bool
+    private function withinGrace(string $customerKey, ?int $settledUntil): bool
     {
-        $licensed = ShellAccessCache::validWithinGrace($this->licenceAnswers(), $customerKey);
+        $licensed = ShellAccessCache::validWithinGrace($this->licenceAnswers(), $customerKey, null, $settledUntil);
         if (!$licensed) {
             $this->licenceUnconfirmed = true;
         }
@@ -715,6 +728,12 @@ class CapabilitiesController
     protected function licenceAnswers(): LicenceAnswerStore
     {
         return new MysqlLicenceAnswerStore($this->db);
+    }
+
+    /** The signed licence this install holds, checked. A seam the licence tests answer through. */
+    protected function heldLicence(): LicenceState
+    {
+        return InstallLicence::of($this->db)->state();
     }
 
     /**

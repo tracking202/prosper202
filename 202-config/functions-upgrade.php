@@ -6200,11 +6200,23 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.82') {
-            // Reconcile schema changes for 1.9.83 here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
-                $prosper202_version = '1.9.83';
+            // Reconcile all 1.9.83 tables before advancing the stored version.
+            $step_ok = _upgrade_measurement_tables([
+                // The signed licence this install holds, and the withdrawn
+                // ones (Prosper202\License\Entitlement). Empty until a licence
+                // is taken: the licence answers above go on deciding.
+                \Prosper202\Database\Tables\SecretTables::licenceEntitlement(),
+                \Prosper202\Database\Tables\SecretTables::licenceRevocations(),
+            ]);
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
+                    $prosper202_version = '1.9.83';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+                }
             } else {
-                _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+                _upgrade_note('a table of the 1.9.83 step could not be reconciled (the list above);'
+                    . ' leaving version at 1.9.82 so the next run retries.');
             }
         }
 

@@ -153,6 +153,8 @@ final class TableRegistry
     public const string DEPLOYMENT_SECRETS = '202_deployment_secrets';
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
+    public const string LICENCE_ENTITLEMENT = '202_licence_entitlement';
+    public const string LICENCE_REVOCATIONS = '202_licence_revocations';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes

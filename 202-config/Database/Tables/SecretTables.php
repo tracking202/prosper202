@@ -35,6 +35,8 @@ final class SecretTables
             self::deploymentSecrets(),
             self::geoipRefresh(),
             self::licenceAnswers(),
+            self::licenceEntitlement(),
+            self::licenceRevocations(),
             self::egressProxy(),
             self::signInPage(),
             self::integrationSecrets(),
@@ -135,6 +137,51 @@ final class SecretTables
                 PRIMARY KEY (`key_sha256`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The last licence answer per ClickServer key, for the grace period'"
+        );
+    }
+
+    /**
+     * The signed licence this install holds, and the key document it is
+     * checked with, as they came (Prosper202\License\Entitlement): one row,
+     * only_row 1. last_seen is the latest time known, which a clock set back
+     * does not undo; the last four are the renewals'. From 1.9.83, added by
+     * its rung.
+     */
+    public static function licenceEntitlement(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LICENCE_ENTITLEMENT,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LICENCE_ENTITLEMENT . "` (
+                `only_row` tinyint(3) unsigned NOT NULL,
+                `entitlement` text CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `key_document` text CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `last_seen` bigint(20) unsigned NOT NULL DEFAULT '0',
+                `renew_after` bigint(20) unsigned DEFAULT NULL,
+                `last_attempt_at` bigint(20) unsigned DEFAULT NULL,
+                `next_attempt_at` bigint(20) unsigned DEFAULT NULL,
+                `last_outcome` varchar(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `last_message` varchar(500) DEFAULT NULL,
+                PRIMARY KEY (`only_row`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The signed licence this install holds, and how its renewals went'"
+        );
+    }
+
+    /**
+     * Each issuer's newest signed list of the licences it withdrew, as it
+     * came (Prosper202\License\Entitlement\Revocations). From 1.9.83, added
+     * by its rung.
+     */
+    public static function licenceRevocations(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LICENCE_REVOCATIONS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LICENCE_REVOCATIONS . "` (
+                `issuer` varchar(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `revocations` mediumtext CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                PRIMARY KEY (`issuer`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The licences each issuer withdrew before they ran out'"
         );
     }
 

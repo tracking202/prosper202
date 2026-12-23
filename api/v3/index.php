@@ -2081,6 +2081,16 @@ try {
             $r->post('/integrations/record-held', fn() => $crud($cls)->recordHeld($payload));
         }, [$auth->requireAdmin(...), $integrationsPage]);
 
+        // ── The install's signed licence (202-account/licence.php) ───────
+        // Outside the Go CLI's licence gate (isCliGateExempt()), not outside
+        // these two. Not stageable: a proposal would keep the licence file.
+        $router->group('/system', function (Router $r) use ($db, $payload) {
+            $make = fn() => new \Api\V3\Controllers\LicenceController($db);
+            $r->get('/licence', fn() => $make()->show());
+            $r->post('/licence', fn() => $make()->install($payload));
+            $r->post('/licence/renew', fn() => $make()->renew($payload));
+        }, [$auth->requireAdmin(...), $settingsPage]);
+
         // ── Traffic sources another user's accounts name ─────────────────
         // What Setup › Traffic Sources' rename could leave before 1.9.79, and
         // the repair and split an operator runs on it. Gated as the install
@@ -2130,7 +2140,7 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',

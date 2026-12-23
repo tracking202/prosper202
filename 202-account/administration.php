@@ -923,6 +923,8 @@ $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClick
 if ($unsavedWarning !== null) {
     echo p202_flash('warn', $unsavedWarning);
 }
+$heldLicence = \Prosper202\License\InstallLicence::of($db)->state();
+
 // A proxy nobody listed in P202_TRUSTED_PROXIES (Prosper202\Http\UnlistedProxySighting).
 $proxyWarning = \Prosper202\Http\UnlistedProxySighting::warning(\Prosper202\Http\UnlistedProxySighting::read(ROOT_PATH));
 if ($proxyWarning !== null) {
@@ -947,6 +949,9 @@ if ($proxyWarning !== null) {
 			<div class="p202-panel__body">
 				<div class="p202-strip">
 					<div class="p202-strip__row"><span class="p202-strip__label">Prosper202</span><span class="p202-strip__value"><?php echo $e($version); ?></span></div>
+					<?php if ($heldLicence->standing !== \Prosper202\License\Entitlement\Standing::Unavailable) { ?>
+					<div class="p202-strip__row"><span class="p202-strip__label">Licence</span><span class="p202-strip__value"><?php echo $e(\Prosper202\License\Entitlement\LicenceView::of($heldLicence)['headline']); ?></span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/licence.php'); ?>">Open</a></span></div>
+					<?php } ?>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP</span><span class="p202-strip__value"><?php echo $e(phpversion()); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">MySQL</span><span class="p202-strip__value"><?php echo $e(getMYSQLVersion($db)); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP safe mode</span><span class="p202-strip__value"><?php echo @ini_get('safe_mode') ? 'On: ask your host to turn it off' : 'Off'; ?></span><span class="p202-strip__aside"><?php echo $yesNo(!@ini_get('safe_mode'), 'Off', 'On'); ?></span></div>

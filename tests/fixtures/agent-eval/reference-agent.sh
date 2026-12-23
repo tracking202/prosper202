@@ -1245,6 +1245,9 @@ EOF
                 "$(printf '%s' "$out" | jq -r '.error.message')" "$(printf '%s' "$out" | jq -r '.error.hint')"
         fi
         ;;
+    *"signed licence on this Prosper202 server"*)
+        p202 system licence show --json | jq -r '"Per `p202 system licence show`: \(.data.headline) \(.data.what_to_do)"'
+        ;;
     *"sign-in attempts on this install failed"*)
         # The server filters by status: login_success false also covers a
         # sign-in that was not completed.

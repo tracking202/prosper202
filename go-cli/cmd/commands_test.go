@@ -162,7 +162,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // With offer experiments the brief list measures 40,487 bytes.
 // Raised to 40,900 when 1.9.81 merged on top, bringing it to 40,809.
 // Raised to 41,700 for `p202 attribution journeys list`, `user identity-key
-// sign` and the web UI's words for traffic sources, bringing it to 41,483.
+// sign`, `system licence`'s 3 commands and the web UI's words for traffic
+// sources, bringing it to 41,689.
 const briefCatalogBudget = 41700
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {

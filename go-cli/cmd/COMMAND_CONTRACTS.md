@@ -80,6 +80,11 @@ This file captures the API paths and payload/query expectations used by upcoming
   - `system retention set [--days N] [--request-headers-days H]` (one or both; neither is exit 1 before any request): `GET /api/v3/system/retention` (`data.auto_delete_days` required with `--days`, `data.request_headers_days` with `--request-headers-days`, else exit 4), one confirmation when `N > 0` and (`current == 0` or `N < current`), or `H < current` (`--force` skips), then `PUT /api/v3/system/retention` with `{auto_delete_days: N}`, `{request_headers_days: H}` or both (JSON numbers)
   - `system retention delete-before --date D`: `POST /api/v3/system/retention/delete-before?dry_run=1` with `{before: D}` through `PostUpdate`; `data.before`, `data.cutoff_time`, `data.clicks` and `data.rows` are required (missing = exit 4). `--dry-run` stops there; `clicks` 0 writes nothing; otherwise the confirmation (`--force` skips), then the same POST without `dry_run`, adding `cutoff_time`; a `409` is exit 1 with "run the same command again"
   - `system isp-lookup enable|disable`: `PUT /api/v3/system/isp-lookup` with `{enabled: true|false}`; a 422 naming the ISP database is hinted with where to upload it
+- The licence commands (`system licence show|install|renew`; Account › Licence)
+  - `show`: `GET /api/v3/system/licence`; the answer rendered
+  - `install --file F` (`-` is piped stdin): F is a JSON object with `p202_licence`, at most 300,000 bytes, checked before any request (exit 1); then `POST /api/v3/system/licence` with it as it is. The file is never printed
+  - `renew`: `POST /api/v3/system/licence/renew` with `{}`
+  - writes refuse `--staged` before any request; `data.message` is required (missing = exit 4); 404 is an older server, 409 and 422 changed nothing, 503 is my.tracking202.com not answering the server
 - `ltv product update <id>`: `PATCH /api/v3/ltv/products/{id}` with only the fields given (`name` trimmed, never blank; `sku` as given, `""` clears; `price` a decimal JSON number, `""` sends null); `ltv product delete` is the shared delete (`DELETE …/ltv/products/{id}`, `?dry_run=1` for `--dry-run`), a 409 hinted with renaming instead
 - `ltv webhooks deliveries <id>`: `GET /api/v3/ltv/webhooks/{id}/deliveries` with `limit` (1-100) and `status` (pending, delivered, failed) checked first
 - `conversion import <file>`

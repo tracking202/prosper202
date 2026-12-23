@@ -83,6 +83,11 @@ function getDatabaseConnection(): mysqli
         ClearOldClicks();
     }
 
+    // The signed licence, renewed at its time and at most hourly while
+    // failing. Not in the hourly tier: that runs on the hour everywhere, and
+    // every install would ask at once.
+    RenewLicence();
+
     // The cron job's last run, which Account › Settings, health.php, the
     // /system routes and `p202 system cron` read: a scheduler's run that held
     // the lock and got through its tiers (a tier statement that fails throws past this),
@@ -580,6 +585,26 @@ function RefreshGeoIpDatabase(): void
         }
     } catch (\Throwable $e) {
         error_log('GeoIP refresh failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Asks my.tracking202.com for this install's signed licence when one is due
+ * (Prosper202\License\Entitlement\Renewal). A failure leaves the held one as
+ * it is and is shown on Account › Licence. Nothing is read or asked by a
+ * release without a licence root key.
+ */
+function RenewLicence(): void
+{
+    try {
+        $licence = \Prosper202\License\InstallLicence::of(getDatabaseConnection());
+        $result = $licence->usable() ? $licence->renewal()->runIfDue() : null;
+        if ($result !== null) {
+            echo 'Licence: ' . htmlspecialchars($result['message'], ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('p202: the licence renewal failed: ' . $e->getMessage());
     }
 }
 

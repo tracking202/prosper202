@@ -30,6 +30,7 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		{[]string{"system", "retention", "show"}, "/system/retention", ""},
 		{[]string{"system", "isp-lookup", "show"}, "/system/isp-lookup", ""},
 		{[]string{"system", "integrations"}, "/system/integrations", ""},
+		{[]string{"system", "licence", "show"}, "/system/licence", ""},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
@@ -423,6 +424,8 @@ func TestSystemWritesRefuseStagedBeforeAnyRequest(t *testing.T) {
 		{"--staged", "system", "isp-lookup", "enable"},
 		{"--staged", "system", "isp-lookup", "disable"},
 		{"--staged", "system", "integrations", "record-held", "shopify"},
+		{"--staged", "system", "licence", "install", "--file", "licence.json"},
+		{"--staged", "system", "licence", "renew"},
 	} {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
