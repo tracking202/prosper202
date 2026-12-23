@@ -336,6 +336,10 @@ function RunHourlyCronJob()
         // recorded, as the download above is, since it asks another host.
         RefreshExchangeRates();
 
+        // The signed licence: renewed at its time, at most hourly while
+        // failing. After the hour is recorded, as the fetches above are.
+        RenewLicence();
+
         // The address lists AI assistants' operators publish, which a click
         // naming an assistant is checked against: each a day after its last
         // good fetch, an hour after a failed one. After the hour is recorded,
@@ -580,6 +584,26 @@ function RefreshGeoIpDatabase(): void
         }
     } catch (\Throwable $e) {
         error_log('GeoIP refresh failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Asks my.tracking202.com for this install's signed licence when one is due
+ * (Prosper202\License\Entitlement\Renewal). A failure leaves the held one as
+ * it is and is shown on Account › Licence. Nothing is read or asked by a
+ * release without a licence root key.
+ */
+function RenewLicence(): void
+{
+    try {
+        $licence = \Prosper202\License\InstallLicence::of(getDatabaseConnection());
+        $result = $licence->usable() ? $licence->renewal()->runIfDue() : null;
+        if ($result !== null) {
+            echo 'Licence: ' . htmlspecialchars($result['message'], ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('p202: the licence renewal failed: ' . $e->getMessage());
     }
 }
 

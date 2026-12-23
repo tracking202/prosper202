@@ -121,15 +121,19 @@ final class InstallLicence
         );
     }
 
-    public function renewal(string $version, ?LicencePortal $portal = null): Renewal
+    public function renewal(?LicencePortal $portal = null): Renewal
     {
+        if (!defined('PROSPER202_VERSION')) {
+            require_once dirname(__DIR__) . '/version.php';
+        }
+
         return new Renewal(
             $this->store,
             $portal ?? new CurlLicencePortal(),
             $this->state(...),
             fn (): string => PaidLicence::installKey($this->db),
             $this->take(...),
-            $version,
+            (string) constant('PROSPER202_VERSION'),
             $this->clock
         );
     }

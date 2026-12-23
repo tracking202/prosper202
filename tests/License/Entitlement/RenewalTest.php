@@ -215,7 +215,7 @@ final class RenewalTest extends TestCase
         self::assertSame(Standing::Unavailable, $state->standing);
         self::assertFalse($state->admits());
         self::assertNull($state->settledUntil());
-        self::assertNull($licence->renewal('1.9.83', $this->portal())->runIfDue());
+        self::assertNull($licence->renewal($this->portal())->runIfDue());
         self::assertSame(0, $this->store->reads);
         self::assertSame([], $this->asked);
         self::assertTrue(Taking::of(new Held(), new Bundle(Vectors::licence(Vectors::NOW), Vectors::document(), null), [], $this->identity, $this->clock)->refused());

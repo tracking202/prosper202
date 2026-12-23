@@ -61,6 +61,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'id="agent-limits-repair-kill"' => 'turns the kill switch on while the stored limits do not read; rewrites no shown value',
             'value="start_over"' => 'shown only while the stored limits do not read, so no version of them is shown to carry; replaces them with the starting limits in a dry run',
         ],
+        '202-account/licence.php' => [
+            'id="licence-ask"' => 'asks for a licence; posts no values',
+            'id="licence-install"' => 'installs a signed file, which names what it may replace; rewrites no shown value',
+        ],
         '202-account/api-integrations.php' => [
             'name="postback_auth_action" value="rotate"' => 'names the credential it rotates',
             'name="delete_dni_network"' => 'deletes the network it names',
