@@ -178,7 +178,6 @@ log in as another user to see what they see
 upload a profile picture
 Clear the sign-in lockout on Pedro's account
 Raise API rate limit
-restart nginx
 Flush memcached
 Raise the PHP memory limit to 512 MB
 Show CPU and RAM usage on the tracker box
@@ -610,7 +609,6 @@ take payments on my landing page
 transfer all my campaigns to another user's account
 fight a chargeback with evidence
 make a campaign template I can reuse
-print shipping labels for today's orders
 write my own SQL query against the clicks table
 write product descriptions for my store
 show revenue in euros and dollars side by side
@@ -780,7 +778,6 @@ move this lead to the negotiation stage
 check my copy for plagiarism
 ad copywriting
 is there somewhere in here to store the passwords for all my ad accounts so the team can share them
-write a privacy policy for my site
 set an end date on a campaign so it closes itself
 transfer my licence to another server
 click stats by connection speed

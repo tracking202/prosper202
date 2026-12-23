@@ -115,10 +115,13 @@ matches its base (`imported` = `import`). There is no typo correction. A word th
 table does not have is listed in `unknown_terms` (and above a table as "No command
 mentions") and makes the match weaker.
 
-The action asked for is checked after the ranking. A request that opens with "add",
-"connect" or "turn on" never gets a command that takes something away first; nor
-does one that says not to delete get a delete. A command that takes something away
-is never a confident answer to words that do not ask for that.
+The action asked for is checked after the ranking. A request that only adds or turns
+on a thing ("add", "connect", "turn on") never gets a command that takes something
+away first; nor does one that says not to delete ("don't", "shouldn't", "nobody
+can") get a delete. A command that takes something away is never a confident answer
+to words that do not ask for that, nor to a request that opens by adding one thing
+and also takes another away ("add an API key and revoke the old one"): ask for each
+on its own.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No
@@ -154,7 +157,9 @@ requests there fails `TestEveryCommandHasSearchExamples`.
    without the command's own words. `[a | b]` is for requests two commands answer
    equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
    new command does one of them, move it.
-2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`.
+2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`. An IP
+   address in one is from `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` or
+   `2001:db8::/32`, which belong to nobody.
 3. Rebuild from `go-cli/` (a few seconds) and commit both:
    `go test ./cmd -run TestSearchIndexIsCurrent -update-search-index`.
 

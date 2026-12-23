@@ -336,13 +336,12 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			}
 		}
 	}
-	keepActionInCharge(ranked, searchTokens(query))
-	answer.named = putNamedTaskFirst(tree, &ranked, terms)
+	said := statedActions(requestWords(query))
+	keepActionInCharge(ranked, said)
+	answer.named = putNamedTaskFirst(tree, &ranked, terms, said)
 	if len(ranked) > 0 {
 		answer.share = likelihoodShare(ranked)
-		_, takes, _ := statedActions(searchTokens(query))
-		unasked := takesAway(ranked[0].command) && !takes
-		answer.GoodMatch = answer.named || ranked[0].score >= goodScore && !unasked
+		answer.GoodMatch = answer.named || ranked[0].score >= goodScore && said.asksFor(ranked[0].command)
 	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full and has no confident answer.
@@ -385,8 +384,9 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 
 // putNamedTaskFirst moves the command of the page or phrase the query is,
 // word for word, to the front, and reports whether there is one: "Traffic
-// Sources" is that page, however the words score.
-func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string) bool {
+// Sources" is that page, however the words score. A command the request rules
+// out is not moved: terms has lost the "can't" of "can't delete clicks".
+func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string, said statedRequest) bool {
 	set := termSetOf(terms)
 	rank := map[string]int{}
 	for i, s := range *ranked {
@@ -395,7 +395,7 @@ func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string) b
 	best, bestRank := "", len(*ranked)+1
 	for i := range tree.Commands {
 		c := &tree.Commands[i]
-		if len(c.Tasks) == 0 || !searchable(c) {
+		if len(c.Tasks) == 0 || !searchable(c) || said.rulesOut(c.Path) {
 			continue
 		}
 		text := &commandText{}
@@ -508,9 +508,10 @@ var searchCmd = &cobra.Command{
 		"(coverage) and a command line to try. Say what you want in your own words:\n" +
 		"\"who are my best customers\" finds ltv customers. No server is contacted and\n" +
 		"nothing you type is kept.\n\n" +
-		"The action you ask for counts: a request to add a thing never finds a delete\n" +
-		"first, and a command that takes something away is never a confident answer to\n" +
-		"words that do not ask for that.\n\n" +
+		"The action you ask for counts: a request that only adds a thing, or says\n" +
+		"not to delete one, never finds a delete first, and a command that takes something\n" +
+		"away is never a confident answer to words that do not ask for that, or that ask to\n" +
+		"add one thing and take another away.\n\n" +
 		"good_match says whether the first is a confident answer; a table says so above the\n" +
 		"list when it is not. Words no command knows are listed above the results\n" +
 		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +

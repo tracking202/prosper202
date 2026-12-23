@@ -20,8 +20,8 @@ import (
 //
 // What the table does not decide:
 //   - a query that is a UI page or a task phrase word for word is that task;
-//   - keepActionInCharge (search_action.go): a request that opens with "add"
-//     is never answered with a delete first;
+//   - keepActionInCharge (search_action.go): a request that only adds a
+//     thing, or says not to delete one, is never answered with a delete first;
 //   - the reasons, the coverage and the command line offered with a result
 //     are read from the command's own text, below.
 

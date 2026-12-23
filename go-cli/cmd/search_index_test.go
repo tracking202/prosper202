@@ -1,6 +1,10 @@
 package cmd
 
 import (
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -73,5 +77,83 @@ func TestEveryCommandHasSearchExamples(t *testing.T) {
 	}
 	if none < 500 {
 		t.Errorf("%d requests no command does, want at least 500: without them search is sure of everything", none)
+	}
+}
+
+// documentationNetworks are the addresses set aside for examples, which belong
+// to nobody (RFC 5737, RFC 3849).
+var documentationNetworks = []netip.Prefix{
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+var addressLike = regexp.MustCompile(`(?i)[0-9]+(?:\.[0-9]+){3}|[0-9a-f]*:[0-9a-f:]*:[0-9a-f:.]*`)
+
+// realAddresses are the IP addresses in text that may be somebody's.
+func realAddresses(text string) []string {
+	var out []string
+	for _, w := range addressLike.FindAllString(text, -1) {
+		a, err := netip.ParseAddr(strings.TrimRight(w, "."))
+		if err != nil {
+			continue
+		}
+		example := false
+		for _, p := range documentationNetworks {
+			example = example || p.Contains(a)
+		}
+		if !example {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func TestSearchExamplesNameNobodysAddress(t *testing.T) {
+	for text, want := range map[string]int{
+		"block 8.8.8.8":                     1,
+		"block 45.83.12.0/24, and 10.0.0.1": 2,
+		"block 2606:4700::1111.":            1,
+		"block ::ffff:8.8.8.8":              1,
+		"block 192.0.2.9 and 2001:db8::/48": 0,
+		"version 1.9.81 at 10:30:00":        0,
+	} {
+		if got := realAddresses(text); len(got) != want {
+			t.Errorf("%q: %q, want %d", text, got, want)
+		}
+	}
+	read := 0
+	for _, e := range readSearchExamples(t) {
+		read++
+		if got := realAddresses(e.text); len(got) > 0 {
+			t.Errorf("%s: %q: use 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 or 2001:db8::/32", e.where, got)
+		}
+	}
+	if read < 20_000 {
+		t.Fatalf("%d example requests read", read)
+	}
+}
+
+// The requests no command does are a check on the table, so it does not learn
+// from them.
+func TestSearchChecksAreNotExamples(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "search_no_command.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string]bool{}
+	for _, q := range strings.Split(string(b), "\n") {
+		if q != "" && !strings.HasPrefix(q, "#") {
+			checks[strings.Join(searchTokens(q), " ")] = true
+		}
+	}
+	if len(checks) < 70 {
+		t.Fatalf("%d requests read", len(checks))
+	}
+	for _, e := range readSearchExamples(t) {
+		if checks[strings.Join(searchTokens(e.text), " ")] {
+			t.Errorf("%s: %q is in testdata/search_no_command.txt", e.where, e.text)
+		}
 	}
 }

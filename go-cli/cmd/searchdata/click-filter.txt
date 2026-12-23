@@ -144,7 +144,7 @@ shut out this entire range of cheating computers
 someone at 192.0.2.15 has opened my ad ninety times today and i want them left out of the numbers
 my mother in law keeps looking at the shop and she's not a customer, stop counting visits from her address
 the agency in 203.0.113.0/24 tries our links often and must still be counted every time, set that up
-blacklist 45.83.12.0/24
+blacklist 192.0.2.0/24
 whitelist client office ip
 block this click farm
 always count hits from 203.0.113.9
@@ -153,7 +153,7 @@ new bot subnet, ban it and note "pop bots"
 add 2001:db8::/48 as always filtered
 one ip in vietnam sent 4,000 clicks overnight, make sure it never counts again
 advertiser reviews our links daily from their HQ and gets dropped, let 198.51.100.20 through every time
-competitor is click-bombing us from a single subnet, put 91.240.118.0/24 on the drop list
+competitor is click-bombing us from a single subnet, put 203.0.113.0/24 on the drop list
 add a filtered ip address
 new filtered ip address
 create a filtered ip address
@@ -197,7 +197,7 @@ take number 6 off the always ignore list
 i put my own address on the never count list while testing and now want to be treated normally again
 that address belonged to a cheater but someone else has it now, take it off our block list
 delete the exception for the old agency, they don't work with us and their visits should be judged like anyone's
-unblock 45.83.12.0/24
+unblock 192.0.2.0/24
 take entry 9 off
 drop ip rule 14
 client left, stop force-counting their office address
@@ -334,7 +334,7 @@ would 203.0.113.5 be filtered
 test an ip
 is my ip filtered
 why isnt my traffic counting from 203.0.113.61
-does 66.249.66.1 count as a crawler here
+does 192.0.2.66 count as a crawler here
 which rule catches clicks from 198.51.100.20
 will the next visit from 192.0.2.8 count
 does our office address get thrown out or not
@@ -364,13 +364,13 @@ try this address, would it get through
 my friend opened the ad but i don't see her visit, her address is 203.0.113.9, would you ignore her
 the client says their visits aren't showing, take their address and explain which rule is keeping them out, change nothing
 i just added an address to the trusted ones and want to be sure visits from there will be counted
-would 45.83.12.7 count
+would 192.0.2.7 count
 why's this ip filtered
 check 203.0.113.9
 is my home address getting dropped, and by what
-does 8.8.8.8 trip any of our rules
+does 198.51.100.8 trip any of our rules
 office clicks vanish from 198.51.100.20, which rule drops them
 next click from this address, real or filtered?
-just whitelisted a range, confirm an address inside it, 91.240.118.33, would pass now
-i clicked my own ad for QA and it never counted, tell me which check hits 72.14.201.5
+just whitelisted a range, confirm an address inside it, 203.0.113.33, would pass now
+i clicked my own ad for QA and it never counted, tell me which check hits 198.51.100.5
 buyer claims we're discarding a t-mobile gateway, run that one address past every filter, record nothing
