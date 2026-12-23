@@ -319,6 +319,21 @@ final class SameIpFallbackIntegrationTest extends TestCase
         }
     }
 
+    /** The pixel hands over its query before the account's rules have read the consent cookies into it. */
+    public function testAConsentCookiesYesIsReadBeforeTheAddressIsMatched(): void
+    {
+        $this->loadTheGuess();
+        self::q("UPDATE 202_users_pref SET user_pref_consent_signals = 'all' WHERE user_id = " . self::ON);
+        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), []), 'an address nobody can place is asked first');
+        $_COOKIE['euconsent-v2'] = 'CQvrpYAQvrpYAAfAAAENAAFgAMIAAAAAAAAAF5wAwABAAGAXmAAAAAAA.IAAA.YAAAAAAAAAAA';
+        try {
+            self::assertSame(980000, p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [])['click_id'] ?? null);
+        } finally {
+            unset($_COOKIE['euconsent-v2']);
+            self::q('UPDATE 202_users_pref SET user_pref_consent_signals = NULL WHERE user_id = ' . self::ON);
+        }
+    }
+
     private static function cleanUp(): void
     {
         $clicks = implode(',', self::CLICKS);

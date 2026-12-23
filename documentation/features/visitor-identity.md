@@ -141,15 +141,22 @@ A refusal (`p202_consent=0`, Global Privacy Control, a consent cookie's no,
 or `POST /consent`) also undoes what was linked before, for the account whose
 link they followed:
 
-- The response expires the `p202vid` cookie the browser holds.
-- Every click of the account that cookie, or the landing-page id of those
-  clicks, was seen on is unlinked: its rows in the identity graph are
-  deleted, and the click counts as refused, so its later conversions are
-  sent to no traffic source. The clicks and conversions themselves stay in
-  your reports.
-- The id is marked withdrawn, as a hash, for 410 days, longer than any cookie
+- The click the refusal names is unlinked: its rows in the identity graph are
+  deleted, and it counts as refused, so its later conversions are sent to no
+  traffic source.
+- When the request carries the browser's own `p202vid` cookie, the response
+  expires it, and the same is done to every click of the account that cookie
+  was seen on. The clicks and conversions themselves stay in your reports.
+- That id is marked withdrawn, as a hash, for 410 days, longer than any cookie
   can last. A copy that comes back links nothing and is expired again. The
   visitor gets a new id only by saying yes.
+
+Without the cookie, a refusal reaches its own click and no other: click ids can
+be guessed, and a landing-page id travels in any link copied from the page, so
+neither shows whose earlier visits they are. A browser that blocks the
+cookie has no earlier visits linked by it, but those linked by its landing-page
+id stay linked. A deletion you run removes them:
+[Privacy](../api/34-privacy.md#delete), with `include_linked`.
 
 A long history is finished by the hourly cron. Other accounts of the install
 keep what they hold: the visitor answered this one. A signed customer id is

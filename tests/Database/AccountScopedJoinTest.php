@@ -295,6 +295,7 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/ClickRetention.php' => [
             'no user_id tie | 202_clicks | n.click_id = c.click_id AND n.click_time >= ?' => self::RETENTION_SKIP,
+            'no user_id tie | 202_clicks | other.click_id = c.click_id AND other.user_id <> c.user_id' => 'deleteBatchOfAccount(): looks for another account\'s row of the click on purpose, to leave that click alone',
         ],
         '202-config/Click/FirstVisit.php' => [
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,

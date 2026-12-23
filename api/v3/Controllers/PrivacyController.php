@@ -12,6 +12,7 @@ use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\RequestFlag;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TrackingBaseLookup;
 use Prosper202\Click\ClickDeletionConflict;
@@ -43,10 +44,14 @@ final class PrivacyController
     private readonly PersonData $people;
     private readonly PrivacyRequests $requests;
 
-    public function __construct(private readonly \mysqli $db, private readonly int $userId, private readonly string $actor)
-    {
+    public function __construct(
+        private readonly \mysqli $db,
+        private readonly int $userId,
+        private readonly string $actor,
+        int $max = PersonData::MAX_CLICKS
+    ) {
         $this->conn = new Connection($db);
-        $this->people = new PersonData($this->conn);
+        $this->people = new PersonData($this->conn, $max);
         $this->requests = new PrivacyRequests($this->conn);
     }
 
@@ -56,11 +61,13 @@ final class PrivacyController
      */
     public function export(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, PersonData::KINDS, 'a privacy request', self::EXPLAIN);
+        PayloadKeys::refuseUnknown($payload, [...PersonData::KINDS, 'include_linked'], 'a privacy request', self::EXPLAIN);
+        $linked = RequestFlag::param($payload, 'include_linked', false);
+        unset($payload['include_linked']);
         [$kind, $value, $row] = $this->subject($payload);
         $request = $this->begin(PrivacyRequests::EXPORT, $kind, $value, $row);
         try {
-            $person = $this->people->find($this->userId, $kind, $value);
+            $person = $this->person($kind, $value, $linked);
             $data = $this->records($person);
             $counts = ['clicks' => count($data['clicks']), 'conversions' => count($data['conversions']), 'customers' => count($data['customers'])];
             $this->requests->finish($this->userId, $request, $person['complete'] ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL, $counts, time());
@@ -70,7 +77,7 @@ final class PrivacyController
         }
 
         return ['data' => ['request_id' => $request, 'subject' => $kind, 'exported_at' => time(), 'complete' => $person['complete']]
-            + ['counts' => $counts] + $data + ($person['complete'] ? [] : ['note' => self::more('are in this export')])];
+            + ['counts' => $counts, 'left_out' => $person['left_out']] + $data + ($person['complete'] ? [] : ['note' => self::more('are in this export')])];
     }
 
     /**
@@ -79,19 +86,21 @@ final class PrivacyController
      */
     public function delete(array $payload, bool $dryRun): array
     {
-        PayloadKeys::refuseUnknown($payload, PersonData::KINDS, 'a privacy request', self::EXPLAIN);
+        PayloadKeys::refuseUnknown($payload, [...PersonData::KINDS, 'include_linked'], 'a privacy request', self::EXPLAIN);
+        $linked = RequestFlag::param($payload, 'include_linked', false);
+        unset($payload['include_linked']);
         [$kind, $value, $row] = $this->subject($payload);
         $answer = ['dry_run' => $dryRun, 'subject' => $kind];
         if ($dryRun) {
             try {
-                $person = $this->person($kind, $value);
+                $person = $this->person($kind, $value, $linked);
                 $preview = $this->people->preview($this->userId, $person);
             } catch (\Throwable $e) {
                 throw new DatabaseException('Privacy deletion: reading the person failed', $e);
             }
 
             return ['data' => $answer + ['complete' => $person['complete'], 'would_delete' => $preview['delete'],
-                'click_ids' => $person['clicks'], 'customer_ids' => $person['customers'], 'kept' => $preview['kept'],
+                'click_ids' => $person['clicks'], 'customer_ids' => $person['customers'], 'left_out' => $person['left_out'], 'kept' => $preview['kept'],
                 'note' => $person['complete'] ? self::NOTE : self::more('go in one request')]];
         }
 
@@ -99,17 +108,26 @@ final class PrivacyController
         set_time_limit(0);
         $wrote = false;
         try {
-            $person = $this->person($kind, $value);
+            $person = $this->person($kind, $value, $linked);
             if ($this->people->recordWaiting($this->userId, $person['clicks'])) {
-                $person = $this->person($kind, $value);
+                $person = $this->person($kind, $value, $linked);
             }
             $this->requests->keep($this->userId, $request, $person);
-            $wrote = $person['clicks'] !== [] || $person['customers'] !== [] || $person['visitors'] !== [];
-            $done = $this->people->delete($this->userId, $person);
-            if ($person['complete']) {
-                $this->requests->clearKept($this->userId, $this->hash($kind, $value));
+            $wrote = $person['clicks'] !== [] || $person['customers'] !== [] || $person['signals'] !== [];
+            $filed = $this->filedUnder($kind, $value, $person);
+            $done = $this->people->delete($this->userId, $person, fn (int $id) => $this->requests->customerDone($this->userId, $filed, $id));
+            $person['stripped'] = array_values(array_unique([...$person['stripped'], ...$done['stripped']]));
+            $this->requests->keep($this->userId, $request, ['customers' => $person['complete'] ? [] : $person['customers']] + $person);
+            // Only a read that finds nothing more says the person is gone.
+            $left = $this->person($kind, $value, $linked);
+            $complete = $left['complete'] && $left['clicks'] === [] && $left['customers'] === [];
+            if ($complete) {
+                $this->people->forgetSignals($this->userId, $left['signals']);
+                $this->requests->personDone($this->userId, $this->filedUnder($kind, $value, $left), $this->actor, time());
+            } else {
+                $this->requests->keep($this->userId, $request, $left);
             }
-            $this->requests->finish($this->userId, $request, $person['complete'] ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL, $done['delete'], time());
+            $this->requests->finish($this->userId, $request, $complete ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL, $done['delete'], time());
         } catch (\Throwable $e) {
             $this->failed($request);
             if ($e instanceof ClickDeletionConflict || $e instanceof ClickDeletionRefused) {
@@ -123,8 +141,40 @@ final class PrivacyController
                 . ' request again to delete the rest.', ['request_id' => $request]);
         }
 
-        return ['data' => $answer + ['request_id' => $request, 'complete' => $person['complete'], 'deleted' => $done['delete'],
-            'kept' => $done['kept'], 'note' => $person['complete'] ? self::NOTE : self::more('went; send the same request again for the rest')]];
+        return ['data' => $answer + ['request_id' => $request, 'complete' => $complete, 'deleted' => $done['delete'],
+            'left_out' => $person['left_out'], 'kept' => $done['kept'],
+            'note' => $complete ? self::NOTE : 'Not all of this person is deleted yet: one request takes ' . PersonData::MAX_CLICKS
+                . ' clicks, and customer records go with the last of them. Send the same request again.']];
+    }
+
+    /**
+     * Turn down requests visitors sent, a flood of them for example.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function dismiss(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['request_ids'], 'a dismissal');
+        $ids = $payload['request_ids'] ?? null;
+        $errors = !is_array($ids) || !array_is_list($ids) || $ids === [] || count($ids) > PrivacyRequests::MAX_WAITING
+            ? ['request_ids' => 'must be a list of 1 to ' . PrivacyRequests::MAX_WAITING . ' request ids, from GET /privacy/requests?state=received'] : [];
+        $asked = [];
+        foreach ($errors === [] ? $ids : [] as $i => $id) {
+            $asked[] = ClickId::parse($id) ?? $errors['request_ids.' . $i] = 'must be a positive whole number';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Invalid dismissal', $errors);
+        }
+        $asked = array_values(array_unique($asked));
+        try {
+            $done = $this->conn->transaction(fn (): array => $this->requests->dismiss($this->userId, $asked, $this->actor, time()));
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Dismissing the requests failed, so none was dismissed', $e);
+        }
+
+        return ['data' => ['dismissed' => $done, 'not_waiting' => array_values(array_diff($asked, $done)),
+            'note' => 'Nothing was deleted. Whoever sent these is opted out already and may ask again. not_waiting names requests that are not in state received, or not this account\'s.']];
     }
 
     /**
@@ -160,7 +210,7 @@ final class PrivacyController
             'visitor_page' => $this->trackingBaseUrl() . 'tracking202/static/privacy.php'];
     }
 
-    private const NOTE = 'A person is the clicks the identity graph gives one visitor and the customers their conversions name.'
+    private const NOTE = 'A person is the clicks of one browser cookie or one proved customer id, and that customer. left_out says what else may be theirs.'
         . ' What ad platforms, webhooks and backups already received is not reached from here.';
 
     private static function more(string $what): string
@@ -196,6 +246,10 @@ final class PrivacyController
                 throw new NotFoundException('No visitor\'s privacy request has this id: see GET /privacy/requests');
             }
 
+            if ($row['state'] === PrivacyRequests::DISMISSED) {
+                throw new ConflictException('This request was dismissed, and what it named is no longer kept. Name the person another way.');
+            }
+
             return [$kind, (string) $row['subject_hash'], $row];
         }
         $length = $kind === PersonData::VISITOR_ID ? 32 : 64;
@@ -219,8 +273,15 @@ final class PrivacyController
 
                 return (int) $row['request_id'];
             }
-            return $this->requests->start($this->userId, $action, 'api', $this->actor, $row !== null ? PersonData::VISITOR_ID : $kind,
-                $this->hash($kind, $value), time());
+            return $this->requests->start(
+                $this->userId,
+                $action,
+                'api',
+                $this->actor,
+                $row !== null ? PersonData::VISITOR_ID : $kind,
+                $this->hashes($kind, $value)[0],
+                time()
+            );
         } catch (ConflictException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -228,15 +289,53 @@ final class PrivacyController
         }
     }
 
-    private function hash(string $kind, string $value): string
+    /** @return non-empty-list<string> */
+    private function hashes(string $kind, string $value): array
     {
-        return $kind === PersonData::REQUEST_ID ? $value : $this->requests->subjectHash($this->userId, $kind, $value);
+        return $kind === PersonData::REQUEST_ID ? [$value] : $this->requests->subjectHashes($this->userId, $kind, $value);
     }
 
-    /** @return array{clicks: list<int>, customers: list<int>, visitors: list<int>, complete: bool, all: list<int>} with what an earlier deletion left */
-    private function person(string $kind, string $value): array
+    /**
+     * The hashes requests about this person are filed under: what was sent,
+     * and the browser cookies found, which their own requests name.
+     *
+     * @param array{signals: list<string>} $person
+     * @return non-empty-list<string>
+     */
+    private function filedUnder(string $kind, string $value, array $person): array
     {
-        return $this->people->find($this->userId, $kind, $value, $this->requests->kept($this->userId, $this->hash($kind, $value)));
+        $hashes = $this->hashes($kind, $value);
+        foreach ($person['signals'] as $signal) {
+            if (str_starts_with($signal, 'vid:')) {
+                $hashes[] = substr($signal, 4);
+            }
+        }
+
+        return array_values(array_unique($hashes));
+    }
+
+    /**
+     * The person, with what an earlier deletion left and what their own
+     * request held before opting out took the links apart.
+     *
+     * @return array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, complete: bool, all: list<int>,
+     *         left_out: list<array{what: string, count: int, ids: list<int>, why: string}>}
+     */
+    private function person(string $kind, string $value, bool $linked): array
+    {
+        $hashes = $this->hashes($kind, $value);
+        do {
+            $asked = $hashes;
+            $known = $this->requests->kept($this->userId, $asked);
+            $person = $this->people->find($this->userId, $kind, $value, $known, $linked);
+            $hashes = $this->filedUnder($kind, $value, $person);
+        } while (array_diff($hashes, $asked) !== []);
+        if ($known['more'] > 0) {
+            $person['left_out'][] = ['what' => 'clicks', 'count' => $known['more'], 'ids' => [],
+                'why' => 'the visitor had more visits than their request could list, and opting out removed the link to the rest'];
+        }
+
+        return $person;
     }
 
     private function failed(int $request): void
@@ -249,7 +348,7 @@ final class PrivacyController
     }
 
     /**
-     * @param array{clicks: list<int>, customers: list<int>, visitors: list<int>, complete: bool} $person
+     * @param array{clicks: list<int>, customers: list<int>} $person
      * @return array<string, list<array<string, mixed>>>
      */
     private function records(array $person): array

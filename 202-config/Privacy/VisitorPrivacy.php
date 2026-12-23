@@ -23,6 +23,9 @@ final class VisitorPrivacy
 {
     /** Visits one copy holds, the newest. */
     public const MAX_VISITS = 500;
+    private const QUOTED = 30;
+    /** Visits one request to be deleted lists; the operator hears how many more there were. */
+    private const MAX_ASKED = 20000;
     public const EXPORT = 'export';
     public const DELETE = 'delete';
     public const OPT_OUT = 'optout';
@@ -119,13 +122,16 @@ final class VisitorPrivacy
         $visits = [];
         $complete = true;
         foreach ($accounts as $userId) {
-            $request = $this->requests->start($userId, PrivacyRequests::EXPORT, 'visitor', '', PersonData::VISITOR_ID,
-                $this->requests->subjectHash($userId, PersonData::VISITOR_ID, $visitorId), $now);
-            $ids = [];
-            foreach ($this->people->visitorHashes($userId, $visitorId) as $hash) {
-                $ids = [...$ids, ...$this->people->clicksOfBrowser($userId, $hash)];
-            }
-            $ids = array_values(array_unique($ids));
+            $request = $this->requests->start(
+                $userId,
+                PrivacyRequests::EXPORT,
+                'visitor',
+                '',
+                PersonData::VISITOR_ID,
+                $this->requests->subjectHashes($userId, PersonData::VISITOR_ID, $visitorId)[0],
+                $now
+            );
+            $ids = $this->people->clicksOfBrowser($userId, $visitorId);
             rsort($ids);
             $taken = array_slice($ids, 0, self::MAX_VISITS);
             $complete = $complete && $taken === $ids;
@@ -137,8 +143,13 @@ final class VisitorPrivacy
                     + array_diff_key(array_intersect_key($click, array_flip(self::VISIT_FIELDS)), ['click_time' => true])
                     + ($answers[$id] ?? ['consent_answers' => [], 'conversions' => []]);
             }
-            $this->requests->finish($userId, $request, $taken === $ids ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL,
-                ['clicks' => count($taken)], $now);
+            $this->requests->finish(
+                $userId,
+                $request,
+                $taken === $ids ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL,
+                ['clicks' => count($taken)],
+                $now
+            );
         }
 
         return [
@@ -158,18 +169,40 @@ final class VisitorPrivacy
      * opting out (which follows) takes the links apart.
      *
      * @param list<int> $accounts
-     * @return bool false when an account's list of requests is full
+     * @return list<int> the accounts whose list of requests is full: they did not take this one
      */
-    public function askForDeletion(#[\SensitiveParameter] string $visitorId, array $accounts, int $now): bool
+    public function askForDeletion(#[\SensitiveParameter] string $visitorId, array $accounts, int $now): array
     {
-        $taken = true;
+        $full = [];
+        $people = new PersonData($this->conn, self::MAX_ASKED);
         foreach ($accounts as $userId) {
-            $hash = $this->requests->subjectHash($userId, PersonData::VISITOR_ID, $visitorId);
-            $person = $this->people->find($userId, PersonData::VISITOR_ID, $visitorId, $this->requests->kept($userId, $hash));
-            $taken = $this->requests->receive($userId, $hash, $person, $now) && $taken;
+            $hashes = $this->requests->subjectHashes($userId, PersonData::VISITOR_ID, $visitorId);
+            $person = $people->find($userId, PersonData::VISITOR_ID, $visitorId, $this->requests->kept($userId, $hashes));
+            $more = $person['complete'] ? 0 : max(1, $people->visitsOfBrowser($userId, $visitorId) - count($person['all']));
+            if (!$this->requests->receive($userId, $hashes, $person, $now, $more)) {
+                $full[] = $userId;
+            }
         }
 
-        return $taken;
+        return $full;
+    }
+
+    /**
+     * What a visitor whose request was not taken quotes to the site: the
+     * newest of their visits' numbers.
+     *
+     * @param list<int> $accounts
+     * @return list<int>
+     */
+    public function visitNumbers(#[\SensitiveParameter] string $visitorId, array $accounts): array
+    {
+        $ids = [];
+        foreach ($accounts as $userId) {
+            $ids = [...$ids, ...$this->people->clicksOfBrowser($userId, $visitorId)];
+        }
+        rsort($ids);
+
+        return array_slice($ids, 0, self::QUOTED);
     }
 
     /** @param list<int> $accounts */

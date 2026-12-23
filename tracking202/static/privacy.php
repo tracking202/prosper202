@@ -70,15 +70,21 @@ try {
             [$optedOut, $said] = [false, 'You are no longer opted out. A new id may be given to this browser on your next visit.'];
         } elseif ($do === VisitorPrivacy::EXPORT) {
             $copy = $page->copy($visitorId, $accounts, $now);
-        } elseif ($do === VisitorPrivacy::DELETE && !$page->askForDeletion($visitorId, $accounts, $now)) {
-            [$status, $said] = [503, 'Your request could not be taken now, because too many are waiting. Nothing was changed. Please try again later.'];
         } else {
+            // Asked first: opting out takes apart the links the request lists.
+            $full = $do === VisitorPrivacy::DELETE ? $page->askForDeletion($visitorId, $accounts, $now) : [];
+            $visits = $page->visitNumbers($visitorId, $full);
             $page->optOut($visitorId, $accounts, $now);
             RequestSignals::setOptOut($secure);
             VisitorPrivacy::forgetCookies($_COOKIE, $secure);
-            $said = $do === VisitorPrivacy::DELETE && $accounts !== []
-                ? 'Your request to be deleted was passed on, and you are opted out. The site\'s owner carries it out; this page does not delete anything itself.'
-                : 'You are opted out. This browser no longer has a visitor id here.';
+            $said = match (true) {
+                $do !== VisitorPrivacy::DELETE || $accounts === [] => 'You are opted out. This browser no longer has a visitor id here.',
+                $full === [] => 'Your request to be deleted was passed on, and you are opted out. The site\'s owner carries it out; this page does not delete anything itself.',
+                default => 'You are opted out, but ' . (count($full) < count($accounts) ? 'one of the sites measured here' : 'the site')
+                    . ' has too many requests waiting and did not take yours. Ask the site you visited to delete these visits: '
+                    . implode(', ', $visits) . '. Write the numbers down: they are not shown again.',
+            };
+            $status = $full === [] ? 200 : 503;
             [$optedOut, $visitorId] = [true, ''];
         }
     }
@@ -96,7 +102,7 @@ if ($copy !== null) {
     exit;
 }
 header('Content-Type: text/html; charset=utf-8');
-$usable = $status !== 503;
+$usable = $status !== 503 || $optedOut;
 $e = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
 $button = static function (string $do, string $label) use ($e, $proof): void {
     echo '<form method="post"><input type="hidden" name="proof" value="' . $e($proof) . '">'

@@ -1,7 +1,8 @@
 #!/bin/bash
 # The tracking domain's privacy page (tracking202/static/privacy.php) as a
 # visitor's browser uses it: its id, a copy, the opt-out and what the next
-# click then does, a request to be deleted, and what the page refuses.
+# click then does, a request to be deleted, and what the page refuses. Then
+# what a stranger's pixel can and cannot do to someone else's data.
 #
 #   P202_BASE, P202_API_KEY   the instance and its admin's key
 #   P202_TRACKER              a tracker's public id (t202id)
@@ -87,6 +88,33 @@ has 'the page says so' "$work/page" 'You are opted out'
 is 'it can be undone' "$(post a optin)" 200
 click a
 is 'and the next click gives an id again' "$(vid a | wc -c)" 33
+
+echo "what a stranger can send"
+api() { # method path [body]
+    curl -sS -X "$1" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' ${3:+-d "$3"} "$BASE/api/v3/$2"
+}
+read_json() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d.get("data"), "len": len, "max": max}))' "$1"; }
+clicks_of() { api POST 'privacy/delete?dry_run=1' "{\"visitor_id\": \"$1\"}"; }
+# The pixel is in the page, so whoever reads the page has its token.
+TOKEN=$(api GET conversions/postback-auth | read_json 'd["token"] or ""')
+CUST=$(printf 'ada-%s@example.com' "$$" | sha256sum | cut -c1-64)
+click v; V=$(vid v); click w; W=$(vid w)
+MINE=$(clicks_of "$V" | read_json 'd["click_ids"][0]'); THEIRS=$(clicks_of "$W" | read_json 'd["click_ids"][0]')
+api POST conversions "{\"click_id\": $MINE, \"payout\": \"5\", \"transaction_id\": \"live-$$\", \"customer_ref\": \"$CUST\", \"customer_ref_type\": \"email_sha256\"}" >/dev/null
+curl -sS -o /dev/null "$BASE/tracking202/static/gpx.php?p202_token=$TOKEN&subid=$THEIRS&t202txid=w-$$&cust=$CUST&cust_type=email_sha256"
+is 'an unsigned customer id on a pixel does not reach the customer' "$(clicks_of "$W" | read_json '(d["click_ids"], d["customer_ids"], [r["what"] for r in d["left_out"]][0])')" "([$THEIRS], [], 'customers')"
+is 'nor the customer the stranger'"'"'s click' "$(api POST 'privacy/delete?dry_run=1' "{\"email_sha256\": \"$CUST\"}" | read_json '(d["click_ids"], d["left_out"][0]["ids"])')" "([$MINE], [$THEIRS])"
+is 'unless the operator says they are one person' "$(api POST 'privacy/delete?dry_run=1' "{\"visitor_id\": \"$W\", \"include_linked\": true}" | read_json 'len(d["click_ids"])')" 2
+echo "a browser that opted out gets no tracking cookie"
+page v >/dev/null; post v optout >/dev/null
+click v
+is 'from a tracking link' "$(awk '$6 ~ /^(p202vid|tracking202)/ && $5 != 0 {print $6}' "$work/v" | sort -u)" ''
+
+echo "a made-up request is turned down"
+click x; page x >/dev/null; post x delete >/dev/null
+ID=$(api GET 'privacy/requests?state=received&limit=1' | read_json 'd[0]["request_id"]')
+is 'the operator dismisses it' "$(api POST privacy/requests/dismiss "{\"request_ids\": [$ID]}" | read_json '(d["dismissed"], d["not_waiting"])')" "([$ID], [])"
+is 'and it cannot be carried out' "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d "{\"request_id\": $ID}" "$BASE/api/v3/privacy/delete")" 409
 
 echo "abuse"
 code=

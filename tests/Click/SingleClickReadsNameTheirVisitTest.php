@@ -132,8 +132,9 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' or without an event: whether any visit of the click, of its account, was on the campaign the'
             . ' postback names, where the sale was made before a re-click moved the visitor on. The conversion and'
             . ' the goals credit the latest visit, read through LatestVisit::of().'],
-        '202-config/Privacy/PersonData.php::find' => [2, 'Which ids are the account\'s clicks, and the customer each'
-            . ' names (one 202_clicks_tracking row a click): neither differs between visits.'],
+        '202-config/Privacy/PersonData.php::live' => [1, 'Which ids are the account\'s clicks, the same for every visit.'],
+        '202-config/Privacy/PersonData.php::customersOf' => [1, 'The customer each click names: one'
+            . ' 202_clicks_tracking row a click, whichever visit.'],
         '202-config/Privacy/PersonData.php::blankInstallClick' => [1, 'Every address the click stored, to shorten each.'],
         'api/v3/Controllers/ClicksController.php::matchesDeletionFilter' => [1, 'An existence check: deletion\'s filter matches the click when any visit matches. The read locks the current rows under the click lock.'],
         '202-config/Conversion/RevenueUploadImporter.php::preview' => [1, 'Which ids are the account\'s clicks:'

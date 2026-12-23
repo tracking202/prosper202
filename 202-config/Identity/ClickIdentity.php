@@ -248,10 +248,11 @@ final class ClickIdentity
     }
 
     /**
-     * After the click is stored: a refusal takes the visitor's rows out of
-     * the account's identity graph (VisitorWithdrawal). The refusal itself
-     * is already kept with the click, so a failure is logged and the hourly
-     * cron finishes.
+     * After the click is stored: a refusal takes the click out of the
+     * account's identity graph and, when the browser sent its own p202vid,
+     * the visitor's earlier rows (VisitorWithdrawal). The refusal itself is
+     * already kept with the click, so a failure is logged; the hourly cron
+     * finishes the click, and a visitor whose cookie is marked.
      */
     public function withdrawVisitor(Connection $conn, int $userId, int $clickId, int $at): void
     {
@@ -261,8 +262,8 @@ final class ClickIdentity
         try {
             (new VisitorWithdrawal($conn))->ofClick($userId, $clickId, $this->lostCookie, $at);
         } catch (\Throwable $e) {
-            error_log('identity: click ' . $clickId . ' refused, and its visitor\'s earlier rows are still there; the cron'
-                . ' tries again: ' . $e->getMessage());
+            error_log('identity: click ' . $clickId . ' refused, and could not be taken out of the identity graph now; the cron tries the'
+                . ' click again: ' . $e->getMessage());
         }
     }
 

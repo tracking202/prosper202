@@ -153,6 +153,14 @@ final class AccountScopedWriteTest extends TestCase
      * @var array<string, array<string, array{calls: list<string>, reads: string}>>
      */
     private const GUARDED = [
+        '202-config/Click/MysqlClickRepository.php' => [
+            'owned through its parent | 202_google | click_id = ? AND gclid > ( SELECT first FROM ( SELECT MIN ( gclid ) AS first FROM 202_google WHERE click_id = ? ) AS f )' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_google | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_clicks_site | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_clicks_ad_ids | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_click_openai_refs | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_click_request_flags | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+        ],
         'api/v3/Controllers/PpcAccountPixelsController.php' => [
             'owned through its parent | 202_ppc_account_pixels | pixel_id = ? AND ppc_account_id = ?' => ['calls' => ['account'], 'reads' => '202_ppc_accounts'],
             'owned through its parent | 202_ppc_account_pixels | pixel_id = ? AND ppc_account_id = ? #2' => ['calls' => ['account'], 'reads' => '202_ppc_accounts'],
@@ -254,7 +262,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_clicks | c.click_id = ? AND c.click_lead = 0' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_record | click_id = ?' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_record | click_id = ? #2' => self::R_CLICK_LOCK,
-            'owned through its parent | 202_clicks_site | click_id = ?' => self::R_CLICK_LOCK,
+            'owned through its parent | 202_clicks_site | click_id = ? #2' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_tracking | click_id = ?' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_advance | click_id = ?' => self::R_CLICK_LOCK,
             'no user_id tie | 202_clicks | click_id = ? AND click_time BETWEEN ? AND ?' => 'ReClickBackfill\'s repair (cron) of a click id its own cursor read chose',

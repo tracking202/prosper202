@@ -589,7 +589,7 @@ var ltvCustomerEraseCmd = &cobra.Command{
 	Use:   "erase <customer-id>",
 	Short: "Erase a customer's personal data (GDPR-style): CRM fields, aliases and field values go, revenue history stays",
 	Long: "Anonymizes the customer: name, email, phone, company, address, aliases (and their identity-graph\n" +
-		"signals), custom field values and personalization tokens are removed, the reference becomes\n" +
+		"signals), custom field values, engagement events and personalization tokens are removed, the reference becomes\n" +
 		"erased:<id> and the status anonymized. The customer row and its revenue events and subscriptions\n" +
 		"are kept, so LTV totals do not change. Not reversible: it asks first (--force skips the\n" +
 		"question), and --dry-run shows what would be removed and what kept.\n\n" +
