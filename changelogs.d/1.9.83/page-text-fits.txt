@@ -1,0 +1,1 @@
+- Pages: the visitor privacy page's address under Personal settings wraps on a phone instead of running out of its panel; an unusable base path is named in full under Settings, where the message was cut off; an extension not yet checked says "not checked yet".

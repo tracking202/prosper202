@@ -128,13 +128,12 @@ final class TrackingBaseUrl
     /** What Settings says about where the install is served. */
     public static function pathSummary(): string
     {
-        $problem = self::pathProblem();
-        if ($problem !== null) {
-            return $problem;
+        if (self::pathProblem() !== null) {
+            return 'the setting cannot be used';
         }
         $path = self::configuredPath();
         if ($path === null) {
-            return 'No base path is set: links use the directory the web server serves Prosper202 from';
+            return 'not set: read from the web server';
         }
 
         return $path . ' (set in ' . (self::pathIsFromEnvironment() ? self::PATH_ENV : '202-config/' . self::PATH_FILE) . ')';
