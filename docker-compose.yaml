@@ -21,6 +21,9 @@ services:
       MYSQL_DATABASE: prosper202
       DB_HOST: db
       MC_HOST: memcached
+      # The path Prosper202 is served at on an existing site, such as /t/
+      # (documentation/features/path-mode.md). Empty: a domain of its own.
+      P202_BASE_PATH: ${P202_BASE_PATH:-}
     depends_on:
       db:
         condition: service_healthy

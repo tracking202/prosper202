@@ -37,5 +37,18 @@ if [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then
     php /usr/local/lib/prosper202/write-config.php "$(pwd)"
 fi
 
+# Under a base path (P202_BASE_PATH), answer with the prefix, for a proxy that
+# passes it on, and without it, for one that strips it and for this container's
+# own cron and health check. A path Prosper202 would not use stops the start.
+PATH_CONF="${P202_PATH_CONF:-/etc/apache2/conf-enabled/prosper202-path.conf}"
+rm -f "$PATH_CONF"
+if [ -n "${P202_BASE_PATH:-}" ]; then
+    BASE_PATH=$(php -r 'require $argv[1]; try { echo Prosper202\Click\TrackingBaseUrl::parsePath($argv[2]); } catch (InvalidArgumentException $e) { fwrite(STDERR, "P202_BASE_PATH: " . $e->getMessage() . "\n"); exit(1); }' \
+        "$(pwd)/202-config/Click/TrackingBaseUrl.php" "$P202_BASE_PATH")
+    if [ "$BASE_PATH" != "/" ]; then
+        printf 'Alias "%s" "%s"\n' "${BASE_PATH%/}" "$(pwd)" > "$PATH_CONF"
+    fi
+fi
+
 # Execute the main command (Apache)
 exec "$@"
