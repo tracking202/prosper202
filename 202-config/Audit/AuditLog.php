@@ -51,7 +51,7 @@ final class AuditLog
      * connection it commits or rolls back with it. A failure throws, and the
      * caller must not go on as if it was logged.
      */
-    public function record(AuditContext $who, AuditRecord $what, ?int $now = null): void
+    public function append(AuditContext $who, AuditRecord $what, ?int $now = null): void
     {
         self::insert($this->conn, $who, [$what], $now ?? time());
     }
@@ -167,11 +167,15 @@ final class AuditLog
                 $through = max($through, (int) ($this->conn->fetchOne($stmt)['n'] ?? 0));
             }
             if ($rows !== [] || $through !== (int) $state['sealed_through'] || ($whole && $sweep)) {
-                $this->saveState(
-                    'seq = ?, head = ?, sealed_through = ?, swept_at = ?',
-                    'isii',
-                    [$seq, $head, $through, $whole && $sweep ? $now : (int) $state['swept_at']]
+                $stmt = $this->conn->prepareWrite(
+                    'INSERT INTO 202_audit_state (state_id, seq, head, sealed_through, swept_at) VALUES (?, ?, ?, ?, ?)'
+                    . ' ON DUPLICATE KEY UPDATE seq = VALUES(seq), head = VALUES(head),'
+                    . ' sealed_through = VALUES(sealed_through), swept_at = VALUES(swept_at)'
                 );
+                $this->conn->bind($stmt, 'iisii', [
+                    self::STATE, $seq, $head, $through, $whole && $sweep ? $now : (int) $state['swept_at'],
+                ]);
+                $this->conn->executeUpdate($stmt);
             }
 
             return count($rows);
@@ -340,16 +344,14 @@ final class AuditLog
         return self::typed($this->conn->fetchOne($stmt));
     }
 
-    /** @internal for AuditRetention: change the one state row, making it when it is not there. */
-    public function saveState(string $set, string $types, array $values): void
+    /** @internal for AuditRetention */
+    public function saveRetention(int $days): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_audit_state (state_id, head) VALUES (?, ?) ON DUPLICATE KEY UPDATE state_id = state_id'
+            'INSERT INTO 202_audit_state (state_id, head, retention_days) VALUES (?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE retention_days = VALUES(retention_days)'
         );
-        $this->conn->bind($stmt, 'is', [self::STATE, AuditHash::GENESIS]);
-        $this->conn->executeUpdate($stmt);
-        $stmt = $this->conn->prepareWrite('INSERT INTO 202_audit_state (state_id, head) VALUES (?, ?) ON DUPLICATE KEY UPDATE ' . $set);
-        $this->conn->bind($stmt, 'is' . $types, [self::STATE, AuditHash::GENESIS, ...$values]);
+        $this->conn->bind($stmt, 'isi', [self::STATE, AuditHash::GENESIS, $days]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -361,7 +363,11 @@ final class AuditLog
         $this->conn->bind($stmt, 'i', [self::STATE]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
-            $this->saveState('state_id = ?', 'i', [self::STATE]);
+            $stmt = $this->conn->prepareWrite(
+                'INSERT INTO 202_audit_state (state_id, head) VALUES (?, ?) ON DUPLICATE KEY UPDATE state_id = state_id'
+            );
+            $this->conn->bind($stmt, 'is', [self::STATE, AuditHash::GENESIS]);
+            $this->conn->executeUpdate($stmt);
             $stmt = $this->conn->prepareWrite($read);
             $this->conn->bind($stmt, 'i', [self::STATE]);
             $row = $this->conn->fetchOne($stmt) ?? throw new \RuntimeException('The audit log\'s state row was not stored');

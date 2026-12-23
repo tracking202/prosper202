@@ -66,7 +66,7 @@ final class AuditedMysqli extends \mysqli
             return;
         }
         try {
-            (new AuditLog(new Connection($this)))->record($this->recorder->context(), AuditRecord::of(
+            (new AuditLog(new Connection($this)))->append($this->recorder->context(), AuditRecord::of(
                 'schema',
                 null,
                 'upgrade',

@@ -27,7 +27,7 @@ final class AuditChainIntegrationTest extends TestCase
     {
         $log = new AuditLog(new Connection(self::$db));
         for ($i = 0; $i < $lines; $i++) {
-            $log->record(self::person($user), AuditRecord::of('trackers', $i + 1, 'update', ['click_cpc']), $now);
+            $log->append(self::person($user), AuditRecord::of('trackers', $i + 1, 'update', ['click_cpc']), $now);
         }
 
         return $log;
@@ -142,7 +142,7 @@ final class AuditChainIntegrationTest extends TestCase
     {
         $log = $this->log(3);
         $this->log(2, user: 7002);
-        $log->record(AuditContext::system(), AuditRecord::of('schema', null, 'upgrade'), self::NOW);
+        $log->append(AuditContext::system(), AuditRecord::of('schema', null, 'upgrade'), self::NOW);
         $this->seal($log);
         $first = $log->entries(7001, [], 0, false, 2);
         self::assertSame([3, 2], array_column($first, 'seq'));

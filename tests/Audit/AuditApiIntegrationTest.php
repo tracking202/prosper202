@@ -32,7 +32,7 @@ final class AuditApiIntegrationTest extends TestCase
     {
         $log = new AuditLog(new Connection(self::$db));
         foreach ([7001, 7002, 7001, 7001, 7002] as $i => $user) {
-            $log->record(self::person($user), AuditRecord::of('trackers', $i + 1, $i === 3 ? 'delete' : 'update', ['click_cpc']), self::T0 + $i);
+            $log->append(self::person($user), AuditRecord::of('trackers', $i + 1, $i === 3 ? 'delete' : 'update', ['click_cpc']), self::T0 + $i);
         }
     }
 
@@ -70,7 +70,7 @@ final class AuditApiIntegrationTest extends TestCase
             $seen = array_merge($seen, self::ids($answer));
             $cursor = $answer['next_cursor'];
             if ($page === 0) {
-                (new AuditLog(new Connection(self::$db)))->record(self::person(7002), AuditRecord::of('trackers', 6, 'update'), self::T0 - 50);
+                (new AuditLog(new Connection(self::$db)))->append(self::person(7002), AuditRecord::of('trackers', 6, 'update'), self::T0 - 50);
             }
         }
         self::assertSame(['1', '2', '3', '4', '5', '6'], $seen);
@@ -121,7 +121,7 @@ final class AuditApiIntegrationTest extends TestCase
             $db = self::open();
             $staged = new StagedChangesController(new ServerStateStore($dir), Auth::forSignedInUser(7001, self::$db));
             $staged->auditedBy(static function (AuditRecord $line) use ($db): void {
-                (new AuditLog(new Connection($db)))->record(self::person(7001), $line);
+                (new AuditLog(new Connection($db)))->append(self::person(7001), $line);
             });
             $id = $staged->stage('POST', '/aff-networks', ['aff_network_name' => 'secret-name'], null)['data']['change_id'];
             self::assertContains(['staged-changes', $id, 'stage', 7001, []], self::lines());

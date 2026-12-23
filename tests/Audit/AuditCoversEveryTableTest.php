@@ -203,7 +203,7 @@ final class AuditCoversEveryTableTest extends TestCase
         self::assertSame($listed, $found, 'use 202-config/connect.php, whose connection keeps the audit log');
 
         $connect = self::code((string) file_get_contents(SourceScan::repoRoot() . '/202-config/connect.php'));
-        self::assertStringContainsString("AuditTrail::watch(", $connect);
+        self::assertStringContainsString("AuditTrail::watchPage(", $connect);
         self::assertStringNotContainsString('REQUEST_URI', substr($connect, (int) strpos($connect, '$p202Script ='), 700), 'the visitor spells the URL');
         $api = self::code((string) file_get_contents(SourceScan::repoRoot() . '/api/v3/index.php'));
         self::assertLessThan(strpos($api, '$db = Bootstrap::db()'), strpos($api, 'AuditTrail::watch('));

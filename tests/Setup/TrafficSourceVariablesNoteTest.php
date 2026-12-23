@@ -93,6 +93,7 @@ final class TrafficSourceVariablesNoteTest extends TestCase
         }
         ksort($users);
         self::assertSame([
+            '202-config/audit/audittables.php' => 0,
             '202-config/click/unrecordedsourcevariables.php' => 3,
             '202-config/database/schema/tableregistry.php' => 0,
             '202-config/database/tables/synctables.php' => 0,

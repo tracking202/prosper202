@@ -34,8 +34,8 @@ final class AuditRetention
         }
         $log = new AuditLog($this->conn);
         $this->conn->transaction(function () use ($log, $days, $who, $now): void {
-            $log->saveState('retention_days = ?', 'i', [$days]);
-            $log->record($who, AuditRecord::of(
+            $log->saveRetention($days);
+            $log->append($who, AuditRecord::of(
                 self::ENTITY,
                 null,
                 AuditRecord::UPDATE,
@@ -70,7 +70,7 @@ final class AuditRetention
         if ($due === 0) {
             return 0;
         }
-        $log->record(
+        $log->append(
             AuditContext::system('audit retention'),
             AuditRecord::of(self::ENTITY, null, self::REMOVE, [], ['removed_before' => $cutoff, 'retention_days' => $days, 'rows' => $due], 0),
             $clock()

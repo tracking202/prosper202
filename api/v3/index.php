@@ -467,7 +467,7 @@ try {
 
     // The audit log's line for a write kept in a file, which no statement shows it.
     $auditLine = static fn(\Prosper202\Audit\AuditRecord $line) => (new \Prosper202\Audit\AuditLog(new \Prosper202\Database\Connection($db)))
-        ->record(RequestContext::audit(), $line);
+        ->append(RequestContext::audit(), $line);
 
     // ── Route definitions ────────────────────────────────────────────
     // Routes are built as a pure function of the request context: the

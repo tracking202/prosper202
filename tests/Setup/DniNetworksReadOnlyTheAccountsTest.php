@@ -65,6 +65,7 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
 
     /** @var array<string, string> the files that name the table outside a statement */
     private const NAMED_ONLY = [
+        '202-config/Audit/AuditTables.php' => 'the list of the tables the audit log keeps or leaves out, by name',
         '202-config/Database/Schema/TableRegistry.php' => 'TableRegistry::DNI_NETWORKS',
         '202-config/Database/Tables/MiscTables.php' => 'the table\'s definition, handed to SchemaBuilder::fromRawSql()',
     ];
