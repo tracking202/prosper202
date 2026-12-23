@@ -177,7 +177,7 @@ final class SplitTestWinnerController
         }
         if ($now['available'] !== true) {
             // A proposal's refusal is kept for its proposer, whose role may read less than the applier's.
-            throw (new ConflictException('Nothing was changed. ' . $now['reason'], ['reason' => 'not_certain']))
+            throw (new ConflictException('Nothing was changed. ' . $now['reason'], ['reason' => $now['reason_code']]))
                 ->recordedAs('Nothing was changed. ' . $masked['reason']);
         }
         if (!$sameWinner) {

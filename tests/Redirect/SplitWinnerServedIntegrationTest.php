@@ -435,7 +435,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
             self::q('UPDATE 202_conversion_logs SET click_payout = 40 WHERE user_id = ' . self::USER . ' AND click_id <= 574002000');
             self::q('UPDATE 202_dataengine SET income = 40 WHERE income > 0 AND user_id = ' . self::USER . ' AND click_id <= 574002000');
             [$status, $answer] = $this->api('POST', $change . '/apply', [], 'admin');
-            self::assertSame(409, $status, (string) json_encode($answer) . $this->log());
+            self::assertSame([409, 'earnings'], [$status, $answer['details']['reason'] ?? null], (string) json_encode($answer) . $this->log());
             self::assertStringContainsString('a.example has the better profit per visitor', $answer['message'], 'the applier\'s role sees figures');
 
             $read = $this->api('GET', $change)[1]['data'];

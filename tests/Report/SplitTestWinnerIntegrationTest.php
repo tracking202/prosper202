@@ -461,7 +461,7 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::assertSame(['winner', 'b.example', 'a.example'], [$data['analysis']['verdict']['kind'], $data['analysis']['verdict']['best'], $data['profit']['leader']]);
         self::assertFalse($data['send_to_winner']['available']);
         self::assertStringContainsString('a.example has the better profit per visitor', $data['send_to_winner']['reason']);
-        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $data['send_to_winner']['state']]));
+        self::assertSame('earnings', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $data['send_to_winner']['state']]));
 
         self::q('UPDATE 202_dataengine SET cost = 0 WHERE user_id = ' . self::USER);
         $unknown = self::read($t);
@@ -503,7 +503,7 @@ final class SplitTestWinnerIntegrationTest extends TestCase
             if ($deleted === 1) {
                 self::assertSame('destination_gone', $offer['reason_code']);
                 self::assertStringContainsString($said, $offer['reason']);
-                self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $offer['state']]));
+                self::assertSame('destination_gone', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $offer['state']]));
             }
         }
     }
@@ -518,7 +518,7 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::assertSame([false, null, 'earnings'], [$offer['available'], $offer['winner_id'], $offer['reason_code']]);
         self::assertStringContainsString('neither profit nor revenue per visitor can be compared', $offer['reason']);
         self::assertStringContainsString($data['revenue_note'], $offer['reason']);
-        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $offer['state']]));
+        self::assertSame('earnings', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $offer['state']]));
     }
 
     public function testNoCertaintyWhereTheTestDoesNotGiveIt(): void
@@ -551,11 +551,11 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         $data = self::read($t);
         self::assertSame('winner', $data['analysis']['verdict']['kind']);
         self::assertSame([false, 'switched_off'], [$data['send_to_winner']['available'], $data['send_to_winner']['reason_code']]);
-        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $data['send_to_winner']['state']]));
+        self::assertSame('switched_off', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $data['send_to_winner']['state']]));
 
         // Off with one version left: nobody goes there, so it is not "already".
         self::q("UPDATE 202_rotator_rules_redirects SET weight = '0' WHERE id = " . $t['to'][self::A]);
-        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => self::read($t)['send_to_winner']['state']]));
+        self::assertSame('switched_off', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => self::read($t)['send_to_winner']['state']]));
     }
 
     /** The split read for the state and the one its clicks were counted by are two reads. */
