@@ -316,17 +316,22 @@ final class LedgerCostIntegrationTest extends TestCase
      */
     public function testEveryReportAnswersTheSameWhateverTheConnectionsCharacterSet(): void
     {
-        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00'), self::ledgerRow('ad_Z', self::$hour, '2.25')]);
+        self::write(self::USER, [
+            self::ledgerRow('ad_A', self::$hour, '3.00'),
+            self::ledgerRow('ad_Z', self::$hour, '2.25'),
+        ]);
         $window = self::window(self::$hour, self::$hour + 7199);
         $before = (string) self::$db->query('SELECT @@character_set_connection')->fetch_row()[0];
         try {
             self::q('SET NAMES utf8mb4');
             $expected = self::reports(new ReportsController(self::$db, self::USER), $window);
             // Ad A's 3.00, then the five clicks the ledger has no spend for.
-            self::assertEqualsWithDelta(3.0 + 0.5 + 0.2 + 0.3 + 0.4 + 0.6, json_decode($expected['summary'], true)['data']['total_cost'], 1e-9);
+            $summary = json_decode($expected['summary'], true);
+            self::assertEqualsWithDelta(3.0 + 0.5 + 0.2 + 0.3 + 0.4 + 0.6, $summary['data']['total_cost'], 1e-9);
             foreach (['latin1', 'utf8mb3'] as $charset) {
                 self::q("SET NAMES $charset");
-                self::assertSame($expected, self::reports(new ReportsController(self::$db, self::USER), $window), $charset);
+                $reports = new ReportsController(self::$db, self::USER);
+                self::assertSame($expected, self::reports($reports, $window), $charset);
             }
         } finally {
             self::q("SET NAMES $before");
@@ -334,7 +339,8 @@ final class LedgerCostIntegrationTest extends TestCase
         self::withoutTemporaryTables(function (\mysqli $limited) use ($expected, $window): void {
             foreach (['latin1', 'utf8mb3'] as $charset) {
                 self::assertTrue($limited->query("SET NAMES $charset"));
-                self::assertSame($expected, self::reports(new ReportsController($limited, self::USER), $window), "$charset, derived tables");
+                $reports = new ReportsController($limited, self::USER);
+                self::assertSame($expected, self::reports($reports, $window), "$charset, derived tables");
             }
         });
     }

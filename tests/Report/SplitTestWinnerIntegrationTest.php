@@ -604,7 +604,8 @@ final class SplitTestWinnerIntegrationTest extends TestCase
             foreach (['latin1', 'utf8mb3', 'utf8mb4'] as $charset) {
                 self::q("SET NAMES $charset");
                 $again = self::read($t);
-                self::assertSame([$data['versions'], $data['profit']], [$again['versions'], $again['profit']], $charset);
+                self::assertSame($data['versions'], $again['versions'], $charset);
+                self::assertSame($data['profit'], $again['profit'], $charset);
             }
         } finally {
             self::q("SET NAMES $before");
