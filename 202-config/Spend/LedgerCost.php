@@ -397,7 +397,7 @@ final class LedgerCost
 
     /**
      * An ad id as sets() matches a click's to the ledger's or a platform's
-     * (cc.variable = ad_ref COLLATE utf8mb4_general_ci): case and trailing
+     * (cc.variable = ad_ref in utf8mb4_general_ci): case and trailing
      * spaces do not count. Exact for ASCII only (é, ß and ı fold otherwise
      * in that collation), so the ledger holds only ASCII ad ids: SpendRow
      * refuses any other by name. A caller that keys either side of that
@@ -726,7 +726,9 @@ final class LedgerCost
         foreach (array_chunk(array_map('strval', array_keys($platformOf)), 500) as $chunk) {
             $ads = implode(' UNION ALL ', array_fill(0, count($chunk), 'SELECT ? AS ad_ref'));
             $candidates = 'SELECT DISTINCT vc.variable_set_id FROM (' . $ads . ') ads'
-                . ' JOIN 202_custom_variables cc ON cc.variable = ads.ad_ref COLLATE utf8mb4_general_ci'
+                // A bound value is in the connection's character set, the server's
+                // default: latin1 or utf8mb3 refuses a utf8mb4 collation (errno 1253).
+                . ' JOIN 202_custom_variables cc ON cc.variable = CONVERT(ads.ad_ref USING utf8mb4) COLLATE utf8mb4_general_ci'
                 // The column's own collation: CAST AS CHAR takes the connection's
                 // (utf8mb4_0900_ai_ci on MySQL 8.0), and = between the two is refused.
                 . ' JOIN 202_variable_sets2 vc ON vc.variables = CONVERT(CAST(cc.custom_variable_id AS CHAR) USING utf8mb4) COLLATE utf8mb4_general_ci';

@@ -597,6 +597,18 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         $data = self::read($t);
         self::assertEqualsWithDelta([2.5, 2.5], array_column($data['versions'], 'cost'), 0.0001, 'the hour\'s 5.00 over its 20 clicks');
         self::assertSame(['b.example', null], [$data['profit']['leader'], $data['profit']['note']]);
+
+        // The connection's character set is the server's default, which need not be utf8mb4.
+        $before = (string) self::$db->query('SELECT @@character_set_connection')->fetch_row()[0];
+        try {
+            foreach (['latin1', 'utf8mb3', 'utf8mb4'] as $charset) {
+                self::q("SET NAMES $charset");
+                $again = self::read($t);
+                self::assertSame([$data['versions'], $data['profit']], [$again['versions'], $again['profit']], $charset);
+            }
+        } finally {
+            self::q("SET NAMES $before");
+        }
     }
 
     public function testSpendInAnotherCurrencyHasNoProfit(): void
