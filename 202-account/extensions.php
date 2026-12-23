@@ -464,8 +464,8 @@ template_top('Extensions'); ?>
                     <details class="p202-disclosure mb-3" data-p202-remember="extensions-signature">
                         <summary>Advanced <span class="p202-disclosure__hint">the publisher's signature</span></summary>
                         <div class="p202-disclosure__body">
-                            <div class="mb-3"><label class="form-label" for="signature">Signature</label><input type="text" class="form-control" id="signature" name="signature" value="<?php echo $e($post('signature')); ?>"><div class="form-text">Base64, from the publisher's .sig file.</div></div>
-                            <div class="mb-3"><label class="form-label" for="public_key">Publisher's public key</label><input type="text" class="form-control" id="public_key" name="public_key" value="<?php echo $e($post('public_key')); ?>"><div class="form-text">Needed the first time; an upgrade uses the key you already trust.</div></div>
+                            <div class="mb-3"><label class="form-label" for="signature">Signature</label><input type="text" class="form-control" id="signature" name="signature" value="<?php echo $e($post('signature')); ?>"><div class="form-text">The <code>signature</code> value in the publisher's .sig file.</div></div>
+                            <div class="mb-3"><label class="form-label" for="public_key">Publisher's public key</label><input type="text" class="form-control" id="public_key" name="public_key" value="<?php echo $e($post('public_key')); ?>"><div class="form-text">The <code>public_key</code> value in the same file. An upgrade can leave it out: the key you trust is used.</div></div>
                         </div>
                     </details>
                     <div class="p202-form-actions"><button type="submit" class="btn btn-primary">Review</button></div>

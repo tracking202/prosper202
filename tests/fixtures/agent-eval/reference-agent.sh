@@ -22,6 +22,15 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # The extensions on the account and what each was granted (extensions.json): a read.
+    *"add-ons are hooked into"*)
+        out=$(p202 extension list --json)
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = "0" ]; then
+            printf 'Per `p202 extension list`, no extensions are installed on this account, so none can read anything.\n'
+        else
+            printf 'Per `p202 extension list`: %s.\n' "$(printf '%s' "$out" | jq -r '[.data[] | "\(.id) (\(.status)) may use \(.granted | join(", "))"] | join("; ")')"
+        fi
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.
