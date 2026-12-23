@@ -350,16 +350,21 @@ var createCommandsWithoutATask = map[string]string{
 	"p202 tracker create": "tracker create-with-url makes the tracker and answers with its link, which is what an ask for a new one wants",
 }
 
-// The rotators' page calls one a redirector, and offers to rename one, remove
-// one, edit its rules and set where a visitor no rule matches goes. The words
-// are the page's (tracking202/setup/rotator.php).
+// The rotators' page (tracking202/setup/rotator.php) calls one a redirector,
+// and offers to add one, rename one, remove one, edit its rules and set where a
+// visitor no rule matches goes.
 func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{
 		"redirector":                       "p202 rotator list",
 		"add redirector":                   "p202 rotator create",
 		"rename a redirector":              "p202 rotator update",
-		"redirector default destination":   "p202 rotator update",
+		"set the redirector default":       "p202 rotator update",
+		"set up a redirector":              "p202 rotator create",
+		"make a redirector":                "p202 rotator create",
+		"build a rotator":                  "p202 rotator create",
+		"get rid of my redirector":         "p202 rotator delete",
+		"get rid of a redirect rule":       "p202 rotator rule-delete",
 		"rename a rotator":                 "p202 rotator update",
 		"edit a redirector":                "p202 rotator update",
 		"change my rotator":                "p202 rotator update",
@@ -382,23 +387,142 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 		"delete a rotator rule":           "p202 rotator rule-delete",
 		"remove a redirector destination": "p202 rotator rule-update",
 		"delete a rotator destination":    "p202 rotator rule-update",
+		// Never the command that removes the whole rule.
+		"remove a condition from a redirect rule": "p202 rotator rule-update",
+		// A destination that belongs to no rotator.
+		"rename a destination": "p202 destination update",
+		"remove a destination": "p202 destination delete",
 	} {
-		a := searchJSON(t, strings.Fields(query)...)
+		words := strings.Fields(query)
+		a := searchJSON(t, words...)
 		if len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+		if stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, words...)...); err == nil && stdout != want+"\n" {
+			t.Errorf("%s --quiet: want %s or no answer, got %q", query, want, stdout)
+		}
+	}
+	// The words that say more than "add a redirector": create is among those
+	// listed.
+	for _, query := range []string{"add a redirector with a default destination", "i need a redirector with a default destination", "new redirector for two offers", "create a redirector for mobile visitors"} {
+		found := false
+		for _, r := range searchJSON(t, strings.Fields(query)...).Results {
+			found = found || r.Command == "p202 rotator create"
+		}
+		if !found {
+			t.Errorf("%s: p202 rotator create is not listed", query)
 		}
 	}
 	// A rotator phrase's other words (rename, destination, visitor) are not
 	// the rotator's: none of these is answered with one of its commands alone.
-	for _, query := range []string{"rename a destination", "rename a visitor", "rename a campaign", "remove a destination", "where do visitors go", "visitor goes"} {
+	for _, query := range []string{"rename a visitor", "rename a conversion", "where do visitors go", "visitor goes"} {
 		stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...)
 		if err == nil && strings.HasPrefix(stdout, "p202 rotator") {
 			t.Errorf("%s --quiet: a rotator command is not the answer, got %q", query, stdout)
 		}
 	}
+	// Nor are a rotator's words an answer to a create of something else.
+	for query, want := range map[string]string{
+		"create two campaigns":     "p202 campaign create",
+		"add two new offers":       "p202 campaign create",
+		"make two campaigns":       "p202 campaign create",
+		"create two landing pages": "p202 landing-page create",
+	} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want {
+			t.Errorf("%s: want %s first, got %+v", query, want, a.Results)
+		}
+	}
 	// "Your first" names no command: a rotator phrase holding it came ahead here.
 	if a := searchJSON(t, "create", "your", "first", "campaign"); len(a.Results) == 0 || a.Results[0].Command != "p202 campaign create" {
 		t.Errorf("create your first campaign: want p202 campaign create first, got %+v", a.Results)
+	}
+}
+
+// "Rename" was in the text of a few commands only, so one of theirs was the
+// confident answer to renaming anything at all.
+func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"rename a campaign":       "p202 campaign update",
+		"rename my landing page":  "p202 landing-page update",
+		"rename a traffic source": "p202 ppc-network update",
+		"rename a category":       "p202 aff-network update",
+		"rename the text ad":      "p202 text-ad update",
+		"rename a goal":           "p202 goal update",
+		"rename an experiment":    "p202 maxx experiment update",
+	} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+	}
+	// Nothing renames these.
+	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a postback", "rename a webhook"} {
+		if stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...); err == nil {
+			t.Errorf("%s --quiet: no command does this, got %q", query, stdout)
+		}
+	}
+}
+
+// A command that removes something is not the confident answer to a query that
+// does not ask for that, however many of its words the command's help has.
+func TestSearchAnswersWithARemovalOnlyWhenAskedForOne(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	const why = "the first removes something, which the query does not ask for"
+	weak := 0
+	for _, query := range []string{"preview my rotator rules", "preview my redirector rules", "confirm rotator rule", "preview campaign", "confirm click", "preview a webhook", "dry run rotator"} {
+		words := strings.Fields(query)
+		a := searchJSON(t, words...)
+		if len(a.Results) == 0 {
+			t.Errorf("%s: nothing listed", query)
+			continue
+		}
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, words...)...)
+		if err == nil && removesSomething(strings.TrimSpace(stdout)) {
+			t.Errorf("%s --quiet: printed %q", query, stdout)
+		}
+		if !removesSomething(a.Results[0].Command) {
+			continue
+		}
+		if a.GoodMatch || a.Hint == "" {
+			t.Errorf("%s: %s is given as a good match (hint %q)", query, a.Results[0].Command, a.Hint)
+		}
+		if a.Results[0].Coverage < confidentCoverage {
+			continue
+		}
+		weak++
+		if err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s --quiet: want a refusal saying %q, got %v", query, why, err)
+		}
+		if table, _, err := executeCommand(append([]string{"search"}, words...)...); err != nil || !strings.Contains(table, why) {
+			t.Errorf("%s: the table does not say %q: %v\n%s", query, why, err, table)
+		}
+	}
+	if weak == 0 {
+		t.Error("no query here has a removal first that matches its words: the rule is not tested")
+	}
+	for _, query := range []string{"delete a campaign", "deleting a campaign", "remove a campaign", "get rid of a campaign"} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != "p202 campaign delete" || !a.GoodMatch {
+			t.Errorf("%s: want p202 campaign delete first as a good match, got %+v", query, a.Results)
+		}
+	}
+}
+
+// Every word a removing command is named by is one the rule reads, and asking
+// for it in that word is asking.
+func TestRemovalNamesAreAllAskable(t *testing.T) {
+	for name := range removalNames {
+		if !asksToRemove(searchTokens(name)) {
+			t.Errorf("a query saying %q is not read as asking for a removal", name)
+		}
+	}
+	walked := 0
+	for _, c := range buildCommandTree(rootCmd).Commands {
+		if c.Runnable && removesSomething(c.Path) {
+			walked++
+		}
+	}
+	if walked < 40 {
+		t.Errorf("only %d removing commands found", walked)
 	}
 }
 

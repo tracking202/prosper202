@@ -74,10 +74,9 @@ var searchSynonymGroups = [][]string{
 	{"revenue", "income"},
 	{"profit", "net"},
 	{"cost", "spend"},
-	// "get rid of": "rid" says nothing else.
-	{"delete", "remove", "rid"},
+	{"delete", "remove"},
 	// "set up" is the compound below: setting a thing up is making one.
-	{"create", "add", "new", "set up"},
+	{"create", "add", "new", "set up", "make", "build"},
 	// "change my timezone", "edit a campaign": the words people use for an
 	// update. "change" is also the staged-changes command's name, which a
 	// direct match still ranks above a synonym.
@@ -120,6 +119,15 @@ var searchCompounds = map[[2]string]string{
 	// One verb, kept apart from the UI's Setup section: "set" alone read as
 	// update, and "up" began update, upload and upgrade.
 	{"set", "up"}: "set up",
+	// "get" alone names the commands that show one record.
+	{"get", "rid"}: "remove",
+}
+
+// searchSameWords are a second name the web UI has for a thing the commands
+// name: one word in the query and in every indexed text, so that no command
+// gains on its neighbours by a phrase that says the UI's name.
+var searchSameWords = map[string]string{
+	"redirector": "rotator",
 }
 
 // stemWord folds the plural forms a query and a description may disagree
@@ -141,7 +149,7 @@ func stemWord(w string) string {
 }
 
 // searchTokens splits text into lower-case, stemmed words, with compounds
-// joined.
+// joined and a second name folded into the first.
 func searchTokens(text string) []string {
 	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
@@ -149,6 +157,9 @@ func searchTokens(text string) []string {
 	stems := make([]string, len(fields))
 	for i, f := range fields {
 		stems[i] = stemWord(f)
+		if same, ok := searchSameWords[stems[i]]; ok {
+			stems[i] = same
+		}
 	}
 	out := make([]string, 0, len(stems))
 	for i := 0; i < len(stems); i++ {
@@ -250,6 +261,9 @@ type searchAnswer struct {
 	// that separates them most; named, that the query is its page or phrase.
 	lead  float64
 	named bool
+	// unaskedRemoval is that the first result removes something and the
+	// query has no word for that.
+	unaskedRemoval bool
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
@@ -292,16 +306,56 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			break
 		}
 	}
-	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage >= confidentCoverage
-	if !answer.GoodMatch {
-		answer.Hint = weakMatchHint
-	}
 	if len(answer.Results) > 0 {
 		first := answer.Results[0].Command
 		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
 		answer.named = namesAGroupExactly(docs[first], termSetOf(terms))
+		answer.unaskedRemoval = !answer.named && removesSomething(first) && !asksToRemove(terms)
+		answer.GoodMatch = answer.Results[0].Coverage >= confidentCoverage && !answer.unaskedRemoval
+	}
+	if !answer.GoodMatch {
+		answer.Hint = weakMatchHint
 	}
 	return answer
+}
+
+// removalNames are the words by which a command's name says that it removes
+// something; removalStems are how a query asks for that, whatever its form
+// ("deleting", "removed").
+var (
+	removalNames = termSetOf([]string{"delete", "remove", "erase", "revoke", "discard", "clear", "archive"})
+	removalStems = []string{"delet", "remov", "eras", "revok", "discard", "clear", "archiv", "drop", "purg", "wipe", "forget"}
+)
+
+// removesSomething reads the last word of a command's path. A removal's help
+// has the words of a harmless ask (what --dry-run previews, how many --ids
+// takes): "preview my rotator rules" matched `rotator rule-delete` in full.
+func removesSomething(path string) bool {
+	for _, t := range searchTokens(path[strings.LastIndexByte(path, ' ')+1:]) {
+		if removalNames[t] {
+			return true
+		}
+	}
+	return false
+}
+
+func asksToRemove(terms []string) bool {
+	for _, t := range terms {
+		for _, stem := range removalStems {
+			if strings.HasPrefix(t, stem) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// weakness is why the first result is not a confident answer.
+func (a searchAnswer) weakness() string {
+	if a.unaskedRemoval {
+		return "the first removes something, which the query does not ask for"
+	}
+	return fmt.Sprintf("the first matches %.0f%% of its words", a.Results[0].Coverage*100)
 }
 
 // leadOver is key's score in one ranking over the best other command's:
@@ -332,7 +386,7 @@ func quietRefusal(a searchAnswer) string {
 	case len(a.Results) == 0:
 		return "nothing matched"
 	case !a.GoodMatch:
-		return fmt.Sprintf("the first result matches %.0f%% of its words", a.Results[0].Coverage*100)
+		return a.weakness()
 	case len(a.UnknownTerms) > 0:
 		return "no command mentions " + strings.Join(a.UnknownTerms, ", ")
 	case !a.named && a.lead < quietLead:
@@ -416,13 +470,15 @@ var searchCmd = &cobra.Command{
 		"matches (5 by default), best first, each with why it matched, the share of your\n" +
 		"words it matched (coverage) and a command line to try. Plural forms, common\n" +
 		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url,\n" +
-		"create/add/new/set up), inflected forms (imported, charged) and split words (real\n" +
-		"time, real-time) match.\n" +
+		"create/add/new/make/set up, delete/remove/get rid), the web UI's own names\n" +
+		"(redirector for rotator), inflected forms (imported, charged) and split words\n" +
+		"(real time, real-time) match.\n" +
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +
 		"good_match says whether the first is a confident answer (it matched at least three\n" +
-		"quarters of your words); a table says so above the list when it is not. --quiet\n" +
+		"quarters of your words, and deletes or removes something only when your words\n" +
+		"ask for that); a table says so above the list when it is not. --quiet\n" +
 		"prints that first command alone, and asks more before it does, so a script never\n" +
 		"runs a guess: a confident answer, every word one a command has, and a first\n" +
 		"result scoring at least 1.25 times the next command (unless your words are a\n" +
@@ -481,7 +537,7 @@ func writeSearchAnswer(w io.Writer, a searchAnswer) error {
 		fmt.Fprintf(w, "No command mentions: %s.\n", strings.Join(a.UnknownTerms, ", "))
 	}
 	if !a.GoodMatch {
-		fmt.Fprintf(w, "No confident match for %q (the first matches %.0f%% of its words); the closest:\n\n", a.Query, a.Results[0].Coverage*100)
+		fmt.Fprintf(w, "No confident match for %q (%s); the closest:\n\n", a.Query, a.weakness())
 		defer fmt.Fprintln(w, "\n"+a.Hint)
 	}
 	for _, r := range a.Results {
