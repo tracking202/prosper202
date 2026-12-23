@@ -236,7 +236,7 @@ template_top('Wasted Spend');
                             <td class="num"><?php echo $money((float) $row['total_cost']); ?></td>
                             <td class="num"><?php echo $money((float) $row['matured_cost']); ?></td>
                             <td class="num"><?php echo number_format((float) $row['total_leads']); ?></td>
-                            <td class="num"><?php echo $money((float) $row['total_income']); ?></td>
+                            <td class="num"><?php echo $money((float) $row['total_income']) . p202_other_income($row['other_currencies'] ?? []); ?></td>
                             <td class="num"><?php echo $money((float) $row['target_cpa']); ?></td>
                         </tr>
                     <?php } ?>

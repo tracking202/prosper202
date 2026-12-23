@@ -358,6 +358,34 @@ final class PageCurrenciesIntegrationTest extends TestCase
         }
     }
 
+    /** The pages that judge spend name the revenue their figures leave out, beside the row and over the report. */
+    public function testThePagesThatJudgeSpendNameTheRevenueTheyLeaveOut(): void
+    {
+        $get = static fn (string $page, array $query): string => self::text(self::request(self::EURO, $page, ['P202_SU_AJAX' => '', 'P202_SU_GET' => (string) json_encode($query)]));
+        $waste = $get('tracking202/analyze/wasted_spend.php', ['breakdown' => 'campaign', 'target_cpa' => '1', 'range' => 'custom',
+            'from' => gmdate('Y-m-d', self::FROM), 'to' => gmdate('Y-m-d', self::TO)]);
+        self::assertStringContainsString('USD 27.00', $waste);
+
+        // These two read the days up to today.
+        $shift = (intdiv(time(), 86400) - 1) * 86400 - self::FROM - 5 * 86400;
+        $move = static function (int $by): void {
+            foreach (['202_dataengine', '202_conversion_logs', '202_clicks', '202_click_latest_visits'] as $table) {
+                $where = $table === '202_click_latest_visits' ? 'click_id BETWEEN ' . self::FIRST . ' AND ' . (self::FIRST + 99) : 'user_id = ' . self::EURO;
+                self::q("UPDATE $table SET click_time = click_time + $by WHERE $where");
+            }
+        };
+        $move($shift);
+        try {
+            $late = $get('tracking202/overview/late-sales.php', []);
+            self::assertStringContainsString('Not all revenue in this period is in EUR. Your account also recorded', $late);
+            $budget = $get('tracking202/analyze/budget_curves.php', ['group_by' => 'campaign']);
+            self::assertStringNotContainsString('Nothing had revenue', $budget);
+            self::assertStringContainsString('Revenue is in more than one currency', $budget);
+        } finally {
+            $move(-$shift);
+        }
+    }
+
     /** A dollar sale from before the ledger, on an account that has since moved to euros, on every grouping and its download. */
     public function testAnOldSaleIsSplitOnThePagesToo(): void
     {
