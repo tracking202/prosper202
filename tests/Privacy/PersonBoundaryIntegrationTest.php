@@ -123,6 +123,27 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
         self::assertSame(['1'], self::column('SELECT COUNT(DISTINCT signal_hash) FROM 202_identity_signals WHERE user_id = ' . self::USER), 'the stranger\'s');
     }
 
+    /** The person was read whole, and visits again while the deletion runs. */
+    public function testAVisitDuringTheDeletionKeepsItFromSayingComplete(): void
+    {
+        $late = self::click(self::USER, self::PHONE, '203.0.113.7');
+        self::sql("CREATE TABLE zz_late AS SELECT * FROM 202_clicks WHERE click_id = $late");
+        self::sql("DELETE FROM 202_clicks WHERE click_id = $late");
+        self::sql('CREATE TRIGGER zz_late_visit AFTER UPDATE ON 202_conversion_logs FOR EACH ROW'
+            . ' INSERT INTO 202_clicks SELECT * FROM zz_late WHERE NOT EXISTS (SELECT 1 FROM 202_clicks AS c WHERE c.click_id = ' . $late . ')');
+        try {
+            $body = [PersonData::VISITOR_ID => self::PHONE];
+            self::assertFalse(self::api()->delete($body, false)['data']['complete']);
+            self::assertSame([(string) $late], self::column("SELECT click_id FROM 202_clicks WHERE click_id = $late"));
+            self::sql('DROP TRIGGER zz_late_visit');
+            self::assertTrue(self::api()->delete($body, false)['data']['complete']);
+            self::assertSame([], self::column("SELECT click_id FROM 202_clicks WHERE click_id = $late"));
+        } finally {
+            self::sql('DROP TRIGGER IF EXISTS zz_late_visit');
+            self::sql('DROP TABLE zz_late');
+        }
+    }
+
     public function testWebhookDeliveriesAboutThePersonGoSentOrNot(): void
     {
         $hook = (new MysqlWebhookRepository(self::conn()))->create(self::USER, 'https://hooks.example.com/x', ['*'])['webhookId'];
@@ -235,6 +256,15 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
         $done = self::api()->dismiss(['request_ids' => [$mine, $theirs, 999]])['data'];
         self::assertSame([[$mine], [$theirs, 999]], [$done['dismissed'], $done['not_waiting']]);
         self::assertSame(['dismissed', 'received'], self::column('SELECT state FROM 202_privacy_requests ORDER BY request_id'));
+        self::api()->export([PersonData::CLICK_ID => $this->clicks['phone1']]);
+        $own = (int) self::column('SELECT MAX(request_id) FROM 202_privacy_requests')[0];
+        self::sql("UPDATE 202_privacy_requests SET state = 'received' WHERE request_id = $own");
+        self::assertSame([$own, $mine], self::api()->dismiss(['request_ids' => [$own, $mine]])['data']['not_waiting'], 'only what a visitor sent and waits');
+        self::sql("DELETE FROM 202_privacy_requests WHERE request_id = $own");
+        $running = $this->visitorsRequest(self::PHONE);
+        self::sql("UPDATE 202_privacy_requests SET state = 'partial' WHERE request_id = $running");
+        self::assertSame([$running], self::api()->dismiss(['request_ids' => [$running]])['data']['not_waiting'], 'one begun is finished, not dropped');
+        self::sql("DELETE FROM 202_privacy_requests WHERE request_id = $running");
         self::assertSame(0, (new PrivacyRequests(self::conn()))->waiting(self::USER));
         self::assertSame('API key of user ' . self::USER, self::api()->requests(['state' => 'dismissed'])['data'][0]['actor']);
         try {
