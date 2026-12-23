@@ -50,8 +50,9 @@ Laws on cookies usually cover a page's local storage too:
 | `p202variant_[page id]` | [landing page's site] | Which version of a page the visitor saw. Only with a split test | Until the visitor clears it | Functional |
 
 `p202vid` lasts 90 days from the last visit unless you set another lifetime,
-1 to 395 days, under Personal Settings, Advanced, or with
-`p202 user prefs set-self`. Declare the one you set. Your privacy
+1 to 395 days, under Personal Settings, Visitor consent, Advanced, or with
+`p202 user prefs update <user_id> --user-pref-visitor-cookie-days <days>`.
+Declare the one you set. Your privacy
 switches hold back every marketing row until the visitor agrees, or for good;
 [Visitor consent](consent.md) says how.
 

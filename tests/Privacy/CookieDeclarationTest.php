@@ -85,6 +85,20 @@ final class CookieDeclarationTest extends TestCase
         self::assertStringContainsString('replaced every ' . intdiv(IdentityKeys::HASH_KEY_LIFE, 86400) . ' days', $page);
     }
 
+    /** The setting is where the page says it is: the Go CLI's preference, and the consent card's Advanced part. */
+    public function testItNamesTheSettingThatExists(): void
+    {
+        $root = SourceScan::repoRoot();
+        preg_match_all('/`p202 ([a-z -]+?)(?: <user_id>)? --([a-z-]+)/', self::page(), $named, PREG_SET_ORDER);
+        self::assertSame([['user prefs update', 'user-pref-visitor-cookie-days']], array_map(static fn (array $m): array => [$m[1], $m[2]], $named));
+        self::assertSame(1, preg_match_all('/`p202 /', self::page()), 'the one command the page names');
+        self::assertStringContainsString('{name: "user_pref_visitor_cookie_days"', (string) file_get_contents("$root/go-cli/cmd/user_prefs.go"));
+        self::assertStringContainsString('Run: "p202 user prefs update"', (string) file_get_contents("$root/go-cli/cmd/search_tasks.go"));
+        self::assertMatchesRegularExpression('/>Visitor consent<\/h2>.*<summary>Advanced .*id="user_pref_visitor_cookie_days"/s',
+            (string) file_get_contents("$root/202-account/account.php"));
+        self::assertStringContainsString('Personal Settings, Visitor consent, Advanced', self::page());
+    }
+
     public function testItCallsTheNumbersPseudonymousAndNamesTheController(): void
     {
         $page = self::page();
