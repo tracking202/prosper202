@@ -140,6 +140,61 @@ final class RuleSplitTimeIntegrationTest extends TestCase
         self::assertSame($before, self::setAt($t));
     }
 
+    /** @return iterable<string, array{array<string, string>, bool}> what the row holds, and whether saving it as shown changes who goes where */
+    public static function olderSpellings(): iterable
+    {
+        yield 'a country as its code' => [['type' => 'country', 'value' => 'US,CA'], false];
+        yield 'a country\'s name, which matched nobody until it was saved with its code' => [['type' => 'country', 'value' => 'Germany'], true];
+        yield 'a device in capitals' => [['type' => 'device', 'value' => 'Mobile'], false];
+        yield 'an address in another form' => [['type' => 'ip', 'value' => '2001:DB8::0001, 192.0.2.1'], false];
+        yield 'everyone, in small letters' => [['type' => 'country', 'value' => 'all'], false];
+    }
+
+    /**
+     * @dataProvider olderSpellings
+     * @param array<string, string> $stored
+     */
+    public function testARuleSavedAsShownKeepsItsTimeUnlessItMatchesOthers(array $stored, bool $changes): void
+    {
+        foreach (['PUT /rotators/{id}/rules/{ruleId}', 'PUT /rotators/{id}/rules', 'Setup › Redirector\'s save'] as $name) {
+            foreach ([30, null] as $daysAgo) {
+                $t = self::splitRule(self::USER, [self::A . ' ' => 50, self::B => 50], 1, $daysAgo);
+                self::q("UPDATE 202_rotator_rules_criteria SET type = '{$stored['type']}', value = '{$stored['value']}' WHERE rule_id = {$t['rule']}");
+                $before = self::setAt($t);
+                $rule = self::rule($t);
+                $rule['redirects'][0]['redirect_url'] = trim((string) $rule['redirects'][0]['redirect_url']);
+                self::writers($t)[$name]($rule);
+                $changes
+                    ? self::assertEqualsWithDelta(time(), self::setAt($t), 30, $name)
+                    : self::assertSame($before, self::setAt($t), $name);
+            }
+        }
+    }
+
+    /** The destination keeps its id and has no URL of its own. */
+    public function testAnotherCampaignOrLandingPageUnderTheSameDestinationSetsTheTime(): void
+    {
+        $new = [
+            'redirect_campaign' => static fn (): int => self::insert('INSERT INTO 202_aff_campaigns SET user_id = ' . self::USER . ", aff_campaign_name = 'c', aff_campaign_url = 'https://o.example/',"
+                . ' aff_campaign_payout = 1, aff_campaign_foreign_payout = 1, aff_network_id = 0, aff_campaign_time = 0'),
+            'redirect_lp' => static fn (): int => self::insert('INSERT INTO 202_landing_pages SET user_id = ' . self::USER . ", aff_campaign_id = 0, landing_page_nickname = 'p',"
+                . " landing_page_url = 'https://lp.example/', landing_page_time = 0"),
+        ];
+        foreach ($new as $column => $make) {
+            foreach (['PUT /rotators/{id}/rules/{ruleId}', 'PUT /rotators/{id}/rules', 'Setup › Redirector\'s save'] as $name) {
+                $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+                self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, $column = " . $make() . ' WHERE id = ' . $t['to'][self::A]);
+                $before = self::setAt($t);
+                $rule = self::rule($t);
+                self::writers($t)[$name]($rule);
+                self::assertSame($before, self::setAt($t), "$name, $column as it was");
+                $rule['redirects'][0][$column] = $make();
+                self::writers($t)[$name]($rule);
+                self::assertEqualsWithDelta(time(), self::setAt($t), 30, "$name, another $column");
+            }
+        }
+    }
+
     public function testANewRuleIsSetNow(): void
     {
         $rule = ['rule_name' => 'new', 'criteria' => [['type' => 'country', 'statement' => 'is', 'value' => 'ALL']],

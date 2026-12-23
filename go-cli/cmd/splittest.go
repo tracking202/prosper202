@@ -126,7 +126,7 @@ func newLandingPageSplitTestCmd(entity crudEntity) *cobra.Command {
 			}
 			data, err := c.Get("landing-pages/"+id+"/split-test", params)
 			if err != nil {
-				return landingPageTestNotFound(err, c, entity, id, "split-test")
+				return landingPageTestNotFound(err, c, entity, id, "split-test", "GET /landing-pages/{id}/split-test")
 			}
 			return render(data)
 		},
@@ -166,7 +166,7 @@ var rotatorSplitTestCmd = &cobra.Command{
 		}
 		data, err := c.Get("rotators/"+id+"/rules/"+rule+"/split-test", params)
 		if err != nil {
-			return rotatorTestNotFound(err, id, rule, "split-test")
+			return rotatorTestNotFound(err, id, rule, "GET /rotators/{id}/rules/{ruleId}/split-test")
 		}
 		return render(data)
 	},
@@ -174,7 +174,8 @@ var rotatorSplitTestCmd = &cobra.Command{
 
 // landingPageTestNotFound gives a 404 from a landing page's test endpoint
 // (split-test, price-test) its next step; any other error is returned as is.
-func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, command string) error {
+// route is what was asked for, named when the server has none.
+func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, command, route string) error {
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		return err
@@ -188,11 +189,11 @@ func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, co
 		}
 		return withHint(err, "No landing page %s on this account; `p202 landing-page list` shows the ids.", id)
 	}
-	return withHint(err, "This server has no GET /landing-pages/{id}/%s; upgrade it to read it.", command)
+	return withHint(err, "This server has no %s; upgrade it.", route)
 }
 
 // rotatorTestNotFound is landingPageTestNotFound for a rotator rule's test.
-func rotatorTestNotFound(err error, id, rule, command string) error {
+func rotatorTestNotFound(err error, id, rule, route string) error {
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		return err
@@ -205,7 +206,7 @@ func rotatorTestNotFound(err error, id, rule, command string) error {
 	case strings.Contains(msg, "rule not found"):
 		return withHint(err, "No rule %s on rotator %s of this account; `p202 rotator get %s` lists its rules.", rule, id, id)
 	}
-	return withHint(err, "This server has no GET /rotators/{id}/rules/{ruleId}/%s; upgrade it to read it.", command)
+	return withHint(err, "This server has no %s; upgrade it.", route)
 }
 
 func init() {

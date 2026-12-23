@@ -33,8 +33,9 @@ func addSendToWinnerFlags(cmd *cobra.Command, winner string) {
 }
 
 // sendToWinner posts the winner of the test at path, reading the split's
-// state first when none is given. read names the command that reads the test.
-func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, notFound func(*api.Client, error) error) error {
+// state first when none is given. read names the command that reads the test,
+// and notFound is told whether the 404 answered the read (GET) or the write (POST).
+func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, notFound func(c *api.Client, err error, method, sub string) error) error {
 	state, _ := cmd.Flags().GetString("state")
 	if state != "" && !splitTestStateRe.MatchString(state) {
 		return validationError("--state %q is not a split's state (64 characters, 0-9 and a-f)", state).
@@ -54,7 +55,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 	if state == "" {
 		data, err := c.Get(path, query)
 		if err != nil {
-			return notFound(c, err)
+			return notFound(c, err, "GET", "")
 		}
 		var answer struct {
 			Data struct {
@@ -85,7 +86,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 		case errors.As(err, &apiErr) && apiErr.Status == 409:
 			return withHint(err, "Run `p202 %s` to see where the test stands now, then decide again.", read)
 		case errors.As(err, &apiErr) && apiErr.Status == 404:
-			return notFound(c, err)
+			return notFound(c, err, "POST", "/winner")
 		}
 		return err
 	}
@@ -112,8 +113,8 @@ func newLandingPageSendToWinnerCmd(entity crudEntity) *cobra.Command {
 				return validationError("required flag --winner is missing").
 					WithHint("Pass the name of the variant that won; `p202 %s` says which.", read)
 			}
-			return sendToWinner(cmd, "landing-pages/"+id+"/split-test", read, winner, func(c *api.Client, err error) error {
-				return landingPageTestNotFound(err, c, entity, id, "split-test")
+			return sendToWinner(cmd, "landing-pages/"+id+"/split-test", read, winner, func(c *api.Client, err error, method, sub string) error {
+				return landingPageTestNotFound(err, c, entity, id, "split-test", method+" /landing-pages/{id}/split-test"+sub)
 			})
 		},
 	}
@@ -149,8 +150,8 @@ var rotatorSendToWinnerCmd = &cobra.Command{
 		if err != nil {
 			return withHint(err, "--winner takes a destination's id: send_to_winner.winner_id of `p202 %s --json`.", read)
 		}
-		return sendToWinner(cmd, "rotators/"+id+"/rules/"+rule+"/split-test", read, json.Number(winner), func(_ *api.Client, err error) error {
-			return rotatorTestNotFound(err, id, rule, "split-test")
+		return sendToWinner(cmd, "rotators/"+id+"/rules/"+rule+"/split-test", read, json.Number(winner), func(_ *api.Client, err error, method, sub string) error {
+			return rotatorTestNotFound(err, id, rule, method+" /rotators/{id}/rules/{ruleId}/split-test"+sub)
 		})
 	},
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Upgrade;
 
+use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Rotator\RuleSplitSchema;
 
@@ -65,12 +66,15 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
             self::assertTrue(RuleSplitSchema::needsRepair($db));
+            $info = new AdministrationController($db, 1);
+            self::assertTrue($info->info()['data']['database_upgrade_needed']);
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
 
             self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertFalse(RuleSplitSchema::needsRepair($db));
+            self::assertFalse($info->info()['data']['database_upgrade_needed']);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
             self::assertSame($fresh, self::shape());
             self::assertSame(['from before', '1', null], $db->query('SELECT rule_name, status, split_set_at FROM 202_rotator_rules WHERE id = ' . self::RULE)->fetch_row());

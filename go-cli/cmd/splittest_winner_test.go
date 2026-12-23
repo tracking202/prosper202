@@ -116,6 +116,7 @@ func TestSendToWinnerRefusalsSayWhatToDo(t *testing.T) {
 		{"no day recorded", `{"data":{"send_to_winner":{"state":"` + winnerState + `","reason_code":"split_time_unknown"}}}`, `{"error":true,"message":"Nothing was changed. Name the day to count from."}`, "--time-from YYYY-MM-DD", 409},
 		{"no such rule", test, `{"error":true,"message":"Rotator rule not found"}`, "p202 rotator get 3", 404},
 		{"no such rotator", test, `{"error":true,"message":"Rotator not found"}`, "p202 rotator list", 404},
+		{"a server without the write", test, `{"error":true,"message":"Not found"}`, "no POST /rotators/{id}/rules/{ruleId}/split-test/winner", 404},
 		{"an older server", `{"data":{"analysis":{}}}`, `{}`, "1.9.82", 200},
 	} {
 		winnerServer(t, c.test, c.status, c.answer)

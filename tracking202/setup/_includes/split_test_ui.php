@@ -28,7 +28,10 @@ function p202_split_winner_flash(): string
  */
 function p202_split_day(mixed $raw): array
 {
-    $day = is_string($raw) ? trim($raw) : '';
+    $day = $raw === null ? '' : (is_string($raw) ? trim($raw) : null);
+    if ($day === null) {
+        return ['', 'That is not a day. Choose one, or leave it empty.'];
+    }
     if ($day === '' || (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $day, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]))) {
         return [$day, null];
     }

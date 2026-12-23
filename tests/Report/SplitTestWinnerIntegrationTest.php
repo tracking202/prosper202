@@ -258,6 +258,49 @@ final class SplitTestWinnerIntegrationTest extends TestCase
     }
 
     /** Changed and set back: the weights are those shown, the visitors counted are not. */
+    /** The same request, answered between this one's reading and its write: one of the two writes, and neither reads as failed. */
+    public function testARequestThatLosesTheRaceToItsTwinIsAnsweredAsDone(): void
+    {
+        $t = self::wonByB();
+        $page = self::pageWonByB();
+        $body = self::shown(self::read($t));
+        $offer = (new SplitTestsController(self::$db, self::USER))->landingPage($page, [])['data']['send_to_winner'];
+        $sends = [
+            static fn (\mysqli $db): array => (new SplitTestWinnerController($db, self::USER))->rotatorRule($t['rotator'], $t['rule'], $body, false, true)['data'],
+            static fn (\mysqli $db): array => (new SplitTestWinnerController($db, self::USER))
+                ->landingPage($page, ['winner' => $offer['winner'], 'state' => $offer['state']], false, true)['data'],
+        ];
+        foreach ($sends as $send) {
+            $late = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+                (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+                public ?\Closure $first = null;
+
+                public function begin_transaction(int $flags = 0, ?string $name = null): bool
+                {
+                    $first = $this->first;
+                    $this->first = null;
+                    if ($first !== null) {
+                        $first();
+                    }
+
+                    return parent::begin_transaction($flags, $name);
+                }
+            };
+            $twin = null;
+            $late->first = static function () use (&$twin, $send): void {
+                $twin = $send(self::$db);
+            };
+            try {
+                $answer = $send($late);
+            } finally {
+                $late->close();
+            }
+            self::assertSame([true, false], [$twin['changed'] ?? null, $answer['changed']]);
+            self::assertStringContainsString('already, so nothing needed changing', $answer['message']);
+        }
+        self::assertSame(['0', '100', '0'], array_values(self::weights($t['rule'])));
+    }
+
     public function testASplitChangedAndSetBackIsNotTheOneShown(): void
     {
         $t = self::wonByB();

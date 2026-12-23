@@ -64,7 +64,8 @@ final class RuleSplitTime
      * Whether a planned write changes who the rule sends where: its on/off
      * state, its criteria, its destinations or their weights. Names, the
      * rule's place and `splittest` (which the redirects do not read) are not
-     * the split, and neither is a value written another way ('050' and '50').
+     * the split, and neither is a value written another way ('050' and '50',
+     * a country as `US` and as `United States(US)`).
      *
      * @param array<string, mixed> $planned a rule as RotatorsController::planRule() plans it
      * @param array<string, mixed> $held the rule as RotatorsController::get() reads it
@@ -83,7 +84,30 @@ final class RuleSplitTime
     private static function criteria(array $rows): array
     {
         return self::sorted($rows, static fn (array $c): array
-            => [(string) $c['type'], (string) $c['statement'], (string) $c['value']]);
+            => [(string) $c['type'], (string) $c['statement'], ...self::matched((string) $c['type'], (string) $c['value'])]);
+    }
+
+    /**
+     * A criterion's values as the redirects compare them (CriterionMatcher), so
+     * a value stored before the writers wrote their present spelling equals the
+     * one a save makes of it. A country's name without its code matches nobody
+     * and its present spelling does, so those two differ.
+     *
+     * @return list<string>
+     */
+    private static function matched(string $type, string $value): array
+    {
+        $values = Criterion::values($value);
+        if (Criterion::matchesEveryone($values)) {
+            return [Criterion::EVERYONE];
+        }
+
+        return match ($type) {
+            'ip' => Criterion::values(IpCriterion::normalize($value)['value']),
+            'country' => array_values(array_unique(array_map(static fn (string $v): string => Criterion::countryCode($v) ?? $v, $values))),
+            'device' => array_values(array_unique(array_map(strtolower(...), $values))),
+            default => $values,
+        };
     }
 
     /**
@@ -96,7 +120,7 @@ final class RuleSplitTime
     {
         return self::sorted($rows, static fn (array $d): array => [
             (int) ($d['id'] ?? 0),
-            (string) ($d['url'] ?? $d['redirect_url'] ?? ''),
+            trim((string) ($d['url'] ?? $d['redirect_url'] ?? '')),
             (int) ($d['campaign'] ?? $d['redirect_campaign'] ?? 0),
             (int) ($d['lp'] ?? $d['redirect_lp'] ?? 0),
             (string) ($d['monetizer'] ?? $d['auto_monetizer'] ?? ''),

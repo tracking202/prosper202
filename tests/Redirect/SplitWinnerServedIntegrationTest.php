@@ -515,6 +515,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         self::assertStringContainsString('Send everyone to b.example', $body);
         self::assertSame([403, '', 'This page is out of date. Reload it.'], $ask($rule, 'other-token'));
         self::assertSame(422, $ask($rule + ['split_from' => 'soon'])[0]);
+        self::assertSame(422, $ask($rule + ['split_from' => ['2026-09-01']])[0]);
         self::assertSame(404, $ask(['rule_id' => 999999991] + $rule)[0]);
         self::assertSame(404, $ask(['rule_id' => '12abc'] + $rule)[0]);
 
