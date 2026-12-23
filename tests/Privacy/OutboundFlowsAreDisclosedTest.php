@@ -86,6 +86,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Notifications/NotificationOutbox.php' => ['traffic_source_postbacks'],
         '202-config/Notifications/SlackNoticeQueue.php' => ['slack'],
         '202-config/Notifications/SlackWebhook.php' => ['slack'],
+        '202-config/Referral/RemoteJson.php' => ['referral'],
         '202-config/Rotator/FraudScore.php' => ['ipqs'],
         '202-config/Setup/LandingPageCheck.php' => ['landing_page_check'],
         '202-config/Slack.class.php' => ['slack'],

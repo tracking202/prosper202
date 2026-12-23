@@ -270,6 +270,14 @@ final class OutboundFlows
             'when' => 'When you run a sync.',
             'group' => self::IN_USE,
         ],
+        'referral' => [
+            'title' => 'Referral keys, witness and registry',
+            'to' => 'A merchant\'s domain, and the witness or registry you name',
+            'sends' => 'To a merchant: a request for its published keys. To a witness: the event ledger\'s latest fingerprint, which names no visitor or sale.'
+                . ' To a registry: this install\'s domain, to register its public keys, or the referrer id to look up.',
+            'when' => 'When a merchant sends a receipt; every few minutes while clicks come in, to a witness you named; when you register or look a referrer up.',
+            'group' => self::IN_USE,
+        ],
         'password_reset' => [
             'title' => 'Password reset email',
             'to' => 'The user\'s email address, through this server\'s own mail',

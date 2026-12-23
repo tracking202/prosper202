@@ -28,7 +28,7 @@ final class RootAbsoluteUrlTest extends TestCase
 
     /** Variables that hold one, by the names the tree uses. */
     private const FRONT_VARIABLES = [
-        '$base', '$origin', '$root', '$rootPath', '$installDir', '$installRoot', '$p202EventRoot', '$p202LegacyFeedRoot', '$p202PostbackRoot',
+        '$base', '$origin', '$root', '$rootPath', '$installDir', '$installRoot', '$p202EventRoot', '$p202LegacyFeedRoot', '$p202PostbackRoot', '$p202ReferralRoot',
     ];
 
     /** Path => [the text, why it is not a URL written from the root]. */
