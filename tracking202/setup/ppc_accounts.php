@@ -359,7 +359,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                             throw new \RuntimeException((string) $db->error);
                         }
 
-                        return (int) $db->insert_id;
+                        return \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
                     }
                 );
             } catch (\Throwable $e) {

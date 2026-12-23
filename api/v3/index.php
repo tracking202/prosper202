@@ -7,6 +7,11 @@ require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 require_once dirname(__DIR__, 2) . '/202-config/mysql-error-args.php';
 require_once dirname(__DIR__, 2) . '/202-config/functions-shared.php';
 
+// Every write the API makes is kept in the audit log, by the connection itself.
+if (!defined('P202_DB_CLASS')) {
+    define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
+}
+
 // Load config at file scope so DB globals ($dbhost, $dbuser, etc.) are
 // available via the 'global' keyword in the DB class constructor.
 // Including inside Bootstrap::init() scopes them locally and breaks DB.
@@ -39,6 +44,7 @@ header('Cache-Control: no-store');
 // ─── Bootstrap ───────────────────────────────────────────────────────
 try {
     Bootstrap::init();
+    \Prosper202\Audit\AuditTrail::watch(\DB::getInstance(), RequestContext::audit(...));
     $db = Bootstrap::db();
 } catch (\Throwable $e) {
     error_log(p202UncaughtLogLine('API v3 could not start, answered 503', $e));
@@ -2512,6 +2518,7 @@ try {
         Bootstrap::errorResponse('Not found', 404);
         exit;
     }
+    RequestContext::setOperation($method . ' ' . $match['pattern']);
     // A PATCH reaches every PUT route (Router::match), and a rule set is
     // replaced whole: a PATCH naming one rule would remove the others.
     if ($method === 'PATCH' && preg_match('#^/rotators/[^/]+/rules$#', $path) === 1) {

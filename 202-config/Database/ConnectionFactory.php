@@ -156,6 +156,44 @@ final class ConnectionFactory
     }
 
     /**
+     * Put the connection $open answers in place of the primary $database
+     * holds, closing the old one first so that one is held at a time. Null,
+     * with nothing changed, for a config class whose slot is not the samples'
+     * `_connection`. What $open throws is passed on, and the old connection
+     * is then closed: the caller is out of a database, as if the first
+     * connection had been refused.
+     *
+     * @template T of \mysqli
+     * @param callable(): T $open
+     * @return T|null
+     */
+    public static function replacePrimary(object $database, callable $open): ?\mysqli
+    {
+        if (!property_exists($database, '_connection')) {
+            return null;
+        }
+        $property = new \ReflectionProperty($database, '_connection');
+        $held = $property->isStatic() ? null : $property->getValue($database);
+        if (!$held instanceof \mysqli || !method_exists($database, 'getConnection') || $database->getConnection() !== $held) {
+            return null;
+        }
+        $charset = $held->character_set_name();
+        $read = property_exists($database, '_connectionro') ? new \ReflectionProperty($database, '_connectionro') : null;
+        $readsThroughIt = $read !== null && !$read->isStatic() && $read->getValue($database) === $held;
+        $held->close();
+        $opened = $open();
+        if ($opened->character_set_name() !== $charset && !$opened->set_charset($charset)) {
+            throw new \RuntimeException('The database connection could not be set to ' . $charset);
+        }
+        $property->setValue($database, $opened);
+        if ($readsThroughIt) {
+            $read->setValue($database, $opened);
+        }
+
+        return $opened;
+    }
+
+    /**
      * Create a Connection from explicit mysqli instances (for testing or custom wiring).
      */
     public static function fromConnections(\mysqli $write, ?\mysqli $read = null): Connection

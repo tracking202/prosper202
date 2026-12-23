@@ -25,6 +25,11 @@ final class TableRegistry
     public const string DELETED_LOG = '202_deleted_log';
     public const string SYNC_AUDIT = '202_sync_audit';
 
+    // The append-only audit log (Prosper202\Audit)
+    public const string AUDIT_LOG = '202_audit_log';
+    public const string AUDIT_CHAIN = '202_audit_chain';
+    public const string AUDIT_STATE = '202_audit_state';
+
     // Product analytics for the portal (202-config/Messaging/MessagingService.class.php)
     public const string MESSAGING_SYNC = '202_messaging_sync';
     public const string MESSAGING_EVENTS = '202_messaging_events';

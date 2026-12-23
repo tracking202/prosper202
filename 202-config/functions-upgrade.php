@@ -2070,6 +2070,12 @@ class UPGRADE
     /** The ladder and what follows it, with the upgrade lock held; it releases the lock. */
     private static function underTheLock($time_from, string $lockName): bool
     {
+        // The ladder's own rewrites are not anyone's changes, and until it is done
+        // there may be no audit log: the upgrade is one line, once it is whole.
+        $connection = DB::getInstance()->getConnection();
+        $audited = $connection instanceof \Prosper202\Audit\AuditedMysqli ? $connection : null;
+        $was = (string) PROSPER202::prosper202_version();
+        $resume = $audited?->pause();
         try {
             $laddered = self::ladder($time_from);
             if ($laddered === true && PROSPER202::prosper202_version() === '1.9.83'
@@ -2095,6 +2101,9 @@ class UPGRADE
             }
         } finally {
             _upgrade_query('SELECT RELEASE_LOCK(' . $lockName . ')');
+            if ($resume !== null) {
+                $resume();
+            }
         }
         if ($laddered !== true) {
             return false;
@@ -2111,6 +2120,9 @@ class UPGRADE
                 . '); see the messages above. Run the upgrade again.');
 
             return false;
+        }
+        if ($was !== $stored) {
+            $audited?->recordUpgrade($was, $stored);
         }
 
         return true;
@@ -6200,11 +6212,20 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.82') {
-            // Reconcile schema changes for 1.9.83 here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
-                $prosper202_version = '1.9.83';
+            // Reconcile all 1.9.83 tables before advancing the stored version.
+            $step_ok = _upgrade_measurement_tables([
+                // The append-only audit log (Prosper202\Audit).
+                ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
+            ]);
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
+                    $prosper202_version = '1.9.83';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+                }
             } else {
-                _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+                _upgrade_note('a table of the 1.9.83 step could not be reconciled (the list above);'
+                    . ' leaving version at 1.9.82 so the next run retries.');
             }
         }
 
