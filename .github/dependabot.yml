@@ -62,9 +62,8 @@ updates:
           - minor
           - patch
 
-  # The Go CLI (go-cli/, the only Go module in the tree). Its binaries ship
-  # in the release zip, so the same grouping and the same rule for majors
-  # apply. These are module bumps, not toolchain releases: a Go release is
+  # The Go CLI (go-cli/). Its binaries ship in the release zip, so the same
+  # grouping and the same rule for majors apply. These are module bumps, not toolchain releases: a Go release is
   # bumped by hand (the `go` line in go.mod and every workflow's go-version),
   # and govulncheck in dependency-audit.yml fails when the pinned Go has a
   # known vulnerability the CLI reaches.
@@ -77,3 +76,14 @@ updates:
         update-types:
           - minor
           - patch
+
+  # The discovery eval (tests/model-eval), which ships nowhere: one pull
+  # request a month is enough.
+  - package-ecosystem: gomod
+    directory: /tests/model-eval
+    schedule:
+      interval: monthly
+    groups:
+      model-eval:
+        patterns:
+          - "*"

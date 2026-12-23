@@ -35,6 +35,9 @@ Code, for example, in help-only mode allow `Bash(p202 *)` and disallow
 `Read,Grep,Glob,Edit,Write,WebFetch,WebSearch`. The agent runs in its own
 directory, so give its command as an absolute path.
 
+`../../../model-eval/` does this with two model APIs, weekly in CI once it is
+turned on, and holds the rule for keeping an edit to the help.
+
 ## The sets
 
 | File | Tasks | What it is |
