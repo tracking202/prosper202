@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -193,11 +194,25 @@ func figures(row map[string]interface{}, what string) (clicks, sales, revenue, c
 	return v[0], v[1], v[2], v[3], nil
 }
 
+// errTwoCurrencies says a row's revenue is not all in total_income.
+var errTwoCurrencies = errors.New("part of the revenue is in another currency")
+
+// earnedInTwo is whether a report row earned in two currencies: its
+// total_income is the account's currency's alone, and total_net is null.
+func earnedInTwo(row map[string]interface{}) bool {
+	net, sent := row["total_net"]
+	return sent && net == nil && row["total_income"] != nil
+}
+
+const twoCurrenciesWhy = "part of its revenue is in another currency than the account's and nothing converts it, so its profit is not known and no move is suggested; " +
+	"its spend is outside the pool (--payout values each sale instead, in any currency)"
+
 type autopilotReader struct {
-	c          *api.Client
-	window     map[string]string // time_from, time_to and the filters
-	notes      []string
-	ledgerNote string
+	c           *api.Client
+	salesValued bool              // --payout: a sale's value is stated, so revenue decides nothing
+	window      map[string]string // time_from, time_to and the filters
+	notes       []string
+	ledgerNote  string
 }
 
 func (r *autopilotReader) params(extra map[string]string) map[string]string {
@@ -299,6 +314,9 @@ func (r *autopilotReader) days(id string, start time.Time, n int, show string) (
 		if day.clicks, day.sales, day.revenue, day.cost, err = figures(row, "the timeseries of traffic source account "+id); err != nil {
 			return nil, err
 		}
+		if show == "" && !r.salesValued && earnedInTwo(row) {
+			return nil, errTwoCurrencies
+		}
 		out[i] = day
 	}
 	return out, nil
@@ -372,6 +390,9 @@ func (r *autopilotReader) segments(id, dim string, want int) ([]segRow, bool, er
 			var err error
 			if s.clicks, s.sales, s.revenue, s.cost, err = figures(row, what); err != nil {
 				return nil, false, err
+			}
+			if show == "" && !r.salesValued && earnedInTwo(row) {
+				return nil, false, errTwoCurrencies
 			}
 			out = append(out, s)
 		}
@@ -519,7 +540,7 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	r := &autopilotReader{c: c, window: map[string]string{}}
+	r := &autopilotReader{c: c, salesValued: o.payout > 0, window: map[string]string{}}
 	loc, zone, err := r.accountZone()
 	if err != nil {
 		return err
@@ -556,6 +577,10 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	}
 	var chosen, rest []account
 	var unplanned []map[string]interface{}
+	twoCurrencies := func(a account) map[string]interface{} {
+		return map[string]interface{}{"source_id": a.id, "source": a.name, "cost": a.cost, "clicks": a.click, "why": twoCurrenciesWhy}
+	}
+	var valued []string
 	for _, row := range accounts {
 		id := scalarString(row["id"])
 		a := account{id: id, name: scalarString(row["name"])}
@@ -578,6 +603,11 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 					"why": "cost but no clicks in the window, so there is nothing to plan from; its spend is outside the pool"})
 			}
 			continue
+		case earnedInTwo(row) && !r.salesValued:
+			unplanned = append(unplanned, twoCurrencies(a))
+			continue
+		case earnedInTwo(row):
+			valued = append(valued, fmt.Sprintf("%s (#%s)", a.name, a.id))
 		}
 		if len(chosen) < o.maxSources {
 			chosen = append(chosen, a)
@@ -589,14 +619,15 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 
 	in := autopilot.Input{Days: n, Step: o.step, Pool: o.pool, Payout: o.payout, Seed: o.seed, ReadAge: readAge(endDay, reportNow(), loc)}
 	partial, guessedBots := map[string]bool{}, map[string]bool{}
-	for _, a := range chosen {
+	// source reads one account's days, segments and pages.
+	source := func(a account) (autopilot.Source, error) {
 		all, err := r.days(a.id, startDay, n, "")
 		if err != nil {
-			return err
+			return autopilot.Source{}, err
 		}
 		bots, err := r.days(a.id, startDay, n, "filtered_bot")
 		if err != nil {
-			return err
+			return autopilot.Source{}, err
 		}
 		src := autopilot.Source{ID: a.id, Name: a.name, Days: make([]autopilot.Day, n)}
 		total := autopilot.Row{}
@@ -612,7 +643,7 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		for _, dim := range o.dims {
 			rows, cut, err := r.segments(a.id, dim, autopilotSegmentRows)
 			if err != nil {
-				return err
+				return autopilot.Source{}, err
 			}
 			if cut {
 				partial[dim] = true
@@ -624,7 +655,7 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		}
 		pages, _, err := r.segments(a.id, "landing_page", autopilotPageRows)
 		if err != nil {
-			return err
+			return autopilot.Source{}, err
 		}
 		if estimateBots(pages, total) {
 			guessedBots["landing_page"] = true
@@ -632,9 +663,21 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		for _, p := range pages {
 			src.Pages = append(src.Pages, autopilot.Row{ID: p.id, Name: p.name, Clicks: p.clicks, Bots: p.bots, Sales: p.sales, Revenue: p.revenue, Cost: p.cost})
 		}
+		return src, nil
+	}
+	for _, a := range chosen {
+		src, err := source(a)
+		if errors.Is(err, errTwoCurrencies) {
+			// Its days or segments cancel out over the window, so the account's own row did not say.
+			unplanned = append(unplanned, twoCurrencies(a))
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		in.Sources = append(in.Sources, src)
 	}
-	lagNote := "how late sales come is the generic prior: no traffic source account had clicks to plan"
+	lagNote := "how late sales come is the generic prior: there was no traffic source account to plan"
 	if len(in.Sources) > 0 {
 		pairs, cohorts, note, err := r.lag(startDay, endDay, loc)
 		if err != nil {
@@ -671,6 +714,9 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 			}
 		}
 		notes = append(notes, fmt.Sprintf("%s: some rows were past the bot clicks read, so their bots are the source's bot share of their clicks, at most the fewest bot clicks read", strings.Join(ds, ", ")))
+	}
+	if len(valued) > 0 {
+		notes = append(notes, fmt.Sprintf("%s: part of the revenue is in another currency, so `revenue` in the evidence is the account's currency's alone; the plan values each sale at --payout", strings.Join(valued, ", ")))
 	}
 	notes = append(notes, r.notes...)
 	notModelled := unplanned

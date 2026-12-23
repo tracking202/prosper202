@@ -549,7 +549,9 @@ and 2 bid-ups per source a week. A source the plan pauses gets no segment or
 page move. `skipped` lists the accounts with no recorded cost or no sale value
 to plan with, each with why, and `not_modelled` the spend the plan leaves out,
 each with `why`: clicks that name no traffic source account, an account with
-cost and no clicks, and the accounts past `--max-sources`. A segment row past
+cost and no clicks, an account with revenue in another currency than yours
+(nothing converts it, so its profit is not known; with `--payout` it is
+planned, each sale at that value), and the accounts past `--max-sources`. A segment row past
 the bot clicks read (the 30 with the most) is given its source's bot share,
 held to the fewest bot clicks read, and `notes` says so. `learned` is the model: how late sales come (learned from the
 conversion ledger's payable sales of the window's clicks, by the account's
