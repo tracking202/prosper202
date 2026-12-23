@@ -336,8 +336,58 @@ final class ReportCurrenciesIntegrationTest extends TestCase
     public function testASaleRecordedWhileAReportIsReadIsInNoneOfIt(string $currency, \Closure $report): void
     {
         $user = $currency === 'EUR' ? self::PLAIN : self::EURO;
+        self::assertASaleMeanwhileIsNoPartOf($user, $currency, static fn (\mysqli $db): array => $report(new ReportsController($db, $user)));
+    }
+
+    /**
+     * The same of what reads the clicks without the API: the usage profile,
+     * the pixel's value, the rotators and the v1/v2 reports.
+     *
+     * @testWith ["usage profile"]
+     *           ["pixel value"]
+     *           ["rotators"]
+     *           ["legacy report"]
+     */
+    public function testASaleRecordedMeanwhileIsInNoFigureReadOutsideTheApi(string $reader): void
+    {
+        require_once dirname(__DIR__, 2) . '/api/legacy/functions.php';
+        require_once dirname(__DIR__, 2) . '/202-config/Messaging/OfferProfile.class.php';
+        $user = self::PLAIN;
+        self::row('202_rotators', ['id' => $user, 'user_id' => $user, 'name' => 'R', 'public_id' => $user, 'default_url' => 'https://x.example']);
+        foreach ([20, 21] as $n) {
+            self::row('202_clicks_rotator', ['click_id' => self::FIRST + $n, 'rotator_id' => $user, 'rule_id' => 0, 'rule_redirect_id' => 0]);
+        }
+        try {
+            self::assertASaleMeanwhileIsNoPartOf($user, 'EUR', match ($reader) {
+                'usage profile' => static function (\mysqli $db) use ($user): array {
+                    $db->query("SET SESSION sql_mode = ''");
+                    $profile = array_diff_key(\OfferProfile::compute($db, $user, self::TO), ['ltv' => 1]);
+
+                    return $profile + ['failed' => \OfferProfile::lastComputeFailed()];
+                },
+                'pixel value' => static fn (\mysqli $db): array => (new \ReflectionMethod(\Prosper202\Click\FacebookPixelAssistantScript::class, 'dynamicEpv'))
+                    ->invoke(null, new Connection($db), $user, 0, null, self::TO),
+                'rotators' => static fn (\mysqli $db): array => (new \Tracking202\Report\RotatorBreakdown($db))->rotators($user, self::FROM, self::TO, 'all'),
+                'legacy report' => static function (\mysqli $db) use ($user): array {
+                    $db->query("SET SESSION sql_mode = ''");
+
+                    return legacy_api_report($db, 'landing_pages', 'landing_page_id', 'landing_page', $user, self::FROM, self::TO);
+                },
+            }, $reader === 'pixel value' ? 2 : 1); // The pixel reads the account's currency code first, on its own.
+        } finally {
+            self::q("DELETE FROM 202_rotators WHERE id = $user");
+            self::q("DELETE FROM 202_clicks_rotator WHERE rotator_id = $user");
+        }
+    }
+
+    /**
+     * @param \Closure(\mysqli): array<mixed> $read
+     * @param int $first the statement the snapshot is taken at: a sale before it is in the answer
+     */
+    private static function assertASaleMeanwhileIsNoPartOf(int $user, string $currency, \Closure $read, int $first = 1): void
+    {
         $click = self::FIRST + ($currency === 'EUR' ? 21 : 4);
-        $before = $report(self::reports($user));
+        $before = $read(self::$db);
         $sold = false;
         for ($n = 1; $n === 1 || $sold; $n++) {
             $sold = false;
@@ -355,15 +405,29 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
                 public function prepare(string $query): \mysqli_stmt|false
                 {
-                    if (--$this->before === 0) {
-                        ($this->write)();
-                    }
+                    $this->reads();
 
                     return parent::prepare($query);
                 }
+
+                public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): \mysqli_result|bool
+                {
+                    if (stripos(ltrim($query), 'SELECT') === 0) {
+                        $this->reads();
+                    }
+
+                    return parent::query($query, $result_mode);
+                }
+
+                private function reads(): void
+                {
+                    if (--$this->before === 0) {
+                        ($this->write)();
+                    }
+                }
             };
             try {
-                $answer = $report(new ReportsController($db, $user));
+                $answer = $read($db);
             } finally {
                 $db->close();
                 if ($sold) {
@@ -372,13 +436,12 @@ final class ReportCurrenciesIntegrationTest extends TestCase
                     self::roll($click);
                 }
             }
-            // A sale before the first statement is in the snapshot, and so in the answer.
-            if ($n > 1) {
+            if ($n > $first) {
                 self::assertSame($before, $answer, "$currency sale before statement $n");
             }
         }
         self::assertGreaterThan(4, $n, 'the report was read in several statements');
-        self::assertSame($before, $report(self::reports($user)));
+        self::assertSame($before, $read(self::$db));
     }
 
     /** The split adds up to what the ledger says of the period, currency by currency. */

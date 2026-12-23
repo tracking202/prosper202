@@ -63,6 +63,13 @@ final class RotatorBreakdown
      */
     public function rotators(int $userId, int $from, int $to, string $show): array
     {
+        // Which other currencies the window holds and the sums they are kept apart in are read apart.
+        return $this->conn->atOneMoment(fn (): array => $this->rotatorsNow($userId, $from, $to, $show));
+    }
+
+    /** @return list<array<string, mixed>> rotators()'s answer */
+    private function rotatorsNow(int $userId, int $from, int $to, string $show): array
+    {
         $stmt = $this->conn->prepareRead('SELECT id, name FROM 202_rotators WHERE user_id = ? ORDER BY id ASC');
         $this->conn->bind($stmt, 'i', [$userId]);
         $rotators = $this->conn->fetchAll($stmt);

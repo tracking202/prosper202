@@ -129,30 +129,30 @@ function runReports($db, $vars, $user, $timezone, string $version): array
         $window = [$user, $date_from, $date_to, $cid, $c1, $c2, $c3, $c4];
         switch ($vars['type']) {
             case 'keywords':
-                return reportQuery($db, "keywords", "keyword_id", "keyword", ...$window);
+                return legacy_api_report($db, "keywords", "keyword_id", "keyword", ...$window);
             case 'wtkeywords':
-                return reportQuery($db, "wtkeywords", "keyword_id", "keyword", ...$window);
+                return legacy_api_report($db, "wtkeywords", "keyword_id", "keyword", ...$window);
 
             case 'text_ads':
-                return reportQuery($db, "text_ads", "text_ad_id", "text_ad_name", ...$window);
+                return legacy_api_report($db, "text_ads", "text_ad_id", "text_ad_name", ...$window);
 
             case 'referers':
-                return reportQuery($db, "referers", "site_domain_id", "referer", ...$window);
+                return legacy_api_report($db, "referers", "site_domain_id", "referer", ...$window);
 
             case 'ips':
-                return reportQuery($db, "ips", "ip_id", "ip_address", ...$window);
+                return legacy_api_report($db, "ips", "ip_id", "ip_address", ...$window);
 
             case 'countries':
-                return reportQuery($db, "locations_country", "country_id", "country_name", ...$window);
+                return legacy_api_report($db, "locations_country", "country_id", "country_name", ...$window);
 
             case 'cities':
-                return reportQuery($db, "locations_city", "city_id", "city_name", ...$window);
+                return legacy_api_report($db, "locations_city", "city_id", "city_name", ...$window);
 
             case 'carriers':
-                return reportQuery($db, "locations_isp", "isp_id", "isp_name", ...$window);
+                return legacy_api_report($db, "locations_isp", "isp_id", "isp_name", ...$window);
 
             case 'landing_pages':
-                return reportQuery($db, "landing_pages", "landing_page_id", "landing_page", ...$window);
+                return legacy_api_report($db, "landing_pages", "landing_page_id", "landing_page", ...$window);
 
             case 'get_data_for_wp':
                 return getDataForWP($db, $user);
@@ -214,6 +214,16 @@ function legacy_api_database_error(mysqli $db): array
     }
 
     return ['msg' => $pending ?? 'Database error', 'error' => true, 'status' => $status];
+}
+
+/** reportQuery()'s answer, every statement of it read at one moment: the currencies are read before the sums they are kept apart in. */
+function legacy_api_report(mysqli $db, mixed ...$report): array
+{
+    try {
+        return (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => reportQuery($db, ...$report));
+    } catch (\Prosper202\Database\Exceptions\QueryException) {
+        return legacy_api_database_error($db);
+    }
 }
 
 function reportQuery(
