@@ -22,7 +22,8 @@ final class FakeCpanel
     public function __construct(
         private readonly string $documentRoot,
         private readonly ?\mysqli $server = null,
-        private readonly string $serverHost = ''
+        private readonly string $serverHost = '',
+        private readonly string $prefix = self::PREFIX
     ) {
     }
 
@@ -36,9 +37,9 @@ final class FakeCpanel
         if (isset($this->refuse[$function])) {
             return $this->answer(0, null, [$this->refuse[$function]]);
         }
-        $name = $arguments['name'] ?? $arguments['database'] ?? self::PREFIX;
-        if ($module === 'Mysql' && preg_match('/\A' . self::PREFIX . '[a-z0-9]*\z/', $name) !== 1) {
-            return $this->answer(0, null, ['The name must begin with ' . self::PREFIX]);
+        $name = $arguments['name'] ?? $arguments['database'] ?? $this->prefix;
+        if ($module === 'Mysql' && preg_match('/\A' . $this->prefix . '[a-z0-9]*\z/', $name) !== 1) {
+            return $this->answer(0, null, ['The name must begin with ' . $this->prefix]);
         }
         switch ($function) {
             case 'domains_data':
@@ -46,12 +47,18 @@ final class FakeCpanel
                     ['domain' => 'example.com', 'documentroot' => $this->documentRoot, 'type' => 'main_domain'],
                     ['domain' => 'no-root.example.com', 'type' => 'sub_domain'],
                 ]);
+            case 'single_domain_data':
+                return $this->answer(1, ['domain' => $arguments['domain'], 'documentroot' => $this->documentRoot]);
             case 'php_get_vhost_versions':
                 return $this->answer(1, ['vhost' => $arguments['vhost'], 'version' => $this->version]);
             case 'get_restrictions':
-                return $this->answer(1, ['prefix' => self::PREFIX, 'max_database_name_length' => 64]);
+                return $this->answer(1, ['prefix' => $this->prefix, 'max_database_name_length' => 64]);
             case 'locate_server':
                 return $this->answer(1, ['is_remote' => 1, 'remote_host' => $this->serverHost]);
+            case 'list_databases':
+                return $this->names('database', 'SHOW DATABASES');
+            case 'list_users':
+                return $this->names('user', 'SELECT DISTINCT user FROM mysql.user');
             case 'create_database':
                 return $this->sql("CREATE DATABASE `{$name}`");
             case 'create_user':
@@ -87,6 +94,16 @@ final class FakeCpanel
 
     public function end(): void
     {
+    }
+
+    /** @return array<string, mixed> */
+    private function names(string $key, string $query): array
+    {
+        $rows = $this->server?->query($query);
+        $names = $rows instanceof \mysqli_result ? array_column($rows->fetch_all(), 0) : [];
+        $own = array_filter($names, fn (string $name): bool => str_starts_with($name, $this->prefix));
+
+        return $this->answer(1, array_map(static fn (string $name): array => [$key => $name], array_values($own)));
     }
 
     /** @return array<string, mixed> */

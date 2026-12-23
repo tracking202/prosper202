@@ -37,6 +37,9 @@ func newRunner(trust host.Trust, site host.Site) (*runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the site's user: %w", err)
 	}
+	if site.PHP != "" {
+		trust.PHP = site.PHP
+	}
 	r := &runner{trust: trust, site: site, isRoot: os.Geteuid() == 0, siteHome: account.HomeDir}
 	for _, id := range []struct {
 		text string
@@ -87,14 +90,15 @@ func (r *runner) run(ctx context.Context, p program) (stdout, stderr []byte, cod
 	// A group of its own, so that what it started ends with it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	home := "/root"
+	// cPanel's commands start root's own tools.
+	home, path := "/root", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	if p.asSite {
-		home = r.siteHome
+		home, path = r.siteHome, "/usr/local/bin:/usr/bin:/bin"
 		if r.isRoot {
 			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: r.uid, Gid: r.gid, Groups: r.groups}
 		}
 	}
-	cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "LC_ALL=C", "HOME=" + home}, p.env...)
+	cmd.Env = append([]string{"PATH=" + path, "LC_ALL=C", "HOME=" + home}, p.env...)
 	cmd.Stdin = strings.NewReader(p.stdin)
 	cmd.WaitDelay = 10 * time.Second
 	out, problems := &bounded{}, &bounded{}
@@ -122,12 +126,19 @@ func (b *bounded) Write(p []byte) (int, error) {
 
 // installer runs the site's bin/p202-install as the site's user and reads its answer.
 func (r *runner) installer(ctx context.Context, env []string, command string, options ...string) Outcome {
+	outcome, _, _ := r.ask(ctx, env, command, options...)
+	return outcome
+}
+
+// ask is installer with the owner's claim link, and with whether the program
+// answered: when it did not, what it did is not known.
+func (r *runner) ask(ctx context.Context, env []string, command string, options ...string) (outcome Outcome, claim string, answered bool) {
 	args := append([]string{filepath.Join(r.site.Path, "bin/p202-install"), command}, options...)
 	stdout, _, code, err := r.run(ctx, program{
 		path: r.trust.PHP, args: append(args, "--json"), env: env, directory: r.site.Path, asSite: true,
 	})
 	if err != nil {
-		return Failed(false, "%s did not finish, so what it did is not known; run a verify job: %v", command, err)
+		return Failed(false, "%s did not finish, so what it did is not known; run a verify job: %v", command, err), "", false
 	}
 	var answer struct {
 		OK        bool   `json:"ok"`
@@ -136,6 +147,7 @@ func (r *runner) installer(ctx context.Context, env []string, command string, op
 		Version   string `json:"version"`
 		Installed *bool  `json:"installed"`
 		First     string `json:"first_click_at"`
+		Claim     string `json:"claim_url"`
 		Error     *struct {
 			Step    string `json:"step"`
 			Message string `json:"message"`
@@ -143,7 +155,7 @@ func (r *runner) installer(ctx context.Context, env []string, command string, op
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(stdout, &answer); err != nil {
-		return Failed(false, "%s ended with status %d and no answer", command, code)
+		return Failed(false, "%s ended with status %d and no answer", command, code), "", false
 	}
 	evidence := &Evidence{Complete: answer.Complete, Version: clip(answer.Version), Installed: answer.Installed, FirstClickAt: clip(answer.First)}
 	for i, step := range answer.Steps {
@@ -158,9 +170,9 @@ func (r *runner) installer(ctx context.Context, env []string, command string, op
 			outcome.Error = clip(answer.Error.Step + ": " + answer.Error.Message + " " + answer.Error.Hint)
 		}
 		outcome.Evidence = evidence
-		return outcome
+		return outcome, "", true
 	}
-	return Outcome{Status: "succeeded", Evidence: evidence}
+	return Outcome{Status: "succeeded", Evidence: evidence}, answer.Claim, true
 }
 
 var versionLine = regexp.MustCompile(`(?m)^\$version_string\s*=\s*'([0-9]+\.[0-9]+\.[0-9]+)';`)
@@ -327,13 +339,20 @@ func newPassword(directory, site string) ([]byte, error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, err
 	}
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
+	password, err := randomPassword()
+	if err != nil {
 		return nil, err
 	}
+	return []byte(password), host.WriteFile(filepath.Join(directory, site), []byte(password), 0o600)
+}
+
+func randomPassword() (string, error) {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
 	// The ending is for a server that wants every kind of character.
-	password := []byte(protocol.B64.EncodeToString(raw) + "-aA1")
-	return password, host.WriteFile(filepath.Join(directory, site), password, 0o600)
+	return protocol.B64.EncodeToString(raw) + "-aA1", nil
 }
 
 func orNothing(err error) any {

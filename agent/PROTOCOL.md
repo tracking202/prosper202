@@ -14,17 +14,73 @@ yet.** The other side exists only as `internal/fakeplane`, for the tests.
 | `cron` | `site` | `p202-install cron` |
 | `verify` | `site` | `p202-install verify` |
 | `upgrade` | `site`, `version`, `sha256`, `backup_taken: true` | `p202-install upgrade` |
+| `provision` | `site`, `version`, `sha256`, `domain`, `username`, `email`, `folder`, and `new_invitation` if wanted | on a cPanel server paired for it, a customer's account and its install: see [below](#cpanel-servers) |
 
-There is no seventh, and no way to send a command, a path, an address, a
+There is no eighth, and no way to send a command, a path, an address, a
 package or an environment. `site` is a name the server's operator gave a
 directory when pairing; the control plane never learns or sends the directory.
 `backup_taken` is the control plane's word that a backup was made: the agent
 does not make or check one. `sha256` is the release zip's, as GitHub publishes
 it. Releases carry no signature yet, so none is checked.
 
-Answers leave out the owner's claim link and every message's detail. The owner
+Answers leave out the owner's claim link and every message's detail; only
+`provision` answers with the link. The owner
 gets a link with `php bin/p202-install invite` on the server. A `database` job
 run again on a site with no owner ends an earlier link.
+
+## cPanel servers
+
+`p202-agent pair --server=<origin> --whm [--whm-package=<plan>]` lets the
+control plane make cPanel accounts on the server, of that plan or WHM's
+default. Without `--whm` a `provision` job is refused. `--site` may be left out.
+The operator chooses the plan; a job cannot name one.
+
+| Parameter | |
+|-----------|---|
+| `site` | a new name for the install, `[a-z0-9-]`, 1 to 32 characters. The later jobs name it |
+| `version`, `sha256` | the release, as in `release` |
+| `domain` | the account's domain, lowercase, without `www` |
+| `username` | the account's, `[a-z][a-z0-9]{0,15}`; cPanel may refuse more |
+| `email` | the customer's, which cPanel keeps as the account's contact |
+| `folder` | where under the domain, `[a-z0-9-]`, 1 to 63 characters; it must not exist yet |
+| `new_invitation` | optional, `true` or `false`: see "again" below |
+
+The helper runs the server's own `whmapi1` and `uapi` as root, which need no API
+token. An account with both the username and the domain is used; one with only
+one of them is another customer's, and the job is refused. A new account's
+password is made by cPanel and shown to nobody: the customer gets into
+cPanel by a password reset to `email`, where the host allows one, or through the
+host. Its domain is set to the oldest PHP
+from 8.3 up that the server has; another account's PHP is not changed. The
+database's password goes to `uapi` on its stdin and to the installer in its
+environment, never in an argument. The release is unpacked and installed as the
+account, not as root.
+
+The evidence of a `provision` job has these fields besides the usual ones:
+
+| Field | |
+|-------|---|
+| `url` | the install's address, `https://<domain>/<folder>` |
+| `claim_url` | the customer's link to create the first account: once, for 72 hours. Whoever has it owns the install, so send it to the customer alone and do not log it |
+| `new_account` | `true` when the cPanel account was made for this site |
+
+`succeeded` means that the install is there and the link is good. The domain's
+DNS and certificate are the host's: the link opens once both are in place.
+
+**Again.** A new job with the same `site` and values changes nothing and answers
+`already: true` with no link, and does not upgrade. With `new_invitation: true` it
+also makes a new link, which ends the one before, unless the customer has made
+the account. The same `site` with other values is refused.
+
+**Failed.** The job takes back what it made and its error ends with "Nothing was
+left behind", or names what is left. When a program stopped without an answer,
+everything is kept and the error ends with "send the job again to finish it": send
+a new job with the same values, not `verify`.
+
+`complete` in a `verify` job, or a repeat, is `false` until the customer has made
+the account. `first_click_at` shows that tracking works. `preflight`, `cron`,
+`verify` and `upgrade` then take the site as any other; `release` and `database`
+refuse it.
 
 ## Two processes
 
@@ -39,7 +95,7 @@ run again on a site with no owner ends an earlier link.
   once each, before they expire.
 
 As root the helper unpacks a release whose SHA-256 matches, gives it to the
-site's user, and makes the site's database and user. Everything in the site's
+site's user, makes the site's database and user, and runs cPanel's two commands. Everything in the site's
 own directory runs as the site's user, who could have changed it. It starts
 programs by full path with a fixed argument list and environment, never a
 shell. Both keep an audit log (`p202-agent audit` checks that no line was
@@ -99,7 +155,8 @@ anywhere refuses it. The helper keeps each `jti` until the job has expired, and
 refuses it a second time.
 
 A job with `retryable: false` that says what was done "is not known" is followed
-by a `verify` job, never the same job again.
+by a `verify` job, never the same job again. A `provision` job says itself what to
+send.
 
 ## Stopping it
 
@@ -129,5 +186,11 @@ Then pair, and `sudo systemctl enable --now p202-agent`. It needs Linux, sudo,
 MySQL or MariaDB on the same server with root signing in by socket, and a parent
 directory for the site that only root may change.
 
+On a cPanel server also `sudo install -D -m 0644 packaging/p202-agent-whm.conf
+/etc/systemd/system/p202-agent.service.d/whm.conf`: the service hides `/home`,
+where the accounts are, without it. MySQL is then cPanel's to look after, and
+the last two of those needs fall away.
+
 `go test ./...` runs it against the fake. `real_test.go` runs the whole of it,
-as root, on a machine to throw away.
+as root, on a machine to throw away; `tests/live/whm-provision.sh` does so for
+`provision`, with stand-ins for cPanel's commands.
