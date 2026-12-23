@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Tables\MiscTables;
 use Prosper202\Database\Tables\ReferralTables;
 
 /**
- * The 1.9.82 -> 1.9.83 rung makes the referral keys' and event ledger's
- * tables as the installer does, and a rerun keeps what they hold.
+ * The 1.9.82 -> 1.9.83 rung makes the referral, event ledger and
+ * agent journal tables as the installer does, and a rerun keeps what they hold.
  *
  * @group integration
  */
@@ -68,7 +69,7 @@ final class ReferralTablesUpgradeIntegrationTest extends TestCase
     private static function shapes(): array
     {
         $shapes = [];
-        foreach (ReferralTables::getDefinitions() as $definition) {
+        foreach ([...ReferralTables::getDefinitions(), MiscTables::agentJournal()] as $definition) {
             $ddl = self::$db->query('SHOW CREATE TABLE `' . $definition->tableName . '`');
             self::assertInstanceOf(\mysqli_result::class, $ddl, $definition->tableName);
             $shapes[$definition->tableName] = (string) preg_replace('/ AUTO_INCREMENT=\d+/', '', (string) $ddl->fetch_row()[1]);
