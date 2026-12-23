@@ -84,7 +84,7 @@ func applyBreakdownFilters(cmd *cobra.Command, data []byte) ([]byte, error) {
 			hidden = append(hidden, "--having "+strings.TrimSpace(having))
 		}
 		if len(hidden) > 0 {
-			refusal := errMaskedFigures("report breakdown " + strings.Join(hidden, " "))
+			refusal := errMaskedFigures(strings.TrimPrefix(cmd.CommandPath(), "p202 ") + " " + strings.Join(hidden, " "))
 			refusal.Hint = "Drop " + strings.Join(hidden, " and ") + " to see every row with the ratios this role does see, " +
 				"or filter on one of those: --having 'roi<0' (epc, avg_cpc, conv_rate, roi, cpa). " + refusal.Hint
 			return nil, refusal
@@ -292,6 +292,6 @@ func applyReportSort(cmd *cobra.Command, params map[string]string) {
 func addSortFlags(cmd *cobra.Command, columns []string) {
 	cmd.Flags().StringP("sort", "s", "", "Sort by")
 	enumFlag(cmd, "sort", metricEnum(columns))
-	cmd.Flags().String("sort_dir", "", "Sort direction (also --sort-dir)")
+	cmd.Flags().String("sort_dir", "", "Sort direction")
 	enumFlag(cmd, "sort_dir", sortDirEnum())
 }
