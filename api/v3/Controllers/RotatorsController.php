@@ -11,6 +11,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ListQuery;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
+use Api\V3\Support\SplitTestWinner;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\QueryInt;
 use Prosper202\Rotator\Criterion;
@@ -1909,6 +1910,44 @@ class RotatorsController
         });
 
         return $answer + $this->ruleMeta($answer['data']['rules'], $account);
+    }
+
+    /**
+     * Send every visitor of a rule to one of its destinations: its weight
+     * becomes SplitTestWinner::WINNER_WEIGHT and the others' 0. Nothing is
+     * removed, so setting the weights again undoes it. $check is handed the
+     * rule as the locks found it, and throws to refuse.
+     *
+     * @param callable(array<string, mixed>): void $check
+     */
+    public function sendRuleTo(int $rotatorId, int $ruleId, int $destinationId, callable $check): void
+    {
+        $this->transaction(function () use ($rotatorId, $ruleId, $destinationId, $check): void {
+            $this->lockRotator($rotatorId);
+            $this->lockRule($rotatorId, $ruleId);
+            foreach ($this->get($rotatorId)['data']['rules'] as $rule) {
+                if ((int) $rule['id'] !== $ruleId) {
+                    continue;
+                }
+                $check($rule);
+                if (!in_array($destinationId, array_map('intval', array_column($rule['redirects'], 'id')), true)) {
+                    throw new NotFoundException('Destination not found for rule');
+                }
+                $stmt = $this->prepare(
+                    'UPDATE 202_rotator_rules_redirects AS rr
+                       JOIN 202_rotator_rules AS ru ON ru.id = rr.rule_id
+                       JOIN 202_rotators AS ro ON ro.id = ru.rotator_id
+                        SET rr.weight = IF(rr.id = ?, ?, 0)
+                      WHERE rr.rule_id = ? AND ro.id = ? AND ro.user_id = ?'
+                );
+                $this->bind($stmt, 'iiiii', $destinationId, SplitTestWinner::WINNER_WEIGHT, $ruleId, $rotatorId, $this->userId);
+                $this->execute($stmt, 'Failed to update the rule\'s weights');
+                $stmt->close();
+
+                return;
+            }
+            throw new NotFoundException('Rule not found for rotator');
+        });
     }
 
     /**

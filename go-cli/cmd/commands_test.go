@@ -161,7 +161,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // The combined Offer Pools, MCP install, and Maxx experiment catalog uses 39,523 bytes.
 // With offer experiments the brief list measures 40,487 bytes.
 // Raised to 40,900 when 1.9.81 merged on top, bringing it to 40,809.
-const briefCatalogBudget = 40900
+// The two send-to-winner commands bring it to 41,031.
+const briefCatalogBudget = 41031
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

@@ -11121,6 +11121,70 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /rotators/{id}/rules/{ruleId}/split-test/winner:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Rotators, Reports]
+      summary: Send every visitor of a rule to the destination that won
+      description: >-
+        Sets the winning destination's weight to 100 and the rule's others to 0,
+        once the rule's split test is certain (`send_to_winner.available`).
+        Nothing is removed: the answer lists each weight as it was (`from`),
+        and setting those again undoes it. The body says what its sender
+        was shown (`send_to_winner` of the GET). The test is worked out again
+        from the clicks as they are now, and a `409` changes nothing and
+        says why in its message (`details.reason`): `split_changed` (the
+        split is not the one shown, compared once more under its lock),
+        `not_certain` (the result is no longer certain, or another version
+        earns more) or `other_winner`. `?dry_run=1` answers what the weights
+        would become and writes nothing. Stageable (`?staged=1`): the
+        proposal is decided again when it is applied. Needs write scope on
+        `rotators`, read scope on `reports`, and a role that may use Setup.
+      operationId: sendRotatorRuleToWinner
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [winner, state]
+              properties:
+                winner: {type: integer, description: "The destination's id (send_to_winner.winner_id)"}
+                time_from:
+                  oneOf: [{type: integer}, {type: string}]
+                  description: The time_from the test was read with, when it was read from a later day
+                state:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The send_to_winner.state the decision was made on
+      responses:
+        "200":
+          description: The weights as they were and as they are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestSent"
+        "403":
+          description: The key lacks a scope, or its role may not use Setup.
+        "404":
+          description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "409":
+          description: Nothing was changed; `details.reason` is `split_changed`, `not_certain` or `other_winner`.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /rotators/{id}/rules/{ruleId}/test-plan:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -22870,6 +22934,62 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /landing-pages/{id}/split-test/winner:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Landing Pages, Reports]
+      summary: Show every visitor of a landing page the variant that won
+      description: >-
+        Sets the winning variant's weight to 100 and the page's others to 0,
+        once the page's split test is certain (`send_to_winner.available`).
+        Nothing is removed: the answer lists each weight as it was (`from`),
+        and setting those again undoes it. The body says what its sender
+        was shown (`send_to_winner` of the GET). The test is worked out again
+        from the clicks as they are now, and a `409` changes nothing and
+        says why in its message (`details.reason`): `split_changed` (the
+        split is not the one shown, compared once more under its lock),
+        `not_certain` (the result is no longer certain, or another version
+        earns more) or `other_winner`. `?dry_run=1` answers what the weights
+        would become and writes nothing. Stageable (`?staged=1`): the
+        proposal is decided again when it is applied. Needs write scope on
+        `landing_pages`, read scope on `reports`, and a role that may use Setup.
+      operationId: sendLandingPageToWinner
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [winner, state]
+              properties:
+                winner: {type: string, description: "The variant's name (send_to_winner.winner)"}
+                state:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The send_to_winner.state the decision was made on
+      responses:
+        "200":
+          description: The weights as they were and as they are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestSent"
+        "403":
+          description: The key lacks a scope, or its role may not use Setup.
+        "404":
+          description: The account has no such landing page, or the page has no split test.
+        "409":
+          description: Nothing was changed; `details.reason` is `split_changed`, `not_certain` or `other_winner`.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/test-plan:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -30668,6 +30788,26 @@ components:
             visitors_per_day: {type: string, enum: [measured, given]}
         plan: {$ref: "#/components/schemas/TestPlan"}
         notes: {type: array, items: {type: string}}
+    SplitTestSent:
+      type: object
+      properties:
+        dry_run: {type: boolean}
+        test: {type: object, description: As SplitTestResult.test}
+        winner: {type: string}
+        winner_id: {type: integer, description: "The winning destination's id (rotator rules)"}
+        weights:
+          type: array
+          description: Every version, with its weight now (from) and after (to)
+          items:
+            type: object
+            properties:
+              id: {type: integer, description: "A destination's id (rotator rules)"}
+              name: {type: string}
+              from: {type: integer}
+              to: {type: integer}
+        result: {type: string, description: The verdict the change rests on}
+        message: {type: string, description: "What was done, with the weights as they were"}
+
     SplitTestResult:
       type: object
       description: >-
@@ -30720,6 +30860,45 @@ components:
               visitors: {type: integer, nullable: true}
               conversions: {type: integer, nullable: true}
               revenue: {type: number, nullable: true}
+              cost: {type: number, nullable: true, description: "What its clicks cost, as the reports show it; null when a visitor's cost was never recorded or its currency is not known"}
+              profit_per_visitor: {type: number, nullable: true, description: "Revenue less cost, per visitor; null when either is not known or they are in different currencies"}
+        profit:
+          type: object
+          description: >-
+            Which version leads by profit per visitor so far. No certainty is
+            given for it: the verdict is about the conversion rate.
+          properties:
+            currency: {type: string, nullable: true}
+            leader: {type: string, nullable: true, description: The version that earns the most per visitor after its costs; null when a version's profit is not known or two are level}
+            ahead_by: {type: number, nullable: true, description: Its profit per visitor less the next version's}
+            note: {type: string, nullable: true, description: Why profit per visitor is not known}
+            summary: {type: string}
+        send_to_winner:
+          type: object
+          description: >-
+            Whether every visitor can be sent to the winner now (POST the
+            same path with /winner). Offered when the verdict is winner or
+            control for the test as it stands: read without filters,
+            confidence, mde, control or another window (a rotator rule may be
+            read from a later time_from). Not offered when another version
+            leads by profit per visitor, or by revenue per visitor where
+            profit is not known.
+          properties:
+            available: {type: boolean}
+            winner: {type: string, nullable: true}
+            winner_id: {type: integer, nullable: true, description: "The winning destination's id (rotator rules)"}
+            state: {type: string, description: "Which split this is; send it back with the winner"}
+            reason: {type: string, nullable: true, description: Why it is not offered}
+            weights:
+              type: array
+              description: Every version, with its weight now, and what sending everyone to the winner would make it (to; absent when it is not offered)
+              items:
+                type: object
+                properties:
+                  id: {type: integer, description: "A destination's id (rotator rules)"}
+                  name: {type: string}
+                  from: {type: integer}
+                  to: {type: integer}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
         counted_from:
           type: integer

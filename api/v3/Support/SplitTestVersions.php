@@ -9,6 +9,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
+use Prosper202\Rotator\RuleDestination;
 use Prosper202\Setup\LandingPageSplitTest;
 
 /**
@@ -24,8 +25,8 @@ use Prosper202\Setup\LandingPageSplitTest;
  *    records it as its rule_redirect_id.
  *
  * Each answer is the test (`test`), its versions in Setup's order (`name`,
- * `weight`, a rule's destinations their `id`, and `key`, the value `group`
- * reads for it), and the SQL that reads them from 202_dataengine `de`:
+ * `weight`, a rule's destinations their `id` and whether a visitor can be
+ * sent there (`usable`), and `key`, the value `group` reads for it), and the SQL that reads them from 202_dataengine `de`:
  * `from`, the test's own clicks (`where`, `binds`, `types`) and the
  * narrowing to clicks that reached a version (`in`), whose figures are
  * grouped by `group`, a version's `key` bound as `key_type`. clicks() and
@@ -35,7 +36,7 @@ use Prosper202\Setup\LandingPageSplitTest;
  * window's start there, since clicks split another way are no sample of
  * this split, and `weights_known` says whether that was possible.
  *
- * @phpstan-type Version array{id?: int, name: string, weight: int, key: string}
+ * @phpstan-type Version array{id?: int, name: string, weight: int, key: string, usable?: bool}
  * @phpstan-type Sql array{where: list<string>, binds: list<int|string>, types: string}
  * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql, set_at: ?int, weights_known: bool}
  */
@@ -141,8 +142,8 @@ final class SplitTestVersions
         // destination's own name, else its campaign's or page's (the
         // account's only), else its URL.
         $stmt = $this->prepare(
-            'SELECT rr.id, rr.weight, rr.name, rr.redirect_url, rr.auto_monetizer,
-                    ca.aff_campaign_name, lp.landing_page_nickname
+            'SELECT rr.id, rr.weight, rr.name, rr.redirect_url, rr.auto_monetizer, rr.redirect_campaign, rr.redirect_lp,
+                    ca.aff_campaign_id, ca.aff_campaign_name, lp.landing_page_id, lp.landing_page_nickname
                FROM 202_rotator_rules_redirects AS rr
                LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rr.redirect_campaign AND ca.user_id = ?
                LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rr.redirect_lp AND lp.user_id = ?
@@ -185,7 +186,8 @@ final class SplitTestVersions
             $taken[$name] = true;
             // A weight is read as getSplitTestValue() reads it: a number, else 0.
             $weight = is_numeric($d['weight']) ? (int) $d['weight'] : 0;
-            $versions[] = ['id' => $id, 'name' => $name, 'weight' => max(0, $weight), 'key' => (string) $id];
+            $versions[] = ['id' => $id, 'name' => $name, 'weight' => max(0, $weight), 'key' => (string) $id,
+                'usable' => RuleDestination::isUsable($d)];
         }
 
         return [
@@ -227,6 +229,18 @@ final class SplitTestVersions
         [$from] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
 
         return $t['set_at'] !== null && ($from === null || $from < $t['set_at']) ? $t['set_at'] : null;
+    }
+
+    /**
+     * What the test's clicks cost, over the window as span() reads it.
+     *
+     * @param array<string, mixed> $params
+     */
+    public function cost(array $params, ?int $countedFrom): SplitTestCost
+    {
+        [$from, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+
+        return SplitTestCost::over(new Connection($this->db), $this->userId, $countedFrom ?? $from, $to);
     }
 
     /**

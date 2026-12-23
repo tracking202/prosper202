@@ -85,6 +85,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         'setDefaultAndRules' => 'checked',
         'delete' => 'removes the redirector with its rules, criteria and destinations',
         'deleteRule' => 'removes one rule with its criteria and destinations',
+        'sendRuleTo' => 'sets the weights of a stored rule\'s own destinations, 100 for one and 0 for the rest, and no other column',
     ];
 
     public function testEveryFileThatWritesARuleIsListed(): void
@@ -159,6 +160,10 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             public function deleteRule(): void
             {
                 $this->db->query('DELETE FROM 202_rotator_rules WHERE id = 1');
+            }
+            public function sendRuleTo(): void
+            {
+                $this->db->query('UPDATE 202_rotator_rules_redirects SET weight = 0 WHERE rule_id = 1');
             }
             private function plan(): array
             {

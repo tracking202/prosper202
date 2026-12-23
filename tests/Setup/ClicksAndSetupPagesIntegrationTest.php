@@ -316,7 +316,8 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         self::assertMatchesRegularExpression($verdict, $form);
         self::assertStringContainsString('Chances show once the test has run a week', $form);
         self::assertStringNotContainsString('chance it converts best', $form, 'a held call quotes no chance');
-        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num">70</td>\s*<td class="num">20</td>'
+        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num"><span class="text-body-secondary">not known</span></td>'
+            . '\s*<td class="num">70</td>\s*<td class="num">20</td>'
             . '\s*<td class="num">15</td>\s*<td class="num">75.00%</td>'
             . '\s*<td class="num">–</td>\s*<td class="num">–</td>~', $form);
 

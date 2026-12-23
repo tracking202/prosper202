@@ -161,6 +161,56 @@ ranges, the call and the plan are the app's own: the checker's flat prior
 and fixed-sample test call differences that are not there when a test is
 read every day.
 
+## Which version earns the most
+
+Beside the conversion rate, each version shows its **profit per visitor**:
+what its clicks earned less what they cost, divided by its visitors, with
+the version ahead named (`versions[].cost`, `versions[].profit_per_visitor`
+and `profit` in the API). The cost is the one your reports show for the same
+clicks: the share of an ad platform's bill where spend was imported, else
+the click's own CPC.
+
+A version's profit is **not known**, never 0, when:
+
+- some of its visitors have no cost recorded (free traffic is not told apart
+  from a cost nobody entered);
+- its revenue is not in one currency, or not in the currency of the costs;
+- the account's currency changed after the test's first visitor, or spend
+  was imported in another currency while it ran.
+
+With one version's profit not known no version is said to lead. Only the
+conversion rate is tested for certainty: the profit is what the test has
+seen so far.
+
+## Send everyone to the winner
+
+When the result is certain (the verdict is `winner` or `control`, at 95%
+however often you looked), **Setup › Landing Pages** and **Setup ›
+Redirector** show a button, **Send everyone to** the winner, with the weights
+it changes. It sets the winner's weight to 100 and the others' to 0, for the
+very next visitor. Nothing is removed. The message afterwards lists the
+weights as they were; set them again to go back.
+
+The button is not offered while another version earns more per visitor (by
+revenue, where profit is not known): which matters more is yours to say, and
+you can set the weights yourself.
+
+The result is worked out again when you press it. If it is no longer
+certain, or the weights, the destinations or the rule were changed since the
+page was opened, nothing is changed and the page says so.
+
+A redirector rule's weight changes are not recorded, so its results count
+every visitor the rule ever had. If its weights changed, open **Advanced**
+and count from the day after. Pick that day by when the weights changed,
+never by which day makes a result look better.
+
+The same is `POST /landing-pages/{id}/split-test/winner` and
+`POST /rotators/{id}/rules/{ruleId}/split-test/winner` (with `dry_run` and
+`staged`), `p202 landing-page send-to-winner` and `p202 rotator
+send-to-winner`, and the MCP tools `landing_page_send_to_winner` and
+`rotator_send_to_winner`. A request carries the `state` of the split its
+sender was shown, from `send_to_winner` in the split test's answer.
+
 ## Planning a test
 
 **Analyze › Test Planner** says how big a test has to be before it starts:

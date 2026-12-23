@@ -23,7 +23,9 @@ const splitTestLong = "For each version, the chance it really converts best and 
 	"chance it beats the control, and a sequential test that stays right however often the test is read;\n" +
 	"a sample ratio mismatch check (did traffic split as the weights say); how many more clicks and days\n" +
 	"would find the smallest difference worth finding; and, when the versions earned in one currency,\n" +
-	"revenue per click compared the same way. verdict.summary says it in one sentence. No call is made\n" +
+	"revenue per click compared the same way. verdict.summary says it in one sentence; profit says which\n" +
+	"version earns the most per visitor after its costs, where those are known, and send_to_winner whether\n" +
+	"every visitor can be sent to the winner (the send-to-winner command). No call is made\n" +
 	"before the test has run a week and has 30 conversions a version between them, and the summary of\n" +
 	"a held call quotes no chance.\n\n" +
 	"A version is the clicks that reached it in the window; a version with weight 0 is listed and not\n" +

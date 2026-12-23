@@ -171,7 +171,8 @@ foreach ($rule_row as $rule) {
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
                     AND lp.user_id = '" . $user_id . "'
 				WHERE rule_id='".$mysql['rule_id']."'"; 
-		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql);
+		// Uncached, as in offrtr.php: new weights take the next visitor.
+		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql, 0);
 		$redirects = [];
 		$redirect_values = [];
 

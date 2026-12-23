@@ -66,6 +66,13 @@ const splitTestNote = "The verdict's summary says what the test found in one sen
 var splitTestWords = []string{"split test", "a/b test", "ab test", "which variant is winning", "statistical significance",
 	"chance to beat control", "sample ratio mismatch", "how long to run the test", "is the test done"}
 
+// sendToWinnerNote is what a model needs before it ends a split test.
+const sendToWinnerNote = "Read the test first: send_to_winner names the winner and the state, and why when none is offered. Call with dry_run: true and show the user the weights."
+
+// sendToWinnerWords are the tasks the send-to-winner tools are found by.
+var sendToWinnerWords = []string{"send everyone to the winner", "end the split test", "stop the split test", "pick the winner", "keep the winning variant",
+	"drop the losing version"}
+
 // testPlanNote is what a model needs to read a test plan's answer.
 const testPlanNote = "Rates are fractions (0.032 is 3.2%); status is ok, warn (over 4 weeks) or bad (over 8); planned_end is when it can stop."
 
@@ -101,6 +108,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "rotator_split_test", Command: []string{"rotator", "split-test"}, Title: "Read a rotator rule's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},
+	// Ending one: every visitor to the version that won.
+	{Name: "landing_page_send_to_winner", Command: []string{"landing-page", "send-to-winner"}, Title: "Send a landing page's visitors to the variant that won", Kind: mcpUpdate,
+		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Required: []string{"winner"}, Note: sendToWinnerNote, Words: sendToWinnerWords},
+	{Name: "rotator_send_to_winner", Command: []string{"rotator", "send-to-winner"}, Title: "Send a rotator rule's visitors to the destination that won", Kind: mcpUpdate,
+		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Required: []string{"winner"}, Note: sendToWinnerNote,
+		Words: sendToWinnerWords},
 	// Test plans: how big a split test has to be (TestSizing), from given figures or from a test's own traffic.
 	{Name: "landing_page_test_plan", Command: []string{"landing-page", "test-plan"}, Title: "Size a landing page's split test from its clicks", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: testPlanOmit, Note: testPlanNote, Words: testPlanWords},
