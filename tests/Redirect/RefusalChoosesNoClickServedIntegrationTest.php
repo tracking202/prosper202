@@ -472,4 +472,27 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         $this->fire('gpb.php?amount=5&subid=' . substr($told, strpos($told, '=') + 1));
         self::assertSame([], self::conversions());
     }
+
+    /** p202.track()'s request, whose click is found by the page's own visitor id. */
+    public function testAnEventOfARequestThatRefusesIsNotStored(): void
+    {
+        $visitor = str_repeat('7a', 16);
+        $page = (string) (self::ADVANCED_PAGE + self::PUBLIC);
+        $this->pageview('&p202lpid=' . $visitor);
+        $send = function (string $id, string $query = '', array $headers = []) use ($visitor, $page): int {
+            return $this->visit('static/event.php' . $query, [], $headers, http_build_query(
+                ['lpip' => $page, 'p202lpid' => $visitor, 'event_id' => $id, 'name' => 'signup']
+            ))['status'];
+        };
+        $events = static fn (): array => array_column(self::$db->query('SELECT event_id FROM 202_goal_events WHERE user_id = '
+            . self::OWNER . ' ORDER BY event_id')->fetch_all(), 0);
+        try {
+            self::assertSame([204, 204], [$send('gpc', '', ['Sec-GPC: 1']), $send('url', '?p202_consent=0')]);
+            self::assertSame([], $events());
+            self::assertSame([202, 202], [$send('silent'), $send('yes', '?p202_consent=1')]);
+            self::assertSame(['silent', 'yes'], $events());
+        } finally {
+            self::q('DELETE FROM 202_goal_events WHERE user_id = ' . self::OWNER);
+        }
+    }
 }
