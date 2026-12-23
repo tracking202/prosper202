@@ -34,9 +34,11 @@ var sessionTarget string
 const rootLong = "p202 is a command-line tool for managing a Prosper202 tracking instance.\n" +
 	"Designed for both human operators and AI agents.\n\n" +
 	"Finding a command: `p202 commands --brief` lists every command on one line with\n" +
-	"the web UI page it does (about 6,000 tokens; an agent reads it and chooses).\n" +
+	"the web UI page it does (about 10,000 tokens; an agent reads it and chooses).\n" +
 	"`p202 search <what you want to do>` ranks commands, flags and flag values by your\n" +
-	"words; `p202 commands --json` lists every command and flag (with allowed values)."
+	"words; `p202 commands --json` lists every command and flag (with allowed values)\n" +
+	"and is about 1 MB: read one group with `p202 commands report --json`, or one\n" +
+	"command with --help."
 
 var rootCmd = &cobra.Command{
 	Use:           "p202",

@@ -149,7 +149,7 @@ var commandsCmd = &cobra.Command{
 		"flags are listed once under global_flags. Name a command to list only its subtree.\n\n" +
 		"--brief is the catalog an agent reads to choose a command: every command on one\n" +
 		"line (its path, summary and the web UI page it does, with that page's command line),\n" +
-		"and the pages no command does; about 6,000 tokens. It prints as text even where an\n" +
+		"and the pages no command does; about 10,000 tokens. It prints as text even where an\n" +
 		"agent would get JSON by default; --json gives it as JSON. Then `p202 <command> --help`\n" +
 		"for the flags. To rank commands by your words instead, use `p202 search <words>`.",
 	Example: "  p202 commands --brief\n  p202 commands --json\n  p202 commands report\n  p202 commands --quiet",
@@ -201,7 +201,7 @@ type briefElsewhere struct {
 // model given only this catalog chose the right command first for all 30,
 // where the best keyword search found 16; on 36 tasks an agent phrased, 34
 // against 27 (search_rank.go). At this CLI's
-// size the catalog costs about 6,000 tokens, where `commands --json` is
+// size the catalog costs about 10,000 tokens, where `commands --json` is
 // about 120,000; Cloudflare's cf, at 2,900 commands, cannot hand an agent
 // its catalog, which is why it searches.
 func writeBriefCatalog(w io.Writer, tree commandTree) error {
