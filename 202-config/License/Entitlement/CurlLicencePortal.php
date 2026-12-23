@@ -33,14 +33,19 @@ final class CurlLicencePortal implements LicencePortal
     private const string DOCUMENTS = '/api/v2/entitlements/documents';
 
     #[\Override]
-    public function issue(#[\SensitiveParameter] string $key, string $installId, string $trackingDomain, string $version): PortalAnswer
-    {
+    public function issue(
+        #[\SensitiveParameter] string $key,
+        string $installId,
+        string $trackingDomain,
+        string $version,
+        bool $reissue = false,
+    ): PortalAnswer {
         $answer = $this->send(self::ISSUE, http_build_query([
             'key' => $key,
             'install_id' => $installId,
             'tracking_domain' => $trackingDomain,
             'p202_version' => $version,
-        ]));
+        ] + ($reissue ? ['reissue' => '1'] : [])));
 
         return is_string($answer) ? PortalAnswer::noAnswer($answer) : PortalAnswer::toIssue(...$answer);
     }

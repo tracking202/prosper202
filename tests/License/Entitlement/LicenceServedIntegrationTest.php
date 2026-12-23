@@ -288,6 +288,27 @@ final class LicenceServedIntegrationTest extends TestCase
         }
     }
 
+    /** An upgraded customer who never saved a tracking domain: nothing to be licensed for, and nothing lost. */
+    public function testAPayingCustomerWithNoTrackingDomainKeepsWhatTheyHad(): void
+    {
+        self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = 1");
+        try {
+            $this->answered(time() - 86400 * 25);
+            self::assertSame(200, self::api('GET', '/campaigns')[0]);
+            $jar = $this->signIn();
+            self::assertSame(200, self::call('GET', '/202-account/administration.php', $jar)[0]);
+            [, , $page] = self::call('GET', '/202-account/licence.php', $jar);
+            self::assertStringContainsString('No tracking domain is saved', $page);
+            $asked = count(self::$portal?->requests() ?? []);
+            [$status, $answer] = self::api('POST', '/system/licence/renew', []);
+            self::assertSame(409, $status);
+            self::assertStringContainsString('No tracking domain is saved', $answer['message']);
+            self::assertCount($asked, self::$portal?->requests() ?? [], 'and the portal is not asked');
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_tracking_domain = '" . Vectors::DOMAIN . "' WHERE user_id = 1");
+        }
+    }
+
     public function testAskingThePortalOverTheApi(): void
     {
         if (self::$portal === null) {

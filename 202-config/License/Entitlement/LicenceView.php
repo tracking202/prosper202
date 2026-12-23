@@ -82,7 +82,12 @@ final class LicenceView
                 : 'It renews by itself while the cron job runs and this server can reach my.tracking202.com. Otherwise'
                     . ' install a new licence file before then.'],
             Standing::Grace => [$class . '. The licence ran out on ' . $ends . ' and still works until ' . $worksUntil . '.', $getOne],
-            Standing::Expired => ['The licence ran out on ' . $ends . '.', $getOne],
+            Standing::Expired => $state->endedByTheClock() ? [
+                'The licence stopped because this server\'s clock was ahead.',
+                'It is good until ' . $ends . ', and the clock has already read ' . self::day($state->now) . '. Check that the'
+                    . ' clock is right now. ' . ($tenant ? $getOne : 'The cron job then asks my.tracking202.com for a licence to'
+                    . ' replace it by itself, or ask on Account › Licence. If this server cannot reach it, write to ' . $askWho . '.'),
+            ] : ['The licence ran out on ' . $ends . '.', $getOne],
         };
     }
 }

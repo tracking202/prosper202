@@ -63,12 +63,18 @@ final class FakePortal
     }
 
     /** The licence the portal answers a good request with, and the documents it gives anyone. */
-    public function issues(string $licence, ?string $revocations = null, ?int $renewAfter = null): void
+    public function issues(string $licence, ?string $revocations = null, ?int $renewAfter = null, string $as = 'issue'): void
     {
         $documents = ['key_document' => Vectors::lastingDocument(), 'revocations' => $revocations];
-        $this->write('issue', ['code' => 200, 'msg' => 'Entitlement issued', 'entitlement' => $licence] + $documents
+        $this->write($as, ['code' => 200, 'msg' => 'Entitlement issued', 'entitlement' => $licence] + $documents
             + ['renew_after' => $renewAfter ?? Vectors::claims($licence)['iat'] + 17 * Vectors::DAY]);
         $this->write('documents', ['code' => 200] + $documents);
+    }
+
+    /** The licence it mints when asked for one with reissue=1, at most once in 24 hours. */
+    public function wouldReissue(string $licence): void
+    {
+        $this->issues($licence, as: 'reissue');
     }
 
     /** Every request answered $status with $body; null undoes it. */

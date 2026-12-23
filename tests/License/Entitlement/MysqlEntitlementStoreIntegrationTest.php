@@ -113,6 +113,8 @@ final class MysqlEntitlementStoreIntegrationTest extends TestCase
         self::assertSame('false', $paid('clickserver', null));
         self::assertSame('false', $paid('clickserver', $now - 86400), 'the free licence is the newer word');
         self::assertSame('true', $paid('clickserver', $now - 60), 'bought since');
+        self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = 1");
+        self::assertSame('true', $paid('', $now - 86400), 'no tracking domain to be licensed for: the service\'s answer, as before');
     }
 
     /**
@@ -188,6 +190,38 @@ final class MysqlEntitlementStoreIntegrationTest extends TestCase
 
         self::assertSame('', $this->cronRenewal(), 'the next run has nothing to ask');
         self::assertCount(count($asked), $portal->requests());
+    }
+
+    /** The clock jumped past the licence's end and was set right: the portal mints one to replace it, over the wire. */
+    public function testALicenceTheClockEndedIsReplacedThroughThePortal(): void
+    {
+        require_once dirname(__DIR__, 3) . '/202-config/version.php';
+        $portal = $this->portal();
+        $now = time();
+        $portal->issues($held = $this->token($now - 2 * 86400));
+        $this->cronRenewal();
+        self::assertSame($held, $this->store()->read()->entitlement);
+        $ahead = new InstallLicence(self::requireScratch(), $this->store(), Vectors::roots(), null, static fn (): int => $now + 60 * 86400);
+        self::assertSame(Standing::Expired, $ahead->state()->standing);
+        self::assertTrue($this->licence()->state()->endedByTheClock());
+        $portal->wouldReissue($new = $this->token($now));
+
+        self::q('UPDATE 202_licence_entitlement SET last_attempt_at = last_attempt_at - 3600');
+        self::assertStringContainsString('Licence: The licence is installed.', $this->cronRenewal());
+        $asked = $portal->requests();
+        parse_str(end($asked)['body'], $form);
+        self::assertSame('1', $form['reissue'] ?? null);
+        self::assertSame($new, $this->store()->read()->entitlement);
+        self::assertSame(Standing::Licensed, $this->licence()->state()->standing);
+        self::assertSame('', $this->cronRenewal(), 'and asks no more');
+
+        // Again within the day: the portal gives the one it minted, and the state stays true.
+        $ahead->state();
+        $portal->wouldReissue($this->token($now + 1));
+        self::q('UPDATE 202_licence_entitlement SET last_attempt_at = last_attempt_at - 3600');
+        self::assertStringContainsString('already installed', $this->cronRenewal());
+        self::assertSame($new, $this->store()->read()->entitlement);
+        self::assertTrue($this->licence()->state()->endedByTheClock());
     }
 
     /** @return iterable<string, array{int, string}> */

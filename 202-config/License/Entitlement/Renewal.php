@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\License\Entitlement;
 
 /**
- * Asks the portal for this install's licence: from the cron job's hourly
- * tier when it is time, and when an administrator asks. Never on the click
+ * Asks the portal for this install's licence: from the cron job when it is
+ * time, and when an administrator asks. Never on the click
  * path and never while a page waits, save the page the person asked on.
  *
  * Nothing that goes wrong here ends a held licence: no answer, an error page
@@ -120,27 +120,47 @@ final class Renewal
     {
         $key = $ask === 'issue' ? ($this->key)() : '';
         $answer = $ask === 'issue'
-            ? $this->portal->issue($key, (string) $state->identity?->subject, (string) $state->identity?->trackingDomain, $this->version)
+            ? $this->portal->issue(
+                $key,
+                (string) $state->identity?->subject,
+                (string) $state->identity?->trackingDomain,
+                $this->version,
+                $state->endedByTheClock()
+            )
             : $this->portal->documents();
         $clock = ($this->clock)();
+        $daily = self::untilDaily((string) $state->identity?->subject, $clock);
         if ($answer->bundle === null) {
             $refused = $answer->kind === PortalAnswer::REFUSED;
             // The portal's words are its own: they may repeat the key.
             $message = $key === '' ? $answer->message : str_replace($key, '[key]', $answer->message);
 
-            return $this->done($answer->kind, $message, $clock + ($refused ? self::DAILY : self::WHILE_FAILING));
+            return $this->done($answer->kind, $message, $clock + ($refused ? $daily : self::WHILE_FAILING));
         }
         $taken = ($this->take)($answer->bundle);
         if ($taken->refused()) {
             return $this->done(self::NO_ANSWER, $taken->message, $clock + self::WHILE_FAILING);
         }
         if ($ask === 'documents') {
-            return $this->done(self::CHECKED, $taken->message, $clock + self::DAILY);
+            return $this->done(self::CHECKED, $taken->message, $clock + $daily);
         }
         $after = ($this->state)();
-        $wait = $after->renewAfter() === null ? self::DAILY : $after->renewAfter() - $after->now;
+        $wait = $after->renewAfter() === null ? $daily : $after->renewAfter() - $after->now;
 
-        return $this->done(self::RENEWED, $taken->message, $clock + max(self::WHILE_FAILING, min(self::DAILY, $wait)));
+        return $this->done(self::RENEWED, $taken->message, $clock + max(self::WHILE_FAILING, min($daily, $wait)));
+    }
+
+    /**
+     * Seconds until this install's own time of day, at least an hour off: a
+     * daily request goes at a time drawn from the install's id, so that not
+     * every install asks at once.
+     */
+    public static function untilDaily(string $subject, int $clock): int
+    {
+        $own = (int) hexdec(substr(hash('sha256', 'p202-licence-daily:' . $subject), 0, 8)) % self::DAILY;
+        $wait = (($own - $clock) % self::DAILY + self::DAILY) % self::DAILY;
+
+        return $wait < self::WHILE_FAILING ? $wait + self::DAILY : $wait;
     }
 
     /** @return array{outcome: string, message: string} */

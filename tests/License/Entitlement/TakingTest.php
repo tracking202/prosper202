@@ -130,6 +130,23 @@ final class TakingTest extends TestCase
         self::assertSame(Vectors::document(), $renewed->held->keyDocument);
     }
 
+    /** A licence and a list signed by a key only the refused document lists are refused with it. */
+    public function testNothingThatDependsOnARefusedKeyDocumentIsTaken(): void
+    {
+        $held = $this->take(new Held(), Vectors::licence(self::NOW))->held;
+        $forged = Vectors::sign('p202-key-document+jws', Vectors::claims(Vectors::document('after_rotation')), 'other_root');
+        $taken = $this->take(
+            $held,
+            Vectors::licence(self::NOW + 5, [], 'licence_2'),
+            $forged,
+            Vectors::revocationsAt(self::NOW + 5, [Vectors::claims((string) $held->entitlement)['jti']], 'licence_2')
+        );
+        self::assertTrue($taken->refused());
+        self::assertStringContainsString('key document was refused too', $taken->message);
+        self::assertEquals($held, $taken->held);
+        self::assertTrue($this->state($taken->held)->admits());
+    }
+
     public function testAWithdrawnLicenceIsRevokedAndNotReplacedByAnOlderList(): void
     {
         $pro = Vectors::entitlement('pro install')['token'];

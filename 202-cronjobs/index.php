@@ -83,6 +83,11 @@ function getDatabaseConnection(): mysqli
         ClearOldClicks();
     }
 
+    // The signed licence, renewed at its time and at most hourly while
+    // failing. Not in the hourly tier: that runs on the hour everywhere, and
+    // every install would ask at once.
+    RenewLicence();
+
     // The cron job's last run, which Account › Settings, health.php, the
     // /system routes and `p202 system cron` read: a scheduler's run that held
     // the lock and got through its tiers (a tier statement that fails throws past this),
@@ -335,10 +340,6 @@ function RunHourlyCronJob()
         // once a day, a failed one again next hour. After the hour is
         // recorded, as the download above is, since it asks another host.
         RefreshExchangeRates();
-
-        // The signed licence: renewed at its time, at most hourly while
-        // failing. After the hour is recorded, as the fetches above are.
-        RenewLicence();
 
         // The address lists AI assistants' operators publish, which a click
         // naming an assistant is checked against: each a day after its last

@@ -425,8 +425,23 @@ request to my.tracking202.com went. Times are unix seconds.
 
 A signed licence is checked on the server itself, without asking anyone. The
 cron job asks for the next one half way through its life, and at most once an
-hour while that fails; no failure ends the one installed. Clicks, conversions,
-pixels, postbacks and redirects never read it.
+hour while that fails; no failure ends the one installed. Once a day, at a
+time of day of the install's own, it also reads the list of withdrawn
+licences. Clicks, conversions, pixels, postbacks and redirects never read any
+of it.
+
+What the check on the server itself cannot do:
+
+- A licence is judged by the latest time the install has seen, so setting the
+  clock back does not extend one. A clock that once ran past the end of a
+  licence ends it: `state` is `expired`, the headline says the clock was
+  ahead, and the next request asks Tracking202 for a licence to replace it. A
+  server whose clock is frozen altogether is not detected.
+- A licence names a tracking domain. An install that has saved none (Personal
+  Settings, as the first user) is not given one, and stays on its ClickServer
+  API key as before.
+- An install a partner company hosts does not ask for its licence: that company
+  sends it, by the page, the API or the CLI.
 
 `POST /system/licence` installs the licence file my.tracking202.com shows for
 a server that cannot reach it. The body is the file as it is:

@@ -16,6 +16,8 @@ final readonly class LicenceState
         public ?KeyDocument $document = null,
         public ?string $problem = null,
         public ?int $revokedAt = null,
+        /** The system's own time, which $now may be ahead of. */
+        public int $clock = 0,
     ) {
     }
 
@@ -75,7 +77,8 @@ final readonly class LicenceState
             $identity,
             $entitlement,
             $document,
-            revokedAt: $standing === Standing::Revoked ? $revocations?->issuedAt : null
+            revokedAt: $standing === Standing::Revoked ? $revocations?->issuedAt : null,
+            clock: $clock
         );
     }
 
@@ -113,6 +116,16 @@ final readonly class LicenceState
     public function admits(): bool
     {
         return $this->standing === Standing::Licensed || $this->standing === Standing::Grace;
+    }
+
+    /**
+     * Whether only a clock that once ran ahead ended the held licence: it
+     * runs past the time this server gives now, and the latest time seen is
+     * later than that. Then a new one is asked for though this one has life.
+     */
+    public function endedByTheClock(): bool
+    {
+        return $this->standing === Standing::Expired && (int) $this->entitlement?->expiresAt > $this->clock;
     }
 
     /** Whether the held licence includes the Pro-only features now. */

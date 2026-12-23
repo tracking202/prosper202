@@ -11,6 +11,7 @@ use Prosper202\License\Entitlement\Held;
 use Prosper202\License\Entitlement\Identity;
 use Prosper202\License\Entitlement\LicencePortal;
 use Prosper202\License\Entitlement\LicenceState;
+use Prosper202\License\Entitlement\LicenceView;
 use Prosper202\License\Entitlement\PortalAnswer;
 use Prosper202\License\Entitlement\Renewal;
 use Prosper202\License\Entitlement\Standing;
@@ -29,6 +30,8 @@ final class RenewalTest extends TestCase
     private Identity $identity;
     /** @var list<string> */
     private array $asked = [];
+    /** @var list<bool> whether each request for a licence asked for a later one */
+    private array $reissues = [];
     /** @var array{int, string} */
     private array $answer = [500, ''];
     private string $errorLog = '';
@@ -93,17 +96,113 @@ final class RenewalTest extends TestCase
         self::assertCount(3, $this->asked);
     }
 
-    public function testARefusalWaitsADay(): void
+    /** From the first on, once a day at the install's own time. */
+    public function testARefusalWaitsForTheInstallsOwnTimeOfDay(): void
     {
         $this->answer = [404, '{"code":404,"msg":"Key not found"}'];
-        for ($hour = 0; $hour < 48; $hour++) {
-            $this->renewal()->runIfDue();
-            $this->clock += 3600;
+        $at = [];
+        for ($minute = 0; $minute < 4 * 1440; $minute++) {
+            if ($this->renewal()->runIfDue() !== null) {
+                $at[] = $this->clock;
+            }
+            $this->clock += 60;
         }
-        self::assertCount(2, $this->asked);
+        self::assertGreaterThanOrEqual(3600, $at[1] - $at[0]);
+        self::assertLessThanOrEqual(25 * 3600 + 60, $at[1] - $at[0]);
+        self::assertGreaterThanOrEqual(4, count($at));
+        for ($i = 2; $i < count($at); $i++) {
+            self::assertSame(Vectors::DAY, $at[$i] - $at[$i - 1]);
+        }
+        $asked = count($this->asked);
         $this->store->askSoon();
         $this->renewal()->runIfDue();
-        self::assertCount(3, $this->asked, 'a key saved since is asked about at once');
+        self::assertCount($asked + 1, $this->asked, 'a key saved since is asked about at once');
+    }
+
+    /** The day is cut into 24 hours: no hour gets more than a small share of the installs, at any time asked. */
+    public function testInstallsAskAtDifferentTimes(): void
+    {
+        $hours = array_fill(0, 24, 0);
+        for ($i = 0; $i < 2400; $i++) {
+            $wait = Renewal::untilDaily('ins_' . md5((string) $i), Vectors::NOW);
+            self::assertGreaterThanOrEqual(3600, $wait);
+            self::assertLessThan(25 * 3600, $wait);
+            $hours[intdiv((Vectors::NOW + $wait) % Vectors::DAY, 3600)]++;
+        }
+        self::assertGreaterThan(50, min($hours));
+        self::assertLessThan(160, max($hours));
+    }
+
+    /** The daily requests fail into the same hourly limit as the rest: one request an hour, whatever it is for. */
+    public function testAFailedDailyRequestCountsAgainstTheHourlyLimit(): void
+    {
+        $this->hold(Vectors::licence(Vectors::NOW));
+        for ($minute = 0; $minute < 180; $minute++) {
+            $this->renewal()->runIfDue();
+            if ($minute === 90) {
+                // Half way passed meanwhile: a licence is asked for now, still within the limit.
+                $this->store->held = $this->store->held->with(
+                    $this->store->held->entitlement,
+                    $this->store->held->keyDocument,
+                    [],
+                    $this->store->held->lastSeen,
+                    Vectors::NOW + 60
+                );
+            }
+            $this->clock += 60;
+        }
+        self::assertSame(['documents', 'documents', 'issue'], $this->asked);
+    }
+
+    /** A clock that once ran past the licence's end is the one thing that asks for one to replace it. */
+    public function testALicenceOnlyTheClockEndedIsAskedForAgain(): void
+    {
+        $held = Vectors::licence(Vectors::NOW);
+        $this->hold($held);
+        $this->answer = $this->issued($held, Vectors::NOW + 17 * Vectors::DAY);
+        $this->clock += 20 * Vectors::DAY;
+        $this->renewal()->runNow();
+        self::assertSame([false], $this->reissues, 'licensed');
+
+        $this->clock = Vectors::NOW + 40 * Vectors::DAY;
+        self::assertFalse($this->state()->endedByTheClock());
+        $this->renewal()->runNow();
+        self::assertSame([false, false], $this->reissues, 'it did run out');
+
+        $this->clock = Vectors::NOW + 2 * Vectors::DAY;
+        $state = $this->state();
+        self::assertSame(Standing::Expired, $state->standing);
+        self::assertTrue($state->endedByTheClock());
+        self::assertStringContainsString('clock was ahead', LicenceView::of($state)['headline']);
+        self::assertStringContainsString('clock is right now', LicenceView::of($state)['what_to_do']);
+
+        // The portal gives the held one again until it mints: asked hourly, and nothing is lost.
+        $this->clock += 3600;
+        self::assertSame(Renewal::RENEWED, $this->renewal()->runNow()['outcome']);
+        self::assertTrue($this->state()->endedByTheClock());
+        $this->clock += 60;
+        self::assertNull($this->renewal()->runIfDue());
+        $this->clock += 3600;
+        $this->answer = $this->issued($new = Vectors::licence($this->clock), $this->clock + 17 * Vectors::DAY);
+        self::assertSame(Renewal::RENEWED, $this->renewal()->runIfDue()['outcome'] ?? null);
+        self::assertSame([false, false, true, true], $this->reissues);
+        self::assertSame($new, $this->store->held->entitlement);
+        self::assertSame(Standing::Licensed, $this->state()->standing);
+    }
+
+    public function testAnotherInstallsOrARefusedLicenceIsNotAskedForAgain(): void
+    {
+        $this->hold(Vectors::licence(Vectors::NOW));
+        $this->clock += 40 * Vectors::DAY;
+        $this->state();
+        $this->clock -= 38 * Vectors::DAY;
+        self::assertTrue($this->state()->endedByTheClock());
+        $this->identity = Vectors::identity('moved.example.com');
+        $this->renewal()->runNow();
+        $this->identity = Vectors::identity();
+        $this->store->held = $this->store->held->with('x.y.z', $this->store->held->keyDocument, [], $this->store->held->lastSeen, null);
+        $this->renewal()->runNow();
+        self::assertSame([false, false], $this->reissues);
     }
 
     public function testAProLicenceIsRenewedAtItsTimeAndTheListReadDaily(): void
@@ -115,7 +214,9 @@ final class RenewalTest extends TestCase
             $this->answer = $this->issued(null, null);
             $this->renewal()->runIfDue();
         }
-        self::assertSame(['issue' => 1, 'documents' => 16], array_count_values($this->asked));
+        $asked = array_count_values($this->asked);
+        self::assertSame(1, $asked['issue']);
+        self::assertContains($asked['documents'], [15, 16]);
 
         $this->clock = Vectors::NOW + 18 * Vectors::DAY;
         $this->answer = $this->issued($next = Vectors::licence($this->clock), $this->clock + 17 * Vectors::DAY);
@@ -129,7 +230,7 @@ final class RenewalTest extends TestCase
         $free = Vectors::licence(Vectors::NOW, ['license_class' => 'clickserver']);
         $this->answer = $this->issued($free, Vectors::NOW + 17 * Vectors::DAY);
         $this->renewal()->runIfDue();
-        $this->clock += Vectors::DAY;
+        $this->clock += Vectors::DAY + 3600;
         $this->answer = $this->issued(Vectors::licence($this->clock), $this->clock + 17 * Vectors::DAY);
         $this->renewal()->runIfDue();
         self::assertSame(['issue', 'issue'], $this->asked);
@@ -140,7 +241,7 @@ final class RenewalTest extends TestCase
     {
         $this->answer = $this->issued(Vectors::entitlement('pro install')['token'], Vectors::NOW + 17 * Vectors::DAY);
         $this->renewal()->runIfDue();
-        $this->clock += Vectors::DAY;
+        $this->clock += Vectors::DAY + 3600;
         $this->answer = $this->issued(null, null, Vectors::revocations('list'));
         $this->renewal()->runIfDue();
         self::assertSame(Standing::Revoked, $this->state()->standing);
@@ -303,19 +404,21 @@ final class RenewalTest extends TestCase
 
     private function portal(): LicencePortal
     {
-        return new class ($this->asked, $this->answer) implements LicencePortal {
+        return new class ($this->asked, $this->reissues, $this->answer) implements LicencePortal {
             /**
              * @param list<string> $asked
+             * @param list<bool> $reissues
              * @param array{int, string} $answer
              */
-            public function __construct(private array &$asked, private readonly array $answer)
+            public function __construct(private array &$asked, private array &$reissues, private readonly array $answer)
             {
             }
 
             #[\Override]
-            public function issue(string $key, string $installId, string $trackingDomain, string $version): PortalAnswer
+            public function issue(string $key, string $installId, string $trackingDomain, string $version, bool $reissue = false): PortalAnswer
             {
                 $this->asked[] = 'issue';
+                $this->reissues[] = $reissue;
 
                 return PortalAnswer::toIssue(...$this->answer);
             }

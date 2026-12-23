@@ -9,6 +9,8 @@ wrote to --serve-dir.
       200 with issue.json when the key is --key; 404 {"code":404} for another key;
       422 naming the field for an install_id or tracking_domain that is not one;
       200 {"checked":false} when there is no issue.json
+      with reissue=1 and a reissue.json, that one is issued from then on; again within 24 hours
+      it is answered as any other request
   GET  /api/v2/entitlements/documents  documents.json, or {"checked":false}
   override.json {"status":500,"body":"..."} answers both, for the answers the portal never means to give
 
@@ -24,6 +26,7 @@ import re
 import ssl
 import subprocess
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -74,6 +77,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(422, {'code': 422, 'msg': 'tracking_domain is not a domain', 'field': 'tracking_domain'})
         if form.get('key') != self.server.options.key:
             return self._send(404, {'code': 404, 'msg': 'Key not found'})
+        if form.get('reissue') == '1':
+            with LOCK:
+                minted = os.path.join(self.server.options.serve_dir, 'reissue.json')
+                if os.path.exists(minted) and time.time() - self.server.reissued_at >= 86400:
+                    os.replace(minted, os.path.join(self.server.options.serve_dir, 'issue.json'))
+                    self.server.reissued_at = time.time()
         return self._send(200, self._served('issue.json') or unchecked)
 
     def do_POST(self):
@@ -100,6 +109,7 @@ def main():
                         '-addext', 'basicConstraints=critical,CA:TRUE'], check=True, capture_output=True)
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server.options = options
+    server.reissued_at = 0
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)

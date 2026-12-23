@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\License\Entitlement\LicenceView;
+use Prosper202\License\Entitlement\MysqlEntitlementStore;
+use Prosper202\License\Entitlement\Standing;
 use Prosper202\License\InstallLicence;
 use Prosper202\License\MysqlLicenceAnswerStore;
 use Prosper202\License\PaidLicence;
 use Prosper202\License\ShellAccessCache;
+use Tests\License\Entitlement\Vectors;
 
 /**
  * The 1.9.82 -> 1.9.83 rung makes the signed licence's two tables as the
@@ -68,6 +73,17 @@ final class LicenceEntitlementUpgradeIntegrationTest extends TestCase
             null,
             $held->settledUntil()
         ));
+
+        // The same install under a release that has a root, with no tracking domain saved.
+        self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = 1");
+        $held = (new InstallLicence(
+            self::requireScratch(),
+            new MysqlEntitlementStore(new Connection(self::requireScratch())),
+            Vectors::roots()
+        ))->state();
+        self::assertSame(Standing::None, $held->standing);
+        self::assertNull($held->settledUntil(), 'so the answer it had still licenses it');
+        self::assertStringContainsString('No tracking domain is saved', LicenceView::of($held)['what_to_do']);
 
         [$out] = self::upgrade();
         self::assertSame('RETURNED true', $out, 'and runs again');
