@@ -39,6 +39,7 @@ final class RootAbsoluteUrlTest extends TestCase
         '202-config/Links/TrackerLinkCheck.php' => ['/tracking202/redirect/', 'looked for anywhere in a pasted link\'s path'],
         '202-config/Lpo/MaxxClient.php' => ['/api/', 'a path of the hosted service'],
         '202-config/Lpo/PairingClient.php' => ['/api/', 'a path of the hosted service'],
+        'api/legacy/functions.php' => ['/api/', 'the path an audit log entry records'],
         'api/v3/Controllers/AppSchemaController.php' => ['/api/v3/apps/installs', 'the SDK contract: appended to the server URL, base path included'],
         'api/v3/Support/AiWatchers.php' => ['/api/watchers', 'a path of the hosted service'],
         'api/v3/Support/RemoteApiClient.php' => ['/api/v3', 'looked for in, and appended to, another install\'s URL'],

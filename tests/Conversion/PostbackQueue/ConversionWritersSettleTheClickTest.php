@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Conversion\PostbackQueue;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\SourceScan;
 
 /**
  * A conversion is written after the postbacks that wait on its click
@@ -27,7 +28,7 @@ final class ConversionWritersSettleTheClickTest extends TestCase
         $root = dirname(__DIR__, 3);
         $callers = [];
         foreach (['202-config', 'api', 'tracking202', '202-account', '202-cronjobs', 'cli'] as $dir) {
-            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("$root/$dir", \FilesystemIterator::SKIP_DOTS));
+            $files = new \RecursiveIteratorIterator(SourceScan::tree("$root/$dir"));
             foreach ($files as $file) {
                 if ($file->getExtension() !== 'php') {
                     continue;

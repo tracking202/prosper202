@@ -102,10 +102,11 @@ final class AuditTrail
     public static function pageContext(string $script): AuditContext
     {
         $path = '/' . ltrim(mb_scrub($script, 'UTF-8'), '/');
+        $cron = str_starts_with(ltrim($path, '/'), '202-cronjobs/');
         if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg') {
-            return AuditContext::system(basename($path), str_contains($path, '/202-cronjobs/') ? 'cron' : 'cli');
+            return AuditContext::system(basename($path), $cron ? 'cron' : 'cli');
         }
-        if (str_contains($path, '/202-cronjobs/')) {
+        if ($cron) {
             // Pinged by a page or a scheduler: the work is the system's, whoever's browser asked.
             return AuditContext::system($path);
         }

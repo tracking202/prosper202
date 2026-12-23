@@ -132,12 +132,14 @@ final class AuditApiIntegrationTest extends TestCase
                 throw new \RuntimeException('no line');
             });
             foreach ([fn () => $staged->stage('POST', '/aff-networks', ['aff_network_name' => 'b'], null), fn () => $staged->discard($id)] as $act) {
+                $said = null;
                 try {
                     $act();
-                    self::fail('made without its line');
                 } catch (\RuntimeException $e) {
-                    self::assertStringContainsString('no line', $e->getMessage() . ($e->getPrevious()?->getMessage() ?? ''));
+                    $said = $e->getMessage() . ($e->getPrevious()?->getMessage() ?? '');
                 }
+                self::assertNotNull($said, 'made without its line');
+                self::assertStringContainsString('no line', $said);
             }
             $left = $staged->list([])['data'];
             self::assertCount($before, $left);
