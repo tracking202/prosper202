@@ -1106,61 +1106,58 @@ if (!function_exists('_upgrade_fill_click_ad_ids')) {
      * the last 30 days, which is as far back as a postback is matched by one
      * (ClickByAdClickId::LOOKBACK).
      *
-     * The clicks are found by their visit times, in id order: each pass
-     * starts at the lowest id visited in the window above the last pass,
-     * so an old click visited again costs one pass, not a walk of every
-     * click after it. Statements of AdClickIdIndex::BACKFILL_BATCH click ids
-     * each hold the rows they read for a moment, and the click path keeps
-     * writing between them; clicks recorded once the table exists write
-     * their own rows. A click whose transaction began before the table did
-     * wrote none, and may have committed after its ids were read, so the
-     * ids from the last batch below the highest click at the start are read
-     * again at the end. INSERT IGNORE: a re-run writes nothing twice. False
-     * on any failure.
+     * The clicks are found by their visit times. No key serves those alone,
+     * so the table is read once, for the runs of AdClickIdIndex::
+     * BACKFILL_BATCH click ids that hold a click visited in the window, and
+     * one statement fills each run: the work grows with the clicks, and an
+     * old click visited again costs one statement, not a walk of every click
+     * after it. Each statement holds the rows it reads for a moment, and the
+     * click path keeps writing between them; clicks recorded once the table
+     * exists write their own rows. A click whose transaction began before
+     * the table did wrote none, and may have committed after its ids were
+     * read, so the ids from the last batch below the highest click at the
+     * start are read again at the end. INSERT IGNORE: a re-run writes
+     * nothing twice. False on any failure.
      */
     function _upgrade_fill_click_ad_ids(): bool
     {
-        $scalar = static function (string $sql): string|false|null {
+        $column = static function (string $sql): ?array {
             $result = _upgrade_query($sql);
             if (!($result instanceof \mysqli_result)) {
-                return false;
+                return null;
             }
-            $row = $result->fetch_row();
+            $values = array_column($result->fetch_all(MYSQLI_NUM), 0);
             $result->free();
 
-            return is_array($row) && $row[0] !== null ? (string) $row[0] : null;
+            return $values;
         };
         $since = time() - \Prosper202\Click\ClickByAdClickId::LOOKBACK;
         $batch = \Prosper202\Click\AdClickIdIndex::BACKFILL_BATCH;
-        $walk = static function (int $next) use ($scalar, $since, $batch): bool {
-            for ($pass = 0; $pass < 1000000; $pass++) {
-                $first = $scalar('SELECT MIN(click_id) FROM `202_clicks` WHERE click_time >= ' . $since
-                    . ' AND click_id >= ' . $next);
-                if ($first === false) {
+        $fill = static function (int $from) use ($column, $since, $batch): bool {
+            $runs = $column('SELECT DISTINCT click_id DIV ' . $batch . ' AS run FROM `202_clicks`'
+                . ' WHERE click_time >= ' . $since . ' AND click_id >= ' . $from . ' ORDER BY run');
+            if ($runs === null) {
+                return false;
+            }
+            foreach ($runs as $run) {
+                $first = (int) $run * $batch;
+                $sql = \Prosper202\Click\AdClickIdIndex::backfillSql($first, $first + $batch - 1, $since);
+                if (_upgrade_query($sql) === false) {
                     return false;
                 }
-                if ($first === null) {
-                    return true;
-                }
-                $to = (int) $first + $batch - 1;
-                $fill = \Prosper202\Click\AdClickIdIndex::backfillSql((int) $first, $to, $since);
-                if (_upgrade_query($fill) === false) {
-                    return false;
-                }
-                $next = $to + 1;
             }
 
-            return false;
+            return true;
         };
-        $top = $scalar('SELECT MAX(click_id) FROM `202_clicks`');
-        if ($top === false) {
+        $top = $column('SELECT MAX(click_id) FROM `202_clicks`');
+        if ($top === null) {
             return false;
         }
-        if ($top === null) {
+        if (!isset($top[0])) {
             return true; // no click at all
         }
 
-        return $walk(0) && $walk(max(0, (int) $top - $batch + 1));
+        return $fill(0) && $fill(max(0, (int) $top[0] - $batch + 1));
     }
 }
 
