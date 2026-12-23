@@ -460,7 +460,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
 <div class="p202-tiles">
     <?php echo p202_ltv_stat('Lifetime Revenue', p202_ltv_amount($customer['total_revenue'] ?? 0, $customer['currency']),
         ((float) ($customer['refunded_amount'] ?? 0)) > 0 ? p202_ltv_amount($customer['refunded_amount'], $customer['currency']) . ' refunded' : '',
-        '', p202_ltv_others($customer, 'total_revenue')); ?>
+        '', p202_ltv_others($customer, 'total_revenue') . p202_ltv_others($customer, 'refunded_amount', ' refunded')); ?>
     <?php echo p202_ltv_stat('Orders', number_format((int) ($customer['order_count'] ?? 0))); ?>
     <?php echo p202_ltv_stat('Avg Order', p202_ltv_amount(match (true) {
         // The orders are counted in every currency, so revenue in one is not theirs.

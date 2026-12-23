@@ -129,6 +129,48 @@ final class LtvPagesCurrenciesIntegrationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/(?<!\d)(130\.00|25\.00|65\.00)/', $text, 'EUR and USD added');
     }
 
+    /** A sale in dollars refunded in full leaves no revenue in them, and is still said beside the euros refunded. */
+    public function testARefundInAnotherCurrencyIsShown(): void
+    {
+        self::seed('USD');
+        foreach ([[-10, 'EUR'], [-30, 'USD']] as $i => [$amount, $currency]) {
+            self::row('202_revenue_events', ['user_id' => self::USER, 'created_at' => time(), 'event_id' => 971110 + $i, 'customer_id' => self::ANN,
+                'event_type' => 'refund', 'amount' => $amount, 'currency' => $currency, 'occurred_at' => time(), 'source' => 'api']);
+        }
+        self::q('UPDATE 202_customers SET total_revenue = 90, refunded_amount = 40 WHERE customer_id = ' . self::ANN);
+        foreach (['tracking202/ajax/sort_ltv.php' => [], 'tracking202/ajax/ltv_customer.php' => ['customer_id' => (string) self::ANN]] as $page => $query) {
+            $text = self::readPage($page, $query);
+            self::assertStringContainsString('Revenue €90.00 USD 30.00 refunded €10.00 refunded', $text, $page);
+        }
+    }
+
+    /** The synced profile's average is no figure at all, rather than 0, where the customers paid in two currencies. */
+    public function testTheSyncedProfileLeavesOutAnAverageItCannotSay(): void
+    {
+        require_once dirname(__DIR__, 2) . '/202-config/Messaging/OfferProfile.class.php';
+        self::seed('USD');
+        $ltv = self::profileLtv();
+        self::assertArrayNotHasKey('avg_ltv', $ltv);
+        self::assertSame([100.0, 20.0, 1, true], [$ltv['total_revenue'], $ltv['mrr'], $ltv['customers'], $ltv['uses_ltv']]);
+        self::seed('EUR');
+        self::assertSame(130.0, self::profileLtv()['avg_ltv']);
+    }
+
+    /** @return array<string, mixed> */
+    private static function profileLtv(): array
+    {
+        $mode = (string) (self::$db->query('SELECT @@SESSION.sql_mode')->fetch_row()[0] ?? '');
+        self::q("SET SESSION sql_mode = ''"); // as the app's connection has it
+        try {
+            $ltv = \OfferProfile::compute(self::$db, self::USER, time())['ltv'];
+        } finally {
+            self::q("SET SESSION sql_mode = '$mode'");
+        }
+        self::assertNull(\OfferProfile::lastComputeFailed());
+
+        return $ltv;
+    }
+
     /**
      * @dataProvider pages
      * @param array<string, string> $query

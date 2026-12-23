@@ -104,7 +104,7 @@ store them as JSON, not flat key/value pairs.
 
 Money in the profile is in the account's own currency and nothing is converted. Where some of
 it was earned in another currency there is no one figure: `income_30d` and `net_30d` are then
-`null`, and an offer has no `epc`. Read an absent or `null` figure as "not known", never as 0.
+`null`, an offer has no `epc`, and `ltv` no `avg_ltv`. Read an absent or `null` figure as "not known", never as 0.
 
 **Consent-driven variance:** for users who have not granted analytics consent, the client
 **omits `identity.attributes` entirely**. Treat a missing `attributes` key as "no consent",

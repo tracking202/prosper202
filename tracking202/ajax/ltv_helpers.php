@@ -32,18 +32,18 @@ function p202_ltv_amount(mixed $v, ?string $currency): string
 
 /**
  * What $row's other_currencies hold of $sum, as lines under the amount they
- * are not in. TRUSTED HTML, '' for none.
+ * are not in, each ending in $suffix (plain text). TRUSTED HTML, '' for none.
  *
  * @param array<string, mixed> $row
  */
-function p202_ltv_others(array $row, string $sum): string
+function p202_ltv_others(array $row, string $sum, string $suffix = ''): string
 {
     $html = '';
     foreach ($row['other_currencies'] ?? [] as $other) {
         if ((float) ($other[$sum] ?? 0) !== 0.0) {
             $amount = p202_ltv_money($other[$sum]);
             $html .= '<div class="text-secondary text-nowrap">'
-                . p202_ltv_esc($other['currency'] === null ? $amount . ' (no currency recorded)' : $other['currency'] . ' ' . $amount) . '</div>';
+                . p202_ltv_esc(($other['currency'] === null ? $amount . ' (no currency recorded)' : $other['currency'] . ' ' . $amount) . $suffix) . '</div>';
         }
     }
 

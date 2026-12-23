@@ -115,7 +115,8 @@ $inTwoCurrencies = array_filter([$summary, ...$breakdown, ...$cohorts, ...$custo
     <?php echo p202_ltv_stat('Customers', number_format($totalCustomers),
         number_format((int) ($summary['purchasing_customers'] ?? 0)) . ' purchasing'); ?>
     <?php echo p202_ltv_stat('Revenue', p202_ltv_amount($summary['total_revenue'] ?? 0, $currency),
-        p202_ltv_amount($summary['refunded_amount'] ?? 0, $currency) . ' refunded', '', p202_ltv_others($summary, 'total_revenue')); ?>
+        p202_ltv_amount($summary['refunded_amount'] ?? 0, $currency) . ' refunded', '',
+        p202_ltv_others($summary, 'total_revenue') . p202_ltv_others($summary, 'refunded_amount', ' refunded')); ?>
     <?php echo p202_ltv_stat('Orders', number_format((int) ($summary['total_orders'] ?? 0))); ?>
     <?php echo p202_ltv_stat('Avg LTV', p202_ltv_amount($summary['avg_ltv'], $currency)); ?>
     <?php echo p202_ltv_stat('AOV', p202_ltv_amount($summary['aov'], $currency)); ?>

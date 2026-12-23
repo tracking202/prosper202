@@ -228,6 +228,8 @@ final class OfferProfile
 
         // --- LTV account-level aggregates (privacy boundary: aggregates ONLY,
         //     never per-customer rows/names/aliases) ---
+        //     avg_ltv is left out where it is no amount in one currency; the
+        //     block is replaced whole, so no older figure stands in for it.
         $out['ltv'] = ['total_revenue'=>0.0,'mrr'=>0.0,'arr'=>0.0,'customers'=>0,
                        'avg_ltv'=>0.0,'active_subscriptions'=>0,'uses_ltv'=>false];
         try {
@@ -239,10 +241,9 @@ final class OfferProfile
                 'mrr'                  => (float) ($mrr['mrr'] ?? 0),
                 'arr'                  => (float) ($mrr['arr'] ?? 0),
                 'customers'            => (int) ($summary['customers'] ?? 0),
-                'avg_ltv'              => (float) ($summary['avg_ltv'] ?? 0),
                 'active_subscriptions' => (int) ($summary['active_subscriptions'] ?? 0),
                 'uses_ltv'             => ((int) ($summary['customers'] ?? 0)) > 0,
-            ];
+            ] + (isset($summary['avg_ltv']) ? ['avg_ltv' => (float) $summary['avg_ltv']] : []);
         } catch (\Throwable $e) {
             self::$readFailed ??= 'LTV aggregates: ' . $e->getMessage();
         }
