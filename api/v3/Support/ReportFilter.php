@@ -563,7 +563,7 @@ final class ReportFilter
     }
 
     /**
-     * click_id's clicks (Prosper202\Click\ClickId's form); null when absent.
+     * click_id's clicks (an id, or this install's referral token); null when absent.
      *
      * @param array<string, mixed> $params
      * @return non-empty-list<int>|null
@@ -577,7 +577,7 @@ final class ReportFilter
         }
         $ids = [];
         foreach ($values as $item) {
-            $id = \Prosper202\Click\ClickId::parse($item);
+            $id = \Prosper202\Click\ClickRef::plain($item);
             if ($id === null) {
                 throw new ValidationException('Invalid click_id', [
                     'click_id' => $form . '; got ' . self::shown(count($values) > 1 ? $item : $params['click_id']),

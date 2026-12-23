@@ -6204,6 +6204,8 @@ class UPGRADE
             $step_ok = _upgrade_measurement_tables([
                 // Referral signing keys and the signed event ledger (Prosper202\Referral).
                 ...\Prosper202\Database\Tables\ReferralTables::getDefinitions(),
+                \Prosper202\Database\Tables\MiscTables::agentJournal(),
+                \Prosper202\Database\Tables\MiscTables::agentJournal(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

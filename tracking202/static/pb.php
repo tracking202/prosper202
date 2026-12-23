@@ -38,7 +38,7 @@ p202ApplyOwnerPrivacy($aff_campaign_row['user_id'] ?? null);
 p202RequirePostbackAuth($db, $aff_campaign_row['user_id'] ?? null, 'pb');
 
 // An exact positive integer, or nothing: "123.9" must not become click 123.
-$click_id = p202ParseClickId($_GET['subid'] ?? null);
+$click_id = p202ParseSubid($_GET['subid'] ?? null);
 // A PurLink SubID must name this postback's campaign. The signed
 // click-offer-mac form records on its offer, routing the click there in the
 // same transaction, so one that beats the browser's click-out report (or

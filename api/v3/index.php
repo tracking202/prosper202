@@ -148,6 +148,12 @@ if ($path === '/offline-conversions' || str_starts_with($path, '/offline-convers
     exit;
 }
 
+// ─── The key registry (pre-auth) ──────────────────────────────────────
+// Free to ask and to be listed in, when this install serves one.
+if ($path === '/referral/registry' || str_starts_with($path, '/referral/registry/')) {
+    \Api\V3\Support\PublicReferral::registry($path);
+}
+
 $payload = [];
 if (in_array($method, ['POST', 'PUT', 'PATCH'])) {
     // 1 MB, except for a revenue report upload and an account health
@@ -1284,6 +1290,56 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
         }]);
 
+        // ── Agent journal: what agents proposed, changed and tried ────────
+        // Under /reports for the reports scope; an entry can carry revenue.
+        $router->group('/reports/journal', function (Router $r) use ($crud, $payload, $queryParams, $idempotent) {
+            $cls = \Api\V3\Controllers\JournalController::class;
+            $r->get('/export', fn() => $crud($cls)->export($queryParams));
+            $r->get('', fn() => $crud($cls)->list($queryParams));
+            $r->post('', fn() => ['_status' => 201] + $idempotent('reports/journal', $payload, fn() => $crud($cls)->create($payload)));
+            $r->get('/{id}', fn($ctx) => $crud($cls)->get(PathId::of($ctx)));
+            $r->put('/{id}', fn($ctx) => $crud($cls)->update(PathId::of($ctx), $payload));
+            $r->delete('/{id}', fn($ctx) => tap($crud($cls), fn($c) => $c->delete(PathId::of($ctx))));
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
+
+        // ── Referral tokens, claims, receipts and the event ledger ────────
+        // A ledger record holds a click's cost and payout. What the whole
+        // install shares (keys, ledger, witness, registry) asks for an admin.
+        $referralInstall = static function () use ($auth, $db): void {
+            $auth->requireAdmin();
+            $auth->requirePermission($db, 'access_to_settings');
+        };
+        $router->group('/referral', function (Router $r) use ($crud, $payload, $queryParams, $idempotent, $auth, $db, $referralInstall) {
+            $cls = \Api\V3\Controllers\ReferralController::class;
+            $r->get('/settings', fn() => $crud($cls)->settings());
+            $r->put('/settings', function () use ($crud, $cls, $payload, $auth, $db, $referralInstall) {
+                if ($cls::changesInstall($payload)) {
+                    $referralInstall();
+                }
+                if (array_key_exists('emit_token', $payload)) {
+                    $auth->requirePermission($db, 'access_to_setup_section');
+                }
+                return $crud($cls)->updateSettings($payload);
+            });
+            $r->get('/key', fn() => $crud($cls)->key());
+            $r->get('/ledger', fn() => $crud($cls)->ledger());
+            $r->get('/clicks/{click}', fn($ctx) => $crud($cls)->click((string) $ctx['click']));
+            $r->get('/claims', fn() => $crud($cls)->claims($queryParams));
+            $r->post('/claims', fn() => ['_status' => 201] + $idempotent('referral/claims', $payload, fn() => $crud($cls)->createClaim($payload)));
+            $r->get('/claims/{id}', fn($ctx) => $crud($cls)->claim(PathId::of($ctx)));
+            $r->get('/receipts', fn() => $crud($cls)->receipts($queryParams));
+            $r->get('/resolve/{referrer}', fn($ctx) => $crud($cls)->resolve((string) $ctx['referrer']));
+            $r->group('', function (Router $r) use ($crud, $cls, $payload) {
+                $r->post('/key/rotate', fn() => $crud($cls)->rotateKey($payload));
+                $r->get('/ledger/verify', fn() => $crud($cls)->verifyLedger());
+                $r->post('/register', fn() => $crud($cls)->register($payload));
+            }, [$referralInstall]);
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
+
         // ── Learning: values learned from the account's own data ──────────
         // (Prosper202\Learning) in place of expert defaults. Learned values
         // and their evidence come from cost and income, so every route asks
@@ -2113,7 +2169,8 @@ try {
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
                     . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
-                    . 'review-plans[/suggest|/{id}[/run|/runs]]}',
+                    . 'review-plans[/suggest|/{id}[/run|/runs]]|journal[/export|/{id}]}',
+                'referral'      => '/referral/{settings|key[/rotate]|ledger[/verify]|clicks/{click}|claims[/{id}]|receipts|resolve/{referrer}|register|registry[/{referrer}]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'learning'      => '/learning[/refresh|/hold|/release]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|offer-tests|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
@@ -2150,6 +2207,7 @@ try {
         foreach ($crudMap as $resource => $class) {
             $previewRouter->delete("/$resource/{id}", fn($ctx) => $crud($class)->deletePreview(PathId::of($ctx)));
         }
+        $previewRouter->delete('/reports/journal/{id}', fn($ctx) => $crud(\Api\V3\Controllers\JournalController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/reports/review-plans/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ReviewPlansController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/destinations/{id}', fn($ctx) => $crud(\Api\V3\Controllers\DestinationsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));

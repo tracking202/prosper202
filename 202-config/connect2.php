@@ -846,6 +846,8 @@ function p202ClickUrlTokens(string $clickId, array $click): array
 
     return [
         'subid' => $clickId,
+        // The referral token is placed before this (LinkTokens); a click with none sends its bare id.
+        't202ref' => $clickId,
         't202kw' => $text('keyword'),
         't202pubid' => $text('t202pubid'),
         'c1' => $text('c1'),
@@ -904,11 +906,20 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
  */
 function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 {
+    $referralClickId = \Prosper202\Click\ClickId::parse((string) $click_id);
+    if ($referralClickId !== null) {
+        $url = \Prosper202\Referral\LinkTokens::forStoredClick(
+            \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+            (string) $url,
+            $ownerId,
+            $referralClickId
+        );
+    }
     // The tokens no click row is needed for first, so a URL that asks for
     // nothing else (the common [[subid]]) is filled without the read below.
     $url = replaceTokens($url, array_intersect_key(
         p202ClickUrlTokens((string) $click_id, []),
-        array_flip(['subid', 'timestamp', 'random', 'referer'])
+        array_flip(['subid', 't202ref', 'timestamp', 'random', 'referer'])
     ));
     if (!preg_match('/\[\[(.*)\]\]/', (string) $url)) {
         return $url;

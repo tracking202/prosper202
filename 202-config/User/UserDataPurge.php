@@ -238,6 +238,12 @@ final class UserDataPurge
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The event ledger's records; the chain's commitments stay and say nothing without them.
         'DELETE FROM 202_ledger_records WHERE user_id = ?',
+        // The referral switch, the claims signed and the merchants' receipts for the account's clicks.
+        'DELETE FROM 202_referral_settings WHERE user_id = ?',
+        'DELETE FROM 202_referral_claims WHERE user_id = ?',
+        'DELETE FROM 202_referral_documents WHERE user_id = ?',
+        // What agents proposed, changed and tried on the account.
+        'DELETE FROM 202_agent_journal WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
         // links credit the user lose their grants by removeGrantsOfUser()).
         'DELETE FROM 202_publisher_grants WHERE user_id = ?',

@@ -23,6 +23,8 @@ final class EventLedger
     /** Read again behind the last run for rows that landed late, and further once a day. */
     private const OVERLAP = 3600;
     private const SWEEP = 3 * 86400;
+    /** Seconds between signed heads. */
+    private const SIGN_EVERY = 240;
 
     public function __construct(private readonly Connection $conn, private readonly ReferralKeys $keys)
     {
@@ -38,6 +40,7 @@ final class EventLedger
     {
         $clock ??= time(...);
         $now = $clock();
+        $this->keys->ensure('cli', $now);
         $state = $this->state($now);
         $report = ['enabled' => $state['enabled'], 'clicks' => 0, 'conversions' => 0, 'sealed' => 0, 'checkpoint' => null, 'complete' => false];
         if (!$state['enabled']) {
@@ -59,6 +62,32 @@ final class EventLedger
     {
         $this->state($now);
         $this->saveState('enabled = ?', 'i', [$enabled ? 1 : 0]);
+    }
+
+    /**
+     * @return array{enabled: bool, started_at: int|null, entries: int, head: string|null,
+     *     signed: array{entry: int, at: int}|null, witnessed: array{entry: int, at: int}|null}
+     */
+    public function status(): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT enabled, started_at, seq, head FROM 202_ledger_state WHERE state_id = ?');
+        $this->conn->bind($stmt, 'i', [self::STATE]);
+        $state = $this->conn->fetchOne($stmt);
+        $signed = $this->conn->fetchOne($this->conn->prepareWrite('SELECT seq, signed_at AS at FROM 202_ledger_checkpoints ORDER BY seq DESC LIMIT 1'));
+        $witnessed = $this->conn->fetchOne($this->conn->prepareWrite(
+            'SELECT seq, witnessed_at AS at FROM 202_ledger_checkpoints WHERE witnessed_at IS NOT NULL ORDER BY witnessed_at DESC, seq DESC LIMIT 1'
+        ));
+        $place = static fn (?array $row): ?array => $row === null ? null : ['entry' => (int) $row['seq'], 'at' => (int) $row['at']];
+
+        return [
+            // No row yet is the default, on, before its first run.
+            'enabled' => $state === null || (int) $state['enabled'] === 1,
+            'started_at' => $state === null ? null : (int) $state['started_at'],
+            'entries' => (int) ($state['seq'] ?? 0),
+            'head' => $state === null ? null : bin2hex((string) $state['head']),
+            'signed' => $place($signed),
+            'witnessed' => $place($witnessed),
+        ];
     }
 
     /**
@@ -327,8 +356,9 @@ final class EventLedger
         $stmt = $this->conn->prepareWrite(
             'SELECT s.seq, s.head FROM 202_ledger_state s LEFT JOIN 202_ledger_checkpoints c ON c.seq = s.seq'
             . ' WHERE s.state_id = ? AND s.seq > 0 AND c.seq IS NULL'
+            . ' AND NOT EXISTS (SELECT 1 FROM 202_ledger_checkpoints l WHERE l.signed_at > ?)'
         );
-        $this->conn->bind($stmt, 'i', [self::STATE]);
+        $this->conn->bind($stmt, 'ii', [self::STATE, $now - self::SIGN_EVERY]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
             return null;

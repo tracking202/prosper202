@@ -10,8 +10,9 @@ use RuntimeException;
 
 /**
  * The click a subid names, as every reader of a network's or provider's subid
- * reads it: an exact click id, or a signed PurLink SubID (`click-offer-mac`).
- * parse() is pure; a signed value is not trusted until verify() checks its MAC.
+ * reads it: an exact click id, this install's referral token, or a signed
+ * PurLink SubID (`click-offer-mac`), which is not trusted until verify()
+ * checks its MAC.
  */
 final class ClickRef
 {
@@ -30,16 +31,22 @@ final class ClickRef
         return new self($clickId, null);
     }
 
-    /** Null when the value is neither an exact click id nor a signed PurLink SubID. */
+    /** Null when the value is none of the three. */
     public static function parse(mixed $value): ?self
     {
-        $clickId = ClickId::parse($value);
+        $clickId = self::plain($value);
         if ($clickId !== null) {
             return new self($clickId, null);
         }
         $signed = PurLinkSubid::parse($value);
 
         return $signed === null ? null : new self($signed['click_id'], (string) $value);
+    }
+
+    /** The click a subid names outright: an exact click id, or this install's referral token. */
+    public static function plain(mixed $value): ?int
+    {
+        return ClickId::parse($value) ?? \Prosper202\Referral\ReferralIdentity::clickIdOf($value);
     }
 
     /**

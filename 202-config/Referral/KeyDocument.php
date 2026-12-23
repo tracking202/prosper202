@@ -95,6 +95,33 @@ final readonly class KeyDocument
         return $key === null || $key['revoked'] ? null : Envelope::open($envelope, $type, $key['public']);
     }
 
+    public function has(string $keyId): bool
+    {
+        return isset($this->keys[$keyId]);
+    }
+
+    /** Whether this is $earlier or a later state of it: no key dropped, none that was revoked trusted again. */
+    public function continues(self $earlier): bool
+    {
+        $now = array_slice($this->keys, 0, count($earlier->keys), true);
+        if (array_keys($now) !== array_keys($earlier->keys)) {
+            return false;
+        }
+        foreach ($earlier->keys as $id => $key) {
+            if ($key['revoked'] && !$now[$id]['revoked']) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** The key the referrer id is made from, which rotation never changes. */
+    public function firstKey(): string
+    {
+        return $this->keys[array_key_first($this->keys)]['public'];
+    }
+
     /** @return array{public: string, from: int, until: int|null, revoked: bool} */
     private static function key(mixed $entry, string $field): array
     {

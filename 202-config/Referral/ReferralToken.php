@@ -60,6 +60,11 @@ final readonly class ReferralToken
         return $clickId === null ? null : new self($parts[1], $clickId, $parts[3]);
     }
 
+    public function text(): string
+    {
+        return $this->referrerId . '-' . $this->clickId . '-' . $this->commitmentPrefix;
+    }
+
     public function matches(string $commitment): bool
     {
         return strlen($commitment) === 32 && hash_equals(self::prefixOf($commitment), $this->commitmentPrefix);

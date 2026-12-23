@@ -258,6 +258,7 @@ final readonly class Auth
         'ad-connections',
         'maxx',
         'learning',
+        'referral',
         'users',
         'system',
         'sync',

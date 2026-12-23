@@ -79,6 +79,7 @@ final class MiscTables
             // The spend guard on AI agents and its decisions
             self::agentGuard(),
             self::agentGuardLog(),
+            self::agentJournal(),
         ];
     }
 
@@ -1044,6 +1045,45 @@ final class MiscTables
                 KEY `user_executed` (`user_id`,`executed`,`created_ms`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The spend guard''s decisions on what AI agents asked to do'"
+        );
+    }
+
+    /**
+     * What agents proposed, changed and tried on an account
+     * (Prosper202\Agent\Journal), from 1.9.83 on.
+     */
+    public static function agentJournal(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_JOURNAL,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_JOURNAL . "` (
+                `entry_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `status` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `title` varchar(200) NOT NULL,
+                `body` text NOT NULL,
+                `agent` varchar(64) NOT NULL DEFAULT '',
+                `subject_type` varchar(40) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `subject_id` varchar(64) DEFAULT NULL,
+                `related_id` int(10) unsigned DEFAULT NULL,
+                `tags` text NOT NULL,
+                `hypothesis` text DEFAULT NULL,
+                `metric` varchar(64) DEFAULT NULL,
+                `expected` varchar(200) DEFAULT NULL,
+                `horizon_days` smallint(5) unsigned DEFAULT NULL,
+                `outcome` text DEFAULT NULL,
+                `revenue` decimal(17,5) DEFAULT NULL,
+                `currency` char(3) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `revenue_state` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `occurred_at` int(10) unsigned NOT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`entry_id`),
+                KEY `user_date` (`user_id`,`occurred_at`),
+                KEY `user_status` (`user_id`,`status`,`occurred_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What AI agents proposed, changed and tried'"
         );
     }
 }

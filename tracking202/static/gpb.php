@@ -32,7 +32,7 @@ $request = p202PostbackRequest($_GET, $signedQuery ? [] : $_POST);
 // is_numeric() plus a cast used to turn "123.9" into click 123, and a
 // subid of 0 fell back to "the last click from this IP" — for a
 // server-to-server postback, the network's own server.
-$parsedClickId = p202ParseClickId($request['subid'] ?? null) ?? p202ParseClickId($request['sid'] ?? null);
+$parsedClickId = p202ParseSubid($request['subid'] ?? null) ?? p202ParseSubid($request['sid'] ?? null);
 // The subid named the click, unless p202ClickByAdClickId() finds it below.
 $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
 // The accounts a click found by a parameter an account lists may belong to; null for any.

@@ -896,6 +896,14 @@ if (!function_exists('p202ParseClickId')) {
     }
 }
 
+if (!function_exists('p202ParseSubid')) {
+    /** The click a returned subid names: its bare id, or this install's referral token. */
+    function p202ParseSubid(mixed $value): ?int
+    {
+        return \Prosper202\Click\ClickRef::plain($value);
+    }
+}
+
 if (!function_exists('p202ClickByAdClickId')) {
     /**
      * The click a server postback means when it names none: the one click
