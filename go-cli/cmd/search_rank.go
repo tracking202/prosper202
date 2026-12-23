@@ -987,6 +987,15 @@ func fuseRankings(summed, bm25f []rankedCommand, terms []string) []fusedCommand 
 		termSet[t] = true
 	}
 	exact := func(f fusedCommand) bool { return namesAGroupExactly(f.doc, termSet) }
+	// First touch against last touch is two attribution models side by side,
+	// which only the attribution report does. "Lose money", "start sales" and
+	// the rest of such an ask are all words of `report losers`, whose rows are
+	// last click's, and it went first on them (5ZAY).
+	if termSet["first"] && termSet["last"] && termSet["touch"] {
+		exact = func(f fusedCommand) bool {
+			return f.key == "attribution breakdown" || f.key == "p202 attribution breakdown"
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if ei, ej := exact(out[i]), exact(out[j]); ei != ej {
 			return ei
