@@ -24,7 +24,7 @@ use Prosper202\License\InstallLicence;
  * - POST /system/licence        install one: the body is the licence file
  *                               my.tracking202.com shows for an install that
  *                               cannot reach it
- * - POST /system/licence/renew  ask my.tracking202.com for one now
+ * - POST /system/licence/renew  ask whoever issues it for one now
  *
  * Admin and access_to_settings, as the rest of /system's install settings,
  * and outside the Go CLI's licence gate: an install without a licence has to

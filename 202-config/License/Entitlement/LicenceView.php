@@ -56,6 +56,7 @@ final class LicenceView
         $ends = $entitlement === null ? '' : self::day($entitlement->expiresAt);
         $worksUntil = $entitlement === null ? '' : self::day($entitlement->graceUntil);
         $tenant = $state->identity?->isTenant() ?? false;
+        $issuer = $entitlement === null ? '' : PortalAnswer::hostOf($entitlement->issuer);
         $askWho = $tenant ? 'the company that hosts this install' : 'Tracking202 (support@tracking202.com)';
         $getOne = $tenant
             ? 'Ask the company that hosts this install for a new licence.'
@@ -78,10 +79,13 @@ final class LicenceView
             Standing::Revoked => ['The licence was withdrawn.', 'It was withdrawn before it ran out. Ask ' . $askWho
                 . ' why, or install a new one.'],
             Standing::Licensed => [$class . ', licensed until ' . $ends . '.', $tenant
-                ? 'The company that hosts this install sends the next one before then.'
+                ? 'It renews by itself from ' . $issuer . ' while the cron job runs and this server can reach it. Otherwise the'
+                    . ' company that hosts this install can send a new one before then.'
                 : 'It renews by itself while the cron job runs and this server can reach my.tracking202.com. Otherwise'
                     . ' install a new licence file before then.'],
-            Standing::Grace => [$class . '. The licence ran out on ' . $ends . ' and still works until ' . $worksUntil . '.', $getOne],
+            Standing::Grace => [$class . '. The licence ran out on ' . $ends . ' and still works until ' . $worksUntil . '.', $tenant
+                ? 'The cron job keeps asking ' . $issuer . ' for the next one. If none comes, ask the company that hosts this install.'
+                : $getOne],
             Standing::Expired => $state->endedByTheClock() ? [
                 'The licence stopped because this server\'s clock was ahead.',
                 'It is good until ' . $ends . ', and the clock has already read ' . self::day($state->now) . '. Check that the'
@@ -89,7 +93,8 @@ final class LicenceView
                     . ' replace it by itself, or ask on Account › Licence. If this server cannot reach it, ask for a new file on'
                     . ' the licence file page there (my.tracking202.com/customers/licence-file), ticking that the clock ran'
                     . ' ahead, and install that.'),
-            ] : ['The licence ran out on ' . $ends . '.', $getOne],
+            ] : ['The licence ran out on ' . $ends . '.', $getOne . ($tenant
+                ? ' The cron job keeps asking ' . $issuer . ' for one too.' : '')],
         };
     }
 }

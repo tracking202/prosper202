@@ -298,9 +298,9 @@ final class OutboundFlows
         ],
         'signed_licence' => [
             'title' => 'Signed licence',
-            'to' => self::TRACKING202,
+            'to' => self::TRACKING202 . ', or the company that hosts this install, when its licence is that company\'s',
             'sends' => 'Your customer API key, this install\'s id, its tracking domain and its version. Without a key, or while a licence is good:'
-                . ' nothing about you or this install, a list of current licence documents is fetched.',
+                . ' nothing about you or this install, a list of current licence documents is fetched. The hosting company is sent the licence this install holds, and no key.',
             'when' => 'By a release that uses signed licences: once a day, hourly while no answer comes, and when you ask on Account › Licence.',
             'group' => self::ALWAYS,
         ],

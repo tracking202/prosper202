@@ -19,7 +19,7 @@ System health checks, diagnostics, and administration.
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
 | `GET` `POST` | `/system/licence` | Admin + `access_to_settings` | This install's signed licence; `POST` installs a licence file |
-| `POST` | `/system/licence/renew` | Admin + `access_to_settings` | Ask my.tracking202.com for the licence now |
+| `POST` | `/system/licence/renew` | Admin + `access_to_settings` | Ask for the licence now |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
@@ -412,7 +412,7 @@ minutes.
 `licensed`, `pro`, `headline` and `what_to_do` in words, `expires_at` (and
 `works_until`, later when the licence has a grace period), the `install_id`
 and `tracking_domain` a licence for this install names, and how the last
-request to my.tracking202.com went. Times are unix seconds.
+request for one went. Times are unix seconds.
 
 | `state` | Means |
 |---|---|
@@ -441,8 +441,17 @@ What the check on the server itself cannot do:
 - A licence names a tracking domain. An install that has saved none (Personal
   Settings, as the first user) is not given one, and stays on its ClickServer
   API key as before.
-- An install a partner company hosts does not ask for its licence: that company
-  sends it, by the page, the API or the CLI.
+
+An install a partner company hosts holds a licence that company issued. The
+company gives it the first one, by the page, the API or the CLI, and sets
+`P202_TENANT_ID` and `P202_DEPLOYMENT_ID` (in `202-config.php` or the
+environment), which the licence names. From then on the install asks the
+origin in the licence's `issued_by`, over HTTPS on port 443, and not
+my.tracking202.com: `POST /entitlements/v1/renew` with the licence it holds as
+the form field `entitlement`, and `GET /entitlements/v1/documents` for the
+list of withdrawn licences. The times and rules are the same as above. It asks
+nobody while it holds no such licence, and never an address on a private
+network that `P202_WEBHOOK_ALLOW_NETWORKS` does not list. The issuer must be one that Tracking202 lists as a partner.
 
 `POST /system/licence` installs the licence file my.tracking202.com shows for
 a server that cannot reach it. The body is the file as it is:

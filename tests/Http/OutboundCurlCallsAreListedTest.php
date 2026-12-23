@@ -70,7 +70,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/License/Entitlement/CurlLicencePortal.php' => [
             1,
-            "the licence's renewal: my.tracking202.com, through WebhookGuard::check(), PostbackSender's options ("
+            "the licence's renewal: my.tracking202.com, or the issuer of a tenant's licence that the root-signed key"
+            . " document lists, through WebhookGuard::check(), PostbackSender's options ("
             . self::ROUTED . '), no redirects, body capped; the override (P202_LICENCE_ORIGIN) is loopback only',
             self::GUARDED,
         ],

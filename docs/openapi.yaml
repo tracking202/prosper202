@@ -1172,12 +1172,14 @@ paths:
   /system/licence/renew:
     post:
       tags: [System]
-      summary: Ask my.tracking202.com for this install's licence now
+      summary: Ask for this install's licence now
       description: |
-        As the cron job does by itself. Whatever the answer, a licence that
+        As the cron job does by itself: my.tracking202.com, or on an install
+        a partner company hosts, the service that issued the licence it holds
+        (`issued_by`). Whatever the answer, a licence that
         is installed stays until a newer one replaces it. A `409` says why
         there is none to be had (no ClickServer API key, no tracking domain,
-        or Tracking202's refusal). A `503` says no usable answer came.
+        no first licence from the hosting company yet, or a refusal). A `503` says no usable answer came.
 
         Admin (or Super user) with `access_to_settings`, and `system:write`.
         Not stageable.

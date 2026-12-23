@@ -14,6 +14,7 @@ use Prosper202\License\Entitlement\RootKeys;
 final class Vectors
 {
     public const string ISSUER = 'https://my.tracking202.com';
+    public const string PARTNER = 'https://partners.example.test';
     public const string DOMAIN = 'track.example.com';
     /** The vectors' "now": when most of their licences were issued. */
     public const int NOW = 1798000000;
@@ -107,10 +108,33 @@ final class Vectors
         ], $key);
     }
 
+    /** The tenant the vectors' partner licence is for. */
+    public static function tenant(?string $domain = null): Identity
+    {
+        $claims = self::claims(self::entitlement('partner tenant with 30 days of grace')['token']);
+
+        return new Identity($claims['sub'], $claims['deployment_id'], $domain ?? $claims['tracking_domain']);
+    }
+
+    /**
+     * A licence the vectors' partner issues that tenant: 35 days, and 30 of grace.
+     *
+     * @param array<string, mixed> $with
+     */
+    public static function tenantLicence(int $iat, array $with = [], string $key = 'partner_1'): string
+    {
+        return self::sign('p202-entitlement+jws', $with + [
+            'jti' => 'ent_' . md5($iat . json_encode($with)),
+            'iat' => $iat,
+            'exp' => $iat + 35 * self::DAY,
+            'grace_until' => $iat + 65 * self::DAY,
+        ] + self::claims(self::entitlement('partner tenant with 30 days of grace')['token']), $key);
+    }
+
     /** @param list<string> $revoked */
     public static function revocationsAt(int $iat, array $revoked, string $key = 'licence_1'): string
     {
-        return self::sign('p202-revocations+jws', ['iss' => self::ISSUER, 'iat' => $iat, 'revoked' => $revoked], $key);
+        return self::sign('p202-revocations+jws', ['iss' => $key === 'partner_1' ? self::PARTNER : self::ISSUER, 'iat' => $iat, 'revoked' => $revoked], $key);
     }
 
     public static function b64(string $raw): string

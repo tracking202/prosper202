@@ -15,10 +15,11 @@ use Prosper202\Notifications\PostbackSender;
  * LicencePortal over HTTPS, through the outbound guard: the host is looked
  * up and approved by WebhookGuard, the connection pinned to that address,
  * TLS verified, no redirect followed. The ClickServer API key goes in the
- * body, never the URL, and no message here repeats what was sent.
+ * body, never the URL, and no message here repeats what was sent. A partner's
+ * service is asked the same way, and so never at a private address.
  *
- * P202_LICENCE_ORIGIN (tests only) names another origin, and only one on
- * this machine's loopback: a stray setting cannot send the key elsewhere,
+ * P202_LICENCE_ORIGIN (tests only) names another origin for all of it, and only one
+ * on this machine's loopback: a stray setting cannot send the key elsewhere,
  * and what a stand-in answers still has to be signed under a shipped root.
  */
 final class CurlLicencePortal implements LicencePortal
@@ -31,6 +32,8 @@ final class CurlLicencePortal implements LicencePortal
 
     private const string ISSUE = '/api/v2/entitlements/issue';
     private const string DOCUMENTS = '/api/v2/entitlements/documents';
+    private const string TENANTS_RENEW = '/entitlements/v1/renew';
+    private const string TENANTS_DOCUMENTS = '/entitlements/v1/documents';
 
     #[\Override]
     public function issue(
@@ -40,7 +43,7 @@ final class CurlLicencePortal implements LicencePortal
         string $version,
         bool $reissue = false,
     ): PortalAnswer {
-        $answer = $this->send(self::ISSUE, http_build_query([
+        $answer = $this->send(self::ORIGIN, self::ISSUE, http_build_query([
             'key' => $key,
             'install_id' => $installId,
             'tracking_domain' => $trackingDomain,
@@ -51,20 +54,31 @@ final class CurlLicencePortal implements LicencePortal
     }
 
     #[\Override]
-    public function documents(): PortalAnswer
+    public function renew(string $issuer, #[\SensitiveParameter] string $entitlement): PortalAnswer
     {
-        $answer = $this->send(self::DOCUMENTS, null);
+        $answer = $this->send($issuer, self::TENANTS_RENEW, http_build_query(['entitlement' => $entitlement]));
 
-        return is_string($answer) ? PortalAnswer::noAnswer($answer) : PortalAnswer::toDocuments(...$answer);
+        return is_string($answer) ? PortalAnswer::noAnswer($answer) : PortalAnswer::toIssue($answer[0], $answer[1], $issuer);
+    }
+
+    #[\Override]
+    public function documents(?string $issuer = null): PortalAnswer
+    {
+        $answer = $issuer === null
+            ? $this->send(self::ORIGIN, self::DOCUMENTS, null)
+            : $this->send($issuer, self::TENANTS_DOCUMENTS, null);
+
+        return is_string($answer) ? PortalAnswer::noAnswer($answer) : PortalAnswer::toDocuments($answer[0], $answer[1], $issuer);
     }
 
     /** @return array{int, string}|string [status, body], or why there is none */
-    private function send(string $path, #[\SensitiveParameter] ?string $form): array|string
+    private function send(string $origin, string $path, #[\SensitiveParameter] ?string $form): array|string
     {
+        $host = PortalAnswer::hostOf($origin);
         try {
-            $options = self::options($path, getenv(self::ENV_ORIGIN) ?: null, getenv(self::ENV_CA_FILE) ?: null);
+            $options = self::options($path, getenv(self::ENV_ORIGIN) ?: null, getenv(self::ENV_CA_FILE) ?: null, $origin);
         } catch (WebhookRefused | \UnexpectedValueException $e) {
-            return 'my.tracking202.com was not asked: ' . $e->getMessage();
+            return $host . ' was not asked: ' . $e->getMessage();
         }
         $body = '';
         $tooBig = false;
@@ -94,16 +108,16 @@ final class CurlLicencePortal implements LicencePortal
             CurlOptions::set($ch, $request);
             CurlOptions::set($ch, $options);
         } catch (CurlOptionRefused $e) {
-            return 'my.tracking202.com was not asked: ' . $e->getMessage();
+            return $host . ' was not asked: ' . $e->getMessage();
         }
         $done = curl_exec($ch);
         if ($tooBig) {
-            return 'my.tracking202.com sent more than a licence can be.';
+            return $host . ' sent more than a licence can be.';
         }
         if ($done === false) {
             $error = curl_error($ch);
 
-            return 'my.tracking202.com could not be reached' . ($error !== '' ? ' (' . $error . ')' : '') . '.';
+            return $host . ' could not be reached' . ($error !== '' ? ' (' . $error . ')' : '') . '.';
         }
 
         return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $body];
@@ -115,8 +129,12 @@ final class CurlLicencePortal implements LicencePortal
      * @return array<int, mixed>
      * @throws WebhookRefused|\UnexpectedValueException when the host may not be called
      */
-    public static function options(string $path, ?string $loopbackOrigin = null, ?string $caFile = null): array
-    {
+    public static function options(
+        string $path,
+        ?string $loopbackOrigin = null,
+        ?string $caFile = null,
+        string $origin = self::ORIGIN,
+    ): array {
         $guard = new WebhookGuard();
         $ports = [443];
         $proxy = null;
@@ -125,7 +143,6 @@ final class CurlLicencePortal implements LicencePortal
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
         ];
-        $origin = self::ORIGIN;
         if ($loopbackOrigin !== null) {
             if (preg_match('~^https://(?:127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{0,4})?$~D', $loopbackOrigin) !== 1) {
                 throw new \UnexpectedValueException(self::ENV_ORIGIN . ' is set, and only an https:// origin on'

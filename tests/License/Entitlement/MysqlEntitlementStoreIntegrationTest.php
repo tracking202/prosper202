@@ -61,6 +61,8 @@ final class MysqlEntitlementStoreIntegrationTest extends TestCase
     {
         putenv(CurlLicencePortal::ENV_ORIGIN);
         putenv(CurlLicencePortal::ENV_CA_FILE);
+        putenv(Identity::TENANT);
+        putenv(Identity::DEPLOYMENT);
         if (self::$db !== null) {
             self::cleanUp();
         }
@@ -224,6 +226,40 @@ final class MysqlEntitlementStoreIntegrationTest extends TestCase
         self::assertTrue($this->licence()->state()->endedByTheClock());
     }
 
+    /** A partner's tenant: renewed by the cron job with the licence it holds, and withdrawn by the partner's list. */
+    public function testTheCronJobRenewsATenantFromItsPartner(): void
+    {
+        require_once dirname(__DIR__, 3) . '/202-config/version.php';
+        $portal = $this->portal();
+        $tenant = Vectors::tenant('track.example.com');
+        putenv(Identity::TENANT . '=' . $tenant->subject);
+        putenv(Identity::DEPLOYMENT . '=' . $tenant->deploymentId);
+        $now = time();
+        $named = ['tracking_domain' => 'track.example.com'];
+        $before = count($portal->requests());
+        self::assertSame('', $this->cronRenewal(), 'nothing held, nobody asked');
+        self::assertCount($before, $portal->requests());
+
+        $held = Vectors::tenantLicence($now - 20 * 86400, $named);
+        self::assertSame(Taken::INSTALLED, $this->licence()->take(new Bundle($held, Vectors::lastingDocument(), null))->outcome);
+        $portal->partnerIssues($next = Vectors::tenantLicence($now, $named), $held);
+        self::assertStringContainsString('Licence: The licence is installed.', $this->cronRenewal());
+        self::assertSame($next, $this->store()->read()->entitlement);
+        $asked = $portal->requests();
+        self::assertCount($before + 1, $asked);
+        $sent = end($asked);
+        self::assertSame(['POST', '/entitlements/v1/renew', ''], [$sent['method'], $sent['path'], $sent['query']]);
+        parse_str($sent['body'], $form);
+        self::assertSame(['entitlement' => $held], $form, 'the licence alone, and no key');
+
+        $portal->partnerIssues($next, $next, Vectors::revocationsAt($now, [Vectors::claims($next)['jti']], 'partner_1'));
+        self::q('UPDATE 202_licence_entitlement SET last_attempt_at = last_attempt_at - 90000, next_attempt_at = 1');
+        self::assertStringContainsString('withdrawn licences is up to date', $this->cronRenewal());
+        $asked = $portal->requests();
+        self::assertSame(['GET', '/entitlements/v1/documents'], [end($asked)['method'], end($asked)['path']]);
+        self::assertSame(Standing::Revoked, $this->licence()->state()->standing);
+    }
+
     /** @return iterable<string, array{int, string}> */
     public static function badAnswers(): iterable
     {
@@ -245,7 +281,8 @@ final class MysqlEntitlementStoreIntegrationTest extends TestCase
             $before = count($portal->requests());
             self::assertNotSame('', $this->cronRenewal());
             self::assertSame('', $this->cronRenewal());
-            self::assertCount($before + 1, $portal->requests(), 'asked once, and no redirect followed');
+            // A refusal is followed by a read of the withdrawn list.
+            self::assertCount($before + ($status === 404 ? 2 : 1), $portal->requests(), 'asked once, and no redirect followed');
         } finally {
             $portal->override(null);
         }

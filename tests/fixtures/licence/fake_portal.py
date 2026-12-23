@@ -12,7 +12,10 @@ wrote to --serve-dir.
       with reissue=1 and a reissue.json, that one is issued from then on; again within 24 hours
       it is answered as any other request
   GET  /api/v2/entitlements/documents  documents.json, or {"checked":false}
-  override.json {"status":500,"body":"..."} answers both, for the answers the portal never means to give
+  POST /entitlements/v1/renew          a hosting partner's own service, on the same port: form field entitlement
+      200 with renew.json; 404 {"code":404} for a licence that is not held.txt's; {"checked":false} without renew.json
+  GET  /entitlements/v1/documents      partner-documents.json, or {"checked":false}
+  override.json {"status":500,"body":"..."} answers them all, for the answers the portal never means to give
 
 Control: GET /control/requests lists every request with its path, query and body.
 
@@ -34,6 +37,8 @@ LOCK = threading.Lock()
 REQUESTS = []
 ISSUE = '/api/v2/entitlements/issue'
 DOCUMENTS = '/api/v2/entitlements/documents'
+PARTNER_RENEW = '/entitlements/v1/renew'
+PARTNER_DOCUMENTS = '/entitlements/v1/documents'
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -68,6 +73,14 @@ class Handler(BaseHTTPRequestHandler):
         unchecked = {'code': 200, 'msg': 'Entitlement not checked', 'checked': False}
         if self.command == 'GET' and url.path == DOCUMENTS:
             return self._send(200, self._served('documents.json') or unchecked)
+        if self.command == 'GET' and url.path == PARTNER_DOCUMENTS:
+            return self._send(200, self._served('partner-documents.json') or unchecked)
+        if self.command == 'POST' and url.path == PARTNER_RENEW:
+            sent = urllib.parse.parse_qs(body).get('entitlement', [''])[0]
+            with open(os.path.join(self.server.options.serve_dir, 'held.txt')) as f:
+                if sent != f.read():
+                    return self._send(404, {'code': 404, 'msg': 'That licence was not issued here'})
+            return self._send(200, self._served('renew.json') or unchecked)
         if self.command != 'POST' or url.path != ISSUE:
             return self._send(404, {'message': 'Not Found'})
         form = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
