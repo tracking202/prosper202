@@ -39,8 +39,8 @@ final class PostbackQueue
 
     private const TABLE = TableRegistry::POSTBACK_QUEUE;
     private const COLUMNS = 'q.receipt_id, q.user_id, q.click_id, q.endpoint, q.attempts, q.next_attempt_at, q.received_at, q.inbound_id, q.payload, q.last_error';
-    private const OLDEST_OF_ITS_CLICK = 'NOT EXISTS (SELECT 1 FROM ' . self::TABLE . " AS earlier WHERE earlier.click_id = q.click_id"
-        . " AND earlier.status = 'queued' AND earlier.receipt_id < q.receipt_id)";
+    private const OLDEST_OF_ITS_CLICK = 'NOT EXISTS (SELECT 1 FROM 202_postback_queue AS earlier WHERE earlier.click_id = q.click_id'
+        . " AND earlier.user_id = q.user_id AND earlier.status = 'queued' AND earlier.receipt_id < q.receipt_id)";
 
     public function __construct(private readonly Connection $conn)
     {
@@ -265,12 +265,16 @@ final class PostbackQueue
     {
         $gone = 0;
         foreach ([self::DONE => self::DONE_KEPT_SECONDS, self::FAILED => self::FAILED_KEPT_SECONDS] as $status => $kept) {
-            do {
-                $stmt = $this->conn->prepareWrite('DELETE FROM ' . self::TABLE . ' WHERE status = ? AND finished_at < ? LIMIT ?');
-                $this->conn->bind($stmt, 'sii', [$status, $now - $kept, $batch]);
-                $went = $this->conn->executeUpdate($stmt);
-                $gone += $went;
-            } while ($went === $batch);
+            $stmt = $this->conn->prepareWrite('SELECT DISTINCT user_id FROM ' . self::TABLE . ' WHERE status = ? AND finished_at < ?');
+            $this->conn->bind($stmt, 'si', [$status, $now - $kept]);
+            foreach (array_column($this->conn->fetchAll($stmt), 'user_id') as $userId) {
+                do {
+                    $stmt = $this->conn->prepareWrite('DELETE FROM ' . self::TABLE . ' WHERE user_id = ? AND status = ? AND finished_at < ? LIMIT ?');
+                    $this->conn->bind($stmt, 'isii', [(int) $userId, $status, $now - $kept, $batch]);
+                    $went = $this->conn->executeUpdate($stmt);
+                    $gone += $went;
+                } while ($went === $batch);
+            }
         }
 
         return $gone;

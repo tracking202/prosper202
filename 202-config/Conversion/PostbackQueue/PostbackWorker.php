@@ -182,7 +182,7 @@ final class PostbackWorker
         }
         try {
             $receipt = Receipt::decode($row['payload'] === null ? null : (string) $row['payload']);
-            $written = $this->asTheEndpoint(fn (): array => $this->record($receipt));
+            $written = $this->asTheEndpoint(fn (): array => $this->write($receipt));
         } catch (UnreadableReceipt $e) {
             return $this->failed($row, 'failed', $e->getMessage());
         } catch (AmountOutOfRange $e) {
@@ -223,12 +223,14 @@ final class PostbackWorker
     }
 
     /** @return array{conv_id: int, duplicate: bool} */
-    private function record(Receipt $receipt): array
+    private function write(Receipt $receipt): array
     {
+        $matchedBy = $receipt->matchedBy;
+
         return p202RecordConversion(
             $this->conn->writeConnection(),
             $receipt->log,
-            $receipt->matchedBy,
+            $matchedBy,
             $receipt->clickCpa,
             $receipt->usePixelPayout,
             $receipt->clickPayout,

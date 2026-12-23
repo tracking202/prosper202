@@ -174,9 +174,10 @@ if ($webEvent !== null && $webEvent['status'] !== 'no_goals') {
 $eventName = $webEvent['event_name'] ?? null;
 
 $reversal = p202ExtractReversal($request);
-$pixelTypes = [];
+$pixelTypes = new \ArrayObject();
 try {
-	$recording = [
+	$conversionResult = p202RecordConversion(
+		$db,
 		[
 			'click_id'        => (int) $mysql['click_id'],
             'expected_campaign_id' => $legacyPurLink['campaign_id'] ?? null,
@@ -210,14 +211,13 @@ try {
 		p202ExtractItems($request),
         $signedPurLinkValue,
         $purLinkKey,
-	];
-	// A new conversion is answered by the account's pixels alone. A browser pixel carries the
-	// recorded amount, so a click whose traffic source has one is recorded before the answer.
-	$receiptId = p202AcceptPostback($db, 'gpb', $recording, $request, static function () use ($db, $mysql, &$pixelTypes): bool {
-		$pixelTypes = p202TrafficSourcePixelTypes($db, (int) $mysql['ppc_account_id']);
-		return $pixelTypes === [] || $pixelTypes === [4];
-	});
-	$conversionResult = $receiptId === null ? p202RecordConversion($db, ...$recording) : null;
+		// An account that asks for it is answered once the postback is kept; it is recorded below.
+		// A browser pixel carries the recorded amount, so a click whose traffic source has one is not.
+		static fn (array $recording): ?int => p202AcceptPostback($db, 'gpb', $recording, $request, static function () use ($db, $mysql, $pixelTypes): bool {
+			$pixelTypes->exchangeArray(p202TrafficSourcePixelTypes($db, (int) $mysql['ppc_account_id']));
+			return in_array($pixelTypes->getArrayCopy(), [[], [4]], true);
+		}),
+	);
 } catch (\Prosper202\Conversion\PurLinkCampaignChanged $campaignError) {
     p202RespondJsonError(404, 'SubID no longer matches the campaign');
 } catch (\Prosper202\Conversion\Ledger\AmountOutOfRange $amountError) {
@@ -235,11 +235,11 @@ try {
 	error_log('gpb: conversion recording failed for click ' . $mysql['click_id'] . ': ' . $conversionError->getMessage());
 	p202RespondJsonError(500, 'Failed to record conversion');
 }
-if ($receiptId !== null) {
-	if ($pixelTypes === [4]) {
+if (isset($conversionResult['receipt_id'])) {
+	if ($pixelTypes->getArrayCopy() === [4]) {
 		p202AnswerPostbackSuccessful();
 	}
-	p202WorkPostbacksAfterAnswer($db, (int) $cvar_sql_row['user_id'], $receiptId);
+	p202WorkPostbacksAfterAnswer($db, (int) $cvar_sql_row['user_id'], $conversionResult['receipt_id']);
 	exit;
 }
 $conversionId = $conversionResult['conv_id'];

@@ -318,17 +318,14 @@ if (!function_exists('p202AcceptPostback')) {
      * does not depend on what the writer finds. The receipt is committed when this
      * answers its id. Null: record it now, as ever; a failure to keep it is that too.
      *
-     * @param array<int, mixed> $recording p202RecordConversion()'s arguments after $db
+     * @param list<mixed> $recording p202RecordConversion()'s arguments, $log to $items
      * @param array<array-key, mixed> $request
      * @param (\Closure(): bool)|null $answerIsKnown whether the endpoint can write its answer without the conversion
      */
     function p202AcceptPostback(mysqli $db, string $endpoint, array $recording, array $request, ?\Closure $answerIsKnown = null): ?int
     {
         try {
-            if (($recording[8] ?? null) !== null || ($recording[9] ?? null) !== null) {
-                return null; // a signed PurLink SubID: its offer decides
-            }
-            $receipt = \Prosper202\Conversion\PostbackQueue\Receipt::of(...[...array_slice($recording, 0, 8), $request]);
+            $receipt = \Prosper202\Conversion\PostbackQueue\Receipt::of(...[...$recording, $request]);
             $conn = new \Prosper202\Database\Connection($db);
             if ($receipt === null || !\Prosper202\Conversion\PostbackQueue\FastPostbacks::enabledFor($conn, $receipt->userId())
                 || ($answerIsKnown !== null && !$answerIsKnown())) {
@@ -701,7 +698,11 @@ if (!function_exists('p202RecordConversion')) {
      *        revenue ledger event (see p202ExtractItems); [] = none.
      * @param string|null $purLinkSubid verified again under the route transaction when supplied
      * @param string|null $purLinkKey installation signing key for that SubID
-     * @return array{conv_id:int, duplicate:bool, transaction_id:string, dedupe_key:string, payout:string, currency:string, reverses_conv_id:int}
+     * @param (\Closure(list<mixed>): ?int)|null $accept keeps the conversion to record later
+     *        (p202AcceptPostback()): the receipt's id, or null to record it now. Not asked for
+     *        a signed SubID, whose offer decides.
+     * @return array{conv_id:int, duplicate:bool, transaction_id:string, dedupe_key:string, payout:string, currency:string, reverses_conv_id:int, receipt_id?:int}
+     *         receipt_id only when $accept kept it: nothing is recorded yet.
      *         conv_id is 0 when the source click no longer exists (no orphan
      *         row is written) or an id-less hit found the click already
      *         converted (duplicate). dedupe_key is the row's ledger key, which
@@ -722,6 +723,7 @@ if (!function_exists('p202RecordConversion')) {
         array $items = [],
         ?string $purLinkSubid = null,
         ?string $purLinkKey = null,
+        ?\Closure $accept = null,
     ): array {
         $clickId = (int) ($log['click_id'] ?? 0);
         if ($clickId <= 0) {
@@ -734,6 +736,13 @@ if (!function_exists('p202RecordConversion')) {
         }
         if (array_key_exists('once_per_click_strict', $log) && !is_bool($log['once_per_click_strict'])) {
             throw new \InvalidArgumentException('p202RecordConversion: once_per_click_strict must be a bool');
+        }
+        if ($accept !== null && $purLinkSubid === null && $purLinkKey === null) {
+            $receiptId = $accept([$log, $matchedBy, $clickCpa, $usePixelPayout, $clickPayout, $transactionId, $customer, $items]);
+            if ($receiptId !== null) {
+                return ['conv_id' => 0, 'duplicate' => false, 'transaction_id' => trim($transactionId), 'dedupe_key' => '',
+                    'payout' => '', 'currency' => '', 'reverses_conv_id' => 0, 'receipt_id' => $receiptId];
+            }
         }
 
         // Delegate the transactional lock + idempotency + insert to the single
@@ -1542,7 +1551,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     notify_traffic_source?: bool,
      *     items?: list<array<string, mixed>>,
      *     consent_withheld?: bool,
-     *     accept?: \Closure(array<int, mixed>): ?int
+     *     accept?: \Closure(list<mixed>): ?int
      * } $opts source is the ledger source the row is recorded under
      *     (legacy_pixel for px and pb, clickbank for cb202); event_name is
      *     a campaign-without-goals hit's `event=`, kept on the row; conv_time
@@ -1552,9 +1561,8 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     notifications ask for it; px.php, a browser pixel like gpx.php,
      *     does not). A reversal never announces anything. items are the
      *     product lines of a request that carried them (p202ExtractItems()).
-     *     accept is asked with p202RecordConversion()'s arguments, once every
-     *     check here has passed; an id says the request is kept to record
-     *     after its answer (pb.php: p202AcceptPostback()).
+     *     accept is p202RecordConversion()'s, asked once every check here
+     *     has passed (pb.php: p202AcceptPostback()).
      *     consent_withheld: the request withheld consent
      *     (!RequestSignals::consentGiven()); no destination is sent it.
      *     $matchedBy is how the endpoint found the click (match_method).
@@ -1635,7 +1643,8 @@ if (!function_exists('p202RecordLegacyConversion')) {
         if (!is_int($convTime) || $convTime <= 0) {
             throw new \InvalidArgumentException('p202RecordLegacyConversion: conv_time must be a positive Unix time');
         }
-        $recording = [
+        $result = p202RecordConversion(
+            $db,
             [
                 'click_id'        => $clickId,
                 'user_id'         => (int) $click['user_id'],
@@ -1672,12 +1681,11 @@ if (!function_exists('p202RecordLegacyConversion')) {
             is_array($opts['items'] ?? null) ? array_values($opts['items']) : [],
             $purLinkSubid[0] ?? null,
             $purLinkSubid[1] ?? null,
-        ];
-        $receiptId = isset($opts['accept']) ? $opts['accept']($recording) : null;
-        if ($receiptId !== null) {
-            return $none + ['reason' => 'queued', 'receipt' => [(int) $click['user_id'], $receiptId]];
+            $opts['accept'] ?? null,
+        );
+        if (isset($result['receipt_id'])) {
+            return $none + ['reason' => 'queued', 'receipt' => [(int) $click['user_id'], $result['receipt_id']]];
         }
-        $result = p202RecordConversion($db, ...$recording);
 
         // conv_id 0 with duplicate = the writer's under-lock gate: another
         // id-less request converted this click first. conv_id 0 without it =
