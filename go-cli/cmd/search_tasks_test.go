@@ -350,6 +350,31 @@ var createCommandsWithoutATask = map[string]string{
 	"p202 tracker create": "tracker create-with-url makes the tracker and answers with its link, which is what an ask for a new one wants",
 }
 
+// The rotators' page calls one a redirector, and offers to rename one, remove
+// one, edit its rules and set where a visitor no rule matches goes. The words
+// are the page's (tracking202/setup/rotator.php).
+func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"redirector":                                "p202 rotator list",
+		"add redirector":                            "p202 rotator create",
+		"name your first redirector":                "p202 rotator create",
+		"rename a redirector":                       "p202 rotator update",
+		"redirector default destination":            "p202 rotator update",
+		"where a visitor goes when no rule matches": "p202 rotator update",
+		"remove the redirector":                     "p202 rotator delete",
+		"add a redirect rule":                       "p202 rotator rule-create",
+		"edit the redirect rule":                    "p202 rotator rule-update",
+		// Never the command that removes the whole redirector.
+		"remove the redirect rule": "p202 rotator rule-delete",
+	} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+	}
+}
+
 // A command named create with no task is found only by its own words, and
 // "add a <thing>" names the thing's list page instead.
 func TestEveryCreateCommandHasASearchTask(t *testing.T) {
