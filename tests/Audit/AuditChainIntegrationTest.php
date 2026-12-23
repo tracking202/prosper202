@@ -149,7 +149,7 @@ final class AuditChainIntegrationTest extends TestCase
         self::assertSame([1], array_column($log->entries(7001, [], 2, false, 2), 'seq'));
         self::assertSame([4, 5], array_column($log->entries(7002, [], 0, true, 9), 'seq'));
         self::assertCount(6, $log->entries(null, [], 0, true, 9));
-        self::assertSame([2], array_column($log->entries(7001, ['entity' => 'trackers', 'entity_id' => '2', 'since' => self::NOW, 'until' => self::NOW + 1], 0, true, 9), 'seq'));
-        self::assertSame([], $log->entries(7001, ['until' => self::NOW], 0, true, 9));
+        self::assertSame([2], array_column($log->entries(7001, ['entity' => 'trackers', 'entity_id' => '2', 'time_from' => self::NOW, 'time_to' => self::NOW], 0, true, 9), 'seq'));
+        self::assertSame([], $log->entries(7001, ['time_to' => self::NOW - 1], 0, true, 9));
     }
 }

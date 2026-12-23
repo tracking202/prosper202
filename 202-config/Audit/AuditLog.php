@@ -182,7 +182,7 @@ final class AuditLog
      * Entries in the chain's order, which is the order they were committed.
      *
      * @param int|null $userId the account, or null for every account's and the install's own
-     * @param array<string, int|string> $filters of FILTERS, and since / until (Unix times)
+     * @param array<string, int|string> $filters of FILTERS, and time_from / time_to (Unix times, both included)
      * @return list<array<string, mixed>>
      */
     public function entries(?int $userId, array $filters, int $cursor, bool $oldestFirst, int $limit): array
@@ -202,8 +202,8 @@ final class AuditLog
             $add($oldestFirst ? 'c.seq > ?' : 'c.seq < ?', 'i', $cursor);
         }
         foreach ($filters as $name => $value) {
-            if ($name === 'since' || $name === 'until') {
-                $add($name === 'since' ? 'l.created_at >= ?' : 'l.created_at < ?', 'i', (int) $value);
+            if ($name === 'time_from' || $name === 'time_to') {
+                $add($name === 'time_from' ? 'l.created_at >= ?' : 'l.created_at <= ?', 'i', (int) $value);
                 continue;
             }
             [$column, $type] = self::FILTERS[$name] ?? throw new \InvalidArgumentException('"' . $name . '" is not an audit filter');

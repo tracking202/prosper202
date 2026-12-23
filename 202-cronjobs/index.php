@@ -273,6 +273,9 @@ function RunHourlyCronJob()
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
 
+        // The audit log's lines past the days an administrator keeps them; none by default.
+        PruneAuditLog();
+
         // Replaced API keys that ended over a week ago (ApiKeyStore::ENDED_KEY_KEPT).
         PruneEndedApiKeys();
 
@@ -419,6 +422,24 @@ function RunMoneyLossAlerts(): void
         }
     } catch (\Throwable $e) {
         error_log('Money-loss alerts failed: ' . $e->getMessage());
+    }
+}
+
+function SealAuditLog(): void
+{
+    try {
+        (new \Prosper202\Audit\AuditLog(new \Prosper202\Database\Connection(getDatabaseConnection())))->seal(time() + 10);
+    } catch (\Throwable $e) {
+        error_log('The audit log\'s new lines were not sealed, the next minute tries again: ' . $e->getMessage());
+    }
+}
+
+function PruneAuditLog(): void
+{
+    try {
+        (new \Prosper202\Audit\AuditRetention(new \Prosper202\Database\Connection(getDatabaseConnection())))->run(time() + 60);
+    } catch (\Throwable $e) {
+        error_log('Audit log retention failed, the next hour tries again: ' . $e->getMessage());
     }
 }
 
@@ -983,6 +1004,8 @@ function RunSecondsCronjob()
                     . p202FailedQueryMessage($db->errno, $db->error) . ' | ' . p202RedactedStatement($update_sql));
             }
         }
+
+        SealAuditLog();
 
         // Process DataEngine tasks: two jobs, so the one that fails does not
         // keep the other from running.

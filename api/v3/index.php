@@ -1476,6 +1476,19 @@ try {
             },
         ]);
 
+        // ── The audit log ────────────────────────────────────────────────
+        // An account reads its own entries; the controller asks for Admin
+        // where another account's are named.
+        $router->group('/audit', function (Router $r) use ($db, $actorUserId, $auth, $queryParams) {
+            $r->get('', fn() => (new \Api\V3\Controllers\AuditController($db, $actorUserId, $auth->isAdmin(), RequestContext::audit()))->list($queryParams));
+        }, [static fn() => $auth->requireScope('audit:read')]);
+        $router->group('/audit', function (Router $r) use ($db, $actorUserId, $auth, $queryParams, $payload) {
+            $make = fn() => new \Api\V3\Controllers\AuditController($db, $actorUserId, $auth->isAdmin(), RequestContext::audit());
+            $r->get('/verify', fn() => $make()->verify($queryParams));
+            $r->get('/settings', fn() => $make()->settings());
+            $r->put('/settings', fn() => $make()->setSettings($payload));
+        }, [$auth->requireAdmin(...)]);
+
         // ── Audit & provenance (admin only) ────────────────────────────
         $router->group('/audit', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\SyncController::class;
@@ -2137,7 +2150,7 @@ try {
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
-                'audit'         => '/audit/sync-jobs',
+                'audit'         => '/audit[/verify|/settings|/sync-jobs]',
             ],
             'auth' => 'Authorization: Bearer <api_key>',
         ]);
@@ -3001,6 +3014,6 @@ function shouldEmitDeprecationNotice(string $path, string $requestedVersion): bo
 
     return str_starts_with($path, '/sync')
         || str_starts_with($path, '/changes')
-        || str_starts_with($path, '/audit')
+        || str_starts_with($path, '/audit/sync-jobs')
         || str_contains($path, '/bulk-upsert');
 }
