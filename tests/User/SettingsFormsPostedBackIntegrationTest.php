@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\User;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Extension\ManifestFixture;
 use Tests\Support\ScratchDir;
 
 /**
@@ -97,7 +98,8 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
         self::row('202_ppc_networks', [
             'user_id' => self::USER, 'ppc_network_name' => 'posted back source', 'ppc_network_time' => time(),
         ]);
-        self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'settings posted back test']);
+        // An Admin by name: the Extensions page is for Admins only.
+        self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'Admin']);
         foreach (self::PERMISSIONS as $name) {
             $found = self::$db->query(
                 "SELECT permission_id FROM 202_permissions WHERE permission_description = '$name'"
@@ -354,6 +356,16 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             'weighting_config' => ['half_life_hours' => 36],
             'lookback_days' => 45,
         ])['data']['model_id'];
+        // The Extensions page shows its settings form for an installed extension.
+        (new \Api\V3\Controllers\ExtensionsController(
+            self::$db,
+            self::USER,
+            \Api\V3\Auth::forSignedInUser(self::USER, self::$db)
+        ))->install([
+            'manifest' => ManifestFixture::json(['requires' => ['core_api' => 'v3']]),
+            'acknowledge_unsigned' => true,
+            'grant' => ['reports:read'],
+        ]);
         $pages = [
             ['202-account/account.php', []],
             ['202-account/api-integrations.php', []],
@@ -363,6 +375,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             ['202-account/benchmarks.php', []],
             ['202-account/user-management.php', ['edit_user_id' => (string) self::EDITED]],
             ['202-account/agent-limits.php', []],
+            ['202-account/extensions.php', ['extension' => ManifestFixture::ID]],
         ];
         $problems = [];
         $posted = [];
