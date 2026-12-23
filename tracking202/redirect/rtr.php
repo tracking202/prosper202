@@ -632,13 +632,17 @@ try {
     record_mysql_error($db, 'recording rotator click ' . $mysql['click_id'], $rtrWriteError->getMessage());
 }
 
-	if ($rule['aff_campaign_id'] != null) {
-		//set the cookie
-		setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
-	} else {
-		p202ForgetClickCookiesIfRefused($mysql['click_id'], 0, $_GET);
+	// A click taken by the address and refused since is another visitor's answer:
+	// this one is set no cookie of it and keeps their own.
+	if ($reClick === null || !p202VisitorRefused($mysql['click_id'], $_GET)) {
+		if ($rule['aff_campaign_id'] != null) {
+			//set the cookie
+			setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
+		} else {
+			p202ForgetClickCookiesIfRefused($reClick === null ? $mysql['click_id'] : 0, 0, $_GET);
+		}
+		$rtrIdentity->sendCookie($_SERVER);
 	}
-	$rtrIdentity->sendCookie($_SERVER);
 
 	//set dirty hour
 	$de = new DataEngine();

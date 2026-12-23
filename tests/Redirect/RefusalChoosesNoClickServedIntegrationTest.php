@@ -220,6 +220,14 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         return [$click, array_filter($answer['set'], 'is_string')];
     }
 
+    /** The click a view of the advanced page records: one with a public id, which off.php needs. */
+    private function pageview(string $query = ''): int
+    {
+        self::assertSame(200, $this->visit('static/record.php?lpip=' . (self::ADVANCED_PAGE + self::PUBLIC) . $query)['status']);
+
+        return self::latest();
+    }
+
     private static function latest(): int
     {
         return (int) self::$db->query('SELECT MAX(click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER)->fetch_row()[0];
@@ -265,5 +273,72 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         $this->click();
         $this->fire($pixel);
         self::assertSame([], self::conversions(), 'nor a stranger\'s later one, whose sale it may not be');
+    }
+
+    /** @return iterable<string, array{string, bool}> each link that takes a click by the address, and whether it names a campaign */
+    public static function linksThatGuess(): iterable
+    {
+        yield 'rtr.php to a campaign' => ['rtr.php?lpr=1&t202id=' . (self::ROTATOR_LINK + self::PUBLIC), true];
+        yield 'rtr.php to a URL' => ['rtr.php?lpr=1&t202id=' . (self::URL_ROTATOR_LINK + self::PUBLIC), false];
+        yield 'off.php' => ['off.php?acip=' . (self::CAMPAIGN + self::PUBLIC), true];
+    }
+
+    /** What a visitor of an earlier click holds; no general cookie, which would name their click to off.php. */
+    private const HELD = ['tracking202subid_a_' . self::CAMPAIGN => '7750999', 'tracking202subid_a_99' => '7750998', 'tracking202itok' => 'x'];
+
+    /** @dataProvider linksThatGuess */
+    public function testAnotherVisitorsRefusalAtTheAddressLeavesThisOnesCookies(string $link): void
+    {
+        $refused = $this->pageview('&p202_consent=0');
+        $answer = $this->visit('redirect/' . $link, self::HELD);
+
+        self::assertSame(302, $answer['status']);
+        self::assertStringNotContainsString("s=$refused", $answer['to']);
+        self::assertNotContains(null, $answer['set'], 'none removed');
+        self::assertNotContains((string) $refused, $answer['set']);
+        self::assertSame(
+            '1',
+            self::$db->query("SELECT COUNT(*) FROM 202_clicks WHERE click_id = $refused")->fetch_row()[0],
+            'the refused click is not re-clicked'
+        );
+    }
+
+    /**
+     * The refusal stored between the guess and the cookies: by a trigger, in the click's own write.
+     *
+     * @dataProvider linksThatGuess
+     */
+    public function testAGuessedClickRefusedSinceSetsAndRemovesNoCookie(string $link): void
+    {
+        $click = $this->pageview();
+        foreach (['INSERT', 'UPDATE'] as $write) {
+            self::q("CREATE TRIGGER p202_test_refused_since_$write AFTER $write ON 202_clicks FOR EACH ROW"
+                . ' INSERT IGNORE INTO 202_click_consent_refusals (click_id, refused_at) VALUES (NEW.click_id, 1)');
+        }
+        try {
+            $answer = $this->visit('redirect/' . $link, self::HELD);
+        } finally {
+            self::q('DROP TRIGGER p202_test_refused_since_INSERT');
+            self::q('DROP TRIGGER p202_test_refused_since_UPDATE');
+        }
+
+        self::assertStringContainsString("s=$click", $answer['to'], 'the guess was made');
+        self::assertSame(
+            '1',
+            self::$db->query("SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id = $click")->fetch_row()[0]
+        );
+        self::assertSame([], $answer['set'], 'no click cookie, no p202vid, none removed');
+    }
+
+    /** @dataProvider linksThatGuess */
+    public function testWithNoRefusalTheLatestClickFromTheAddressIsTaken(string $link, bool $campaign): void
+    {
+        $click = $this->pageview();
+        $answer = $this->visit('redirect/' . $link, self::HELD);
+
+        self::assertStringContainsString("s=$click", $answer['to']);
+        self::assertSame($click, self::latest(), 'no other click');
+        self::assertSame($campaign ? (string) $click : null, $answer['set']['tracking202subid'] ?? null);
+        self::assertSame(str_starts_with($link, 'rtr'), isset($answer['set']['p202vid']));
     }
 }

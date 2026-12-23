@@ -99,6 +99,7 @@ if ($offOfferId !== null) {
 // which is every visitor the privacy setting holds back (no cookies), and
 // their stored address is masked, so the guess was another visitor's click
 // in the same /24, or none.
+$offGuessed = false;
 if ($offSubidCookie === null && $pci === '' && $offOffer !== null) {
     $mysql['user_id'] = $db->real_escape_string((string) $offOffer['user_id']);
     // The lookup is among the offer's account's clicks, stored under its
@@ -114,6 +115,7 @@ if ($offSubidCookie === null && $pci === '' && $offOffer !== null) {
         $daysago,
         !trackingEnabled()
     ) ?? [];
+    $offGuessed = $click_row1 !== [];
     $mysql['click_id'] = $db->real_escape_string((string)($click_row1['click_id'] ?? ''));
     $click_id = $mysql['click_id'];
     $mysql['ppc_account_id'] = $db->real_escape_string((string)($click_row1['ppc_account_id'] ?? ''));
@@ -159,7 +161,8 @@ if ($offPciId === null) {
         $click_id,
         (int) $aff_campaign_row['user_id']
     );
-    p202ForgetClickCookiesIfRefused($click_id === '' ? 0 : $click_id, $aff_campaign_row['aff_campaign_id'], $_GET);
+    // A click taken by the address answers for no visitor's refusal.
+    p202ForgetClickCookiesIfRefused($click_id === '' || $offGuessed ? 0 : $click_id, $aff_campaign_row['aff_campaign_id'], $_GET);
     $urlvars = getPrePopVars($urlvarslist);
     if (isset($urlvars)) {
         $redirect_site_url = setPrePopVars($urlvars, $redirect_site_url, false);
@@ -399,8 +402,11 @@ $mysql['click_time'] = $db->real_escape_string((string)$click_time);
 // fresh install. Aggregation is handled by the DataEngine setDirtyHour() call below,
 // so the dead write is simply dropped.
 
-// set the cookie
-setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+// set the cookie; none of a click taken by the address and refused since,
+// another visitor's answer: this one keeps their own
+if (!$offGuessed || !p202VisitorRefused($mysql['click_id'], $_GET)) {
+    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+}
 // NOW LETS REDIRECT
 $urlvars = getPrePopVars($urlvarslist);
 
