@@ -745,7 +745,7 @@ final class Connection
      * Rolls back what a request that died left open on $db, so that what is
      * written next stands on its own.
      *
-     * @throws mysqli_sql_exception
+     * @throws \mysqli_sql_exception
      */
     public static function endLeftOpen(mysqli $db): void
     {
