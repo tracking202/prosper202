@@ -63,6 +63,9 @@ final class LedgerCost
      */
     private static int $slicePairs = 50000;
 
+    /** @var \WeakMap<\mysqli, true>|null the connections that refused stage()'s tables */
+    private static ?\WeakMap $unstageable = null;
+
     /**
      * @param list<int|string> $binds the join's, which come before the report's own
      * @param array<string, int> $reachesByPlatform
@@ -280,6 +283,11 @@ final class LedgerCost
      */
     private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets): ?int
     {
+        $handle = $conn->readConnection();
+        self::$unstageable ??= new \WeakMap();
+        if (isset(self::$unstageable[$handle])) {
+            return null;
+        }
         try {
             foreach (
                 [
@@ -304,6 +312,7 @@ final class LedgerCost
                 }
             }
         } catch (\Throwable $e) {
+            self::$unstageable[$handle] = true; // Said once a request, not once a report.
             error_log('Spend ledger temporary tables unavailable, the report joins derived tables: ' . $e->getMessage());
 
             return null;

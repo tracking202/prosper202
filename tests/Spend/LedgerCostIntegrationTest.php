@@ -399,7 +399,7 @@ final class LedgerCostIntegrationTest extends TestCase
     /**
      * A server may make a table in another engine than the one asked for and
      * only warn. Rows a rollback removes are not used: the report joins
-     * derived tables, and the log says so.
+     * derived tables, and the log says so once for the connection.
      */
     public function testTablesOfAnotherEngineAreNotUsed(): void
     {
@@ -418,7 +418,7 @@ final class LedgerCostIntegrationTest extends TestCase
                 self::assertNotNull($ledger);
                 self::assertStringNotContainsString('p202_ledger_', $ledger->join);
             }
-            self::assertStringContainsString('an engine whose rows a rollback removes', (string) file_get_contents($log));
+            self::assertSame(1, substr_count((string) file_get_contents($log), 'an engine whose rows a rollback removes'));
         } finally {
             ini_set('error_log', (string) $was);
             unlink($log);
