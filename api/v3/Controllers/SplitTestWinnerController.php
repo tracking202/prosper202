@@ -170,12 +170,15 @@ final class SplitTestWinnerController
      */
     private static function confirm(array $data, string $state, bool $sameWinner, bool $figures): void
     {
-        $now = $figures ? $data['send_to_winner'] : SplitTestWinner::masked($data['send_to_winner']);
+        $masked = SplitTestWinner::masked($data['send_to_winner']);
+        $now = $figures ? $data['send_to_winner'] : $masked;
         if (!hash_equals((string) $now['state'], $state)) {
             throw SplitTestWinner::changed();
         }
         if ($now['available'] !== true) {
-            throw new ConflictException('Nothing was changed. ' . $now['reason'], ['reason' => 'not_certain']);
+            // A proposal's refusal is kept for its proposer, whose role may read less than the applier's.
+            throw (new ConflictException('Nothing was changed. ' . $now['reason'], ['reason' => 'not_certain']))
+                ->recordedAs('Nothing was changed. ' . $masked['reason']);
         }
         if (!$sameWinner) {
             throw new ConflictException('Nothing was changed. The version that wins is ' . $now['winner'] . ', not the one you named.',

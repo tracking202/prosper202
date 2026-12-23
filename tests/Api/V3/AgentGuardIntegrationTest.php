@@ -343,13 +343,13 @@ final class AgentGuardIntegrationTest extends TestCase
         self::api()->put(self::settings(['mode' => 'enforce']));
         $gate = self::gate(self::AI_KEY);
         $failed = $gate->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_1/pause', 'ad-connections', AgentGuardGate::DIRECT, true);
-        $gate->notRun(self::USER, (int) $failed, new ValidationException('bad', ['x' => 'y']));
+        $gate->notRun(self::USER, (int) $failed, (new ValidationException('a.example earned more', ['x' => 'y']))->recordedAs('bad'));
         $landed = $gate->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_2/pause', 'ad-connections', AgentGuardGate::DIRECT, true);
         $gate->notRun(self::USER, (int) $landed, new WriteCommittedException('a campaign', new \RuntimeException('after the write')));
 
         $byId = array_column(self::log(), null, 'id');
         self::assertFalse($byId[$failed]['executed']);
-        self::assertStringStartsWith('did not run: ', (string) $byId[$failed]['note']);
+        self::assertSame('did not run: bad', $byId[$failed]['note'], 'as the account\'s roles may read it');
         self::assertTrue($byId[$landed]['executed'], 'a write that may have landed still counts');
         self::assertSame(1, self::api()->get()['data']['status']['changes_24h']);
     }

@@ -265,7 +265,7 @@ final class AgentGuardGate
             return;
         }
         try {
-            (new GuardStore(new Connection($this->db)))->markNotRun($accountId, $logId, 'did not run: ' . $why->getMessage());
+            (new GuardStore(new Connection($this->db)))->markNotRun($accountId, $logId, 'did not run: ' . HttpException::forRecord($why));
         } catch (\Throwable $e) {
             error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as not run: ' . $e->getMessage());
         }

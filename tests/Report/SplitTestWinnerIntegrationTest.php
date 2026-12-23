@@ -8,6 +8,7 @@ use Api\V3\Controllers\RotatorsController;
 use Api\V3\Controllers\SplitTestsController;
 use Api\V3\Controllers\SplitTestWinnerController;
 use Api\V3\Exception\ConflictException;
+use Api\V3\HttpException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
@@ -673,6 +674,14 @@ final class SplitTestWinnerIntegrationTest extends TestCase
                 self::fail('sent to a version that is not offered');
             } catch (ConflictException $e) {
                 self::assertSame('Nothing was changed. ' . $masked['reason'], $e->getMessage());
+            }
+            // Told in full to a role that sees figures, and kept as the other reads it.
+            try {
+                self::send($t, ['winner' => $t['to'][self::B], 'state' => $masked['state']]);
+                self::fail('sent to a version that is not offered');
+            } catch (ConflictException $e) {
+                self::assertSame('Nothing was changed. ' . $data['send_to_winner']['reason'], $e->getMessage());
+                self::assertSame('Nothing was changed. ' . $masked['reason'], HttpException::forRecord($e));
             }
         }
         self::assertSame($said[0]['reason'], $said[1]['reason'], 'behind and not known read alike');

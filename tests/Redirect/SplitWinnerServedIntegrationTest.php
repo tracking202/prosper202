@@ -23,6 +23,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
     use \Tests\Report\SeedsSplitTests;
 
     private const USER = 5741;
+    private const ADMIN = 5742;
     private const TRACKER = 5741;
     private const PUBLIC = 605741;
     private const A = 'https://a.example/';
@@ -114,6 +115,9 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         }
         self::q("DELETE FROM 202_tracking_c4 WHERE c4 IN ('swf-served-a', 'swf-served-b')");
         self::removeSplitTests(self::USER);
+        foreach (['202_api_keys', '202_user_role', '202_users'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::ADMIN);
+        }
     }
 
     protected function setUp(): void
@@ -412,6 +416,47 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         [$status, $answer] = $this->api('POST', '/staged-changes/' . $second['data']['change_id'] . '/apply');
         self::assertSame(200, $status, (string) json_encode($answer) . $this->log());
         self::assertSame([$this->t['to'][self::A] => '0', $this->t['to'][self::B] => '100'], self::weights($this->t['rule']));
+    }
+
+    /** The proposer's role sees no figures, and the admin who applies it is told what the versions earned. */
+    public function testARefusedProposalKeepsWhatItsProposerMayRead(): void
+    {
+        $this->admin();
+        $role = self::insert("INSERT INTO 202_roles SET role_name = 'swf setup only'");
+        self::q("INSERT INTO 202_role_permission (role_id, permission_id) SELECT $role, permission_id FROM 202_permissions WHERE permission_description = 'access_to_setup_section'");
+        self::assertSame(1, self::$db->affected_rows);
+        try {
+            $this->role('swf setup only');
+            [$status, $answer] = $this->api('POST', $this->path() . '?staged=1', $this->shown());
+            self::assertSame(202, $status, (string) json_encode($answer) . $this->log());
+            $change = '/staged-changes/' . $answer['data']['change_id'];
+
+            // a.example's sales turn out to be worth more.
+            self::q('UPDATE 202_conversion_logs SET click_payout = 40 WHERE user_id = ' . self::USER . ' AND click_id <= 574002000');
+            self::q('UPDATE 202_dataengine SET income = 40 WHERE income > 0 AND user_id = ' . self::USER . ' AND click_id <= 574002000');
+            [$status, $answer] = $this->api('POST', $change . '/apply', [], 'admin');
+            self::assertSame(409, $status, (string) json_encode($answer) . $this->log());
+            self::assertStringContainsString('a.example has the better profit per visitor', $answer['message'], 'the applier\'s role sees figures');
+
+            $read = $this->api('GET', $change)[1]['data'];
+            self::assertSame('staged', $read['status']);
+            self::assertStringContainsString('your role does not see that', $read['last_error']);
+            self::assertStringNotContainsString('a.example', (string) json_encode($read['last_error']));
+            self::assertSame(['50', '50'], array_values(self::weights($this->t['rule'])));
+        } finally {
+            self::q("DELETE FROM 202_user_role WHERE role_id = $role");
+            self::q("DELETE FROM 202_role_permission WHERE role_id = $role");
+            self::q("DELETE FROM 202_roles WHERE role_id = $role");
+        }
+    }
+
+    /** An administrator with a key of its own. */
+    private function admin(): void
+    {
+        self::user(self::ADMIN);
+        self::q('INSERT INTO 202_user_role (user_id, role_id) SELECT ' . self::ADMIN . ", role_id FROM 202_roles WHERE role_name = 'Super user'");
+        self::$keys['admin'] = bin2hex(random_bytes(32));
+        self::row('202_api_keys', ['user_id' => self::ADMIN, 'api_key' => self::$keys['admin'], 'created_at' => time(), 'scope' => '*']);
     }
 
     public function testTheRedirectorPageSendsEveryoneToTheWinner(): void
