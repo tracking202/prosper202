@@ -709,6 +709,7 @@ $modelSettings = static function (array $m): string {
 		$compare = $report['meta']['compare_model'];
 		$chosen = $report['meta']['model'];
 		$totals = $report['totals'];
+		$currency = (string) $totals['currency'];
 		?>
 		<?php if (isset($chosen['mode']) && $chosen['mode'] === 'effective') { ?>
 			<div class="p202-decided mb-3" id="attribution-decided"><i class="bi bi-check2-circle"></i> Each campaign's model, else your default<?php echo $defaultModel !== null ? ': ' . $h($defaultModel['model_name']) : ''; ?> <a href="<?php echo $h($pageUrl . '?view=models'); ?>">change</a></div>
@@ -716,14 +717,18 @@ $modelSettings = static function (array $m): string {
 
 		<div class="p202-tiles" id="attribution-tiles">
 			<div class="p202-tile"><div class="p202-tile__label">Conversions</div><div class="p202-tile__value" data-p202-total="conversions"><?php echo number_format((int) $totals['conversions']); ?></div><div class="p202-tile__sub">with credits in range</div></div>
-			<div class="p202-tile is-good"><div class="p202-tile__label">Attributed revenue</div><div class="p202-tile__value" data-p202-total="revenue"><?php echo $h(p202_attr_money((string) $totals['attributed_revenue'])); ?></div><div class="p202-tile__sub"><?php echo $h(isset($chosen['model_name']) ? $chosen['model_name'] : 'effective model'); ?></div></div>
+			<div class="p202-tile is-good"><div class="p202-tile__label">Attributed revenue</div><div class="p202-tile__value" data-p202-total="revenue"><?php echo $h(p202_attr_money((string) $totals['attributed_revenue'], $currency)) . p202_other_income(p202_attr_others($totals)); ?></div><div class="p202-tile__sub"><?php echo $h(isset($chosen['model_name']) ? $chosen['model_name'] : 'effective model'); ?></div></div>
 			<?php if ($compare !== null) { ?>
-				<div class="p202-tile"><div class="p202-tile__label">Compared revenue</div><div class="p202-tile__value" data-p202-total="compare-revenue"><?php echo $h(p202_attr_money((string) $totals['compare_attributed_revenue'])); ?></div><div class="p202-tile__sub"><?php echo $h($compare['model_name']); ?></div></div>
+				<div class="p202-tile"><div class="p202-tile__label">Compared revenue</div><div class="p202-tile__value" data-p202-total="compare-revenue"><?php echo $h(p202_attr_money((string) $totals['compare_attributed_revenue'], $currency)) . p202_other_income(p202_attr_others($totals, 'compare_')); ?></div><div class="p202-tile__sub"><?php echo $h($compare['model_name']); ?></div></div>
 			<?php } ?>
 			<?php if (isset($journeyShare)) { ?>
 				<div class="p202-tile<?php echo (int) $journeyShare['conversions'] > 0 && $journeyShare['one_touch_share'] >= 0.5 ? ' is-muted' : ''; ?>"><div class="p202-tile__label">One-touch journeys</div><div class="p202-tile__value"><?php echo $h(number_format((float) $journeyShare['one_touch_share'] * 100, 1)); ?>%</div><div class="p202-tile__sub"><a href="<?php echo $h($pageUrl . '?' . http_build_query(['view' => 'journeys', 'range' => $window['range']] + ($window['range'] === P202_RANGE_CUSTOM ? ['from' => $window['from_date'], 'to' => $window['to_date']] : []))); ?>">by browser</a></div></div>
 			<?php } ?>
 		</div>
+
+		<?php if (($totals['other_currencies'] ?? $totals['compare_other_currencies'] ?? []) !== []) { ?>
+			<div class="p202-decided mb-3" id="attribution-currencies">Part of this revenue was recorded in other currencies. Nothing converts it to <?php echo $h($currency); ?>, so each currency has its own line and total, and ROI is not worked out from two.</div>
+		<?php } ?>
 
 		<?php
 		$groups = (int) $report['meta']['groups'];
@@ -749,15 +754,15 @@ $modelSettings = static function (array $m): string {
 			$cells = [
 				'name' => $name,
 				'clicks' => ['text' => number_format((int) $row['clicks']), 'sort' => (int) $row['clicks']],
-				'cost' => ['text' => p202_attr_money((string) $row['cost']), 'sort' => (float) $row['cost']],
+				'cost' => ['text' => p202_attr_money((string) $row['cost'], $currency), 'sort' => (float) $row['cost']],
 				'attributed_conversions' => ['text' => p202_attr_credit((string) $row['attributed_conversions']), 'sort' => (float) $row['attributed_conversions']],
-				'attributed_revenue' => ['text' => p202_attr_money((string) $row['attributed_revenue']), 'sort' => (float) $row['attributed_revenue']],
+				'attributed_revenue' => ['html' => $h(p202_attr_money((string) $row['attributed_revenue'], $currency)) . p202_other_income(p202_attr_others($row)), 'sort' => (float) $row['attributed_revenue']],
 				'roi' => $roi($row['roi']),
 				'assisted_conversions' => ['text' => number_format((int) $row['assisted_conversions']), 'sort' => (int) $row['assisted_conversions']],
 			];
 			if ($compare !== null) {
 				$cells['compare_attributed_conversions'] = ['text' => p202_attr_credit((string) $row['compare_attributed_conversions']), 'sort' => (float) $row['compare_attributed_conversions']];
-				$cells['compare_attributed_revenue'] = ['text' => p202_attr_money((string) $row['compare_attributed_revenue']), 'sort' => (float) $row['compare_attributed_revenue']];
+				$cells['compare_attributed_revenue'] = ['html' => $h(p202_attr_money((string) $row['compare_attributed_revenue'], $currency)) . p202_other_income(p202_attr_others($row, 'compare_')), 'sort' => (float) $row['compare_attributed_revenue']];
 				$cells['compare_roi'] = $roi($row['compare_roi']);
 			}
 			$rows[] = $cells;
@@ -768,16 +773,24 @@ $modelSettings = static function (array $m): string {
 		$totalsRow = [
 			'name' => 'Totals for report',
 			'clicks' => $shownAll ? number_format(array_sum(array_map(static fn (array $r): int => (int) $r['clicks'], $report['data']))) : '',
-			'cost' => $shownAll ? p202_attr_money(p202_attr_sum(array_map(static fn (array $r): string => (string) $r['cost'], $report['data']), 5)) : '',
+			'cost' => $shownAll ? p202_attr_money(p202_attr_sum(array_map(static fn (array $r): string => (string) $r['cost'], $report['data']), 5), $currency) : '',
 			'attributed_conversions' => p202_attr_credit((string) $totals['attributed_conversions']),
-			'attributed_revenue' => p202_attr_money((string) $totals['attributed_revenue']),
+			'attributed_revenue' => p202_attr_money((string) $totals['attributed_revenue'], $currency),
 			'roi' => '',
 			'assisted_conversions' => '',
 		];
 		if ($compare !== null) {
 			$totalsRow['compare_attributed_conversions'] = p202_attr_credit((string) $totals['compare_attributed_conversions']);
-			$totalsRow['compare_attributed_revenue'] = p202_attr_money((string) $totals['compare_attributed_revenue']);
+			$totalsRow['compare_attributed_revenue'] = p202_attr_money((string) $totals['compare_attributed_revenue'], $currency);
 			$totalsRow['compare_roi'] = '';
+		}
+		// A totals row for each other currency, with its revenue alone.
+		$otherTotals = [];
+		foreach (['', 'compare_'] as $prefix) {
+			foreach (p202_attr_others($totals, $prefix) as $other) {
+				$otherTotals[$other['currency'] ?? '']['name'] = 'Totals for report' . ($other['currency'] === null ? ', no currency recorded' : ' in ' . $other['currency']);
+				$otherTotals[$other['currency'] ?? ''][$prefix . 'attributed_revenue'] = p202_other_amount($other);
+			}
 		}
 		echo p202_data_table($columns, $rows, [
 			'id' => 'attribution-breakdown',
@@ -785,6 +798,7 @@ $modelSettings = static function (array $m): string {
 			'sortable' => $shownAll,
 			'sorted' => $shownAll ? null : ['key' => 'attributed_revenue', 'dir' => 'descending'],
 			'totals' => $rows !== [] ? $totalsRow : null,
+			'other_totals' => $rows !== [] ? array_values($otherTotals) : [],
 			'empty' => [
 				'icon' => 'bi-diagram-3',
 				'title' => 'No attributed conversions in this range',
@@ -894,7 +908,7 @@ $modelSettings = static function (array $m): string {
 							'conv' => ['html' => '<a href="' . $h($pageUrl . '?view=journey&conv_id=' . (int) $r['conv_id']) . '">Conversion ' . (int) $r['conv_id'] . '</a>'],
 							'time' => date('Y-m-d H:i', (int) $r['conv_time']),
 							'campaign' => (string) ($r['campaign_name'] ?? '—'),
-							'amount' => p202_attr_money((string) $r['amount']),
+							'amount' => p202_attr_money((string) $r['amount'], $r['currency']),
 							'touches' => (int) $r['touches'],
 							'identity' => ['html' => $r['identified'] ? '<span class="p202-pill p202-pill--good">visitor id</span>' : '<span class="p202-pill">no visitor id</span>'],
 						];
@@ -914,9 +928,9 @@ $modelSettings = static function (array $m): string {
 	<p class="mb-3"><a href="<?php echo $h($pageUrl . '?view=journeys'); ?>"><i class="bi bi-arrow-left"></i> Journeys</a></p>
 	<?php $meta = $journey['journey']; ?>
 	<div class="p202-strip mb-4" id="journey-summary">
-		<div class="p202-strip__row"><span class="p202-pill p202-pill--accent">Conversion <?php echo (int) $journey['conv_id']; ?></span><span class="p202-strip__label">Amount</span><span class="p202-strip__value" data-p202-total="amount"><?php echo $h(p202_attr_money((string) $journey['amount'])); ?></span></div>
+		<div class="p202-strip__row"><span class="p202-pill p202-pill--accent">Conversion <?php echo (int) $journey['conv_id']; ?></span><span class="p202-strip__label">Amount</span><span class="p202-strip__value" data-p202-total="amount"><?php echo $h(p202_attr_money((string) $journey['amount'], $journey['currency'])); ?></span></div>
 		<?php if (!$journey['counted'] || $journey['recorded_amount'] !== $journey['amount']) { ?>
-			<div class="p202-strip__row"><span class="p202-pill p202-pill--warn"><?php echo $journey['counted'] ? 'Reversed in part' : 'Does not count'; ?></span><span class="p202-strip__label">Recorded</span><span class="p202-strip__value" data-p202-total="recorded"><?php echo $h(p202_attr_money((string) $journey['recorded_amount']) . ($journey['counted'] ? '; reversals leave the amount above, which the credits split' : '; not payable, replaced, deleted, a reversal itself or reversed in full, so no model credits it')); ?></span></div>
+			<div class="p202-strip__row"><span class="p202-pill p202-pill--warn"><?php echo $journey['counted'] ? 'Reversed in part' : 'Does not count'; ?></span><span class="p202-strip__label">Recorded</span><span class="p202-strip__value" data-p202-total="recorded"><?php echo $h(p202_attr_money((string) $journey['recorded_amount'], $journey['currency']) . ($journey['counted'] ? '; reversals leave the amount above, which the credits split' : '; not payable, replaced, deleted, a reversal itself or reversed in full, so no model credits it')); ?></span></div>
 		<?php } ?>
 		<div class="p202-strip__row"><span class="p202-pill">When</span><span class="p202-strip__label">Converted</span><span class="p202-strip__value"><?php echo $h(date('Y-m-d H:i:s', (int) $journey['conv_time'])); ?></span></div>
 		<?php if ($meta !== null) { ?>
@@ -990,7 +1004,7 @@ $modelSettings = static function (array $m): string {
 							$ct = $byPosition[$position] ?? null;
 							$creditRows[$position][$key] = $ct === null
 								? ['text' => '—']
-								: ['html' => $h(p202_attr_share((string) $ct['credit'])) . '<div class="form-text mt-0">' . $h(p202_attr_money((string) $ct['revenue'])) . '</div>'];
+								: ['html' => $h(p202_attr_share((string) $ct['credit'])) . '<div class="form-text mt-0">' . $h(p202_attr_money((string) $ct['revenue'], $journey['currency'])) . '</div>'];
 						}
 						// Summed here, exactly, from the rows above: the page
 						// says what the stored credits add up to, and a
@@ -998,7 +1012,7 @@ $modelSettings = static function (array $m): string {
 						// shows it.
 						$creditSum = p202_attr_sum(array_map(static fn (array $ct): string => (string) $ct['credit'], $c['touches']), 8);
 						$revenueSum = p202_attr_sum(array_map(static fn (array $ct): string => (string) $ct['revenue'], $c['touches']), 5);
-						$totalsRow[$key] = ['html' => '<span data-p202-credit-sum="' . (int) $c['model_id'] . '">' . $h(p202_attr_share($creditSum)) . '</span><div class="form-text mt-0" data-p202-revenue-sum="' . (int) $c['model_id'] . '">' . $h(p202_attr_money($revenueSum)) . '</div>'];
+						$totalsRow[$key] = ['html' => '<span data-p202-credit-sum="' . (int) $c['model_id'] . '">' . $h(p202_attr_share($creditSum)) . '</span><div class="form-text mt-0" data-p202-revenue-sum="' . (int) $c['model_id'] . '">' . $h(p202_attr_money($revenueSum, $journey['currency'])) . '</div>'];
 					}
 					echo p202_data_table($creditColumns, array_values($creditRows), ['id' => 'credits-table', 'caption' => 'Credit per touch under each model', 'totals' => $totalsRow]);
 				} ?>

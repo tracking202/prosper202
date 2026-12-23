@@ -11804,7 +11804,9 @@ paths:
         The file the runner wrote: key, name, clicks, cost,
         attributed_conversions, attributed_revenue, roi, assisted_conversions,
         and compare_attributed_conversions, compare_attributed_revenue,
-        compare_roi with a comparison model. Money and credit are exact
+        compare_roi with a comparison model, then currency. A row that earned
+        in another currency is followed by a line for it with key, name, that
+        currency and the revenue in it, the other cells empty. Money and credit are exact
         decimals; a text cell starting with =, +, - or @ is prefixed with an
         apostrophe so a spreadsheet does not run it.
       operationId: downloadAttributionExport
@@ -31559,13 +31561,14 @@ components:
           description: Sum of the dimension's own click costs in range.
         attributed_conversions:
           type: string
-          description: Sum of credit (8 decimal places).
+          description: Sum of credit (8 decimal places), whatever currency the conversions were in.
         attributed_revenue:
           type: string
-          description: Sum of credited revenue (5 decimal places).
+          description: Sum of the credited revenue in the account's currency (5 decimal places).
         roi:
           type: number
           nullable: true
+          description: null when the row cost nothing, and when it earned an amount in another currency, which nothing converts.
         assisted_conversions:
           type: integer
         compare_attributed_conversions:
@@ -31575,6 +31578,35 @@ components:
         compare_roi:
           type: number
           nullable: true
+        currency:
+          type: string
+          description: The account's currency, which cost, attributed_revenue and compare_attributed_revenue are in.
+        other_currencies:
+          type: array
+          description: What the row earned in other currencies. Absent when it earned in one.
+          items:
+            $ref: "#/components/schemas/AttributionOtherCurrency"
+        compare_other_currencies:
+          type: array
+          description: The same under the comparison model.
+          items:
+            $ref: "#/components/schemas/AttributionOtherCurrency"
+
+    AttributionOtherCurrency:
+      type: object
+      description: >-
+        Credited revenue the ledger recorded in a currency other than the
+        account's. The revenue beside it leaves it out; the conversions
+        beside it count it.
+      properties:
+        currency:
+          type: string
+          nullable: true
+          description: The currency the conversions recorded; null when they recorded none.
+        attributed_conversions:
+          type: string
+        attributed_revenue:
+          type: string
 
     AttributionBreakdownResponse:
       type: object
@@ -31598,6 +31630,16 @@ components:
               type: string
             compare_attributed_revenue:
               type: string
+            currency:
+              type: string
+            other_currencies:
+              type: array
+              items:
+                $ref: "#/components/schemas/AttributionOtherCurrency"
+            compare_other_currencies:
+              type: array
+              items:
+                $ref: "#/components/schemas/AttributionOtherCurrency"
         meta:
           type: object
           properties:
@@ -31796,6 +31838,10 @@ components:
                 description: The conversion's own recorded amount, before reversals.
               counted:
                 type: boolean
+              currency:
+                type: string
+                nullable: true
+                description: The currency both amounts are in; null when none was recorded.
               campaign_name:
                 type: string
                 nullable: true
@@ -31820,6 +31866,10 @@ components:
         counted:
           type: boolean
           description: false when the conversion counts for nothing - not payable, superseded, deleted, itself a reversal, or reversed in full.
+        currency:
+          type: string
+          nullable: true
+          description: The currency the amounts and every credit's revenue are in; null when none was recorded.
         conv_time:
           type: integer
         journey:

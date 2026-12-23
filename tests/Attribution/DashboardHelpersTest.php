@@ -49,12 +49,15 @@ final class DashboardHelpersTest extends TestCase
 
     public function testMoneyIsRoundedHalfUpFromTheExactValue(): void
     {
-        self::assertSame('$2.67', p202_attr_money('2.66666667'));
-        self::assertSame('$0.01', p202_attr_money('0.00500'));
-        self::assertSame('$0.00', p202_attr_money('0.00499'));
-        self::assertSame('$1,234,567.89', p202_attr_money('1234567.88500'));
-        self::assertSame('-$3.50', p202_attr_money('-3.50000'));
-        self::assertSame('$12.00', p202_attr_money('12'));
+        self::assertSame('$2.67', p202_attr_money('2.66666667', 'USD'));
+        self::assertSame('$0.01', p202_attr_money('0.00500', 'USD'));
+        self::assertSame('$0.00', p202_attr_money('0.00499', 'USD'));
+        self::assertSame('$1,234,567.89', p202_attr_money('1234567.88500', 'USD'));
+        self::assertSame('-$3.50', p202_attr_money('-3.50000', 'USD'));
+        self::assertSame('$12.00', p202_attr_money('12', 'USD'));
+        self::assertSame('-€3.50', p202_attr_money('-3.50000', 'EUR'));
+        self::assertSame('1,200.00Kč', p202_attr_money('1200', 'CZK'));
+        self::assertSame('4.00 (no currency recorded)', p202_attr_money('4', null));
         self::assertSame('2.67', p202_attr_credit('2.66666667'));
         self::assertSame('33.33%', p202_attr_share('0.33333333'));
         self::assertSame('66.67%', p202_attr_share('0.66666667'));

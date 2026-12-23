@@ -164,14 +164,37 @@ function p202_attr_round(string $value, int $places): string
     return p202_attr_from_units($rounded, $places);
 }
 
-/** Money as the page shows it: $1,234.50, rounded half up from the exact value. */
-function p202_attr_money(string $value): string
+/**
+ * Money as the page shows it: $1,234.50, rounded half up from the exact
+ * value, with $currency's symbol, or none for an amount that recorded no
+ * currency (null).
+ */
+function p202_attr_money(string $value, ?string $currency): string
 {
     $rounded = p202_attr_round($value, 2);
     $negative = str_starts_with($rounded, '-');
     [$whole, $cents] = explode('.', ltrim($rounded, '-'));
 
-    return ($negative ? '-' : '') . '$' . number_format((int) $whole) . '.' . $cents;
+    [$before, $after] = $currency === null ? ['', ' (no currency recorded)']
+        : \Api\V3\Controllers\UsersController::CURRENCY_SYMBOLS[$currency] ?? [$currency . ' ', ''];
+
+    return ($negative ? '-' : '') . $before . number_format((int) $whole) . '.' . $cents . $after;
+}
+
+/**
+ * What a breakdown row (or its totals) earned in currencies other than the
+ * account's, in p202_other_income()'s shape.
+ *
+ * @param array<string, mixed> $row
+ * @return list<array{currency: ?string, conversions: int, amount: string}>
+ */
+function p202_attr_others(array $row, string $prefix = ''): array
+{
+    return array_map(static fn (array $other): array => [
+        'currency' => $other['currency'],
+        'conversions' => 0,
+        'amount' => p202_attr_round((string) $other['attributed_revenue'], 2),
+    ], $row[$prefix . 'other_currencies'] ?? []);
 }
 
 /** A credit sum (attributed conversions) to two places: 2.67. */

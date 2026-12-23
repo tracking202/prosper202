@@ -58,6 +58,10 @@ the period is in it.
   `USD 12.50 (1 conversion)`; empty when there are none).
 - **The Overview chart** draws each other currency's income as a line of its
   own.
+- **Attribution** (Account › Attribution, its API and its exports) credits
+  revenue the same way: each currency on its own line with its own total, ROI
+  a dash where a row earned in two, and a conversion's journey in the
+  currency the conversion recorded.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
   every report answer lists `other_currencies` beside the account's

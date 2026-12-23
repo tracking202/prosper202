@@ -134,7 +134,19 @@ range), `attributed_conversions` (Σ credit), `attributed_revenue`, `roi`,
 dimension before the converting click). Money is an exact decimal string. The
 credited range is the conversions' `conv_time`; the cost range is the clicks'
 `click_time`. `totals.attributed_revenue` is the counted value of the
-conversions in range, the same under every model. A re-clicked click is
+conversions in range, the same under every model.
+
+`attributed_revenue`, `cost` and `roi` are in the row's `currency`, the
+account's. What a row was credited in another currency is not added to it: it
+is listed in `other_currencies` (`currency`, `attributed_conversions`,
+`attributed_revenue`; `compare_other_currencies` under the comparison model),
+which a row in one currency does not have, and the totals list theirs the
+same way. `attributed_conversions` counts every conversion, and `roi` is
+`null` where another currency's amount is part of what the row earned, since
+nothing converts it. Rows are ordered by the revenue in the account's
+currency.
+
+A re-clicked click is
 read at its latest visit: its click and cost count once, at that visit's
 time and in its dimension (the cost is its first visit's, which it keeps),
 and the credit and assists that land on it fall in that dimension too; before
@@ -182,7 +194,10 @@ reading, retrying and deleting exports needs `view_attribution_reports`.
 
 The CSV's columns are the breakdown row's: `key, name, clicks, cost,
 attributed_conversions, attributed_revenue, roi, assisted_conversions` (and
-`compare_attributed_conversions, compare_attributed_revenue, compare_roi`).
+`compare_attributed_conversions, compare_attributed_revenue, compare_roi`),
+then `currency`. A row that earned in another currency is followed by a line
+for it, with its `key` and `name`, that currency (`not recorded` when the
+conversions recorded none) and the revenue in it; its other cells are empty.
 Money and credit are exact decimals. A text cell starting with `=`, `+`, `-`
 or `@` gets a leading apostrophe, because keywords and c1–c4 come from click
 URLs anyone can write.
