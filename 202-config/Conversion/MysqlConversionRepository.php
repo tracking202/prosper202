@@ -223,7 +223,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $prepared = $this->prepareRecord($data, $matchedBy);
             if (!$settled && !$prepared['wantsReversal'] && ($prepared['explicitPayout'] ?? 0) < 0
                 && $prepared['transactionId'] !== null
-                && !$this->hasTransaction((int) $prepared['clickId'], $userId, (string) $prepared['transactionId'])) {
+                && !$this->hasSale((int) $prepared['clickId'], $userId, (string) $prepared['transactionId'], $prepared['source'])) {
                 // Recorded now it would take the id of the sale it takes back.
                 throw self::saleMayBeWaiting((int) $prepared['clickId']);
             }
@@ -266,10 +266,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         return $result;
     }
 
-    private function hasTransaction(int $clickId, int $userId, string $transactionId): bool
+    private function hasSale(int $clickId, int $userId, string $transactionId, ConversionSource $source): bool
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT 1 AS found FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id = ? LIMIT 1'
+            'SELECT 1 AS found FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id = ?'
+            . TransactionSale::restriction('source', $source) . ' LIMIT 1'
         );
         $this->conn->bind($stmt, 'iis', [$clickId, $userId, $transactionId]);
 

@@ -383,6 +383,48 @@ final class PostbackQueueIntegrationTest extends TestCase
             self::rows('SELECT outcome, accepted FROM 202_inbound_log WHERE inbound_id = ' . $first['inbound_id']));
     }
 
+    public function testTheApiShowsAndRetriesTheAccountsOwnOnly(): void
+    {
+        [$click, $other] = [self::click(), self::click()];
+        self::ask('gpb', "subid=$click&amount=1&txid=A1");
+        self::ask('gpb', "subid=$other&amount=1&txid=A2");
+        self::q("UPDATE 202_postback_queue SET status = 'failed', attempts = 8, finished_at = 5, last_error = 'why' WHERE click_id = $click");
+        $receipt = (int) self::receipts($click)[0]['receipt_id'];
+        $mine = new \Api\V3\Controllers\PostbackQueueController(self::$db, self::USER);
+        $theirs = new \Api\V3\Controllers\PostbackQueueController(self::$db, self::USER + 1);
+
+        $shown = $mine->show([])['data'];
+        self::assertSame([true, 1, 1], [$shown['enabled'], $shown['waiting'], $shown['failed']]);
+        self::assertSame([$receipt, $click, 'A1', 'why'], array_map(static fn (string $key): mixed => $shown['failed_receipts'][0][$key],
+            ['receipt_id', 'click_id', 'transaction_id', 'error']));
+        self::assertArrayNotHasKey('payload', $shown['failed_receipts'][0]);
+        $nothing = $theirs->show([])['data'];
+        self::assertSame([false, 0, null, 0, []], [$nothing['enabled'], $nothing['waiting'], $nothing['oldest_waiting_at'], $nothing['failed'], $nothing['failed_receipts']]);
+
+        self::assertSame(0, $theirs->retry([])['data']['queued']);
+        $waiting = (int) self::receipts($other)[0]['receipt_id'];
+        foreach ([[$theirs, $receipt], [$mine, $waiting]] as [$api, $id]) {
+            try {
+                $api->retry(['receipt_id' => $id]);
+                self::fail('retried ' . $id);
+            } catch (\Api\V3\Exception\NotFoundException $e) {
+                self::assertSame('No failed postback has receipt_id ' . $id . '.', $e->getMessage());
+            }
+        }
+        foreach ([['receipt_id' => '7'], ['receipt_id' => 0], ['receipt_id' => null], ['receipt' => 7]] as $body) {
+            try {
+                $mine->retry($body);
+                self::fail('took ' . json_encode($body));
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                self::assertSame([key($body)], array_keys($e->toArray()['field_errors'] ?? []));
+            }
+        }
+        self::assertSame('failed', self::receipts($click)[0]['status'], 'none of those touched it');
+        self::assertSame(1, $mine->retry(['receipt_id' => $receipt])['data']['queued']);
+        self::work();
+        self::assertCount(1, self::conversions($click));
+    }
+
     public function testAReceiptThatEndsItsProcessEveryTimeRunsOutOfTries(): void
     {
         $click = self::click();
