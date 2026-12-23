@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
+use Prosper202\Click\TrackingBaseUrl;
+
 /**
  * The container's start (build/scripts/write-config.php): the same steps as
  * the terminal's, from the environment, on every start.
@@ -168,16 +170,23 @@ final class ContainerInstall
         ($this->say)('to create the first account. The link works once; a restart prints a new one.');
     }
 
+    /** The site's address with its base path, and no slash at the end. */
     private function siteUrl(): string
     {
+        try {
+            $path = rtrim(TrackingBaseUrl::parsePath($this->env(TrackingBaseUrl::PATH_ENV)), '/');
+        } catch (\InvalidArgumentException $e) {
+            throw new InstallProblem('config', TrackingBaseUrl::PATH_ENV . ': ' . $e->getMessage(), '', 0, $e);
+        }
         foreach (['P202_PUBLIC_ORIGIN', 'SERVICE_URL_WEB', 'RENDER_EXTERNAL_URL'] as $name) {
             $url = rtrim($this->env($name), '/');
             if (preg_match('#\Ahttps?://[^\s\#?]+\z#', $url) === 1) {
-                return $url;
+                // A platform's address may have the path in it already.
+                return parse_url($url, PHP_URL_PATH) === $path ? $url : $url . $path;
             }
         }
 
-        return 'http://<this site>';
+        return 'http://<this site>' . $path;
     }
 
     private function target(string $user, #[\SensitiveParameter] string $pass): DatabaseTarget

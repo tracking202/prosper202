@@ -24,7 +24,7 @@ use Tests\Support\SourceScan;
 final class RootAbsoluteUrlTest extends TestCase
 {
     /** Functions whose result is a base URL, a base path or a directory. */
-    private const FRONT_CALLS = ['dirname', 'substr', 'rtrim', 'realpath', 'saasBaseUrl'];
+    private const FRONT_CALLS = ['dirname', 'substr', 'rtrim', 'realpath', 'saasBaseUrl', 'siteUrl'];
 
     /** Variables that hold one, by the names the tree uses. */
     private const FRONT_VARIABLES = [
@@ -85,6 +85,11 @@ final class RootAbsoluteUrlTest extends TestCase
     {
         $front = $tokens[$dot - 1] ?? null;
         if (is_array($front)) {
+            $of = $tokens[$dot - 3] ?? null;
+            if ($front[1] === 'root' && is_array($of) && $of[1] === '$this' && ($tokens[$dot - 2][0] ?? null) === T_OBJECT_OPERATOR) {
+                return true; // the install's directory
+            }
+
             return $front[0] === T_DIR
                 || $front[1] === 'ROOT_PATH'
                 || ($front[0] === T_VARIABLE && in_array($front[1], self::FRONT_VARIABLES, true));

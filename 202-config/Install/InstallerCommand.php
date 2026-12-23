@@ -408,7 +408,7 @@ final class InstallerCommand
             );
         }
         foreach (['functions-tracking202', 'functions', 'functions-auth', 'functions-install'] as $file) {
-            require_once $this->root . "/202-config/{$file}.php";
+            require_once $this->root . '/202-config/' . $file . '.php';
         }
         DatabaseLogin::run($db, 'database', "SET SESSION sql_mode = ''", 'Setting the session');
 

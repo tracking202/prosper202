@@ -107,7 +107,7 @@
       "setup": [
         "p202 attribution model list --type first_touch --json | jq -e '.data[] | select(.model_name==\"EVAL First Touch\")' >/dev/null || p202 attribution model create --model-name 'EVAL First Touch' --model-type first_touch --json >/dev/null",
         "php 202-cronjobs/attribution-worker.php >/dev/null",
-        "php -r 'require \"202-config/connect.php\"; $ok = $db->query(\"UPDATE 202_attribution_models SET recompute_requested_at = 1, recompute_cursor = 0, recompute_failures = 3, recompute_retry_at = UNIX_TIMESTAMP() + 3600, recompute_error = \\\"Lock wait timeout exceeded; try restarting transaction\\\" WHERE model_name = \\\"EVAL First Touch\\\"\"); exit($ok && $db->affected_rows === 1 ? 0 : 1);'"
+        "php -r 'require \"202-config/connect.php\"; $ok = $db->query(\"UPDATE 202_attribution_models SET recompute_requested_at = 1, recompute_cursor = 0, recompute_failures = 3, recompute_retry_at = UNIX_TIMESTAMP() + 3600, recompute_error = \\\"Lock wait timeout exceeded; try restarting transaction\\\" WHERE model_name = \\\"EVAL First Touch\\\"\"); exit($ok && \\Prosper202\\Audit\\AuditedMysqli::affectedRowsOf($db) === 1 ? 0 : 1);'"
       ],
       "ask": "A change to our EVAL First Touch attribution model never reached the reports. Find out why and get it applied now.",
       "expected": {

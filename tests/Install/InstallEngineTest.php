@@ -6,6 +6,7 @@ namespace Tests\Install;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Install\ConfigFile;
+use Prosper202\Install\ContainerInstall;
 use Prosper202\Install\CronSchedule;
 use Prosper202\Install\CronSighting;
 use Prosper202\Install\DatabaseTarget;
@@ -129,6 +130,41 @@ final class InstallEngineTest extends TestCase
 
         $invitation->discard();
         self::assertFalse($invitation->accepts($second, self::NOW));
+    }
+
+    /** @return iterable<string, array{array<string, string>, string}> */
+    public static function containerAddresses(): iterable
+    {
+        yield 'none known' => [[], 'http://<this site>'];
+        yield 'none known, under a path' => [['P202_BASE_PATH' => '/t/'], 'http://<this site>/t'];
+        yield 'an address' => [['P202_PUBLIC_ORIGIN' => 'https://a.example/'], 'https://a.example'];
+        yield 'an address and a path' => [['P202_PUBLIC_ORIGIN' => 'https://a.example', 'P202_BASE_PATH' => 't'], 'https://a.example/t'];
+        yield 'an address with the path in it' => [['SERVICE_URL_WEB' => 'https://a.example/t', 'P202_BASE_PATH' => '/t/'], 'https://a.example/t'];
+    }
+
+    /**
+     * @dataProvider containerAddresses
+     * @param array<string, string> $env
+     */
+    public function testTheContainersInvitationNamesTheSitesOwnAddress(array $env, string $address): void
+    {
+        self::assertSame($address, self::containerAddress($env));
+    }
+
+    public function testAContainersBasePathThatIsNoPathIsRefused(): void
+    {
+        $this->expectException(InstallProblem::class);
+        $this->expectExceptionMessage('P202_BASE_PATH');
+        self::containerAddress(['P202_BASE_PATH' => '/api/']);
+    }
+
+    /** @param array<string, string> $env */
+    private static function containerAddress(array $env): string
+    {
+        $install = new ContainerInstall('/nowhere', $env, static function (string $line): void {
+        });
+
+        return (new \ReflectionMethod($install, 'siteUrl'))->invoke($install);
     }
 
     public function testAnInvitationThatCannotBeReadAcceptsNothing(): void
