@@ -39,6 +39,9 @@ func hintReferralError(err error) error {
 	case 403:
 		return withHint(err, "The key needs the referral scope and its user access_to_campaign_data; the install's keys, ledger, witness and registry are an admin's to change.")
 	case 404:
+		if strings.HasPrefix(apiErr.Message, "No referrer") {
+			return withHint(err, "Check the id against the token's first 12 characters, or ask the referrer to run `p202 referral register`.")
+		}
 		return withHint(err, "`p202 referral settings` shows whether this server has referral tokens (1.9.83 and later); a click gets its ledger record within minutes of the cron job running.")
 	}
 	return err
@@ -156,7 +159,7 @@ var referralLedgerCmd = referralRead("ledger", "The event ledger's head", "", "r
 var referralLedgerVerifyCmd = &cobra.Command{
 	Use:   "verify",
 	Short: "Check the whole chain",
-	Long:  "Reads the whole ledger and reports each entry, record or signature that does not hold. Exits 1 when there is one.",
+	Long:  "Reads the whole ledger and reports each entry, record or signature that does not hold. Fails when there is one.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
