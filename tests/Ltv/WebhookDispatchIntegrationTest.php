@@ -9,6 +9,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\WebhookDispatcher;
+use Tests\Support\FreedLock;
 
 /**
  * The LTV webhook dispatcher on a real server, with a receiver on loopback
@@ -551,6 +552,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
+        FreedLock::await(self::$db, $name);
         self::assertSame([], self::receiver()->requests());
         self::assertSame('0', self::deliveries()[0]['attempts']);
 
