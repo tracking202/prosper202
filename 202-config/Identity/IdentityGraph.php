@@ -429,31 +429,31 @@ final class IdentityGraph
     }
 
     /**
-     * Take every signal that names one of these visitors out of the graph,
-     * with its observations, and the visitors nothing names any more, in the
-     * caller's transaction. A withdrawn signal stays (VisitorWithdrawal).
+     * Take these signals of the account out of the graph, with their
+     * observations and the visitors nothing names any more, in the caller's
+     * transaction. A withdrawn signal stays (VisitorWithdrawal).
      *
-     * @param list<int> $keys the account's
+     * @param list<array{string, string}> $signals type and hash
      */
-    public function forgetVisitors(int $userId, array $keys): void
+    public function forgetSignals(int $userId, array $signals): void
     {
-        $keys = array_values(array_filter(array_map('intval', $keys)));
-        if ($keys === []) {
-            return;
-        }
-        $in = implode(',', $keys);
-        // The signals' rows first, in attachClick()'s order.
-        $stmt = $this->conn->prepareWrite("SELECT signal_type FROM 202_identity_signals WHERE user_id = ? AND visitor_key IN ($in)"
-            . ' ORDER BY signal_type, signal_hash FOR UPDATE');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $this->conn->fetchAll($stmt);
-        foreach ([
-            'DELETE o FROM 202_identity_observations AS o JOIN 202_identity_signals AS s ON s.signal_type = o.signal_type'
-                . " AND s.signal_hash = o.signal_hash WHERE s.user_id = ? AND s.visitor_key IN ($in) AND s.withdrawn_at IS NULL",
-            "DELETE FROM 202_identity_signals WHERE user_id = ? AND visitor_key IN ($in) AND withdrawn_at IS NULL",
-        ] as $sql) {
-            $stmt = $this->conn->prepareWrite($sql);
-            $this->conn->bind($stmt, 'i', [$userId]);
+        sort($signals); // attachClick()'s order
+        $keys = [];
+        foreach ($signals as [$type, $hash]) {
+            $stmt = $this->conn->prepareWrite('SELECT visitor_key, withdrawn_at FROM 202_identity_signals'
+                . ' WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE');
+            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null || $row['withdrawn_at'] !== null) {
+                continue;
+            }
+            $keys[] = (int) $row['visitor_key'];
+            // The hash is keyed by the account, so its observations are the account's.
+            $stmt = $this->conn->prepareWrite('DELETE FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ?');
+            $this->conn->bind($stmt, 'ss', [$type, $hash]);
+            $this->conn->executeUpdate($stmt);
+            $stmt = $this->conn->prepareWrite('DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?');
+            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
             $this->conn->executeUpdate($stmt);
         }
         $this->deleteUnusedVisitors($userId, $keys);
