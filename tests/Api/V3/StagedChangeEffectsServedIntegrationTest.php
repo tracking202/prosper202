@@ -27,7 +27,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
     private const OTHER = 3972;
 
     /** Moved by any request or made for the record itself: no part of what is approved. */
-    private const BOOKKEEPING = '/^(202_api_keys|202_product_events|202_api_usage|202_users_log|202_attribution_audit|202_exchange_rates|202_deployment_secrets)#'
+    private const BOOKKEEPING = '/^(202_api_keys|202_api_key_activity|202_product_events|202_api_usage|202_users_log|202_attribution_audit|202_exchange_rates|202_deployment_secrets)#'
         . '|^~\S+\.(updated_at|live_name|model_slug|current_version|recompute_requested_at|user_session_generation)$/';
 
     /** A row's columns the record makes for itself. */
