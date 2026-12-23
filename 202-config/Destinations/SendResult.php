@@ -20,6 +20,7 @@ final class SendResult
      * @param int|null $waitUntil not a try: the row stays pending, its attempts unchanged, until then
      * @param bool $destinationWaits with $waitUntil: every pending row of the destination waits (it needs the operator)
      * @param bool $withheld nothing was sent and nothing ever will be (nothing the platform could match)
+     * @param bool $handedOff transport started for a refund whose result is handled separately from preflight
      */
     public function __construct(
         public readonly bool $delivered,
@@ -31,6 +32,7 @@ final class SendResult
         public readonly ?int $waitUntil = null,
         public readonly bool $destinationWaits = false,
         public readonly bool $withheld = false,
+        public readonly bool $handedOff = false,
     ) {
     }
 

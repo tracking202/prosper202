@@ -34,6 +34,7 @@ final class ErrorCode
     public const VERSION_CONFLICT = 'version_conflict';
     public const ALREADY_EXISTS = 'already_exists';
     public const NAME_TAKEN = 'name_taken';
+    public const TASK_TARGET_MISMATCH = 'task_target_mismatch';
     public const IDEMPOTENCY_KEY_REUSED = 'idempotency_key_reused';
     public const IDEMPOTENCY_IN_FLIGHT = 'idempotency_in_flight';
     public const IDEMPOTENCY_INDETERMINATE = 'idempotency_indeterminate';

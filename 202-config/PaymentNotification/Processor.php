@@ -17,6 +17,7 @@ use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
  * What a verified notification does to the ledger, for every provider: a
@@ -166,6 +167,14 @@ final class Processor
         );
     }
 
+    /** Held replay narrows ownership to one account, so use the stored verifier evidence. */
+    private function uniquelyVerified(InboundRequest $request): bool
+    {
+        return $request->heldKeys === null
+            ? $this->verifiedBy === 1
+            : ($request->heldKeys['uniquely_verified'] ?? false);
+    }
+
     private function recordSale(
         Notification $n,
         int $clickId,
@@ -188,15 +197,22 @@ final class Processor
             );
         }
 
+        $shopifyRefunded = $provider instanceof ShopifyAdapter && ShopifyAdapter::isRefundedOrder($n);
+        $receipt = new ProviderReceipt($provider->source(), $transactionId,
+            $provider instanceof SignsThePaymentNotTheClick ? $provider->signedPayment($transactionId, $amount) : null,
+            $this->uniquelyVerified($request) && !$shopifyRefunded);
         [$time, $dated] = self::dated($n->occurredAt, $this->latestVisitTime($clickId), 'the click');
         $what = [
             'transaction_id' => $transactionId,
             'use_pixel_payout' => true,
             'payout' => $amount,
             'conv_time' => $time,
+            'provider_receipt' => $receipt,
+            'shopify_order_refunded' => $shopifyRefunded,
         ];
-        if ($n->currency !== null && $this->otherCurrency($n, $owner) !== null) {
-            // Kept as stated (currency() let it through): the row says which currency that is.
+        if ($n->currency !== null) {
+            // Keep the provider's unit even when it matches today's preference.
+            // The ledger compares with the account at the time of this sale.
             $what['currency'] = strtoupper($n->currency);
         }
         if ($purLinkKey !== null) {
@@ -205,6 +221,8 @@ final class Processor
         }
         try {
             $result = $this->record($clickId, $owner, $provider, $request, $what);
+        } catch (ProviderReceiptConflict) {
+            return self::receiptConflict($transactionId, $owner);
         } catch (PurLinkCampaignChanged) {
             return $this->unknownClick($clickId, $provider->clickField());
         }
@@ -231,6 +249,22 @@ final class Processor
             // A sale sent again after its refund (JVZoo's when a refund is
             // undone) is not on file as counted, so it is no duplicate.
             $reversal = $this->liveReversalOf($result['conv_id'], $owner);
+            // This is the verified sale path, after amount and reversal checks.
+            // A prior generic postback did not itself prove payment.
+            if ($provider->source()->isPaymentProvider() && ($reversal === null || $shopifyRefunded)) {
+                // A signature that covers payment fields only cannot attest
+                // the provider time for deriving an unstated currency.
+                $providerTime = $provider instanceof SignsThePaymentNotTheClick ? time() : $time;
+                try {
+                    \Prosper202\Bridge\PaidConfirmation::enqueue(
+                        new Connection($this->db), $owner, $clickId, $result['conv_id'],
+                        $receipt, $amount, $n->currency, $providerTime, shopifyRefunded: $shopifyRefunded,
+                    );
+                } catch (ProviderReceiptConflict) {
+                    return self::receiptConflict($transactionId, $owner);
+                }
+            }
+
             if ($reversal !== null) {
                 return new Outcome(
                     OutcomeKind::CONFLICT,
@@ -257,11 +291,18 @@ final class Processor
         throw new \RuntimeException($on . ': the conversion writer answered "' . $result['reason'] . '"');
     }
 
+    private static function receiptConflict(string $transactionId, int $owner): Outcome
+    {
+        return new Outcome(OutcomeKind::CONFLICT, 'Transaction ' . $transactionId
+            . ' is already attached to another sale of this payment provider. Nothing was recorded.', null, $owner);
+    }
+
     private function reversal(
         Notification $n,
         Verification $verification,
         ProviderAdapter $provider,
-        InboundRequest $request
+        InboundRequest $request,
+        bool $retryIfTargetChanged = true,
     ): Outcome {
         $original = $n->originalTransactionId;
         if ($original === null) {
@@ -287,15 +328,32 @@ final class Processor
         if ($owner === null) {
             return $this->unknownClick($clickId, $provider->clickField());
         }
-        $currency = $this->currency($n, $owner, $provider, $request, $this->saleCurrency($clickId, $original, $owner, $provider->source()));
+        $conn = new Connection($this->db);
+        $stamped = RowCurrency::columnsPresent($conn);
+        $target = TransactionSale::reversalTarget($conn, $owner, $clickId, $original, $provider->source(), $stamped,
+            allowHistoricalDirect: $n->allowHistoricalDirect);
+        $currency = $this->currency($n, $owner, $provider, $request, $stamped && $target['sale'] !== null
+            ? RowCurrency::read($target['sale']['currency'])
+            : null);
         if ($currency instanceof Outcome) {
             return $currency;
         }
 
-        return self::noted(
-            $this->recordReversal($n, $clickId, $owner, $provider, $request, $original),
-            $currency
-        );
+        try {
+            return self::noted(
+                $this->recordReversal($n, $clickId, $owner, $provider, $request, $original, $target),
+                $currency
+            );
+        } catch (ProviderReceiptConflict) {
+            return self::receiptConflict($original, $owner);
+        } catch (ReversalException $e) {
+            if (!$retryIfTargetChanged || $e->kind !== ReversalException::TARGET_CHANGED) {
+                throw $e;
+            }
+            // A sale that committed while its refund waited can now be read
+            // with its own currency, cap and identity.
+            return $this->reversal($n, $verification, $provider, $request, retryIfTargetChanged: false);
+        }
     }
 
     /**
@@ -314,17 +372,8 @@ final class Processor
     ): int|Outcome {
         $accounts = $verification->accounts();
         $conn = new Connection($this->db);
-        // From the primary, as saleOnFile() reads: a sale just written is the one this takes back.
-        $stmt = $conn->prepareWrite(
-            'SELECT DISTINCT click_id FROM 202_conversion_logs WHERE transaction_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0'
-            . ' AND user_id IN (' . implode(', ', array_fill(0, count($accounts), '?')) . ')'
-            . ' ORDER BY click_id LIMIT 2'
-        );
-        $conn->bind($stmt, 'ss' . str_repeat('i', count($accounts)), [
-            $original, $provider->source()->value, ...$accounts,
-        ]);
-        $clicks = array_map(static fn (array $row): int => (int) $row['click_id'], $conn->fetchAll($stmt));
+        $sales = ProviderSaleLookup::find($conn, $provider->source(), $accounts, [$original]);
+        $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         if ($clicks === []) {
             return self::noClick(
                 $n,
@@ -347,13 +396,15 @@ final class Processor
         return $clicks[0];
     }
 
+    /** @param array{sale:?array<string, mixed>, claimed:bool, manual_direct:bool} $target */
     private function recordReversal(
         Notification $n,
         int $clickId,
         int $owner,
         ProviderAdapter $provider,
         InboundRequest $request,
-        string $original
+        string $original,
+        array $target,
     ): Outcome {
         // A refund with an id of its own is told apart from another refund
         // of the same sale by that id. One without is keyed by its body: a
@@ -380,14 +431,14 @@ final class Processor
         $on = 'Transaction ' . $original . ' on click ' . $clickId;
         // A refund is dated when it happened, the sale keeping its own day;
         // never before the sale it takes back.
-        $sale = $this->saleOnFile($clickId, $original, $owner, $provider->source());
-        [$time, $dated] = self::dated($n->occurredAt, $sale['time'] ?? 0, 'the sale');
+        $sale = $target['sale'];
+        [$time, $dated] = self::dated($n->occurredAt, (int) ($sale['conv_time'] ?? 0), 'the sale');
         // A refund recorded under the key its provider used before, sent
         // again, is that refund, whether or not its reversal still stands.
         if (!$ownId && $sale !== null && $provider instanceof KeyedRefundsByBodyBefore1980) {
             $before = $this->reversalUnderKey(
                 $clickId,
-                DedupeKey::reversal($sale['conv_id'], 'body:' . $bodyKey),
+                DedupeKey::reversal((int) $sale['conv_id'], 'body:' . $bodyKey),
                 $owner
             );
             if ($before !== null) {
@@ -405,7 +456,7 @@ final class Processor
         // A sale credited before the upgrade left no row to name: the writer
         // takes its refund back from the value the click carried over, capped
         // under the click lock at what is left of it.
-        $carriedPath = $sale === null && $amount !== null && $provider instanceof ReversesPreUpgradeSales;
+        $carriedPath = $sale === null && !$target['claimed'] && $amount !== null && $provider instanceof ReversesPreUpgradeSales;
         $write = fn (string $ref, ?string $replacementFingerprint = null): array => $this->record(
             $clickId,
             $owner,
@@ -414,6 +465,7 @@ final class Processor
             [
                 'transaction_id' => $original,
                 'reversal' => true,
+                'expected_reversal_target' => TransactionSale::reversalExpectation($target),
                 'reversal_ref' => $ref,
                 'reversal_replacement_fingerprint' => $replacementFingerprint,
                 'reverses_carried_value' => $carriedPath,
@@ -439,9 +491,12 @@ final class Processor
                 }
             }
         } catch (ReversalException $e) {
+            if ($e->kind === ReversalException::TARGET_CHANGED) {
+                throw $e;
+            }
             // Partial refunds conflict only when nothing of the sale is left.
-            $standing = !$canWritePartial && $e->kind === ReversalException::CONFLICT
-                ? $this->liveReversalOfTransaction($clickId, $original, $owner, $provider->source())
+            $standing = !$canWritePartial && $e->kind === ReversalException::CONFLICT && $sale !== null
+                ? $this->liveReversalOf((int) $sale['conv_id'], $owner)
                 : null;
             if ($standing !== null) {
                 return $this->repeatedReversal($n, $on, $standing, $owner, $exact);
@@ -604,34 +659,6 @@ final class Processor
     }
 
     /**
-     * When the sale a transaction id names on a click is dated and what it
-     * recorded, as positive units (the writer's target: the provider's own
-     * sale under the id, TransactionSale), or null with none.
-     *
-     * @return array{conv_id: int, time: int, units: int}|null
-     */
-    private function saleOnFile(int $clickId, string $transactionId, int $owner, ConversionSource $source): ?array
-    {
-        $conn = new Connection($this->db);
-        // From the primary: the writer reverses what the primary holds, and a
-        // replica behind it would skip the cap and the 1.9.79 key lookup.
-        $stmt = $conn->prepareWrite(
-            'SELECT conv_id, conv_time, click_payout FROM 202_conversion_logs'
-            . ' WHERE click_id = ? AND transaction_id = ? AND reverses_conv_id IS NULL AND user_id = ?'
-            . TransactionSale::restriction('source', $source)
-            . ' ORDER BY ' . TransactionSale::order('', $source) . ' LIMIT 1'
-        );
-        $conn->bind($stmt, 'isi', [$clickId, $transactionId, $owner]);
-        $row = $conn->fetchOne($stmt);
-
-        return $row === null ? null : [
-            'conv_id' => (int) $row['conv_id'],
-            'time' => (int) $row['conv_time'],
-            'units' => abs(Amount::toUnits((string) $row['click_payout'])),
-        ];
-    }
-
-    /**
      * Whether a sale of the account under this provider, on another click or
      * another transaction id, has the same signed payment text: the same
      * signed body re-aimed at another click, or with digits moved between its
@@ -647,14 +674,23 @@ final class Processor
     ): bool {
         $signed = $provider->signedPayment($transactionId, $amount);
         $conn = new Connection($this->db);
-        $stmt = $conn->prepareRead(
-            'SELECT conv_id, click_id, transaction_id, click_payout FROM 202_conversion_logs'
-            . ' WHERE user_id = ? AND source = ? AND reverses_conv_id IS NULL AND transaction_id IS NOT NULL'
-            . ' AND transaction_id = LEFT(?, CHAR_LENGTH(transaction_id))'
+        $stmt = $conn->prepareWrite(
+            'SELECT c.conv_id, c.click_id, c.transaction_id, c.click_payout, NULL AS receipt_hash FROM 202_conversion_logs c'
+            . ' WHERE c.user_id = ? AND c.source = ? AND c.reverses_conv_id IS NULL AND c.transaction_id IS NOT NULL'
+            . ' AND c.transaction_id = LEFT(?, CHAR_LENGTH(c.transaction_id))'
+            . ' UNION ALL SELECT c.conv_id, c.click_id, c.transaction_id, c.click_payout, p.receipt_hash'
+            . ' FROM 202_provider_receipt_claims p JOIN 202_conversion_logs c'
+            . ' ON c.user_id = p.user_id AND c.click_id = p.click_id AND c.conv_id = p.conv_id'
+            . ' WHERE p.user_id = ? AND p.provider = ? AND c.source <> p.provider AND c.reverses_conv_id IS NULL'
+            . ' AND c.transaction_id = LEFT(?, CHAR_LENGTH(c.transaction_id))'
         );
-        $conn->bind($stmt, 'iss', [$owner, $provider->source()->value, $signed]);
+        $source = $provider->source()->value;
+        $conn->bind($stmt, 'ississ', [$owner, $source, $signed, $owner, $source, $signed]);
         foreach ($conn->fetchAll($stmt) as $row) {
             $onFile = (string) $row['transaction_id'];
+            if ($row['receipt_hash'] !== null && $row['receipt_hash'] !== hash('sha256', $onFile)) {
+                continue;
+            }
             if ((int) $row['click_id'] === $clickId && $onFile === $transactionId) {
                 continue;
             }
@@ -769,7 +805,14 @@ final class Processor
         $settable = in_array(strtoupper((string) $n->currency), UsersController::SUPPORTED_CURRENCIES, true);
         $held = false;
         try {
-            $held = $settable && (new HeldNotifications($this->db))->hold($owner, $provider, $n, $request, time());
+            $held = $settable && (new HeldNotifications($this->db))->hold(
+                $owner,
+                $provider,
+                $n,
+                $request,
+                time(),
+                $this->uniquelyVerified($request)
+            );
         } catch (\Throwable $e) {
             error_log(sprintf(
                 '%s notification: the %s refused for its currency could not be held for account %d: %s',
@@ -786,30 +829,6 @@ final class Processor
             null,
             $owner
         );
-    }
-
-    /**
-     * The currency recorded on the sale a transaction id names on a click
-     * (the one saleOnFile() names): its code, UNKNOWN when the sale is on
-     * file with none recorded, or null when there is no such sale or the
-     * upgrade has not added the column.
-     */
-    private function saleCurrency(int $clickId, string $transactionId, int $owner, ConversionSource $source): ?string
-    {
-        $conn = new Connection($this->db);
-        if (!RowCurrency::columnsPresent($conn)) {
-            return null;
-        }
-        $stmt = $conn->prepareWrite(
-            'SELECT currency FROM 202_conversion_logs'
-            . ' WHERE click_id = ? AND transaction_id = ? AND reverses_conv_id IS NULL AND user_id = ?'
-            . TransactionSale::restriction('source', $source)
-            . ' ORDER BY ' . TransactionSale::order('', $source) . ' LIMIT 1'
-        );
-        $conn->bind($stmt, 'isi', [$clickId, $transactionId, $owner]);
-        $row = $conn->fetchOne($stmt);
-
-        return $row === null ? null : RowCurrency::read($row['currency'] ?? null);
     }
 
     /** The account's currency when the notification states another, or null. */
@@ -923,28 +942,6 @@ final class Processor
         }
 
         return max(0, $sale);
-    }
-
-    /**
-     * The reversal that stands against the sale a transaction id names on a
-     * click (the sale the writer reverses: the provider's own under that id,
-     * TransactionSale), or null when none does.
-     */
-    private function liveReversalOfTransaction(int $clickId, string $transactionId, int $owner, ConversionSource $source): ?int
-    {
-        $conn = new Connection($this->db);
-        $stmt = $conn->prepareRead(
-            'SELECT r.conv_id FROM 202_conversion_logs s'
-            . ' JOIN 202_conversion_logs r ON r.reverses_conv_id = s.conv_id AND r.user_id = s.user_id'
-            . ' AND r.deleted = 0'
-            . ' WHERE s.click_id = ? AND s.transaction_id = ? AND s.reverses_conv_id IS NULL AND s.user_id = ?'
-            . TransactionSale::restriction('s.source', $source)
-            . ' ORDER BY ' . TransactionSale::order('s.', $source) . ', r.conv_id LIMIT 1'
-        );
-        $conn->bind($stmt, 'isi', [$clickId, $transactionId, $owner]);
-        $row = $conn->fetchOne($stmt);
-
-        return $row === null ? null : (int) $row['conv_id'];
     }
 
     /**

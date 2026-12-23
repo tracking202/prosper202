@@ -105,7 +105,7 @@ func systemMalformed(what string, err error) error {
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
 	Short: "Versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
-	Long: "The Prosper202 code and database versions (database_upgrade_needed when they differ), PHP\n" +
+	Long: "The Prosper202 code and database versions (database_upgrade_needed for version changes or receipt repair), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
 		"Whether a newer release exists is not reported: the UI asks a remote service for that.\n\n" +
@@ -358,6 +358,9 @@ var systemRetentionSetCmd = &cobra.Command{
 		force, _ := cmd.Flags().GetBool("force")
 		c, err := api.NewFromConfig()
 		if err != nil {
+			return err
+		}
+		if err := c.BindTaskReads(); err != nil {
 			return err
 		}
 		data, err := c.Get("system/retention", nil)

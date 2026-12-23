@@ -417,6 +417,9 @@ func runTsoRepair(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.BindTaskReads(); err != nil {
+		return err
+	}
 	_, report, err := readTsoReport(c)
 	if err != nil {
 		return err
@@ -547,12 +550,20 @@ func runTsoRepairAll(cmd *cobra.Command, c *api.Client, report tsoReport, force 
 		if len(moved) == 0 {
 			return err
 		}
+		if api.IsTargetRefusal(err) {
+			return fmt.Errorf("moved traffic sources %s before stopping at %d, later sources not attempted: %w", strings.Join(moved, ", "), id, err)
+		}
 		return withHint(err, "Traffic source(s) %s were moved before traffic source %d failed, and nothing after it was tried. `p202 system traffic-source-owners show` lists what remains; running this again moves only that.",
 			strings.Join(moved, ", "), id)
 	}
 	for _, e := range shown {
 		data, err := c.Post("system/traffic-source-owners/repair", tsoRepairBody(e, 0))
 		if err != nil {
+			// A failed check can wrap the same HTTP status as a
+			// skippable row response. Stop before classifying row errors.
+			if api.IsTargetRefusal(err) {
+				return stopped(err, e.PpcNetworkID)
+			}
 			var apiErr *api.APIError
 			switch {
 			case errors.As(err, &apiErr) && apiErr.Status == 422:
@@ -644,6 +655,9 @@ func runTsoSplit(cmd *cobra.Command, args []string) error {
 
 	c, err := api.NewFromConfig()
 	if err != nil {
+		return err
+	}
+	if err := c.BindTaskReads(); err != nil {
 		return err
 	}
 	_, report, err := readTsoReport(c)
