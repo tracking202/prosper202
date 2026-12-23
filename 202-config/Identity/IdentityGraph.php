@@ -448,9 +448,10 @@ final class IdentityGraph
                 continue;
             }
             $keys[] = (int) $row['visitor_key'];
-            // The hash is keyed by the account, so its observations are the account's.
-            $stmt = $this->conn->prepareWrite('DELETE FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ?');
-            $this->conn->bind($stmt, 'ss', [$type, $hash]);
+            $stmt = $this->conn->prepareWrite('DELETE o FROM 202_identity_observations AS o JOIN 202_identity_signals AS s'
+                . ' ON s.signal_type = o.signal_type AND s.signal_hash = o.signal_hash'
+                . ' WHERE s.user_id = ? AND s.signal_type = ? AND s.signal_hash = ?');
+            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
             $this->conn->executeUpdate($stmt);
             $stmt = $this->conn->prepareWrite('DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?');
             $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);

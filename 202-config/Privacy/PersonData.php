@@ -335,8 +335,8 @@ final class PersonData
             . " AND b.signal_hash NOT IN ($browsers)))";
         foreach (['vid' => $browsers, 'cust' => $this->hashList('cust', $signals)] as $type => $in) {
             // The hash is keyed by the account; the join proves the click is still its.
-            $found += $this->set('SELECT DISTINCT o.click_id AS id FROM 202_identity_observations AS o JOIN 202_clicks AS c ON c.click_id = o.click_id'
-                . " WHERE c.user_id = ? AND o.signal_type = '$type' AND o.signal_hash IN ($in)" . $own . $this->except($stripped)
+            $found += $this->set('SELECT DISTINCT o.click_id AS id FROM 202_identity_observations AS o JOIN 202_clicks AS c'
+                . " ON c.click_id = o.click_id AND c.user_id = ? WHERE o.signal_type = '$type' AND o.signal_hash IN ($in)" . $own . $this->except($stripped)
                 . ' ORDER BY o.click_id' . $this->limit(), $userId);
         }
 

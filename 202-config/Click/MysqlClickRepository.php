@@ -279,28 +279,35 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     /**
      * Take from a click that stays (an app install counts from it) what its
      * visitor's browser sent: ad click ids, pages, request headers. In the
-     * caller's transaction, which has shown the click is the account's.
+     * caller's transaction.
      */
     public function forgetVisitorDetails(int $userId, int $clickId): void
     {
-        $owned = ' AND EXISTS (SELECT 1 FROM 202_clicks AS c WHERE c.click_id = ? AND c.user_id = ?)';
-        // The ad click id is in these keys: a click visited with several has a row of each.
-        foreach (['202_google' => 'gclid', '202_bing' => 'msclkid', '202_facebook' => 'fbclid'] as $table => $id) {
-            $this->write("DELETE FROM $table WHERE click_id = ?" . $owned
-                . " AND $id > (SELECT first FROM (SELECT MIN($id) AS first FROM $table WHERE click_id = ?) AS f)", 'iiii', [$clickId, $clickId, $userId, $clickId]);
-        }
+        $this->requireClickOf($userId, $clickId);
+        // The gclid is in the key: a click visited with several has a row of each.
+        $this->write('DELETE FROM 202_google WHERE click_id = ?'
+            . ' AND gclid > (SELECT first FROM (SELECT MIN(gclid) AS first FROM 202_google WHERE click_id = ?) AS f)', 'ii', [$clickId, $clickId]);
         foreach ([
             "UPDATE 202_google SET gclid = '', gbraid = '', wbraid = '', ttclid = '', msclkid = '', fbclid = '', oppref = '' WHERE click_id = ?",
-            "UPDATE 202_bing SET msclkid = '' WHERE click_id = ?",
-            "UPDATE 202_facebook SET fbclid = '' WHERE click_id = ?",
             'UPDATE 202_clicks_site SET click_referer_site_url_id = 0, click_landing_site_url_id = 0 WHERE click_id = ?',
             'DELETE FROM 202_clicks_ad_ids WHERE click_id = ?',
             'DELETE FROM 202_click_openai_refs WHERE click_id = ?',
             'DELETE FROM 202_click_request_flags WHERE click_id = ?',
         ] as $sql) {
-            $this->write($sql . $owned, 'iii', [$clickId, $clickId, $userId]);
+            $this->write($sql, 'i', [$clickId]);
         }
         $this->write('UPDATE 202_dataengine SET click_referer_site_url_id = 0 WHERE user_id = ? AND click_id = ?', 'ii', [$userId, $clickId]);
+    }
+
+    /** @throws \UnexpectedValueException when the click is not the account's */
+    private function requireClickOf(int $userId, int $clickId): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT c.click_id FROM 202_clicks AS c WHERE c.click_id = ? AND c.user_id = ? AND '
+            . LatestVisit::isLatest('c') . ' LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+        if ($this->conn->fetchOne($stmt) === null) {
+            throw new \UnexpectedValueException('Click ' . $clickId . ' is not the account\'s, so nothing of it was changed');
+        }
     }
 
     #[\Override]

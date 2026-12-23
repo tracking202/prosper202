@@ -144,7 +144,7 @@ limit that user — a scope can narrow a key further, never past its role:
 | `/campaigns`, `/aff-networks`, `/ppc-networks`, `/ppc-accounts`, `/trackers`, `/landing-pages`, `/text-ads`, `/rotators` (and rotator rules): reads, `POST`/`PUT` and `bulk-upsert`; `GET /trackers/{id}/url`; the Mobile Apps reads (`GET /apps`, `/apps/{id}`, `/apps/skan-encodings…`, `/apps/{id}/store-link`, `/apps/{id}/integrity`) | `access_to_setup_section` | every Setup page (they are the only place these records are shown) |
 | `DELETE` of each of those | its own `remove_*` — `remove_campaign`, `remove_campaign_category`, `remove_traffic_source`, `remove_traffic_source_account`, `remove_tracker`, `remove_landing_page`, `remove_text_ad`, `remove_rotator`, `remove_rotator_rule` — and `access_to_setup_section` | the Setup pages' remove buttons, `delete_tracker.php` |
 | The Update routes (`/clicks/cpc`, `/conversions/subids…`, `/conversions/uploads`), and recording one conversion (`POST /conversions`) | `access_to_update_section`; deleting subids also `delete_individual_subids` | the Update section ([Update](26-update.md)) |
-| `/privacy/export`, `/privacy/requests`; `/privacy/delete` | `access_to_campaign_data`; deleting also `access_to_update_section` and `delete_individual_subids` | the LTV customer pages, and Update › Delete Subids ([Privacy](34-privacy.md)) |
+| `/privacy/export`, `/privacy/requests`; `/privacy/requests/dismiss`; `/privacy/delete` | `access_to_campaign_data`; dismissing and deleting also `access_to_update_section`, and deleting `delete_individual_subids` | the LTV customer pages, and Update › Delete Subids ([Privacy](34-privacy.md)) |
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
 | Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
@@ -734,7 +734,7 @@ checked: put it where only the server's user can write.
 | Clicks | Read-only (list + detail) | [Clicks](09-clicks.md) |
 | Conversions | List, get, create, delete | [Conversions](10-conversions.md) |
 | Update | Past clicks' CPC, mark/delete/reset subids, revenue report upload (with `?dry_run=1`) | [Update](26-update.md) |
-| Privacy | One person's data: export, delete (with `?dry_run=1`), and the record of requests | [Privacy](34-privacy.md) |
+| Privacy | One person's data: export, delete (with `?dry_run=1`), and the record of requests, with those to dismiss | [Privacy](34-privacy.md) |
 | Setup | Landing-page code, conversion pixels and postback URLs, a traffic source's custom variables, an account's pixels | [Setup](27-setup.md) |
 | Reports | Summary, breakdown, timeseries, daypart, weekpart | [Reports](11-reports.md) |
 | Review Plans | Saved report checks with action points, run on a schedule and on request (delete with `?dry_run=1`) | [Review Plans](32-review-plans.md) |
