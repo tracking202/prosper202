@@ -46,14 +46,14 @@ final class VisitorPrivacy
     }
 
     /** What the page's buttons carry: only a page this server gave this browser can post them. */
-    public static function proof(string $visitorId, int $now, string $key): string
+    public static function proof(#[\SensitiveParameter] string $visitorId, int $now, #[\SensitiveParameter] string $key): string
     {
         $expires = $now + self::PROOF_LIFE;
 
         return $expires . '.' . hash_hmac('sha256', "prosper202-visitor-page-v1\0" . $expires . "\0" . $visitorId, $key);
     }
 
-    public static function proofHolds(mixed $proof, string $visitorId, int $now, string $key): bool
+    public static function proofHolds(mixed $proof, #[\SensitiveParameter] string $visitorId, int $now, #[\SensitiveParameter] string $key): bool
     {
         if (!is_string($proof) || preg_match('/^([1-9]\d{9,10})\.[0-9a-f]{64}$/D', $proof, $parts) !== 1) {
             return false;
@@ -77,7 +77,7 @@ final class VisitorPrivacy
     }
 
     /** @return list<int> the accounts that keep something under this cookie */
-    public function accounts(string $visitorId): array
+    public function accounts(#[\SensitiveParameter] string $visitorId): array
     {
         $found = [];
         foreach ($this->conn->fetchAll($this->conn->prepareWrite('SELECT user_id FROM 202_identity_keys ORDER BY user_id')) as $row) {
@@ -114,7 +114,7 @@ final class VisitorPrivacy
      * @param list<int> $accounts
      * @return array<string, mixed>
      */
-    public function copy(string $visitorId, array $accounts, int $now): array
+    public function copy(#[\SensitiveParameter] string $visitorId, array $accounts, int $now): array
     {
         $visits = [];
         $complete = true;
@@ -160,7 +160,7 @@ final class VisitorPrivacy
      * @param list<int> $accounts
      * @return bool false when an account's list of requests is full
      */
-    public function askForDeletion(string $visitorId, array $accounts, int $now): bool
+    public function askForDeletion(#[\SensitiveParameter] string $visitorId, array $accounts, int $now): bool
     {
         $taken = true;
         foreach ($accounts as $userId) {
@@ -173,7 +173,7 @@ final class VisitorPrivacy
     }
 
     /** @param list<int> $accounts */
-    public function optOut(string $visitorId, array $accounts, int $now): void
+    public function optOut(#[\SensitiveParameter] string $visitorId, array $accounts, int $now): void
     {
         foreach ($accounts as $userId) {
             (new VisitorWithdrawal($this->conn))->ofBrowser($userId, $visitorId, $now);

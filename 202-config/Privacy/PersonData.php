@@ -54,7 +54,7 @@ final class PersonData
      * @return array{clicks: list<int>, customers: list<int>, visitors: list<int>, complete: bool, all: list<int>} the
      *         customers not yet erased; complete is false when the person has more than MAX_CLICKS clicks: all names them
      */
-    public function find(int $userId, string $kind, string $value, array $known = ['clicks' => [], 'customers' => [], 'visitors' => []]): array
+    public function find(int $userId, string $kind, #[\SensitiveParameter] string $value, array $known = ['clicks' => [], 'customers' => [], 'visitors' => []]): array
     {
         ['clicks' => $clicks, 'customers' => $customers, 'visitors' => $visitors] = $known;
         switch ($kind) {
@@ -166,7 +166,7 @@ final class PersonData
     }
 
     /** @return list<string> the hashes this p202vid is stored under; none for an account that never made a key */
-    public function visitorHashes(int $userId, string $visitorId): array
+    public function visitorHashes(int $userId, #[\SensitiveParameter] string $visitorId): array
     {
         return array_values((new IdentityKeys($this->conn))->hashesIfAny($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId)));
     }

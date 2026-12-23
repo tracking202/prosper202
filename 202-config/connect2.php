@@ -575,7 +575,7 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
  * whose rules are in force (VisitorWithdrawal). One that cannot be read is
  * taken to have.
  */
-function p202VisitorWithdrew(string $visitorId): bool
+function p202VisitorWithdrew(#[\SensitiveParameter] string $visitorId): bool
 {
     if (!isset($GLOBALS['p202PrivacyOwner'])) {
         return true;
@@ -1929,7 +1929,8 @@ function p202LogRedirectHit(string $endpoint, string $decision): void
         'sf_site=' . $h('HTTP_SEC_FETCH_SITE'),
         'sf_user=' . $h('HTTP_SEC_FETCH_USER'),
         'ua=' . $h('HTTP_USER_AGENT'),
-        'uri=' . $h('REQUEST_URI'),
+        // The address without the ids that name a person: a tracer needs none.
+        'uri=' . preg_replace('/([?&](?:p202lpid|cust|cust_sig|customer_ref)=)[^&]*/i', '$1-', $h('REQUEST_URI')),
     ]);
 
     $logFile = sys_get_temp_dir() . '/p202-click-debug.log';

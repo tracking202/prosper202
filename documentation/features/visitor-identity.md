@@ -13,7 +13,9 @@ behind the same office or carrier network.
 | `p202lpid` | `landing.php`, the script your landing pages already load. It keeps a random id in the landing page's own storage, sends it with the pageview and adds it to links into your tracker when they are followed | Clicks on your own sites, even where the tracking domain's cookie is cleared |
 | Signed customer id | `cust` with `cust_sig` on a tracking link, pixel or postback, or `customer_ref` on `POST /api/v3/conversions` | One person across browsers and devices |
 
-Only a hash of each value is stored. None of them is passed on to an offer:
+Only a keyed hash of each value is stored: pseudonymous data, not anonymous, since
+it still singles out one browser. The [cookie declaration template](cookie-declaration.md)
+has the wording for your visitors. None of them is passed on to an offer:
 the redirect drops `p202lpid`, `cust`, `customer_ref`, their `_type` fields,
 `cust_sig` and `p202_consent`. The customer id, its signature and
 `p202_consent` do go on to your own landing page when a redirector sends the

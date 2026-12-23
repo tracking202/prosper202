@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Privacy;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Identity\IdentityKeys;
+use Prosper202\Identity\RequestSignals;
+use Prosper202\Identity\VisitorCookieLifetime;
+use Prosper202\Lpo\ClickContext;
+use Tests\Support\SourceScan;
+
+/**
+ * documentation/features/cookie-declaration.md declares every visitor cookie
+ * the code sets and no other (HES0), with the lifetimes the code has.
+ *
+ * Not seen: a cookie set by header() or from a name built elsewhere; those
+ * are refused by the count of setcookie() calls read.
+ */
+final class CookieDeclarationTest extends TestCase
+{
+    private const PAGE = 'documentation/features/cookie-declaration.md';
+
+    /** Cookies of the people who use Prosper202, not of a visitor. */
+    private const NOT_A_VISITORS = ['remember_me'];
+
+    /** A cookie whose name setcookie() is handed in a variable => what it is. */
+    private const BY_VARIABLE = [
+        '$proofCookie' => 'tracking202itok',
+        "\$proofCookie . '_a_' . \$campaign_id" => 'tracking202itok_a_[campaign id]',
+        // VisitorPrivacy::forgetCookies() takes away what the others set.
+        '(string) $name' => null,
+    ];
+
+    /** The page's own script, landing.php's createCookie() and p202Store(). */
+    private const SCRIPT = [
+        'tracking202subid', 'tracking202pci', 'tracking202outbound', ClickContext::COOKIE, 'tracking202p13n', 'tracking202p13nh',
+        '_t202SubidOrig', 'p202lpid', 'p202_consent', 'p202_consent_at', 'p202variant_[page id]',
+    ];
+
+    public function testItDeclaresEveryCookieTheServerSetsAndNoOther(): void
+    {
+        $set = [];
+        foreach (SourceScan::phpFiles() as $file => $source) {
+            foreach (self::setcookies($source) as $argument) {
+                $name = self::nameOf($argument, $file);
+                if ($name !== null && !in_array($name, self::NOT_A_VISITORS, true)) {
+                    $set[$name] = true;
+                }
+            }
+        }
+        $set = array_keys($set);
+        self::assertGreaterThan(8, count($set), 'the scan saw the cookies');
+
+        $wanted = array_values(array_unique([...$set, ...self::SCRIPT]));
+        $declared = self::declared();
+        sort($wanted);
+        sort($declared);
+        self::assertSame($wanted, $declared);
+    }
+
+    public function testTheScriptSetsWhatIsListedForIt(): void
+    {
+        $landing = (string) file_get_contents(SourceScan::repoRoot() . '/tracking202/static/landing.php')
+            . file_get_contents(SourceScan::repoRoot() . '/202-config/connect2.php')
+            . file_get_contents(SourceScan::repoRoot() . '/202-config/static-endpoint-helpers.php')
+            . file_get_contents(SourceScan::repoRoot() . '/tracking202/static/record_simple.php')
+            . file_get_contents(SourceScan::repoRoot() . '/tracking202/static/record_adv.php');
+        foreach (self::SCRIPT as $name) {
+            if ($name === ClickContext::COOKIE) {
+                self::assertStringContainsString('ClickContext::COOKIE', $landing);
+                continue;
+            }
+            self::assertStringContainsString("'" . explode('[', $name)[0], str_replace('"', "'", $landing), $name);
+        }
+    }
+
+    public function testItsLifetimesAreTheCodes(): void
+    {
+        $page = self::page();
+        self::assertStringContainsString('[' . VisitorCookieLifetime::DEFAULT_DAYS . '] days from the last visit', $page);
+        self::assertStringContainsString("1 to " . VisitorCookieLifetime::MAX_DAYS . ' days', $page);
+        self::assertStringContainsString('Holds no number | ' . VisitorCookieLifetime::MAX_DAYS . ' days', $page);
+        self::assertStringContainsString('replaced every ' . intdiv(IdentityKeys::HASH_KEY_LIFE, 86400) . ' days', $page);
+    }
+
+    public function testItCallsTheNumbersPseudonymousAndNamesTheController(): void
+    {
+        $page = self::page();
+        self::assertStringContainsString('## Pseudonymous, not anonymous', $page);
+        self::assertMatchesRegularExpression('/path mode.*so it is the controller/s', $page);
+        self::assertFileExists(SourceScan::repoRoot() . '/tracking202/static/privacy.php');
+        self::assertStringContainsString('/tracking202/static/privacy.php', $page);
+    }
+
+    /** @return list<string> the first argument of each setcookie() and setrawcookie() call, as written */
+    private static function setcookies(string $source): array
+    {
+        $tokens = array_values(array_filter(
+            token_get_all($source),
+            static fn (array|string $t): bool => !is_array($t) || !in_array($t[0], [T_COMMENT, T_DOC_COMMENT], true)
+        ));
+        $found = [];
+        foreach ($tokens as $i => $token) {
+            if (!is_array($token) || !in_array(strtolower(ltrim($token[1], '\\')), ['setcookie', 'setrawcookie'], true)
+                || ($tokens[$i + 1] ?? null) !== '(') {
+                continue;
+            }
+            $argument = '';
+            for ($j = $i + 2, $depth = 0; isset($tokens[$j]) && !($depth === 0 && $tokens[$j] === ','); $j++) {
+                $depth += ['(' => 1, '[' => 1, ')' => -1, ']' => -1][is_string($tokens[$j]) ? $tokens[$j] : ''] ?? 0;
+                $argument .= is_array($tokens[$j]) ? $tokens[$j][1] : $tokens[$j];
+            }
+            $found[] = trim($argument);
+        }
+
+        return $found;
+    }
+
+    private static function nameOf(string $argument, string $file): ?string
+    {
+        if (array_key_exists($argument, self::BY_VARIABLE)) {
+            return self::BY_VARIABLE[$argument];
+        }
+        if (preg_match('/^self::([A-Z_]+)$/', $argument, $constant) === 1 && $file === '202-config/Identity/RequestSignals.php') {
+            return (string) constant(RequestSignals::class . '::' . $constant[1]);
+        }
+        $name = preg_replace("/' \. \\\$campaign_id( \. ')?/", '[campaign id]$1', $argument);
+        $name = str_replace("[campaign id] . '", '[campaign id]', (string) $name);
+        if (preg_match("/^'([a-z0-9_\[\] -]+)'?$/i", $name, $literal) === 1) {
+            return $literal[1];
+        }
+        self::fail("$file sets a cookie this test cannot name: $argument");
+    }
+
+    /** @return list<string> the names in the first cell of each row of the page's tables */
+    private static function declared(): array
+    {
+        $names = [];
+        foreach (explode("\n", self::page()) as $line) {
+            if (preg_match('/^\| (`[^|]+) \|/', $line, $row) === 1 && preg_match_all('/`([^`]+)`/', $row[1], $cell) > 0) {
+                array_push($names, ...$cell[1]);
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    private static function page(): string
+    {
+        return (string) preg_replace('/ *\n(?=[^\n|#-])/', ' ', (string) file_get_contents(SourceScan::repoRoot() . '/' . self::PAGE));
+    }
+}

@@ -41,7 +41,7 @@ final class ClickIdentity
     private function __construct(
         public readonly array $signals,
         public readonly array $customerParams,
-        public readonly ?string $cookieValue,
+        #[\SensitiveParameter] public readonly ?string $cookieValue,
         /** The request refused consent (p202_consent=0) or its campaign's capture is off. */
         public readonly bool $withheld = false,
         /**
@@ -54,7 +54,7 @@ final class ClickIdentity
         /** What the request adds to its click's ConsentState: granted, pending, or null for nothing. */
         public readonly ?string $consentState = null,
         /** The p202vid the browser holds and is to lose: its visitor refused, now or before. */
-        private readonly ?string $lostCookie = null,
+        #[\SensitiveParameter] private readonly ?string $lostCookie = null,
     ) {
     }
 
@@ -85,7 +85,7 @@ final class ClickIdentity
         bool $mayMint = true,
         bool $askFirst = false,
         int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
-        ?string $held = null
+        #[\SensitiveParameter] ?string $held = null
     ): self {
         $refused = !RequestSignals::consentGiven($get);
         $saidYes = !$refused && RequestSignals::consentSaidYes($get);
@@ -236,7 +236,7 @@ final class ClickIdentity
      * This request with the browser's p202vid taken back and nothing linked:
      * its visitor withdrew earlier (VisitorWithdrawal), and has not said yes since.
      */
-    public function withoutWithdrawnVisitor(string $held): self
+    public function withoutWithdrawnVisitor(#[\SensitiveParameter] string $held): self
     {
         $signals = array_values(array_filter(
             $this->signals,

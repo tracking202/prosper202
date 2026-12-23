@@ -40,7 +40,7 @@ final class PrivacyRequests
     {
     }
 
-    public function subjectHash(int $userId, string $kind, string $value): string
+    public function subjectHash(int $userId, string $kind, #[\SensitiveParameter] string $value): string
     {
         $keys = new IdentityKeys($this->conn);
 

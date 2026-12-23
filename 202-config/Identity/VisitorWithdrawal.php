@@ -45,18 +45,18 @@ final class VisitorWithdrawal
      * Click $clickId's visitor refused. $visitorId is the p202vid cookie the
      * request carried, if any. Returns false when some is left for the cron.
      */
-    public function ofClick(int $userId, int $clickId, ?string $visitorId, int $now): bool
+    public function ofClick(int $userId, int $clickId, #[\SensitiveParameter] ?string $visitorId, int $now): bool
     {
         return $this->withdraw($userId, $clickId, $visitorId, $now);
     }
 
     /** The browser holding this p202vid opted out, on no click. */
-    public function ofBrowser(int $userId, string $visitorId, int $now): bool
+    public function ofBrowser(int $userId, #[\SensitiveParameter] string $visitorId, int $now): bool
     {
         return $this->withdraw($userId, 0, $visitorId, $now);
     }
 
-    private function withdraw(int $userId, int $clickId, ?string $visitorId, int $now): bool
+    private function withdraw(int $userId, int $clickId, #[\SensitiveParameter] ?string $visitorId, int $now): bool
     {
         $marked = $this->again(fn () => $this->conn->transaction(function () use ($userId, $clickId, $visitorId, $now): array {
             $signals = [];
@@ -88,7 +88,7 @@ final class VisitorWithdrawal
     }
 
     /** Whether the visitor behind this p202vid withdrew from the account. */
-    public function isWithdrawn(int $userId, string $visitorId): bool
+    public function isWithdrawn(int $userId, #[\SensitiveParameter] string $visitorId): bool
     {
         foreach ($this->hashes($userId, $visitorId) as $hash) {
             // Every column, so one is answered before the 1.9.83 upgrade has added withdrawn_at: nobody has withdrawn.
@@ -105,7 +105,7 @@ final class VisitorWithdrawal
     }
 
     /** @return non-empty-list<string> */
-    private function hashes(int $userId, string $visitorId): array
+    private function hashes(int $userId, #[\SensitiveParameter] string $visitorId): array
     {
         return (new IdentityKeys($this->conn))->hashes($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId));
     }

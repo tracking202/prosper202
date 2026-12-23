@@ -229,7 +229,7 @@ final class RequestSignals
      * it), SameSite=Lax (sent on the top-level navigations redirects are),
      * Secure when the request came over HTTPS.
      */
-    public static function setVisitorCookie(string $visitorId, bool $secure, int $days): void
+    public static function setVisitorCookie(#[\SensitiveParameter] string $visitorId, bool $secure, int $days): void
     {
         if (headers_sent()) {
             return;
