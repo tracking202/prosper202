@@ -80,8 +80,8 @@ function p202_split_needed(?array $analysis): string
 /**
  * The lines above a split test's table: what the test found (or why it
  * cannot be read), who leads by profit per visitor, and the visitors needed;
- * and, for a rule whose split has no time recorded, that its visitors may
- * have been split several ways, unless $day says when to count from.
+ * and, for a rule whose split has no time recorded, that no winner is offered
+ * until $day says when to count from.
  *
  * @param array<string, mixed> $data the split test's answer, as the role sees it
  */
@@ -100,8 +100,9 @@ function p202_split_lines(array $data, string $day = ''): string
         }
     }
     if ($undated) {
-        $lines[] = \Api\V3\Support\SplitTestWinner::SPLIT_TIME_UNKNOWN . ' No version is offered as the winner until you'
-            . ' choose the day after the last change under Advanced, below.';
+        // The verdict's own sentence says it, when there is one.
+        $lines[] = ($data['analysis'] === null ? \Api\V3\Support\SplitTestWinner::SPLIT_TIME_UNKNOWN . ' ' : '')
+            . 'No version is offered as the winner until you choose the day after the last change under Advanced, below.';
     }
 
     return implode('', array_map(

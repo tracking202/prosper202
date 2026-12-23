@@ -531,6 +531,7 @@ final class SplitTestsController
                 'mde' => $settings['mde'],
                 'weights' => array_map(static fn (array $v): int => $v['weight'], $tested),
                 'weights_known' => $weightsKnown,
+                'split_time_unknown' => SplitTestVersions::undated($weightsKnown, $params),
                 'days' => $days,
                 'visitors_per_day' => $perDay,
             ]

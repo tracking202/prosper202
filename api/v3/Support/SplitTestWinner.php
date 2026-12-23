@@ -7,6 +7,7 @@ namespace Api\V3\Support;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Prosper202\Rotator\RuleSplitTime;
+use Prosper202\Stats\SplitTestAnalysis;
 
 /**
  * Whether a split test's visitors can all be sent to its winner, and which
@@ -32,8 +33,7 @@ final class SplitTestWinner
 {
     public const WINNER_WEIGHT = 100;
     /** Said of a rule with no split_set_at, wherever its results over all time are shown. */
-    public const SPLIT_TIME_UNKNOWN = 'Prosper202 has no record of when this rule\'s weights or destinations last changed, so'
-        . ' these results may mix visitors that were split another way.';
+    public const SPLIT_TIME_UNKNOWN = SplitTestAnalysis::SPLIT_TIME_UNKNOWN;
     /** The calls that name a version every visitor can be sent to. */
     private const CERTAIN = ['winner', 'control'];
 
@@ -185,7 +185,7 @@ final class SplitTestWinner
         if ($winner === null) {
             throw new \LogicException('The split test called a version it was not given');
         }
-        if ($this->setAt === null && ($params['time_from'] ?? '') === '') {
+        if (SplitTestVersions::undated($this->setAt !== null, $params)) {
             return ['split_time_unknown', self::SPLIT_TIME_UNKNOWN . ' Name the day to count from, the day after the last'
                 . ' change, before everyone is sent to one version.'];
         }

@@ -692,4 +692,35 @@ final class RuleSplitTimeIntegrationTest extends TestCase
             self::indexes();
         }
     }
+
+    /**
+     * A rule with no recorded time: the verdict itself says it is not
+     * certain, with the figures as they are; a named day takes the words away, and "all time" (0) names none.
+     */
+    public function testTheVerdictOfARuleWithNoTimeSaysItIsNotCertain(): void
+    {
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50], 1, null);
+        self::clicks($t, self::A, 2000, 100);
+        self::clicks($t, self::B, 2000, 200);
+        $read = [
+            'split test' => static fn (array $params): array => self::read($t, $params),
+        ];
+        $day = gmdate('Y-m-d', time() - 25 * 86400);
+        // The days run on between two reads, and with them the plan and the settings.
+        $figures = static fn (array $analysis): array => array_diff_key($analysis, ['verdict' => 1, 'warnings' => 1, 'settings' => 1, 'plan' => 1]);
+        foreach ($read as $name => $of) {
+            $dated = $of(['time_from' => $day])['analysis'];
+            self::assertNotContains('split_time_unknown', $dated['warnings'], $name);
+            self::assertStringStartsNotWith('Not certain', $dated['verdict']['summary']);
+            foreach ([[], ['time_from' => ''], ['time_from' => '0']] as $params) {
+                $undated = $of($params)['analysis'];
+                self::assertContains('split_time_unknown', $undated['warnings'], $name);
+                self::assertSame('Not certain: ' . \Prosper202\Stats\SplitTestAnalysis::SPLIT_TIME_UNKNOWN . ' If they do not, ' . $dated['verdict']['summary'],
+                    $undated['verdict']['summary'], $name);
+                self::assertSame($dated['verdict']['kind'], $undated['verdict']['kind']);
+                self::assertEquals($figures($dated), $figures($undated), $name);
+            }
+        }
+        self::assertSame('split_time_unknown', self::read($t, ['time_from' => '0'])['send_to_winner']['reason_code']);
+    }
 }

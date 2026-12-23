@@ -221,6 +221,18 @@ final class SplitTestVersions
     }
 
     /**
+     * Whether nobody has said when the split the clicks are read by was set:
+     * none is recorded ($weightsKnown false), and the reader named no day to
+     * count from (time_from 0 is all time).
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function undated(bool $weightsKnown, array $params): bool
+    {
+        return !$weightsKnown && in_array($params['time_from'] ?? '', ['', '0', 0], true);
+    }
+
+    /**
      * What a destination no longer has, for the version every visitor would
      * be sent to: null when it is there. The redirect goes on sending
      * visitors to a campaign or page removed in Setup (RuleDestination), so
