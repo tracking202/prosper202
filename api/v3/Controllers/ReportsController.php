@@ -827,6 +827,11 @@ class ReportsController
      */
     public function money(array $params, ?string $currency = null): array
     {
+        return $this->atOneMoment(fn (): array => $this->moneyNow($params, $currency));
+    }
+
+    private function moneyNow(array $params, ?string $currency = null): array
+    {
         $currency ??= $this->accountCurrency();
         $timezone = fn (): string => $this->accountTimezone();
         [$from, $to] = TimeBound::window($params, $timezone);

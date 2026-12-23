@@ -353,6 +353,9 @@ final class ReportCurrenciesIntegrationTest extends TestCase
                 'daypart' => static fn (ReportsController $r): array => $r->daypart(self::WINDOW),
                 'client report' => static fn (ReportsController $r): array => $r->clientReport(self::WINDOW, $now),
                 'late sales' => static fn (ReportsController $r): array => $r->lateSales(['days' => '7'], $now),
+                'weekpart' => static fn (ReportsController $r): array => $r->weekpart(self::WINDOW),
+                'hour by day' => static fn (ReportsController $r): array => $r->hourByDay(self::WINDOW, $now),
+                'pacing days' => static fn (ReportsController $r): array => $r->pacingDays(self::WINDOW + ['interval' => 'day']),
             ] as $name => $report) {
                 $all["$name, $which"] = [$currency, $report];
             }
