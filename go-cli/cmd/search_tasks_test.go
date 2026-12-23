@@ -356,27 +356,44 @@ var createCommandsWithoutATask = map[string]string{
 func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{
-		"redirector":                                "p202 rotator list",
-		"add redirector":                            "p202 rotator create",
-		"rename a redirector":                       "p202 rotator update",
-		"redirector default destination":            "p202 rotator update",
-		"where a visitor goes when no rule matches": "p202 rotator update",
-		"remove the redirector":                     "p202 rotator delete",
-		"delete a rotator":                          "p202 rotator delete",
-		"add a redirect rule":                       "p202 rotator rule-create",
-		"edit the redirect rule":                    "p202 rotator rule-update",
-		"edit a redirector rule":                    "p202 rotator rule-update",
-		"which rule would a visitor match":          "p202 rotator test",
+		"redirector":                       "p202 rotator list",
+		"add redirector":                   "p202 rotator create",
+		"rename a redirector":              "p202 rotator update",
+		"redirector default destination":   "p202 rotator update",
+		"rename a rotator":                 "p202 rotator update",
+		"edit a redirector":                "p202 rotator update",
+		"change my rotator":                "p202 rotator update",
+		"remove the redirector":            "p202 rotator delete",
+		"delete a rotator":                 "p202 rotator delete",
+		"add a redirect rule":              "p202 rotator rule-create",
+		"edit the redirect rule":           "p202 rotator rule-update",
+		"edit a redirector rule":           "p202 rotator rule-update",
+		"which rule would a visitor match": "p202 rotator test",
+		"test a redirector rule":           "p202 rotator test",
+		"rename a redirect rule":           "p202 rotator rule-update",
+		"rename a rotator rule":            "p202 rotator rule-update",
+		"rename a rule":                    "p202 rotator rule-update",
+		"change a redirector destination":  "p202 rotator rule-update",
 		// Never the command that removes the whole redirector.
-		"remove the redirect rule":   "p202 rotator rule-delete",
-		"remove a redirector rule":   "p202 rotator rule-delete",
-		"delete the redirector rule": "p202 rotator rule-delete",
-		"delete a redirect rule":     "p202 rotator rule-delete",
-		"delete a rotator rule":      "p202 rotator rule-delete",
+		"remove the redirect rule":        "p202 rotator rule-delete",
+		"remove a redirector rule":        "p202 rotator rule-delete",
+		"delete the redirector rule":      "p202 rotator rule-delete",
+		"delete a redirect rule":          "p202 rotator rule-delete",
+		"delete a rotator rule":           "p202 rotator rule-delete",
+		"remove a redirector destination": "p202 rotator rule-update",
+		"delete a rotator destination":    "p202 rotator rule-update",
 	} {
 		a := searchJSON(t, strings.Fields(query)...)
 		if len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+	}
+	// A rotator phrase's other words (rename, destination, visitor) are not
+	// the rotator's: none of these is answered with one of its commands alone.
+	for _, query := range []string{"rename a destination", "rename a visitor", "rename a campaign", "remove a destination", "where do visitors go", "visitor goes"} {
+		stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...)
+		if err == nil && strings.HasPrefix(stdout, "p202 rotator") {
+			t.Errorf("%s --quiet: a rotator command is not the answer, got %q", query, stdout)
 		}
 	}
 	// "Your first" names no command: a rotator phrase holding it came ahead here.
