@@ -146,6 +146,13 @@ switch above, is not matched to a click by IP address either: a conversion
 pixel that names no click guesses none for them, whatever the account's
 [same-IP fallback](../api/14-users.md#same-ip-fallback-user_pref_same_ip_fallback).
 
+Once a click is stored as refused, the fallback guesses nothing for its IP
+address for 30 days, on that account. The refused visitor's pixel arrives with
+no click cookie and does not say they refused, so a guess could give their sale
+to someone else at the same address. The cost: other visitors at that address
+are not matched by it either in that time, and their conversions need the
+`subid` or the click cookie.
+
 ## Limits
 
 - **What a refusal does not undo.** A `p202vid` cookie set before it is not
@@ -154,7 +161,9 @@ pixel that names no click guesses none for them, whatever the account's
   follows the click its cookie names to reach the right offer, and an advanced
   page's link that names no click still looks for one by IP address. A pageview
   that takes a click which another request refused can still be given a
-  `p202vid`.
+  `p202vid`. And a refusal that only a link out of a landing page carries
+  removes the click cookies but is not stored with the click, so it does not
+  stop the same-IP fallback.
 - **Browsers clear redirect-domain cookies.** Safari and Chrome's bounce
   tracking protections reset state for domains a visitor only passes
   through. Journeys undercount there. The landing-page id helps, and Safari

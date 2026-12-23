@@ -1239,7 +1239,10 @@ if (!function_exists('p202SameIpFallbackClick')) {
      * when the account has the fallback off, and when the visitor may not
      * be recognised (p202MayRecogniseVisitor(), the decision that withholds
      * the p202vid cookie: held back by the privacy setting, consent
-     * withheld, the campaign's identity capture off).
+     * withheld, the campaign's identity capture off), and when a visitor of
+     * the account's from this address refused in those 30 days: the refusal
+     * took their click cookie, so this pixel may be theirs
+     * (ConsentRefusal::standsAtAddress()).
      *
      * Puts the account's privacy setting in force first: the address is
      * looked up as its clicks were stored.
@@ -1263,11 +1266,17 @@ if (!function_exists('p202SameIpFallbackClick')) {
             return null;
         }
 
+        $since = time() - \Prosper202\Conversion\SameIpFallback::LOOKBACK;
+        $user = $account['user_id'];
+        if (\Prosper202\Identity\ConsentRefusal::standsAtAddress($conn, p202StoredVisitorIp(), $user, $since)) {
+            return null;
+        }
+
         return \Prosper202\Click\LastClickFromAddress::find(
             $conn,
             p202StoredVisitorIp(),
-            $account['user_id'],
-            time() - \Prosper202\Conversion\SameIpFallback::LOOKBACK,
+            $user,
+            $since,
             !trackingEnabled()
         );
     }

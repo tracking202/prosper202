@@ -189,7 +189,7 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
     /**
      * In this order, each refusal returning before the lookup: whose pixel,
      * the account's privacy setting in force, the visitor's consent, the
-     * account's setting. Spelled exactly: a rewrite fails here and is read
+     * account's setting, a refusal from the address. Spelled exactly: a rewrite fails here and is read
      * again, rather than being reasoned about.
      */
     public function testTheFallbackAsksBeforeItLooks(): void
@@ -201,8 +201,12 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
             . "if(!p202MayRecogniseVisitor(\$get,\$account['campaign_allows'])){returnnull;}"
             . "\$conn=new\\Prosper202\\Database\\Connection(\$db);"
             . "if(!\\Prosper202\\Conversion\\SameIpFallback::enabledFor(\$conn,\$account['user_id'])){returnnull;}"
-            . "return\\Prosper202\\Click\\LastClickFromAddress::find(\$conn,p202StoredVisitorIp(),\$account['user_id'],"
-            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,!trackingEnabled());",
+            . "\$since=time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK;"
+            . "\$user=\$account['user_id'];"
+            . "if(\\Prosper202\\Identity\\ConsentRefusal::standsAtAddress(\$conn,p202StoredVisitorIp(),\$user,\$since))"
+            . "{returnnull;}"
+            . "return\\Prosper202\\Click\\LastClickFromAddress::find(\$conn,p202StoredVisitorIp(),\$user,\$since,"
+            . "!trackingEnabled());",
             $body
         );
     }

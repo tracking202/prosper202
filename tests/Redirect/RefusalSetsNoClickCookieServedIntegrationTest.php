@@ -352,6 +352,77 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         self::assertSame(1, $credited($held), 'by the cookies a visitor who did not refuse keeps, it is');
     }
 
+    /** @return iterable<string, array{string, string}> visitor 1's entry, and their conversion pixel */
+    public static function entriesAndPixels(): iterable
+    {
+        $entries = [
+            'a tracking link' => 'dl.php?t202id=' . (self::LINK + self::PUBLIC),
+            'a redirector link' => 'rtr.php?t202id=' . (self::ROTATOR_LINK + self::PUBLIC),
+            'a simple page' => 'record.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC),
+        ];
+        $pixels = [
+            'gpx' => 'static/gpx.php?amount=5&cid=' . self::CAMPAIGN,
+            'upx' => 'static/upx.php?amount=5&cid=' . self::CAMPAIGN,
+            'px' => 'static/px.php?acip=' . (self::CAMPAIGN + self::PUBLIC),
+        ];
+        foreach ($entries as $from => $entry) {
+            foreach ($pixels as $name => $pixel) {
+                yield "$from, $name" => [$entry, $pixel];
+            }
+        }
+    }
+
+    /**
+     * On an account with the same-IP fallback on, two visitors share an
+     * address. The refusal took visitor 1's click cookie, and their pixel
+     * says nothing of it: a guess would give visitor 2 their sale.
+     *
+     * @dataProvider entriesAndPixels
+     */
+    public function testARefusedVisitorsPixelIsGuessedNoClickByAddress(string $entry, string $pixel): void
+    {
+        $visit = function (string $path): array {
+            $cookies = array_filter($this->cookieValues($path), 'is_string');
+            // The click just made; the seeded ids are above the counter's.
+            $click = self::$db->query('SELECT MAX(click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER
+                . ' AND click_id < ' . self::CLICK)->fetch_row()[0];
+
+            return [(int) $click, $cookies];
+        };
+        $credited = function (array $cookies) use ($pixel): array {
+            $last = (int) self::$db->query('SELECT COALESCE(MAX(conv_id), 0) FROM 202_conversion_logs')->fetch_row()[0];
+            $this->fetch($pixel, ['Cookie: ' . http_build_query($cookies + ['other' => '1'], '', '; ')]);
+            $this->fetch('static/ipx.php');
+            $rows = self::$db->query("SELECT click_id, match_method FROM 202_conversion_logs WHERE conv_id > $last");
+
+            return array_map(static fn (array $row): array => [(int) $row[0], $row[1]], $rows->fetch_all());
+        };
+        $other = 'dl.php?t202id=' . (self::LINK + self::PUBLIC);
+        // Every case is served from one address: the earlier ones' clicks are moved off it.
+        $alone = static fn () => self::q('UPDATE 202_clicks_advance SET ip_id = 0 WHERE click_id IN'
+            . ' (SELECT click_id FROM 202_clicks WHERE user_id = ' . self::OWNER . ')');
+        $fallback = static fn (int $on) => self::q("UPDATE 202_users_pref SET user_pref_same_ip_fallback = $on"
+            . ' WHERE user_id = ' . self::OWNER);
+
+        $fallback(1);
+        try {
+            $alone();
+            [, $left] = $visit($entry . '&p202_consent=0');
+            self::assertSame([], self::clickCookies(array_keys($left)));
+            self::assertSame([], $credited($left), 'not by address to the click that was refused');
+            $visit($other);
+            self::assertSame([], $credited($left), 'nor to the visitor who came after');
+
+            $alone();
+            [$first, $kept] = $visit($entry);
+            [$second] = $visit($other);
+            self::assertSame([[$first, 'cookie']], $credited($kept), 'who did not refuse keeps their click');
+            self::assertSame([[$second, 'same_ip']], $credited([]), 'where nobody refused, the latest is guessed');
+        } finally {
+            $fallback(0);
+        }
+    }
+
     /**
      * The answer's head must fit a web server's buffer for it (nginx's
      * default is 4 KB), or the visitor gets a 502 in place of the offer.
