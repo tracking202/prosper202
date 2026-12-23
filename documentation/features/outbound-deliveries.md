@@ -8,9 +8,10 @@ install sent to other systems, in one log:
 | `webhook` | LTV webhook events | Analyze › Customer LTV › Settings |
 | `postback` | Postbacks to traffic sources, their corrections and retractions | Setup › Traffic Sources |
 | `destination` | Conversions sent to GA4, Google Ads and the conversions APIs | Setup › Destinations |
+| `slack` | Notices to the account's Slack webhook | Account › API integrations |
+| `export` | An attribution export's file, sent to the export's webhook | Account › Attribution › Exports |
 
-Attribution export webhooks, Slack notices and messages to customers keep
-their own rules and are not in this log.
+Messages to customers keep their own rules and are not in this log.
 
 To see how each receiver is doing instead of each delivery, open
 [Connections](connections.md).
@@ -23,8 +24,10 @@ To see how each receiver is doing instead of each delivery, open
   1 minute, then 2, 4, … up to 6 hours apart, each wait shortened at random by
   up to a fifth.
 - A receiver's `Retry-After` is honoured, up to 6 hours.
-- A `410 Gone` ends it: the webhook is disabled, and a postback is failed
-  with no more tries.
+- A `410 Gone` ends it: the webhook is disabled, and any other delivery is
+  failed with no more tries. A Slack notice or an export also ends at a
+  redirect, a refused address or a `4xx` other than 408 and 429, which another
+  try would only meet again.
 - A webhook is marked dead when one delivery used up its tries, or when every
   send to it failed for four days. A dead or disabled webhook gets nothing, but
   its events are still queued and held for 7 days, and reviving it sends them.
@@ -34,15 +37,36 @@ To see how each receiver is doing instead of each delivery, open
 - What still fails stays `failed` with the last answer until you send it
   again. Status `withheld` was never sent (consent, privacy, or a traffic
   source with no correction URL), and `cancelled` was overtaken.
+- A Slack notice or an export that still waits after 7 days is failed, not sent.
+- A failed delivery says when it first failed (`first_failed_at`; webhooks,
+  Slack notices and exports), and keeps that when it is sent again.
+
+## Slack notices
+
+The log shows a notice by its name, with Slack's host. Its text, which can
+hold campaign and customer names, is never shown. It is deleted once Slack
+takes the notice, and the whole row 30 days after the notice was sent or given
+up on. A notice goes to the webhook saved when it is sent.
+
+## Attribution exports
+
+An export is `completed` when its file is written; sending the file is a
+delivery of its own. Every try, and sending it again, posts that same file
+under the same `webhook-id`: the export does not run again. If the file is
+gone, nothing is sent and the log says so; make the export again. Deleting the
+export deletes its delivery.
 
 ## Sending one again
 
 **Send again** on the page, `p202 delivery replay <channel> <delivery_id>` or
 `POST /deliveries/{channel}/{id}/replay` puts a failed delivery back with all
 its tries under the same idempotency key, so a receiver that already took it
-sees a repeat. It is refused when the webhook was stopped (revive it, which sends what it missed),
-and when a postback's conversion was deleted or corrected since.
+sees a repeat. Slack does not know repeats: a notice it took without answering
+appears twice. It is refused when the webhook was stopped (revive it, which sends what it missed),
+when a postback's conversion was deleted or corrected since, when an export's
+file is gone, and for a Slack notice while no Slack webhook is saved.
 
 An API key with scopes needs `deliveries:read` to list and `deliveries:write`
-to replay. A role sees webhooks with access to Account › API Integrations, and
-the other two with access to Setup and to campaign data.
+to replay. A role sees webhooks and Slack notices with access to Account › API
+Integrations, exports with permission to view attribution reports, and the other
+two with access to Setup and to campaign data.

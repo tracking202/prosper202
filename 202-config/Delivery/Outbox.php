@@ -24,9 +24,14 @@ use Prosper202\Database\Exceptions\QueryException;
  */
 final class Outbox
 {
+    /** LTV webhook events; endpoint_id is the webhook (Ltv\WebhookDispatcher). */
     public const WEBHOOK = 'webhook';
+    /** Slack notices; endpoint_id is the account, which has one Slack webhook (Notifications\SlackNoticeQueue). */
+    public const SLACK = 'slack';
+    /** An attribution export's file; endpoint_id is the export and payload is '': the file is its own (Attribution\ExportDeliveries). */
+    public const EXPORT = 'export';
     /** Every channel whose rows are here. */
-    public const CHANNELS = [self::WEBHOOK];
+    public const CHANNELS = [self::WEBHOOK, self::SLACK, self::EXPORT];
 
     public const PENDING = 'pending';
     public const DELIVERED = 'delivered';
@@ -41,6 +46,8 @@ final class Outbox
     public const DEADLOCK_TRIES = 3;
     private const DELETE_ROWS = 200;
     private const ANSWER_BYTES = 1000;
+    /** Set with the change that fails a row: when it first did, kept through every retry and replay. */
+    private const FIRST_FAILED = 'first_failed_at = IF(first_failed_at = 0, ?, first_failed_at)';
 
     public function __construct(private readonly Connection $conn)
     {
@@ -55,28 +62,97 @@ final class Outbox
     public function add(string $channel, array $rows, int $now): void
     {
         foreach (array_chunk($rows, self::INSERT_ROWS) as $chunk) {
-            $stmt = $this->conn->prepareWrite(
-                'INSERT INTO 202_outbox (channel, endpoint_id, user_id, event_name, message_id, payload,
-                    status, attempts, next_attempt_at, created_at, updated_at)
-                 VALUES ' . implode(', ', array_fill(0, count($chunk), "(?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)"))
-            );
-            $values = [];
-            foreach ($chunk as $row) {
-                array_push($values, $channel, $row['endpoint_id'], $row['user_id'], $row['event_name'],
-                    $row['message_id'], $row['payload'], $now, $now, $now);
-            }
-            $this->conn->bind($stmt, str_repeat('siisssiii', count($chunk)), $values);
-            $written = $this->conn->executeUpdate($stmt);
+            $written = $this->conn->executeUpdate($this->insert($channel, $chunk, $now));
             if ($written !== count($chunk)) {
                 throw new QueryException('Queued ' . $written . ' of ' . count($chunk) . ' ' . $channel . ' deliveries');
             }
         }
     }
 
+    /**
+     * Queue one row as add() does: its number.
+     *
+     * @param array{endpoint_id: int, user_id: int, event_name: string, message_id: string, payload: string} $row
+     * @throws QueryException when it was not written
+     */
+    public function addOne(string $channel, array $row, int $now): int
+    {
+        $id = $this->conn->executeInsert($this->insert($channel, [$row], $now));
+        if ($id < 1) {
+            throw new QueryException('The ' . $channel . ' delivery was not queued');
+        }
+
+        return $id;
+    }
+
+    /**
+     * @param list<array{endpoint_id: int, user_id: int, event_name: string, message_id: string, payload: string}> $rows
+     * @return \mysqli_stmt
+     */
+    private function insert(string $channel, array $rows, int $now)
+    {
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_outbox (channel, endpoint_id, user_id, event_name, message_id, payload,
+                status, attempts, next_attempt_at, created_at, updated_at)
+             VALUES ' . implode(', ', array_fill(0, count($rows), "(?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)"))
+        );
+        $values = [];
+        foreach ($rows as $row) {
+            array_push($values, $channel, $row['endpoint_id'], $row['user_id'], $row['event_name'],
+                $row['message_id'], $row['payload'], $now, $now, $now);
+        }
+        $this->conn->bind($stmt, str_repeat('siisssiii', count($rows)), $values);
+
+        return $stmt;
+    }
+
+    /**
+     * Whether a sender can record what it sends here: not between a deploy
+     * and its upgrade, which adds the table or a column, when what waits is
+     * left waiting.
+     */
+    public function isReady(): bool
+    {
+        try {
+            $this->conn->prepareWrite('SELECT first_failed_at FROM 202_outbox LIMIT 0')->close();
+        } catch (\Throwable $e) {
+            if (self::isMissing($e) || Connection::isMysqlError($e, 1054, 'first_failed_at')) {
+                return false;
+            }
+            throw $e;
+        }
+
+        return true;
+    }
+
     /** Whether the failure is this code running before the upgrade made the table. */
     public static function isMissing(\Throwable $e): bool
     {
         return Connection::isMysqlError($e, 1146, '') && str_contains($e->getMessage(), '202_outbox');
+    }
+
+    /**
+     * Take in a row another queue held, as it stood there.
+     *
+     * @param array{endpoint_id: int, user_id: int, event_name: string, message_id: string, payload: string, status: string,
+     *     attempts: int, next_attempt_at: int, first_failed_at: int, last_status_code: int|null, last_response_body: string|null,
+     *     created_at: int, updated_at: int} $row
+     * @throws QueryException when it was not written
+     */
+    public function bring(string $channel, array $row): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_outbox (channel, endpoint_id, user_id, event_name, message_id, payload, status, attempts,
+                next_attempt_at, first_failed_at, last_status_code, last_response_body, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        $this->conn->bind($stmt, 'siissssiiiisii', [$channel, $row['endpoint_id'], $row['user_id'], $row['event_name'],
+            $row['message_id'], $row['payload'], $row['status'], $row['attempts'], $row['next_attempt_at'], $row['first_failed_at'],
+            $row['last_status_code'], $row['last_response_body'] === null ? null : self::text($row['last_response_body']),
+            $row['created_at'], $row['updated_at']]);
+        if ($this->conn->executeUpdate($stmt) !== 1) {
+            throw new QueryException('A ' . $channel . ' delivery was not taken into the queue');
+        }
     }
 
     /** Lease a due row: the lease, which every report of this try names, or null when another worker has it. */
@@ -92,12 +168,12 @@ final class Outbox
         ) === 1 ? $lease : null;
     }
 
-    /** The receiver took it. */
+    /** The receiver took it. A Slack notice's text, which nothing sends again, is not kept. */
     public function delivered(int $userId, int $deliveryId, ?int $statusCode, string $answer, int $now): void
     {
         $this->write(
             "UPDATE 202_outbox SET status = 'delivered', attempts = attempts + 1, lease_until = 0,
-                last_status_code = ?, last_response_body = ?, updated_at = ?
+                last_status_code = ?, last_response_body = ?, updated_at = ?, payload = IF(channel = 'slack', '', payload)
              WHERE delivery_id = ? AND user_id = ? AND status = 'pending'",
             'isiii',
             [$statusCode, self::text($answer), $now, $deliveryId, $userId]
@@ -108,6 +184,7 @@ final class Outbox
      * A try that failed: due again after RetryPolicy's wait, or failed when
      * it was the last or the receiver is gone.
      *
+     * @param bool $final whether another try could only fail the same way (a refused address, a removed Slack webhook)
      * @return string|null the row's status now, null when this claim no longer held it
      */
     public function tried(
@@ -118,16 +195,17 @@ final class Outbox
         ?int $statusCode,
         string $answer,
         ?int $retryAfter,
-        int $now
+        int $now,
+        bool $final = false
     ): ?string {
-        $status = $attempt >= RetryPolicy::MAX_ATTEMPTS || $statusCode === RetryPolicy::GONE ? self::FAILED : self::PENDING;
+        $status = $final || $attempt >= RetryPolicy::MAX_ATTEMPTS || $statusCode === RetryPolicy::GONE ? self::FAILED : self::PENDING;
         $written = $this->write(
-            "UPDATE 202_outbox SET status = ?, attempts = ?, next_attempt_at = ?, lease_until = 0,
-                last_status_code = ?, last_response_body = ?, updated_at = ?
+            'UPDATE 202_outbox SET status = ?, attempts = ?, next_attempt_at = ?, lease_until = 0,
+                last_status_code = ?, last_response_body = ?, updated_at = ?, ' . self::FIRST_FAILED . "
              WHERE delivery_id = ? AND user_id = ? AND status = 'pending' AND lease_until = ?",
-            'siiisiiii',
+            'siiisiiiii',
             [$status, $attempt, $now + RetryPolicy::delay($attempt, $retryAfter), $statusCode, self::text($answer),
-                $now, $deliveryId, $userId, $lease]
+                $now, $now, $deliveryId, $userId, $lease]
         );
 
         return $written === 1 ? $status : null;
@@ -149,10 +227,10 @@ final class Outbox
     {
         $this->write(
             "UPDATE 202_outbox SET status = 'failed', lease_until = 0, last_status_code = NULL,
-                last_response_body = ?, updated_at = ?
+                last_response_body = ?, updated_at = ?, " . self::FIRST_FAILED . "
              WHERE delivery_id = ? AND user_id = ? AND status = 'pending' AND lease_until = ?",
-            'siiii',
-            [self::text($reason), $now, $deliveryId, $userId, $lease]
+            'siiiii',
+            [self::text($reason), $now, $now, $deliveryId, $userId, $lease]
         );
     }
 
@@ -172,14 +250,38 @@ final class Outbox
         $expired = 0;
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $expired += $this->write(
-                "UPDATE 202_outbox SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
+                "UPDATE 202_outbox SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?,
+                    " . self::FIRST_FAILED . "
                  WHERE delivery_id = ? AND user_id = ? AND status = 'pending' AND lease_until <= ?",
-                'siiii',
-                [self::text($reason), $now, (int) $row['delivery_id'], (int) $row['user_id'], $now]
+                'siiiii',
+                [self::text($reason), $now, $now, (int) $row['delivery_id'], (int) $row['user_id'], $now]
             );
         }
 
         return $expired;
+    }
+
+    /**
+     * Delete up to $limit of a channel's rows that were queued, and last
+     * changed, before $before and wait for nothing. How many it took.
+     */
+    public function prune(string $channel, int $before, int $limit): int
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT delivery_id, user_id FROM 202_outbox
+             WHERE channel = ? AND status IN ('delivered', 'failed') AND created_at < ? AND updated_at < ? LIMIT ?"
+        );
+        $this->conn->bind($stmt, 'siii', [$channel, $before, $before, $limit]);
+        $pruned = 0;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $pruned += $this->write(
+                "DELETE FROM 202_outbox WHERE delivery_id = ? AND user_id = ? AND status <> 'pending' AND updated_at < ?",
+                'iii',
+                [(int) $row['delivery_id'], (int) $row['user_id'], $before]
+            );
+        }
+
+        return $pruned;
     }
 
     /**

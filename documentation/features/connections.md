@@ -28,7 +28,7 @@ Integration Status.
 | Failing | At least half of the recent events failed, or nothing can get through as it is set up |
 | Waiting for its first | It is set up and nothing has come or gone yet |
 | Paused | It is switched off |
-| Set up | It is set up, and no log is kept of it, or the log no longer holds any of its events |
+| Set up | It is set up, and no log is kept of it, or the log no longer holds any of its events (Slack's keeps 30 days) |
 | Not set up | Its key is not saved |
 
 In the API and the CLI these are `working`, `some_failed`, `failing`, `waiting`,
@@ -56,6 +56,9 @@ something is sent:
 - An ad platform account: one read of the account.
 - A chat webhook: one message that says it is a test.
 - A click scoring service: one lookup, which uses one of your credits.
+
+An attribution export's webhook belongs to that one export, so it is in the
+[Outbound Log](outbound-deliveries.md) and is not a connection.
 
 Traffic source postbacks, apps and direct networks have no test: a made-up
 postback would count as a sale at the traffic source.

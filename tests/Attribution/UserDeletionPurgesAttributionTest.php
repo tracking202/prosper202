@@ -9,6 +9,7 @@ use Prosper202\Attribution\AttributionWorker;
 use Prosper202\Attribution\DefaultModel;
 use Prosper202\Attribution\ExportFiles;
 use Prosper202\Database\Tables\AttributionTables;
+use Prosper202\Delivery\Outbox;
 use Prosper202\User\UserDataPurge;
 use Tests\Attribution\Support\AttributionDatabase;
 use Tests\Support\ScratchDir;
@@ -132,6 +133,11 @@ final class UserDeletionPurgesAttributionTest extends TestCase
         self::fixture('INSERT INTO 202_attribution_rollup_dirty SET user_id=' . self::OTHER . ', hour_from=0, hour_to=0');
         self::fixture('INSERT INTO 202_attribution_rollup_dirty_clicks SET user_id=' . self::OTHER . ', click_id=9001');
         $otherFile = $this->export(self::OTHER, $otherModel, 2);
+        foreach ([1, self::OTHER] as $user) {
+            foreach (['webhook', 'slack', 'export'] as $channel) {
+                (new Outbox($this->conn))->addOne($channel, ['endpoint_id' => $user, 'user_id' => $user, 'event_name' => 'x', 'message_id' => 'm', 'payload' => 'buyer'], 1);
+            }
+        }
 
         return ['owner' => $ownerFile, 'other' => $otherFile];
     }
@@ -167,6 +173,10 @@ final class UserDeletionPurgesAttributionTest extends TestCase
             $this->assertSame(0, $n, "$table: the deleted user's rows are gone");
         }
         $this->assertSame($other, self::counts(self::OTHER), 'another account keeps every row');
+        $this->assertSame([[(string) self::OTHER, '3']], array_map(
+            static fn (array $r): array => [(string) $r['user_id'], (string) $r['n']],
+            self::all('SELECT user_id, COUNT(*) AS n FROM 202_outbox GROUP BY user_id')
+        ), 'no webhook event, Slack notice or export of a deleted account goes out');
         $this->assertFileDoesNotExist($this->exportDir . '/' . $files['owner'], 'the deleted user\'s export file is removed');
         $this->assertFileExists($this->exportDir . '/' . $files['other'], 'another account\'s export file stays');
         $this->assertSame($ledgerRows, (int) self::scalar('SELECT COUNT(*) FROM 202_conversion_logs WHERE user_id = 1'), 'the ledger rows are kept, as the clicks are');

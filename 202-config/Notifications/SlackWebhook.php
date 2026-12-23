@@ -7,6 +7,7 @@ namespace Prosper202\Notifications;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Database\Connection;
+use Prosper202\Http\RetryAfter;
 
 /**
  * The Slack incoming webhook (user_slack_incoming_webhook): the one rule for
@@ -151,14 +152,14 @@ final class SlackWebhook
             return PostbackResult::refused(self::withoutPath(
                 'the webhook answered ' . $status . ', a redirect, which is not followed',
                 $url
-            ));
+            ), status: $status);
         }
         $answer = trim(mb_substr((string) preg_replace('/\s+/', ' ', $sent['body']), 0, self::ANSWER_CHARS));
         $why = self::withoutPath('the webhook answered ' . $status . ($answer !== '' ? ': ' . $answer : ''), $url);
 
         return $status >= 500 || $status === 408 || $status === 429
-            ? PostbackResult::failed($why, $status)
-            : PostbackResult::refused($why);
+            ? PostbackResult::failed($why, $status, retryAfter: RetryAfter::seconds($sent['retry_after'], time()))
+            : PostbackResult::refused($why, status: $status);
     }
 
     /**

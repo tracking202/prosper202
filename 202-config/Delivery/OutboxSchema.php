@@ -64,7 +64,7 @@ final class OutboxSchema
         try {
             $conn->prepareWrite(
                 'SELECT delivery_id, channel, endpoint_id, user_id, event_name, message_id, payload, status, attempts,
-                    next_attempt_at, lease_until, replayed_at, last_status_code, last_response_body, created_at, updated_at
+                    next_attempt_at, lease_until, replayed_at, first_failed_at, last_status_code, last_response_body, created_at, updated_at
                  FROM 202_outbox LIMIT 0'
             )->close();
             $conn->prepareWrite(

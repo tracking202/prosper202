@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Attribution;
 
 use Prosper202\Http\EgressProxy;
+use Prosper202\Http\RetryAfter;
 use Prosper202\Webhooks\StandardWebhook;
 
 /**
@@ -158,7 +159,8 @@ final class WebhookSender
         return WebhookResult::failed(
             $status ?: null,
             'The receiver answered ' . $status . ($snippet !== '' ? ': ' . $snippet : '') . '.',
-            $status >= 500 || $status === 408 || $status === 429
+            $status >= 500 || $status === 408 || $status === 429,
+            RetryAfter::seconds($response['retry_after'], time())
         );
     }
 

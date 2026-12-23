@@ -69,7 +69,7 @@ final class MiscTables
             // What this install owes its receivers, and what became of it
             self::outbox(),
             self::deliveryReceivers(),
-            // Slack notices waiting to be sent
+            // The Slack notices' own queue, until 1.9.82
             self::slackNotices(),
             // The address lists AI assistants' operators publish
             self::assistantRanges(),
@@ -88,9 +88,11 @@ final class MiscTables
     /**
      * The delivery queue and its log (Prosper202\Delivery\Outbox), written in
      * the transaction of the row each delivery is about. endpoint_id is the
-     * channel's own (a webhook's id); message_id is the idempotency key the
-     * receiver sees, the same on every try and replay; lease_until holds the
-     * row for the worker sending it. From 1.9.82.
+     * channel's own (a webhook's id, an export's, an account's for its one
+     * Slack webhook); message_id is the idempotency key the receiver sees,
+     * the same on every try and replay; lease_until holds the row for the
+     * worker sending it; first_failed_at is when it first failed, 0 for
+     * never. From 1.9.82.
      */
     public static function outbox(): SchemaDefinition
     {
@@ -109,6 +111,7 @@ final class MiscTables
                 `next_attempt_at` int(10) unsigned NOT NULL,
                 `lease_until` int(10) unsigned NOT NULL DEFAULT '0',
                 `replayed_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `first_failed_at` int(10) unsigned NOT NULL DEFAULT '0',
                 `last_status_code` smallint(5) unsigned DEFAULT NULL,
                 `last_response_body` varchar(1000) DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
@@ -128,8 +131,9 @@ final class MiscTables
     /**
      * How the receivers of the three delivery queues have answered lately
      * (Prosper202\Delivery\ReceiverTurns), a row only for one that was ever
-     * in trouble. receiver_id is the channel's own: a webhook, a destination,
-     * a traffic source pixel's URL (NotificationOutbox::receiver()).
+     * in trouble. receiver_id is the channel's own: a webhook, an export, an
+     * account's Slack webhook, a destination, a traffic source pixel's URL
+     * (NotificationOutbox::receiver()).
      * standing is ReceiverTurns' by the last try (0 good, 1 poor, 2 hanging),
      * tried_at when that was, for one not in good standing; failing_since and
      * failures count the tries that failed without a break.
@@ -155,14 +159,10 @@ final class MiscTables
     }
 
     /**
-     * Slack notices waiting to be sent (Prosper202\Notifications\SlackNoticeQueue):
-     * a page queues one and answers, and the minute's cron job (or the same
-     * request, once PHP-FPM has released the client) posts it to the
-     * account's webhook, read from 202_users_pref when it is sent, so a
-     * webhook changed or removed meanwhile applies and the secret has one
-     * copy. A row is deleted when the webhook takes the notice, or, with the
-     * reason logged, when it refuses it, its attempts run out, the account
-     * has no webhook or it is a day old. From 1.9.81, added by its rung.
+     * Slack notices waiting to be sent, 1.9.81's queue: from 1.9.82 they
+     * are in the delivery queue (outbox()), and what is still written here,
+     * by 1.9.81's code or before the upgrade made that queue, is moved there
+     * (Prosper202\Notifications\OldSlackNotices). From 1.9.81.
      */
     public static function slackNotices(): SchemaDefinition
     {

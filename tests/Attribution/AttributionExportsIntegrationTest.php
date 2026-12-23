@@ -15,14 +15,16 @@ use Prosper202\Attribution\ExportStore;
 use Prosper202\Attribution\ModelType;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Delivery\DeliveryLog;
+use Prosper202\Delivery\RetryPolicy;
 use Tests\Attribution\Support\AttributionDatabase;
 
 /**
  * The export pipeline over real credits in a scratch database: an export
  * created through the API controller, run by the real runner, written to
  * disk, read back through the download, and delivered to a webhook (a
- * recording transport behind the real guard and sender); retries and their
- * limit; a malformed job failing alone; schedules; the stale-run reclaim;
+ * recording transport behind the real guard and sender) through the delivery
+ * queue; retries, a replay and a file that is gone; a malformed job failing alone; schedules; the stale-run reclaim;
  * claims that cannot be shared; and the files going with their rows.
  *
  * @group integration
@@ -105,6 +107,35 @@ final class AttributionExportsIntegrationTest extends TestCase
         return self::all("SELECT * FROM 202_attribution_exports WHERE export_id=$id")[0];
     }
 
+    /** @return array<string, mixed>|null the export's row of the delivery queue */
+    private static function queued(int $id): ?array
+    {
+        return self::all("SELECT * FROM 202_outbox WHERE channel = 'export' AND endpoint_id = $id")[0] ?? null;
+    }
+
+    /** @return list<string> the header of each delivery that begins with $name */
+    private function headers(string $name): array
+    {
+        return array_map(static fn (array $d): string => array_values(array_filter(
+            $d['options'][CURLOPT_HTTPHEADER],
+            static fn (string $h): bool => str_starts_with(strtolower($h), strtolower($name) . ':')
+        ))[0] ?? '', $this->deliveries);
+    }
+
+    /** A job as 1.9.81 left it: its file written, its webhook not having taken it. */
+    private function oldJob(string $status, int $attempts, bool $withFile = true): int
+    {
+        $id = (new ExportStore($this->conn))->insert(1, $this->defaultModelId(), null, 'campaign', $this->now - 86400, $this->now,
+            'https://hooks.example.com/h', 'secretsecretsecret', $this->now - 50);
+        $name = (new ExportFiles(self::$dir))->write(1, $id, "as,written,then\n");
+        $withFile || unlink(self::$dir . '/' . $name);
+        self::$db->query("UPDATE 202_attribution_exports SET status = '$status', attempts = $attempts, file_path = '$name', rows_exported = 1,
+            webhook_status_code = 503, last_error = 'The webhook answered 503', created_at = " . ($this->now - 100) . ', updated_at = '
+            . ($this->now - 60) . ", completed_at = " . ($status === 'failed' ? $this->now - 60 : 'NULL') . " WHERE export_id = $id");
+
+        return $id;
+    }
+
     public function testAnExportWritesTheWholeBreakdownAndTheDownloadReturnsIt(): void
     {
         $this->scenario();
@@ -163,8 +194,11 @@ final class AttributionExportsIntegrationTest extends TestCase
 
         $row = self::row($created['export_id']);
         self::assertSame('completed', $row['status']);
-        self::assertSame('202', (string) $row['webhook_status_code']);
         self::assertCount(1, $this->deliveries);
+        $shown = $this->api()->getExport((int) $created['export_id'])['data'];
+        self::assertSame([202, 'delivered', 1], [$shown['webhook_status_code'], $shown['webhook_delivery']['status'], $shown['webhook_delivery']['attempts']]);
+        self::assertStringNotContainsString('a-shared-secret-of-some-length',
+            json_encode([$shown, (new DeliveryLog(self::$db))->page(1, DeliveryLog::CHANNELS, null, 10)], JSON_THROW_ON_ERROR));
         $options = $this->deliveries[0]['options'];
         self::assertSame(['hooks.example.com:443:93.184.216.34'], $options[CURLOPT_RESOLVE]);
         $body = $options[CURLOPT_POSTFIELDS];
@@ -185,52 +219,102 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertNotSame($a, $b);
     }
 
-    public function testARetryableFailureIsRetriedThenGivesUpAndTheFileStays(): void
+    /** The export runs once: every try, and the replay, sends the file as it was written, under one id. */
+    public function testAFailedDeliveryIsTriedByTheSharedRulesAndSentAgainAsTheSameFile(): void
+    {
+        $this->scenario();
+        $start = $this->now;
+        $id = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
+        $this->answers = array_fill(0, RetryPolicy::MAX_ATTEMPTS, ['status' => 503]);
+
+        $report = $this->runner()->run(10);
+        self::assertSame([1, 1], [$report['completed'], $report['retrying']], 'the export is done; its delivery is not');
+        $file = (string) self::row($id)['file_path'];
+        // The report changes meanwhile; what is sent does not.
+        self::$db->query("UPDATE 202_aff_campaigns SET aff_campaign_name = 'Renamed since' WHERE aff_campaign_id = 1");
+        self::assertSame(0, array_sum($this->runner()->run(10)), 'not due yet');
+
+        for ($try = 2; $try <= RetryPolicy::MAX_ATTEMPTS; $try++) {
+            $this->now = (int) self::queued($id)['next_attempt_at'];
+            $report = $this->runner()->run(10);
+            self::assertSame($try === RetryPolicy::MAX_ATTEMPTS ? [0, 1] : [1, 0], [$report['retrying'], $report['undelivered']], "try $try");
+        }
+        self::assertGreaterThan(2 * 86400, $this->now - $start);
+        $row = self::row($id);
+        self::assertSame(['completed', '1', $file], [$row['status'], (string) $row['attempts'], $row['file_path']], 'run once');
+        $shown = $this->api()->getExport($id)['data']['webhook_delivery'];
+        self::assertSame(['failed', RetryPolicy::MAX_ATTEMPTS, 503, $start, true],
+            [$shown['status'], $shown['attempts'], $shown['last_status_code'], $shown['first_failed_at'], $shown['can_replay']]);
+
+        // Sent again by a person.
+        $again = $this->api()->retryExport($id)['data'];
+        self::assertSame(['completed', 'pending'], [$again['status'], $again['webhook_delivery']['status']]);
+        $this->now = max($this->now, time() + 5);
+        self::assertSame(1, $this->runner()->run(10)['delivered']);
+        self::assertSame($start, $this->api()->getExport($id)['data']['webhook_delivery']['first_failed_at']);
+
+        self::assertCount(RetryPolicy::MAX_ATTEMPTS + 1, $this->deliveries);
+        self::assertCount(1, array_unique(array_map(static fn (array $d): string => $d['options'][CURLOPT_POSTFIELDS], $this->deliveries)), 'one file');
+        self::assertStringNotContainsString('Renamed since', $this->deliveries[0]['options'][CURLOPT_POSTFIELDS]);
+        self::assertCount(1, array_unique($this->headers('webhook-id')), 'one id');
+        $this->expectException(ConflictException::class);
+        $this->expectExceptionMessage('its delivery delivered');
+        $this->api()->retryExport($id);
+    }
+
+    public function testAReceiversRetryAfterAndGoneAreHonoured(): void
     {
         $this->scenario();
         $id = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
+        $this->answers = [['status' => 429, 'retry_after' => '1800'], ['status' => 410]];
+        $this->runner()->run(10);
+        self::assertGreaterThanOrEqual(1800, (int) self::queued($id)['next_attempt_at'] - $this->now);
+        $this->now = (int) self::queued($id)['next_attempt_at'];
+        self::assertSame(1, $this->runner()->run(10)['undelivered']);
+        self::assertSame(['failed', '2'], [self::queued($id)['status'], (string) self::queued($id)['attempts']]);
+    }
 
+    public function testAFileThatIsGoneIsNotSentEmptyAndIsNotSentAgain(): void
+    {
+        $this->scenario();
+        $id = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
         $this->answers = [['status' => 503]];
-        self::assertSame(1, $this->runner()->run(10)['retrying']);
-        $row = self::row($id);
-        self::assertSame('pending', $row['status']);
-        self::assertSame('1', (string) $row['attempts']);
-        self::assertSame($this->now + 60, (int) $row['queued_at'], 'tried again after a minute');
-        self::assertStringContainsString('answered 503', (string) $row['last_error']);
-        $firstFile = (string) $row['file_path'];
-
-        // Not due yet: nothing runs.
-        self::assertSame(0, array_sum($this->runner()->run(10)));
-        $this->now += 61;
-        $this->answers = [['status' => 0, 'error' => 'Connection timed out']];
         $this->runner()->run(10);
-        $row = self::row($id);
-        self::assertSame('2', (string) $row['attempts']);
-        self::assertSame($this->now + 120, (int) $row['queued_at'], 'then after two');
-        self::assertFileDoesNotExist(self::$dir . '/' . $firstFile, 'a retry replaces the file it wrote before');
+        unlink(self::$dir . '/' . self::row($id)['file_path']);
+        $this->now = (int) self::queued($id)['next_attempt_at'];
 
-        $this->now += 121;
-        $this->answers = [['status' => 500]];
-        $this->runner()->run(10);
-        $row = self::row($id);
-        self::assertSame('failed', $row['status'], 'three attempts in all');
-        self::assertSame('3', (string) $row['attempts']);
-        self::assertStringContainsString('The file is ready to download', (string) $row['last_error']);
-        self::assertNotNull($this->api()->downloadExport($id)['_file']['body']);
-        self::assertCount(3, $this->deliveries);
+        self::assertSame(1, $this->runner()->run(10)['undelivered']);
+        self::assertCount(1, $this->deliveries, 'nothing was sent without its file');
+        $shown = $this->api()->getExport($id)['data']['webhook_delivery'];
+        self::assertSame(['failed', false], [$shown['status'], $shown['can_replay']]);
+        self::assertStringContainsString("the export's file is gone from this server", $shown['reason']);
+        self::assertStringContainsString('make the export again', $shown['replay_note']);
+        try {
+            $this->api()->retryExport($id);
+            $refused = '';
+        } catch (ConflictException $e) {
+            $refused = $e->getMessage();
+        }
+        self::assertStringContainsString('its file is gone', $refused);
+        self::assertSame('failed', self::queued($id)['status']);
+    }
 
-        // A person can queue it again.
-        $again = $this->api()->retryExport($id)['data'];
-        self::assertSame('pending', $again['status']);
-        self::assertSame(0, $again['attempts']);
+    /** A delivery that failed for another reason is asked about its file when it is sent again. */
+    public function testAReplayAsksForTheFileFirst(): void
+    {
+        $this->scenario();
+        $id = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
+        $this->answers = [['status' => 400]];
+        self::assertSame(1, $this->runner()->run(10)['undelivered']);
+        unlink(self::$dir . '/' . self::row($id)['file_path']);
         $this->expectException(ConflictException::class);
+        $this->expectExceptionMessage('its file is gone');
         $this->api()->retryExport($id);
     }
 
     /**
      * A resolver that answers nothing once (a DNS hiccup at send time) is not
-     * a verdict on the URL: the export is tried again, and delivered once the
-     * name resolves.
+     * a verdict on the URL: the file is sent once the name resolves.
      */
     public function testAHostThatDoesNotResolveOnceIsTriedAgainAndDelivered(): void
     {
@@ -240,21 +324,114 @@ final class AttributionExportsIntegrationTest extends TestCase
 
         $this->flaky = [[], ['93.184.216.34']];
         self::assertSame(1, $this->runner()->run(10)['retrying']);
-        $row = self::row($id);
-        self::assertSame('pending', $row['status'], 'an unresolved host is not a refusal');
-        self::assertSame('1', (string) $row['attempts']);
-        self::assertSame($this->now + 60, (int) $row['queued_at']);
-        self::assertStringContainsString('does not resolve', (string) $row['last_error']);
-        self::assertStringContainsString('tried again (attempt 2 of 3)', (string) $row['last_error']);
+        $row = self::queued($id);
+        self::assertSame(['pending', '1'], [$row['status'], (string) $row['attempts']], 'an unresolved host is not a refusal');
+        self::assertStringContainsString('does not resolve', (string) $row['last_response_body']);
         self::assertSame([], $this->deliveries, 'nothing was sent while the name did not resolve');
 
-        $this->now += 61;
-        self::assertSame(1, $this->runner()->run(10)['completed']);
-        $row = self::row($id);
-        self::assertSame('completed', $row['status']);
-        self::assertSame('2', (string) $row['attempts']);
+        $this->now = (int) $row['next_attempt_at'];
+        self::assertSame(1, $this->runner()->run(10)['delivered']);
         self::assertCount(1, $this->deliveries);
         self::assertSame(['flaky.example.com:443:93.184.216.34'], $this->deliveries[0]['options'][CURLOPT_RESOLVE]);
+    }
+
+    /** A receiver that hangs costs one try a run, and the others' files go first the next time. */
+    public function testAReceiverThatHangsDelaysNoOther(): void
+    {
+        $this->scenario();
+        $hung = [];
+        foreach ([0, 1, 2] as $i) {
+            $hung[] = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/hang' . $i])['data']['export_id'];
+        }
+        $good = $this->api()->createExport(['webhook_url' => 'https://93.184.216.35/good'])['data']['export_id'];
+        $this->answers = [['status' => 0, 'error' => 'Operation timed out'], ['primary_ip' => '93.184.216.35']];
+
+        $report = $this->runner()->run(10);
+        self::assertSame([4, 1, 1], [$report['completed'], $report['delivered'], $report['retrying']]);
+        self::assertSame('delivered', self::queued($good)['status']);
+        self::assertCount(2, $this->deliveries, 'the host that gave no answer is asked once a run');
+        self::assertSame([1, 0, 0], array_map(static fn (int $id): int => (int) self::queued($id)['attempts'], $hung));
+    }
+
+    public function testTwoRunsAtOnceSendAFileOnce(): void
+    {
+        $this->scenario();
+        $id = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
+        $this->onDeliver = function () use ($id): void {
+            $this->onDeliver = null;
+            self::assertSame(0, array_sum($this->runner()->run(10)), 'the row is leased');
+            self::assertSame('pending', self::queued($id)['status']);
+        };
+        self::assertSame(1, $this->runner()->run(10)['delivered']);
+        self::assertCount(1, $this->deliveries);
+    }
+
+    /** The job and its delivery are one write: a run that lost the job queues nothing. */
+    public function testTheDeliveryIsQueuedWithTheJobsEndOrNotAtAll(): void
+    {
+        $this->scenario();
+        $id = (int) $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
+        self::assertTrue((new ExportStore($this->conn))->claim($id, $this->now));
+        self::$db->query("CREATE TRIGGER p202_export_refused BEFORE INSERT ON 202_outbox FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no room'");
+        try {
+            $this->runner()->runClaimed($id);
+            $thrown = '';
+        } catch (\Throwable $e) {
+            $thrown = $e->getMessage();
+        } finally {
+            self::$db->query('DROP TRIGGER p202_export_refused');
+        }
+        self::assertStringContainsString('no room', $thrown);
+        self::assertSame('running', self::row($id)['status'], 'not completed without its delivery');
+
+        $file = (string) self::row($id)['file_path'];
+        $this->now += ExportRunner::STALE_AFTER + 1;
+        self::assertSame(1, $this->runner()->run(10)['delivered']);
+        self::assertSame($file, self::row($id)['file_path'], 'the run that took it up again kept the file');
+    }
+
+    /** Between a deploy and its upgrade there is no queue: a job with a webhook waits, one without runs. */
+    public function testAJobWithAWebhookWaitsForTheUpgrade(): void
+    {
+        $this->scenario();
+        $with = (int) $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
+        $without = (int) $this->api()->createExport([])['data']['export_id'];
+        self::$db->query('RENAME TABLE 202_outbox TO 202_outbox_away');
+        try {
+            self::assertSame(1, $this->runner()->run(10)['completed']);
+            self::assertSame(['pending', 'completed'], [self::row($with)['status'], self::row($without)['status']]);
+            self::assertNull($this->api()->getExport($with)['data']['webhook_delivery']);
+            self::assertCount(2, $this->api()->listExports([])['data']);
+        } finally {
+            self::$db->query('RENAME TABLE 202_outbox_away TO 202_outbox');
+        }
+        self::assertSame(1, $this->runner()->run(10)['delivered']);
+        self::assertCount(1, $this->deliveries);
+    }
+
+    /** What 1.9.81 left: a job it would try again sends its file, and one it gave up on is a failed delivery. */
+    public function testWhatTheOldRunnerLeftIsNeitherLostNorRunAgain(): void
+    {
+        $this->scenario();
+        $waiting = $this->oldJob('pending', 2);
+        $waitingGone = $this->oldJob('pending', 1, false);
+        $failed = $this->oldJob('failed', 3);
+
+        $report = $this->runner()->run(10);
+        self::assertSame([2, 1, 1], [$report['completed'], $report['delivered'], $report['undelivered']]);
+        self::assertSame(["as,written,then\n"], array_map(static fn (array $d): string => $d['options'][CURLOPT_POSTFIELDS], $this->deliveries),
+            'the file it had written, not a new one, and nothing for the one that is gone');
+        self::assertSame(['webhook-id: ' . WebhookSender::exportMessageId('secretsecretsecret', $waiting)], $this->headers('webhook-id'),
+            'under the id the old code sent it with');
+        self::assertStringContainsString('is gone', (string) self::queued($waitingGone)['last_response_body']);
+
+        $shown = $this->api()->getExport($failed)['data'];
+        self::assertSame(['completed', null, 'failed', 3, 503, $this->now - 60, true], [$shown['status'], $shown['last_error'], $shown['webhook_delivery']['status'],
+            $shown['webhook_delivery']['attempts'], $shown['webhook_status_code'], $shown['webhook_delivery']['first_failed_at'], $shown['webhook_delivery']['can_replay']]);
+        self::assertSame('The webhook answered 503', $shown['webhook_delivery']['reason']);
+        $this->api()->retryExport($failed);
+        self::assertSame(1, $this->runner()->run(10)['delivered']);
+        self::assertSame(0, array_sum($this->runner()->run(10)));
     }
 
     public function testARefusedDestinationFailsAtOnce(): void
@@ -264,10 +441,11 @@ final class AttributionExportsIntegrationTest extends TestCase
         $store = new ExportStore($this->conn);
         $id = $store->insert(1, $this->defaultModelId(), null, 'campaign', $this->now - 86400, $this->now, 'https://rebind.example.com/h', 'secretsecretsecret', $this->now);
         $this->runner()->run(10);
-        $row = self::row($id);
+        $row = self::queued($id);
+        self::assertSame('completed', self::row($id)['status']);
         self::assertSame('failed', $row['status']);
         self::assertSame('1', (string) $row['attempts']);
-        self::assertStringContainsString('resolves to 10.0.0.9, which is a private address', (string) $row['last_error']);
+        self::assertStringContainsString('resolves to 10.0.0.9, which is a private address', (string) $row['last_response_body']);
         self::assertSame([], $this->deliveries, 'nothing was sent');
     }
 
@@ -281,7 +459,7 @@ final class AttributionExportsIntegrationTest extends TestCase
         $good = $this->api()->createExport([])['data']['export_id'];
 
         $report = $this->runner()->run(10);
-        self::assertSame(['completed' => 1, 'failed' => 3, 'retrying' => 0, 'lost' => 0, 'reclaimed' => 0], $report);
+        self::assertSame(['completed' => 1, 'failed' => 3, 'lost' => 0, 'reclaimed' => 0, 'delivered' => 0, 'undelivered' => 0, 'retrying' => 0], $report);
         self::assertStringContainsString('"planet", which is not a report dimension', (string) self::row($bad)['last_error']);
         self::assertStringContainsString('Model 999999 no longer exists', (string) self::row($gone)['last_error']);
         self::assertStringContainsString('starts after it ends', (string) self::row($backwards)['last_error']);
@@ -326,21 +504,23 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertSame('2', (string) self::row($id)['attempts']);
     }
 
-    public function testAJobTakenFromUnderTheRunIsReportedLostNotCompleted(): void
+    public function testAJobTakenFromUnderTheRunIsReportedLostAndItsFileIsNotQueued(): void
     {
-        // While this run delivers the webhook, the job stops being its own:
-        // another run reclaimed it as stale and put it back to pending.
+        // As this run ends the job stops being its own: another run
+        // reclaimed it as stale and put it back to pending.
         $this->scenario();
         $id = (int) $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
         self::assertTrue((new ExportStore($this->conn))->claim($id, $this->now));
-        $this->onDeliver = function () use ($id): void {
-            self::$db->query("UPDATE 202_attribution_exports SET status = 'pending', queued_at = " . ($this->now + 3600) . " WHERE export_id = $id");
-            $this->onDeliver = null;
-        };
-        $this->answers = [['status' => 200]];
+        $clock = function () use ($id): int {
+            if (self::row($id)['file_path'] !== null) {
+                self::$db->query("UPDATE 202_attribution_exports SET status = 'pending', queued_at = " . ($this->now + 3600) . " WHERE export_id = $id");
+            }
 
-        self::assertSame('lost', $this->runner()->runClaimed($id), 'a job this run no longer owns is not reported completed');
-        self::assertCount(1, $this->deliveries, 'the delivery happened; only the ending was refused');
+            return $this->now;
+        };
+
+        self::assertSame('lost', $this->runner($clock)->runClaimed($id), 'a job this run no longer owns is not reported completed');
+        self::assertNull(self::queued($id), 'the run that owns it queues the delivery');
         self::assertSame('pending', self::row($id)['status'], 'and the other run\'s state stands');
         self::assertNull(self::row($id)['completed_at']);
     }
@@ -407,22 +587,6 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertSame(0, $this->runner()->run(10)['completed']);
     }
 
-    public function testARetryReplacesItsFileAndKeepsNoOther(): void
-    {
-        $this->scenario();
-        $id = (int) $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
-        $filesBefore = self::files();
-        $this->answers = [['status' => 503]];
-        self::assertSame(1, $this->runner()->run(10)['retrying']);
-        $first = (string) self::row($id)['file_path'];
-        $this->now += 61;
-        $this->answers = [['status' => 200]];
-        self::assertSame(1, $this->runner()->run(10)['completed']);
-        $second = (string) self::row($id)['file_path'];
-        self::assertNotSame($first, $second);
-        self::assertSame([$second], array_values(array_diff(self::files(), $filesBefore)), 'the retry\'s file is the only one it left');
-    }
-
     /** @return list<string> the export directory's file names */
     private static function files(): array
     {
@@ -436,8 +600,9 @@ final class AttributionExportsIntegrationTest extends TestCase
     {
         $this->scenario();
         $linear = $this->addModel('Linear', ModelType::LINEAR);
-        $first = $this->api()->createExport([])['data']['export_id'];
-        $asCompare = $this->api()->createExport(['compare_model_id' => $linear])['data']['export_id'];
+        $hook = ['webhook_url' => 'https://93.184.216.34/p202'];
+        $first = $this->api()->createExport($hook)['data']['export_id'];
+        $asCompare = $this->api()->createExport(['compare_model_id' => $linear] + $hook)['data']['export_id'];
         $asModel = $this->api()->createExport(['model_id' => $linear])['data']['export_id'];
         $this->work();
         $this->runner()->run(10);
@@ -446,10 +611,14 @@ final class AttributionExportsIntegrationTest extends TestCase
             $files[$id] = self::$dir . '/' . self::row($id)['file_path'];
             self::assertFileExists($files[$id]);
         }
+        self::assertNotNull(self::queued($first));
+        self::assertNotNull(self::queued($asCompare));
 
         $this->api()->deleteExport($first);
         self::assertFileDoesNotExist($files[$first]);
         self::assertSame('0', (string) self::scalar("SELECT COUNT(*) FROM 202_attribution_exports WHERE export_id=$first"));
+        self::assertNull(self::queued($first), 'nor is its delivery kept');
+        self::assertNotNull(self::queued($asCompare));
 
         $preview = $this->api()->deleteModelPreview($linear)['data'];
         self::assertSame(2, $preview['cascade'][1]['count'], 'the preview counts exports that compare with the model too');
@@ -457,6 +626,8 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertFileDoesNotExist($files[$asCompare]);
         self::assertFileDoesNotExist($files[$asModel]);
         self::assertSame('0', (string) self::scalar('SELECT COUNT(*) FROM 202_attribution_exports'));
+        self::assertNull(self::queued($asCompare));
+        self::assertSame('0', (string) self::scalar("SELECT COUNT(*) FROM 202_delivery_receivers WHERE channel = 'export'"));
     }
 
     public function testARunningExportCannotBeDeleted(): void

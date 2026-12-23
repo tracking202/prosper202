@@ -1010,9 +1010,9 @@ p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint p
 p202 conversion inbound-log record <inbound_id> [--json]
                        # record a refused postback's or pixel's conversion or event from the log (rows with can_record);
                        # run twice, it records once
-p202 delivery list [--channel webhook|postback|destination] [--status pending|delivered|failed|withheld|cancelled]
+p202 delivery list [--channel webhook|postback|destination|slack|export] [--status pending|delivered|failed|withheld|cancelled]
                        [--endpoint-id N] [--limit 1-500] [--before CURSOR] [--json]
-                       # Setup › Outbound Log: what was sent to webhooks, traffic sources and destinations, newest first
+                       # Setup › Outbound Log: what was sent to webhooks, Slack, traffic sources and destinations, newest first
 p202 delivery replay <channel> <delivery_id> [--json]
                        # send a failed one again under the same id (rows with can_replay; replay_note says what to do first)
 p202 integration list [--json]

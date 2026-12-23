@@ -12,6 +12,7 @@ final class WebhookResult
         public readonly ?int $status,
         public readonly ?string $error,
         public readonly bool $retryable,
+        public readonly ?int $retryAfter = null,
     ) {
     }
 
@@ -20,8 +21,9 @@ final class WebhookResult
         return new self(true, $status, null, false);
     }
 
-    public static function failed(?int $status, string $error, bool $retryable): self
+    /** @param int|null $retryAfter seconds the receiver asked to be left alone */
+    public static function failed(?int $status, string $error, bool $retryable, ?int $retryAfter = null): self
     {
-        return new self(false, $status, $error, $retryable);
+        return new self(false, $status, $error, $retryable, $retryAfter);
     }
 }

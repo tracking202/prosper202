@@ -230,7 +230,6 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\'' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #2' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #3' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #4' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
         ],
         '202-config/Click/ClickRetention.php' => [
             'table built at runtime | {{$table}} | DELETE FROM {{$table}} WHERE click_id IN ( {$in} )' => self::R_RETENTION,
@@ -430,7 +429,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 124;
+    private const REVIEWED_CEILING = 123;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

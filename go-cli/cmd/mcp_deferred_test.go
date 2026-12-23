@@ -126,6 +126,7 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 137,900 when 1.9.81 merged on top, bringing it to 137,813.
 	// delivery_list and delivery_replay bring it to 139,348.
 	// The three integration tools bring it to 141,241.
+	// The slack and export channels bring it to 141,294.
 	const budget = 141350
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)

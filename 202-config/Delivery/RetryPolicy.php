@@ -26,6 +26,9 @@ final class RetryPolicy
      */
     public const GIVE_UP_SECONDS = 4 * 86400;
 
+    /** What is still unsent this long after it was queued is not sent: longer than the tries take. */
+    public const MAX_AGE_SECONDS = 7 * 86400;
+
     /** The longest wait after try $attempt fails: 1 min doubling, at most LONGEST_WAIT. */
     public static function backoff(int $attempt): int
     {

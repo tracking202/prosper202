@@ -318,8 +318,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 				break;
 
 			case 'retry_export':
-				$api->retryExport($id);
-				p202_account_flash('ok', 'Export ' . $id . ' is queued again; the next export run (within a minute) tries it.');
+				$retried = $api->retryExport($id)['data'];
+				p202_account_flash('ok', $retried['webhook_delivery'] === null
+					? 'Export ' . $id . ' is queued again; the next export run (within a minute) tries it.'
+					: 'The file of export ' . $id . ' is queued for its webhook again and goes out within a minute or two.');
 				p202_account_redirect($back('exports'));
 
 			case 'delete_export':
@@ -1313,6 +1315,7 @@ $modelSettings = static function (array $m): string {
 										'completed' => '<span class="p202-pill p202-pill--good">completed</span>',
 										'failed' => '<span class="p202-pill p202-pill--bad">failed</span>',
 									][$x['status']] ?? '<span class="p202-pill">' . $h($x['status']) . '</span>';
+									$sent = $x['webhook_delivery'];
 									$host = $x['webhook_url'] !== null ? (string) (parse_url((string) $x['webhook_url'], PHP_URL_HOST) ?? '') : '';
 									?>
 									<tr data-export-id="<?php echo $xid; ?>" data-export-status="<?php echo $h($x['status']); ?>">
@@ -1321,19 +1324,24 @@ $modelSettings = static function (array $m): string {
 											. ($x['compare_model_id'] !== null ? ' vs ' . ($modelNames[$x['compare_model_id']] ?? 'model ' . $x['compare_model_id']) : '')); ?>
 											<div class="form-text mt-0"><?php echo $h(date('Y-m-d', (int) $x['time_from']) . ' to ' . date('Y-m-d', (int) $x['time_to'])); ?><?php if ($host !== '') { ?> · webhook <?php echo $h($host); ?><?php echo $x['webhook_status_code'] !== null ? ' (' . (int) $x['webhook_status_code'] . ')' : ''; ?><?php } ?></div>
 										</td>
-										<td><?php echo $pill; ?><?php if ($x['last_error'] !== null && $x['last_error'] !== '') { ?><div class="form-text mt-0 export-error"><?php echo $h($x['last_error']); ?></div><?php } ?></td>
+										<td><?php echo $pill; ?><?php if ($x['last_error'] !== null && $x['last_error'] !== '') { ?><div class="form-text mt-0 export-error"><?php echo $h($x['last_error']); ?></div><?php } ?>
+											<?php if ($sent !== null) { ?><div class="form-text mt-0 export-delivery"><?php echo $h([
+												'pending' => $sent['attempts'] === 0 ? 'Its file is waiting to be sent.' : 'Its webhook has not taken the file; the next try is at ' . date('Y-m-d H:i', (int) $sent['next_attempt_at']) . '.',
+												'delivered' => 'Its webhook took the file.',
+												'failed' => 'Its webhook did not take the file.',
+											][$sent['status']] . ($sent['reason'] !== null && $sent['status'] !== 'delivered' && $sent['attempts'] > 0 ? ' ' . $sent['reason'] : '')); ?></div><?php } ?></td>
 										<td class="num"><?php echo $x['rows_exported'] !== null ? number_format((int) $x['rows_exported']) : '—'; ?></td>
 										<td>
 											<div class="p202-toolbar">
 												<?php if ($x['file_ready']) { ?>
 													<a class="btn btn-secondary btn-sm" href="<?php echo $h($pageUrl . '?view=exports&download=' . $xid); ?>"><i class="bi bi-download"></i> Download</a>
 												<?php } ?>
-												<?php if ($x['status'] === 'failed') { ?>
+												<?php if ($x['status'] === 'failed' || ($sent['can_replay'] ?? false)) { ?>
 													<form method="post" action="<?php echo $h($pageUrl . '?view=exports'); ?>" class="d-inline">
 														<?php echo p202_account_token_field(); ?>
 														<input type="hidden" name="action" value="retry_export">
 														<input type="hidden" name="id" value="<?php echo $xid; ?>">
-														<button type="submit" class="btn btn-outline-primary btn-sm">Retry</button>
+														<button type="submit" class="btn btn-outline-primary btn-sm"><?php echo $x['status'] === 'failed' ? 'Retry' : 'Send again'; ?></button>
 													</form>
 												<?php } ?>
 												<?php if ($x['status'] !== 'running') { ?>

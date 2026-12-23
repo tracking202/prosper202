@@ -75,6 +75,7 @@ func TestIntegrationRefusesBadInputBeforeSending(t *testing.T) {
 		{"--staged", "integration", "test", "webhook-3"},
 		{"delivery", "list", "--endpoint-id", "3"},
 		{"delivery", "list", "--channel", "postback", "--endpoint-id", "3"},
+		{"delivery", "list", "--channel", "slack", "--endpoint-id", "3"},
 		{"delivery", "list", "--channel", "webhook", "--endpoint-id", "x"},
 	} {
 		_, _, err := executeCommand(args...)

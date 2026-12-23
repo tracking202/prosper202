@@ -285,7 +285,7 @@ tags:
   - name: Destinations
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
   - name: Deliveries
-    description: What was sent to webhooks, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
+    description: What was sent to webhooks, Slack, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
   - name: Integrations
     description: Everything the account is connected to and how each connection is doing, and a test that records nothing (scopes integrations:read / integrations:write)
   - name: Ad Connections
@@ -11812,8 +11812,12 @@ paths:
       - $ref: "#/components/parameters/resourceId"
     post:
       tags: [Attribution]
-      summary: Queue a failed export again
-      description: Resets its attempts; only a failed export can be retried (409 otherwise).
+      summary: Run a failed export again, or send its file again
+      description: >-
+        A `failed` export is queued with its attempts reset. A `completed` one
+        whose `webhook_delivery` is `failed` has the same file sent again under
+        the same `webhook-id`; it does not run again. Anything else is a 409,
+        and so is a file that is gone.
       operationId: retryAttributionExport
       responses:
         "200":
@@ -11828,7 +11832,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The export is not failed.
+          description: Neither the export nor its delivery failed, or its file is gone; the message says which.
 
   # ─── Ad Connections ──────────────────────────────────────────────────
 
@@ -14787,19 +14791,22 @@ paths:
       summary: What was sent out, on every channel
       description: |
         Newest first: LTV webhooks (`webhook`), postbacks to traffic sources
-        (`postback`) and conversions sent to ad platforms (`destination`). A
-        failed delivery is tried again up to 21 times over about three days,
+        (`postback`), conversions sent to ad platforms (`destination`), Slack
+        notices (`slack`, kept 30 days) and attribution exports' files
+        (`export`). A failed delivery is tried again up to 21 times over about three days,
         waiting from 1 minute to 6 hours between tries, or for as long as the
         receiver's `Retry-After` asks (6 hours at most); a 410 ends it at
         once. The answer holds the channels the key's role may see
-        (`channels`): webhooks need `access_to_api_integrations`, the others
-        `access_to_setup_section` and `access_to_campaign_data`. A URL is
-        shown as its host only, and a payload never.
+        (`channels`): webhooks and Slack notices need
+        `access_to_api_integrations`, exports `view_attribution_reports`, the
+        others `access_to_setup_section` and `access_to_campaign_data`. A URL
+        is shown as its host only, and a payload, a Slack notice's text
+        included, never.
       operationId: listDeliveries
       parameters:
-        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination]}}
+        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
         - {name: status, in: query, schema: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}}
-        - {name: endpoint_id, in: query, schema: {type: integer, minimum: 1}, description: "One webhook's or destination's deliveries alone; needs `channel` webhook or destination"}
+        - {name: endpoint_id, in: query, schema: {type: integer, minimum: 1}, description: "One webhook's, destination's or export's deliveries alone; needs `channel` webhook, destination or export"}
         - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 500}}
         - {name: before, in: query, schema: {type: string}, description: "The `next_before` of the previous page, as it was answered"}
       responses:
@@ -14817,7 +14824,7 @@ paths:
                   next_before: {type: string, nullable: true, description: "Pass as `before` for the next page; null on the last"}
                   channels:
                     type: array
-                    items: {type: string, enum: [webhook, postback, destination]}
+                    items: {type: string, enum: [webhook, postback, destination, slack, export]}
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -14832,11 +14839,13 @@ paths:
         same idempotency key, so a receiver that already took it knows it as
         a repeat. The worker sends it within a minute or two. Only a `failed`
         delivery is queued: a second call answers 409. So does one whose
-        webhook was stopped (revive it first), or whose conversion was
-        deleted or corrected since.
+        webhook was stopped (revive it first), whose conversion was deleted
+        or corrected since, whose export's file is gone, or that is a Slack
+        notice while no Slack webhook is saved. An export is sent as the file
+        it wrote; it does not run again.
       operationId: replayDelivery
       parameters:
-        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination]}}
+        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
         - {name: id, in: path, required: true, schema: {type: integer}, description: "The delivery's `delivery_id`, which is its channel's own"}
       responses:
         "200":
@@ -31898,9 +31907,30 @@ components:
         webhook_status_code:
           type: integer
           nullable: true
+          description: The webhook's last answer
+        webhook_delivery:
+          type: object
+          nullable: true
+          description: >-
+            What became of the file's delivery to the webhook, as the delivery
+            log (`GET /deliveries?channel=export`) says it. Null without a
+            webhook, before the file is written, and for a file delivered
+            before 1.9.82.
+          properties:
+            delivery_id: {type: integer}
+            status: {type: string, enum: [pending, delivered, failed]}
+            attempts: {type: integer}
+            max_attempts: {type: integer}
+            next_attempt_at: {type: integer, nullable: true}
+            last_status_code: {type: integer, nullable: true}
+            reason: {type: string, nullable: true}
+            first_failed_at: {type: integer, nullable: true}
+            settled_at: {type: integer, nullable: true}
+            can_replay: {type: boolean}
+            replay_note: {type: string, nullable: true}
         attempts:
           type: integer
-          description: Runs so far; a retryable webhook failure (no connection, timeout, 5xx, 408, 429, a host that does not resolve) is retried after 1 and then 2 minutes, 3 runs in all.
+          description: Runs so far; a run that stops without ending is taken up again, 3 runs in all.
         last_error:
           type: string
           nullable: true
@@ -32560,8 +32590,8 @@ components:
                 private, loopback, link-local or metadata address, a local name,
                 a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in
                 `202-config.php` admits the operator's own network). Each notice
-                is checked again when it is sent and gives up after 2 seconds.
-                "" removes it.
+                is checked again when it is sent, and one that fails is tried
+                again for about three days. "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
         zaxaa_api_signature:
           oneOf:
@@ -34515,11 +34545,11 @@ components:
     Delivery:
       type: object
       properties:
-        channel: {type: string, enum: [webhook, postback, destination]}
+        channel: {type: string, enum: [webhook, postback, destination, slack, export]}
         delivery_id: {type: integer, description: "Unique within its channel"}
-        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to"}
-        endpoint: {type: string, nullable: true, description: "The host of a webhook or postback, or the destination's name; null when it was deleted"}
-        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination"}
+        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to; for `slack` the account, for `export` the export"}
+        endpoint: {type: string, nullable: true, description: "The host of a webhook, postback, Slack or export, or the destination's name; null when it was deleted"}
+        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination, the notice's name for Slack, `attribution.export.completed` for an export"}
         conversion_id: {type: integer, nullable: true}
         status: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}
         attempts: {type: integer}
@@ -34528,9 +34558,10 @@ components:
         last_status_code: {type: integer, nullable: true}
         reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed"}
         created_at: {type: integer}
+        first_failed_at: {type: integer, nullable: true, description: "Unix time of its first failed try, kept through retries and replays; null when none failed, or for a channel that does not keep it (`postback`, `destination`)"}
         settled_at: {type: integer, nullable: true}
         can_replay: {type: boolean, description: "Whether it failed and can be sent again now"}
-        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived"}
+        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived, its export's file is gone, or no Slack webhook is saved"}
     Connection:
       type: object
       properties:
