@@ -65,13 +65,15 @@ final class AuditTrail
             return $db;
         }
         $mode = $db->query('SELECT @@SESSION.sql_mode AS m');
-        $row = $mode instanceof \mysqli_result ? $mode->fetch_assoc() : null;
-        if (!is_array($row)) {
+        if ($mode === false) {
             throw new \RuntimeException('The session\'s sql_mode could not be read: ' . $db->error);
         }
+        $sqlMode = (string) ($mode->fetch_assoc()['m'] ?? throw new \RuntimeException('The session has no sql_mode'));
         $audited = new AuditedMysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname);
-        if (!$audited->set_charset($db->character_set_name())
-            || $audited->query("SET SESSION sql_mode = '" . $audited->real_escape_string((string) $row['m']) . "'") === false) {
+        if (!$audited->set_charset($db->character_set_name())) {
+            throw new \RuntimeException('The connection that keeps the audit log could not take the character set: ' . $audited->error);
+        }
+        if (!$audited->query("SET SESSION sql_mode = '" . $audited->real_escape_string($sqlMode) . "'")) {
             throw new \RuntimeException('The connection that keeps the audit log could not be set up: ' . $audited->error);
         }
         $audited->watch(static fn (): AuditContext => $context);

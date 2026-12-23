@@ -290,6 +290,10 @@ tags:
     description: Maxx (the landing page optimizer) sites and experiments, run at Maxx with the install's Prosper202 customer API key (scopes maxx:read / maxx:write; role permission access_to_setup_section). Maxx Starter and up read; Maxx Pro, Scale, Agency and Prosper202 Pro (which includes Maxx Starter) also create, change and publish
   - name: Events
     description: Web events — what a click went on to do, reported by click id and evaluated by its campaign's goals (also `event=` on pixels and postbacks, and `p202.track()` on landing pages)
+  - name: Audit Log
+    description: >-
+      Every change made in the pages and through the API: who, what, when and
+      from where, in an append-only log whose entries carry each other's hash.
   - name: Agent Guard
     description: >-
       The account's AI agent limits: spend caps, step limits, approval rules,
@@ -22676,6 +22680,148 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationError'
 
+  /audit:
+    get:
+      tags: [Audit Log]
+      summary: Who changed what, when and from where
+      description: >-
+        Every change made in the pages and through the API: the user, the key
+        or session, the record and the names of the fields written, never
+        their values. An account reads its own entries; an Admin may name
+        another account or `all`. To export, ask with `order=asc` and the
+        highest `seq` you have as `cursor`.
+      operationId: listAuditLog
+      parameters:
+        - {name: entity, in: query, description: "A kind of record by its API name, such as campaigns or api-keys; an unknown one is a 422 listing them", schema: {type: string}}
+        - {name: entity_id, in: query, schema: {type: string}}
+        - {name: action, in: query, description: "create, update, delete, or another action the log names", schema: {type: string}}
+        - {name: surface, in: query, schema: {type: string, enum: [ui, api_v3, api_v1, cron, cli]}}
+        - {name: actor_user_id, in: query, description: The user who made the change, schema: {type: integer, minimum: 1}}
+        - {name: time_from, in: query, description: "Unix seconds, a date in the account's timezone or an ISO 8601 time", schema: {type: string}}
+        - {name: time_to, in: query, description: "Inclusive; a date takes in the whole day", schema: {type: string}}
+        - {name: user_id, in: query, description: "Another account's id, or all (Admin)", schema: {type: string}}
+        - {name: order, in: query, schema: {type: string, enum: [asc, desc], default: desc}}
+        - {name: cursor, in: query, description: The seq of the last entry read, schema: {type: integer, minimum: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
+      responses:
+        "200":
+          description: Entries of the log
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor, complete, recording]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditLogEntry"
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: The cursor of the next page; null on the last
+                  complete:
+                    type: boolean
+                    description: false when some new entries have no place in the log yet
+                  recording:
+                    type: boolean
+                    description: false when this install's own DB class keeps the log from being written
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /audit/verify:
+    get:
+      tags: [Audit Log]
+      summary: Check that no entry of the audit log was changed or removed
+      description: Admin only, with the `audit:read` scope. Reads the whole log.
+      operationId: verifyAuditLog
+      parameters:
+        - {name: seq, in: query, description: "An entry noted earlier (entries of an earlier answer); goes with hash", schema: {type: integer, minimum: 1}}
+        - {name: hash, in: query, description: "Its hash (head of that answer)", schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: What the check found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [intact, problems]
+                    properties:
+                      intact: {type: boolean}
+                      entries: {type: integer, description: Entries in the chain}
+                      records: {type: integer, description: Entries whose content is still kept}
+                      removed: {type: integer, description: Entries retention removed}
+                      unsealed: {type: integer, description: Entries with no place in the chain yet}
+                      head: {type: string, description: The last entry's hash}
+                      problems:
+                        type: array
+                        items: {type: string}
+                      noted:
+                        type: object
+                        description: Only when seq and hash were sent
+                        properties:
+                          seq: {type: integer}
+                          matches: {type: boolean}
+                      recording: {type: boolean}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /audit/settings:
+    get:
+      tags: [Audit Log]
+      summary: How long the audit log is kept
+      description: Admin only, with the `audit:read` scope.
+      operationId: getAuditLogSettings
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogSettings"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [Audit Log]
+      summary: Set how long the audit log is kept
+      description: >-
+        Admin only, with the `audit:write` scope, for the whole install. The
+        cron job removes entries older than this, which cannot be recovered,
+        and adds an entry saying how many.
+      operationId: updateAuditLogSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [retention_days]
+              additionalProperties: false
+              properties:
+                retention_days:
+                  type: integer
+                  description: 0 keeps every entry; otherwise 30 to 36500
+                  minimum: 0
+                  maximum: 36500
+      responses:
+        "200":
+          description: The settings as saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogSettings"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /audit/sync-jobs:
     get:
       tags:
@@ -27575,6 +27721,45 @@ components:
           type: string
         text:
           type: string
+
+    AuditLogSettings:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            retention_days: {type: integer, description: 0 keeps every entry}
+            entries: {type: integer}
+            recording: {type: boolean}
+
+    AuditLogEntry:
+      type: object
+      properties:
+        seq: {type: integer, description: The entry's place in the log; it never changes}
+        audit_id: {type: integer}
+        user_id: {type: integer, description: The account the change belongs to}
+        created_at: {type: integer, description: Unix seconds}
+        actor:
+          type: object
+          properties:
+            kind: {type: string, enum: [user, api_key, system, public]}
+            user_id: {type: integer}
+            ref: {type: string, description: "Tells sessions and keys apart; a shortened hash, never the key"}
+        surface: {type: string, enum: [ui, api_v3, api_v1, cron, cli]}
+        operation: {type: string, description: The route or the page}
+        entity: {type: string}
+        entity_id: {type: string, nullable: true, description: null when one statement wrote several records}
+        action: {type: string}
+        fields:
+          type: array
+          description: The names of the fields written, never their values
+          items: {type: string}
+        rows: {type: integer}
+        details: {type: object, additionalProperties: {type: string}}
+        nonce: {type: string}
+        commitment: {type: string}
+        sealed_at: {type: integer}
+        entry_hash: {type: string}
 
     AgentGuardLogEntry:
       type: object

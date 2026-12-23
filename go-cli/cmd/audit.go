@@ -49,7 +49,7 @@ type auditPage struct {
 
 var auditListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "Entries of the audit log, newest first",
+	Short: "Who changed what, newest first",
 	Long: "Entries are listed newest first, or in the order they were committed with --order asc. seq is an entry's\n" +
 		"place in the log and never changes: to export what is new since the last run, pass the highest seq you\n" +
 		"have as --cursor with --order asc. --all reads every page.",
@@ -163,7 +163,7 @@ func auditListParams(cmd *cobra.Command) (map[string]string, error) {
 
 var auditVerifyCmd = &cobra.Command{
 	Use:   "verify [--seq <n> --hash <hash>]",
-	Short: "Check that no entry was changed, added or removed since it was written",
+	Short: "Check that no entry was changed or removed",
 	Long: "Reads the whole log and recomputes every hash. It fails, with exit code 4, when an entry or its place was\n" +
 		"changed. Someone who can write to the database could write the whole log again from the start: to show\n" +
 		"that too, keep the head this prints somewhere else, and give it back later as --seq and --hash (entries\n" +
@@ -221,7 +221,7 @@ var auditRetentionCmd = &cobra.Command{
 
 var auditRetentionShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Days entries are kept; 0 keeps every one",
+	Short: "Days entries are kept (0: for ever)",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -238,7 +238,7 @@ var auditRetentionShowCmd = &cobra.Command{
 
 var auditRetentionSetCmd = &cobra.Command{
 	Use:   "set --days <n>",
-	Short: "Remove entries older than n days (0 keeps all); asks when it would keep less",
+	Short: "Remove entries older than n days (0 keeps all)",
 	Long: "For the whole install. The cron job removes the entries, which cannot be recovered, and logs that it did.\n" +
 		"Their hashes stay, so what is left can still be checked. --force skips the question. Cannot be staged.\n" +
 		"Needs an Admin's key with audit:write.",
@@ -311,11 +311,11 @@ var auditRetentionSetCmd = &cobra.Command{
 }
 
 func init() {
-	auditListCmd.Flags().String("entity", "", "Only this kind of record: campaigns, trackers, users, api-keys, ...")
+	auditListCmd.Flags().String("entity", "", "Only this kind of record, by its API name, e.g. campaigns or api-keys (a wrong name lists them all)")
 	auditListCmd.Flags().String("entity_id", "", "Only the record with this id")
-	auditListCmd.Flags().String("action", "", "Only this action: create, update, delete, or another the log names")
+	auditListCmd.Flags().String("action", "", "Only this action, e.g. create, update or delete")
 	auditListCmd.Flags().String("surface", "", "Only writes made from here ({values})")
-	enumFlag(auditListCmd, "surface", newEnum([]string{"ui", "api_v3", "api_v1", "api_v2", "cron", "cli"}))
+	enumFlag(auditListCmd, "surface", newEnum([]string{"ui", "api_v3", "api_v1", "cron", "cli"}))
 	auditListCmd.Flags().String("actor_user_id", "", "Only changes this user made")
 	auditListCmd.Flags().String("time_from", "", "Changes made from this time on: YYYY-MM-DD, an ISO 8601 time or a Unix time")
 	auditListCmd.Flags().String("time_to", "", "Changes made up to this time; a date takes in the whole day")

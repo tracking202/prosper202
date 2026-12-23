@@ -17,7 +17,7 @@ final class AuditContext
     public const KINDS = [self::USER, self::API_KEY, self::SYSTEM, self::PUBLIC];
     public const SIGNED_IN = [self::USER, self::API_KEY];
 
-    public const SURFACES = ['ui', 'api_v3', 'api_v1', 'api_v2', 'cron', 'cli'];
+    public const SURFACES = ['ui', 'api_v3', 'api_v1', 'cron', 'cli'];
 
     /**
      * @param string $kind one of KINDS
