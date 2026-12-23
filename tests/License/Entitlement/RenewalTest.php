@@ -107,8 +107,8 @@ final class RenewalTest extends TestCase
             }
             $this->clock += 60;
         }
-        self::assertGreaterThanOrEqual(3600, $at[1] - $at[0]);
-        self::assertLessThanOrEqual(25 * 3600 + 60, $at[1] - $at[0]);
+        $own = $at[0] + Renewal::untilDaily($this->identity->subject, $at[0]);
+        self::assertContains($at[1] - $own, range(0, 59), 'the first run at or after its own time');
         self::assertGreaterThanOrEqual(4, count($at));
         for ($i = 2; $i < count($at); $i++) {
             self::assertSame(Vectors::DAY, $at[$i] - $at[$i - 1]);
@@ -175,6 +175,7 @@ final class RenewalTest extends TestCase
         self::assertTrue($state->endedByTheClock());
         self::assertStringContainsString('clock was ahead', LicenceView::of($state)['headline']);
         self::assertStringContainsString('clock is right now', LicenceView::of($state)['what_to_do']);
+        self::assertStringContainsString('my.tracking202.com/customers/licence-file', LicenceView::of($state)['what_to_do']);
 
         // The portal gives the held one again until it mints: asked hourly, and nothing is lost.
         $this->clock += 3600;

@@ -10,7 +10,7 @@ namespace Prosper202\License\Entitlement;
  * A list, so a root can be replaced over two releases. While it holds only
  * the placeholder there is no usable root: no token is read, taken or asked
  * for, and the licence works as it did before signed tokens. A root whose
- * private key is public (a test vector's) never goes here (RootKeysTest).
+ * private key is public (a test vector's) never goes here (EntitlementVectorsTest).
  */
 final class RootKeys
 {

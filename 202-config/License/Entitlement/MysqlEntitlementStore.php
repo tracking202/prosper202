@@ -26,7 +26,7 @@ final class MysqlEntitlementStore implements EntitlementStore
     public function change(\Closure $change): Taken
     {
         return $this->conn->transaction(function () use ($change): Taken {
-            // Locks the row, made first on an install that has none.
+            // Made first on an install that has none; this locks the row as the read below does.
             $this->makeRow();
             $before = $this->held(' FOR UPDATE');
             $taken = $change($before);

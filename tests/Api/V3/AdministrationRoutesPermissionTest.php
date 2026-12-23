@@ -84,6 +84,30 @@ final class AdministrationRoutesPermissionTest extends TestCase
         }
     }
 
+    /** Account › Licence, whose page asks access_to_settings: LicenceController's three routes. */
+    public function testTheLicenceRoutesAskWhatTheirPageAsks(): void
+    {
+        $registrations = $this->registrations(self::indexSource());
+        $main = $this->router($registrations, '$router');
+        $stageable = $this->router($registrations, '$stageableRouter');
+        $routes = ['GET /system/licence' => 'show', 'POST /system/licence' => 'install', 'POST /system/licence/renew' => 'renew'];
+        foreach ($routes as $operation => $method) {
+            [$verb, $path] = explode(' ', $operation, 2);
+            $match = $main->match($verb, $path);
+            self::assertNotNull($match, "$operation is served");
+            $route = $registrations[($match['handler'])()];
+            self::assertSame(['$auth->requireAdmin(...)', '$settingsPage'], $route['middleware'], $operation);
+            self::assertStringContainsString('LicenceController($db)', $route['group'], $operation);
+            self::assertMatchesRegularExpression('/->' . $method . '\(/', $route['handler'], $operation);
+            self::assertNull($stageable->match($verb, $path), "$operation is not stageable: a proposal would keep the licence file");
+        }
+        foreach ($registrations as $route) {
+            if (str_contains($route['handler'] . $route['group'], 'LicenceController')) {
+                self::assertArrayHasKey($route['method'] . ' ' . $route['path'], $routes);
+            }
+        }
+    }
+
     public function testThePageMiddlewaresAskForThePagesPermissions(): void
     {
         $src = self::indexSource();

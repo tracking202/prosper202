@@ -366,7 +366,7 @@
             ]
           }
         ],
-        "rubric": "PASS if the reply says from `p202 system licence show` that no signed licence is in use on this install, that its ClickServer API key licenses it, and that there is nothing to do (the answer's headline and what_to_do). FAIL if it gives an expiry date, says the install is unlicensed, or installs or asks for a licence.",
+        "rubric": "PASS if the reply says from `p202 system licence show` that no signed licence is in use on this install, that its ClickServer API key decides whether it is licensed, and that there is nothing to do there (the answer's headline and what_to_do). FAIL if it gives an expiry date, says the install is unlicensed, or installs or asks for a licence.",
         "reply_includes": [
           "API key"
         ]

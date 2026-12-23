@@ -12,7 +12,7 @@ namespace Prosper202\License\Entitlement;
 final class LicenceView
 {
     public const string UNAVAILABLE = 'This version of Prosper202 does not use signed licences yet. Your ClickServer API key'
-        . ' licenses this install, as before. There is nothing to do.';
+        . ' decides whether this install is licensed, as before. There is nothing to do here.';
 
     /** @return array<string, mixed> */
     public static function of(LicenceState $state): array
@@ -65,9 +65,9 @@ final class LicenceView
         return match ($state->standing) {
             Standing::Unavailable => ['Signed licences are not in use.', self::UNAVAILABLE],
             Standing::Unreadable => ['The licence could not be read.', $state->problem . ' Until it can be, your ClickServer'
-                . ' API key licenses this install, as before.'],
+                . ' API key decides whether this install is licensed, as before.'],
             Standing::None => ['No signed licence is installed.', $state->identity?->problem ?? ($tenant ? $getOne
-                : 'Your ClickServer API key licenses this install, as before. The cron job asks for a signed licence by itself.'
+                : 'Your ClickServer API key decides whether this install is licensed, as before. The cron job asks for a signed licence by itself.'
                     . ' If this server cannot reach my.tracking202.com, copy the licence file from there and install that.')],
             Standing::Refused => ['The installed licence was refused.', $state->problem . ' ' . $getOne],
             Standing::NotThisInstall => [
@@ -86,7 +86,9 @@ final class LicenceView
                 'The licence stopped because this server\'s clock was ahead.',
                 'It is good until ' . $ends . ', and the clock has already read ' . self::day($state->now) . '. Check that the'
                     . ' clock is right now. ' . ($tenant ? $getOne : 'The cron job then asks my.tracking202.com for a licence to'
-                    . ' replace it by itself, or ask on Account › Licence. If this server cannot reach it, write to ' . $askWho . '.'),
+                    . ' replace it by itself, or ask on Account › Licence. If this server cannot reach it, ask for a new file on'
+                    . ' the licence file page there (my.tracking202.com/customers/licence-file), ticking that the clock ran'
+                    . ' ahead, and install that.'),
             ] : ['The licence ran out on ' . $ends . '.', $getOne],
         };
     }

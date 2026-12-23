@@ -7,7 +7,7 @@ wrote to --serve-dir.
 
   POST /api/v2/entitlements/issue      form fields key, install_id, tracking_domain, p202_version
       200 with issue.json when the key is --key; 404 {"code":404} for another key;
-      422 naming the field for an install_id or tracking_domain that is not one;
+      422 naming the field for an install_id or tracking_domain that is not one, or a reissue that is not 1;
       200 {"checked":false} when there is no issue.json
       with reissue=1 and a reissue.json, that one is issued from then on; again within 24 hours
       it is answered as any other request
@@ -75,6 +75,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(422, {'code': 422, 'msg': 'install_id is not an install id', 'field': 'install_id'})
         if not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)+', form.get('tracking_domain', '')):
             return self._send(422, {'code': 422, 'msg': 'tracking_domain is not a domain', 'field': 'tracking_domain'})
+        # An empty one counts, so parse_qs is asked to keep it.
+        reissue = urllib.parse.parse_qs(body, keep_blank_values=True).get('reissue')
+        if reissue is not None and reissue[0] != '1':
+            return self._send(422, {'code': 422, 'msg': 'reissue must be 1, or left out', 'field': 'reissue'})
         if form.get('key') != self.server.options.key:
             return self._send(404, {'code': 404, 'msg': 'Key not found'})
         if form.get('reissue') == '1':

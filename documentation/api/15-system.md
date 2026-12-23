@@ -435,7 +435,8 @@ What the check on the server itself cannot do:
 - A licence is judged by the latest time the install has seen, so setting the
   clock back does not extend one. A clock that once ran past the end of a
   licence ends it: `state` is `expired`, the headline says the clock was
-  ahead, and the next request asks Tracking202 for a licence to replace it. A
+  ahead, and the next request asks Tracking202 for a licence to replace it (one a day at
+  most; an offline server gets a new file from the licence file page). A
   server whose clock is frozen altogether is not detected.
 - A licence names a tracking domain. An install that has saved none (Personal
   Settings, as the first user) is not given one, and stays on its ClickServer

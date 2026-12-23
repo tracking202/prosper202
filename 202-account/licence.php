@@ -110,7 +110,7 @@ template_top('Licence');
         <?php if ($rows !== []) { ?>
         <div class="p202-strip mb-3">
             <?php foreach ($rows as $label => $value) { ?>
-            <div class="p202-strip__row"><span class="p202-strip__label"><?php echo $e($label); ?></span><span class="p202-strip__value"><?php echo $e($value); ?></span></div>
+            <div class="p202-strip__row"><span class="p202-strip__label"><?php echo $e($label); ?></span><span class="p202-strip__value" title="<?php echo $e($value); ?>"><?php echo $e($value); ?></span></div>
             <?php } ?>
         </div>
         <?php } ?>
