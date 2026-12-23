@@ -1,0 +1,14 @@
+[
+    {
+        "icon": "prosper202.svg",
+        "group_id": "software",
+        "order": 10000,
+        "name": "Prosper202",
+        "type": "link",
+        "id": "prosper202",
+        "uri": "prosper202/index.live.php",
+        "featuremanager": 1,
+        "feature": "prosper202",
+        "description": "Install Prosper202, a self-hosted ad tracker"
+    }
+]

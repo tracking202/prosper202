@@ -156,8 +156,20 @@ With `--json`, stdout holds one line, whatever happens:
 - Exit status: 0 done, 1 failed, 2 wrong usage, 3 done with something
   unconfirmed.
 
-This is the interface a hosting panel's plugin calls. A panel that makes
-databases through its own API (cPanel's UAPI) makes one there and passes it in
-with `--db-name`, `--db-user` and `P202_DB_PASS`, running as the account and not
-as root. The cPanel plugin itself is not written: it needs a cPanel host to be
-built and tested on.
+This is the interface a hosting panel's plugin calls. The cPanel plugin below
+makes the database through cPanel's own API and passes it in with `--db-name`,
+`--db-user` and `P202_DB_PASS`, running as the account and not as root.
+
+## On cPanel, for hosting companies
+
+`build/cpanel/` in the repository adds Prosper202 to cPanel's Jupiter theme. As
+root on the server:
+
+```bash
+sudo build/cpanel/install.sh --zip=prosper202-<version>.zip --sha256=<digest>
+```
+
+An account then finds Prosper202 under Software, picks a domain and a folder,
+and gets the link that creates its own login. The plugin has been run against a
+stand-in for cPanel's API, and **not yet on a real cPanel server**: try it on a
+test server first. `build/cpanel/README.md` says what to check there.
