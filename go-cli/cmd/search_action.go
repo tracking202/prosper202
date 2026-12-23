@@ -355,7 +355,7 @@ func readsPlainly(tokens []string) (plain string, notToDo bool) {
 	for i < len(tokens) && (beforeAPlainOrder[tokens[i]] || tokens[i] == "get" && i+1 < len(tokens) && tokens[i+1] == "rid") && !negates(tokens, i) {
 		i++
 	}
-	if i == len(tokens) || i > 0 && tokens[0] == "do" { // "do we publish it"
+	if i == len(tokens) {
 		return "", false
 	}
 	if negates(tokens, i) && tellsNotTo(tokens, i) {
@@ -364,6 +364,9 @@ func readsPlainly(tokens []string) (plain string, notToDo bool) {
 				return "", true
 			}
 		}
+	}
+	if i > 0 && tokens[0] == "do" { // "do we publish it"
+		return "", false
 	}
 	verb := baseOf(tokens[i])
 	switch a := phraseAt(tokens, i); {
