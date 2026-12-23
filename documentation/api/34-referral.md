@@ -99,6 +99,9 @@ campaign, traffic source, landing page, cost, payout, bot and filter verdict, an
 no address, browser or keyword. Deleting a click or an account deletes its
 records and leaves the chain whole.
 
+It takes about 500 bytes of disk for each click and each conversion. An install that
+would rather not keep it sets `ledger_enabled` to false.
+
 `verify` answers `intact` and a list of `problems`, each naming an entry. It finds
 an entry changed, removed or put in, a record that is no longer the one committed
 to, and a signed head the chain does not lead to. Somebody with the database and
