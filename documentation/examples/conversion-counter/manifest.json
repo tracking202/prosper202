@@ -1,0 +1,33 @@
+{
+  "manifest_version": 1,
+  "id": "com.example.conversion-counter",
+  "name": "Conversion Counter",
+  "publisher": "Example Publisher",
+  "version": "1.0.0",
+  "description": "Counts each campaign's conversions as they are recorded, and shows the count.",
+  "extension_api": "^1.0",
+  "runtime": {
+    "type": "remote-service",
+    "base_url": "https://counter.example.com",
+    "events_path": "/events",
+    "health_path": "/health",
+    "migrate_path": "/migrate",
+    "uninstall_path": "/uninstall"
+  },
+  "requires": { "core_api": "v3", "features": [] },
+  "permissions": ["conversions:read", "campaigns:read"],
+  "events": ["conversion.recorded.v1"],
+  "ui": [
+    { "slot": "navigation.extensions", "title": "Conversion Counter", "path": "/ui" },
+    { "slot": "dashboard.widgets", "title": "Conversions counted", "path": "/ui", "height": 160 },
+    { "slot": "campaign.sidebar", "title": "Conversions counted", "path": "/ui", "height": 160 },
+    { "slot": "reporting.tabs", "title": "Counter", "path": "/ui" },
+    { "slot": "customer.settings", "title": "Counter's own page", "path": "/ui", "height": 160 }
+  ],
+  "settings": [
+    { "name": "label", "title": "Label", "kind": "string", "default": "Conversions" }
+  ],
+  "limits": { "requests_per_minute": 60 },
+  "migrations": { "reversible": true },
+  "data": { "on_uninstall": "delete", "description": "A count of conversions per campaign, and the ids of the events counted" }
+}
