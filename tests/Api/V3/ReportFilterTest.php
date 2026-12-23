@@ -8,6 +8,7 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ReportFilter;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * The report filters the Analyze pages have (ReportFilter), checked on the
@@ -305,7 +306,7 @@ final class ReportFilterTest extends TestCase
 
     public function testEveryReportEndpointRefusesAnUnknownParameter(): void
     {
-        $controller = new ReportsController($this->createMock(\mysqli::class), 1);
+        $controller = new ReportsController(BeginsASnapshot::on($this->createMock(\mysqli::class)), 1);
         foreach (['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart', 'lateSales', 'geo'] as $report) {
             try {
                 $controller->$report(['campain_id' => '7']);
