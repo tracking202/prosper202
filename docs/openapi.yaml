@@ -1090,6 +1090,107 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /system/licence:
+    get:
+      tags: [System]
+      summary: This install's signed licence
+      description: |
+        What Account › Licence shows: whether the install is licensed, until
+        when, and what to do. The signed text is never answered.
+
+        Served to the Go CLI on an install without a licence too. Admin (or
+        Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemLicence
+      responses:
+        "200":
+          description: The licence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemLicence"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [System]
+      summary: Install a licence file
+      description: |
+        For a server that cannot reach my.tracking202.com: the body is the
+        licence file shown there, as it is. It is taken only when its
+        signatures verify, it is for this install and its tracking domain,
+        and it is newer than the licence installed. A `422` says which of
+        these failed and changes nothing about the licence. A `409` says this
+        version does not use signed licences yet.
+
+        Admin (or Super user) with `access_to_settings`, and `system:write`.
+        Not stageable.
+      operationId: systemInstallLicence
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [p202_licence, entitlement, key_document, revocations]
+              additionalProperties: false
+              properties:
+                p202_licence:
+                  type: integer
+                  enum: [1]
+                entitlement:
+                  type: string
+                key_document:
+                  type: string
+                revocations:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: Installed, or already installed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemLicence"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Signed licences are not in use on this install
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /system/licence/renew:
+    post:
+      tags: [System]
+      summary: Ask my.tracking202.com for this install's licence now
+      description: |
+        As the cron job does by itself. Whatever the answer, a licence that
+        is installed stays until a newer one replaces it. A `409` says why
+        there is none to be had (no ClickServer API key, no tracking domain,
+        or Tracking202's refusal). A `503` says no usable answer came.
+
+        Admin (or Super user) with `access_to_settings`, and `system:write`.
+        Not stageable.
+      operationId: systemRenewLicence
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: The licence, as it is now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemLicence"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: No licence was issued; the message says why
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /system/integrations:
     get:
       tags: [System]
@@ -26137,6 +26238,74 @@ components:
               type: string
             takes_effect:
               type: string
+
+    SystemLicence:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+              description: What the write did; not on the GET
+            state:
+              type: string
+              enum: [unavailable, none, unreadable, refused, not_this_install, revoked, licensed, grace, expired]
+            licensed:
+              type: boolean
+              description: >-
+                Whether the signed licence licenses the install now. False with
+                `none`, `unreadable` or `unavailable` says nothing: the
+                ClickServer API key decides then, as before.
+            pro:
+              type: boolean
+            headline:
+              type: string
+            what_to_do:
+              type: string
+            license_class:
+              type: string
+              nullable: true
+              enum: [clickserver, clickserver_pro, customer, agency, null]
+            licence_id:
+              type: string
+              nullable: true
+            issued_by:
+              type: string
+              nullable: true
+            issued_at:
+              type: integer
+              nullable: true
+            expires_at:
+              type: integer
+              nullable: true
+            works_until:
+              type: integer
+              nullable: true
+              description: Later than expires_at when the licence has a grace period
+            paid_through:
+              type: integer
+              nullable: true
+            install_id:
+              type: string
+              nullable: true
+              description: What a licence for this install names it as
+            tracking_domain:
+              type: string
+              nullable: true
+            last_asked_at:
+              type: integer
+              nullable: true
+            last_answer:
+              type: string
+              nullable: true
+              enum: [renewed, checked, refused, no_answer, null]
+            last_message:
+              type: string
+              nullable: true
+            next_ask_at:
+              type: integer
+              nullable: true
 
     Pagination:
       type: object

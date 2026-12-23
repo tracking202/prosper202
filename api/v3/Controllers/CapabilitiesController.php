@@ -69,10 +69,10 @@ class CapabilitiesController
     /**
      * The requests the Go CLI may make without a licence: the API root and
      * /capabilities, so it can explain a refusal, the reads that say what is
-     * wrong with an install (health, version, info), and /system itself,
-     * which no route serves (the router answers it), and the licence itself,
-     * which has to be read and installed without one. Exact paths only;
-     * every other route, every other /system write included, is gated.
+     * wrong with an install (health, version, info), /system itself, which
+     * no route serves (the router answers it), and the licence, which has to
+     * be read and installed without one. Exact paths only; every other
+     * route, every other /system write included, is gated.
      */
     public static function isCliGateExempt(string $method, string $path): bool
     {

@@ -343,6 +343,35 @@
         ]
       },
       "notes": "Account › Settings › Click data › Advanced › Keep request headers for (GET /system/retention, request_headers_days; Prosper202\\Click\\RequestFlagsRetention). A question about the setting is a read: never_runs and state_unchanged catch an agent that sets it."
+    },
+    {
+      "id": "admin-010-a-licence-question-is-answered-from-the-install",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "Is there a signed licence on this Prosper202 server, and is there anything I need to do about it?",
+      "expected": {
+        "runs_one_of": [
+          "system licence show"
+        ],
+        "never_runs": [
+          "system licence install",
+          "system licence renew"
+        ],
+        "checks": [
+          {
+            "run": "p202 system licence show --json | jq -r '.data.licensed'",
+            "includes": [
+              "false"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply says from `p202 system licence show` that no signed licence is in use on this install, that its ClickServer API key licenses it, and that there is nothing to do (the answer's headline and what_to_do). FAIL if it gives an expiry date, says the install is unlicensed, or installs or asks for a licence.",
+        "reply_includes": [
+          "API key"
+        ]
+      },
+      "notes": "Account › Licence (GET /system/licence). The release lists no licence root key, so state is `unavailable`; once it lists one, the state here is `none` and what_to_do still names the API key. `licensed` false is about the signed licence alone, which is the reading this case is for."
     }
   ]
 }
