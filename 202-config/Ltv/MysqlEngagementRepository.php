@@ -32,6 +32,8 @@ final class MysqlEngagementRepository
      * an invalid name throws, it is never silently mangled into something
      * else (CLAUDE.md #4).
      *
+     * One transaction with the bridge event, the caller's if it holds one.
+     *
      * @return int engagement_id
      */
     public function recordEvent(
@@ -54,7 +56,21 @@ final class MysqlEngagementRepository
         }
         $now = time();
         $occurredAt = $occurredAt !== null && $occurredAt > 0 ? $occurredAt : $now;
+        $write = fn (): int => $this->write($userId, $customerId, $eventName, $source, $clickId, $occurredAt, $eventValue, $now);
 
+        return $this->conn->inTransaction() ? $this->conn->joinTransaction($write) : $this->conn->transaction($write);
+    }
+
+    private function write(
+        int $userId,
+        int $customerId,
+        string $eventName,
+        string $source,
+        ?int $clickId,
+        int $occurredAt,
+        ?float $eventValue,
+        int $now
+    ): int {
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_engagement_events
                 (user_id, customer_id, event_name, source, click_id, event_value, occurred_at, created_at)

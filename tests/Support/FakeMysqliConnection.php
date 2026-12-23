@@ -147,6 +147,9 @@ final class FakeMysqliConnection extends mysqli
     #[\ReturnTypeWillChange]
     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
     {
+        if (str_starts_with($query, 'ROLLBACK TO SAVEPOINT ')) {
+            return true;
+        }
         $rows = $this->resolveRows($query);
         if ($rows === null) {
             return parent::query($query, $result_mode);
@@ -159,6 +162,16 @@ final class FakeMysqliConnection extends mysqli
     {
         $this->beginTransactionCalled = true;
 
+        return true;
+    }
+
+    public function savepoint(string $name): bool
+    {
+        return true;
+    }
+
+    public function release_savepoint(string $name): bool
+    {
         return true;
     }
 

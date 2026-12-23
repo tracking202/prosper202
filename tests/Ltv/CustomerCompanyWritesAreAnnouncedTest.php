@@ -79,11 +79,16 @@ final class CustomerCompanyWritesAreAnnouncedTest extends TestCase
         $controller = self::read('api/v3/Controllers/LtvController.php');
         foreach (['upsertCustomer', 'patchCustomer', 'mergeCustomer', 'deleteCustomer'] as $method) {
             self::assertStringContainsString(
-                "enqueueEvent('customer.updated'",
+                '$this->customerUpdated(',
                 self::body($controller, $method),
                 "LtvController::$method() no longer queues customer.updated"
             );
         }
+        self::assertStringContainsString(
+            "->enqueueBeside(\$this->userId, 'customer.updated'",
+            self::body($controller, 'customerUpdated'),
+            'LtvController::customerUpdated() no longer queues customer.updated'
+        );
     }
 
     public function testThePatternSeesEveryShapeTheWritersUse(): void

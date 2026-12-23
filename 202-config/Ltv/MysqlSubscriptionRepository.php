@@ -47,9 +47,11 @@ final class MysqlSubscriptionRepository
      *        billing_interval (default month), billing_interval_count,
      *        status, started_at, current_period_start, current_period_end,
      *        grace_days, customer_crm.
+     * @param (callable(int, int): void)|null $also run last, in the
+     *        transaction, with the subscription's and the customer's id
      * @return array{subscriptionId: int, customerId: int}
      */
-    public function upsert(int $userId, array $payload): array
+    public function upsert(int $userId, array $payload, ?callable $also = null): array
     {
         $externalSubId = trim((string) ($payload['external_sub_id'] ?? ''));
         if ($externalSubId === '') {
@@ -114,7 +116,8 @@ final class MysqlSubscriptionRepository
             $periodStart,
             $periodEnd,
             $graceDays,
-            $now
+            $now,
+            $also
         ): array {
             // Identity creation inside the same transaction: a failed
             // subscription write must roll the fresh customer/alias back
@@ -201,6 +204,10 @@ final class MysqlSubscriptionRepository
                 $this->refreshCustomerSubscriptionRollups($userId, (int) $previous['customer_id'], $now);
             }
 
+            if ($also !== null) {
+                $also($subscriptionId, $customerId);
+            }
+
             return [$subscriptionId, $customerId];
         });
 
@@ -233,12 +240,20 @@ final class MysqlSubscriptionRepository
      * @param array<string, mixed> $payload Optional: amount (defaults to the
      *        subscription amount for renewal), occurred_at, idempotency_key,
      *        transaction_id, current_period_end (renewal).
+     * @param (callable(int, int): void)|null $also run last, in the
+     *        transaction, with the subscription's and the customer's id, when
+     *        the event changed something
      * @return array{eventId: int|null, inserted: bool, changed: bool, subscriptionId: int, customerId: int}
      *         `changed` is false for idempotent replays (duplicate
      *         renewal/refund keys, repeat cancels) — nothing was modified.
      */
-    public function recordEvent(int $userId, string $externalSubId, string $eventType, array $payload): array
-    {
+    public function recordEvent(
+        int $userId,
+        string $externalSubId,
+        string $eventType,
+        array $payload,
+        ?callable $also = null
+    ): array {
         if (!in_array($eventType, ['renewal', 'cancel', 'refund'], true)) {
             throw new LtvInputException('event_type', 'event type must be renewal, cancel or refund');
         }
@@ -247,7 +262,7 @@ final class MysqlSubscriptionRepository
         $occurredAt = (int) ($payload['occurred_at'] ?? $now);
         $currency = $this->validateCurrency($userId, $payload['currency'] ?? null);
 
-        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
+        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now, $also): array {
             // Lock the subscription row so concurrent renewals serialize.
             $stmt = $this->conn->prepareWrite(
                 'SELECT subscription_id, customer_id, amount, billing_interval, billing_interval_count,
@@ -418,6 +433,9 @@ final class MysqlSubscriptionRepository
             }
 
             $this->refreshCustomerSubscriptionRollups($userId, $customerId, $now);
+            if ($changed && $also !== null) {
+                $also($subscriptionId, $customerId);
+            }
 
             return [
                 'eventId' => $eventId,
