@@ -263,8 +263,12 @@ final class CarriedCurrenciesIntegrationTest extends TestCase
             return array_column($conn->fetchAll($stmt), 'select_type');
         };
         self::assertNotContains('LATERAL DERIVED', $explain($split->join));
+        $ids = $conn->prepareRead('SELECT oc.click_id FROM 202_dataengine de ' . $split->join);
+        $meta = $ids->result_metadata();
+        self::assertNotFalse($meta);
+        self::assertSame(MYSQLI_TYPE_LONGLONG, $meta->fetch_field()->type, 'the click ids are still integers');
         // What the empty SELECT is for: without it the same question is answered the other way.
-        $bare = (string) preg_replace('/ UNION ALL SELECT NULL(?:, NULL)* FROM DUAL WHERE 1 = 0/', '', $split->join, -1, $removed);
+        $bare = (string) preg_replace('/ UNION ALL SELECT CAST\(NULL AS UNSIGNED\)(?:, NULL)* FROM DUAL WHERE 1 = 0/', '', $split->join, -1, $removed);
         self::assertSame(2, $removed);
         if (str_contains(self::$db->server_info, 'MariaDB')) {
             self::assertContains('LATERAL DERIVED', $explain($bare));
