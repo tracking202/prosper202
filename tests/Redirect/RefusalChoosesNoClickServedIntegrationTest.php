@@ -441,6 +441,26 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         self::assertNotSame($clicks, self::clickRows());
     }
 
+    /** A rule about the request itself chooses with no click too. */
+    public function testARuleAboutTheVisitorsAddressChoosesTheOfferWithNoClick(): void
+    {
+        $rule = self::insert('INSERT INTO 202_rotator_rules SET rotator_id = ' . self::ROTATOR . ", rule_name = 'here', splittest = 0, status = 1");
+        self::row('202_rotator_rules_criteria', [
+            'rotator_id' => self::ROTATOR, 'rule_id' => $rule, 'type' => 'iprange', 'statement' => 'is', 'value' => '127.0.0.0/8',
+        ]);
+        self::row('202_rotator_rules_redirects', ['rule_id' => $rule, 'redirect_campaign' => self::OTHER_CAMPAIGN, 'weight' => '0', 'name' => 'b']);
+        $link = 'redirect/go.php?p202_consent=0&rpi=' . (self::ROTATOR + self::PUBLIC);
+        try {
+            foreach (['no cookie' => [], 'a click of no account' => ['tracking202subid' => 7759999]] as $held => $cookies) {
+                self::assertSame('https://shop.example/b?s=', $this->visit($link, $cookies)['to'], $held);
+            }
+        } finally {
+            foreach (['202_rotator_rules_criteria' => 'rule_id', '202_rotator_rules_redirects' => 'rule_id', '202_rotator_rules' => 'id'] as $table => $key) {
+                self::q("DELETE FROM $table WHERE $key = $rule");
+            }
+        }
+    }
+
     /** A re-click link: the visitor who refuses is a new click, not the last one of the address. */
     public function testAReClickLinkThatRefusesRecordsANewClick(): void
     {

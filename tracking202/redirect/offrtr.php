@@ -112,9 +112,6 @@ if (!$offrtrIsAccountsClick) {
     $offrtrClickId = null;
     $mysql['click_id'] = '0';
 }
-// The click's latest visit, or with none a row of the rotator's account alone.
-$offrtrVisitSql = $offrtrClickId !== null ? \Prosper202\Click\LatestVisit::of($mysql['click_id'])
-    : '(SELECT 0 AS click_id, ' . (int) $rotator_row['user_id'] . ' AS user_id, 0 AS click_filtered, 0 AS landing_page_id)';
 
 
 $mysql['rotator_id'] = $db->real_escape_string((string)$rotator_row['id']);
@@ -204,13 +201,6 @@ foreach ($rule_row as $rule) {
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $offrtrVisitor)) {
 		$rule_redirects_sql = "SELECT
-					   2c.click_id, 
-					   2c.user_id,
-					   2c.click_filtered,
-					   2c.landing_page_id,
-					   2cr.click_cloaking,
-					   2cs.click_cloaking_site_url_id,
-					   2cs.click_redirect_site_url_id,
 					   rur.id as rule_redirect_id,
 					   rur.redirect_url,
 					   rur.redirect_campaign,
@@ -228,15 +218,12 @@ foreach ($rule_row as $rule) {
 					   ca.aff_campaign_payout,
 					   ca.aff_campaign_cloaking,
 					   lp.landing_page_url, lp.landing_page_id
-				FROM " . $offrtrVisitSql . " AS 2c
-				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id
-				LEFT JOIN 202_clicks_site AS 2cs ON 2cs.click_id = 2c.click_id	   
-				LEFT JOIN 202_rotator_rules_redirects AS rur ON rur.rule_id = '".$mysql['rule_id']."'
+				FROM 202_rotator_rules_redirects AS rur
 				LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rur.redirect_campaign
-                    AND ca.user_id = 2c.user_id
+                    AND ca.user_id = " . (int) $rotator_row['user_id'] . "
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
-                    AND lp.user_id = 2c.user_id
-				WHERE 2c.click_id='".$mysql['click_id']."'
+                    AND lp.user_id = " . (int) $rotator_row['user_id'] . "
+				WHERE rur.rule_id = '".$mysql['rule_id']."'
 				ORDER BY rur.id";
         // A rule left with no usable redirect passes the click on, as
         // rtr.php does: to a later rule, or to the default.
@@ -262,6 +249,15 @@ foreach ($rule_row as $rule) {
 // none), and that rule was credited with every default click.
 if ($default) {
 	$mysql['rule_id'] = '0';
+}
+
+// The cloaking setting the click keeps; none without a click. Not cached: one click's row.
+$offrtrClickCloaking = null;
+if ($offrtrClickId !== null) {
+	$click_row = memcache_mysql_fetch_assoc($db, "SELECT 2cr.click_cloaking
+				FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c
+				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id", 0);
+	$offrtrClickCloaking = $click_row['click_cloaking'] ?? null;
 }
 
 // Every way out records the click's route through the rotator, and the
@@ -358,7 +354,7 @@ if ($default == false) {
 			if (!empty($rule_redirect_row['redirect_campaign'])) {
 				// The setting the click keeps, or the redirect campaign's when it
 				// leaves the decision to the campaign (ClickCloaking).
-				$cloaking_on = \Prosper202\Click\ClickCloaking::isOn($rule_redirect_row);
+				$cloaking_on = \Prosper202\Click\ClickCloaking::isOn(['click_cloaking' => $offrtrClickCloaking] + $rule_redirect_row);
 
                 $locationRepo = \Prosper202\Repository\LookupRepositoryFactory::location($db);
 				$outbound_site_url = \Prosper202\Click\TrackingBaseUrl::requestUrl($_SERVER);
@@ -434,24 +430,10 @@ if ($default == false) {
 		}
 
 		if (!empty($rotator_row['aff_campaign_id'])) {
-				$click_sql = "SELECT
-					   2c.click_id, 
-					   2c.user_id,
-					   2c.click_filtered,
-					   2c.landing_page_id,
-					   2cr.click_cloaking,
-					   2cs.click_cloaking_site_url_id,
-					   2cs.click_redirect_site_url_id
-				FROM " . $offrtrVisitSql . " AS 2c
-				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id
-				LEFT JOIN 202_clicks_site AS 2cs ON 2cs.click_id = 2c.click_id
-				WHERE 2c.click_id='".$mysql['click_id']."'"; 
-			$click_row = memcache_mysql_fetch_assoc($db, $click_sql, 0); // uncached: one click's row
-
 				// The setting the click keeps, or the default campaign's when it
 				// leaves the decision to the campaign (ClickCloaking).
 				$cloaking_on = \Prosper202\Click\ClickCloaking::isOn([
-					'click_cloaking' => $click_row['click_cloaking'] ?? null,
+					'click_cloaking' => $offrtrClickCloaking,
 					'aff_campaign_cloaking' => $rotator_row['aff_campaign_cloaking'] ?? null,
 				]);
 
