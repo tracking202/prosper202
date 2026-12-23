@@ -62,6 +62,15 @@ final class IdentityKeys
         return $this->cache[$userId] = $keys;
     }
 
+    /**
+     * The account's hashing key, or null when it has none yet: no signal of
+     * the account is stored, and a lookup mints nothing.
+     */
+    public function existingHashKey(int $userId): ?string
+    {
+        return ($this->cache[$userId] ?? $this->read($userId))['hash'] ?? null;
+    }
+
     /** Replace the linking key; returns the new one (hex). */
     public function rotateLinkKey(int $userId): string
     {

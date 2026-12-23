@@ -59,21 +59,24 @@ if ($requestedClick['click_id'] !== null) {
     $adClickOwners = $adClick['owners'];
     $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::AD_CLICK_ID;
 } else {
-            // Nothing named a click: the latest click from this address of
-            // the account whose pixel this is (pixelAccount()), when
-            // that account has the fallback on and may recognise this
-            // visitor (p202SameIpFallbackClick()). A guess.
-            $click_row1 = p202SameIpFallbackClick(
-                $db,
-                \Prosper202\Conversion\SameIpFallback::pixelAccount(
-                    new \Prosper202\Database\Connection($db),
-                    $_GET['cid'] ?? null,
-                    'upx'
-                ),
-                $_GET
+            // Nothing named a click: in the account whose pixel this is
+            // (pixelAccount()), the latest click of the visitor the p202vid
+            // cookie belongs to (p202VisitorCookieClick()), else the latest
+            // from this address, when that account has the fallback on
+            // (p202SameIpFallbackClick()). Both are inferred, and both only
+            // for a visitor who may be recognised.
+            $pixelAccount = \Prosper202\Conversion\SameIpFallback::pixelAccount(
+                new \Prosper202\Database\Connection($db),
+                $_GET['cid'] ?? null,
+                'upx'
             );
+            $visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE);
+            $click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET) : null;
 
-            if ($click_row1 !== null) {
+            if ($visitorClick !== null) {
+                $mysql['click_id'] = (string) $visitorClick;
+                $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_COOKIE;
+            } elseif ($click_row1 !== null) {
                 $mysql['click_id'] = (string) $click_row1['click_id'];
                 $mysql['ppc_account_id'] = (string) $click_row1['ppc_account_id'];
             }
@@ -223,7 +226,8 @@ if (is_numeric($mysql['click_id'])) {
 	// that was newly recorded: the pixel used to fire first, so a reload of
 	// the page notified the network again and a failed write notified it of
 	// a conversion this install never kept.
-	if ($conversionId > 0 && !$conversionResult['duplicate'] && ($conversionResult['reverses_conv_id'] ?? 0) === 0 && $mysql['ppc_account_id']) {
+	// An inferred click is announced to no ad platform (MatchMethod::isInferred()).
+	if ($conversionId > 0 && !$matchedBy->isInferred() && !$conversionResult['duplicate'] && ($conversionResult['reverses_conv_id'] ?? 0) === 0 && $mysql['ppc_account_id']) {
 		$tokens['transactionid'] = $conversionResult['transaction_id'] !== ''
 			? $conversionResult['transaction_id']
 			: $conversionResult['dedupe_key'];

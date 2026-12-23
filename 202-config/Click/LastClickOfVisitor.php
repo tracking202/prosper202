@@ -1,0 +1,79 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Click;
+
+use Prosper202\Database\Connection;
+use Prosper202\Identity\IdentityGraph;
+use Prosper202\Identity\IdentityKeys;
+use Prosper202\Identity\IdentitySignal;
+use Prosper202\Identity\SignalType;
+
+/**
+ * The click a pixel credits when its request names none but carries the
+ * visitor cookie (p202vid): the latest click, in the account, of the person
+ * the identity graph says that cookie belongs to. Recorded as
+ * MatchMethod::VISITOR_COOKIE, an inference: the person may have bought
+ * through another click than their last.
+ */
+final class LastClickOfVisitor
+{
+    /** How far back it looks: 30 days, as the same-IP fallback does. */
+    public const LOOKBACK = 2592000;
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * Null when the cookie is unknown to the account, joins too many people
+     * to say whose it is (quarantined), or its person has no click since
+     * $since (a unix time). A click whose latest visit refused consent is
+     * not matched: IdentityGraph::withdrawBrowserSignals() marks its browser
+     * signals observed_at 0.
+     *
+     * @param string $visitorId RequestSignals::visitorCookie()'s value
+     */
+    public static function find(Connection $conn, string $visitorId, int $userId, int $since): ?int
+    {
+        $hashKey = (new IdentityKeys($conn))->existingHashKey($userId);
+        if ($hashKey === null) {
+            return null;
+        }
+        $stmt = $conn->prepareRead(
+            'SELECT visitor_key, quarantined_at FROM 202_identity_signals'
+            . ' WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
+        );
+        $conn->bind($stmt, 'iss', [
+            $userId,
+            SignalType::VISITOR_COOKIE->value,
+            IdentityGraph::hash($hashKey, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId)),
+        ]);
+        $signal = $conn->fetchOne($stmt);
+        if ($signal === null || $signal['quarantined_at'] !== null) {
+            return null;
+        }
+        $keys = (new IdentityGraph($conn))->keysOfPerson($userId, (int) $signal['visitor_key']);
+        if ($keys === []) {
+            return null;
+        }
+
+        $in = implode(',', array_fill(0, count($keys), '?'));
+        $stmt = $conn->prepareRead(
+            'SELECT c.click_id FROM 202_clicks_visitor AS cv'
+            . ' INNER JOIN 202_clicks AS c ON c.click_id = cv.click_id AND c.user_id = cv.user_id'
+            . ' WHERE cv.user_id = ? AND cv.visitor_key IN (' . $in . ') AND c.click_time >= ?'
+            . ' AND ' . LatestVisit::isLatest('c')
+            . ' AND NOT EXISTS (SELECT 1 FROM 202_identity_observations AS o WHERE o.click_id = c.click_id'
+            . ' AND o.signal_type IN (?, ?) AND o.observed_at = 0)'
+            . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1'
+        );
+        $conn->bind($stmt, 'i' . str_repeat('i', count($keys)) . 'iss', [
+            $userId, ...$keys, $since, SignalType::VISITOR_COOKIE->value, SignalType::LANDING_PAGE->value,
+        ]);
+        $click = $conn->fetchOne($stmt);
+
+        return $click === null ? null : (int) $click['click_id'];
+    }
+}

@@ -72,19 +72,22 @@ if ($cookie !== '') {
 	}
 } else {
 
-	// Nothing named a click: the campaign's account's latest click from this
-	// address, when the account has the fallback on and may recognise this
-	// visitor (p202SameIpFallbackClick()). A guess.
-	$click_row1 = p202SameIpFallbackClick(
-		$db,
-		\Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px'),
-		$_GET
-	);
-	if ($click_row1 !== null) {
+	// Nothing named a click: in the campaign's account, the latest click of
+	// the visitor the p202vid cookie belongs to (p202VisitorCookieClick()),
+	// else the latest from this address, when the account has the fallback on
+	// (p202SameIpFallbackClick()). Both are inferred, and both only for a
+	// visitor who may be recognised.
+	$pixelAccount = \Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px');
+	$visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE);
+	$click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET) : null;
+	if ($visitorClick !== null) {
+		$click_id = $visitorClick;
+		$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_COOKIE;
+	} elseif ($click_row1 !== null) {
 		$click_id = $click_row1['click_id'];
 		$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::SAME_IP;
 	} else {
-		\Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'No tracking cookie named a click, and the same-IP fallback found none.');
+		\Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'No tracking cookie named a click, and neither the visitor cookie nor the same-IP fallback found one.');
 	}
 
 }

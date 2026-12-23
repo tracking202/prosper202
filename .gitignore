@@ -78,6 +78,9 @@ rector_report.txt
 PHPSTAN_AND_CODE_QUALITY_TOOLS.md
 /mysql_data_test_install
 
+# Where this install is served on its domain (TrackingBaseUrl::savePath()).
+/202-config/base-path.php*
+
 # Attribution export files (Prosper202\Attribution\ExportFiles): account data,
 # written at run time, never part of the tree.
 /202-config/temp/attribution-exports/

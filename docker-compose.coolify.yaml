@@ -45,6 +45,9 @@ x-app-environment: &app-environment
   # must survive redeploys; the geo_isp volume backs this dir. The repo-shipped
   # GeoLite2 city database stays in the image so it updates with deploys.
   P202_GEO_DIR: /var/lib/prosper202/geo
+  # The path Prosper202 is served at on an existing site, such as /t/
+  # (documentation/features/path-mode.md). Empty: a domain of its own.
+  P202_BASE_PATH: ${P202_BASE_PATH:-}
 
 x-app-volumes: &app-volumes
   # Shared between web and attribution-cron: attribution export files, which

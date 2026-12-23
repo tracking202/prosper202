@@ -323,4 +323,56 @@ final class InstallHelpersTest extends TestCase
         self::assertSame(4, substr_count($page, "\$_POST['user_api']"));
         self::assertSame(2, substr_count($page, "htmlentities((string) \$_POST['user_api'], ENT_QUOTES, 'UTF-8')"));
     }
+
+    public function testAnInstallOnADomainOfItsOwnIsWhatAFormWithoutTheChoiceMeans(): void
+    {
+        $none = ['path' => null, 'domain' => '', 'url' => '', 'error' => ''];
+        self::assertSame($none, install_read_location([], null, false));
+        self::assertSame($none, install_read_location(['install_location' => 'standalone', 'install_url' => 'left over'], '/t/', false));
+        self::assertSame($none, install_read_location(['install_location' => 'standalone'], '/', true));
+        self::assertStringContainsString('P202_BASE_PATH', install_read_location(['install_location' => 'standalone'], '/t/', true)['error']);
+    }
+
+    public function testAPathOfAnExistingSite(): void
+    {
+        $read = static fn (string $url, ?string $configured = null, bool $env = false): array
+            => install_read_location(['install_location' => 'path', 'install_url' => $url], $configured, $env);
+        foreach (['https://www.example.com/t/', ' https://WWW.example.com/t ', 'HTTPS://www.example.com/t'] as $url) {
+            $location = $read($url);
+            self::assertSame(['/t/', ''], [$location['path'], $location['error']], $url);
+            self::assertSame('https://www.example.com', strtolower($location['domain']));
+        }
+        self::assertSame('http://localhost:8080/go/t/', $read('http://localhost:8080/go/t')['url']);
+        self::assertSame('/t/', $read('https://www.example.com/t/', '/t/', true)['path'], 'the path the environment sets');
+    }
+
+    /** @return iterable<string, array{mixed, string}> */
+    public static function refusedLocations(): iterable
+    {
+        foreach (
+            ['', 'www.example.com/t/', 'ftp://www.example.com/t/', 'https://u:p@www.example.com/t/', 'https://www.example.com/t/?x=1',
+            'https://www.example.com/t/#x', 'https:///t/', ['https://www.example.com/t/']] as $i => $url
+        ) {
+            yield "not an address $i" => [$url, 'Enter the full address'];
+        }
+        yield 'no path' => ['https://www.example.com/', 'has no path'];
+        yield 'the install\'s own directory' => ['https://www.example.com/tracking202/', 'directory of its own'];
+        yield 'no base path' => ['https://www.example.com/a b/', 'must be a path'];
+        yield 'markup' => ['https://www.example.com/<script>/', 'must be a path'];
+        yield 'another path than the environment\'s' => ['https://www.example.com/x/', 'sets the base path to /t/'];
+    }
+
+    /** @dataProvider refusedLocations */
+    public function testALocationThatCannotBeUsedIsRefused(mixed $url, string $why): void
+    {
+        $answer = install_read_location(['install_location' => 'path', 'install_url' => $url], '/t/', true);
+        self::assertStringContainsString($why, $answer['error']);
+        self::assertStringNotContainsString('<script', $answer['error']);
+        self::assertSame([null, '', ''], [$answer['path'], $answer['domain'], $answer['url']]);
+    }
+
+    public function testAnUnknownChoiceIsRefused(): void
+    {
+        self::assertStringContainsString('Choose whether', install_read_location(['install_location' => ['path']], null, false)['error']);
+    }
 }

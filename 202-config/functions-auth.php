@@ -351,7 +351,7 @@ class AUTH
         if (!headers_sent()) {
             setcookie('remember_me', '', [
                 'expires' => 1,
-                'path' => '/',
+                'path' => \Prosper202\Click\TrackingBaseUrl::cookiePath(),
                 'domain' => self::cookie_domain(),
                 'secure' => function_exists('getSecureStatus')
                     ? getSecureStatus()
@@ -1063,7 +1063,7 @@ class AUTH
         $secure = function_exists('getSecureStatus') ? getSecureStatus() : (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off');
         setcookie('remember_me', $_SESSION['user_own_id'] . '-' . $auth_key . '-' . $hash, [
             'expires' => $expire,
-            'path' => '/',
+            'path' => \Prosper202\Click\TrackingBaseUrl::cookiePath(),
             'domain' => self::cookie_domain(),
             'secure' => $secure,
             'httponly' => true,

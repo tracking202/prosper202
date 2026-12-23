@@ -134,7 +134,8 @@ final class AlertNotifier
         if ($address === null || $root === false) {
             return null;
         }
-        $under = rtrim($address['path'], '/');
+        // A configured base path says itself where the install is, whatever its directory is called.
+        $under = TrackingBaseUrl::configuredPath() !== null ? '' : rtrim($address['path'], '/');
         if ($under !== '' && !str_ends_with($root, $under)) {
             return null;
         }

@@ -1483,7 +1483,7 @@ class ReportSummaryForm extends ReportBasicForm
 			if ($row->getDetailId() != 0 && $row->getDetailId() < count($this->getDetails())) {
 				$html_val .= '<td>';
 				$html_val .= '<a href="javascript:void(0);" class="rollup_sub_anchor" rel="' . $row->getDetailId() . '_' . $row->getId() . '">
-					<img class="icon16" src="/202-img/btnExpand.gif" title="view additional information" />
+					<img class="icon16" src="' . get_absolute_url() . '202-img/btnExpand.gif" title="view additional information" />
 				</a>';
 				$html_val .= '</td>';
 			} else {

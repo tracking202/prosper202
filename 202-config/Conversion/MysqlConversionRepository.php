@@ -947,8 +947,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // outbox in this transaction: the row and the promise to announce it
         // commit together, so a send that fails after the commit — or never
         // starts — is retried by the worker instead of being lost with the
-        // request. A reversal is not a new conversion and announces nothing.
-        if (!empty($data['notify_traffic_source']) && $reverses === null) {
+        // request. A reversal is not a new conversion and announces nothing,
+        // and an inferred click is not one to tell an ad platform about.
+        if (!empty($data['notify_traffic_source']) && $reverses === null && !$matchedBy->isInferred()) {
             $this->outbox()->queueReached(
                 $userId,
                 $convId,

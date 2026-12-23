@@ -790,7 +790,7 @@ value (and the reason when it does not: `deleted`, `unpaid`, `superseded
 (replace|batch|pre_ledger|legacy_non_lead|replay|reevaluation)`, `not_netted`), its source,
 what that is (a goal and version, an upload, the sale a reversal nets, the API
 key that wrote it), how its click was found (`matched_by`: `click_id`,
-`ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown`), its transaction id and event. The table ends with the
+`ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`), its transaction id and event. The table ends with the
 click's value and says so if the counted rows do not add up to it. `--json`
 prints the API's answer unchanged (`GET /clicks/{id}/conversions`). The PHP
 CLI's `click:conversions <id>` prints the same.
@@ -837,7 +837,7 @@ p202 conversion list --all
 | `--time-to`     |         | End, inclusive: the same forms |
 | `--click-id`    |         | Only this click's conversions |
 | `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
-| `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown` |
+| `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown` |
 | `--goal`        |         | Only this goal's outcomes (every version) |
 | `--all`         | false   | Fetch all rows across pages |
 
@@ -858,7 +858,9 @@ found: `click_id` (the postback, pixel, API call, upload or app install named
 it), `ad_click_id` (a global postback with no SubID sent back an ad click id,
 such as a gclid, that a click carries), `cookie` (a tracking cookie did),
 `visitor_id` (a landing page's
-`p202.track()` visitor id), `same_ip` (nothing named a click, so the latest
+`p202.track()` visitor id), `visitor_cookie` (nothing named a click, so the
+latest click in 30 days of the visitor whose `p202vid` cookie came with the
+pixel: inferred), `same_ip` (nothing named a click, so the latest
 click from the visitor's address: a guess) or `unknown` (recorded before
 1.9.79). `conversions` leaves out reversals, `counted` is how many count
 toward their click's value and `income` what those add up to. The window is

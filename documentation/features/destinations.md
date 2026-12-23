@@ -239,7 +239,7 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
 - **Only clicks the conversion named are sent.** A conversion whose click
   was found by its postback's or pixel's subid, an ad click id, an API call, an
   upload or a tracking cookie is sent; one whose click was guessed (the
-  visitor id, or the latest click from the same IP address) or not recorded
+  visitor id, or the latest click of the visitor cookie or the same IP address) or not recorded
   (stored before 1.9.79, or otherwise without a recorded method) is withheld, as the offline
   conversion files leave it out: a guess would teach the platform's bidding
   the wrong clicks.

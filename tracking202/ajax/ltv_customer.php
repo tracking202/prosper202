@@ -594,7 +594,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
             </p>
         <?php } ?>
         <?php if ($userObj->hasPermission('access_to_setup_section')) { ?>
-            <a class="d-inline-block mt-2" href="/tracking202/setup/offer_pools.php?customer=<?= $customerId ?>">Preview offer pools</a>
+            <a class="d-inline-block mt-2" href="<?= htmlspecialchars(get_absolute_url(), ENT_QUOTES, 'UTF-8') ?>tracking202/setup/offer_pools.php?customer=<?= $customerId ?>">Preview offer pools</a>
         <?php } ?>
         </div>
     <?php echo p202_ltv_card_close(); ?>

@@ -65,7 +65,8 @@ if ($method === 'OPTIONS') {
 }
 
 // ─── Parse request ───────────────────────────────────────────────────
-$path = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/';
+// From the install's root, whether a proxy passed the base path through or stripped it.
+$path = parse_url(\Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER, dirname(__DIR__, 2)), PHP_URL_PATH) ?: '/';
 if (str_starts_with($path, '/api/v3')) {
     $path = substr($path, strlen('/api/v3'));
 } elseif (str_starts_with($path, '/api/')) {

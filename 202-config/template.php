@@ -439,7 +439,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 					throw new \RuntimeException('product analytics is not installed beside this template');
 				}
 				require_once $p202_analytics;
-				$p202_route = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: 'unknown';
+				$p202_route = parse_url(\Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER), PHP_URL_PATH) ?: 'unknown';
 				Analytics::event('page_viewed', ['path' => $p202_route], 'analytics');
 				$p202_consent_db = $GLOBALS['db'] ?? null;
 				$p202_needs_prompt = ($p202_consent_db instanceof mysqli)

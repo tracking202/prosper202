@@ -1225,6 +1225,47 @@ if (!function_exists('p202PurLinkFromRequest')) {
     }
 }
 
+if (!function_exists('p202VisitorCookieClick')) {
+    /**
+     * The click a pixel credits when its request names none and the browser
+     * sent the visitor cookie, before the same-IP fallback is tried: the
+     * latest click in $account of that visitor in the last 30 days
+     * (Prosper202\Click\LastClickOfVisitor), recorded as
+     * MatchMethod::VISITOR_COOKIE. Null when nothing says whose pixel this
+     * is, when the visitor may not be recognised (p202MayRecogniseVisitor(),
+     * as for the cookie itself), or when the read fails, which is logged:
+     * the pixel then goes on as one with no visitor cookie.
+     *
+     * @param array{user_id: int, campaign_allows: bool}|null $account as p202SameIpFallbackClick()'s
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $cookies
+     */
+    function p202VisitorCookieClick(mysqli $db, ?array $account, array $get, array $cookies): ?int
+    {
+        $visitorId = \Prosper202\Identity\RequestSignals::visitorCookie($cookies);
+        if ($account === null || $visitorId === null) {
+            return null;
+        }
+        p202ApplyOwnerPrivacy($account['user_id']);
+        if (!p202MayRecogniseVisitor($get, $account['campaign_allows'])) {
+            return null;
+        }
+        try {
+            return \Prosper202\Click\LastClickOfVisitor::find(
+                new \Prosper202\Database\Connection($db),
+                $visitorId,
+                $account['user_id'],
+                time() - \Prosper202\Click\LastClickOfVisitor::LOOKBACK
+            );
+        } catch (\Throwable $e) {
+            error_log('p202 visitor cookie match: the visitor\'s clicks could not be read (' . $e->getMessage()
+                . '); no click is matched by the visitor cookie');
+
+            return null;
+        }
+    }
+}
+
 if (!function_exists('p202SameIpFallbackClick')) {
     /**
      * The click a pixel credits when its request names none: $account's

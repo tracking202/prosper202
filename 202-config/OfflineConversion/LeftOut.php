@@ -17,6 +17,7 @@ enum LeftOut: string
     case NOT_COUNTED = 'not_counted';
     case REFUSED_CONSENT = 'refused_consent';
     case MATCHED_BY_VISITOR_ID = 'visitor_id';
+    case MATCHED_BY_VISITOR_COOKIE = 'visitor_cookie';
     case MATCHED_BY_SAME_IP = 'same_ip';
     case MATCH_UNKNOWN = 'match_unknown';
     case NO_CLICK_ID = 'no_click_id';
@@ -40,6 +41,7 @@ enum LeftOut: string
 
         return match ($method) {
             MatchMethod::VISITOR_ID => self::MATCHED_BY_VISITOR_ID,
+            MatchMethod::VISITOR_COOKIE => self::MATCHED_BY_VISITOR_COOKIE,
             MatchMethod::SAME_IP => self::MATCHED_BY_SAME_IP,
             MatchMethod::UNKNOWN => self::MATCH_UNKNOWN,
             default => throw new \LogicException(
@@ -59,6 +61,8 @@ enum LeftOut: string
                 . ' on a visit, a conversion or a goal event of its click. No ad platform is sent such a conversion.',
             self::MATCHED_BY_VISITOR_ID => 'Its click was the one the landing page\'s visitor id was last seen on,'
                 . ' not one the conversion named.',
+            self::MATCHED_BY_VISITOR_COOKIE => 'Nothing named its click; it was inferred from the visitor cookie'
+                . ' (p202vid), as that visitor\'s latest click.',
             self::MATCHED_BY_SAME_IP => 'Nothing named its click; it was guessed from the visitor\'s IP address.'
                 . ' A guess would teach the ad platform\'s bidding the wrong clicks.',
             self::MATCH_UNKNOWN => 'Recorded before 1.9.79, which kept no record of how its click was found.',

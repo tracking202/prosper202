@@ -26,6 +26,9 @@ use Prosper202\Database\Connection;
  *    campaign's tracking202subid_a_<id>, or tracking202subid);
  *  - visitor_id: the landing-page script's own visitor id (p202lpid), on
  *    the click it was last seen on (WebEvents::clickForVisitor());
+ *  - visitor_cookie: nothing named a click, and it is the latest click of the
+ *    person the visitor cookie (p202vid) belongs to in the identity graph
+ *    (Prosper202\Click\LastClickOfVisitor): inferred;
  *  - same_ip: nothing named a click, and it is the account's latest click
  *    from the visitor's address (Prosper202\Click\LastClickFromAddress);
  *  - unknown: a row from before 1.9.79, the legacy baseline that carries a
@@ -39,6 +42,7 @@ enum MatchMethod: string
     case AD_CLICK_ID = 'ad_click_id';
     case COOKIE = 'cookie';
     case VISITOR_ID = 'visitor_id';
+    case VISITOR_COOKIE = 'visitor_cookie';
     case SAME_IP = 'same_ip';
     case UNKNOWN = 'unknown';
 
@@ -50,6 +54,7 @@ enum MatchMethod: string
             self::AD_CLICK_ID => 'Ad click id',
             self::COOKIE => 'Cookie',
             self::VISITOR_ID => 'Visitor id',
+            self::VISITOR_COOKIE => 'Visitor cookie (inferred)',
             self::SAME_IP => 'Same IP',
             self::UNKNOWN => 'Unknown',
         };
@@ -65,7 +70,20 @@ enum MatchMethod: string
     {
         return match ($this) {
             self::CLICK_ID, self::AD_CLICK_ID, self::COOKIE => true,
-            self::VISITOR_ID, self::SAME_IP, self::UNKNOWN => false,
+            self::VISITOR_ID, self::VISITOR_COOKIE, self::SAME_IP, self::UNKNOWN => false,
+        };
+    }
+
+    /**
+     * Whether a pixel chose the click because nothing named one. The traffic
+     * source is not told of such a conversion either (its postbacks and
+     * browser pixels), beside what namesTheClick() already withholds.
+     */
+    public function isInferred(): bool
+    {
+        return match ($this) {
+            self::VISITOR_COOKIE, self::SAME_IP => true,
+            self::CLICK_ID, self::AD_CLICK_ID, self::COOKIE, self::VISITOR_ID, self::UNKNOWN => false,
         };
     }
 

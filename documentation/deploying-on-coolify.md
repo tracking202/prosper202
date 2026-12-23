@@ -38,6 +38,12 @@ separate server.
 
 ## 3. Set the domain
 
+To serve Prosper202 under a path of a site you already have
+(`https://www.example.com/t/`), set `P202_BASE_PATH` to the path on this
+resource, and send the path here from your site's web server or CDN:
+[path mode](features/path-mode.md). The site's name, not a tracking domain, is
+then what visitors see. For a domain of its own, the older setup, read on.
+
 On the **web** service, set the domain your tracker will run on, e.g.
 `https://track.example.com` (the compose file's `SERVICE_FQDN_WEB_80` variable
 tells Coolify to route the domain to Apache on port 80). Point the domain's

@@ -3391,9 +3391,9 @@ paths:
         - name: match_method
           in: query
           description: >-
-            Only conversions whose click was found this way: `same_ip` lists
-            the ones guessed from the visitor's address, `unknown` the ones
-            recorded before 1.9.79.
+            Only conversions whose click was found this way: `visitor_cookie`
+            and `same_ip` list the ones inferred from the visitor's cookie and
+            address, `unknown` the ones recorded before 1.9.79.
           schema:
             $ref: "#/components/schemas/MatchMethod"
         - name: goal
@@ -3519,7 +3519,9 @@ paths:
         upload line, an app install's token), `ad_click_id` (a postback or
         pixel with no SubID sent back an ad platform's click id that a
         click carries), `cookie` (a tracking cookie named it), `visitor_id` (the landing-page script's visitor id),
-        `same_ip` (nothing named a click: the latest click from the
+        `visitor_cookie` (nothing named a click: the latest click of the
+        visitor the p202vid cookie belongs to),
+        `same_ip` (nor did that cookie: the latest click from the
         visitor's address) or `unknown` (recorded before 1.9.79).
 
         Per campaign and method, `conversions` counts the conversions that
@@ -3719,7 +3721,7 @@ paths:
                           nullable: true
                           description: >-
                             How the endpoint found the click (click_id, cookie,
-                            same_ip), where it said before it answered; null on
+                            visitor_cookie, same_ip), where it said before it answered; null on
                             a row logged without it.
                         fix:
                           type: object
@@ -28272,11 +28274,13 @@ components:
         postback or pixel with no SubID sent back and a click carries (one
         visitor's latest click on one campaign); cookie a tracking cookie
         naming it; visitor_id the landing-page script's visitor id, on the
-        click it was last seen on; same_ip the latest click from the
+        click it was last seen on; visitor_cookie the latest click of the
+        visitor the p202vid cookie belongs to when nothing named one
+        (inferred, sent to no ad platform); same_ip the latest click from the
         visitor's address when nothing named one; unknown a conversion
         recorded before 1.9.79, the value carried in from before the ledger,
         or a goal reached by an event stored before then.
-      enum: [click_id, ad_click_id, cookie, visitor_id, same_ip, unknown]
+      enum: [click_id, ad_click_id, cookie, visitor_id, visitor_cookie, same_ip, unknown]
 
     ConversionMatchMethodRow:
       type: object
@@ -28341,6 +28345,7 @@ components:
             not_counted: {type: integer}
             refused_consent: {type: integer}
             visitor_id: {type: integer}
+            visitor_cookie: {type: integer}
             same_ip: {type: integer}
             match_unknown: {type: integer}
             no_click_id: {type: integer}
