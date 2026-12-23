@@ -870,44 +870,62 @@ class ServerStateStore implements QuotaStore
     }
 
     /**
-     * The newest $limit changes the feed holds of each of these keys, newest
-     * first, without the records: their names and ids.
+     * What the feed of $entity holds of each of these keys: the newest $limit
+     * changes, newest first, by the record's name and id, and the times of the
+     * oldest and the newest change it holds.
      *
-     * @param array<string, array{0: string, 1: ?string}> $entities entity => its record's id and name fields
      * @param list<string> $keyRefs Auth::apiKeyRef()
-     * @return array<string, list<array{entity: string, operation: string, at: int, user_id: int, id: string, name: ?string}>>
+     * @return array<string, array{first_at: int, last_at: int, changes: list<array{entity: string, operation: string, at: int, user_id: int, id: string, name: ?string}>}>
      */
-    public function changesByKey(array $entities, array $keyRefs, int $limit): array
+    public function changesByKey(string $entity, string $idField, ?string $nameField, array $keyRefs, int $limit): array
     {
         $this->checkAgainstARestore();
+        $path = $this->changesPath($entity);
+        if (!is_file($path)) {
+            return [];
+        }
+        $raw = file_get_contents($path);
+        if ($raw === false || $raw === '') {
+            throw new DatabaseException('State file ' . basename($path) . ' could not be read');
+        }
+        // A full feed is tens of megabytes decoded, and most hold nothing of these keys.
+        $named = false;
+        foreach ($keyRefs as $ref) {
+            $named = $named || str_contains($raw, $ref);
+        }
+        $state = $named ? json_decode($raw, true) : null;
+        if ($named ? !is_array($state) || !is_array($state['items'] ?? null) : !json_validate($raw)) {
+            throw new DatabaseException('State file ' . basename($path) . ' is not a change feed');
+        }
+        unset($raw);
         $wanted = array_flip($keyRefs);
         $found = [];
-        foreach ($entities as $entity => [$idField, $nameField]) {
-            $state = $this->readJsonFile($this->changesPath($entity), ['items' => []], true);
-            foreach (is_array($state['items'] ?? null) ? array_reverse($state['items']) : [] as $item) {
-                $ref = is_array($item) ? ($item[self::KEY_REF] ?? '') : '';
-                if (!is_string($ref) || !isset($wanted[$ref])) {
-                    continue;
-                }
-                $record = is_array($item['record'] ?? null) ? $item['record'] : [];
-                $id = $record[$idField] ?? '';
-                $name = $nameField === null ? null : ($record[$nameField] ?? null);
-                $found[$ref][] = [
-                    'entity' => $entity,
-                    'operation' => (string)($item['operation'] ?? ''),
-                    'at' => (int)($item['changed_at_epoch'] ?? 0),
-                    'user_id' => (int)($item['actor_user_id'] ?? 0),
-                    'id' => is_scalar($id) ? (string)$id : '',
-                    'name' => is_string($name) && $name !== '' ? $name : null,
-                ];
+        foreach (array_reverse($state['items'] ?? []) as $item) {
+            $ref = is_array($item) ? ($item[self::KEY_REF] ?? '') : '';
+            if (!is_string($ref) || !isset($wanted[$ref])) {
+                continue;
             }
-            unset($state);
+            $at = (int)($item['changed_at_epoch'] ?? 0);
+            $found[$ref] ??= ['first_at' => $at, 'last_at' => $at, 'changes' => []];
+            $found[$ref]['first_at'] = min($found[$ref]['first_at'], $at);
+            $found[$ref]['last_at'] = max($found[$ref]['last_at'], $at);
+            if (count($found[$ref]['changes']) >= $limit) {
+                continue;
+            }
+            $record = is_array($item['record'] ?? null) ? $item['record'] : [];
+            $id = $record[$idField] ?? '';
+            $name = $nameField === null ? null : ($record[$nameField] ?? null);
+            $found[$ref]['changes'][] = [
+                'entity' => $entity,
+                'operation' => (string)($item['operation'] ?? ''),
+                'at' => $at,
+                'user_id' => (int)($item['actor_user_id'] ?? 0),
+                'id' => is_scalar($id) ? (string)$id : '',
+                'name' => is_string($name) && $name !== '' ? $name : null,
+            ];
         }
 
-        return array_map(static function (array $changes) use ($limit): array {
-            usort($changes, static fn(array $a, array $b): int => $b['at'] <=> $a['at']);
-            return array_slice($changes, 0, $limit);
-        }, $found);
+        return $found;
     }
 
     public function createJob(array $payload, int $actorUserId): array
@@ -1127,11 +1145,18 @@ class ServerStateStore implements QuotaStore
         return null;
     }
 
-    /** @return array<int, array<string, mixed>> newest first */
-    public function listStagedChangesForUser(int $userId): array
+    /**
+     * @param bool $strict throw where the file cannot be read, rather than answer that there is none
+     * @return array<int, array<string, mixed>> newest first
+     */
+    public function listStagedChangesForUser(int $userId, bool $strict = false): array
     {
         $this->checkAgainstARestore();
-        $state = $this->readJsonFile($this->stagedChangesPath($userId), ['items' => []]);
+        $path = $this->stagedChangesPath($userId);
+        $state = $this->readJsonFile($path, ['items' => []], $strict);
+        if ($strict && !is_array($state['items'] ?? null)) {
+            throw new DatabaseException('State file ' . basename($path) . ' holds no list of proposed changes');
+        }
         $items = array_values(array_filter($state['items'] ?? [], 'is_array'));
         usort($items, static fn(array $a, array $b): int => ((int)($b['created_at_epoch'] ?? 0)) <=> ((int)($a['created_at_epoch'] ?? 0)));
         return $items;

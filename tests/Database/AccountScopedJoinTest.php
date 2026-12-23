@@ -178,6 +178,10 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/User/RevokedKeys.php' => [
+            'no user_id tie | 202_users | u.user_id = r.revoked_by' =>
+                'the name of who revoked the key: its own user, or an admin who may manage them, told to that user on purpose; revoked_by is written by RevokedKeys::revoke() only',
+        ],
         '202-config/Notifications/NotificationSchema.php' => [
             'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
                 'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',

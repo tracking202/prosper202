@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\User;
 
+use Api\V3\Auth;
+use Api\V3\AuthException;
 use Api\V3\Support\AiConnect;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
@@ -54,8 +56,9 @@ final class KeyActivityIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::ADMIN, self::OTHER] as $user) {
-            self::q("DELETE FROM 202_aff_networks WHERE user_id = $user");
-            self::q("DELETE FROM 202_api_key_activity WHERE user_id = $user");
+            foreach (['202_aff_networks', '202_ppc_networks', '202_ppc_accounts', '202_api_key_activity', '202_api_key_revocations'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id = $user");
+            }
             self::forget($user);
         }
     }
@@ -199,7 +202,7 @@ final class KeyActivityIntegrationTest extends TestCase
         self::assertStringContainsString('P202_EGRESS_PROXY in 202-config.php', self::serverLog(), 'what the page sends out is refused here, before it leaves');
         self::assertStringNotContainsString($script, $page);
         self::assertStringNotContainsString('a record of another user', $page, 'nor is their change under one of these keys');
-        foreach (['made by a signed-in person, not a key', 'from version 1.9.82 on', 'the newest 5,000 of each', 'versions 1 and 2'] as $limit) {
+        foreach (['made by a signed-in person, not a key', 'from version 1.9.82 on', 'the newest 5,000 of each', 'versions 1 and 2', 'stays here for 30 days'] as $limit) {
             self::assertStringContainsString($limit, $page);
         }
 
@@ -296,6 +299,7 @@ final class KeyActivityIntegrationTest extends TestCase
             array_keys(self::recorded(self::ADMIN, $old)),
         ]);
         self::assertContains('DELETE FROM 202_api_key_activity WHERE user_id = ?', self::purged());
+        self::assertContains('DELETE FROM 202_api_key_revocations WHERE user_id = ?', self::purged());
     }
 
     /** @return list<string> */
@@ -310,6 +314,309 @@ final class KeyActivityIntegrationTest extends TestCase
         });
 
         return $statements;
+    }
+
+    /** The one state file of that name, read, given to $edit and written back. */
+    private static function editState(string $file, callable $edit): void
+    {
+        $found = glob(self::$dir . '/state/*/' . $file) ?: [];
+        self::assertCount(1, $found, $file);
+        $state = json_decode((string) file_get_contents($found[0]), true, 512, JSON_THROW_ON_ERROR);
+        self::assertNotFalse(file_put_contents($found[0], json_encode($edit($state), JSON_THROW_ON_ERROR)));
+    }
+
+    /** Runs $while with the one state file of that name unreadable as JSON. */
+    private static function withBrokenState(string $file, callable $while): void
+    {
+        $found = glob(self::$dir . '/state/*/' . $file) ?: [];
+        self::assertCount(1, $found, $file);
+        $was = (string) file_get_contents($found[0]);
+        self::assertNotFalse(file_put_contents($found[0], substr($was, 0, -3)));
+        try {
+            $while();
+        } finally {
+            self::assertNotFalse(file_put_contents($found[0], $was));
+        }
+    }
+
+    public function testAnAreaSeenOnlyInTheChangeFeedHasARow(): void
+    {
+        $key = self::key(self::ADMIN, '*', 'Connector');
+        [$status, , $raw] = self::api('POST', '/ppc-networks/chatgpt-ads', $key, []);
+        self::assertContains($status, [200, 201], $raw);
+        self::assertSame(['ppc-networks' => ['write']], self::recorded(self::ADMIN, $key), 'the request is recorded in its own area');
+        $jar = self::signIn(self::ADMIN);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        $panel = self::panel($page, $key);
+        self::assertStringContainsString('Created in Traffic source accounts', $panel);
+        self::assertMatchesRegularExpression('#data-area="ppc-accounts">.*?<td data-kind="write">\w{3} \d+, \d{4} #s', $panel);
+
+        self::q('DELETE FROM 202_api_key_activity WHERE user_id = ' . self::ADMIN);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertMatchesRegularExpression('#data-area="ppc-networks">.*?<td data-kind="write">\w{3} \d+, \d{4} #s', self::panel($page, $key), 'even with nothing recorded');
+    }
+
+    public function testTheNewestChangesAreListedFirstAndNoMoreThanTheLimit(): void
+    {
+        $key = self::key(self::ADMIN, '*', 'Busy');
+        $made = 12;
+        for ($i = 1; $i <= $made; $i++) {
+            self::assertSame(201, self::api('POST', '/aff-networks', $key, ['aff_network_name' => sprintf('Made %02d', $i)])[0]);
+        }
+        self::assertSame(201, self::api('POST', '/ppc-networks', $key, ['ppc_network_name' => 'Between'])[0]);
+        $now = time();
+        self::editState('changes/aff-networks.json', static function (array $state) use ($now, $made): array {
+            foreach ($state['items'] as &$item) {
+                if (preg_match('/^Made (\d+)$/', (string) ($item['record']['aff_network_name'] ?? ''), $m) === 1) {
+                    $item['changed_at_epoch'] = $now - 60 * ($made - (int) $m[1]);
+                }
+            }
+
+            return $state;
+        });
+        self::editState('changes/ppc-networks.json', static function (array $state) use ($now): array {
+            foreach ($state['items'] as &$item) {
+                $item['changed_at_epoch'] = ($item['record']['ppc_network_name'] ?? '') === 'Between' ? $now - 90 : $item['changed_at_epoch'];
+            }
+
+            return $state;
+        });
+        [, , $page] = self::call('GET', self::PAGE, self::signIn(self::ADMIN));
+        preg_match_all('#<bdi class="text-break">([^<]+)</bdi>#', self::panel($page, $key), $names);
+        self::assertSame(['Made 12', 'Made 11', 'Between', 'Made 10', 'Made 09', 'Made 08', 'Made 07', 'Made 06', 'Made 05', 'Made 04'], $names[1]);
+    }
+
+    public function testAProposalPastItsTimeIsSaidToHaveExpired(): void
+    {
+        $key = self::key(self::ADMIN, (string) AiConnect::scopeFor('propose'), 'AI: Late');
+        [, $staged] = self::api('POST', '/aff-networks?staged=1', $key, ['aff_network_name' => 'Too late']);
+        self::editState('staged_changes/user-' . self::ADMIN . '.json', static function (array $state) use ($staged): array {
+            foreach ($state['items'] as &$item) {
+                $item['expires_at_epoch'] = $item['change_id'] === $staged['data']['change_id'] ? time() - 1 : $item['expires_at_epoch'];
+            }
+
+            return $state;
+        });
+        [, , $page] = self::call('GET', self::PAGE, self::signIn(self::ADMIN));
+        $panel = self::panel($page, $key);
+        self::assertStringContainsString('>Expired</span>', $panel);
+        self::assertStringNotContainsString('>Waiting</span>', $panel);
+    }
+
+    public function testWhatCannotBeReadIsSaid(): void
+    {
+        $key = self::key(self::ADMIN, '*', 'Told');
+        self::assertSame(201, self::api('POST', '/ppc-networks', $key, ['ppc_network_name' => 'Read well'])[0]);
+        self::assertSame(201, self::api('POST', '/aff-networks', $key, ['aff_network_name' => 'Lost'])[0]);
+        self::assertSame(202, self::api('POST', '/aff-networks?staged=1', $key, ['aff_network_name' => 'Asked'])[0]);
+        $jar = self::signIn(self::ADMIN);
+
+        self::withBrokenState('staged_changes/user-' . self::ADMIN . '.json', static function () use ($jar, $key): void {
+            [, , $page] = self::call('GET', self::PAGE, $jar);
+            self::assertStringContainsString('The proposed changes could not be read, so none are shown here.', $page);
+            self::assertStringContainsString('Read well', self::panel($page, $key));
+        });
+        self::withBrokenState('changes/aff-networks.json', static function () use ($jar, $key): void {
+            [, , $page] = self::call('GET', self::PAGE, $jar);
+            self::assertStringContainsString('The changes to Categories could not be read, so they may be missing here.', $page);
+            self::assertStringContainsString('Read well', self::panel($page, $key));
+            self::assertStringContainsString('data-key-proposals', self::panel($page, $key));
+        });
+        [$dir] = glob(self::$dir . '/state/install-*') ?: [''];
+        self::assertDirectoryExists($dir);
+        self::assertTrue(chmod($dir, 0));
+        try {
+            [$status, , $page] = self::call('GET', self::PAGE, $jar);
+        } finally {
+            chmod($dir, 0700);
+        }
+        self::assertSame(200, $status);
+        self::assertStringContainsString('What the keys did could not be read just now, so none of it is shown. Revoke still works.', $page);
+        self::assertStringNotContainsString('Nothing recorded by area yet.', $page);
+        self::revokeFields(self::panel($page, $key));
+    }
+
+    public function testThePickerListsWhomTheViewerMayManage(): void
+    {
+        self::key(self::ADMIN, '*', 'Mine');
+        self::key(self::OTHER, '*', 'Theirs');
+        $jar = self::signIn(self::ADMIN);
+        $option = '<option value="' . self::OTHER . '"';
+        self::q('UPDATE 202_user_role SET role_id = 2 WHERE user_id = ' . self::OTHER);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertStringNotContainsString($option, $page, 'an admin acts on no other admin');
+        self::q('UPDATE 202_user_role SET role_id = 3 WHERE user_id = ' . self::OTHER);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertStringContainsString($option, $page);
+        self::q('UPDATE 202_users SET user_deleted = 1 WHERE user_id = ' . self::OTHER);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertStringNotContainsString($option, $page);
+        [, , $page] = self::call('GET', self::PAGE . '?user=' . self::OTHER, $jar);
+        self::assertStringContainsString('keys are not available to you.', $page, 'a deleted user is nobody');
+        self::assertStringNotContainsString('Theirs', $page);
+
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/key-activity.php');
+        self::assertSame(2, substr_count($source, '$target('), 'the user is checked once for a POST and once for a GET, never once per user listed');
+    }
+
+    /** mayManageUsersSql() lists exactly the users requireMayManageUser() passes. */
+    public function testTheListsRuleIsTheRuleOfOneUser(): void
+    {
+        $db = self::requireScratch();
+        $first = (int) ($db->query('SELECT COUNT(*) FROM 202_users WHERE user_id = 1')->fetch_row()[0]) === 0;
+        if ($first) {
+            self::q("INSERT INTO 202_users SET user_id = 1, user_name = 'key-activity-first', user_email = 'first@example.com', user_dash_email = '', user_pass = 'x', user_time_register = 0, install_hash = '', user_hash = ''");
+        }
+        try {
+            foreach ([1, 2, 3] as $mine) {
+                foreach ([1, 2, 3] as $their) {
+                    self::q("UPDATE 202_user_role SET role_id = $mine WHERE user_id = " . self::ADMIN);
+                    self::q("UPDATE 202_user_role SET role_id = $their WHERE user_id = " . self::OTHER);
+                    $viewer = Auth::forSignedInUser(self::ADMIN, $db);
+                    $passed = [];
+                    foreach ([1, self::ADMIN, self::OTHER] as $target) {
+                        try {
+                            $viewer->requireMayManageUser($db, $target);
+                            $passed[] = $target;
+                        } catch (AuthException $refused) {
+                            self::assertSame(403, $refused->getCode());
+                        }
+                    }
+                    $listed = $db->query('SELECT u.user_id FROM 202_users u WHERE u.user_id IN (1, ' . self::ADMIN . ', ' . self::OTHER . ') AND '
+                        . $viewer->mayManageUsersSql($db) . ' ORDER BY u.user_id')->fetch_all();
+                    self::assertSame($passed, array_map('intval', array_column($listed, 0)), "role $mine over role $their");
+                }
+            }
+        } finally {
+            if ($first) {
+                self::q('DELETE FROM 202_users WHERE user_id = 1');
+            }
+        }
+    }
+
+    /** @return list<string> the panels of revoked keys */
+    private static function revokedPanels(string $page): array
+    {
+        preg_match_all('#<section[^>]*data-revoked-key=.*?</section>#s', $page, $m);
+
+        return $m[0];
+    }
+
+    /** Runs the cron's own PruneEndedApiKeys(). */
+    private static function runTheCronsPrune(): void
+    {
+        $cron = (string) file_get_contents(dirname(__DIR__, 2) . '/202-cronjobs/index.php');
+        self::assertSame(1, preg_match('/^function RunHourlyCronJob\(.*?^}/ms', $cron, $hourly));
+        self::assertStringContainsString("\n        PruneEndedApiKeys();\n", $hourly[0]);
+        if (!function_exists(__NAMESPACE__ . '\\PruneEndedApiKeys')) {
+            self::assertSame(1, preg_match('/^function PruneEndedApiKeys\(.*?^}/ms', $cron, $prune));
+            eval('namespace ' . __NAMESPACE__ . '; function getDatabaseConnection(): \mysqli { return KeyActivityIntegrationTest::cronDatabase(); } ' . $prune[0]);
+        }
+        (__NAMESPACE__ . '\\PruneEndedApiKeys')();
+    }
+
+    public static function cronDatabase(): \mysqli
+    {
+        return self::requireScratch();
+    }
+
+    public function testARevokedKeyStaysOnThePageForThirtyDaysWithNothingToTellTheKeyBy(): void
+    {
+        $key = self::key(self::ADMIN, '*', 'Night script');
+        self::assertSame(201, self::api('POST', '/aff-networks', $key, ['aff_network_name' => 'Made at night'])[0]);
+        $staged = [];
+        foreach (['One', 'Two', 'Three'] as $name) {
+            $staged[] = self::api('POST', '/aff-networks?staged=1', $key, ['aff_network_name' => $name])[1]['data']['change_id'];
+        }
+        $jar = self::signIn(self::ADMIN);
+        $token = ['X-P202-CSRF: ' . self::csrf($jar)];
+        [$status, , $raw] = self::call('POST', '/api/v3/staged-changes/' . $staged[0] . '/discard', $jar, $token);
+        self::assertSame(200, $status, $raw . self::serverLog());
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::call('POST', self::PAGE, $jar, [], null, self::revokeFields(self::panel($page, $key)));
+
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertStringContainsString('API key revoked. Anything still using it is refused from now on.', $page);
+        self::assertMatchesRegularExpression('#p202-flash__body">2 of its proposals still wait for an answer\. <a class="alert-link" href="[^"]*202-account/proposed-changes\.php">Open Proposed changes</a>#', $page);
+        self::assertCount(1, $panels = self::revokedPanels($page), $page);
+        foreach (['Night script', '>Revoked</span>', ' ' . substr($key, 0, 4) . '…', 'by <bdi>served' . self::ADMIN . '</bdi>', 'data-area="aff-networks"', 'Made at night',
+            '>Discarded</span>', 'data-waiting="2"', 'proposed-changes.php'] as $shown) {
+            self::assertStringContainsString($shown, $panels[0]);
+        }
+        self::assertStringNotContainsString('<form', $panels[0], 'there is nothing left to revoke');
+
+        self::assertSame(200, self::call('POST', '/api/v3/staged-changes/' . $staged[1] . '/discard', $jar, $token)[0]);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertStringContainsString('1 of its proposals still waits for an answer.', self::revokedPanels($page)[0], 'the count is of now, not of the revoke');
+
+        $stored = '';
+        foreach (['202_api_key_revocations', '202_api_key_activity', '202_api_keys'] as $table) {
+            $stored .= json_encode(self::requireScratch()->query("SELECT * FROM $table WHERE user_id = " . self::ADMIN)->fetch_all(MYSQLI_ASSOC));
+        }
+        self::assertStringContainsString('Night script', $stored);
+        foreach ([$key, ApiKeyStore::hash($key), substr($key, 0, 8), 'apikey:'] as $telling) {
+            self::assertStringNotContainsString($telling, $stored);
+        }
+
+        $age = static fn (int $days) => self::q('UPDATE 202_api_key_revocations SET revoked_at = ' . (time() - $days * 86400) . ' WHERE user_id = ' . self::ADMIN);
+        $left = static fn (): array => array_map(static fn (string $table): int => (int) self::requireScratch()
+            ->query("SELECT COUNT(*) FROM $table WHERE user_id = " . self::ADMIN)->fetch_row()[0], ['202_api_key_revocations', '202_api_key_activity']);
+        $age(29);
+        $orphan = self::key(self::ADMIN, '*', null);
+        ApiKeyActivity::note(self::requireScratch(), self::ADMIN, $orphan, 'reports', 'read', time());
+        self::q('DELETE FROM 202_api_keys WHERE key_hash = ' . self::str(ApiKeyStore::hash($orphan)));
+        self::runTheCronsPrune();
+        self::assertSame([1, 2], $left(), 'the revoked key\'s two rows stay, a deleted key\'s goes');
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertCount(1, self::revokedPanels($page));
+        $age(31);
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertCount(0, self::revokedPanels($page), 'not shown past its time, though the cron has not run');
+        self::runTheCronsPrune();
+        self::assertSame([0, 0], $left());
+    }
+
+    public function testRevokingAnothersLastKeyNamesThem(): void
+    {
+        $key = self::key(self::OTHER, '*', 'Only one');
+        $jar = self::signIn(self::ADMIN);
+        [, , $page] = self::call('GET', self::PAGE . '?user=' . self::OTHER, $jar);
+        self::assertStringContainsString('Keys of <bdi class="text-break">served' . self::OTHER . '</bdi>', $page);
+        [, , , $to] = self::call('POST', self::PAGE, $jar, [], null, self::revokeFields(self::panel($page, $key)));
+        self::assertSame('user=' . self::OTHER, parse_url($to, PHP_URL_QUERY));
+        self::q('DELETE FROM 202_api_key_revocations WHERE user_id = ' . self::OTHER); // as if it could not be kept
+        [, , $page] = self::call('GET', self::PAGE . '?user=' . self::OTHER, $jar);
+        self::assertStringContainsString('API key of served' . self::OTHER . ' revoked.', $page);
+        self::assertStringContainsString('<option value="' . self::OTHER . '" selected>served' . self::OTHER . '</option>', $page);
+        self::assertStringContainsString('<bdi class="text-break">served' . self::OTHER . '</bdi> has none.', $page);
+    }
+
+    public function testEveryWayToRevokeKeepsWhatTheKeyDid(): void
+    {
+        $admins = self::key(self::ADMIN, '*', 'Admin script');
+        $theirs = self::key(self::OTHER, '*', 'Theirs');
+        $itself = self::key(self::OTHER, '*', 'AI: Leaver');
+        [$status, , $raw] = self::api('DELETE', '/users/' . self::OTHER . '/api-keys/' . $theirs, $admins);
+        self::assertSame(204, $status, $raw . self::serverLog());
+        self::assertSame(200, self::api('POST', '/connect/revoke', $itself, [])[0]);
+        self::assertSame([['AI: Leaver', self::OTHER], ['Theirs', self::ADMIN]], array_map(
+            static fn (array $row): array => [$row[0], (int) $row[1]],
+            self::requireScratch()->query('SELECT label, revoked_by FROM 202_api_key_revocations WHERE user_id = ' . self::OTHER . ' ORDER BY label')->fetch_all()
+        ));
+        self::assertFalse(self::lives($theirs));
+        self::assertFalse(self::lives($itself));
+
+        self::q('CREATE TRIGGER p202_hk7e_unkept BEFORE INSERT ON 202_api_key_revocations FOR EACH ROW SIGNAL SQLSTATE \'45000\' SET MESSAGE_TEXT = \'refused\'');
+        try {
+            $jar = self::signIn(self::ADMIN);
+            [, , $page] = self::call('GET', self::PAGE, $jar);
+            self::call('POST', self::PAGE, $jar, [], null, self::revokeFields(self::panel($page, $admins)));
+        } finally {
+            self::q('DROP TRIGGER p202_hk7e_unkept');
+        }
+        self::assertFalse(self::lives($admins), 'a key is revoked though what it did cannot be kept');
+        [, , $page] = self::call('GET', self::PAGE, $jar);
+        self::assertStringContainsString('What it did could not be kept, so Key activity no longer shows it.', $page);
     }
 
     public function testTheFeedDoesNotServeWhichKeyMadeAChange(): void

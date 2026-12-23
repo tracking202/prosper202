@@ -27,6 +27,7 @@ const panel = (key) => '[data-key-activity="' + hash(key).slice(0, 16) + '"]';
 function drop(db) {
   db.write("DELETE FROM 202_aff_networks WHERE aff_network_name LIKE '" + PREFIX + "%'");
   db.write("DELETE FROM 202_api_keys WHERE label IN ('" + LABEL + "', '" + PREFIX + "script')");
+  db.write("DELETE FROM 202_api_key_revocations WHERE label = '" + LABEL + "'");
 }
 
 function key(db, value, label, scope) {
@@ -119,7 +120,7 @@ module.exports = {
     {
       name: 'Revoke asks, then ends that key only',
       async run(ctx) {
-        const { app, ui, db, expect } = ctx;
+        const { app, ui, db, expect, shot } = ctx;
         const revoke = panel(KEY) + ' button:text-is("Revoke…")';
         await app.goto(PAGE);
         const said = await app.confirmAnd('dismiss', revoke);
@@ -127,9 +128,22 @@ module.exports = {
         expect.eq(db.count('202_api_keys', "key_hash = '" + hash(KEY) + "'"), 1, 'no is no');
         await app.confirmAnd('accept', revoke);
         expect.match(await app.messages(), /API key revoked\./, 'it says so');
+        expect.match(await app.messages(), /1 of its proposals still waits for an answer\. Open Proposed changes/, 'and what is left to answer');
+        const gone = '[data-revoked-key]';
+        expect.eq(await ui.text(gone + ' .p202-panel__title'), LABEL, 'the revoked key stays listed');
+        expect.match((await ui.text(gone + ' .p202-panel__body > p')).replace(/\s+/g, ' '),
+          new RegExp('^AI connection ' + KEY.slice(0, 4) + '… · Revoked \\w{3} .+ by .+ · Shown until \\w{3} '), 'by whom, and for how long');
+        expect.eq(await ui.exists(gone + ' button'), false, 'with nothing left to revoke');
+        await baseline(ctx, 'Key activity, revoked');
+        await shot('revoked');
         expect.eq(db.count('202_api_keys', "key_hash = '" + hash(KEY) + "'"), 0, 'it is gone');
         expect.eq(db.count('202_api_keys', "key_hash = '" + hash(KEPT) + "'"), 1, 'the other is not');
         await api(ctx, 'GET', '/campaigns', 401);
+        await ctx.withSession({ viewport: { width: 390, height: 844 } }, async (phone) => {
+          await phone.app.goto(PAGE);
+          await baseline(phone, 'Key activity, revoked, phone');
+          await phone.page.screenshot({ path: path.join(ctx.config.shots, 'key-activity-revoked-phone.png'), fullPage: true });
+        });
       },
     },
   ],

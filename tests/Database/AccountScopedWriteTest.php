@@ -433,12 +433,9 @@ final class AccountScopedWriteTest extends TestCase
         'api/v3/Controllers/AppRegistrationsController.php' => [
             'no user_id tie | 202_app_postbacks | app_id = ? AND registration_id IS NULL AND ( user_id = 0 OR user_id = ? )' => 'a claim of the app\'s postbacks nobody owns (user_id = 0) or the account owns; another account\'s are never matched',
         ],
-        'api/v3/Support/AiConnect.php' => [
-            'no user_id tie | 202_api_keys | {$keyMatch}' => self::R_CREDENTIAL,
-        ],
     ];
 
-    private const REVIEWED_CEILING = 130;
+    private const REVIEWED_CEILING = 129;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

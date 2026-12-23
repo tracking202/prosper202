@@ -256,7 +256,7 @@ final class AiWatchersTest extends TestCase
         $shared = (string) file_get_contents($root . '/202-config/functions-account-ui.php');
         $body = substr($shared, (int) strpos($shared, 'function p202_account_revoke_key('));
         $stop = strpos($body, '->stopBeforeDelete($db, $userId, null, $ref)');
-        $delete = strpos($body, '\'DELETE FROM 202_api_keys WHERE user_id = ? AND \' . $match');
+        $delete = strpos($body, 'RevokedKeys::revoke($db, $userId, ');
         self::assertIsInt($stop, 'the pages\' revoke asks the server');
         self::assertIsInt($delete);
         self::assertLessThan($delete, $stop);

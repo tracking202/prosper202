@@ -211,7 +211,7 @@ final class ApiKeyHashUpgradeIntegrationTest extends TestCase
             self::assertSame(1, (int) ($conn->fetchOne($stmt)['n'] ?? 0), $ref);
         }
 
-        $users->deleteApiKey(self::USER, $key);
+        $users->deleteApiKey(self::USER, $key, self::USER);
         $this->assertRefused($key, $db, 'a revoked key is refused');
         self::assertSame([200, ['data' => ['revoked' => true]]], AiConnect::revoke($db, self::PLAIN));
         self::assertSame([], self::keyRows());

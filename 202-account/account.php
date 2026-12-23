@@ -128,7 +128,7 @@ if (isset($_POST['remove_rest_api_key'])) {
 		p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
 		p202_account_redirect('202-account/account.php#api-keys');
 	}
-    if (p202_account_revoke_key($db, (int)$_SESSION['user_id'], $_POST['api_key_ref'] ?? null) && $slack) {
+    if (p202_account_revoke_key($db, (int)$_SESSION['user_id'], $_POST['api_key_ref'] ?? null, (int)$_SESSION['user_own_id']) && $slack) {
         $slack->push('user_removed_app_api_key', ['user' => $username]);
     }
     p202_account_redirect('202-account/account.php#api-keys');

@@ -498,6 +498,22 @@ final readonly class Auth
     }
 
     /**
+     * requireMayManageUser()'s rule over many users at once: the condition,
+     * on a query's 202_users u, for the users it would pass.
+     * '0' for a caller who is no admin.
+     */
+    public function mayManageUsersSql(\mysqli $db): string
+    {
+        if (!$this->isAdmin()) {
+            return '0';
+        }
+
+        return '(' . ($this->userId === self::SUPER_USER_ID ? '1' : 'u.user_id <> ' . self::SUPER_USER_ID)
+            . ($this->hasPermission($db, self::MANAGE_ADMINS) ? '' : ' AND NOT EXISTS (SELECT 1 FROM 202_user_role held WHERE held.user_id = u.user_id'
+                . ' AND held.role_id IN (' . self::ROLE_SUPER_USER . ', ' . self::ROLE_ADMIN . '))') . ')';
+    }
+
+    /**
      * Personal settings — the preferences, the API keys, the account's time
      * zone: for your own account, the permission Personal Settings asks
      * (account.php shows a user without it only their email and password);

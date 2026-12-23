@@ -742,6 +742,20 @@ final class Connection
     }
 
     /**
+     * Rolls back what a request that died left open on $db, so that what is
+     * written next stands on its own.
+     *
+     * @throws mysqli_sql_exception
+     */
+    public static function endLeftOpen(mysqli $db): void
+    {
+        if (!$db->rollback()) {
+            throw new \mysqli_sql_exception($db->error, $db->errno);
+        }
+        self::transactionsEnded($db);
+    }
+
+    /**
      * The transaction open on $connection was ended without transaction():
      * the database error page rolls back its caller's before it records, and
      * its own lookups then run outside any.

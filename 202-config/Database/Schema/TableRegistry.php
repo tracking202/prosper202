@@ -46,6 +46,7 @@ final class TableRegistry
     public const string IPQS_SCORES = '202_ipqs_scores';
     public const string IPQS_PROGRESS = '202_ipqs_progress';
     public const string API_KEY_ACTIVITY = '202_api_key_activity';
+    public const string API_KEY_REVOCATIONS = '202_api_key_revocations';
     public const string ALERT_SETTINGS = '202_alert_settings';
     public const string PROPOSAL_NOTICES = '202_proposal_notices';
     public const string ALERT_STATE = '202_alert_state';

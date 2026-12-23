@@ -17,6 +17,13 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
 
     private const USER = 990769;
 
+    /** table => what repairs it, and a column to lose */
+    private const TABLES = [
+        'proposal_notices' => [ProposalNoticeSchema::class, 'retry_at'],
+        'api_key_activity' => [ApiKeyActivitySchema::class, 'last_at'],
+        'api_key_revocations' => [ApiKeyActivitySchema::class, 'listed'],
+    ];
+
     public static function setUpBeforeClass(): void
     {
         self::connectScratch();
@@ -41,7 +48,7 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         $fresh = self::shape($table);
         try {
-            self::q("$damage 202_$table" . ($damage === 'DROP TABLE' ? '' : ' DROP COLUMN ' . ($table === 'proposal_notices' ? 'retry_at' : 'last_at')));
+            self::q("$damage 202_$table" . ($damage === 'DROP TABLE' ? '' : ' DROP COLUMN ' . self::TABLES[$table][1]));
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
             self::assertTrue($schema::needsRepair($db));
@@ -65,7 +72,11 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
                 ->fetch_row()[0]);
         } finally {
             self::q("DROP TABLE IF EXISTS 202_$table");
-            self::q(($table === 'proposal_notices' ? UserTables::proposalNotices() : UserTables::apiKeyActivity())->createStatement);
+            self::q((match ($table) {
+                'proposal_notices' => UserTables::proposalNotices(),
+                'api_key_activity' => UserTables::apiKeyActivity(),
+                'api_key_revocations' => UserTables::apiKeyRevocations(),
+            })->createStatement);
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
                 self::row('202_version', $row);
@@ -76,7 +87,7 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
     /** @return iterable<string, array{string, class-string<ProposalNoticeSchema|ApiKeyActivitySchema>, string, string}> */
     public static function stamps(): iterable
     {
-        foreach (['proposal_notices' => ProposalNoticeSchema::class, 'api_key_activity' => ApiKeyActivitySchema::class] as $table => $schema) {
+        foreach (self::TABLES as $table => [$schema]) {
             yield "$table: 1.9.81 without the table" => ['1.9.81', $schema, $table, 'DROP TABLE'];
             yield "$table: 1.9.82 without the table" => ['1.9.82', $schema, $table, 'DROP TABLE'];
             yield "$table: 1.9.82 with a column missing" => ['1.9.82', $schema, $table, 'ALTER TABLE'];

@@ -27,6 +27,7 @@ use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\AgentGuardGate;
+use Api\V3\Support\KeyUse;
 use Api\V3\Support\PathId;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
@@ -1945,7 +1946,7 @@ try {
             $r->delete('/{id}/api-keys/{keyId}', function ($ctx) use ($auth, $make, $db, $liveUser) {
                 $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
                 $liveUser(PathId::of($ctx));
-                $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['keyId']);
+                $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['keyId'], $auth->userId());
                 return null;
             });
             // The key to replace is in the body: it works for a day more,
@@ -2531,8 +2532,8 @@ try {
         $r->post('/check', fn() => $make()->check($payload));
     });
 
-    // The path of the change an apply dispatched, for $noteUse below.
-    $applied = new \ArrayObject();
+    // What Account › Key activity shows of this key; told below what the request is.
+    $keyUse = KeyUse::of($db, $userId, $signedInBySession ? '' : Auth::bearerKey($headers));
     // The record a proposal is about, read in the PROPOSER's account by the
     // routes this API serves, whose own checks run against the reader. Only
     // a GET, a delete's preview, a route that previews or a plan is ever run here.
@@ -2562,19 +2563,19 @@ try {
         }
     );
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $db, $applied) {
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $db, $keyUse) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}/review', fn($ctx) => $stagedChanges()->review((string)$ctx['id'], $stagedRecord, new StagedChangePeople($db)));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $applied, $db) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $keyUse, $db) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $applied) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $keyUse) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2586,9 +2587,15 @@ try {
                     // too: applying is not a way round them.
                     $guardArea = scopeAreaForPath($p);
                     $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
-                    $applied['path'] = $p;
+                    $keyUse->movedTo($guardArea);
                     try {
-                        return ($target['handler'])($target['pathParams']);
+                        $answer = ($target['handler'])($target['pathParams']);
+                        if (KeyUse::isReplay($answer)) {
+                            // Only the proposal was settled.
+                            $keyUse->movedTo('staged-changes');
+                        }
+
+                        return $answer;
                     } catch (\Throwable $e) {
                         if ($guardLog !== null) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
@@ -2766,24 +2773,11 @@ try {
         $auth->requireScope($scopeArea . ':' . $scopeAction);
     }
 
-    // What Account › Key activity shows of this key, noted once the answer
-    // is out: the area a request read, wrote or proposed in, and for an
-    // apply the area of the change it applied.
-    $noteUse = static function () use ($db, $userId, $signedInBySession, $headers, $usedArea, $scopeAction, $dryRun, $stagedWrite, $applied): void {
-        $area = isset($applied['path']) ? scopeAreaForPath((string) $applied['path']) : $usedArea;
-        if ($signedInBySession || $area === null) {
-            return;
-        }
-        if (function_exists('fastcgi_finish_request')) {
-            fastcgi_finish_request();
-        }
-        ApiKeyActivity::note($db, $userId, Auth::bearerKey($headers), $area, match (true) {
-            isset($applied['path']) => ApiKeyActivity::WRITE,
-            $stagedWrite => ApiKeyActivity::PROPOSE,
-            $dryRun, $scopeAction === 'read' => ApiKeyActivity::READ,
-            default => ApiKeyActivity::WRITE,
-        }, time());
-    };
+    $keyUse->is($usedArea, match (true) {
+        $stagedWrite => ApiKeyActivity::PROPOSE,
+        $dryRun, $scopeAction === 'read' => ApiKeyActivity::READ,
+        default => ApiKeyActivity::WRITE,
+    });
 
     if ($stagedWrite) {
         // Record the proposal instead of executing. Fail-closed: a write
@@ -2851,7 +2845,7 @@ try {
             // A proposal the AI agent limits refuse outright is not recorded.
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
         }
-        $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
+        $response = ['_status' => 202] + $keyUse->run(static fn (): array => $stagedChanges()->stage($method, $path, $payload, $stagePreview));
         if (!$signedInBySession) {
             // A person proposing on their own page needs no notice of it.
             \Prosper202\Proposals\ProposalNotices::noteStaged(
@@ -2876,7 +2870,7 @@ try {
                     'dry_run' => 'This DELETE has no preview; remove dry_run to perform the delete.',
                 ]);
             }
-            $response = ($preview['handler'])($preview['pathParams']);
+            $response = $keyUse->run(static fn (): mixed => ($preview['handler'])($preview['pathParams']));
         } elseif ($dryRun && $writePreviewRouter->match($method, $path) === null) {
             // A write whose handler has no preview: refused, never run.
             throw new ValidationException('dry_run is not supported for this endpoint', [
@@ -2891,7 +2885,7 @@ try {
             }
             try {
                 // A previewing write's handler reads dry_run itself.
-                $response = ($match['handler'])($match['pathParams']);
+                $response = $keyUse->run(static fn (): mixed => ($match['handler'])($match['pathParams']));
             } catch (\Throwable $e) {
                 if ($guardLog !== null) {
                     $agentGuard->notRun($userId, $guardLog, $e);
@@ -2947,7 +2941,6 @@ try {
         unset($response['_status']);
         Bootstrap::jsonResponse($response, $status);
     }
-    $noteUse();
 
 } catch (AuthException $e) {
     $code = $e->getCode() ?: 401;
@@ -2984,9 +2977,6 @@ try {
         $e->getHttpStatus(),
         ['code' => $e->errorCode()] + ($e->getDetails() !== [] ? ['details' => $e->getDetails()] : [])
     );
-    if (isset($noteUse)) {
-        $noteUse();
-    }
 } catch (TooManyRequestsException $e) {
     header('Retry-After: ' . $e->retryAfter);
     Bootstrap::errorResponse(

@@ -6194,6 +6194,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\UserTables::proposalNotices(),
                 // What each API key read, wrote and proposed, by area.
                 \Prosper202\Database\Tables\UserTables::apiKeyActivity(),
+                // What is kept of a revoked key for 30 days.
+                \Prosper202\Database\Tables\UserTables::apiKeyRevocations(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
             ]);
