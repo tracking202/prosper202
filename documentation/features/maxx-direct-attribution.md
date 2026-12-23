@@ -35,7 +35,7 @@ A refund, chargeback or other reversal is sent to the paired Maxx webhook alone,
 | Field | Value |
 | --- | --- |
 | `transaction_id`, `click_id`, `campaign_id`, `currency` | The sale's, whatever the notice stated |
-| `payout` | Minus what the ledger took back. A refund larger than what is left of its sale carries what was left |
+| `payout` | Minus what the ledger took back. A payment notification takes at most what is left of its sale. A postback or `POST /conversions` refund larger than its sale is recorded, and sent, as stated, and Maxx stops at the sale |
 | `conv_id` | The refund's own conversion, so two partial refunds of the same amount stay two |
 | `reverses_conv_id` | The sale's conversion |
 | `idempotency_key` | `<click_id>:<transaction_id>:refund:<conv_id>`, never the sale's key |
@@ -43,19 +43,25 @@ A refund, chargeback or other reversal is sent to the paired Maxx webhook alone,
 
 The refund is queued in the transaction that writes it to the ledger, so one that was not recorded is never sent. If it cannot be queued, it is still recorded and the error log says so. A Maxx service that reads refunds keeps the conversion and takes the money off. One that does not yet answers them as ignored, and they are not sent to it again later.
 
-What is sent, and what is not:
+Only a refund or chargeback of a recorded sale is sent. Maxx can take money off an order and never put it back.
 
 | What happened | Sent to Maxx |
 | --- | --- |
-| Full or partial refund, or chargeback, from a payment notification, a postback or the API | Yes, once each. A repeated notice sends nothing |
-| A refund before its sale | Not until the sale is recorded. A notice of no recorded sale takes nothing back; it counts when it is sent again after the sale |
+| A full or partial refund, or a chargeback, from a payment notification, a postback, `POST /conversions` (`status` `reversed`, or a negative `payout` with the sale's `transaction_id`), or recorded from the inbound log | Yes, once each. A repeated notice sends nothing |
+| A payment notification's refund, or `status` `reversed`, before its sale | Not until the sale is recorded. It takes nothing back then, and counts when it is sent again after the sale |
 | A refund stated in another currency than its sale | In the sale's currency when the ledger recorded it. A payment notification whose currency does not match its sale's is not recorded, so nothing is sent |
-| A sale deleted, or cleared with its subid | Yes, for what it still credited. A person's deletion is not undone |
-| A refund deleted | The refund is not sent if it was still waiting. Maxx cannot add back one it already took off |
-| A goal's conversion withdrawn and restored when goals are evaluated again | No, because the goal can restore it |
-| A revenue upload that changes a sale's amount, and undoing one | No. An upload's rows are never sent to Maxx, and undoing it brings the sale back |
+| A sale deleted, or cleared with its subid or by a campaign reset | No. Maxx keeps the sale. Corrected subids are often uploaded next, uploads are never sent to Maxx, and the sale would stay off there |
+| A revenue upload that changes a sale's amount, and undoing one | No. An upload's rows are never sent to Maxx |
+| A refund of a sale an upload has replaced | Yes. It comes off the sale Maxx was sent, although the ledger counts the upload's amount |
+| A refund deleted | Not if it was still waiting and its sale stands. One already sent stays off in Maxx, and the same refund recorded again under another refund id is taken off twice there |
+| A refund of a sale whose visitor refused consent | No. It is withheld because of the refusal, so Maxx may keep a sale it was sent before it |
+| A refund of the second of two payment platforms' sales under one transaction id on a click | No. Maxx knows only the first |
+| A goal's conversion withdrawn when goals are evaluated again | No, because the goal can restore it |
 | A click deleted with its conversions | No |
-| A negative amount that names no sale, or a refund of a sale with no transaction id, of a value carried from before the ledger, or of a sale whose visitor refused consent | No. Maxx has no order to take it off |
+| A negative amount recorded as a correction of its own because it names no recorded sale, a refund of 0, or a refund of a sale of 0, of a conversion that is only tracked, or of the value carried from before the ledger | No. Maxx has no order to take it off |
+| A refund written to the customer ledger alone: `POST /ltv/revenue`, a subscription's refund, or revenue reconciliation | No. It changes no conversion |
+
+Of two orders on one click Maxx counts the first. A refund of that one leaves no revenue there although the second order stands, and a refund of the second changes nothing.
 
 Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. For a refund it rechecks the sale as well. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
 

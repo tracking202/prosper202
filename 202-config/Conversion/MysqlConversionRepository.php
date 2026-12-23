@@ -1029,7 +1029,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
     /**
      * Tell Maxx the ledger took money back (MaxxRefund), in this transaction.
-     * A failure to queue is logged and never undoes the ledger's write.
+     * A failure to queue is logged and the refund stands, except a lock
+     * error: that ends the transaction and the refund with it, so it is
+     * passed on for the transaction's owner to retry.
      */
     private function queueMaxxRefund(int $userId, int $saleId, int $convId, int $units, int $at): void
     {
@@ -1604,7 +1606,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         // Lock the conversion row so concurrent deletes serialize here.
         $convStmt = $this->conn->prepareWrite(
-            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id, click_payout FROM 202_conversion_logs
+            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id FROM 202_conversion_logs
              WHERE conv_id = ? AND user_id = ? LIMIT 1 FOR UPDATE'
         );
         $this->conn->bind($convStmt, 'ii', [$id, $userId]);
@@ -1628,10 +1630,6 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         if ($engineMark === null) {
-            if ($click !== null) {
-                // Nothing for a reversal: it credits nothing.
-                $this->queueMaxxRefund($userId, $id, $id, $this->creditedOf($conv, $userId), time());
-            }
             $stmt = $this->conn->prepareWrite(
                 'UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = ? AND user_id = ?'
             );
@@ -2111,15 +2109,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $ledger->ensureManaged($clickId, $userId);
 
             $rowsStmt = $this->conn->prepareWrite(
-                'SELECT conv_id, customer_id, click_payout FROM 202_conversion_logs
+                'SELECT conv_id, customer_id FROM 202_conversion_logs
                  WHERE click_id = ? AND user_id = ? AND deleted = 0 FOR UPDATE'
             );
             $this->conn->bind($rowsStmt, 'ii', [$clickId, $userId]);
             $rows = $this->conn->fetchAll($rowsStmt);
-            // Before any row goes: what a sale still credits is less its live reversals.
-            foreach ($deletingClick ? [] : $rows as $row) {
-                $this->queueMaxxRefund($userId, (int) $row['conv_id'], (int) $row['conv_id'], $this->creditedOf($row, $userId), time());
-            }
 
             $deleted = [];
             foreach ($rows as $row) {

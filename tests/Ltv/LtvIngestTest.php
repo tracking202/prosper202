@@ -234,8 +234,8 @@ final class LtvIngestTest extends TestCase
             [['click_id' => 10]]
         );
         $write->whenQueryContainsReturnRows(
-            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id, click_payout FROM 202_conversion_logs',
-            [['conv_id' => 9001, 'click_id' => 10, 'customer_id' => 501, 'deleted' => 0, 'reverses_conv_id' => null, 'click_payout' => '10.00000']]
+            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id FROM 202_conversion_logs',
+            [['conv_id' => 9001, 'click_id' => 10, 'customer_id' => 501, 'deleted' => 0, 'reverses_conv_id' => null]]
         );
         $write->whenQueryContainsReturnRows(
             'FROM 202_revenue_events WHERE conv_id = ?',

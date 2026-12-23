@@ -19,10 +19,11 @@ use Prosper202\Database\SchemaInstaller;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\WebhookDispatcher;
+use Prosper202\Update\SubidBatch;
 
 /**
- * Every way a sale's money comes back, from the ledger write to the body the
- * dispatcher hands the paired Maxx webhook. Only that webhook is sent it.
+ * A refund from the ledger write to the body the dispatcher hands the paired
+ * Maxx webhook, which alone is sent one, and what is not a refund to it.
  *
  * @group integration
  */
@@ -71,7 +72,7 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
         foreach ([
             '202_aff_campaigns', '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_click_latest_visits', '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_users', '202_users_pref',
-            '202_click_consent_refusals', '202_provider_receipt_claims',
+            '202_click_consent_refusals', '202_provider_receipt_claims', '202_aff_networks', '202_dirty_hours',
         ] as $table) {
             self::q('DELETE FROM ' . $table);
         }
@@ -98,10 +99,10 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
         }
     }
 
-    private function webhook(string $event = '*'): int
+    private function webhook(string $event = '*', int $user = 1): int
     {
         return (new MysqlWebhookRepository($this->conn))
-            ->create(1, 'https://8.8.8.8/v1/hooks/p202?site=pk_live_test', [$event])['webhookId'];
+            ->create($user, 'https://8.8.8.8/v1/hooks/p202?site=pk_live_test', [$event])['webhookId'];
     }
 
     private function pair(?int $webhook): void
@@ -286,14 +287,51 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
     public function testARefundOfASaleMaxxWasNeverSentIsNotSent(): void
     {
         $this->sale('FREE', '0');
-        $this->refund('0', 'R0', 'FREE', ['reverses_partially' => false]);
+        $this->record(['transaction_id' => 'FREE', 'payout' => '-3']);
+        self::assertSame([], $this->refundsQueued(), 'a sale of 0');
         $this->sale('TRACKED', '5', ['payable' => false, 'skip_bridge' => true]);
         $this->refund('-5', 'R1', 'TRACKED', ['reverses_partially' => false]);
+        self::assertSame([], $this->refundsQueued(), 'a conversion that is only tracked');
         $this->sale('REFUSED', '5');
         ConsentRefusal::record($this->conn, self::CLICK, time());
         $this->refund('-5', 'R2', 'REFUSED');
 
+        self::assertSame([], $this->refundsQueued(), 'a visitor who refused');
+    }
+
+    public function testARefundOfTheValueCarriedFromBeforeTheLedgerIsNotSent(): void
+    {
+        self::q('UPDATE 202_clicks SET click_lead=1, click_payout=10 WHERE click_id=' . self::CLICK);
+        $row = $this->record(['transaction_id' => 'OLD', 'payout' => '-4', 'reversal' => true, 'reverses_carried_value' => true]);
+
+        self::assertGreaterThan(0, $row['reversesConvId'], 'taken off the carried value');
+        self::assertSame([], $this->refundsQueued(), 'that value has no transaction id Maxx could find it by');
+    }
+
+    public function testARefundOfNothingIsNotSentAsASaleOfNothing(): void
+    {
+        $sale = $this->sale();
+        $row = $this->record(['transaction_id' => 'ORDER-1', 'payout' => '0', 'reversal' => true]);
+
+        self::assertSame([$sale, 0.0], [$row['reversesConvId'], abs((float) $row['payout'])]);
+        self::assertCount(1, $this->dispatch(), 'the sale');
+    }
+
+    /** @dataProvider reversalsThatAreNotSent */
+    public function testAReversalThatIsNotCountedOrAsksNotToBeSentIsNotSent(array $how): void
+    {
+        $sale = $this->sale();
+        $row = $this->record($how + ['transaction_id' => 'ORDER-1', 'payout' => '-4', 'reversal' => true]);
+
+        self::assertSame($sale, $row['reversesConvId']);
         self::assertSame([], $this->refundsQueued());
+    }
+
+    /** @return iterable<string, array{array<string, bool>}> */
+    public static function reversalsThatAreNotSent(): iterable
+    {
+        yield 'not payable' => [['payable' => false]];
+        yield 'skip_bridge' => [['skip_bridge' => true]];
     }
 
     public function testASecondSaleUnderOneTransactionIsNotTakenOffTheFirst(): void
@@ -308,28 +346,58 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
         self::assertSame([[$refund, -10.0]], self::amounts($this->refundsQueued()));
     }
 
-    public function testADeletedSaleIsSentAsARefundOfWhatItStillCredited(): void
+    /** @dataProvider earlierRowsMaxxDidNotCountUnderTheId */
+    public function testARowMaxxDidNotCountUnderTheIdDoesNotHideTheSale(array $earlier): void
     {
-        $sale = $this->sale();
-        $refund = $this->refund('-4', 'R1');
-        $this->ledger->softDelete($sale, 1);
-        $this->ledger->softDelete($sale, 1);
+        $this->record($earlier + ['source' => 'jvzoo', 'transaction_id' => 'ORDER-1', 'payout' => '10']);
+        $this->sale(more: ['source' => 'zaxaa']);
+        $refund = $this->refund('-10', 'Z', more: ['source' => 'zaxaa']);
 
-        $refunds = $this->refundsQueued();
-        self::assertSame([[$refund, -4.0], [$sale, -6.0]], self::amounts($refunds));
-        self::assertSame(self::CLICK . ':ORDER-1:refund:' . $sale, $refunds[1]['idempotency_key']);
-        self::assertCount(3, $this->dispatch(), 'the sale, its refund and what was left of it');
+        self::assertSame([[$refund, -10.0]], self::amounts($this->refundsQueued()));
     }
 
-    public function testClearingAClicksConversionsSendsWhatEachSaleStillCredited(): void
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function earlierRowsMaxxDidNotCountUnderTheId(): iterable
     {
-        $a = $this->sale('A');
-        $b = $this->sale('B', '7');
-        $refund = $this->refund('-4', 'R1', 'A');
-        self::assertSame(1, $this->ledger->clearClicks(1, [self::CLICK]));
+        yield 'only tracked' => [['payable' => false, 'skip_bridge' => true]];
+        yield 'of nothing' => [['payout' => '0']];
+        yield 'an id in another case' => [['transaction_id' => 'order-1']];
+    }
 
-        self::assertSame([[$refund, -4.0], [$a, -6.0], [$b, -7.0]], self::amounts($this->refundsQueued()));
-        self::assertCount(5, $this->dispatch(), 'the refund cleared with its sale is sent too');
+    /**
+     * Corrected subids are often uploaded after these, and an upload is never
+     * sent to Maxx: a sale taken off there would stay off.
+     *
+     * @dataProvider removals
+     * @param callable(MysqlConversionRepository, Connection, int): mixed $remove
+     */
+    public function testASaleThatIsRemovedRatherThanRefundedSendsNothing(callable $remove): void
+    {
+        self::q("INSERT INTO 202_aff_networks SET aff_network_id=3, user_id=1, aff_network_name='n', aff_network_time=0");
+        self::q("INSERT INTO 202_aff_campaigns SET aff_campaign_id=7, user_id=1, aff_network_id=3, aff_campaign_name='c',"
+            . " aff_campaign_url='https://c.example', aff_campaign_payout=1, aff_campaign_foreign_payout=0, aff_campaign_time=0,"
+            . " payout_mode='accumulate'");
+        $sale = $this->sale();
+        $refund = $this->refund('-4', 'R1');
+        $this->sale('ORDER-2', '7');
+        $remove($this->ledger, $this->conn, $sale);
+        $row = self::$db?->query('SELECT deleted FROM 202_conversion_logs WHERE conv_id=' . $sale);
+        self::assertInstanceOf(\mysqli_result::class, $row);
+        self::assertSame('1', (string) ($row->fetch_row()[0] ?? ''), 'the sale was removed');
+
+        self::assertSame([[$refund, -4.0]], self::amounts($this->refundsQueued()), 'the refund alone');
+        $sent = array_map(static fn (array $s): float => (float) $s['data']['payload']['payout'], $this->dispatch());
+        sort($sent);
+        self::assertSame([-4.0, 7.0, 10.0], $sent, 'a refund made before its sale was removed is still one');
+    }
+
+    /** @return iterable<string, array{callable}> */
+    public static function removals(): iterable
+    {
+        yield 'a sale deleted' => [static fn (MysqlConversionRepository $l, Connection $c, int $sale) => $l->softDelete($sale, 1)];
+        yield 'a subid cleared' => [static fn (MysqlConversionRepository $l) => $l->clearClicks(1, [self::CLICK])];
+        yield 'a campaign reset' => [static fn (MysqlConversionRepository $l, Connection $c) => (new SubidBatch($c))->reset(1, 3, 7)];
+        yield 'a category reset' => [static fn (MysqlConversionRepository $l, Connection $c) => (new SubidBatch($c))->reset(1, 3, 0)];
     }
 
     public function testADeletedRefundThatWasNotSentYetIsNotSent(): void
@@ -392,12 +460,63 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
             $this->pair($pairing);
             $this->refund('-1', $why);
         }
-        $customers = $this->webhook('customer.updated');
-        $this->pair($customers);
+        $this->pair($this->webhook('customer.updated'));
         $this->refund('-1', 'not subscribed');
+        $this->pair($this->webhook(user: 2));
+        $this->refund('-1', 'another account\'s webhook');
+        $this->pair($this->paired);
+        self::q("UPDATE 202_ltv_webhooks SET status='disabled' WHERE webhook_id=" . $this->paired);
+        $this->refund('-1', 'a webhook that is not in use');
 
         self::assertSame(2, $sales);
-        self::assertSame([], $this->dispatch());
+        $queued = self::$db?->query('SELECT COUNT(*) FROM 202_ltv_webhook_deliveries');
+        self::assertInstanceOf(\mysqli_result::class, $queued);
+        self::assertSame(2, (int) ($queued->fetch_row()[0] ?? -1), 'the sales alone');
+    }
+
+    public function testARefundWhileTheWebhookIsDeadWaitsForItsRevival(): void
+    {
+        $this->sale();
+        $this->dispatch();
+        self::q("UPDATE 202_ltv_webhooks SET status='dead' WHERE webhook_id=" . $this->paired);
+        $refund = $this->refund('-4', 'R1');
+        self::assertSame([], $this->dispatch(), 'held');
+        $revival = (new MysqlWebhookRepository($this->conn))->revive(1, $this->paired, true, time());
+        self::assertSame([true, 1], [$revival['revived'], $revival['requeued']]);
+
+        self::assertSame([[$refund, -4.0]], self::amounts(array_map(
+            static fn (array $sent): array => $sent['data']['payload'],
+            $this->dispatch()
+        )));
+    }
+
+    /** @dataProvider unreadableSales */
+    public function testARefundThatNamesNoSaleDoesNotStopTheDeliveriesBehindIt(string $value): void
+    {
+        $this->sale();
+        $this->dispatch();
+        $refund = $this->refund('-4', 'R1');
+        self::q("UPDATE 202_ltv_webhook_deliveries SET payload=REGEXP_REPLACE(payload, '\"reverses_conv_id\":[0-9]+', '\"reverses_conv_id\":$value')"
+            . " WHERE status='pending'");
+        self::assertSame([$refund], array_column($this->refundsQueued(), 'conv_id'));
+        $next = $this->sale('ORDER-2');
+
+        self::assertSame([$next], array_map(static fn (array $sent): int => $sent['data']['payload']['conv_id'], $this->dispatch()));
+        $row = self::$db?->query("SELECT status, attempts, last_response_body FROM 202_ltv_webhook_deliveries"
+            . " WHERE payload LIKE '%reverses_conv_id%'");
+        self::assertInstanceOf(\mysqli_result::class, $row);
+        self::assertSame(
+            ['failed', '0', 'refund suppressed: its reverses_conv_id names no sale'],
+            array_map('strval', $row->fetch_row() ?? [])
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unreadableSales(): iterable
+    {
+        yield 'null' => ['null'];
+        yield 'zero' => ['0'];
+        yield 'text' => ['"x"'];
     }
 
     public function testARefundQueuedForAWebhookThatIsNoLongerMaxxsIsNotSentToIt(): void
@@ -457,24 +576,69 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
         self::assertSame([], $this->refundsQueued());
     }
 
-    public function testARefundThatCannotBeQueuedIsStillRecorded(): void
+    /** @dataProvider queueingFailures */
+    public function testARefundThatCannotBeQueuedIsStillRecorded(string $pairing, string $says): void
     {
         $this->sale();
-        $this->pair(null);
-        self::q("UPDATE 202_users_pref SET lpo_bridge_config='not json' WHERE user_id=1");
+        self::q("UPDATE 202_users_pref SET lpo_bridge_config='" . ($pairing ?: '{"webhook_id":' . $this->paired . '}') . "' WHERE user_id=1");
         $log = (string) tempnam(sys_get_temp_dir(), 'refund');
         $before = ini_set('error_log', $log);
+        $undone = $this->savepointRollbacks();
+        self::q("CREATE TRIGGER fixture_queue_fails BEFORE INSERT ON 202_ltv_webhook_deliveries FOR EACH ROW
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture queue is full'");
         try {
             $refund = $this->refund('-10', 'R1');
         } finally {
+            self::q('DROP TRIGGER fixture_queue_fails');
             ini_set('error_log', (string) $before);
         }
 
         self::assertGreaterThan(0, $refund);
-        self::assertStringContainsString('was not queued for Maxx', (string) file_get_contents($log));
+        $logged = (string) file_get_contents($log);
         unlink($log);
+        self::assertStringContainsString('was not queued for Maxx: ', $logged);
+        self::assertStringContainsString($says, $logged);
+        self::assertSame($undone + 1, $this->savepointRollbacks(), 'the failed step alone was undone');
+        self::assertSame([], $this->refundsQueued());
         $click = self::$db?->query('SELECT click_payout FROM 202_clicks WHERE click_id=' . self::CLICK);
         self::assertInstanceOf(\mysqli_result::class, $click);
         self::assertSame('0.00000', $click->fetch_row()[0] ?? null);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function queueingFailures(): iterable
+    {
+        yield 'a pairing that cannot be read' => ['not json', 'pairing could not be decoded'];
+        yield 'a queue that refuses the row' => ['', 'fixture queue is full'];
+    }
+
+    private function savepointRollbacks(): int
+    {
+        $row = self::$db?->query("SHOW SESSION STATUS LIKE 'Com_rollback_to_savepoint'");
+        self::assertInstanceOf(\mysqli_result::class, $row);
+
+        return (int) ($row->fetch_row()[1] ?? -1);
+    }
+
+    public function testADeadlockWhileQueueingFailsTheRefundWithIt(): void
+    {
+        $this->sale();
+        self::q("CREATE TRIGGER fixture_queue_deadlocks BEFORE INSERT ON 202_ltv_webhook_deliveries FOR EACH ROW
+            SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213, MESSAGE_TEXT = 'fixture deadlock'");
+        $failure = null;
+        try {
+            $this->refund('-4', 'R1');
+        } catch (\Throwable $failure) {
+        } finally {
+            self::q('DROP TRIGGER fixture_queue_deadlocks');
+        }
+
+        self::assertNotNull($failure, 'the caller must learn that the refund is not there');
+        self::assertTrue(Connection::isRetryableLockError($failure), $failure->getMessage());
+        $rows = self::$db?->query('SELECT COUNT(*) FROM 202_conversion_logs');
+        self::assertInstanceOf(\mysqli_result::class, $rows);
+        self::assertSame(1, (int) ($rows->fetch_row()[0] ?? -1), 'the sale alone, so the notice can be sent again');
+        $again = $this->refund('-4', 'R1');
+        self::assertSame([[$again, -4.0]], self::amounts($this->refundsQueued()));
     }
 }

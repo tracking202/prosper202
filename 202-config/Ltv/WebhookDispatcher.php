@@ -309,6 +309,9 @@ final class WebhookDispatcher
         $envelope = json_decode((string) $delivery['payload'], true);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
         $refundedSale = is_array($payload) ? MaxxRefund::saleOf($payload) : null;
+        if ($refundedSale === false) {
+            return 'refund suppressed: its reverses_conv_id names no sale';
+        }
         if (!$delivery['maxx_paired_conversion']) {
             return match (true) {
                 $delivery['event_name'] === PaidConfirmation::EVENT => 'paid confirmation suppressed: this webhook is no longer paired with Maxx',

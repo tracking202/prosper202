@@ -15,21 +15,19 @@ use Prosper202\Ltv\MysqlWebhookRepository;
  * it names or, before it could, ignores. No other webhook is sent one, since
  * to it conversion.recorded is a new conversion.
  *
- * Maxx can take money off an order and never put it back, so only what the
- * ledger cannot restore is sent: a reversal, and a sale a person deleted.
+ * Only a row that reverses a sale is sent. A sale deleted, or cleared with its
+ * subid, is not: corrected subids are often uploaded next, uploads are never
+ * sent to Maxx, and it cannot put back money it took off.
  */
 final class MaxxRefund
 {
     private const EVENT = 'conversion.recorded';
 
-    // Written with skip_bridge, so Maxx was never sent them.
-    private const NEVER_SENT = "'revenue_upload', 'legacy_baseline'";
-
     /**
      * Queue it in the ledger write's transaction, under the click's lock.
      *
-     * @param int $convId the reversal's row, or the sale itself when it is being deleted
-     * @param int $units what the ledger took back, above 0
+     * @param int $convId the reversal's row
+     * @param int $units what the ledger took back; a refund of 0 would read as a sale of 0
      */
     public static function queue(Connection $conn, int $user, int $saleId, int $convId, int $units, int $at): void
     {
@@ -64,22 +62,19 @@ final class MaxxRefund
     }
 
     /**
-     * The sale a queued payload takes money back from, or null when it is
-     * not a refund.
+     * The sale a queued payload takes money back from: null when it is not a
+     * refund, false when it is one that names no sale.
      *
      * @param array<string, mixed> $payload
      */
-    public static function saleOf(array $payload): ?int
+    public static function saleOf(array $payload): int|false|null
     {
         if (!array_key_exists('reverses_conv_id', $payload)) {
             return null;
         }
         $sale = $payload['reverses_conv_id'];
-        if (!is_int($sale) || $sale <= 0) {
-            throw new \RuntimeException('The Maxx refund delivery has no valid reverses_conv_id');
-        }
 
-        return $sale;
+        return is_int($sale) && $sale > 0 ? $sale : false;
     }
 
     /** Whether the reversal was deleted while its sale stands, so the sale credits the money again. */
@@ -114,7 +109,9 @@ final class MaxxRefund
     /**
      * The sale, when Maxx was sent it as an order it can find again: Maxx
      * knows an order by its click and transaction id, so of two sales under
-     * one id (two payment platforms) it counted the first.
+     * one id (two payment platforms) it counted the first. Rows it was never
+     * sent fail here: an upload's and the value carried from before the
+     * ledger have no transaction id, and a goal's that is only tracked is not payable.
      *
      * @return array<string, mixed>|null
      */
@@ -123,13 +120,11 @@ final class MaxxRefund
         $stmt = $conn->prepareWrite('SELECT s.click_id, s.transaction_id, s.campaign_id, s.click_time, s.currency
             FROM 202_conversion_logs s
             WHERE s.conv_id = ? AND s.user_id = ? AND s.transaction_id <> \'\'
-              AND s.payable = 1 AND s.click_payout > 0 AND s.reverses_conv_id IS NULL
-              AND s.source NOT IN (' . self::NEVER_SENT . ')
+              AND s.payable = 1 AND s.click_payout > 0
               AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs e
                   WHERE e.click_id = s.click_id AND e.user_id = s.user_id AND e.conv_id < s.conv_id
-                    AND e.transaction_id = BINARY s.transaction_id
-                    AND e.payable = 1 AND e.click_payout > 0 AND e.reverses_conv_id IS NULL
-                    AND e.source NOT IN (' . self::NEVER_SENT . '))');
+                    AND e.transaction_id = s.transaction_id
+                    AND e.payable = 1 AND e.click_payout > 0)');
         $conn->bind($stmt, 'ii', [$saleId, $user]);
 
         return $conn->fetchOne($stmt);
