@@ -212,6 +212,10 @@ security:
   - SessionCookie: []
 
 tags:
+  - name: Agent Journal
+    description: What agents proposed, changed and tried
+  - name: Referral
+    description: Referral tokens, claims, receipts, the event ledger and the key registry
   - name: System
     description: Health checks and diagnostics
   - name: Campaigns
@@ -7903,6 +7907,626 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/journal:
+    get:
+      tags: [Agent Journal]
+      summary: Find journal entries
+      description: >-
+        Entries that match every filter given, the latest first. Needs
+        access_to_campaign_data.
+      operationId: listJournalEntries
+      parameters:
+        - {name: kind, in: query, schema: {type: string, enum: [proposal, applied_change, experiment, note]}}
+        - {name: status, in: query, schema: {type: string}, description: "A status of the kind"}
+        - {name: time_from, in: query, schema: {type: string}, description: "Entries dated at or after: Unix seconds, a day in the account's time zone, or a time with its offset"}
+        - {name: time_to, in: query, schema: {type: string}, description: "Entries dated at or before: Unix seconds, a day in the account's time zone, or a time with its offset"}
+        - {name: q, in: query, schema: {type: string}, description: "Up to 10 words, each found somewhere in the entry"}
+        - {name: tag, in: query, schema: {type: string}, description: "One of the entry's tags"}
+        - {name: subject_type, in: query, schema: {type: string}, description: "What the entry is about, such as campaign"}
+        - {name: subject_ref, in: query, schema: {type: string}, description: "Which one"}
+        - {name: agent, in: query, schema: {type: string}, description: "Who wrote it"}
+        - {name: revenue_state, in: query, schema: {type: string, enum: [provisional, confirmed]}}
+        - {name: confirm_due, in: query, schema: {type: boolean}, description: "Provisional revenue at least 30 days old"}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        "200":
+          description: The entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/JournalEntry"
+                  pagination:
+                    type: object
+                    properties:
+                      limit: {type: integer}
+                      offset: {type: integer}
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Agent Journal]
+      summary: Write a journal entry
+      description: >-
+        What an agent proposed, changed or is trying. An experiment needs a
+        hypothesis, metric, expected result and horizon. Revenue is
+        provisional when written. Honors Idempotency-Key.
+      operationId: createJournalEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JournalEntryBody"
+      responses:
+        "201":
+          description: The entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/JournalEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/journal/export:
+    get:
+      tags: [Agent Journal]
+      summary: Export the journal
+      description: >-
+        Every entry in the order written, 1,000 at a time. Pass
+        next_after_id back as after_id until it is null.
+      operationId: exportJournal
+      parameters:
+        - {name: after_id, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        "200":
+          description: A page of the journal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/JournalEntry"
+                  export:
+                    type: object
+                    properties:
+                      format: {type: string}
+                      version: {type: integer}
+                      next_after_id: {type: integer, nullable: true}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/journal/{id}:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Agent Journal]
+      summary: Get a journal entry
+      description: >-
+        One entry of the account.
+      operationId: getJournalEntry
+      responses:
+        "200":
+          description: The entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/JournalEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Agent Journal]
+      summary: Change a journal entry
+      description: >-
+        Changes the fields sent and leaves the rest. The kind cannot change.
+        Revenue can be confirmed from 30 days after the entry's date.
+      operationId: updateJournalEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JournalEntryUpdate"
+      responses:
+        "200":
+          description: The entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/JournalEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Agent Journal]
+      summary: Delete a journal entry
+      description: >-
+        Deletes the entry. With dry_run=1 it answers what would go and
+        deletes nothing.
+      operationId: deleteJournalEntry
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      responses:
+        "200":
+          description: The preview (`dry_run=1`)
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /referral/settings:
+    get:
+      tags: [Referral]
+      summary: Referral settings
+      description: >-
+        The account's emit_token and the install's ledger, witness and
+        registry settings.
+      operationId: getReferralSettings
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [Referral]
+      summary: Change referral settings
+      description: >-
+        Changes the fields sent. emit_token needs access_to_setup_section;
+        the install's settings need an admin with access_to_settings.
+      operationId: updateReferralSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReferralSettingsBody"
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /referral/key:
+    get:
+      tags: [Referral]
+      summary: This install's public key document
+      description: >-
+        What /.well-known/referral-keys/ serves.
+      operationId: getReferralKey
+      responses:
+        "200":
+          description: The key document
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralKeyDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /referral/key/rotate:
+    post:
+      tags: [Referral]
+      summary: Make a new signing key
+      description: >-
+        Admin only. The old key signs the hand-over and the referrer id
+        stays. With revoke true, documents the old key signed no longer
+        verify.
+      operationId: rotateReferralKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              {type: object, additionalProperties: false, properties: {revoke: {type: boolean, default: false}}}
+      responses:
+        "200":
+          description: The new key's id
+          content:
+            application/json:
+              schema:
+                {type: object, properties: {data: {type: object, properties: {key_id: {type: string}, revoked_previous: {type: boolean}}}}}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /referral/ledger:
+    get:
+      tags: [Referral]
+      summary: The event ledger's head
+      description: >-
+        How many entries it has, the newest hash, and the last entry signed
+        and witnessed.
+      operationId: getReferralLedger
+      responses:
+        "200":
+          description: The ledger
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralLedger"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /referral/ledger/verify:
+    get:
+      tags: [Referral]
+      summary: Check the whole event ledger
+      description: >-
+        Admin only. Recomputes the chain and compares every record and
+        signed head with it. Answers 200 whether or not it holds; read
+        intact.
+      operationId: verifyReferralLedger
+      responses:
+        "200":
+          description: What was checked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralLedgerCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /referral/clicks/{click}:
+    get:
+      tags: [Referral]
+      summary: A click's token and evidence
+      description: >-
+        The record the ledger committed to with the nonce that opens it, and
+        the receipts, conversions and acknowledgements about the click.
+      operationId: getReferralClick
+      parameters:
+        - {name: click, in: path, required: true, schema: {type: string}, description: A click id or a referral token of this install}
+      responses:
+        "200":
+          description: The click
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralClick"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /referral/claims:
+    get:
+      tags: [Referral]
+      summary: List claims
+      description: >-
+        The account's signed claims, newest first, without their documents.
+      operationId: listReferralClaims
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+      responses:
+        "200":
+          description: The claims
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReferralClaim"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Referral]
+      summary: Sign a claim
+      description: >-
+        Signs the clicks the campaigns sent one merchant in a period, 5,000
+        at most. Bots and filtered clicks are left out unless
+        include_excluded is true. Honors Idempotency-Key.
+      operationId: createReferralClaim
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReferralClaimBody"
+      responses:
+        "201":
+          description: The claim with its signed document
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralClaim"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /referral/claims/{id}:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Referral]
+      summary: Get a claim
+      description: >-
+        One claim with its signed document.
+      operationId: getReferralClaim
+      responses:
+        "200":
+          description: The claim
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferralClaim"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /referral/receipts:
+    get:
+      tags: [Referral]
+      summary: List merchants' receipts and acknowledgements
+      description: >-
+        What merchants filed about the account's clicks, newest first.
+      operationId: listReferralReceipts
+      parameters:
+        - {name: click_id, in: query, schema: {type: string}, description: "A click id or a referral token"}
+        - {name: kind, in: query, schema: {type: string, enum: [receipt, ack]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+      responses:
+        "200":
+          description: The documents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReferralReceipt"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /referral/resolve/{referrer}:
+    get:
+      tags: [Referral]
+      summary: Look a referrer id up
+      description: >-
+        Answers from this install's registry, then from the registry it is
+        set to ask.
+      operationId: resolveReferrer
+      parameters:
+        - {name: referrer, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{12}$"}}
+      responses:
+        "200":
+          description: The referrer's domain and keys
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferrerEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: The registry could not be asked, or its answer could not be used. Ask again later
+
+  /referral/register:
+    post:
+      tags: [Referral]
+      summary: List this install's keys at a registry
+      description: >-
+        Admin only. Asks registry_url to read the keys from the install's
+        tracking domain. Takes no fields.
+      operationId: registerReferrer
+      responses:
+        "200":
+          description: What was listed
+          content:
+            application/json:
+              schema:
+                {type: object, properties: {data: {type: object, properties: {referrer: {type: string}, domain: {type: string}, registry: {type: string}}}}}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: The registry could not be asked, or its answer could not be used. Ask again later
+
+  /referral/registry:
+    post:
+      tags: [Referral]
+      summary: List a domain's keys in this registry
+      description: >-
+        Public, while registry_open is true. Reads the key document from the
+        domain and files it under its referrer id.
+      operationId: registerAtRegistry
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              {type: object, additionalProperties: false, required: [domain], properties: {domain: {type: string}}}
+      responses:
+        "200":
+          description: The entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferrerEntry"
+        "400":
+          description: Not a domain
+        "404":
+          description: This install serves no registry
+        "409":
+          description: The document is not valid, or its id belongs to another key
+        "422":
+          description: The keys could not be read from the domain
+        "429":
+          description: Too many requests from this address
+
+  /referral/registry/{referrer}:
+    get:
+      tags: [Referral]
+      summary: Ask this registry for a referrer
+      description: >-
+        Public, while registry_open is true.
+      operationId: getRegistryEntry
+      security: []
+      parameters:
+        - {name: referrer, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{12}$"}}
+      responses:
+        "200":
+          description: The entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReferrerEntry"
+        "400":
+          description: Not a referrer id
+        "404":
+          description: Not registered here, or this install serves no registry
+        "429":
+          description: Too many requests from this address
   /learning:
     get:
       tags: [Learning]
@@ -24721,6 +25345,197 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    JournalEntryBody:
+      type: object
+      additionalProperties: false
+      required: [kind, title]
+      properties:
+        kind: {type: string, enum: [proposal, applied_change, experiment, note]}
+        status: {type: string, description: One of the kind's statuses}
+        title: {type: string, maxLength: 200}
+        body: {type: string, maxLength: 16000}
+        agent: {type: string, maxLength: 64}
+        subject_type: {type: string, nullable: true, maxLength: 40}
+        subject_ref: {type: string, nullable: true, maxLength: 64}
+        related_id: {type: integer, nullable: true}
+        tags: {type: array, maxItems: 20, items: {type: string, maxLength: 40}}
+        hypothesis: {type: string, nullable: true, maxLength: 4000}
+        metric: {type: string, nullable: true, maxLength: 64}
+        expected: {type: string, nullable: true, maxLength: 200}
+        horizon_days: {type: integer, nullable: true, minimum: 1, maximum: 365}
+        outcome: {type: string, nullable: true, maxLength: 16000}
+        revenue: {type: number, nullable: true}
+        currency: {type: string, nullable: true, pattern: "^[A-Z]{3}$"}
+        revenue_state: {type: string, nullable: true, enum: [provisional, confirmed, null]}
+        occurred_at: {oneOf: [{type: integer}, {type: string}], description: "Unix seconds, a day in the account's time zone, or a time with its offset"}
+    JournalEntryUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        status: {type: string, description: One of the kind's statuses}
+        title: {type: string, maxLength: 200}
+        body: {type: string, maxLength: 16000}
+        agent: {type: string, maxLength: 64}
+        subject_type: {type: string, nullable: true, maxLength: 40}
+        subject_ref: {type: string, nullable: true, maxLength: 64}
+        related_id: {type: integer, nullable: true}
+        tags: {type: array, maxItems: 20, items: {type: string, maxLength: 40}}
+        hypothesis: {type: string, nullable: true, maxLength: 4000}
+        metric: {type: string, nullable: true, maxLength: 64}
+        expected: {type: string, nullable: true, maxLength: 200}
+        horizon_days: {type: integer, nullable: true, minimum: 1, maximum: 365}
+        outcome: {type: string, nullable: true, maxLength: 16000}
+        revenue: {type: number, nullable: true}
+        currency: {type: string, nullable: true, pattern: "^[A-Z]{3}$"}
+        revenue_state: {type: string, nullable: true, enum: [provisional, confirmed, null]}
+        occurred_at: {oneOf: [{type: integer}, {type: string}], description: "Unix seconds, a day in the account's time zone, or a time with its offset"}
+    JournalEntry:
+      type: object
+      properties:
+        id: {type: integer}
+        kind: {type: string, enum: [proposal, applied_change, experiment, note]}
+        status: {type: string, description: One of the kind's statuses}
+        title: {type: string, maxLength: 200}
+        body: {type: string, maxLength: 16000}
+        agent: {type: string, maxLength: 64}
+        subject_type: {type: string, nullable: true, maxLength: 40}
+        subject_ref: {type: string, nullable: true, maxLength: 64}
+        related_id: {type: integer, nullable: true}
+        tags: {type: array, maxItems: 20, items: {type: string, maxLength: 40}}
+        hypothesis: {type: string, nullable: true, maxLength: 4000}
+        metric: {type: string, nullable: true, maxLength: 64}
+        expected: {type: string, nullable: true, maxLength: 200}
+        horizon_days: {type: integer, nullable: true, minimum: 1, maximum: 365}
+        outcome: {type: string, nullable: true, maxLength: 16000}
+        revenue: {type: number, nullable: true}
+        currency: {type: string, nullable: true, pattern: "^[A-Z]{3}$"}
+        revenue_state: {type: string, nullable: true, enum: [provisional, confirmed, null]}
+        occurred_at: {type: integer}
+        ends_at: {type: integer, nullable: true}
+        confirm_from: {type: integer, nullable: true, description: When provisional revenue can be confirmed}
+        confirm_by: {type: integer, nullable: true}
+        created_at: {type: integer}
+        updated_at: {type: integer}
+    ReferralSettingsBody:
+      type: object
+      additionalProperties: false
+      properties:
+        emit_token: {type: boolean}
+        ledger_enabled: {type: boolean}
+        witness_url: {type: string, nullable: true}
+        witness_public_key: {type: string, nullable: true, description: Base64 Ed25519 public key}
+        registry_open: {type: boolean}
+        registry_url: {type: string, nullable: true}
+    ReferralSettings:
+      type: object
+      properties:
+        referrer_id: {type: string, nullable: true}
+        emit_token: {type: boolean}
+        ledger_enabled: {type: boolean}
+        witness_url: {type: string, nullable: true}
+        witness_public_key: {type: string, nullable: true}
+        registry_open: {type: boolean}
+        registry_url: {type: string, nullable: true}
+    ReferralKeyDocument:
+      type: object
+      properties:
+        v: {type: integer}
+        referrer: {type: string}
+        receipt_endpoint: {type: string}
+        keys:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              alg: {type: string}
+              public: {type: string}
+              from: {type: integer}
+              until: {type: integer, nullable: true}
+              revoked: {type: boolean}
+              handover: {type: object, nullable: true}
+    ReferralLedger:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        entries: {type: integer}
+        head: {type: string}
+        started_at: {type: integer, nullable: true}
+        signed: {type: object, nullable: true, properties: {entry: {type: integer}, at: {type: integer}}}
+        witnessed: {type: object, nullable: true, properties: {entry: {type: integer}, at: {type: integer}}}
+    ReferralLedgerCheck:
+      type: object
+      properties:
+        intact: {type: boolean}
+        entries: {type: integer, description: Entries that follow one another from the first}
+        head: {type: string}
+        checkpoints: {type: integer}
+        records: {type: integer}
+        problems: {type: array, items: {type: string}}
+    ReferralClick:
+      type: object
+      properties:
+        click_id: {type: integer}
+        token: {type: string, nullable: true}
+        record: {type: string}
+        nonce: {type: string}
+        commitment: {type: string}
+        ledger_entry: {type: integer, nullable: true}
+        receipts: {type: array, items: {$ref: "#/components/schemas/ReferralReceipt"}}
+        conversions:
+          type: array
+          items:
+            type: object
+            properties:
+              conv_id: {type: integer}
+              payout: {type: number}
+              currency: {type: string, nullable: true}
+              source: {type: string, nullable: true}
+              conv_time: {type: integer}
+        acks: {type: array, items: {$ref: "#/components/schemas/ReferralReceipt"}}
+    ReferralClaimBody:
+      type: object
+      additionalProperties: false
+      required: [merchant, time_from, time_to, campaign_ids]
+      properties:
+        merchant: {type: string, description: The merchant's lower-case domain}
+        time_from: {oneOf: [{type: integer}, {type: string}]}
+        time_to: {oneOf: [{type: integer}, {type: string}], description: At least 10 minutes ago}
+        campaign_ids: {type: array, minItems: 1, maxItems: 100, items: {type: integer}}
+        include_excluded: {type: boolean, default: false}
+    ReferralClaim:
+      type: object
+      properties:
+        claim_id: {type: integer}
+        merchant: {type: string}
+        from: {type: integer}
+        to: {type: integer}
+        clicks: {type: integer}
+        issued_at: {type: integer}
+        clicks_without_record: {type: integer, description: On the answer that made it}
+        document: {type: object, description: "The signed envelope: payloadType, payload (base64) and signatures"}
+    ReferralReceipt:
+      type: object
+      properties:
+        document_id: {type: integer}
+        click_id: {type: integer}
+        kind: {type: string, enum: [receipt, ack]}
+        merchant: {type: string}
+        amount: {type: number, nullable: true}
+        currency: {type: string, nullable: true}
+        rule: {type: string, nullable: true, description: Why the merchant credited this token}
+        occurred_at: {type: integer}
+        received_at: {type: integer}
+        document: {type: object, description: "The signed envelope: payloadType, payload (base64) and signatures"}
+    ReferrerEntry:
+      type: object
+      properties:
+        referrer: {type: string}
+        domain: {type: string}
+        source: {type: string, description: "On resolve: this install, or the registry that answered"}
+        registered_at: {type: integer}
+        checked_at: {type: integer}
+        document: {$ref: "#/components/schemas/ReferralKeyDocument"}
     FatigueLearning:
       type: object
       description: >-

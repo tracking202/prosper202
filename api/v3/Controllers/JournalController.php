@@ -79,7 +79,7 @@ final class JournalController
         $offset = QueryInt::param($params, 'offset', 0, 0, 1000000, 'entries to pass over');
         $found = $this->journal->search($this->userId, $filter, $limit + 1, $offset);
 
-        return ['data' => array_slice($found, 0, $limit), 'pagination' => ['limit' => $limit, 'offset' => $offset, 'has_more' => count($found) > $limit]];
+        return ['data' => array_slice($found, 0, $limit), 'truncated' => count($found) > $limit, 'pagination' => ['limit' => $limit, 'offset' => $offset]];
     }
 
     /** @return array<string, mixed> */

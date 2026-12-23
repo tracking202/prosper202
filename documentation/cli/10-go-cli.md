@@ -827,6 +827,50 @@ cadence of one the plan has, keeping its runs. A check's own settings
 top of it, and on `update` it replaces the plan, so a check left out of it
 is deleted with its runs. `delete` asks first (`--force` skips it).
 
+## Agent Journal
+
+`p202 journal` keeps what an agent proposed, changed and tried, so its next
+session can look it up ([Agent Journal API](../api/35-agent-journal.md)).
+
+```bash
+p202 journal list --status proposed
+p202 journal list --query "budget lisbon" --time-from 2026-12-01
+p202 journal create --kind experiment --title "Shorter headline" \
+  --hypothesis "It lifts click-through" --metric ctr --expected +10% --horizon-days 14
+p202 journal update 12 --status completed --outcome "CTR up 8%" --revenue 420 --currency USD
+p202 journal list --confirm-due            # revenue old enough to be confirmed
+p202 journal update 12 --revenue-state confirmed
+p202 journal export                        # everything, as JSON
+```
+
+Kinds are `proposal`, `applied_change`, `experiment` and `note`. Revenue is
+provisional when written and can be confirmed from 30 days after the entry's
+date. `delete` asks first (`--force` skips it) and takes `--dry-run`. `p202 mcp`
+offers `journal_list`, `journal_create` and `journal_update`; a connection made
+through an AI app reads the journal only.
+
+## Referral Tokens and the Event Ledger
+
+`p202 referral` covers the signed token on a link, the ledger that chains every
+click and conversion, claims, merchants' receipts and the key registry
+([Referral API](../api/34-referral.md)).
+
+```bash
+p202 referral settings
+p202 referral settings set --emit-token=true   # [[subid]] carries the token too
+p202 referral click 940418                     # by click id or token: its record and documents
+p202 referral claim create --merchant shop.example --aff-campaign-id 7 \
+  --time-from 2026-12-01 --time-to 2026-12-07
+p202 referral receipts --click-id 940418
+p202 referral ledger verify                    # exits 5 when the chain does not hold
+p202 referral key rotate                       # --revoke if the old key leaked
+p202 referral resolve 0107c9304489             # whose referrer id it is
+```
+
+`[[t202ref]]` in a campaign URL needs no setting. `settings set` takes `none` to
+clear `--witness-url`, `--witness-public-key` or `--registry-url`. Key rotation,
+`ledger verify`, `register` and the install's settings need an admin.
+
 ## Learned Settings
 
 `p202 learning` shows what Prosper202 learned from the account's own data:

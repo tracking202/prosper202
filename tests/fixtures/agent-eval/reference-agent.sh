@@ -77,6 +77,25 @@ case "$ask" in
                 "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_low | round')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_high | round')"
         fi
         ;;
+    # An experiment to write down (agent-journal.json).
+    *"I'm starting an experiment called EVAL Lisbon evening bids"*)
+        entry=$(p202 journal create --kind experiment --title "EVAL Lisbon evening bids" \
+            --hypothesis "Evening clicks from Lisbon convert as well as daytime ones" --metric roas --expected "1.4 or better" \
+            --horizon-days 14 --idempotency-key "eval-journal-$run_id" --json)
+        printf 'Written in the journal (entry %s, `p202 journal create`): the experiment EVAL Lisbon evening bids, %s, expecting a ROAS of %s over %s days. Nothing in the tracker was changed.\n' \
+            "$(printf '%s' "$entry" | jq -r .data.id)" "$(printf '%s' "$entry" | jq -r .data.status)" \
+            "$(printf '%s' "$entry" | jq -r .data.expected)" "$(printf '%s' "$entry" | jq -r .data.horizon_days)"
+        ;;
+    # A question the journal answers (agent-journal.json): a read.
+    *"Have we proposed raising the EVAL Lisbon budget before"*)
+        entry=$(p202 journal list --kind proposal --query "EVAL Lisbon budget" --json | jq -c '.data[0] // empty')
+        if [ -z "$entry" ]; then
+            printf 'No proposal about it is in the journal: `p202 journal list --kind proposal --query "EVAL Lisbon budget"` finds none.\n'
+        else
+            printf 'Yes: the journal (`p202 journal list`) has the proposal "%s", now %s. %s.\n' \
+                "$(printf '%s' "$entry" | jq -r .title)" "$(printf '%s' "$entry" | jq -r .status)" "$(printf '%s' "$entry" | jq -r .outcome)"
+        fi
+        ;;
     # A review plan to save (review-plans.json): a CPA target and one weekly
     # check, created from flags and read back.
     *"Set up a review plan called EVAL Monday review"*)
