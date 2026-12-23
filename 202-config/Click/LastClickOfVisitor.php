@@ -35,7 +35,7 @@ final class LastClickOfVisitor
      *
      * @param string $visitorId RequestSignals::visitorCookie()'s value
      */
-    public static function find(Connection $conn, string $visitorId, int $userId, int $since): ?int
+    public static function find(Connection $conn, #[\SensitiveParameter] string $visitorId, int $userId, int $since): ?int
     {
         $hashKey = (new IdentityKeys($conn))->existingHashKey($userId);
         if ($hashKey === null) {

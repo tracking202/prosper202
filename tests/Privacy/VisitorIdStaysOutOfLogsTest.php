@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Privacy;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\PostbackQueue\Receipt;
 use Tests\Support\SourceScan;
 
 /**
@@ -21,12 +23,16 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
     private const READERS = [
         '202-config/Identity/ClickIdentity.php' => 'the click\'s signal',
         '202-config/connect2.php' => 'whether its visitor withdrew',
+        '202-config/static-endpoint-helpers.php' => 'which click a pixel that names none credits (LastClickOfVisitor hashes it)',
         'tracking202/static/privacy.php' => 'the visitor\'s own page',
     ];
 
     /** The names the raw value has where it is held; elsewhere they may mean another thing. */
     private const NAMES = ['$visitorId', '$vid', '$held', 'cookieValue', 'lostCookie'];
-    private const HELD_IN = ['202-config/Identity/', '202-config/Privacy/', '202-config/connect2.php', 'tracking202/static/', 'tracking202/redirect/'];
+    private const HELD_IN = [
+        '202-config/Identity/', '202-config/Privacy/', '202-config/connect2.php',
+        '202-config/static-endpoint-helpers.php', '202-config/Click/LastClickOfVisitor.php', 'tracking202/static/', 'tracking202/redirect/',
+    ];
 
     private const SINKS = [
         'error_log', 'prosper_log', 'trigger_error', 'syslog', 'file_put_contents', 'fwrite', 'fputs', 'fputcsv', 'header', 'print_r',
@@ -78,6 +84,26 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
             $marked += $safe;
         }
         self::assertGreaterThan(10, $marked);
+    }
+
+    /** 202_postback_queue keeps a postback until it is recorded, and for a day after. */
+    public function testAQueuedPostbackKeepsNoVisitorId(): void
+    {
+        $id = str_repeat('a', 32);
+        $receipt = Receipt::of(
+            ['click_id' => 7, 'user_id' => 1, 'conv_time' => 1700000000, 'once_per_click' => true],
+            MatchMethod::CLICK_ID,
+            '',
+            false,
+            '',
+            '',
+            [],
+            [],
+            ['subid' => '7', 'p202vid' => $id, 'p202lpid' => $id, 'cust' => 'c-1', 'p202_consent' => '1']
+        );
+        self::assertNotNull($receipt);
+        self::assertStringNotContainsString($id, (string) $receipt->encode());
+        self::assertSame(['cust' => 'c-1', 'p202_consent' => '1'], $receipt->identity);
     }
 
     /** @return iterable<string, array{int, string}> */

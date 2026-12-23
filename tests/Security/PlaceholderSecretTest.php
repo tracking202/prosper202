@@ -80,6 +80,9 @@ final class PlaceholderSecretTest extends TestCase
         $asks = strpos($source, 'PlaceholderSecret::installRefusal(');
         self::assertNotFalse($asks);
         self::assertMatchesRegularExpression('/if \(\$csrf_ok && \$placeholder === null && /', $source);
-        self::assertLessThan(strpos($source, '->install_databases()'), $asks);
+        $makes = strpos($source, 'InstallSchema::createOwner(');
+        self::assertNotFalse($makes);
+        self::assertGreaterThan($asks, $makes);
+        self::assertSame($makes, strpos($source, 'InstallSchema::'), 'the first thing made');
     }
 }
