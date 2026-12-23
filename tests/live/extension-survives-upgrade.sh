@@ -19,7 +19,9 @@
 #      pages), clicks are still recorded, and a version made for it starts it
 #      again with the same credentials;
 #   5. it is uninstalled: the service is told and deletes its records, and
-#      the key is refused.
+#      the key is refused;
+#   6. My Account > Extensions installs, turns on and removes an unsigned one
+#      by its own forms.
 #
 # With a Playwright and a Chromium (tests/browser/README.md says where they
 # are looked for) the frames are also opened in a browser; without, that part
@@ -354,6 +356,34 @@ eq "$(counted)" 0 "and has deleted them"
 eq "$(as_extension /extensions/self)" 401 "its key is refused"
 eq "$(Q 'SELECT CONCAT((SELECT COUNT(*) FROM 202_extensions), (SELECT COUNT(*) FROM 202_ltv_webhooks), (SELECT COUNT(*) FROM 202_extension_versions))')" 000 "nothing of it is left but the log"
 eq "$(Q "SELECT COUNT(*) FROM 202_clicks")" 5 "and every click is still there"
+
+say "6. the same from My Account > Extensions, unsigned"
+PAGE_URL="$BASE/202-account/extensions.php"
+extensions_page() { curl -s -b jar -c jar "$PAGE_URL${1:-}" -o page.html; TOKEN_FIELD=$(grep -o 'name="token" value="[^"]*"' page.html | head -1 | sed 's/.*value="//; s/"$//'); }
+act() { # name=value...; the answer to page.html, its status to stdout
+    local fields=(--data-urlencode "token=$TOKEN_FIELD") field
+    for field in "$@"; do fields+=(--data-urlencode "$field"); done
+    curl -s -b jar -c jar -o page.html -w '%{http_code}' "${fields[@]}" "$PAGE_URL"
+}
+sign_in >/dev/null
+extensions_page
+curl -s -b jar -c jar -o page.html --form-string "token=$TOKEN_FIELD" --form-string action=review -F "manifest=@four.json;type=application/json" "$PAGE_URL"
+like "$(cat page.html)" 'conversions:read' "the page shows what the manifest asks for"
+MANIFEST_FIELD=$(grep -o 'name="manifest_b64" value="[^"]*"' page.html | sed 's/.*value="//; s/"$//')
+eq "$(printf '%s' "$MANIFEST_FIELD" | base64 -d | cmp - four.json && echo same)" same "and carries the file as it is"
+act action=install extension= "manifest_b64=$MANIFEST_FIELD" 'grant[]=conversions:read' >/dev/null
+like "$(cat page.html)" 'acknowledge_unsigned' "an unsigned one is refused without the acknowledgement"
+extensions_page
+eq "$(TOKEN_FIELD=wrong act action=install extension= "manifest_b64=$MANIFEST_FIELD" 'grant[]=conversions:read' acknowledge_unsigned=1)/$(Q 'SELECT COUNT(*) FROM 202_extensions')" 200/0 "and a form without the page's token installs nothing"
+eq "$(act action=install extension= "manifest_b64=$MANIFEST_FIELD" 'grant[]=conversions:read' acknowledge_unsigned=1)" 303 "with it, it is installed"
+extensions_page "?extension=$ID"
+like "$(cat page.html)" '>unsigned<' "and labelled unsigned"
+eq "$(act action=activate "extension=$ID")" 200 "it is turned on"
+EXT_KEY=$(grep -oE 'ext_[A-Za-z0-9_-]{20,}' page.html | head -1)
+eq "$(as_extension /extensions/self)/$(as_extension /campaigns)" 200/403 "the key the page shows works, for what was ticked and nothing else"
+extensions_page "?extension=$ID"
+eq "$(grep -cF "$EXT_KEY" page.html)" 0 "and is not shown again"
+eq "$(act action=uninstall "extension=$ID" force=1)/$(Q 'SELECT COUNT(*) FROM 202_extensions')" 303/0 "it is uninstalled"
 grep -E 'PHP (Fatal|Warning|Deprecated|Notice)' site-run/php-server.log > php.err
 eq "$(wc -l < php.err | tr -d ' ')" 0 "the server logged no PHP error$(head -c 300 php.err)"
 
