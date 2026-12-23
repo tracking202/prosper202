@@ -9,6 +9,8 @@ import (
 
 	"p202/internal/api"
 	"p202/internal/output"
+
+	"github.com/spf13/cobra"
 )
 
 // renderOpts builds output.Opts from the global output flags.
@@ -52,6 +54,17 @@ func render(data []byte) error {
 		}
 	}
 	return nil
+}
+
+// noteTableMoney says, under a table a command drew from data in a shape of
+// its own, what render says under data itself: the revenue its amounts leave out.
+func noteTableMoney(cmd *cobra.Command, data, table []byte) {
+	if quietOutput || bytes.Equal(data, table) {
+		return
+	}
+	if note := otherCurrenciesNote(data); note != "" {
+		noteForPeople(cmd, "Note: "+note)
+	}
 }
 
 // unmatchedConversionsNote is what a table says under a summary whose window
