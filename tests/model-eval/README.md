@@ -37,14 +37,16 @@ These have defaults:
 | --- | --- | --- |
 | `MODEL_EVAL_PULL_REQUESTS` | off | `on` runs 6 tuning cases, capped at $1, on pull requests from branches of this repository that touch `go-cli/cmd/`. A fork's pull request never runs. |
 | `MODEL_EVAL_ANTHROPIC_MODEL` | `claude-opus-5-6` | |
-| `MODEL_EVAL_OPENAI_MODEL` | `gpt-5.6-terra` | later OpenAI models take tool calls only through another API |
+| `MODEL_EVAL_OPENAI_MODEL` | `gpt-5.6-terra` | GPT-6 Astra and the GPT-6.1 models take tool calls only through another API |
 | `MODEL_EVAL_OPENAI_BASE_URL` | `https://api.openai.com/v1` | any endpoint that speaks chat completions with tools |
 | `MODEL_EVAL_OPENAI_REASONING_EFFORT` | `none` at OpenAI, not sent elsewhere | GPT-5.6 takes tools here only with `none` |
 | `MODEL_EVAL_ANTHROPIC_PRICES`, `MODEL_EVAL_OPENAI_PRICES` | from the table in `main.go` | `input,output,cache read,cache write` in dollars per million tokens. Needed for a model the table does not have: without a price there is no cap. |
 
-Claude Opus 5.6 needs an organization with 30-day data retention; one with
-zero retention sets `MODEL_EVAL_ANTHROPIC_MODEL` to `claude-opus-5-5`. The families are not comparable with each other: one
-reasons before it answers and the other does not. Compare each with itself.
+An organization with zero data retention may be refused Claude Opus 5.6 (HTTP
+400) and can set `MODEL_EVAL_ANTHROPIC_MODEL` to `claude-opus-5-5`; one with
+standard retention needs nothing. The families are not comparable with each
+other: one reasons before it answers and the other does not. Compare each with
+itself.
 
 ## What it costs
 

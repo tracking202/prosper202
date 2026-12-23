@@ -74,7 +74,7 @@ var knownModels = map[string]map[string]Prices{
 
 const (
 	defaultAnthropicModel = "claude-opus-5-6"
-	// The models after GPT-5.6 take tool calls only through another API, and
+	// GPT-6 Astra and GPT-6.1 take tool calls only through another API, and
 	// GPT-5.6 takes them here only with its reasoning off.
 	defaultOpenAIModel = "gpt-5.6-terra"
 	openAIBaseURL      = "https://api.openai.com/v1"
