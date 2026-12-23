@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Redirect;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Which click a request with a refusal behind it is taken for, through the
+ * real endpoints served by `php -S` over the integration job's
+ * 202-config.php: no click guessed by an address one was refused from, none
+ * from a cookie of a visitor who refuses, and a stored refusal only of a
+ * click the visitor named. Every visitor here has one address, and is told
+ * from the others by the cookies sent.
+ *
+ * @group integration
+ */
+final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const OWNER = 7751;
+    /** Its offer is https://shop.example/a?s=[[subid]]; OTHER_CAMPAIGN's is /b. */
+    private const CAMPAIGN = 7761;
+    private const OTHER_CAMPAIGN = 7762;
+    private const LINK = 7771;
+    private const ROTATOR_LINK = 7772;
+    private const URL_ROTATOR_LINK = 7773;
+    /** Sends c1=b to OTHER_CAMPAIGN and everyone else to CAMPAIGN. */
+    private const ROTATOR = 7781;
+    /** Its default is https://shop.example/url?s=[[subid]], of no campaign. */
+    private const URL_ROTATOR = 7782;
+    private const SIMPLE_PAGE = 7791;
+    private const ADVANCED_PAGE = 7792;
+    private const PUBLIC = 100000;
+    private const CLICK_TABLES = ['202_click_consent_refusals', '202_conversion_logs', '202_clicks_record', '202_clicks_site',
+        '202_clicks_advance', '202_clicks_tracking', '202_clicks_variable', '202_clicks_rotator', '202_google',
+        '202_click_latest_visits', '202_clicks_visitor'];
+
+    /** @var resource|null */
+    private static $server = null;
+    private static string $base = '';
+    private static string $log = '';
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!self::connectScratch()) {
+            return;
+        }
+        $root = dirname(__DIR__, 2);
+        if (!is_file($root . '/202-config.php')) {
+            self::$db = null;
+
+            return;
+        }
+        self::seed();
+
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $name = (string) stream_socket_get_name($probe, false);
+        $port = (int) substr($name, strrpos($name, ':') + 1);
+        fclose($probe);
+        self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
+        self::$server = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
+                '-S', "127.0.0.1:$port", '-t', $root],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes
+        );
+        self::$base = "http://127.0.0.1:$port";
+        for ($i = 0; $i < 50; $i++) {
+            $socket = @fsockopen('127.0.0.1', $port);
+            if ($socket !== false) {
+                fclose($socket);
+                break;
+            }
+            usleep(100000);
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (is_resource(self::$server)) {
+            proc_terminate(self::$server);
+            proc_close(self::$server);
+        }
+        if (self::$log !== '') {
+            @unlink(self::$log);
+        }
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+            self::$db = null;
+        }
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+        if (self::$base === '') {
+            self::fail('the endpoints could not be served');
+        }
+        self::forgetClicks();
+    }
+
+    private static function forgetClicks(): void
+    {
+        foreach (self::CLICK_TABLES as $table) {
+            self::q("DELETE FROM $table WHERE click_id IN (SELECT click_id FROM 202_clicks WHERE user_id = " . self::OWNER . ')');
+        }
+        foreach (['202_clicks_spy', '202_clicks', '202_last_ips'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::OWNER);
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        self::forgetClicks();
+        $rotators = self::ROTATOR . ', ' . self::URL_ROTATOR;
+        foreach (['202_rotator_rules_criteria', '202_rotator_rules_redirects'] as $table) {
+            self::q("DELETE FROM $table WHERE rule_id IN (SELECT id FROM 202_rotator_rules WHERE rotator_id IN ($rotators))");
+        }
+        self::q("DELETE FROM 202_rotator_rules WHERE rotator_id IN ($rotators)");
+        self::q("DELETE FROM 202_rotators WHERE id IN ($rotators)");
+        foreach (['202_trackers', '202_landing_pages', '202_aff_campaigns', '202_users_pref', '202_postback_auth', '202_users'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::OWNER);
+        }
+    }
+
+    private static function seed(): void
+    {
+        self::cleanUp();
+        self::user(self::OWNER);
+        self::postbackAuthOff(self::OWNER);
+        self::row('202_users_pref', [
+            'user_id' => self::OWNER, 'user_pref_privacy' => 'disabled', 'user_keyword_searched_or_bidded' => 'bidded',
+            'user_pref_same_ip_fallback' => 1,
+        ]);
+        foreach ([self::CAMPAIGN => 'a', self::OTHER_CAMPAIGN => 'b'] as $campaign => $offer) {
+            self::row('202_aff_campaigns', [
+                'aff_campaign_id' => $campaign, 'aff_campaign_id_public' => $campaign + self::PUBLIC,
+                'user_id' => self::OWNER, 'aff_network_id' => 0, 'aff_campaign_name' => $offer,
+                'aff_campaign_url' => "https://shop.example/$offer?s=[[subid]]", 'aff_campaign_cloaking' => 0,
+                'aff_campaign_payout' => 5, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
+            ]);
+        }
+        foreach ([self::SIMPLE_PAGE => 0, self::ADVANCED_PAGE => 1] as $page => $type) {
+            self::row('202_landing_pages', [
+                'landing_page_id' => $page, 'user_id' => self::OWNER, 'landing_page_id_public' => $page + self::PUBLIC,
+                'aff_campaign_id' => $type === 0 ? self::CAMPAIGN : 0, 'landing_page_nickname' => "page $page",
+                'landing_page_url' => "https://pages.example/$page", 'landing_page_type' => $type,
+                'landing_page_time' => time(),
+            ]);
+        }
+        self::row('202_rotators', [
+            'id' => self::ROTATOR, 'public_id' => self::ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
+            'name' => 'by c1', 'default_url' => null, 'default_campaign' => self::CAMPAIGN, 'default_lp' => null,
+        ]);
+        self::row('202_rotators', [
+            'id' => self::URL_ROTATOR, 'public_id' => self::URL_ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
+            'name' => 'a URL', 'default_url' => 'https://shop.example/url?s=[[subid]]', 'default_campaign' => null, 'default_lp' => null,
+        ]);
+        $rule = self::insert('INSERT INTO 202_rotator_rules SET rotator_id = ' . self::ROTATOR . ", rule_name = 'c1', splittest = 0, status = 1");
+        self::row('202_rotator_rules_criteria', [
+            'rotator_id' => self::ROTATOR, 'rule_id' => $rule, 'type' => 'c1', 'statement' => 'is', 'value' => 'b',
+        ]);
+        self::row('202_rotator_rules_redirects', ['rule_id' => $rule, 'redirect_campaign' => self::OTHER_CAMPAIGN, 'weight' => '0', 'name' => 'b']);
+        foreach ([self::LINK => [self::CAMPAIGN, 0], self::ROTATOR_LINK => [0, self::ROTATOR],
+            self::URL_ROTATOR_LINK => [0, self::URL_ROTATOR]] as $tracker => [$campaign, $rotator]) {
+            self::row('202_trackers', [
+                'tracker_id' => $tracker, 'user_id' => self::OWNER, 'tracker_id_public' => $tracker + self::PUBLIC,
+                'aff_campaign_id' => $campaign, 'text_ad_id' => 0, 'ppc_account_id' => 0,
+                'landing_page_id' => 0, 'rotator_id' => $rotator, 'click_cloaking' => 0, 'tracker_time' => time(),
+            ]);
+        }
+    }
+
+    /**
+     * @param array<string, int|string> $cookies the visitor's
+     * @param list<string> $headers
+     * @return array{status: int, to: string, set: array<string, ?string>, body: string} `to` is where the
+     *         answer sends them, `set` each cookie it sets, null for one it removes
+     */
+    private function visit(string $path, array $cookies = [], array $headers = [], ?string $post = null): array
+    {
+        $ch = curl_init(self::$base . '/tracking202/' . $path);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36',
+            CURLOPT_HTTPHEADER => $cookies === [] ? $headers : [...$headers, 'Cookie: ' . http_build_query($cookies, '', '; ')]]);
+        if ($post !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
+        }
+        $out = (string) curl_exec($ch);
+        $head = substr($out, 0, (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE));
+        preg_match_all('~^Set-Cookie:\s*([^=\s]+)=([^;\r\n]*)([^\r\n]*)~mi', $head, $m, PREG_SET_ORDER);
+        $set = [];
+        foreach ($m as [, $name, $value, $attributes]) {
+            $set[$name] = stripos($attributes, 'max-age=0') !== false ? null : urldecode($value);
+        }
+
+        return [
+            'status' => (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE),
+            'to' => preg_match('~^Location:\s*(\S+)~mi', $head, $to) === 1 ? $to[1] : '',
+            'set' => $set,
+            'body' => substr($out, strlen($head)),
+        ];
+    }
+
+    /**
+     * A visitor's click through the campaign's link.
+     *
+     * @return array{int, array<string, string>} the click, and the cookies they hold after it
+     */
+    private function click(string $query = ''): array
+    {
+        $answer = $this->visit('redirect/dl.php?t202id=' . (self::LINK + self::PUBLIC) . $query);
+        $click = self::latest();
+        self::assertSame("https://shop.example/a?s=$click", $answer['to'], (string) file_get_contents(self::$log));
+
+        return [$click, array_filter($answer['set'], 'is_string')];
+    }
+
+    private static function latest(): int
+    {
+        return (int) self::$db->query('SELECT MAX(click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER)->fetch_row()[0];
+    }
+
+    /** @return list<array{int, string, int}> each conversion's click, how it was found, and whether consent was withheld */
+    private static function conversions(): array
+    {
+        return array_map(
+            static fn (array $row): array => [(int) $row[0], (string) $row[1], (int) $row[2]],
+            self::$db->query('SELECT click_id, match_method, consent_withheld FROM 202_conversion_logs WHERE user_id = '
+                . self::OWNER . ' ORDER BY conv_id')->fetch_all()
+        );
+    }
+
+    /** @return iterable<string, array{string}> the pixels, naming no click */
+    public static function pixels(): iterable
+    {
+        yield 'gpx.php' => ['gpx.php?amount=5&cid=' . self::CAMPAIGN];
+        yield 'upx.php' => ['upx.php?amount=5&cid=' . self::CAMPAIGN];
+        yield 'px.php' => ['px.php?acip=' . (self::CAMPAIGN + self::PUBLIC)];
+    }
+
+    private function fire(string $pixel): void
+    {
+        $this->visit('static/' . $pixel);
+        // The pixel records after its image; the server takes one request at a time.
+        $this->visit('static/ipx.php');
+    }
+
+    /** @dataProvider pixels */
+    public function testAPixelTakesNoClickByAnAddressOneWasRefusedFrom(string $pixel): void
+    {
+        [$click] = $this->click();
+        $this->fire($pixel);
+        self::assertSame([[$click, 'same_ip', 0]], self::conversions(), 'nobody refused: the latest click from the address');
+
+        self::forgetClicks();
+        $this->click('&p202_consent=0');
+        $this->fire($pixel);
+        self::assertSame([], self::conversions(), 'the refused click');
+
+        $this->click();
+        $this->fire($pixel);
+        self::assertSame([], self::conversions(), 'nor a stranger\'s later one, whose sale it may not be');
+    }
+}

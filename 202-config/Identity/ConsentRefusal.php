@@ -166,7 +166,7 @@ final class ConsentRefusal
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */
-    private static function tableMissing(\Throwable $e): bool
+    public static function tableMissing(\Throwable $e): bool
     {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             if (

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Database\Connection;
+use Prosper202\Identity\ConsentRefusal;
 
 /**
  * "This visitor's last click": the fallback a pixel or redirect uses when the
@@ -30,8 +31,11 @@ use Prosper202\Database\Connection;
  * under privacy at all. Now a masked address answers only when one click in
  * the window matches it, which no neighbour can share; two or more are
  * nobody's to choose between, and the miss is logged (CLAUDE.md #17, #30).
- * The conversion pixels no longer ask for a visitor held back
- * (p202SameIpFallbackClick()); off.php and rtr.php still do.
+ *
+ * An address says who asks no better than that, so while one of the
+ * account's clicks from it in the window has a standing refusal
+ * (ConsentRefusal) there is no guess for anyone there: the visitor asking
+ * may be the one who refused.
  */
 final class LastClickFromAddress
 {
@@ -41,7 +45,8 @@ final class LastClickFromAddress
 
     /**
      * The visitor's most recent click for $userId since $since (a unix time),
-     * or null when there is none. $masked says $address is a masked one
+     * or null when there is none, or a click from the address was refused
+     * since, or whether one was cannot be read. $masked says $address is a masked one
      * (p202StoredVisitorIp() under privacy: pass !trackingEnabled()); then a
      * click is answered only when it is the one click in the window. Its
      * ppc_account_id is its first visit's (FirstVisit), the traffic source a
@@ -57,19 +62,25 @@ final class LastClickFromAddress
             return null;
         }
 
-        $in = implode(',', array_fill(0, count($ipIds), '?'));
-        $stmt = $conn->prepareRead(
-            // A re-click gives a click another 202_clicks row: one click, not two.
-            'SELECT c.click_id, MAX(a.keyword_id) AS keyword_id, MAX(r.click_id_public) AS click_id_public'
-            . ' FROM 202_clicks_advance AS a'
-            . ' INNER JOIN 202_clicks AS c ON (c.click_id = a.click_id)'
-            . ' LEFT JOIN 202_clicks_record AS r ON (r.click_id = c.click_id)'
-            . ' WHERE a.ip_id IN (' . $in . ') AND c.user_id = ? AND c.click_time >= ?'
-            . ' GROUP BY c.click_id ORDER BY c.click_id DESC LIMIT 2'
-        );
-        $conn->bind($stmt, str_repeat('i', count($ipIds)) . 'ii', [...$ipIds, $userId, $since]);
-        $rows = $conn->fetchAll($stmt);
+        try {
+            $rows = self::latest($conn, $ipIds, $userId, $since, true);
+        } catch (\Throwable $e) {
+            // Without the refusals, a failure of the clicks' own read is still the caller's.
+            $rows = self::latest($conn, $ipIds, $userId, $since, false);
+            if (!ConsentRefusal::tableMissing($e)) {
+                error_log('p202 last click by address: whether a click of account ' . $userId
+                    . ' was refused could not be read, so none is taken by the address: ' . $e->getMessage());
+
+                return null;
+            }
+        }
         if ($rows === []) {
+            return null;
+        }
+        if ((int) ($rows[0]['refused'] ?? 0) !== 0) {
+            error_log('p202 last click by address: a visitor at this address refused consent on one of account '
+                . $userId . '\'s clicks since ' . $since . ', so none is taken by the address');
+
             return null;
         }
         if ($masked && count($rows) > 1) {
@@ -97,5 +108,41 @@ final class LastClickFromAddress
             'click_id_public' => (string) ($row['click_id_public'] ?? ''),
             'keyword_id' => (int) ($row['keyword_id'] ?? 0),
         ];
+    }
+
+    /**
+     * $userId's two latest clicks from the address since $since, each with
+     * whether any click it had from there since was refused ($refusals; asked of
+     * the primary, since a refusal stored moments ago may not be on a replica).
+     *
+     * @param list<int> $ipIds
+     * @return list<array<string, mixed>>
+     */
+    private static function latest(Connection $conn, array $ipIds, int $userId, int $since, bool $refusals): array
+    {
+        $in = implode(',', array_fill(0, count($ipIds), '?'));
+        // STRAIGHT_JOIN: MariaDB otherwise reads every refusal of the install, and
+        // each click is looked for in every week's partition before its refusal.
+        $refused = $refusals ? ', EXISTS (SELECT 1 FROM 202_clicks_advance AS ra'
+            . ' STRAIGHT_JOIN 202_click_consent_refusals AS cr ON (cr.click_id = ra.click_id)'
+            . ' STRAIGHT_JOIN 202_clicks AS rc ON (rc.click_id = ra.click_id)'
+            . ' WHERE ra.ip_id IN (' . $in . ') AND rc.user_id = ? AND rc.click_time >= ?) AS refused' : '';
+        $stmt = $conn->prepareWrite(
+            // A re-click gives a click another 202_clicks row: one click, not two.
+            'SELECT c.click_id, MAX(a.keyword_id) AS keyword_id, MAX(r.click_id_public) AS click_id_public' . $refused
+            . ' FROM 202_clicks_advance AS a'
+            . ' INNER JOIN 202_clicks AS c ON (c.click_id = a.click_id)'
+            . ' LEFT JOIN 202_clicks_record AS r ON (r.click_id = c.click_id)'
+            . ' WHERE a.ip_id IN (' . $in . ') AND c.user_id = ? AND c.click_time >= ?'
+            . ' GROUP BY c.click_id ORDER BY c.click_id DESC LIMIT 2'
+        );
+        $values = [...$ipIds, $userId, $since];
+        $conn->bind(
+            $stmt,
+            str_repeat(str_repeat('i', count($values)), $refusals ? 2 : 1),
+            $refusals ? [...$values, ...$values] : $values
+        );
+
+        return $conn->fetchAll($stmt);
     }
 }

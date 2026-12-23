@@ -225,6 +225,76 @@ final class LastClickFromAddressIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The visitor asking may be the one who refused, so nobody at the address
+     * is guessed for, though the latest click there is not the refused one.
+     */
+    public function testARefusedClickFromTheAddressIsNoGuessForAnyoneThere(): void
+    {
+        $find = static fn (string $address, int $since, bool $masked): ?int
+            => LastClickFromAddress::find(self::$conn, $address, self::USER, $since, $masked)['click_id'] ?? null;
+        $month = time() - 30 * 86400;
+        self::assertSame([970001, 970006], [$find('203.0.113.9', $month, false), $find('203.0.113.0', $month, true)]);
+
+        $log = $this->refused(970000, function () use ($find, $month): void {
+            self::assertNull($find('203.0.113.9', $month, false));
+            self::assertSame(970001, $find('203.0.113.9', time() - 5400, false), 'refused before the window');
+            self::assertSame(970004, $find('2001:db8:abcd:12::9', $month, false), 'another address');
+        });
+        self::assertStringContainsString('refused consent on one of account ' . self::USER . "'s clicks", $log);
+        self::assertStringNotContainsString('203.0.113.9', $log);
+
+        $this->refused(970003, function () use ($find, $month): void {
+            self::assertSame(970001, $find('203.0.113.9', $month, false), 'another account\'s click');
+        });
+        $this->refused(970006, function () use ($find, $month): void {
+            self::assertNull($find('203.0.113.0', $month, true), 'by the masked address its click is stored under');
+        });
+    }
+
+    public function testRefusalsThatCannotBeReadAreNoGuessAndAMissingTableIsNoRefusal(): void
+    {
+        $find = static fn (): ?int
+            => LastClickFromAddress::find(self::$conn, '203.0.113.9', self::USER, time() - 86400, false)['click_id'] ?? null;
+        self::q('RENAME TABLE 202_click_consent_refusals TO p202_test_refusals_aside');
+        try {
+            self::assertSame(970001, $find(), 'before the upgrade makes the table');
+            self::q('CREATE TABLE 202_click_consent_refusals (another_column INT)');
+            $log = $this->logOf(static function () use ($find): void {
+                self::assertNull($find());
+            });
+            self::assertStringContainsString('was refused could not be read', $log);
+        } finally {
+            self::$db->query('DROP TABLE IF EXISTS 202_click_consent_refusals');
+            self::q('RENAME TABLE p202_test_refusals_aside TO 202_click_consent_refusals');
+        }
+    }
+
+    /** What is logged while click $click has a standing refusal and $work runs. */
+    private function refused(int $click, callable $work): string
+    {
+        self::q('INSERT INTO 202_click_consent_refusals SET click_id = ' . $click . ', refused_at = 1');
+        try {
+            return $this->logOf($work);
+        } finally {
+            self::q('DELETE FROM 202_click_consent_refusals WHERE click_id = ' . $click);
+        }
+    }
+
+    private function logOf(callable $work): string
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'p202-by-address-');
+        $before = ini_set('error_log', $file);
+        try {
+            $work();
+
+            return (string) file_get_contents($file);
+        } finally {
+            ini_set('error_log', (string) $before);
+            unlink($file);
+        }
+    }
+
     public function testNoClickIsNull(): void
     {
         self::assertNull(LastClickFromAddress::find(self::$conn, '192.0.2.1', self::USER, 0, false));
@@ -241,7 +311,7 @@ final class LastClickFromAddressIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         $ids = implode(',', self::CLICKS);
-        foreach (['202_clicks', '202_clicks_advance', '202_clicks_record'] as $table) {
+        foreach (['202_clicks', '202_clicks_advance', '202_clicks_record', '202_click_consent_refusals'] as $table) {
             self::$db->query("DELETE FROM $table WHERE click_id IN ($ids)");
         }
     }
