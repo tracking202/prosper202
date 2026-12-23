@@ -259,7 +259,7 @@ final class ReferralController
                 $this->userId, $merchant, $from, $to, $campaigns, $payload['include_excluded'] ?? false, $now
             );
         } catch (InvalidDocument $e) {
-            throw new ValidationException('The claim was not signed', [$e->field => $e->getMessage()], $e);
+            throw new ValidationException('The claim was not signed', [$e->field => $e->problem], $e);
         }
 
         return ['data' => $claims->get($this->userId, $made['claim_id']) + ['clicks_without_record' => $made['without_record']]];

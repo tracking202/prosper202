@@ -57,10 +57,6 @@ final class MerchantDocuments
         $subject = $said->orderHash ?? hash('sha256', $said->token->text());
         $hash = hash('sha256', Envelope::signingInput($claims['type'], $payload), true);
 
-        $before = $this->filed($kind, $said->merchant, $subject);
-        if ($before !== null && hash_equals($before, $hash)) {
-            return ['status' => self::ALREADY, 'message' => 'Already filed'];
-        }
         try {
             $merchant = $this->merchants->of($said->merchant, $claims['key_id'], $now);
         } catch (KeysUnavailable $e) {
@@ -73,11 +69,13 @@ final class MerchantDocuments
             || $merchant->open($envelope, $claims['type']) === null) {
             return ['status' => 403, 'message' => 'The document is not signed by a key ' . $said->merchant . ' publishes'];
         }
-        // Said only to the merchant that signed: another's order is not anyone else's to learn of.
+        // From here only the merchant that signed is answered: its order is not anyone else's to learn of.
         $conflict = ['status' => 409, 'message' => $kind === 'receipt'
             ? 'Another receipt for this order is already filed' : 'Another acknowledgement of this token is already filed'];
+        $already = ['status' => self::ALREADY, 'message' => 'Already filed'];
+        $before = $this->filed($kind, $said->merchant, $subject);
         if ($before !== null) {
-            return $conflict;
+            return hash_equals($before, $hash) ? $already : $conflict;
         }
         try {
             $this->store($click['user_id'], $said, $kind, $subject, $hash, $envelope, $now);
@@ -86,8 +84,7 @@ final class MerchantDocuments
                 throw $e;
             }
 
-            return hash_equals((string) $this->filed($kind, $said->merchant, $subject), $hash)
-                ? ['status' => self::ALREADY, 'message' => 'Already filed'] : $conflict;
+            return hash_equals((string) $this->filed($kind, $said->merchant, $subject), $hash) ? $already : $conflict;
         }
 
         return ['status' => self::FILED, 'message' => 'Filed'];

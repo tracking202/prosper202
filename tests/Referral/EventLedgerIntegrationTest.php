@@ -230,7 +230,6 @@ final class EventLedgerIntegrationTest extends TestCase
             'click_id' => $id, 'user_id' => self::USER, 'aff_campaign_id' => 7, 'ppc_account_id' => 3,
             'click_cpc' => $cost, 'click_payout' => '40.00000', 'click_bot' => $bot, 'click_time' => $time,
         ]);
-        self::row('202_click_latest_visits', ['click_id' => $id, 'click_time' => $time]);
     }
 
     private static function conversion(int $clickId, string $amount): int
@@ -255,7 +254,6 @@ final class EventLedgerIntegrationTest extends TestCase
         foreach (['202_clicks', '202_conversion_logs', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
-        self::q('DELETE FROM 202_click_latest_visits WHERE click_id IN (101, 102, 103) OR click_id BETWEEN 5000 AND 6999');
         self::q('DELETE FROM 202_integration_secrets WHERE user_id = 0');
         foreach (['202_referral_keys', '202_ledger_state', '202_ledger_records', '202_ledger_entries', '202_ledger_checkpoints'] as $table) {
             self::q("DELETE FROM $table");

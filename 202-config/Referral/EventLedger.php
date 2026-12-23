@@ -255,11 +255,12 @@ final class EventLedger
             $stmt = $this->conn->prepareWrite(
                 'SELECT l.conv_id, l.click_id, l.user_id, l.conv_time, l.campaign_id, l.click_payout, l.currency, l.payable,'
                 . ' l.source, l.reverses_conv_id FROM 202_conversion_logs l'
-                . ' INNER JOIN 202_click_latest_visits v ON v.click_id = l.click_id'
                 . ' INNER JOIN 202_users u ON u.user_id = l.user_id AND u.user_deleted = 0'
                 . ' LEFT JOIN 202_ledger_records r ON r.click_id = l.click_id AND r.conv_id = l.conv_id'
                 . ' AND r.user_id = l.user_id'
-                . ' WHERE l.conv_id > ? AND r.record_id IS NULL ORDER BY l.conv_id LIMIT ' . self::BATCH
+                . ' WHERE l.conv_id > ? AND r.record_id IS NULL'
+                . ' AND EXISTS (SELECT 1 FROM 202_clicks c WHERE c.click_id = l.click_id AND c.user_id = l.user_id)'
+                . ' ORDER BY l.conv_id LIMIT ' . self::BATCH
             );
             $this->conn->bind($stmt, 'i', [$place]);
             $rows = $this->conn->fetchAll($stmt);

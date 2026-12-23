@@ -70,7 +70,7 @@ final class Claims
         if ($clicks === []) {
             throw new InvalidDocument('time_from', $without > 0
                 ? 'none of the period\'s ' . $without . ' clicks has a ledger record, so there is nothing to sign'
-                : 'the campaigns sent no clicks in the period');
+                : 'the campaigns sent no clicks in the period' . ($withExcluded ? '' : ' that were not bots or filtered (include_excluded takes those too)'));
         }
         $envelope = $this->keys->sign(Envelope::CLAIM, json_encode([
             'v' => 1, 'referrer' => $referrerId, 'merchant' => $merchant, 'from' => $from, 'to' => $to,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Referral;
 
+use Api\V3\Controllers\ConversionsController;
 use Api\V3\Controllers\ReferralController;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
@@ -136,6 +137,7 @@ final class ReferralFlowIntegrationTest extends TestCase
         $receipt = self::receipt($merchant, $token);
         self::assertSame(201, $this->file($receipt)['status']);
         self::assertSame(200, $this->file($receipt)['status'], 'sent again');
+        self::assertSame(403, $this->file(self::receipt(sodium_crypto_sign_keypair(), $token))['status'], 'its words, under another signature');
         self::assertSame(['https://shop.example/.well-known/referral-keys/'], $this->asked, 'the keys are read once');
         self::assertSame(409, $this->file(self::receipt($merchant, $token, ['amount' => '900.00']))['status']);
         $kept = $this->documents()->list(self::USER, 201, null, 10);
@@ -174,6 +176,35 @@ final class ReferralFlowIntegrationTest extends TestCase
         self::q('DELETE FROM 202_referral_merchant_keys');
         self::assertSame(403, $this->file(self::receipt($merchant, $token))['status']);
         self::assertSame('0', self::scalar('SELECT COUNT(*) FROM 202_referral_documents'));
+    }
+
+    public function testAConversionIsWrittenAndFoundByItsToken(): void
+    {
+        [$token] = $this->tokenAndMerchant();
+        $api = new ConversionsController($this->conn->writeConnection(), self::USER);
+        $made = $api->create(['click_id' => $token, 'payout' => 3, 'transaction_id' => 'n-1']);
+        self::assertSame(201, $made['data']['click_id']);
+        self::assertSame([201], array_column($api->list(['click_id' => strtoupper($token)])['data'], 'click_id'));
+        $this->expectException(\Api\V3\Exception\ValidationException::class);
+        $api->create(['click_id' => 'ffffffffffff' . substr($token, 12), 'payout' => 3]);
+    }
+
+    /** m2183.example shares shop.example's slot in the key cache. */
+    public function testADomainThatTakesAnothersPlaceInTheCacheNeverAnswersForIt(): void
+    {
+        [$token, $merchant] = $this->tokenAndMerchant();
+        $other = sodium_crypto_sign_keypair();
+        $this->publish('m2183.example', $other, 'm2183.example');
+        $theirs = self::receipt($other, $token, ['merchant' => 'm2183.example']);
+        self::assertSame(201, $this->file($theirs)['status']);
+        self::assertSame(201, $this->file(self::receipt($merchant, $token))['status']);
+        self::assertSame(403, $this->file(self::receipt($merchant, $token, ['merchant' => 'm2183.example']))['status']);
+        self::assertSame(200, $this->file($theirs)['status']);
+        self::assertSame('1', self::scalar('SELECT COUNT(*) FROM 202_referral_merchant_keys'));
+
+        // Its keys gone, the domain that evicted it does not lend its document.
+        $this->web = [];
+        self::assertSame(503, $this->file(self::receipt($merchant, $token))['status']);
     }
 
     public function testAMerchantWhoseKeysCannotBeReadIsAskedToSendAgain(): void
@@ -227,6 +258,13 @@ final class ReferralFlowIntegrationTest extends TestCase
             } catch (ValidationException $e) {
                 self::assertSame([$field], array_keys($e->getFieldErrors()));
             }
+        }
+        self::q('UPDATE 202_clicks SET click_bot = 1 WHERE user_id = ' . self::USER);
+        try {
+            $api->createClaim($body);
+            self::fail('a claim of nothing was signed');
+        } catch (ValidationException $e) {
+            self::assertStringStartsWith('the campaigns sent no clicks in the period that were not bots', $e->getFieldErrors()['time_from']);
         }
     }
 
@@ -378,7 +416,6 @@ final class ReferralFlowIntegrationTest extends TestCase
             'click_id' => $id, 'user_id' => self::USER, 'aff_campaign_id' => 7, 'ppc_account_id' => 3,
             'click_cpc' => '0.10000', 'click_payout' => '40.00000', 'click_bot' => $bot, 'click_time' => $time,
         ]);
-        self::row('202_click_latest_visits', ['click_id' => $id, 'click_time' => $time]);
     }
 
     private static function campaign(int $userId): int
@@ -401,7 +438,6 @@ final class ReferralFlowIntegrationTest extends TestCase
         foreach (['202_clicks', '202_conversion_logs', '202_aff_campaigns', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
-        self::q('DELETE FROM 202_click_latest_visits WHERE click_id IN (201, 202, 203)');
         self::q('DELETE FROM 202_integration_secrets WHERE user_id = 0');
         foreach (['keys', 'settings', 'install', 'claims', 'documents', 'merchant_keys', 'registry'] as $table) {
             self::q("DELETE FROM 202_referral_$table");

@@ -32,7 +32,6 @@ if ($what === 'seal') {
             $at = (int) $now - 1000;
             $db->query("INSERT INTO 202_clicks SET click_id = $id, user_id = " . (int) $user . ", aff_campaign_id = 7, ppc_account_id = 3,"
                 . " click_cpc = 0.1, click_payout = 40, click_time = $at");
-            $db->query("INSERT INTO 202_click_latest_visits SET click_id = $id, click_time = $at");
             if (LinkTokens::forStoredClick($conn, '[[t202ref]]', (int) $user, $id) === '[[t202ref]]') {
                 throw new RuntimeException("click $id got no token");
             }
