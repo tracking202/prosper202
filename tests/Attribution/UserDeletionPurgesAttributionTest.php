@@ -37,6 +37,8 @@ final class UserDeletionPurgesAttributionTest extends TestCase
     protected function tearDown(): void
     {
         ScratchDir::remove($this->exportDir);
+        // Another suite on this database would send them.
+        self::fixture('DELETE FROM 202_outbox WHERE user_id IN (1, ' . self::OTHER . ')');
     }
 
     /**
