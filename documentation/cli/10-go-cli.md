@@ -105,8 +105,8 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
 dead/broken, undo/revert, link/url, create/add/new/set up and delete/remove/get rid
-match, the web UI's "redirector" reads as `rotator`, "make a", "build a" and "I need a"
-before a thing some command creates read as `create`, and "per"/"by" ask for a
+match, the web UI's "redirector" reads as `rotator`, a query that asks for a new
+thing ("create a", "make a", "I need a") gets the command that makes it first, and "per"/"by" ask for a
 breakdown. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to

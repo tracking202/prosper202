@@ -70,8 +70,8 @@ web UI page that does the same ("Spy") and the words people use for it ("realtim
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
 undo/revert, link/url, create/add/new/set up, delete/remove/get rid), the web UI's
-"redirector" reads as `rotator`, "make a", "build a" and "I need a" before a thing some command
-creates read as `create`, and "per"/"by" ask for a breakdown. Misspellings are not
+"redirector" reads as `rotator`, a query that asks for a new thing ("create a", "make a", "I need
+a") gets the command that makes it first, and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task

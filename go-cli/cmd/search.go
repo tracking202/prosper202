@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -233,28 +234,44 @@ func plainWords(text string) string {
 	}), " ")
 }
 
-// creatableThings are what the create commands make, each as its words: by the
-// command's name (`text-ad create`) and by its tasks ("add a traffic source").
-func creatableThings(tree commandTree) [][]string {
-	var things [][]string
+// creatable is something a create command makes, as its words.
+type creatable struct {
+	words   []string
+	command string // "" when two commands make it
+}
+
+// creatableThings are what the create commands make: by the command's name
+// (`text-ad create`) and by its tasks ("add a traffic source").
+func creatableThings(tree commandTree) []creatable {
+	var things []creatable
+	add := func(command string, words []string) {
+		if len(words) == 0 {
+			return
+		}
+		for i, t := range things {
+			if slices.Equal(t.words, words) {
+				if t.command != command {
+					things[i].command = ""
+				}
+				return
+			}
+		}
+		things = append(things, creatable{words, command})
+	}
 	for _, c := range tree.Commands {
 		names := strings.Fields(c.Path)
 		thing, dashed := strings.CutSuffix(names[len(names)-1], "-create")
-		if !c.Runnable || (!dashed && thing != "create") {
+		if !dashed && (thing == "create" || strings.HasPrefix(thing, "create-")) {
+			thing, dashed = names[len(names)-2], true
+		}
+		if !c.Runnable || !dashed {
 			continue
 		}
-		if !dashed {
-			thing = names[len(names)-2]
-		}
-		things = append(things, searchTokens(thing))
+		add(c.Path, searchTokens(thing))
 		for _, task := range c.Tasks {
 			for _, phrase := range task.Phrases {
-				words := searchTokens(phrase)
-				if len(words) == 0 || (words[0] != "add" && words[0] != "new") {
-					continue
-				}
-				if words = withoutLeading(words[1:], indefiniteWords); len(words) > 0 {
-					things = append(things, words)
+				if words := searchTokens(phrase); len(words) > 0 && (words[0] == "add" || words[0] == "new") {
+					add(c.Path, withoutLeading(words[1:], indefiniteWords))
 				}
 			}
 		}
@@ -263,16 +280,23 @@ func creatableThings(tree commandTree) [][]string {
 }
 
 var (
-	makeVerbs = termSetOf([]string{"make", "build"})
-	// needVerbs ask for a new thing when the asker is their subject: "I need
-	// a redirector", not "do I need a redirector".
+	// createVerbs ask for a new thing with or without "a"; makeVerbs are no
+	// synonyms of create ("which campaigns make money"), and needVerbs ask when
+	// the asker is their subject ("I need a redirector", not "do I need a
+	// redirector") and "a" follows.
+	createVerbs     = termSetOf([]string{"create", "add", "new", "another", "set up", "make", "build"})
+	makeVerbs       = termSetOf([]string{"make", "build"})
 	needVerbs       = termSetOf([]string{"need", "want"})
 	askers          = termSetOf([]string{"i", "we", "please"})
-	indefiniteWords = termSetOf([]string{"a", "an", "another", "new", "two", "three", "several", "more"})
+	leadIns         = termSetOf([]string{"let", "help", "now", "also", "s", "d", "ll", "re", "ve"})
+	indefiniteWords = termSetOf([]string{"a", "an", "another", "new", "two", "three", "several", "more", "one"})
 	// thingEnds may follow the thing asked for. A noun may not: "I need a
 	// campaign report" asks for no campaign.
 	thingEnds = termSetOf([]string{"for", "with", "that", "which", "where", "whose", "to", "so", "and", "called", "named",
 		"on", "in", "at", "using", "from", "by", "please"})
+	sentenceEnds = regexp.MustCompile(`[.!?]\s+\S`)
+	// into, after "add a landing page", puts one there is somewhere.
+	into = termSetOf([]string{"to", "in", "on"})
 )
 
 func withoutLeading(words []string, drop map[string]bool) []string {
@@ -282,35 +306,51 @@ func withoutLeading(words []string, drop map[string]bool) []string {
 	return words
 }
 
-// readAsCreate reads a query that begins by asking for a new thing ("please
-// make me a redirector", "I need a rotator for ...") as "create" and the rest.
-// The verbs are no synonyms of create: "which campaigns make money" and
-// "build number" ask for nothing new. So the verb comes first, but for words
-// that carry no meaning; then "a", "new", "two" or the like; then, after at
-// most one other word, a thing a create command makes.
-func readAsCreate(words []string, things [][]string) []string {
-	tokens := searchTokens(strings.Join(words, " "))
-	verb := slices.IndexFunc(tokens, func(t string) bool { return makeVerbs[t] || !searchStopwordSet[t] })
-	if verb < 0 || !makeVerbs[tokens[verb]] {
-		verb = slices.IndexFunc(tokens, func(t string) bool { return !askers[t] })
-		if verb < 0 || !needVerbs[tokens[verb]] {
-			return words
+// newThingAsked reads a query of which a part begins by asking for a new thing
+// ("could you make a geo redirector that ...", "new client, new redirector").
+// It returns the command that makes the thing, or "", and the words to search
+// for: "make a" and "I need a" read as "create". The verb comes first, but for
+// words that carry no meaning; then the thing, after at most one other word.
+// Several sentences tell what the thing is for, which can be another command's
+// task ("this offer loses money. Set up a redirector to the one that earns").
+func newThingAsked(words []string, things []creatable) (string, []string) {
+	query := strings.Join(words, " ")
+	if sentenceEnds.MatchString(query) {
+		return "", words
+	}
+	parts := strings.FieldsFunc(query, func(r rune) bool { return strings.ContainsRune(",;:.!?()\"“”", r) })
+	for i, part := range parts {
+		tokens := searchTokens(part)
+		verb := slices.IndexFunc(tokens, func(t string) bool { return createVerbs[t] || (!searchStopwordSet[t] && !leadIns[t]) })
+		needs := false
+		if verb < 0 || !createVerbs[tokens[verb]] || tokens[verb] == "new" || tokens[verb] == "another" {
+			if v := slices.IndexFunc(tokens, func(t string) bool { return !askers[t] }); v >= 0 && needVerbs[tokens[v]] {
+				verb, needs = v, true
+			}
 		}
-	}
-	rest := withoutLeading(tokens[verb+1:], termSetOf([]string{"me", "us"}))
-	named := withoutLeading(rest, indefiniteWords)
-	if len(named) == len(rest) {
-		return words
-	}
-	for _, thing := range things {
-		for skip := 0; skip <= 1 && skip+len(thing) <= len(named); skip++ {
-			after := named[skip+len(thing):]
-			if slices.Equal(named[skip:skip+len(thing)], thing) && (len(after) == 0 || thingEnds[after[0]]) {
-				return append([]string{"create"}, named...)
+		if verb < 0 || (!needs && !createVerbs[tokens[verb]]) {
+			continue
+		}
+		rest := withoutLeading(tokens[verb+1:], termSetOf([]string{"me", "us"}))
+		named := withoutLeading(rest, indefiniteWords)
+		if needs && len(named) == len(rest) {
+			continue
+		}
+		for _, thing := range things {
+			for skip := 0; skip <= 1 && skip+len(thing.words) <= len(named); skip++ {
+				after := named[skip+len(thing.words):]
+				if !slices.Equal(named[skip:skip+len(thing.words)], thing.words) || (len(after) > 0 && !thingEnds[after[0]]) ||
+					(tokens[verb] == "add" && len(after) > 0 && into[after[0]]) {
+					continue
+				}
+				if needs || makeVerbs[tokens[verb]] {
+					parts[i] = "create " + strings.Join(named, " ")
+				}
+				return thing.command, parts
 			}
 		}
 	}
-	return words
+	return "", words
 }
 
 type searchResult struct {
@@ -355,7 +395,8 @@ type searchAnswer struct {
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
-	terms, grouping := parseSearchQuery(readAsCreate(words, creatableThings(tree)))
+	creates, read := newThingAsked(words, creatableThings(tree))
+	terms, grouping := parseSearchQuery(read)
 	answer := searchAnswer{Query: strings.Join(words, " "), Terms: terms, UnknownTerms: []string{}, Results: []searchResult{}}
 	if len(terms) == 0 {
 		return answer
@@ -384,8 +425,12 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		return plainWords(key) == "p202 "+strings.TrimPrefix(plainWords(answer.Query), "p202 ")
 	}
 	if i := slices.IndexFunc(fused, func(f fusedCommand) bool { return f.cmd != nil && commandNamed(f.key) }); i > 0 {
-		named := fused[i]
-		fused = slices.Insert(slices.Delete(fused, i, i+1), 0, named)
+		fused = withFirst(fused, fused[i].key, nil, len(terms))
+	}
+	// So is the command that makes the new thing asked for, whatever the rest of
+	// the query says about it, unless the query is another task word for word.
+	if creates != "" && len(fused) > 0 && !commandNamed(fused[0].key) && !namesAGroupExactly(fused[0].doc, termSetOf(terms)) {
+		fused = withFirst(fused, creates, slices.Concat(byBM25F, bySummed), len(terms))
 	}
 	for _, f := range fused {
 		if f.notInCLI != nil || f.cmd == nil {
@@ -406,7 +451,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	if len(answer.Results) > 0 {
 		first := answer.Results[0].Command
 		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
-		answer.named = commandNamed(first) || namesAGroupExactly(docs[first], termSetOf(terms))
+		answer.named = first == creates || commandNamed(first) || namesAGroupExactly(docs[first], termSetOf(terms))
 		switch {
 		case answer.named:
 		case removesSomething(first) && !asksFor(docs[first].cmd, words):
@@ -449,6 +494,21 @@ func removesSomething(path string) bool {
 
 func lastPathWords(path string) []string {
 	return searchTokens(path[strings.LastIndexByte(path, ' ')+1:])
+}
+
+// withFirst moves a command to the front, from the rankings when it is not
+// among those fused.
+func withFirst(fused []fusedCommand, key string, ranked []rankedCommand, terms int) []fusedCommand {
+	if i := slices.IndexFunc(fused, func(f fusedCommand) bool { return f.key == key }); i >= 0 {
+		first := fused[i]
+		return slices.Insert(slices.Delete(fused, i, i+1), 0, first)
+	}
+	for _, r := range ranked {
+		if r.key == key {
+			return slices.Insert(fused, 0, fusedCommand{rankedCommand: r, coverage: float64(len(r.terms)) / float64(terms)})
+		}
+	}
+	return fused
 }
 
 // opensWithARemoval reports whether the first word of text that carries a
@@ -635,8 +695,8 @@ var searchCmd = &cobra.Command{
 		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url,\n" +
 		"create/add/new/set up, delete/remove/get rid), the web UI's own names (redirector\n" +
 		"for rotator), inflected forms (imported, charged) and split words (real time,\n" +
-		"real-time) match. \"Make a\", \"build a\" and \"I need a\" before a thing a command\n" +
-		"creates ask for that command.\n" +
+		"real-time) match. Asking for a new thing (\"create a\", \"make a\", \"I need a\")\n" +
+		"puts the command that makes it first.\n" +
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +

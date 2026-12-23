@@ -244,7 +244,6 @@ var searchKnownMisses = map[string]string{
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said": "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
 	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",
 	"ltv-004-line-items-on-a-sale-with-no-known-customer":            "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
-	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":   "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
 	"setup-code-002-an-advanced-page-names-its-offers":               "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
 	"setup-code-004-a-traffic-source-variable-reaches-the-link":      "\"pass it along as adid\" names no variable; the link ranks the tracker first",
 	"setup-link-002-the-agent-knows-whose-key-it-holds":              "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
@@ -495,7 +494,7 @@ func TestSearchReadsMakeAsCreateOnlyWhenItAsksForANewThing(t *testing.T) {
 		"we need another traffic source":               "p202 ppc-network create",
 		"make a text ad":                               "p202 text-ad create",
 	} {
-		if got := readAsCreate(strings.Fields(query), things); got[0] != "create" {
+		if _, got := newThingAsked(strings.Fields(query), things); !strings.HasPrefix(got[0], "create ") {
 			t.Errorf("%s: read as %q", query, got)
 		}
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
@@ -503,7 +502,7 @@ func TestSearchReadsMakeAsCreateOnlyWhenItAsksForANewThing(t *testing.T) {
 		}
 	}
 	for _, query := range []string{"build a second redirector", "make two campaigns", "i need more landing pages", "make a rotator rule"} {
-		if got := readAsCreate(strings.Fields(query), things); got[0] != "create" {
+		if _, got := newThingAsked(strings.Fields(query), things); !strings.HasPrefix(got[0], "create ") {
 			t.Errorf("%s: read as %q", query, got)
 		}
 	}
@@ -516,7 +515,7 @@ func TestSearchReadsMakeAsCreateOnlyWhenItAsksForANewThing(t *testing.T) {
 		"what do i need a rotator for", "make", "make a", "need", "",
 	} {
 		words := strings.Fields(query)
-		if got := readAsCreate(words, things); !reflect.DeepEqual(got, words) {
+		if creates, got := newThingAsked(words, things); creates != "" || !reflect.DeepEqual(got, words) {
 			t.Errorf("%s: read as %q", query, got)
 		}
 		if len(searchQueryTerms(words)) == 0 {
@@ -655,6 +654,48 @@ func TestARemovalIsAskedForInItsOwnWords(t *testing.T) {
 	// An agent reads JSON, so the reason is there too.
 	if a := searchJSON(t, "preview", "my", "rotator", "rules"); a.GoodMatch || !strings.Contains(a.Hint, "The first removes something, which the query does not ask for") {
 		t.Errorf("the JSON does not say why: %+v", a)
+	}
+}
+
+// A query that asks for a new thing gets the command that makes it, whatever
+// else it says; one that puts a thing there is somewhere, or has the words for
+// something else, does not.
+func TestSearchAnswersANewThingWithItsCreateCommand(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	things := creatableThings(buildCommandTree(rootCmd))
+	for query, want := range map[string]string{
+		"could you create a rotator that sends Indian visitors to their own page": "p202 rotator create",
+		"make a redirector that routes by isp":                                    "p202 rotator create",
+		"build redirector \"Pop EU\" falling back to campaign 44":                 "p202 rotator create",
+		"new client, new redirector: call it Acme Leads":                          "p202 rotator create",
+		"we're moving to geo targeting, build us a redirector":                    "p202 rotator create",
+		"let's add another redirector for phones, tablets and all":                "p202 rotator create",
+		"make one redirector per region, starting with asia":                      "",
+		"I need a tracking link for landing page 5":                               "p202 tracker create-with-url",
+		"set up a webhook for new customers":                                      "p202 ltv webhooks create",
+		"add a rotator rule for mobile clicks":                                    "p202 rotator rule-create",
+		"add a campaign goal":                                                     "p202 goal create",
+		"add a landing page to a rotator":                                         "",
+		"add a campaign in a redirector":                                          "",
+		"add a campaign on redirector 5":                                          "",
+		"create a campaign report":                                                "",
+		"new conversions today":                                                   "",
+		"list my redirectors, then create a report":                               "",
+		"This offer loses money. Set up a redirector to the one that earns":       "",
+		"which redirector makes a profit":                                         "",
+		"delete a redirector":                                                     "",
+	} {
+		got, _ := newThingAsked(strings.Fields(query), things)
+		if got != want {
+			t.Errorf("%s: asks for %q, want %q", query, got, want)
+		}
+		if a := searchJSON(t, strings.Fields(query)...); want != "" && (len(a.Results) == 0 || a.Results[0].Command != want) {
+			t.Errorf("%s: want %s first, got %+v", query, want, a.Results)
+		}
+	}
+	// A page or phrase word for word is still that task's.
+	if a := searchJSON(t, "new", "redirect", "rule"); a.Results[0].Command != "p202 rotator rule-create" || !a.GoodMatch {
+		t.Errorf("new redirect rule: got %+v", a.Results)
 	}
 }
 
