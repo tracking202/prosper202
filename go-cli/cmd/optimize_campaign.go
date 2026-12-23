@@ -107,6 +107,7 @@ var campaignOptimizeCmd = &cobra.Command{
 			row  map[string]interface{} // the breakdown's row, whose epc is listed as the server sent it
 		}
 		var best []cand
+		noEPC := 0
 		for _, o := range offers {
 			// A row with no campaign id (clicks whose campaign is not one of the account's) is no offer to route to.
 			oid, ok := campaignRowID(o["id"])
@@ -124,6 +125,7 @@ var campaignOptimizeCmd = &cobra.Command{
 			} else if ok {
 				// Null: it earned in two currencies, so what a click earns is not known. Listed last, never recommended.
 				rowEPC = math.Inf(-1)
+				noEPC++
 			}
 			best = append(best, cand{oid, fmt.Sprintf("%v", o["name"]), rowEPC, o})
 		}
@@ -153,8 +155,12 @@ var campaignOptimizeCmd = &cobra.Command{
 		if v, ok := s["conv_rate"]; ok {
 			rates = fmt.Sprintf("conv_rate %.1f%% of click-throughs, %s", toFloat(v), rates)
 		}
-		fmt.Fprintf(os.Stderr, "\nCampaign %d — %.0f clicks, %.0f conv (%s), EPC $%.3f, break-even CPC $%.3f\n",
-			selfID, clicks, leads, rates, epc, be)
+		epcSaid := fmt.Sprintf("$%.3f", epc)
+		if mixed {
+			epcSaid = "not known"
+		}
+		fmt.Fprintf(os.Stderr, "\nCampaign %d — %.0f clicks, %.0f conv (%s), EPC %s, break-even CPC $%.3f\n",
+			selfID, clicks, leads, rates, epcSaid, be)
 		verdict, advice := optimizeVerdict(clicks, leads, income, cost, net)
 		if mixed {
 			fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f, cost $%.2f. Part of the revenue is in another currency (`p202 report summary --aff-campaign-id %d` lists it) and nothing converts it, so the profit is not known.\n", income, cost, selfID)
@@ -174,7 +180,12 @@ var campaignOptimizeCmd = &cobra.Command{
 					losers += " --" + strings.ReplaceAll(f, "_", "-") + " " + shellArg(v)
 				}
 			}
-			fmt.Fprintln(os.Stderr, "Recommendation: this offer is losing money, and no other campaign earned more per click in this window: there is no salvage offer.")
+			switch {
+			case noEPC > 0:
+				fmt.Fprintf(os.Stderr, "Recommendation: this offer is losing money. No other campaign is known to have earned more per click in this window, but %d earned in more than one currency, so their EPC is not known: `p202 report breakdown --breakdown campaign` lists what each earned.\n", noEPC)
+			default:
+				fmt.Fprintln(os.Stderr, "Recommendation: this offer is losing money, and no other campaign earned more per click in this window: there is no salvage offer.")
+			}
 			fmt.Fprintf(os.Stderr, "Next: cut the sources that lose: %s\n\n", losers)
 		default:
 			top := best[0]

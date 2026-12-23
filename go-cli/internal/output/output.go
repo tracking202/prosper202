@@ -449,7 +449,7 @@ func renderTable(items []interface{}, opts Opts) {
 		width := len([]rune(headers[i]))
 		for _, item := range items {
 			obj, _ := item.(map[string]interface{})
-			cell := truncate(terminalCell(formatValue(obj[k])), opts.Wide)
+			cell := truncate(terminalCell(tableValue(obj[k])), opts.Wide)
 			if n := len([]rune(cell)); n > width {
 				width = n
 			}
@@ -465,7 +465,7 @@ func renderTable(items []interface{}, opts Opts) {
 		}
 		vals := make([]string, len(keys))
 		for i, k := range keys {
-			vals[i] = truncate(terminalCell(trimLongDecimal(formatValue(obj[k]))), opts.Wide)
+			vals[i] = truncate(terminalCell(tableValue(obj[k])), opts.Wide)
 		}
 		fmt.Fprintln(w, strings.Join(vals, "\t"))
 	}
@@ -798,6 +798,31 @@ func renderObjectCSV(obj map[string]interface{}) {
 
 // FormatNumber is a number as the table shows it.
 func FormatNumber(v float64) string {
+	return trimLongDecimal(formatValue(v))
+}
+
+// tableValue is one table cell: formatValue, but a list of amounts by
+// currency (a row's other_currencies) as "EUR 720; 4 not recorded", which
+// the column's width cut off as JSON before either was said.
+func tableValue(v interface{}) string {
+	if list, ok := v.([]interface{}); ok && len(list) > 0 {
+		parts := make([]string, 0, len(list))
+		for _, item := range list {
+			o, _ := item.(map[string]interface{})
+			code, named := o["currency"]
+			amount, ok := o["amount"]
+			if !named || !ok {
+				return trimLongDecimal(formatValue(v))
+			}
+			shown := trimLongDecimal(formatValue(amount))
+			if code == nil || code == "" {
+				parts = append(parts, shown+" not recorded")
+			} else {
+				parts = append(parts, formatValue(code)+" "+shown)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
 	return trimLongDecimal(formatValue(v))
 }
 
