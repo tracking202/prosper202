@@ -350,7 +350,7 @@ func registerJournalFieldFlags(cmd *cobra.Command) {
 	f.StringSlice("tags", nil, "Tags, comma-separated (replaces the tags it has)")
 	f.String("subject-type", "", "What it is about: campaign, landing-page, keyword …")
 	f.String("subject-ref", "", "That thing's id or name")
-	f.String("related-id", "", "Another entry's id, e.g. the proposal a change applies")
+	f.String("related-id", "", "Another entry's id (from `p202 journal list`), e.g. the proposal a change applies")
 	f.String("hypothesis", "", "What you expect to happen and why")
 	f.String("metric", "", "The metric that decides it, e.g. ctr or roi")
 	f.String("expected", "", "The value or change expected, e.g. +10%")

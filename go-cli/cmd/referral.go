@@ -357,7 +357,7 @@ func init() {
 	referralKeyRotateCmd.Flags().Bool("revoke", false, "Mark the old key as leaked, so nothing it signed counts")
 	referralKeyRotateCmd.Flags().BoolP("force", "f", false, "Skip confirmation prompt")
 
-	referralReceiptsCmd.Flags().String("click-id", "", "Only this click (its id or its token)")
+	referralReceiptsCmd.Flags().String("click-id", "", "Only this click (its id, from `p202 click list`, or its token)")
 	referralReceiptsCmd.Flags().String("kind", "", "Only this kind")
 	enumFlag(referralReceiptsCmd, "kind", newEnum([]string{"receipt", "ack"}, enumHint("ack: the merchant saw the token arrive.")))
 	referralReceiptsCmd.Flags().String("limit", "", "Documents to answer (default 50, at most 500)")
@@ -367,7 +367,7 @@ func init() {
 	c.String("merchant", "", "The merchant's domain, e.g. shop.example")
 	c.String("time-from", "", "First day (YYYY-MM-DD in the account's timezone) or time")
 	c.String("time-to", "", "Last day or time, at least 10 minutes ago")
-	c.String("aff-campaign-id", "", "Campaigns whose clicks went to this merchant, comma-separated")
+	c.String("aff-campaign-id", "", "Campaigns (from `p202 campaign list`) whose clicks went to this merchant, comma-separated")
 	c.Bool("include-excluded", false, "Include bot and filtered clicks, which are left out otherwise")
 	registerIdempotencyKeyFlag(referralClaimCreateCmd)
 
