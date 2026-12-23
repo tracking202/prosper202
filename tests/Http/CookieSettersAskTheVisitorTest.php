@@ -65,8 +65,11 @@ final class CookieSettersAskTheVisitorTest extends TestCase
         self::assertEqualsCanonicalizing(array_map(static fn (array $row): int => $row[0], self::OTHER), $seen);
         self::assertSame(array_keys(self::OTHER), array_values(array_intersect(array_keys(self::OTHER), array_keys($seen))));
         ksort($asked);
-        self::assertSame(array_map(static fn (array $row): int => $row[0], self::ASKS_THE_SWITCHES), $asked,
-            'ask p202MayRecogniseVisitor($get, true): a visitor who opted out is not known to p202CookiesAllowed()');
+        self::assertSame(
+            array_map(static fn (array $row): int => $row[0], self::ASKS_THE_SWITCHES),
+            $asked,
+            'ask p202MayRecogniseVisitor($get, true): a visitor who opted out is not known to p202CookiesAllowed()'
+        );
 
         $source = SourceScan::phpFiles()['202-config/connect2.php'];
         $setters = self::setters($source);

@@ -287,13 +287,15 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         // The gclid is in the key: a click visited with several has a row of each.
         $this->write('DELETE FROM 202_google WHERE click_id = ?'
             . ' AND gclid > (SELECT first FROM (SELECT MIN(gclid) AS first FROM 202_google WHERE click_id = ?) AS f)', 'ii', [$clickId, $clickId]);
-        foreach ([
+        foreach (
+            [
             "UPDATE 202_google SET gclid = '', gbraid = '', wbraid = '', ttclid = '', msclkid = '', fbclid = '', oppref = '' WHERE click_id = ?",
             'UPDATE 202_clicks_site SET click_referer_site_url_id = 0, click_landing_site_url_id = 0 WHERE click_id = ?',
             'DELETE FROM 202_clicks_ad_ids WHERE click_id = ?',
             'DELETE FROM 202_click_openai_refs WHERE click_id = ?',
             'DELETE FROM 202_click_request_flags WHERE click_id = ?',
-        ] as $sql) {
+            ] as $sql
+        ) {
             $this->write($sql, 'i', [$clickId]);
         }
         $this->write('UPDATE 202_dataengine SET click_referer_site_url_id = 0 WHERE user_id = ? AND click_id = ?', 'ii', [$userId, $clickId]);

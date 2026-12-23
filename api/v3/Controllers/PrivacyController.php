@@ -44,9 +44,12 @@ final class PrivacyController
     private readonly PersonData $people;
     private readonly PrivacyRequests $requests;
 
-    public function __construct(private readonly \mysqli $db, private readonly int $userId, private readonly string $actor,
-        int $max = PersonData::MAX_CLICKS)
-    {
+    public function __construct(
+        private readonly \mysqli $db,
+        private readonly int $userId,
+        private readonly string $actor,
+        int $max = PersonData::MAX_CLICKS
+    ) {
         $this->conn = new Connection($db);
         $this->people = new PersonData($this->conn, $max);
         $this->requests = new PrivacyRequests($this->conn);
@@ -270,8 +273,15 @@ final class PrivacyController
 
                 return (int) $row['request_id'];
             }
-            return $this->requests->start($this->userId, $action, 'api', $this->actor, $row !== null ? PersonData::VISITOR_ID : $kind,
-                $this->hashes($kind, $value)[0], time());
+            return $this->requests->start(
+                $this->userId,
+                $action,
+                'api',
+                $this->actor,
+                $row !== null ? PersonData::VISITOR_ID : $kind,
+                $this->hashes($kind, $value)[0],
+                time()
+            );
         } catch (ConflictException $e) {
             throw $e;
         } catch (\Throwable $e) {

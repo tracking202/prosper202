@@ -185,8 +185,11 @@ final class PersonData
         }
         $add('customers', array_keys($strangers), 'a conversion of these clicks names them by an id that was not signed, which anyone can send a'
             . ' pixel.' . $how . ', or name the customer by email_sha256.');
-        $add('clicks', array_keys(array_diff_key($this->unprovedClicks($userId, $clicks, $customers, $signals, $stripped), $clicks)),
-            'only an unsigned customer id or a landing page\'s id ties them to this person, or another browser\'s cookie came with them too.' . $how . '.');
+        $add(
+            'clicks',
+            array_keys(array_diff_key($this->unprovedClicks($userId, $clicks, $customers, $signals, $stripped), $clicks)),
+            'only an unsigned customer id or a landing page\'s id ties them to this person, or another browser\'s cookie came with them too.' . $how . '.'
+        );
         if ($shared > 0) {
             $rows[] = ['what' => 'shared signals', 'count' => $shared, 'ids' => [],
                 'why' => 'a cookie or customer id that joined more than ' . IdentityGraph::QUARANTINE_AFTER . ' visitors is many people\'s and was not followed.'];

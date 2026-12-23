@@ -74,8 +74,11 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
         self::assertSame([['clicks', [$this->clicks['stranger']]]], array_map(static fn (array $r): array => [$r['what'], $r['ids']], $data['left_out']));
 
         self::api()->delete([PersonData::VISITOR_ID => self::ATTACKER], false);
-        self::assertSame(['vid'], self::column("SELECT DISTINCT o.signal_type FROM 202_identity_observations o WHERE click_id = {$this->clicks['stranger']} AND signal_type = 'vid'"),
-            'the other browser keeps its own link');
+        self::assertSame(
+            ['vid'],
+            self::column("SELECT DISTINCT o.signal_type FROM 202_identity_observations o WHERE click_id = {$this->clicks['stranger']} AND signal_type = 'vid'"),
+            'the other browser keeps its own link'
+        );
     }
 
     public function testTheOperatorCanTakeWhatWasLeftOut(): void

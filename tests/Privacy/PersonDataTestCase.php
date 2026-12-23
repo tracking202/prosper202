@@ -39,9 +39,11 @@ abstract class PersonDataTestCase extends TestCase
             self::connectScratch();
         }
         self::requireScratch();
-        foreach ([...ClickRetention::TABLES, '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_merges',
+        foreach (
+            [...ClickRetention::TABLES, '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_merges',
             '202_identity_keys', '202_customers', '202_customer_aliases', '202_revenue_events', '202_privacy_requests', '202_inbound_log', '202_postback_queue',
-            '202_ltv_webhook_deliveries', '202_ltv_webhooks', '202_engagement_events', '202_app_installs', '202_attribution_pending', '202_users_pref'] as $table) {
+            '202_ltv_webhook_deliveries', '202_ltv_webhooks', '202_engagement_events', '202_app_installs', '202_attribution_pending', '202_users_pref'] as $table
+        ) {
             self::q("TRUNCATE TABLE $table");
         }
         foreach ([self::USER, self::OTHER] as $user) {

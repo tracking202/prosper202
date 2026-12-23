@@ -122,8 +122,15 @@ final class VisitorPrivacy
         $visits = [];
         $complete = true;
         foreach ($accounts as $userId) {
-            $request = $this->requests->start($userId, PrivacyRequests::EXPORT, 'visitor', '', PersonData::VISITOR_ID,
-                $this->requests->subjectHashes($userId, PersonData::VISITOR_ID, $visitorId)[0], $now);
+            $request = $this->requests->start(
+                $userId,
+                PrivacyRequests::EXPORT,
+                'visitor',
+                '',
+                PersonData::VISITOR_ID,
+                $this->requests->subjectHashes($userId, PersonData::VISITOR_ID, $visitorId)[0],
+                $now
+            );
             $ids = $this->people->clicksOfBrowser($userId, $visitorId);
             rsort($ids);
             $taken = array_slice($ids, 0, self::MAX_VISITS);
@@ -136,8 +143,13 @@ final class VisitorPrivacy
                     + array_diff_key(array_intersect_key($click, array_flip(self::VISIT_FIELDS)), ['click_time' => true])
                     + ($answers[$id] ?? ['consent_answers' => [], 'conversions' => []]);
             }
-            $this->requests->finish($userId, $request, $taken === $ids ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL,
-                ['clicks' => count($taken)], $now);
+            $this->requests->finish(
+                $userId,
+                $request,
+                $taken === $ids ? PrivacyRequests::DONE : PrivacyRequests::PARTIAL,
+                ['clicks' => count($taken)],
+                $now
+            );
         }
 
         return [

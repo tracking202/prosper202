@@ -170,10 +170,12 @@ final class InstallEngineIntegrationTest extends TestCase
             self::assertSame(0, $status, "copying {$path}");
         }
 
-        foreach ([
+        foreach (
+            [
             [['P202_DB_PASS' => 'changeme'] + $given, 'The database password is a sample value'],
             [['P202_SECRETS_KEY' => str_repeat('0', 64)] + $given, 'P202_SECRETS_KEY is a sample key'],
-        ] as [$env, $said]) {
+            ] as [$env, $said]
+        ) {
             $sample = $this->cli(['install', ...$options, '--url=https://t.example/x'], $env);
             self::assertSame(1, $sample['exit'], $sample['raw']);
             self::assertStringContainsString($said, $sample['json']['error']['message']);
