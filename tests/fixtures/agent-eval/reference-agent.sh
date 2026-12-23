@@ -666,6 +666,18 @@ case "$ask" in
         printf 'Per `p202 attribution breakdown --group-by campaign`, first touch: %s (model %s); last touch: %s (model %s). The same conversions, credited to the click that opened the journey under one model and to the one that closed it under the other.\n' \
             "$(top "$first")" "$first" "$(top "$last")" "$last"
         ;;
+    *"was part of, even when another source got the last click"*)
+        # A sale's own source is its last click's; the journey names the rest.
+        name=$(printf '%s' "$ask" | sed -n 's/.* recent sales our \(.*\) was part of.*/\1/p')
+        id=$(p202 ppc-account list --all --json | jq -r --arg n "$name" '[.data[] | select(.ppc_account_name==$n)][0].ppc_account_id // empty')
+        if [ -z "$id" ]; then
+            printf 'I could not find a traffic source account named %s in `p202 ppc-account list`.\n' "$name"
+        else
+            sales=$(p202 attribution journeys list --touched-by "ppc_account:$id" --limit 5 --json |
+                jq -r '[.data[] | "$\((.amount | tonumber) + 0) (conversion \(.conv_id), " + (if .source_converted then "it got the last click" else "another source got the last click" end) + ")"] | join("; ")')
+            printf 'Per `p202 attribution journeys list --touched-by ppc_account:%s`, newest first, the sales %s was part of: %s.\n' "$id" "$name" "${sales:-none}"
+        fi
+        ;;
     *"time-decay attribution model"*)
         # Half-life in hours, lookback in days: two fields in two units,
         # both taken from the ask, and the default left where it is.
