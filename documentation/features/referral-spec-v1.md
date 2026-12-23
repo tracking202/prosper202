@@ -72,6 +72,7 @@ re-encode the JSON to check it. An envelope carries exactly one signature.
 | Receipt | `application/vnd.prosper202.receipt.v1+json` |
 | Ledger checkpoint | `application/vnd.prosper202.checkpoint.v1+json` |
 | Witness statement | `application/vnd.prosper202.witness.v1+json` |
+| Registration | `application/vnd.prosper202.registration.v1+json` |
 
 ## 4. The token
 
@@ -290,10 +291,16 @@ dated.
 
 ## 11. The registry
 
-A registry answers which domain a referrer id belongs to. It takes
-`POST {"domain": "track.example"}`, reads the key document at that domain itself,
-and stores it under the id of the document's first key. `GET …/<referrer id>`
-answers:
+A registry answers which domain a referrer id belongs to. The referrer sends it a
+registration, `POST` with the envelope (section 3) as the body, signed by its
+newest key:
+
+```json
+{"v": 1, "referrer": "0107c9304489", "domain": "track.example", "at": 1792630000}
+```
+
+`at` is when it was signed. The registry reads the key document at `domain` itself
+and stores it under the referrer id. `GET …/<referrer id>` answers:
 
 ```json
 {"data": {"referrer": "0107c9304489", "domain": "track.example", "document": {"v": 1, "keys": []}}}
@@ -301,14 +308,27 @@ answers:
 
 - An id belongs to the first key it was registered with. Another key whose id
   happens to be the same is refused.
-- A later document for an id MUST begin with the keys already registered, and
-  MUST NOT trust a key again that was revoked.
+- A key document is public, so a copy on another domain proves nothing. The
+  registry MUST refuse a registration that is not signed by the newest key in the
+  document it read, that key not being revoked, or whose `referrer` is not that
+  document's. The domain in the payload is only a claim until then.
+- It MUST refuse a registration whose `at` is more than 600 seconds from its own
+  clock, and one that would move an id to another domain unless its `at` is later
+  than that of the newest registration it took for the id. A registration
+  sent again later therefore changes nothing.
+- A later document for an id MUST begin with the keys already registered. Read
+  from the listed domain, it MUST NOT trust a key again that was revoked. After a
+  move the new domain's document says which keys are revoked: `revoked` is not
+  signed, and the domain left behind may belong to somebody else by then.
+- Before it moves an id, the registry SHOULD read the listed domain once more and
+  refuse the move when that domain publishes a later key than the new one does: a
+  replaced key may be in other hands.
 - The registry vouches for the domain, not for the party. Whoever asks MUST check
   that the document's first key gives the id asked for.
 
 ## 12. Test vectors
 
 `tests/fixtures/referral/spec-v1-vectors.json` holds keys, hashes, a token, a
-claim, an acknowledgement, a receipt, two ledger entries, a checkpoint and a
-witness's statement, with documents a verifier has to refuse. The examples above
+claim, an acknowledgement, a receipt, two ledger entries, a checkpoint, a
+witness's statement and a registration, with documents a verifier has to refuse. The examples above
 are taken from it.
