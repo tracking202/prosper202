@@ -185,7 +185,8 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // leaving for the offer only when it is the landing page's account's: the
 // cookie is the visitor's to set, and named any account's click. Another
 // account's click, or none, is no click here, as a missing cookie always was.
-$lpClickId = \Prosper202\Click\ClickId::parse(
+// Nor is one of a visitor whose request refuses (its query is $vars).
+$lpClickId = \Prosper202\Identity\RequestSignals::refused($_SERVER, $vars) ? null : \Prosper202\Click\ClickId::parse(
     getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id'])
 );
 // No cookie (a visitor the privacy setting holds back is set none, even

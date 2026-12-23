@@ -35,8 +35,14 @@ if (p202IsSpeculativeRequest()) {
 }
 
 
+// A request that refuses is taken for no click but one its link names (?pci=):
+// none from a cookie or by the address.
+$offRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
+if ($offRefused && !isset($_GET['pci'])) {
+    $pci = '';
+}
 // The visitor's click by its subid cookie, read exactly (ClickId).
-$offSubidCookie = getCookie202('tracking202subid');
+$offSubidCookie = $offRefused ? null : getCookie202('tracking202subid');
 $click_id = $offSubidCookie === null ? '' : (string) (\Prosper202\Click\ClickId::parse($offSubidCookie) ?? '');
 
 $usedCachedRedirect = false;
@@ -100,7 +106,7 @@ if ($offOfferId !== null) {
 // their stored address is masked, so the guess was another visitor's click
 // in the same /24, or none.
 $offGuessed = false;
-if ($offSubidCookie === null && $pci === '' && $offOffer !== null) {
+if (!$offRefused && $offSubidCookie === null && $pci === '' && $offOffer !== null) {
     $mysql['user_id'] = $db->real_escape_string((string) $offOffer['user_id']);
     // The lookup is among the offer's account's clicks, stored under its
     // setting (p202ApplyOwnerPrivacy()).

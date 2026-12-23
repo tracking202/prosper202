@@ -196,7 +196,8 @@ final class GoPhpBeforeBootstrapTest extends TestCase
         self::assertSame(['outbound' => $outbound, 'lp' => false], json_decode(trim($stdout), true));
 
         [, $stdout, $stderr] = self::runGo(['lpip' => '999999999', 'p202_consent' => '0'], ['tracking202outbound-legacy' => $outbound]);
-        self::assertSame('', $stderr, 'the refusal is read without the autoloader');
-        self::assertSame($outbound . '&p202_consent=0', json_decode(trim($stdout), true)['outbound'], 'and handed on');
+        self::assertStringNotContainsString('not found', $stderr, 'the refusal is read without the autoloader');
+        $lines = explode("\n", trim($stdout));
+        self::assertSame(['outbound' => null, 'lp' => true], json_decode((string) end($lines), true), 'on to lp.php');
     }
 }

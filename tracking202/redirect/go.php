@@ -52,16 +52,12 @@ if (isset($_GET['lpip']) && is_numeric($_GET['lpip'])) {
     // A link naming its own destination (PurLinkDestination) is resolved by
     // lp.php: the cookie holds the campaign's URL only.
     // It is the last page the visitor saw: another page's link is lp.php's too.
-    $tracking202outbound = isset($_GET['p202_to'])
+    // It also names the click of an earlier view, which a request that
+    // refuses is not taken for.
+    require_once __DIR__ . '/../../202-config/Identity/RequestSignals.php';
+    $tracking202outbound = isset($_GET['p202_to']) || \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)
         ? null : \Prosper202\Http\ClickCookie::outboundOf($_COOKIE, (string) $_GET['lpip']);
-    if ($tracking202outbound !== null) {
-        // It names pci.php, which sets the click cookies and reads only its own query.
-        require_once __DIR__ . '/../../202-config/Identity/RequestSignals.php';
-        if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)
-            && preg_match('~/tracking202/redirect/pci\.php\?[^#]*$~D', $tracking202outbound) === 1) {
-            $tracking202outbound .= '&p202_consent=0';
-        }
-    } else {
+    if ($tracking202outbound === null) {
         require_once substr(__DIR__, 0, -21) . '/tracking202/redirect/lp.php';
     }
 

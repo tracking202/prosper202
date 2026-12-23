@@ -408,9 +408,12 @@ $clickRepo = new \Prosper202\Click\MysqlClickRepository(\Prosper202\Repository\L
 // A re-click (?lpr=) rewrites the visitor's last click rather than recording
 // a new one: that click by the address the click path stored
 // (p202StoredVisitorIp), within the last 30 days as the pixels' fallback
-// looks. With none, the visit is a new click.
+// looks. With none, the visit is a new click, as a visitor's who refuses is.
 $reClick = null;
-if (ClickRequest::string($_GET, 'lpr') !== '') {
+if (
+	ClickRequest::string($_GET, 'lpr') !== ''
+	&& !\Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)
+) {
 	$reClick = \Prosper202\Click\LastClickFromAddress::find(
 		\Prosper202\Repository\LookupRepositoryFactory::connection($db),
 		p202StoredVisitorIp(),

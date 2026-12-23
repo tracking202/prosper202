@@ -341,4 +341,135 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         self::assertSame($campaign ? (string) $click : null, $answer['set']['tracking202subid'] ?? null);
         self::assertSame(str_starts_with($link, 'rtr'), isset($answer['set']['p202vid']));
     }
+
+    /** @return iterable<string, array{string, string}> each link that reads a click cookie or an address, and its offer */
+    public static function linksThatNameNoClick(): iterable
+    {
+        yield 'go.php of a simple page' => ['go.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC), 'a'];
+        yield 'lp.php' => ['lp.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC), 'a'];
+        yield 'lpc.php' => ['lpc.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC), 'a'];
+        yield 'off.php' => ['off.php?acip=' . (self::OTHER_CAMPAIGN + self::PUBLIC), 'b'];
+        yield 'go.php of an offer' => ['go.php?acip=' . (self::OTHER_CAMPAIGN + self::PUBLIC), 'b'];
+        yield 'offrtr.php' => ['go.php?rpi=' . (self::ROTATOR + self::PUBLIC), 'a'];
+        yield 'offrtr.php to a URL' => ['go.php?rpi=' . (self::URL_ROTATOR + self::PUBLIC), 'url'];
+    }
+
+    /** What a view of each page leaves with a browser that keeps the tracker's cookies. */
+    private function cookiesOfTheirVisits(): array
+    {
+        $held = [];
+        foreach ([self::ADVANCED_PAGE, self::SIMPLE_PAGE] as $page) {
+            $answer = $this->visit('static/record.php?lpip=' . ($page + self::PUBLIC));
+            self::assertSame(200, $answer['status'], $answer['body']);
+            $held = array_filter($answer['set'], 'is_string') + $held;
+        }
+
+        return $held;
+    }
+
+    /** @return list<array<string, ?string>> everything a link may change of the clicks there */
+    private static function clickRows(): array
+    {
+        return self::$db->query('SELECT * FROM 202_clicks AS c LEFT JOIN 202_clicks_record AS r USING (click_id)'
+            . ' LEFT JOIN 202_clicks_site AS s USING (click_id) LEFT JOIN 202_clicks_rotator AS ro USING (click_id) WHERE c.user_id = '
+            . self::OWNER . ' ORDER BY c.click_id')->fetch_all(MYSQLI_ASSOC);
+    }
+
+    /** Where the answer sends them: by its Location, or by a cloaked page's own refresh. */
+    private static function destination(array $answer): string
+    {
+        return $answer['to'] !== '' || preg_match('~content="1; url=([^"]*)"~', $answer['body'], $m) !== 1
+            ? $answer['to'] : html_entity_decode($m[1]);
+    }
+
+    /** @dataProvider linksThatNameNoClick */
+    public function testARequestThatRefusesReachesItsOfferWithNoEarlierClick(string $link, string $offer): void
+    {
+        $held = $this->cookiesOfTheirVisits();
+        self::assertArrayHasKey('tracking202pci', $held);
+        self::assertArrayHasKey('tracking202subid', $held);
+        $clicks = self::clickRows();
+        $earlier = array_filter($held, static fn (string $name): bool => str_starts_with($name, 'tracking202subid'), ARRAY_FILTER_USE_KEY);
+        foreach ([
+            'on the URL' => [$link . '&p202_consent=0', $held, []],
+            'by Global Privacy Control' => [$link, $held, ['Sec-GPC: 1']],
+            'with the pci cookie alone' => [$link . '&p202_consent=0', array_diff_key($held, $earlier), []],
+            'with no cookie' => [$link . '&p202_consent=0', [], []],
+        ] as $how => [$path, $cookies, $headers]) {
+            $answer = $this->visit('redirect/' . $path, $cookies, $headers);
+            self::assertSame("https://shop.example/$offer?s=", self::destination($answer), $how . $answer['body']);
+            $names = array_keys(array_intersect_key($cookies, $earlier));
+            self::assertSame([], array_diff($names, array_keys($answer['set'], null, true)), "$how: removed");
+        }
+        self::assertSame($clicks, self::clickRows(), 'no earlier click is recorded as leaving');
+    }
+
+    /** The same visitor saying nothing, whose cookie names the click. */
+    public function testWithNoRefusalEachLinkTakesTheCookiesClick(): void
+    {
+        foreach (self::linksThatNameNoClick() as $name => [$link, $offer]) {
+            self::forgetClicks();
+            $held = $this->cookiesOfTheirVisits();
+            $answer = $this->visit('redirect/' . $link, $held);
+            if (str_contains($answer['to'], '/tracking202/')) {
+                $answer = $this->visit(substr($answer['to'], strlen(self::$base . '/tracking202/')), $held);
+            }
+            $expected = str_starts_with($link, 'off') || str_starts_with($link, 'go.php?acip')
+                ? self::clickOfPublicId($held['tracking202pci']) : (int) $held['tracking202subid'];
+            self::assertSame("https://shop.example/$offer?s=$expected", self::destination($answer), $name);
+            self::assertNotContains(null, $answer['set'], $name);
+        }
+        // Without a click offrtr.php goes nowhere, as before.
+        self::assertSame('', $this->visit('redirect/go.php?rpi=' . (self::ROTATOR + self::PUBLIC))['to']);
+    }
+
+    private static function clickOfPublicId(string $id): int
+    {
+        return (int) self::$db->query('SELECT click_id FROM 202_clicks_record WHERE click_id_public = ' . (int) $id)->fetch_row()[0];
+    }
+
+    /** The c1 the page was visited with picks the offer; a refusing click-out reaches the same one, told no id. */
+    public function testTheClickOfTheCookieStillPicksARotatorsOffer(): void
+    {
+        $link = 'redirect/go.php?rpi=' . (self::ROTATOR + self::PUBLIC);
+        $held = array_filter($this->visit('static/record.php?c1=b&lpip=' . (self::ADVANCED_PAGE + self::PUBLIC))['set'], 'is_string');
+        $clicks = self::clickRows();
+
+        self::assertSame('https://shop.example/b?s=', $this->visit($link . '&p202_consent=0', $held)['to']);
+        self::assertSame($clicks, self::clickRows());
+        self::assertSame('https://shop.example/b?s=' . self::latest(), $this->visit($link, $held)['to']);
+        self::assertNotSame($clicks, self::clickRows());
+    }
+
+    /** A re-click link: the visitor who refuses is a new click, not the last one of the address. */
+    public function testAReClickLinkThatRefusesRecordsANewClick(): void
+    {
+        foreach (['campaign' => self::ROTATOR_LINK, 'URL' => self::URL_ROTATOR_LINK] as $to => $tracker) {
+            self::forgetClicks();
+            [$earlier] = $this->click();
+            $before = self::clickRows();
+            $answer = $this->visit('redirect/rtr.php?lpr=1&p202_consent=0&t202id=' . ($tracker + self::PUBLIC));
+            $new = self::latest();
+            self::assertGreaterThan($earlier, $new, $to);
+            self::assertStringContainsString("?s=$new&", $answer['to']);
+            self::assertSame($before[0], self::clickRows()[0], $to);
+            self::assertSame(
+                [[(string) $new]],
+                self::$db->query("SELECT click_id FROM 202_click_consent_refusals WHERE click_id IN ($earlier, $new)")->fetch_all()
+            );
+        }
+    }
+
+    /** The harm: a refused view's click-out handed the offer the click before it, and that one was credited. */
+    public function testAnOffersPostbackAfterARefusedViewCreditsNoEarlierClick(): void
+    {
+        $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
+        $held = array_filter($this->visit('static/record.php?' . $page)['set'], 'is_string');
+        // Its answer's cookies are a third party's, and not kept.
+        $this->visit('static/record.php?' . $page . '&p202_consent=0', $held);
+        $told = self::destination($this->visit('redirect/go.php?' . $page . '&p202_consent=0', $held));
+        self::assertSame('https://shop.example/a?s=', $told);
+        $this->fire('gpb.php?amount=5&subid=' . substr($told, strpos($told, '=') + 1));
+        self::assertSame([], self::conversions());
+    }
 }

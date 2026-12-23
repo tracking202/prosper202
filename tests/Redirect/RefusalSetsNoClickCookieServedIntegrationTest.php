@@ -424,9 +424,10 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
 
     /**
      * A simple page's go.php link answers with its outbound cookie, the URL of
-     * pci.php, which reads only its own query: the link's refusal goes with it.
+     * pci.php with an earlier view's click: a link that refuses goes to the
+     * page's offer by itself.
      */
-    public function testTheHopOfASimplePagesOutboundCookieIsToldTheRefusal(): void
+    public function testARefusedLinkDoesNotFollowASimplePagesOutboundCookie(): void
     {
         // The cookie names the page that set it (ClickCookie::outboundOf()).
         $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
@@ -440,13 +441,14 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
             return $this->cookieValues($m[1], [$cookies]);
         };
 
-        self::assertSame(['tracking202subid' => null], $follow($go . '&p202_consent=0', $held));
-        self::assertSame(['tracking202subid' => null], $follow($go . '&p202_consent[]=1', $held), 'a list is no yes');
+        foreach (['&p202_consent=0', '&p202_consent[]=1'] as $refusal) {
+            [$head] = $this->fetch($go . $refusal, [$held]);
+            self::assertMatchesRegularExpression('~^Location:\s*https://shop\.example/\s~mi', $head, $refusal);
+            self::assertSame(['tracking202subid' => null], self::cookiesOf($head), $refusal);
+        }
         foreach (['', '&p202_consent=1'] as $noRefusal) {
             self::assertSame((string) self::CLICK, $follow($go . $noRefusal, $held)['tracking202subid'] ?? null, $noRefusal);
         }
-        [$head] = $this->fetch($go . '&p202_consent=0', ['Cookie: tracking202outbound=' . rawurlencode('https://shop.example/a?' . $page)]);
-        self::assertMatchesRegularExpression('~^Location:\s*https://shop\.example/a\?' . $page . '\r?$~mi', $head, 'no other URL is told');
     }
 
     /** @return iterable<string, array{string}> */
@@ -511,7 +513,8 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
 
     /**
      * An advanced page's redirector link names its click by cookie alone, and a
-     * visitor who refused has no click cookie: the pci cookie leads them on.
+     * visitor who refused has no click cookie: the pci cookie names it on a
+     * link that says nothing, and a link that refuses needs none.
      */
     public function testARefusedVisitorsRedirectorLinkStillLeadsToTheOffer(): void
     {
@@ -521,10 +524,13 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         self::assertArrayHasKey('tracking202pci', $given);
         $path = 'go.php?rpi=' . (self::ROTATOR + self::PUBLIC);
 
-        self::assertSame([], self::clickCookies($this->cookies($path, [...$refused, 'Cookie: tracking202pci=' . $given['tracking202pci']])));
-        $click = self::$db->query('SELECT c.rotator_id, c.aff_campaign_id FROM 202_clicks AS c JOIN 202_clicks_record AS r'
-            . ' USING (click_id) WHERE r.click_id_public = ' . (int) $given['tracking202pci'])->fetch_row();
-        self::assertSame([self::ROTATOR, self::CAMPAIGN], array_map('intval', $click), 'the page\'s own click left through it');
+        $left = static fn (): array => array_map('intval', self::$db->query('SELECT c.rotator_id, c.aff_campaign_id FROM 202_clicks AS c'
+            . ' JOIN 202_clicks_record AS r USING (click_id) WHERE r.click_id_public = ' . (int) $given['tracking202pci'])->fetch_row());
+        $cookie = 'Cookie: tracking202pci=' . $given['tracking202pci'];
+        self::assertSame([], self::clickCookies($this->cookies($path, [...$refused, $cookie])));
+        self::assertSame([0, 0], $left(), 'a link that refuses is no click\'s');
+        self::assertSame([], self::clickCookies($this->cookies($path, [$cookie])));
+        self::assertSame([self::ROTATOR, self::CAMPAIGN], $left(), 'the page\'s own click left through it');
 
         [$head, $status] = $this->fetch('redirect/' . $path, ['Cookie: tracking202pci=9999999']);
         self::assertSame(200, $status, 'a pci that names no click goes nowhere');
