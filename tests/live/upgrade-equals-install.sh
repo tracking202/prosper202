@@ -314,7 +314,9 @@ say "5. compare the rows both installs seed"
 #                            currency then, since nothing recorded it before;
 #                            a fresh install's history begins empty, with
 #                            nothing earlier to mark (checked below)
-ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes '
+#   202_audit_log            what was done to this install: its upgrade, or
+#                            its setup (checked below)
+ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes 202_audit_log '
 ROWS_COMPARED=0
 ROW_DIFFS=()
 while IFS= read -r table; do
@@ -343,6 +345,8 @@ eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_attribution_backfill")
 eq "$(mysql_q -N "$DB_UP" -e "SELECT CONCAT_WS('/', backfill_id, next_click_id, through_click_id = (SELECT COALESCE(MAX(click_id), 0) FROM 202_clicks), finished_at IS NULL) FROM 202_reclick_backfill")" "1/0/1/1" \
     "the upgrade marks every click it found for the re-click backfill, and walks none of them in the request"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_reclick_backfill")" "0" "a fresh install has no re-click to bring to one visit"
+eq "$(mysql_q -N "$DB_UP" -e "SELECT GROUP_CONCAT(action) FROM 202_audit_log")" "upgrade" "the upgrade leaves one line in the audit log, its own"
+eq "$(mysql_q -N "$DB_FRESH" -e "SELECT CONCAT_WS('/', COUNT(*) > 0, SUM(action = 'upgrade')) FROM 202_audit_log")" "1/0" "a fresh install's audit log has its setup and no upgrade"
 # autocron_proof and autocron_deregister are the AutoCron service's exchange
 # with this install, written only where a registration call was made: a fresh
 # install always calls, the upgrade only in the 1.9.5 step this origin skips
