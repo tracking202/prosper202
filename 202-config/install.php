@@ -1,5 +1,9 @@
 <?php
 declare(strict_types=1);
+
+use Prosper202\Install\InstallOwner;
+use Prosper202\Install\InstallSchema;
+
 //include mysql settings
 include_once(__DIR__ . '/connect.php');
 include_once(__DIR__ . '/functions-install.php');
@@ -120,6 +124,22 @@ if (is_installed() == true) {
 			  <small>Prosper202 is already installed — your account is ready. <a href='" . get_absolute_url() . "202-login.php'>Log in to continue</a>.<br>Reinstalling? Clear your old database tables first.</small>");
 }
 
+// The first account is the install's owner: made by whoever set it up, not by
+// the first visitor.
+if (!InstallOwner::holds($_SESSION ?? [], ROOT_PATH)) {
+	if ($isAjax) {
+		install_json([
+			'success'   => false,
+			'retryable' => false,
+			'errors'    => [
+				'general' => '<div class="error">This install is waiting for its owner, and your session no longer shows that is you. <a href="' . get_absolute_url() . '202-config/claim.php">Claim it again</a>.</div>',
+			],
+		]);
+	}
+	header('Location: ' . get_absolute_url() . '202-config/claim.php');
+	exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	// CSRF: the form embeds the app-wide session token (set in connect.php and
@@ -176,9 +196,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	//if the CSRF check passed, the license key is valid and no validation error occurred, create the account
 	if ($csrf_ok && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass']) && $error['install_url'] === '') {
 
-		//no error, so now set up the mysql database structures and the account
-		$installer = new INSTALL();
-
 		// Raw, unescaped values — these are bound as parameters below, so prepared
 		// statements handle the escaping. No manual real_escape_string() needed.
 		$user_email         = (string) ($_POST['user_email'] ?? '');
@@ -206,11 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		// Build the schema, then create the user / preference / role rows atomically
 		// so a mid-way failure can't leave a half-built account behind.
 		try {
-			// DDL implicitly commits, so all table creation/seeding must happen
-			// before the account's transaction (InstallAccount::create()).
-			$installer->install_databases();
-
-			$user_id = \Prosper202\User\InstallAccount::create(new \Prosper202\Database\Connection($db), [
+			$user_id = InstallSchema::createOwner($db, ROOT_PATH, [
 				'email' => $user_email,
 				'name' => $user_name,
 				'pass_hash' => $user_pass,
@@ -227,7 +240,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 			// Transient DB conditions are worth an automatic retry; anything else
 			// gets an actionable message pointing at the manual fallbacks.
-			if (\Prosper202\User\InstallAccount::isTransient($e)) {
+			if ($e instanceof \Prosper202\Install\InstallProblem && $e->step === 'account') {
+				$retryable = false;
+				$error['general'] = '<div class="error">Prosper202 is already installed. <a href="' . get_absolute_url() . '202-login.php">Log in to continue</a>.</div>';
+			} elseif (\Prosper202\User\InstallAccount::isTransient($e)) {
 				$retryable = true;
 				$error['general'] = '<div class="error">The database was briefly unavailable while creating your account. This is usually temporary — please try again.</div>';
 			} else {
@@ -306,7 +322,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 			// Partitioning depends on MySQL features and is purely a performance step.
 			try {
-				$installer->install_database_partitions();
+				InstallSchema::partition();
 			} catch (\Throwable $e) {
 				error_log('Prosper202 install: install_database_partitions failed: ' . $e->getMessage());
 				$install_warnings[] = 'Database partitioning was skipped (your MySQL build may not support it). Tracking works normally; high-volume tuning can be added later.';

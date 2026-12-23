@@ -1,0 +1,130 @@
+# Installing from a terminal, a script or an agent
+
+`bin/p202-install` installs Prosper202 without a browser, up to one last step
+that is a person's: creating the first account, with a link only the person
+who installed it has. The setup wizard, `install.sh` and the Docker image run
+the same code (`202-config/Install/`), so the result is the same however you
+start.
+
+You need PHP 8.3 or newer with mysqli, curl, mbstring, openssl and xml, a
+MySQL 8.0+ or MariaDB 10.6+ server, and a web server pointed at the directory.
+
+## 1. Get a checked release
+
+Copy the zip and its SHA-256 from the
+[Releases page](https://github.com/tracking202/prosper202/releases) (GitHub
+shows the digest beside each file), then:
+
+```bash
+php p202-bootstrap --zip=prosper202-<version>.zip --sha256=<digest> --target=/var/www/track
+```
+
+`p202-bootstrap` is one file, [`bin/p202-bootstrap`](../bin/p202-bootstrap). It
+unpacks nothing until the digest matches, refuses a zip with a path that leaves
+the directory, and refuses a directory that is not empty.
+
+The digest proves that the zip is the one GitHub publishes and arrived whole.
+It is not a signature. Releases are to be signed with an Ed25519 key, but no
+release key is set yet; when one is, `--signature-file` checks it, and until
+then that option refuses everything.
+
+## 2. Install
+
+Let the installer make a database and a user for it, with an administrator's
+sign-in used once and not kept:
+
+```bash
+cd /var/www/track
+sudo php bin/p202-install install --db-admin-user=root --url=https://track.example.com --cron
+```
+
+Where the administrator needs a password, put it in `P202_DB_ADMIN_PASS`. Or
+name a database and user you made yourself:
+
+```bash
+P202_DB_PASS='…' php bin/p202-install install --db-host=localhost --db-name=track --db-user=track \
+    --url=https://track.example.com --cron
+```
+
+Passwords are read from the environment only. An option would show them to
+every user of the server in `ps`.
+
+What it does, in order:
+
+| Step | What | When it is there already |
+|------|------|--------------------------|
+| `preflight` | PHP, its extensions, `vendor/` | |
+| `config` | Writes `202-config.php`, mode 0640, owned by the web server's user | Left exactly as it is |
+| `database` | Makes the database, and a user that may act on it alone | Kept; a user with another password is never taken over |
+| `schema` | Makes the tables | Kept |
+| `invitation` | Prints the link that creates the first account | Replaced by a new one |
+| `cron` | Adds one crontab line for the web server's user | Kept; every other line stays |
+| `cron-run` | Waits, up to 90 seconds, until the line has been seen to run | |
+
+It is safe to run again. A run that stopped is finished by the next one, and an
+install that has its account is left alone. It never overwrites a
+`202-config.php`, and it refuses a database that already holds another install.
+
+`--web-user` names the web server's user when it is not www-data, apache,
+nginx or http. `--cron-wait=0` skips the wait, and the answer then says
+`unconfirmed`.
+
+## 3. Create the first account
+
+Open the printed link. It works once, for 72 hours (`--invite-hours`). The code
+follows a `#`, which browsers do not send, so it is in no access log. For a new
+one, run `php bin/p202-install invite --url=https://track.example.com`.
+
+Until the account exists, nobody without the link can create it or see the
+database settings: `202-config/install.php` and `202-config/setup-config.php`
+send everyone else to `202-config/claim.php`. That page also takes the
+database password from `202-config.php`, which only someone who can read the
+server's files has.
+
+One case is as it was before: a copy uploaded with **no** `202-config.php` opens
+the setup wizard for its first visitor, who can point it at a database of their
+own. Run the wizard as soon as you upload, or install from the terminal.
+
+## 4. Check it
+
+```bash
+php bin/p202-install verify
+```
+
+It reports whether `202-config.php` is private, whether the database user is
+limited to its database, whether the tables and the account are there, whether
+code and database are one version, and whether the cron job runs.
+
+## Upgrading from a zip
+
+```bash
+php bin/p202-install upgrade --zip=/path/prosper202-<version>.zip --sha256=<digest> --backup-taken
+```
+
+Back up the database and the directory first; `--backup-taken` says that you
+did. The files are put in place as the in-app upgrade does, `202-config.php`
+stays, and the database step follows. If that step stops, `php
+bin/p202-install upgrade-database` carries on from there.
+
+## For programs: `--json`
+
+With `--json`, stdout holds one line, whatever happens:
+
+```json
+{"ok": true, "complete": false, "steps": [{"step": "config", "status": "done", "detail": "…"}],
+ "installed": false, "claim_url": "https://…", "claim_code": "p202own_…"}
+```
+
+- `status` is `done`, `already`, `skipped`, `unconfirmed` or `failed`.
+- `complete` is false when something failed or is `unconfirmed`.
+- A failure adds `error` with `step`, `message` and `hint`.
+- `claim_url` and `claim_code` let whoever holds them create the owner's
+  account. Hand them to the owner and do not log them.
+- Exit status: 0 done, 1 failed, 2 wrong usage, 3 done with something
+  unconfirmed.
+
+This is the interface a hosting panel's plugin calls. A panel that makes
+databases through its own API (cPanel's UAPI) makes one there and passes it in
+with `--db-name`, `--db-user` and `P202_DB_PASS`, running as the account and not
+as root. The cPanel plugin itself is not written: it needs a cPanel host to be
+built and tested on.

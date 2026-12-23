@@ -1,0 +1,103 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Install;
+
+/** Whether an install is as it should be. Changes nothing. */
+final readonly class InstallCheck
+{
+    public function __construct(private string $root, private InstallReport $report)
+    {
+    }
+
+    public function configuration(): DatabaseTarget
+    {
+        $config = new ConfigFile($this->root);
+        if (!$config->exists()) {
+            throw new InstallProblem('config', "There is no 202-config.php in {$this->root}.", 'Run the install first.');
+        }
+        $target = $config->read();
+        $mode = @fileperms($config->path);
+        if ($mode === false) {
+            throw new InstallProblem('config', 'The mode of 202-config.php could not be read.');
+        }
+        if (($mode & 0007) !== 0) {
+            $this->report->add('config', InstallReport::FAILED, sprintf(
+                '202-config.php holds the database password and every user of the server may read it (mode %04o): chmod 640',
+                $mode & 0777
+            ));
+        } else {
+            $this->report->add('config', InstallReport::DONE, '202-config.php is private');
+        }
+
+        return $target;
+    }
+
+    public function database(\mysqli $db): InstallState
+    {
+        $result = DatabaseLogin::run($db, 'database', 'SHOW GRANTS', "Reading the user's grants");
+        $global = [];
+        while ($result instanceof \mysqli_result && ($row = $result->fetch_row()) !== null) {
+            $grant = (string) $row[0];
+            if (preg_match('/\AGRANT (.+?) ON \*\.\*/', $grant, $m) === 1 && $m[1] !== 'USAGE') {
+                $global[] = $m[1];
+            }
+        }
+        $this->report->add(
+            'database-user',
+            $global === [] ? InstallReport::DONE : InstallReport::FAILED,
+            $global === []
+                ? 'The database user has no privilege on the whole server'
+                : 'The database user may act on every database of the server; give Prosper202 one of its own'
+        );
+        $state = InstallState::of($db);
+        $this->report->set('installed', $state === InstallState::Installed);
+        $this->report->add('schema', match ($state) {
+            InstallState::Empty => InstallReport::FAILED,
+            InstallState::Unclaimed => InstallReport::UNCONFIRMED,
+            InstallState::Installed => InstallReport::DONE,
+        }, match ($state) {
+            InstallState::Empty => 'The database has no Prosper202 tables',
+            InstallState::Unclaimed => 'The tables are there; the owner has not created the first account yet',
+            InstallState::Installed => 'The tables and the owner are there',
+        });
+
+        return $state;
+    }
+
+    /** The runs another scheduler makes, which 202-cronjobs/index.php records once there is an account. */
+    public function recordedCron(\mysqli $db, int $now, int $waitSeconds): void
+    {
+        $deadline = $now + $waitSeconds;
+        do {
+            $result = DatabaseLogin::run(
+                $db,
+                'cron-run',
+                'SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1',
+                "Reading the cron job's last run"
+            );
+            $row = $result instanceof \mysqli_result ? $result->fetch_assoc() : null;
+            $last = is_array($row) ? (int) $row['last_execution_time'] : 0;
+            if ($last >= $now - 180) {
+                $this->report->add('cron-run', InstallReport::DONE, 'Ran within the last three minutes');
+
+                return;
+            }
+            sleep(1);
+        } while (time() < $deadline);
+        $this->report->add('cron-run', InstallReport::UNCONFIRMED, $last > 0
+            ? 'Last ran at ' . gmdate('Y-m-d H:i', $last) . ' UTC; nothing has run it since'
+            : 'Never seen to run; reports need 202-cronjobs/index.php every minute');
+    }
+
+    /** @param string $stored the version the database says it is */
+    public function version(string $stored): void
+    {
+        $same = $stored === PROSPER202_VERSION;
+        $this->report->set('version', PROSPER202_VERSION);
+        $this->report->add('version', $same ? InstallReport::DONE : InstallReport::FAILED, $same
+            ? 'Code and database are ' . PROSPER202_VERSION
+            : 'The code is ' . PROSPER202_VERSION . " and the database {$stored}: the upgrade has not run");
+    }
+}

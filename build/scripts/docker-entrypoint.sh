@@ -26,16 +26,17 @@ if [ ! -d "vendor" ] || [ ! -f "vendor/autoload.php" ]; then
     echo "Composer dependencies installed."
 fi
 
-# Self-write 202-config.php from the sample using the DB credentials passed in
-# by docker-compose, so the setup wizard opens with the database step already
-# done. write-config.php is a no-op when 202-config.php already exists, so this
-# is safe to run on every container start. A real failure (missing sample,
-# unwritable target) would otherwise boot the container with broken DB config,
-# so let `set -e` surface it loudly instead of swallowing it. The image keeps
-# the script outside the docroot, where no request can run it.
-if [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then
+# Write 202-config.php from the environment docker-compose passes, make the
+# database user it names, and print the owner's invitation until there is an
+# account. An existing 202-config.php is left alone, so this is safe on every
+# start. A real failure would otherwise boot the container with a broken
+# config, so `set -e` surfaces it. The image keeps the script outside the
+# docroot, where no request can run it.
+if [ -n "${MYSQL_ROOT_PASSWORD:-}" ] || [ -n "${DB_USER:-}" ]; then
     php /usr/local/lib/prosper202/write-config.php "$(pwd)"
 fi
+# Nothing the site runs needs the database's root password.
+unset MYSQL_ROOT_PASSWORD
 
 # Under a base path (P202_BASE_PATH), answer with the prefix, for a proxy that
 # passes it on, and without it, for one that strips it and for this container's

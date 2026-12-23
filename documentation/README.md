@@ -7,6 +7,7 @@
 
 - [Introduction](00-introduction.md)
 - [Serving Prosper202 under a path of your own site](features/path-mode.md)
+- [Installing from a terminal, a script or an agent](installing-from-a-terminal.md)
 - [Deploying Prosper202 on Coolify](deploying-on-coolify.md)
 - [Upgrading from paid Prosper202 1.9.56](upgrading/from-paid-1.9.56.md)
 

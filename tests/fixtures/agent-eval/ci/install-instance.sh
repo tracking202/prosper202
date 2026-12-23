@@ -136,6 +136,28 @@ fi
 # What the Save handler does to open the installer: the cookie, then install.php.
 USER_API_COOKIE="user_api=$(php -r 'echo rawurlencode($argv[1]);' "$CUSTOMER_KEY")"
 
+# The configuration is there and no account is, so the installer opens only for
+# whoever can show they set it up: here, by knowing the database password.
+CLAIM="$RUNTIME_DIR/claim.html"
+if ! curl -sS "$BASE_URL/202-login.php" -L | grep -qi 'name="user_pass"'; then
+    for STRANGER in "install.php" "setup-config.php" "setup-config.php?step=1" "setup-config.php?step=2"; do
+        REACHED=$(curl -sS -o "$CLAIM" -w '%{http_code} %{redirect_url}' "$BASE_URL/202-config/$STRANGER" || true)
+        if [ "$REACHED" != "302 $BASE_URL/202-config/claim.php" ] || { [ -n "$DB_PASS" ] && grep -qF "$DB_PASS" "$CLAIM"; }; then
+            log "$STRANGER answered a visitor who has not claimed the install: ${REACHED:-000}"
+            exit 1
+        fi
+    done
+fi
+log "Claiming the install"
+curl -sS -c "$JAR" -b "$JAR" "$BASE_URL/202-config/claim.php" -o "$CLAIM"
+CLAIM_TOKEN=$(grep -o 'name="token" value="[^"]*"' "$CLAIM" | head -1 | sed 's/.*value="//;s/"$//' || true)
+CLAIM_STATUS=$(curl -sS -c "$JAR" -b "$JAR" -d "token=$CLAIM_TOKEN" --data-urlencode "proof=$DB_PASS" \
+    -w '%{http_code}' "$BASE_URL/202-config/claim.php" -o "$CLAIM" || true)
+if [ "$CLAIM_STATUS" != "303" ] && ! grep -qi "already has its first account" "$CLAIM"; then
+    log "claim.php answered HTTP ${CLAIM_STATUS:-000} to the database password (expected 303)"
+    exit 1
+fi
+
 # The installer reads the key from that cookie into the form, and requires
 # the session CSRF token embedded in the form.
 log "Fetching the install form"

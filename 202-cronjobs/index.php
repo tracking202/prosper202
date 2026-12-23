@@ -16,6 +16,11 @@ try {
     require_once __DIR__ . '/../202-config/connect.php';
     require_once __DIR__ . '/../202-config/class-dataengine.php';
 
+    // The installer waits to read this, before there is an account too.
+    if (PHP_SAPI === 'cli') {
+        \Prosper202\Install\CronSighting::record(ROOT_PATH, getenv(\Prosper202\Install\CronSighting::VARIABLE), time());
+    }
+
     // Before the install has made its tables there is nothing to run: a
     // scheduler that starts with the server (the Docker stack's cron
     // service) logged a missing-table error for every job, every minute.

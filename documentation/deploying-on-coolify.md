@@ -54,8 +54,10 @@ Everything else is hands-off:
 
 - **Database password** — Coolify generates `SERVICE_PASSWORD_MYSQL` on first
   deploy and injects it into both the web and db containers. The container
-  writes its own `202-config.php` from it at startup; you never edit a config
-  file. Note the password is baked into the MySQL data volume on first start,
+  writes its own `202-config.php` at startup; you never edit a config file.
+  This is MySQL's root password. The web container uses it only to make a
+  database user that may act on the Prosper202 database alone, and the site
+  runs as that user. Set `DB_USER` and `DB_PASSWORD` to use one of your own. Note the password is baked into the MySQL data volume on first start,
   so don't rotate the variable later without also changing it inside MySQL.
 - **Cron** — the `cron` service polls `202-cronjobs/index.php` once a minute,
   and the `attribution-cron` service runs the standalone CLI workers that
@@ -92,11 +94,11 @@ every build of one commit runs the same dependency set — first build takes a f
 minutes) and starts the stack; the web service reports healthy once `/health/`
 responds.
 
-Then open your domain. The setup wizard runs with the database step already
-completed — you only validate your API key and create the admin account.
-
-> **Do this immediately after deploying.** Until the wizard is finished the
-> install has no account, and anyone who reaches the domain first can claim it.
+Then open the **web** service's log. Until there is an account, each start
+prints a link of the form `https://<your domain>/202-config/claim.php#code=…`.
+Open it, validate your API key and create the admin account. The link works
+once, for 72 hours; restart the web service for a new one. Nobody without it
+can claim the install.
 
 ## Day-2 operations
 
