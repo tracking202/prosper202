@@ -694,7 +694,7 @@ $modelSettings = static function (array $m): string {
 			['name' => 'compare_model_id', 'label' => 'Compare with', 'type' => 'select', 'any' => 'No comparison', 'options' => $modelOptions, 'value' => $query['compare_model_id'] ?? '', 'advanced' => true,
 				'hint' => 'A second model side by side, over the same conversions and clicks.'],
 			['name' => 'limit', 'label' => 'Rows', 'type' => 'select', 'any' => null, 'default' => '100', 'options' => ['25' => '25', '50' => '50', '100' => '100', '250' => '250', '1000' => '1000'], 'value' => $query['limit'] ?? '100', 'advanced' => true,
-				'hint' => 'The groups with the most attributed revenue.'],
+				'hint' => 'The groups with the most attributed revenue in your account\'s currency.'],
 		],
 		'reset' => $pageUrl . '?view=report',
 		'note' => 'Conversions in the range, credited to the clicks in their journeys; clicks and cost are each group\'s own clicks in the range.',
@@ -808,7 +808,7 @@ $modelSettings = static function (array $m): string {
 			],
 		]);
 		if (!$shownAll) { ?>
-			<p class="form-text mt-2" id="attribution-truncated">The <?php echo count($report['data']); ?> groups with the most attributed revenue, of <?php echo $groups; ?>. The Exports tab writes all of them.</p>
+			<p class="form-text mt-2" id="attribution-truncated">The <?php echo count($report['data']); ?> groups with the most attributed revenue in <?php echo $h($currency); ?>, of <?php echo $groups; ?>. The Exports tab writes all of them.</p>
 		<?php }
 	} ?>
 
