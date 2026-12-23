@@ -101,7 +101,7 @@ final class ExtensionLifecycle
             $this->store->addVersion(
                 $this->userId, $id, $manifest->version, (string) $package['manifest'], $signature, $grant, null, $now
             );
-            $this->store->record(
+            $this->store->logEvent(
                 $this->userId, $manifest->id, 'installed', $manifest->version, $actor,
                 ($signature === null ? 'unsigned, acknowledged' : 'signed by ' . ManifestSignature::fingerprint((string) $publisherKey))
                     . '; granted ' . ($grant === [] ? 'nothing' : implode(', ', $grant)),
@@ -140,7 +140,7 @@ final class ExtensionLifecycle
             $apiKey = $this->newKey($id, $manifest, $grant, $now);
             $secret = $this->store->addWebhook($this->userId, $id, $manifest, $grant, $now);
             $this->store->setStatus($this->userId, $id, ExtensionStore::ACTIVE, null, $now);
-            $this->store->record($this->userId, $manifest->id, 'activated', $manifest->version, $actor, null, $now);
+            $this->store->logEvent($this->userId, $manifest->id, 'activated', $manifest->version, $actor, null, $now);
 
             return ['api_key' => $apiKey, 'signing_secret' => $secret];
         });
@@ -156,7 +156,7 @@ final class ExtensionLifecycle
             $id = (int) $row['installation_id'];
             $this->store->revoke($this->userId, $id);
             $this->store->setStatus($this->userId, $id, ExtensionStore::INACTIVE, null, $now);
-            $this->store->record($this->userId, $key, 'deactivated', (string) $row['version'], $actor, 'its API key and signing secret stopped', $now);
+            $this->store->logEvent($this->userId, $key, 'deactivated', (string) $row['version'], $actor, 'its API key and signing secret stopped', $now);
         });
     }
 
@@ -181,7 +181,7 @@ final class ExtensionLifecycle
             $this->store->revoke($this->userId, $id);
             $apiKey = $this->newKey($id, $manifest, $grant, $now);
             $secret = $this->store->addWebhook($this->userId, $id, $manifest, $grant, $now);
-            $this->store->record($this->userId, $manifest->id, 'credentials_rotated', $manifest->version, $actor, null, $now);
+            $this->store->logEvent($this->userId, $manifest->id, 'credentials_rotated', $manifest->version, $actor, null, $now);
 
             return ['api_key' => $apiKey, 'signing_secret' => $secret];
         });
@@ -226,7 +226,7 @@ final class ExtensionLifecycle
             );
             $this->store->moveTo($this->userId, $id, $manifest, $grant, $publisherKey, self::coreIdentity(), $now);
             $this->release($row, $manifest->version, $now);
-            $this->store->record(
+            $this->store->logEvent(
                 $this->userId, $manifest->id, 'upgraded', $manifest->version, $actor,
                 'from ' . $row['version'] . '; ' . $migrated . '; granted ' . ($grant === [] ? 'nothing' : implode(', ', $grant)),
                 $now
@@ -267,7 +267,7 @@ final class ExtensionLifecycle
             $this->store->moveTo($this->userId, $id, $manifest, $grant, $publisherKey, self::coreIdentity(), $now);
             $this->store->removeVersion($this->userId, $id, $current->version);
             $this->release($row, $manifest->version, $now);
-            $this->store->record(
+            $this->store->logEvent(
                 $this->userId, $manifest->id, 'rolled_back', $manifest->version, $actor, 'from ' . $current->version . '; ' . $migrated, $now
             );
         });
@@ -339,7 +339,7 @@ final class ExtensionLifecycle
                 $this->secretStore()->clear($this->userId, Settings::secretName($id, $name), $actor, $this->via, $now);
             }
             $this->store->delete($this->userId, $id);
-            $this->store->record(
+            $this->store->logEvent(
                 $this->userId, $key, 'uninstalled', (string) $seen['version'], $actor,
                 'its records: ' . $outcome['on_uninstall'] . '; ' . $outcome['note'], $now
             );
@@ -376,7 +376,7 @@ final class ExtensionLifecycle
                 }
             }
             $names = [...array_keys($changes['values']), ...array_keys($changes['secrets'])];
-            $this->store->record(
+            $this->store->logEvent(
                 $this->userId, $manifest->id, 'configured', (string) $row['version'], $actor, 'changed ' . implode(', ', $names), $now
             );
         });
@@ -628,7 +628,7 @@ final class ExtensionLifecycle
         $id = (int) $row['installation_id'];
         $this->store->setWebhookStatus($this->userId, $id, 'active', $now);
         $this->store->setStatus($this->userId, $id, ExtensionStore::ACTIVE, null, $now);
-        $this->store->record($this->userId, (string) $row['extension_key'], 'quarantine_ended', $version, null, null, $now);
+        $this->store->logEvent($this->userId, (string) $row['extension_key'], 'quarantine_ended', $version, null, null, $now);
     }
 
     /**

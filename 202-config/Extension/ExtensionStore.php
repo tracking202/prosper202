@@ -334,7 +334,7 @@ final class ExtensionStore
         return $row === null ? null : (string) $row['webhook_secret'];
     }
 
-    public function record(int $userId, string $key, string $action, string $version, ?int $actor, ?string $detail, int $now): void
+    public function logEvent(int $userId, string $key, string $action, string $version, ?int $actor, ?string $detail, int $now): void
     {
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_extension_events (user_id, extension_key, action, version, actor_user_id, detail, created_at)

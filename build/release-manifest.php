@@ -70,6 +70,7 @@ return [
         'docs',
         'documentation',
         'install.sh',           // terminal installer for VPS users
+        'schemas',              // the extension manifest's JSON Schema, which documentation/ links
         // The iOS and Android SDK sources (56 tracked files; the build output
         // beside them is untracked and never exported). README.md calls the
         // Swift helper bundled and documentation/api/ links both directories,

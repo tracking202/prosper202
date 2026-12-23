@@ -82,7 +82,7 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="action" value="deactivate"' => 'acts on the extension it names; posts no values',
             'name="action" value="rotate"' => 'acts on the extension it names; posts no values',
             'name="action" value="health"' => 'asks the extension it names; posts no values',
-            'name="action" value="rollback"' => 'acts on the extension it names; posts no values',
+            'name="action" value="go_back"' => 'acts on the extension it names; posts no values',
             'name="action" value="uninstall"' => 'removes the extension it names; posts no shown values',
         ],
         '202-account/learning.php' => [

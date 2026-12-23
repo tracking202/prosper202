@@ -133,7 +133,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $api->deactivate($id, []);
                 p202_account_flash('ok', 'The extension is off. Its API key and signing secret no longer work.');
                 p202_account_redirect($page . '?extension=' . rawurlencode($id));
-            case 'rollback':
+            case 'go_back':
                 $view = $api->returnToPrevious($id, [])['data'];
                 p202_account_flash('ok', 'The extension is back on version ' . $view['version'] . '.');
                 p202_account_redirect($page . '?extension=' . rawurlencode($id));
@@ -368,7 +368,7 @@ template_top('Extensions'); ?>
             <?php if ($detail['rollback_to'] !== null) { ?>
             <form method="post" class="d-inline" action="<?php echo $e($here); ?>" data-p202-confirm="Go back to version <?php echo $e($detail['rollback_to']); ?>? It gets the permissions it had then.">
                 <?php echo p202_account_token_field(); ?>
-                <input type="hidden" name="action" value="rollback">
+                <input type="hidden" name="action" value="go_back">
                 <input type="hidden" name="extension" value="<?php echo $e($id); ?>">
                 <button type="submit" class="btn btn-sm btn-secondary">Go back to <?php echo $e($detail['rollback_to']); ?></button>
             </form>

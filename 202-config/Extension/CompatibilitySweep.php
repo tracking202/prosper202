@@ -75,14 +75,14 @@ final class CompatibilitySweep
                 $reason = implode('; ', $problems);
                 $this->store->setWebhookStatus($userId, $installationId, 'disabled', $now);
                 $this->store->setStatus($userId, $installationId, ExtensionStore::QUARANTINED, $reason, $now);
-                $this->store->record($userId, (string) $row['extension_key'], 'quarantined', (string) $row['version'], null, $reason, $now);
+                $this->store->logEvent($userId, (string) $row['extension_key'], 'quarantined', (string) $row['version'], null, $reason, $now);
 
                 return 'quarantined';
             }
             if ($problems === [] && $quarantined) {
                 $this->store->setWebhookStatus($userId, $installationId, 'active', $now);
                 $this->store->setStatus($userId, $installationId, ExtensionStore::ACTIVE, null, $now);
-                $this->store->record($userId, (string) $row['extension_key'], 'quarantine_ended', (string) $row['version'], null, null, $now);
+                $this->store->logEvent($userId, (string) $row['extension_key'], 'quarantine_ended', (string) $row['version'], null, null, $now);
 
                 return 'restored';
             }
