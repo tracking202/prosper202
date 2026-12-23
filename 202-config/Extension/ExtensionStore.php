@@ -110,7 +110,10 @@ final class ExtensionStore
         );
         $this->conn->bind($stmt, 'ii', [$installationId, $userId]);
 
-        return $this->conn->fetchAll($stmt);
+        return array_map(
+            static fn (array $row): array => ['signed' => (bool) $row['signed']] + $row,
+            $this->conn->fetchAll($stmt)
+        );
     }
 
     /** @return list<array<string, mixed>> newest first; kept after an uninstall */
