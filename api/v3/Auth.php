@@ -286,12 +286,13 @@ final readonly class Auth
         'staged-changes',
         'agent-guard',
         'extensions',
+        'audit',
     ];
 
     /**
      * Map a request path to the scope area that governs it, or null for paths
      * exempt from scope checks (discovery metadata and the pre-auth
-     * endpoints). `changes` and `audit` routes fall under `sync`.
+     * endpoints). `changes` and `audit/sync-jobs` routes fall under `sync`.
      */
     public static function scopeAreaForPath(string $path): ?string
     {
@@ -300,7 +301,7 @@ final readonly class Auth
         }
         $segments = explode('/', ltrim($path, '/'));
         $first = $segments[0] ?? '';
-        if ($first === 'changes' || $first === 'audit') {
+        if ($first === 'changes' || ($first === 'audit' && ($segments[1] ?? '') === 'sync-jobs')) {
             return 'sync';
         }
         return in_array($first, self::KNOWN_SCOPE_AREAS, true) ? $first : null;

@@ -2070,6 +2070,12 @@ class UPGRADE
     /** The ladder and what follows it, with the upgrade lock held; it releases the lock. */
     private static function underTheLock($time_from, string $lockName): bool
     {
+        // The ladder's own rewrites are not anyone's changes, and until it is done
+        // there may be no audit log: the upgrade is one line, once it is whole.
+        $connection = DB::getInstance()->getConnection();
+        $audited = $connection instanceof \Prosper202\Audit\AuditedMysqli ? $connection : null;
+        $was = (string) PROSPER202::prosper202_version();
+        $resume = $audited?->pause();
         try {
             $laddered = self::ladder($time_from);
             if ($laddered === true && PROSPER202::prosper202_version() === '1.9.83'
@@ -2095,6 +2101,9 @@ class UPGRADE
             }
         } finally {
             _upgrade_query('SELECT RELEASE_LOCK(' . $lockName . ')');
+            if ($resume !== null) {
+                $resume();
+            }
         }
         if ($laddered !== true) {
             return false;
@@ -2111,6 +2120,9 @@ class UPGRADE
                 . '); see the messages above. Run the upgrade again.');
 
             return false;
+        }
+        if ($was !== $stored) {
+            $audited?->recordUpgrade($was, $stored);
         }
 
         return true;
@@ -6211,6 +6223,11 @@ class UPGRADE
                 ...\Prosper202\Database\Tables\ExtensionTables::getDefinitions(),
                 \Prosper202\Database\Tables\UserTables::apiKeys(),
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // The append-only audit log (Prosper202\Audit).
+                ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
+                // Postbacks answered before they are recorded, and the switch for it (usersPref()).
+                \Prosper202\Database\Tables\ConversionTables::postbackQueue(),
+                \Prosper202\Database\Tables\UserTables::usersPref(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

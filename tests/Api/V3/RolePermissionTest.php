@@ -88,6 +88,7 @@ final class RolePermissionTest extends TestCase
 
     /** [path pattern, why no role permission] for the rest. */
     private const NO_ROLE_CHECK = [
+        ['#^/audit$#', 'the key\'s own account\'s entries: record ids and field names, no value; another account\'s asks for Admin in the controller'],
         ['#^/events$#', 'goal events, sent by the account\'s own sites; no page'],
         ['#^/staged-changes(/|$)#', 'a proposal; applying runs the target route, its checks included, as the applier'],
         ['#^/capabilities$#', 'what the server offers; no account data'],

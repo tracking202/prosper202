@@ -25,6 +25,11 @@ final class TableRegistry
     public const string DELETED_LOG = '202_deleted_log';
     public const string SYNC_AUDIT = '202_sync_audit';
 
+    // The append-only audit log (Prosper202\Audit)
+    public const string AUDIT_LOG = '202_audit_log';
+    public const string AUDIT_CHAIN = '202_audit_chain';
+    public const string AUDIT_STATE = '202_audit_state';
+
     // Product analytics for the portal (202-config/Messaging/MessagingService.class.php)
     public const string MESSAGING_SYNC = '202_messaging_sync';
     public const string MESSAGING_EVENTS = '202_messaging_events';
@@ -143,6 +148,8 @@ final class TableRegistry
     public const string AD_CONNECTIONS = '202_ad_connections';
     public const string INBOUND_LOG = '202_inbound_log';
     public const string INBOUND_LOG_PRUNE = '202_inbound_log_prune';
+    // Server postbacks answered before they were recorded (Prosper202\Conversion\PostbackQueue)
+    public const string POSTBACK_QUEUE = '202_postback_queue';
     public const string HELD_PAYMENT_NOTIFICATIONS = '202_held_payment_notifications';
     public const string SHOPIFY_PENDING_REFUNDS = '202_shopify_pending_refunds';
     public const string SHOPIFY_REFUND_TRANSACTIONS = '202_shopify_refund_transactions';

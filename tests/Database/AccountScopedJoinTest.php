@@ -178,6 +178,18 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Audit/AuditLog.php' => [
+            'no user_id tie | 202_audit_chain | c.audit_id = l.audit_id' =>
+                'seal(): the lines of the whole install that have no entry in the chain; one whose user_id was changed since has one',
+            'no user_id tie | 202_audit_chain | c.audit_id = l.audit_id #2' => 'unsealed(): the same lines, counted',
+            'no user_id tie | 202_audit_log | l.audit_id = c.audit_id' =>
+                'verify(), an administrator\'s: a line whose user_id is not its entry\'s is what it reports',
+        ],
+        '202-config/Audit/WriteStatement.php' => [
+            'no table after JOIN | ? | JOIN' => 'a list of SQL words, not a statement',
+            'no table after JOIN | ? | JOIN #2' => 'a list of SQL words, not a statement',
+            'no table after JOIN | ? | STRAIGHT_JOIN' => 'a list of SQL words, not a statement',
+        ],
         '202-config/Notifications/NotificationSchema.php' => [
             'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
                 'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',

@@ -748,6 +748,7 @@ checked: put it where only the server's user can write.
 | Users | CRUD + roles, API keys, preferences | [Users](14-users.md) |
 | System | Health, version, cron, errors, metrics, db-stats | [System](15-system.md) |
 | Sync | Jobs, planning, change feed, audit | [Sync](16-sync.md) |
+| Audit log | Who changed what, when and from where: list, export by cursor, check that nothing was altered, how long entries are kept | [Audit log](35-audit.md) |
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |

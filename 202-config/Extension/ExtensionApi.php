@@ -38,13 +38,21 @@ final class ExtensionApi
         self::SLOT_SETTINGS => [self::SLOT_VERSION],
     ];
 
+    /** Areas an extension may ask for: the installing account's own records and reports. */
+    public const array OFFERED_AREAS = [
+        'campaigns', 'aff-networks', 'ppc-networks', 'ppc-accounts', 'trackers', 'landing-pages', 'text-ads',
+        'forecast-events', 'clicks', 'conversions', 'reports', 'spend-ledger', 'ltv', 'rotators', 'attribution',
+        'apps', 'goals', 'events', 'destinations', 'ad-connections', 'maxx', 'learning',
+    ];
+
     /**
      * Areas no extension is granted: they reach past the installing account
-     * (users, the install, other installs' records) or would let an extension
+     * (users, the install, other installs' records), would let an extension
      * grant itself more (extensions, the limits on agents, applying what it
-     * was only allowed to propose).
+     * was only allowed to propose), or are the record of who did what (audit).
+     * An area in neither list is refused too (ManifestTest).
      */
-    public const array REFUSED_AREAS = ['users', 'system', 'sync', 'agent-guard', 'staged-changes', 'extensions'];
+    public const array REFUSED_AREAS = ['users', 'system', 'sync', 'agent-guard', 'staged-changes', 'extensions', 'audit'];
 
     /**
      * Always in an extension key's scope, and satisfied by no route's check:
@@ -83,7 +91,7 @@ final class ExtensionApi
         if (preg_match('/^([a-z-]+):(read|write|stage)$/D', $permission, $m) !== 1 || !Auth::isValidScopeToken($permission)) {
             return 'is not an API scope of one area, such as reports:read, campaigns:stage or conversions:write';
         }
-        if (in_array($m[1], self::REFUSED_AREAS, true)) {
+        if (!in_array($m[1], self::OFFERED_AREAS, true)) {
             return 'is not given to extensions: ' . $m[1] . ' reaches past the account, or past what the extension was granted';
         }
 

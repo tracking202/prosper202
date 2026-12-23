@@ -27,6 +27,8 @@ use Api\V3\Support\ServerStateStore;
  */
 final class StagedChangesController
 {
+    use \Api\V3\Support\AuditsFileWrites;
+
     public const STATUS_STAGED = 'staged';
     public const STATUS_APPLYING = 'applying';
     public const STATUS_APPLIED = 'applied';
@@ -197,7 +199,11 @@ final class StagedChangesController
             'last_error' => null,
         ];
 
-        $this->store->stageWriteChange($this->auth->userId(), $change);
+        $this->audited('staged-changes', $change['change_id'], 'stage', function () use ($change): bool {
+            $this->store->stageWriteChange($this->auth->userId(), $change);
+
+            return true;
+        });
 
         return [
             'data' => $this->present($change),
@@ -366,7 +372,8 @@ final class StagedChangesController
         // Status and expiry are re-checked inside the locked transition so a
         // concurrent apply/discard or an expiry crossing between the read
         // above and this claim cannot slip through.
-        $claimed = $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
+        // The audit log's line is for the approval; what the write then changes has its own lines.
+        $claimed = $this->audited('staged-changes', $changeId, 'apply', fn () => $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
             if (!self::isClaimable($current)) {
                 return null; // someone else applied or discarded it first
             }
@@ -376,7 +383,7 @@ final class StagedChangesController
             $current['status'] = self::STATUS_APPLYING;
             $current['applying_since'] = time();
             return $current;
-        });
+        }));
         if ($claimed === null) {
             throw new ConflictException("Change $changeId expired or was applied or discarded concurrently.");
         }
@@ -509,7 +516,7 @@ final class StagedChangesController
             $this->failInterrupted($ownerId, $changeId);
         }
 
-        $updated = $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
+        $updated = $this->audited('staged-changes', $changeId, 'discard', fn () => $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
             if (!self::isClaimable($current)) {
                 return null;
             }
@@ -517,7 +524,7 @@ final class StagedChangesController
             $current['discarded_at'] = gmdate('c');
             $current['discarded_by'] = $this->auth->userId();
             return $current;
-        });
+        }));
         if ($updated === null) {
             throw new ConflictException(sprintf(
                 "Change %s is %s, not staged — nothing to discard.",

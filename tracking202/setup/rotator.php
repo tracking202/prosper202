@@ -94,7 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             if ($db->query($sql) === false) {
                 record_mysql_error($sql);
             }
-			$rotator_id = $db->insert_id;
+			$rotator_id = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
 
 			// public_id is derived from insert_id, so only generate it for the INSERT path
 			$sql = "UPDATE 202_rotators SET public_id='" . random_int(1, 9) . $rotator_id . random_int(1, 9) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";

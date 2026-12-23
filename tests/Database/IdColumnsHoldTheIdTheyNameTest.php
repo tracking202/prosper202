@@ -38,6 +38,7 @@ final class IdColumnsHoldTheIdTheyNameTest extends TestCase
         '202_ad_feed_custom_tokens.feed_id' => '202_ad_network_feeds.id, not an offline conversion feed',
         '202_ad_feed_revcontent_tokens.feed_id' => '202_ad_network_feeds.id, not an offline conversion feed',
         '202_ad_feed_facebook_tokens.feed_id' => '202_ad_network_feeds.id, not an offline conversion feed',
+        '202_benchmark_sends.receipt_id' => 'the benchmark service\'s receipt, not a waiting postback',
         '202_export_keywords.export_keyword_id' => 'its own table\'s key',
         '202_products.external_product_id' => 'the billing system\'s product id',
         '202_users_pref.revcontent_user_id' => 'the RevContent account\'s user id',

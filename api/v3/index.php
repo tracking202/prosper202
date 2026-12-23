@@ -7,6 +7,11 @@ require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 require_once dirname(__DIR__, 2) . '/202-config/mysql-error-args.php';
 require_once dirname(__DIR__, 2) . '/202-config/functions-shared.php';
 
+// Every write the API makes is kept in the audit log, by the connection itself.
+if (!defined('P202_DB_CLASS')) {
+    define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
+}
+
 // Load config at file scope so DB globals ($dbhost, $dbuser, etc.) are
 // available via the 'global' keyword in the DB class constructor.
 // Including inside Bootstrap::init() scopes them locally and breaks DB.
@@ -39,6 +44,7 @@ header('Cache-Control: no-store');
 // ─── Bootstrap ───────────────────────────────────────────────────────
 try {
     Bootstrap::init();
+    \Prosper202\Audit\AuditTrail::watch(\DB::getInstance(), RequestContext::audit(...));
     $db = Bootstrap::db();
 } catch (\Throwable $e) {
     error_log(p202UncaughtLogLine('API v3 could not start, answered 503', $e));
@@ -465,6 +471,10 @@ try {
         'forecast-events'   => \Api\V3\Controllers\ForecastEventsController::class,
     ];
 
+    // The audit log's line for a write kept in a file, which no statement shows it.
+    $auditLine = static fn(\Prosper202\Audit\AuditRecord $line) => (new \Prosper202\Audit\AuditLog(new \Prosper202\Database\Connection($db)))
+        ->append(RequestContext::audit(), $line);
+
     // ── Route definitions ────────────────────────────────────────────
     // Routes are built as a pure function of the request context: the
     // payload, the query string, and the user the write is performed as.
@@ -478,7 +488,7 @@ try {
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
     $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession): array {
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $auditLine): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -760,6 +770,13 @@ try {
         $router->group('/conversions', function (Router $r) use ($db, $actorUserId) {
             $r->post('/inbound-log/{id}/record', fn($ctx) => (new \Api\V3\Controllers\InboundLogController($db, $actorUserId, false))
                 ->recordNow(PathId::of($ctx)));
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }, $updateSection]);
+        // The postbacks answered before they were recorded: seen and tried again as the log's are.
+        $router->group('/conversions', function (Router $r) use ($db, $actorUserId, $queryParams) {
+            $r->get('/postback-queue', fn() => (new \Api\V3\Controllers\PostbackQueueController($db, $actorUserId))->show($queryParams));
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }]);
+        $router->group('/conversions', function (Router $r) use ($db, $actorUserId, $payload) {
+            $r->post('/postback-queue/retry', fn() => (new \Api\V3\Controllers\PostbackQueueController($db, $actorUserId))->retry($payload));
         }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }, $updateSection]);
         // The Shopify refunds Setup › Inbound Log lists above the log, asked
         // as the page asks (RefundAccess): seen by a Setup role or the role
@@ -1463,13 +1480,13 @@ try {
         ]);
 
         // ── Server-side sync orchestration (admin + write scope) ───────
-        $router->group('/sync', function (Router $r) use ($crud, $payload) {
-            $cls = \Api\V3\Controllers\SyncController::class;
-            $r->post('/jobs', fn() => ['_status' => 202] + $crud($cls)->createJob($payload));
-            $r->post('/worker/run', fn() => $crud($cls)->runWorker($payload));
-            $r->post('/jobs/{id}/run', fn($ctx) => $crud($cls)->runJob((string)$ctx['id']));
-            $r->post('/jobs/{id}/cancel', fn($ctx) => $crud($cls)->cancelJob((string)$ctx['id']));
-            $r->post('/re-sync', fn() => ['_status' => 202] + $crud($cls)->reSync($payload));
+        $router->group('/sync', function (Router $r) use ($db, $actorUserId, $auditLine, $payload) {
+            $sync = fn() => (new \Api\V3\Controllers\SyncController($db, $actorUserId))->auditedBy($auditLine);
+            $r->post('/jobs', fn() => ['_status' => 202] + $sync()->createJob($payload));
+            $r->post('/worker/run', fn() => $sync()->runWorker($payload));
+            $r->post('/jobs/{id}/run', fn($ctx) => $sync()->runJob((string)$ctx['id']));
+            $r->post('/jobs/{id}/cancel', fn($ctx) => $sync()->cancelJob((string)$ctx['id']));
+            $r->post('/re-sync', fn() => ['_status' => 202] + $sync()->reSync($payload));
         }, [
             static function () use ($auth): void {
                 $auth->requireAdmin();
@@ -1498,6 +1515,19 @@ try {
                 $auth->requireScope('sync:read');
             },
         ]);
+
+        // ── The audit log ────────────────────────────────────────────────
+        // An account reads its own entries; the controller asks for Admin
+        // where another account's are named.
+        $router->group('/audit', function (Router $r) use ($db, $actorUserId, $auth, $queryParams) {
+            $r->get('', fn() => (new \Api\V3\Controllers\AuditController($db, $actorUserId, $auth->isAdmin(), RequestContext::audit()))->list($queryParams));
+        }, [static fn() => $auth->requireScope('audit:read')]);
+        $router->group('/audit', function (Router $r) use ($db, $actorUserId, $auth, $queryParams, $payload) {
+            $make = fn() => new \Api\V3\Controllers\AuditController($db, $actorUserId, $auth->isAdmin(), RequestContext::audit());
+            $r->get('/verify', fn() => $make()->verify($queryParams));
+            $r->get('/settings', fn() => $make()->settings());
+            $r->put('/settings', fn() => $make()->setSettings($payload));
+        }, [$auth->requireAdmin(...)]);
 
         // ── Audit & provenance (admin only) ────────────────────────────
         $router->group('/audit', function (Router $r) use ($crud, $queryParams) {
@@ -2172,7 +2202,7 @@ try {
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
-                'audit'         => '/audit/sync-jobs',
+                'audit'         => '/audit[/verify|/settings|/sync-jobs]',
             ],
             'auth' => 'Authorization: Bearer <api_key>',
         ]);
@@ -2484,7 +2514,7 @@ try {
         $r->post('/{key}/rollback', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
+    $stagedChanges = fn() => (new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth))->auditedBy($auditLine);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a
@@ -2564,6 +2594,7 @@ try {
         Bootstrap::errorResponse('Not found', 404);
         exit;
     }
+    RequestContext::setOperation($method . ' ' . $match['pattern']);
     // A PATCH reaches every PUT route (Router::match), and a rule set is
     // replaced whole: a PATCH naming one rule would remove the others.
     if ($method === 'PATCH' && preg_match('#^/rotators/[^/]+/rules$#', $path) === 1) {
@@ -3056,6 +3087,6 @@ function shouldEmitDeprecationNotice(string $path, string $requestedVersion): bo
 
     return str_starts_with($path, '/sync')
         || str_starts_with($path, '/changes')
-        || str_starts_with($path, '/audit')
+        || str_starts_with($path, '/audit/sync-jobs')
         || str_contains($path, '/bulk-upsert');
 }

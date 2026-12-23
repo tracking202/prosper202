@@ -19,6 +19,7 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\PayoutMode;
 use Prosper202\Conversion\Ledger\ReversalCap;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\SourceRef;
 use Prosper202\Conversion\Ledger\SupersededReason;
@@ -216,8 +217,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      */
     public function record(int $userId, array $data, MatchMethod $matchedBy, ?callable $clickSideUpdate = null): array
     {
+        // A postback of this click that was answered and not recorded yet comes first.
+        $settled = PostbackWorker::settleClick($this->conn, (int) ($data['click_id'] ?? 0));
         try {
             $prepared = $this->prepareRecord($data, $matchedBy);
+            if (!$settled && !$prepared['wantsReversal'] && ($prepared['explicitPayout'] ?? 0) < 0
+                && $prepared['transactionId'] !== null
+                && !$this->hasSale((int) $prepared['clickId'], $userId, (string) $prepared['transactionId'], $prepared['source'])) {
+                // Recorded now it would take the id of the sale it takes back.
+                throw self::saleMayBeWaiting((int) $prepared['clickId']);
+            }
             $ledger = new MysqlConversionLedger($this->conn);
             // The click's lock opens the transaction, so what is read after it
             // is current without locking it (clickTransaction()).
@@ -246,12 +255,33 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $at = (int) ($data['conv_time'] ?? time());
                 ConsentRefusal::recordAfterFailure($this->conn, $clickId, $userId, $at);
             }
+            if (!$settled && $failure instanceof ReversalException && $failure->kind === ReversalException::NO_TARGET) {
+                throw self::saleMayBeWaiting($clickId, $failure);
+            }
             throw $failure;
         }
 
         $this->afterRecordCommit($userId, $prepared, $result);
 
         return $result;
+    }
+
+    private function hasSale(int $clickId, int $userId, string $transactionId, ConversionSource $source): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 AS found FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id = ?'
+            . TransactionSale::restriction('source', $source) . ' LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'iis', [$clickId, $userId, $transactionId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /** Not "there is no such sale": a failure, so the sender sends the refund again. */
+    private static function saleMayBeWaiting(int $clickId, ?Throwable $previous = null): RuntimeException
+    {
+        return new RuntimeException('A postback of click ' . $clickId . ' is still being recorded, and it may be the sale'
+            . ' this takes back. Send it again in a minute.', 0, $previous);
     }
 
     /**

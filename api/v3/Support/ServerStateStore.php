@@ -862,9 +862,9 @@ class ServerStateStore implements QuotaStore
         ];
     }
 
-    public function createJob(array $payload, int $actorUserId): array
+    public function createJob(array $payload, int $actorUserId, ?string $jobId = null): array
     {
-        $jobId = bin2hex(random_bytes(16));
+        $jobId ??= bin2hex(random_bytes(16));
         $job = [
             'job_id' => $jobId,
             'status' => 'queued',

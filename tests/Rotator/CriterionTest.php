@@ -37,6 +37,7 @@ final class CriterionTest extends TestCase
         'tracking202/setup/rotator.php' => 'reads',
         'api/v3/Controllers/RotatorsController.php' => 'reads',
         '202-config/Database/Schema/TableRegistry.php' => 'names the table; reads no value',
+        '202-config/Audit/AuditTables.php' => 'names the table for the audit log; reads no value',
         '202-config/functions-upgrade.php' => 'creates the table; reads no value',
         '202-config/Rotator/CriterionRepair.php' => 'reads',
     ];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Extension;
 
+use Api\V3\Auth;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Extension\Compatibility;
 use Prosper202\Extension\ExtensionApi;
@@ -199,5 +200,15 @@ final class ManifestTest extends TestCase
         self::assertSame(['region' => 'eu'], Settings::effective($manifest, ['region' => 'gone']), 'a stored value that no longer fits reads as the default');
         self::assertSame(['token'], Settings::missing($manifest, [], []));
         self::assertSame([], Settings::missing($manifest, [], ['token']));
+    }
+
+    /** An area added to the API is refused to extensions until somebody says which it is. */
+    public function testEveryAreaIsOfferedOrRefusedToExtensions(): void
+    {
+        $said = [...ExtensionApi::OFFERED_AREAS, ...ExtensionApi::REFUSED_AREAS];
+
+        self::assertEqualsCanonicalizing(Auth::KNOWN_SCOPE_AREAS, $said);
+        self::assertNotNull(ExtensionApi::permissionProblem('audit:read'));
+        self::assertNull(ExtensionApi::permissionProblem('reports:read'));
     }
 }

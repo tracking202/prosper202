@@ -127,6 +127,7 @@ final class AdClickIdsTravelTogetherTest extends TestCase
      * file => [how many times it names them, why], held exactly.
      */
     private const LEGACY_TABLES = [
+        '202-config/Audit/AuditTables.php' => [2, 'the list of the tables the audit log keeps or leaves out, by name'],
         '202-config/Database/Schema/TableRegistry.php' => [2, 'their names'],
         '202-config/Database/Tables/TrackingTables.php' => [4, 'their definitions, which the installer creates'],
         '202-config/functions-upgrade.php' => [2, 'the frozen rungs that created them'],

@@ -21,6 +21,7 @@ use Prosper202\Database\Tables\BenchmarkTables;
 use Prosper202\Database\Tables\ExtensionTables;
 use Prosper202\Database\Tables\MiscTables;
 use Prosper202\Database\Tables\AppTables;
+use Prosper202\Database\Tables\AuditLogTables;
 use Prosper202\Database\Tables\GoalTables;
 use Prosper202\Database\Tables\SecretTables;
 use Prosper202\Database\Tables\SyncTables;
@@ -56,6 +57,7 @@ final class SchemaInstaller
         try {
             $this->createCoreTables();
             $this->createSyncTables();
+            $this->createAuditLogTables();
             $this->createUserTables();
             $this->createClickTables();
             $this->createTrackingTables();
@@ -226,6 +228,12 @@ final class SchemaInstaller
     public function createExtensionTables(): void
     {
         $this->createTablesFromDefinitions(ExtensionTables::getDefinitions());
+    }
+
+    /** Create the append-only audit log's tables (AuditLogTables). */
+    public function createAuditLogTables(): void
+    {
+        $this->createTablesFromDefinitions(AuditLogTables::getDefinitions());
     }
 
     /**

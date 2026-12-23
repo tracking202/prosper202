@@ -752,7 +752,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$dniDeleted = _mysqli_query($db, "DELETE FROM 202_dni_networks WHERE id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'");
 		if ($dniDeleted === false) {
 			p202_account_flash('bad', 'The network could not be removed; try again.');
-		} elseif ($db->affected_rows > 0) {
+		} elseif (\Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) > 0) {
 			// Only the network this user owned: the classic query retired
 			// the category of whatever id it was handed.
 			$sql = "UPDATE 202_aff_networks SET aff_network_deleted = '1', aff_network_time = '" . time() . "' WHERE dni_network_id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'";
@@ -846,7 +846,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							if (!_mysqli_query($db, $sql)) {
 								throw new RuntimeException('the network: ' . $db->error);
 							}
-							$categorySql = "INSERT INTO 202_aff_networks SET dni_network_id = '" . (int) $db->insert_id . "', user_id = '" . $mysql['user_id'] . "', aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "'";
+							$categorySql = "INSERT INTO 202_aff_networks SET dni_network_id = '" . \Prosper202\Audit\AuditedMysqli::insertIdOf($db) . "', user_id = '" . $mysql['user_id'] . "', aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "'";
 							if (!_mysqli_query($db, $categorySql)) {
 								throw new RuntimeException('its category: ' . $db->error);
 							}
@@ -878,7 +878,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							if (!_mysqli_query($db, $sql)) {
 								throw new RuntimeException('the network: ' . $db->error);
 							}
-							if ($db->affected_rows < 1) {
+							if (\Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) < 1) {
 								$dniFound = false;
 								return;
 							}

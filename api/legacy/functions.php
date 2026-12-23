@@ -135,10 +135,10 @@ function runReports($db, $vars, $user, $timezone, string $version): array
                 return getDataForWP($db, $user);
 
             case 'wp_create_lp':
-                return wpCreateLp($db, $user);
+                return legacy_audited_write($db, $vars, (int) $user, $version, static fn (mysqli $audited): array => wpCreateLp($audited, $user));
 
             case 'wp_update_lp':
-                return wpUpdateLp($db, $user);
+                return legacy_audited_write($db, $vars, (int) $user, $version, static fn (mysqli $audited): array => wpUpdateLp($audited, $user));
             default:
                 return [];
         }
@@ -167,6 +167,34 @@ function reportDimensionJoin(string $type): string
         'locations_isp' => " LEFT OUTER JOIN 202_locations_isp AS 2l ON (2l.isp_id = 2ca.isp_id)",
         default => throw new InvalidArgumentException("reportQuery(): no report type '$type'"),
     };
+}
+
+/**
+ * A write of this API, on a connection that keeps the audit log. One whose
+ * line cannot be stored is undone and answered as a failed one.
+ *
+ * @param array<string, mixed> $vars
+ * @param callable(mysqli): array<string, mixed> $write
+ * @return array<string, mixed>
+ */
+function legacy_audited_write(mysqli $db, array $vars, int $user, string $version, callable $write): array
+{
+    try {
+        $key = is_string($vars['apikey'] ?? null) ? $vars['apikey'] : '';
+
+        return $write(\Prosper202\Audit\AuditTrail::watched($db, new \Prosper202\Audit\AuditContext(
+            \Prosper202\Audit\AuditContext::API_KEY,
+            $user,
+            $user,
+            $key === '' ? '' : \Prosper202\Conversion\Ledger\SourceRef::apiKey($key),
+            'api_' . $version,
+            '/api/' . $version . '/reports'
+        )));
+    } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception | \RuntimeException $e) {
+        error_log('Legacy API: a write was not made: ' . $e->getMessage());
+
+        return legacy_api_database_error($db);
+    }
 }
 
 /**
