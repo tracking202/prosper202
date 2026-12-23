@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Consent;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRecord;
+use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\PurLinkProof;
 use Prosper202\Click\RecordedClicks;
@@ -13,6 +15,7 @@ use Prosper202\Consent\BannerSettings;
 use Prosper202\Consent\ConsentIntake;
 use Prosper202\Consent\ConsentProof;
 use Prosper202\Consent\ConsentRecords;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 
 /**
@@ -72,7 +75,7 @@ final class ConsentIntakeIntegrationTest extends TestCase
             '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_record',
             '202_clicks_site', '202_clicks_variable', '202_google', '202_clicks_rotator', '202_click_latest_visits',
             '202_dataengine', '202_attribution_rollup_dirty_clicks', '202_click_consent_refusals',
-            '202_identity_observations', '202_consent_records',
+            '202_identity_observations', '202_clicks_visitor', '202_consent_records',
             ] as $table
         ) {
             self::q("DELETE FROM $table WHERE click_id $range");
@@ -215,6 +218,58 @@ final class ConsentIntakeIntegrationTest extends TestCase
             (new ConsentRecords(self::conn()))->countsSince(self::OTHER, time() - 600),
             'another account counts none'
         );
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function lateChoices(): iterable
+    {
+        yield 'grant' => ['granted', self::FIRST_CLICK + 20];
+        yield 'refusal' => ['refused', self::FIRST_CLICK + 21];
+    }
+
+    /** @dataProvider lateChoices */
+    public function testChoiceCannotRecreateRowsAfterItsClickWasDeleted(string $choice, int $clickId): void
+    {
+        self::click($clickId);
+        $requestDb = new class extends \mysqli {
+            public ?\Closure $beforeChoiceWrite = null;
+
+            public function begin_transaction(int $flags = 0, ?string $name = null): bool
+            {
+                if ($this->beforeChoiceWrite !== null) {
+                    $before = $this->beforeChoiceWrite;
+                    $this->beforeChoiceWrite = null;
+                    $before();
+                }
+
+                return parent::begin_transaction($flags, $name);
+            }
+        };
+        $requestDb->real_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $requestDb->beforeChoiceWrite = static function () use ($clickId): void {
+            $conn = self::conn();
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            $result = $deletion->delete(self::OWNER, [$clickId]);
+            self::assertSame(1, $result['clicks_deleted']);
+        };
+        try {
+            $parsed = ConsentIntake::parse([
+                'proof' => self::proof($clickId, self::$page), 'choice' => $choice, 'source' => 'banner',
+            ]);
+            self::assertIsArray($parsed);
+            self::assertSame('refused', (new ConsentIntake(new Connection($requestDb)))->apply($parsed, time(), self::KEY));
+        } finally {
+            $requestDb->close();
+        }
+        foreach (['202_clicks', '202_consent_records', '202_click_consent_refusals', '202_identity_observations'] as $table) {
+            self::assertSame('0', self::value("SELECT COUNT(*) FROM $table WHERE click_id = $clickId"), $table);
+        }
     }
 
     public function testANoticeTheAccountNeverShowedIsNotRecorded(): void
