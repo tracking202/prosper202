@@ -364,7 +364,8 @@ of executing it, returning `202`:
 }
 ```
 
-Staged DELETEs embed their dry-run preview when one is available. Staging
+Staged DELETEs embed their dry-run preview when one is available, and so does
+sending everyone to a split test's winner. Staging
 runs the route's role checks first, exactly as the write and a dry run do:
 a key whose role the route refuses (an attribution route without
 `view_attribution_reports`, for instance) gets that route's `403` and
@@ -394,7 +395,8 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   physically incapable of the write it proposes.
 - **One apply.** The staged→applied transition is atomic; a concurrent
   second apply gets `409`. An apply that fails *before* its write returns the
-  change to `staged` with `last_error` recorded, so it can be corrected or
+  change to `staged` with `last_error` recorded (as a role without campaign
+  data reads it, whoever applied it), so it can be corrected or
   discarded; one that fails *after* its write landed does not, because
   applying it again would perform the write twice — it is closed as
   `apply_interrupted` like the case below. An apply whose process dies

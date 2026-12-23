@@ -11141,12 +11141,15 @@ paths:
         nothing is written and the answer says `changed: false`. The body says what its sender
         was shown (`send_to_winner` of the GET). The test is worked out again
         from the clicks as they are now, and a `409` changes nothing and
-        says why in its message (`details.reason`): `split_changed` (the
+        says why in its message and `details.reason`: `split_changed` (the
         split is not the one shown, compared once more under its lock),
-        `not_certain` (the result is no longer certain, or another version
-        earns more) or `other_winner`. `?dry_run=1` answers what the weights
-        would become and writes nothing. Stageable (`?staged=1`): the
-        proposal is decided again when it is applied. Needs write scope on
+        `other_winner`, or the `reason_code` the test's `send_to_winner` has
+        now. `?dry_run=1` answers what the weights would become and writes
+        nothing. Stageable (`?staged=1`): the proposal's `preview` is that
+        answer, a request that would be refused now is refused and not
+        recorded, and the proposal is decided again when it is applied. A
+        refusal kept in the proposal's `last_error` is the one a role
+        without campaign data reads. Needs write scope on
         `rotators`, read scope on `reports`, and a role that may use Setup.
       operationId: sendRotatorRuleToWinner
       parameters:
@@ -11183,7 +11186,20 @@ paths:
         "404":
           description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
         "409":
-          description: Nothing was changed; `details.reason` is `split_changed`, `not_certain` or `other_winner`.
+          description: Nothing was changed; `details.reason` says why.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum: [split_changed, other_winner, filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings]
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -22951,12 +22967,15 @@ paths:
         nothing is written and the answer says `changed: false`. The body says what its sender
         was shown (`send_to_winner` of the GET). The test is worked out again
         from the clicks as they are now, and a `409` changes nothing and
-        says why in its message (`details.reason`): `split_changed` (the
+        says why in its message and `details.reason`: `split_changed` (the
         split is not the one shown, compared once more under its lock),
-        `not_certain` (the result is no longer certain, or another version
-        earns more) or `other_winner`. `?dry_run=1` answers what the weights
-        would become and writes nothing. Stageable (`?staged=1`): the
-        proposal is decided again when it is applied. Needs write scope on
+        `other_winner`, or the `reason_code` the test's `send_to_winner` has
+        now. `?dry_run=1` answers what the weights would become and writes
+        nothing. Stageable (`?staged=1`): the proposal's `preview` is that
+        answer, a request that would be refused now is refused and not
+        recorded, and the proposal is decided again when it is applied. A
+        refusal kept in the proposal's `last_error` is the one a role
+        without campaign data reads. Needs write scope on
         `landing_pages`, read scope on `reports`, and a role that may use Setup.
       operationId: sendLandingPageToWinner
       parameters:
@@ -22990,7 +23009,20 @@ paths:
         "404":
           description: The account has no such landing page, or the page has no split test.
         "409":
-          description: Nothing was changed; `details.reason` is `split_changed`, `not_certain` or `other_winner`.
+          description: Nothing was changed; `details.reason` says why.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum: [split_changed, other_winner, filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings]
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -30889,7 +30921,8 @@ components:
             leads by profit per visitor, or by revenue per visitor where
             profit is not known; when neither can be compared; when the
             winner's campaign or landing page was removed; or when a rule's
-            split_set_at is null and no time_from was sent.
+            split_set_at is null and no time_from was sent, or the visitors
+            since then did not split as its weights say now.
           properties:
             available: {type: boolean}
             winner: {type: string, nullable: true}
@@ -30899,9 +30932,18 @@ components:
             reason_code:
               type: string
               nullable: true
-              enum: [filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, destination_gone, earnings, null]
+              enum: [filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings, null]
               description: >-
-                The reason, for a program. earnings covers another version
+                The reason, for a program. filtered: read with a filter or a
+                setting of its own; changed: edited while it was read;
+                switched_off; already: every visitor goes to one version;
+                not_comparable: the numbers cannot be read (`problems`);
+                not_certain; split_time_unknown: a rule with a null
+                split_set_at, read without time_from; split_not_steady: one
+                whose visitors since time_from did not split as its weights
+                say now on some day (reason names the first day from which
+                they did); destination_gone: the winner's campaign or landing
+                page was removed. earnings covers another version
                 earning more and earnings that cannot be compared: a role
                 without campaign data is not told which
             weights:
@@ -30930,10 +30972,11 @@ components:
           description: >-
             When the split was last set (unix time): a landing page's
             variants or weights; a redirector rule's weights, destinations,
-            criteria or on/off state. Null for a rule last changed before
-            1.9.82: its results may mix visitors split another way, and no
-            version is offered as the winner until time_from says from when
-            to count.
+            criteria or on/off state, or the URL of a campaign or landing
+            page it sends to. Null for a rule last changed before 1.9.82:
+            its results may mix visitors split another way. Until time_from
+            says from when to count, the verdict's summary says so and no
+            version is offered as the winner.
         currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
         revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
@@ -31082,7 +31125,12 @@ components:
                     ratio summary says to read only the days since a change
             warnings:
               type: array
-              items: {type: string, enum: [short_run, few_conversions]}
+              items: {type: string, enum: [short_run, few_conversions, split_time_unknown]}
+              description: >-
+                split_time_unknown is a rule with a null split_set_at read
+                without time_from: verdict.kind and the figures are what the
+                clicks say taken together, and verdict.summary says they are
+                not certain
     PriceTestResult:
       type: object
       description: >-
@@ -31131,6 +31179,10 @@ components:
             the second after a redirector rule's split was (unix time), when
             the window asked for starts before that; clicks before it are not
             counted. Null when the window is read as asked.
+        split_set_at:
+          type: integer
+          nullable: true
+          description: When the split was last set (unix time), as the split test's; null for a rule last changed before 1.9.82
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.
@@ -31236,12 +31288,19 @@ components:
                 more_days: {type: integer, nullable: true, description: "The same in days at the current traffic, for the slowest price"}
                 out_of_reach: {type: boolean, description: "Past a trillion visitors a price or ten years: no count is given"}
             few_sales: {type: array, items: {type: string}}
-            warnings: {type: array, items: {type: string, enum: [few_sales, uneven_traffic]}}
+            warnings:
+              type: array
+              items: {type: string, enum: [few_sales, uneven_traffic, split_time_unknown]}
+              description: split_time_unknown as in the split test (SplitTestResult)
             settings: {type: object, additionalProperties: true}
         problems:
           type: array
           items: {type: string}
-          description: Why there is no analysis yet, such as a version with no sale and no stated price.
+          description: >-
+            Why there is no analysis yet, such as a version with no sale and
+            no stated price; then also that a rule's visitors may have been
+            split several ways, when its split_set_at is null and no
+            time_from was sent.
         segments:
           type: object
           description: >-
@@ -31267,6 +31326,7 @@ components:
                   verdict: {type: object, nullable: true, additionalProperties: true}
                   differs: {type: boolean, description: "Whether a settled pick here is not the test's"}
                   problems: {type: array, items: {type: string}}
+                  warnings: {type: array, items: {type: string, enum: [split_time_unknown]}}
         masked: {type: boolean}
     GoalFunnelStep:
       type: object
