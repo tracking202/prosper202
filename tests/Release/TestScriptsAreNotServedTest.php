@@ -63,6 +63,8 @@ final class TestScriptsAreNotServedTest extends TestCase
         'tests/fixtures/benchmarks-service/router.php' => "php -S's router for the local stand-in of the shared"
             . ' benchmarks service. Its first statement answers 404 under any SAPI but cli-server, and under php -S'
             . ' it answers 500 until BENCHMARKS_STANDIN_DB names its SQLite file.',
+        'build/cpanel/plugin/index.live.php' => 'a page of cPanel\'s own server, which install.sh copies into its theme.'
+            . ' Its first statement answers 404 from any other directory.',
         'build/test-install-config.php' => 'the test-install stack mounts it as 202-config.php, so it runs under'
             . ' every page there. Requested on its own it does what a request for 202-config.php does: connects'
             . ' to the database it names and answers nothing.',
