@@ -51,13 +51,31 @@ final class OldWebhookQueue
         }
     }
 
-    /** Take up to ROWS waiting rows that are due, oldest due first. How many it took. */
+    /**
+     * Take up to ROWS waiting rows that are due and not too old to be sent,
+     * oldest due first. How many it took.
+     */
     public function takeDue(int $now): int
     {
         return $this->take(
             "SELECT delivery_id FROM 202_ltv_webhook_deliveries
-             WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at, delivery_id LIMIT " . self::ROWS,
-            [$now],
+             WHERE status = 'pending' AND next_attempt_at BETWEEN ? AND ? AND created_at >= ?
+             ORDER BY next_attempt_at, delivery_id LIMIT " . self::ROWS,
+            // None is due before it was queued, so the stale ones are not even read.
+            [$now - WebhookDispatcher::MAX_AGE_SECONDS, $now, $now - WebhookDispatcher::MAX_AGE_SECONDS],
+            $now,
+            $now
+        );
+    }
+
+    /** Take up to ROWS waiting rows that are due and too old to be sent: they arrive expired. How many it took. */
+    public function takeStale(int $now): int
+    {
+        return $this->take(
+            "SELECT delivery_id FROM 202_ltv_webhook_deliveries
+             WHERE status = 'pending' AND next_attempt_at <= ? AND created_at < ? LIMIT " . self::ROWS,
+            [$now, $now - WebhookDispatcher::MAX_AGE_SECONDS],
+            $now,
             $now
         );
     }
@@ -69,6 +87,7 @@ final class OldWebhookQueue
             "SELECT delivery_id FROM 202_ltv_webhook_deliveries
              WHERE status IN ('delivered', 'failed') ORDER BY delivery_id DESC LIMIT " . self::ROWS,
             [],
+            $now,
             $now
         );
     }
@@ -77,16 +96,28 @@ final class OldWebhookQueue
      * Take every row of one webhook, for a revival, which holds the
      * dispatchers' lock and so knows that none is being sent.
      */
-    public function takeAllOf(int $userId, int $webhookId): void
+    public function takeAllOf(int $userId, int $webhookId, int $now): void
     {
         do {
             $taken = $this->take(
                 'SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND user_id = ?
                  ORDER BY delivery_id LIMIT ' . self::ROWS,
                 [$webhookId, $userId],
-                PHP_INT_MAX
+                PHP_INT_MAX,
+                $now
             );
         } while ($taken === self::ROWS);
+    }
+
+    /** Delete the rows of a webhook that is gone, by key as Outbox::deleteOf() does. */
+    public function deleteOf(int $userId, int $webhookId): void
+    {
+        do {
+            $stmt = $this->conn->prepareWrite('SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND user_id = ? LIMIT ' . self::ROWS);
+            $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+            $ids = array_map('intval', array_column($this->conn->fetchAll($stmt), 'delivery_id'));
+            (new Outbox($this->conn))->eachByKey('DELETE FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? AND user_id = ?', $userId, $ids);
+        } while (count($ids) === self::ROWS);
     }
 
     /**
@@ -95,7 +126,7 @@ final class OldWebhookQueue
      *
      * @param list<int> $binds
      */
-    private function take(string $select, array $binds, int $dueBy): int
+    private function take(string $select, array $binds, int $dueBy, int $now): int
     {
         $stmt = $this->conn->prepareWrite($select);
         if ($binds !== []) {
@@ -106,7 +137,7 @@ final class OldWebhookQueue
             return 0;
         }
 
-        return $this->conn->transaction(function () use ($ids, $dueBy): int {
+        return $this->conn->transaction(function () use ($ids, $dueBy, $now): int {
             $marks = implode(',', array_fill(0, count($ids), '?'));
             $types = str_repeat('i', count($ids));
             $stmt = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . " FROM 202_ltv_webhook_deliveries
@@ -114,6 +145,10 @@ final class OldWebhookQueue
             $this->conn->bind($stmt, $types . 'i', [...$ids, $dueBy]);
             $rows = $this->conn->fetchAll($stmt);
             foreach ($rows as $row) {
+                if ($row['status'] === 'pending' && (int) $row['created_at'] < $now - WebhookDispatcher::MAX_AGE_SECONDS) {
+                    $row = ['status' => Outbox::FAILED, 'last_status_code' => null,
+                        'last_response_body' => WebhookDispatcher::EXPIRED_REASON, 'updated_at' => $now] + $row;
+                }
                 $this->move($row);
                 $stmt = $this->conn->prepareWrite(
                     'DELETE FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? AND user_id = ?'

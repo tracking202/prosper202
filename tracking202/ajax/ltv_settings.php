@@ -452,12 +452,9 @@ $csrfToken = (string) ($_SESSION['token'] ?? '');
                         <td><?php echo $esc(mb_strimwidth((string) ($webhook['webhook_url'] ?? ''), 0, 70, '…')); ?></td>
                         <td><span class="text-secondary" style="font-size: 12px;"><?php echo $esc(str_replace(',', ', ', (string) ($webhook['subscribed_events'] ?? ''))); ?></span></td>
                         <td>
-                            <?php if ($status === 'dead') { ?>
-                                <span title="A delivery failed <?php echo \Prosper202\Ltv\MysqlWebhookRepository::MAX_ATTEMPTS; ?> times over about three days; events are held. Fix the endpoint, then Revive."><?php echo p202_ltv_status_pill('dead'); ?></span>
-                            <?php } elseif ($status === 'disabled') { ?>
-                                <span title="Its receiver answered that the address is gone (410), so nothing is sent to it. Revive it once the address works again."><?php echo p202_ltv_status_pill('disabled'); ?></span>
-                            <?php } else { ?>
-                                <?php echo p202_ltv_status_pill($status); ?>
+                            <?php echo p202_ltv_status_pill($status); ?>
+                            <?php if ($webhook['status_reason'] !== null) { ?>
+                                <div class="form-text"><?php echo $esc($webhook['status_reason']); ?></div>
                             <?php } ?>
                         </td>
                         <td><?php echo $when($webhook['created_at'] ?? 0); ?></td>

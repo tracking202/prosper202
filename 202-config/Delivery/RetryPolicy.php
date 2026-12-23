@@ -19,6 +19,13 @@ final class RetryPolicy
     /** The receiver says the address is gone for good: not tried again. */
     public const GONE = 410;
 
+    /**
+     * How long a webhook may fail without a break before it is stopped, when
+     * no one delivery has used up its tries: longer than those take, so an
+     * outage of three days does not stop it by this rule.
+     */
+    public const GIVE_UP_SECONDS = 4 * 86400;
+
     /** The longest wait after try $attempt fails: 1 min doubling, at most LONGEST_WAIT. */
     public static function backoff(int $attempt): int
     {

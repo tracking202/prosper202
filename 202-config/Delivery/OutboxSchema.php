@@ -11,9 +11,9 @@ use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\Database\Tables\MiscTables;
 
 /**
- * The delivery queue's table and the indexes DeliveryLog reads the other two
- * queues by, for the 1.9.82 step and for installs stamped 1.9.82 before they
- * were added.
+ * The delivery queue's tables and the indexes the senders and DeliveryLog
+ * read the three queues by, for the 1.9.82 step and for installs stamped
+ * 1.9.82 before they were added.
  */
 final class OutboxSchema
 {
@@ -24,10 +24,11 @@ final class OutboxSchema
      */
     private const ID_HEADROOM = 1000000;
 
-    /** The indexes of the older queues, by table. */
-    private const LOG_INDEXES = [
-        TableRegistry::DESTINATION_DELIVERIES => ['user_log', 'user_status'],
-        TableRegistry::NOTIFICATION_PENDING => ['user_status'],
+    /** The indexes added to the queues, by table. */
+    private const INDEXES = [
+        TableRegistry::OUTBOX => ['endpoint_due', 'queued'],
+        TableRegistry::DESTINATION_DELIVERIES => ['user_log', 'user_status', 'receiver_due'],
+        TableRegistry::NOTIFICATION_PENDING => ['user_status', 'receiver_due'],
     ];
 
     /** Read-only probe for the upgrade page and the locked repair. */
@@ -35,12 +36,12 @@ final class OutboxSchema
     {
         $conn = new Connection($db);
 
-        return self::queueNeedsRepair($conn) || self::logNeedsRepair($conn);
+        return self::queueNeedsRepair($conn) || self::indexesNeedRepair($conn);
     }
 
-    private static function logNeedsRepair(Connection $conn): bool
+    private static function indexesNeedRepair(Connection $conn): bool
     {
-        foreach (self::LOG_INDEXES as $table => $indexes) {
+        foreach (self::INDEXES as $table => $indexes) {
             try {
                 $held = array_column($conn->fetchAll($conn->prepareWrite('SHOW INDEX FROM `' . $table . '`')), 'Key_name');
             } catch (\Throwable $error) {
@@ -66,6 +67,10 @@ final class OutboxSchema
                     next_attempt_at, lease_until, replayed_at, last_status_code, last_response_body, created_at, updated_at
                  FROM 202_outbox LIMIT 0'
             )->close();
+            $conn->prepareWrite(
+                'SELECT channel, receiver_id, user_id, standing, tried_at, failing_since, failures
+                 FROM 202_delivery_receivers LIMIT 0'
+            )->close();
         } catch (\Throwable $error) {
             if (Connection::isMysqlError($error, 1054, '') || Connection::isMysqlError($error, 1146, '')) {
                 return true;
@@ -87,9 +92,11 @@ final class OutboxSchema
                 $queue = MiscTables::outbox();
                 $done = \_upgrade_query($queue->createStatement . ' AUTO_INCREMENT=' . self::firstId($db)) !== false
                     && $reconciler->reconcile($queue);
+                $receivers = MiscTables::deliveryReceivers();
+                $done = \_upgrade_query($receivers->createStatement) !== false && $reconciler->reconcile($receivers) && $done;
             }
-            if (self::logNeedsRepair($conn)) {
-                foreach ([ConversionTables::destinationDeliveries(), ConversionTables::notificationPending()] as $definition) {
+            if (self::indexesNeedRepair($conn)) {
+                foreach ([MiscTables::outbox(), ConversionTables::destinationDeliveries(), ConversionTables::notificationPending()] as $definition) {
                     $done = \_upgrade_query($definition->createStatement) !== false && $reconciler->reconcile($definition) && $done;
                 }
             }
@@ -99,7 +106,7 @@ final class OutboxSchema
             $done = false;
         }
         if (!$done) {
-            \_upgrade_note('Could not repair the delivery queue ' . TableRegistry::OUTBOX . ' or the indexes its log is read by');
+            \_upgrade_note('Could not repair the delivery queue ' . TableRegistry::OUTBOX . ', ' . TableRegistry::DELIVERY_RECEIVERS . ' or the indexes the queues are read by');
         }
 
         return $done;

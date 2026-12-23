@@ -18,12 +18,15 @@ use Prosper202\Database\Exceptions\QueryException;
  * - A row whose worker died is due again once its lease ends.
  * - message_id is the idempotency key the receiver sees: one for the row's
  *   life, a replay included.
- * - Rows are written by primary key only: a range written here would hold
- *   gaps a conversion's own insert waits for inside its transaction.
+ * - Rows are written, and deleted, by primary key only, a few at a time: a
+ *   range written here would hold gaps a conversion's own insert waits for
+ *   inside its transaction.
  */
 final class Outbox
 {
     public const WEBHOOK = 'webhook';
+    /** Every channel whose rows are here. */
+    public const CHANNELS = [self::WEBHOOK];
 
     public const PENDING = 'pending';
     public const DELIVERED = 'delivered';
@@ -36,6 +39,7 @@ final class Outbox
     public const INSERT_ROWS = 500;
     /** Tries of a worker's write that is a deadlock's victim. */
     public const DEADLOCK_TRIES = 3;
+    private const DELETE_ROWS = 200;
     private const ANSWER_BYTES = 1000;
 
     public function __construct(private readonly Connection $conn)
@@ -162,7 +166,7 @@ final class Outbox
             "SELECT delivery_id, user_id FROM 202_outbox
              WHERE channel = ? AND status = 'pending' AND next_attempt_at <= ? AND lease_until <= ?
                AND created_at < ? AND replayed_at < ?
-             ORDER BY next_attempt_at, delivery_id LIMIT ?"
+             ORDER BY created_at, delivery_id LIMIT ?"
         );
         $this->conn->bind($stmt, 'siiiii', [$channel, $now, $now, $before, $before, $limit]);
         $expired = 0;
@@ -195,7 +199,45 @@ final class Outbox
     }
 
     /**
-     * One UPDATE, run again up to DEADLOCK_TRIES when it is a deadlock's
+     * Delete an account's deliveries on a channel, or those to one of its
+     * endpoints, oldest first. In no transaction each batch commits alone. In
+     * the caller's the rows stay locked until it ends, but the gaps between
+     * them do not; MariaDB locks the end of the table with the newest row, so
+     * that one goes last.
+     */
+    public function deleteOf(int $userId, string $channel, ?int $endpointId = null): void
+    {
+        $after = 0;
+        do {
+            $stmt = $this->conn->prepareWrite('SELECT delivery_id FROM 202_outbox WHERE user_id = ? AND channel = ?'
+                . ($endpointId === null ? '' : ' AND endpoint_id = ?') . ' AND delivery_id > ? ORDER BY delivery_id LIMIT ' . self::DELETE_ROWS);
+            $this->conn->bind($stmt, $endpointId === null ? 'isi' : 'isii', $endpointId === null ? [$userId, $channel, $after] : [$userId, $channel, $endpointId, $after]);
+            $ids = array_map('intval', array_column($this->conn->fetchAll($stmt), 'delivery_id'));
+            $this->eachByKey('DELETE FROM 202_outbox WHERE delivery_id = ? AND user_id = ?', $userId, $ids);
+            $after = $ids === [] ? 0 : max($ids);
+        } while (count($ids) === self::DELETE_ROWS);
+    }
+
+    /**
+     * Run a write of one row of a queue for each of the account's keys,
+     * together: a list of keys in one statement may be answered by a range of
+     * the account's index.
+     *
+     * @param string $sql with the key and the account bound, in that order
+     * @param list<int> $ids
+     */
+    public function eachByKey(string $sql, int $userId, array $ids): void
+    {
+        $run = function () use ($sql, $userId, $ids): void {
+            foreach ($ids as $id) {
+                $this->write($sql, 'ii', [$id, $userId]);
+            }
+        };
+        $this->conn->inTransaction() ? $run() : $this->conn->transaction($run);
+    }
+
+    /**
+     * One write, run again up to DEADLOCK_TRIES when it is a deadlock's
      * victim and no transaction of the caller's went with it (CLAUDE.md #34);
      * the rows changed.
      *

@@ -134,6 +134,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
         // The same host giving no answer at all: its next row waits.
         $this->clock += NotificationOutbox::backoff(1);
+        self::fixture('DELETE FROM 202_delivery_receivers');
         self::fixture("UPDATE 202_notification_pending SET status = 'pending', attempts = 0, next_attempt_at = 0 WHERE conv_id = " . self::OLD);
         $calls = [];
         $outbox = $this->outboxWith(function (string $url) use (&$calls): bool|PostbackResult {
@@ -480,6 +481,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
             return true;
         })->sendDue(50);
+        rsort($sent);
         self::assertSame([
             'https://ts.example/pb?s=100',
             'https://ts.example/fix?v=4.00&was=0.00&k=correction',

@@ -152,6 +152,8 @@ if (is_array($flash) && is_string($flash[0] ?? null) && is_string($flash[1] ?? n
                                 <input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
                                 <button type="submit" class="btn btn-sm btn-outline-primary">Send again</button>
                             </form>
+                        <?php } elseif ($row['replay_note'] !== null) { ?>
+                            <div class="form-text"><?php echo p202_setup_e('Not sent again here: ' . $row['replay_note']); ?>.</div>
                         <?php } ?></td>
                     </tr>
                 <?php } ?>

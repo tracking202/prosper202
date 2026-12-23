@@ -421,6 +421,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
     public function testWebhookDeliveryClaimPreventsDoubleSend(): void
     {
         self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
+        self::$db->query('TRUNCATE TABLE 202_delivery_receivers');
         self::$db->query('TRUNCATE TABLE 202_outbox');
         self::$db->query("INSERT INTO 202_outbox
             SET channel='webhook', message_id='msg_1', endpoint_id=1, user_id=1, event_name='revenue.recorded', payload='{}',

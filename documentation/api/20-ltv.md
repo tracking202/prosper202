@@ -958,8 +958,8 @@ A write queues its event in its own transaction, so an event is queued if and
 only if its write is kept; the cron job sends it. The minutely
 `202-cronjobs/index.php` — the one job the installer's cron line,
 `install.sh`, both Docker cron services and AutoCron run — sends what is
-due after its other work, oldest first, for up to 15 seconds a run (one
-request begun before the end may take its 15-second timeout past it).
+due after its other work, each webhook's oldest first, for up to 15 seconds a
+run (longer, up to 50, while it meets receivers that hang).
 Nothing else needs scheduling. `202-cronjobs/ltv_webhooks.php` is the same
 run on its own (`--budget=N` seconds, 50 by default), for a deployment that
 runs workers separately (`docker-compose.coolify.yaml`'s worker service
@@ -969,17 +969,18 @@ it is sent, so a delivery is never sent by two runs.
 - A failure is retried after 1 minute, then 2, 4, 8 and so on up to 6 hours
   between attempts, each wait shortened at random by up to a fifth; the 21st
   failed attempt, about three days after the first, fails the delivery and
-  marks the webhook dead. The log holds the last attempt's answer.
+  marks the webhook dead; so does four days in which every send to it failed. The log holds the last attempt's answer.
 - A `Retry-After` header (seconds or a date) is honoured, up to 6 hours: the
   delivery waits at least that long, and the webhook's other deliveries wait
   for the next run.
 - A `410 Gone` fails the delivery at once and switches the webhook off
-  (`disabled`): it is sent nothing, and its events are not queued, until it is
-  revived.
-- A receiver that takes 2 seconds or more to fail, or fails 20 times running,
-  is not tried again in that run; the webhook's other deliveries wait,
-  untried, for the next one, so a receiver that is down does not hold up
-  every other webhook on the install.
+  (`disabled`): its events are held, as [a dead webhook](#a-dead-webhook)'s are,
+  until it is revived.
+- Webhooks take turns, so one that is down holds up no other: those whose last
+  send went through come first, one whose receiver takes 2 seconds or more to
+  fail comes last, and one of those is tried every run. A webhook that failed
+  slowly, or 20 times running, is not tried again in that run; its other
+  deliveries wait, untried, for the next one.
 - A delivery still unsent 7 days after it was queued is not sent: it is
   `failed` with 0 attempts and `expired: still unsent 7 days after it was
   queued, so it was not sent` as its last response. Before 1.9.79 no
@@ -994,13 +995,14 @@ it is sent, so a delivery is never sent by two runs.
 ### A dead webhook
 
 The 21st failed attempt of one delivery, about three days of retries, marks its
-webhook `dead`. Nothing is sent to a dead webhook. Its events are still
-queued and then held: each is `failed` with the attempts it had and `held:
-its webhook is dead, so it was not sent; …` as its last response, never
-tried.
+webhook `dead`, as do four days without one that went through; a `410` marks it
+`disabled`. Nothing is sent to either. Its events are still queued and then
+held: each is `failed` with the attempts it had and `held: its webhook is dead,
+so it was not sent; …` (`is switched off`) as its last response, never tried.
+`GET /ltv/webhooks` says why it is off in `status_reason`.
 
 `PUT /ltv/webhooks/{id}` with `{"status": "active"}` revives it (LTV
-Settings has a Revive button on a dead webhook's row; `p202 ltv webhooks
+Settings has a Revive button on its row; `p202 ltv webhooks
 revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
 
 - It keeps its id, URL and secret, so a receiver checks the signature as
@@ -1008,7 +1010,7 @@ revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
   pairing again.
 - By default every delivery of it that was not delivered and was queued in
   the last 7 days is sent: the one that failed 21 times and the ones held
-  while it was dead are sent again, and the ones still pending (queued
+  while it was off are sent again, and the ones still pending (queued
   since the last cron run, or waiting out a retry's backoff when it died)
   are sent too. They go oldest first on the next cron run, each with its
   own `X-P202-Delivery`, so a receiver that took one without answering 2xx

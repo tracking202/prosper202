@@ -1301,7 +1301,7 @@ template_top('API Integrations');
 	[$lpo_problem_kind, $lpo_problem] = $lpo_connected
 		? \Prosper202\Lpo\PairingWebhook::notice($lpo_webhook)
 		: ['', ''];
-	$lpo_revive = ($lpo_webhook['state'] ?? null) === \Prosper202\Lpo\PairingWebhook::DEAD;
+	$lpo_revive = in_array($lpo_webhook['state'] ?? null, [\Prosper202\Lpo\PairingWebhook::DEAD, \Prosper202\Lpo\PairingWebhook::OFF], true);
 	?>
 	<div class="col-12 col-lg-6">
 		<section class="p202-panel h-100" id="lpo">

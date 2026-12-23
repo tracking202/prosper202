@@ -9,6 +9,7 @@ use Prosper202\Attribution\ExportFiles;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\PublisherCredit;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
 
 /**
  * Deleting a user: the soft delete of the 202_users row and the purge of the
@@ -167,6 +168,9 @@ final class UserDataPurge
         'DELETE FROM 202_shopify_refund_transactions WHERE user_id = ?',
     ];
 
+    /** Run as Outbox::deleteOf(), by key: a range would hold the gaps other accounts' sales queue their events in. */
+    private const OUTBOX_PURGE = 'DELETE FROM 202_outbox WHERE user_id = ?';
+
     private const ACK_COUNTER_PURGE = 'DELETE FROM 202_notification_ack_counters WHERE user_id = ?';
 
     /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack notices: a deleted account's never go out. */
@@ -181,7 +185,9 @@ final class UserDataPurge
         'DELETE FROM 202_provider_payment_aliases WHERE user_id = ?',
         'DELETE FROM 202_ad_connections WHERE user_id = ?',
         // Queued and past deliveries: what waits would go to the account's receivers.
-        'DELETE FROM 202_outbox WHERE user_id = ?',
+        self::OUTBOX_PURGE,
+        // How their receivers answered.
+        'DELETE FROM 202_delivery_receivers WHERE user_id = ?',
         // Slack notices still waiting: they would go to the account's webhook.
         'DELETE FROM 202_slack_notices WHERE user_id = ?',
     ];
@@ -364,6 +370,10 @@ final class UserDataPurge
                 // What the account shared goes from the benchmarks service too.
                 \Prosper202\Benchmarks\DeletedUserBenchmarks::queueDelete($conn, $userId, time());
                 foreach (self::statements() as $sql) {
+                    if ($sql === self::OUTBOX_PURGE) {
+                        // Last, below.
+                        continue;
+                    }
                     try {
                         $this->run($sql, $userId);
                     } catch (\Throwable $error) {
@@ -383,11 +393,20 @@ final class UserDataPurge
                         . ' user_session_generation = user_session_generation + 1 WHERE user_id = ?',
                     $userId
                 );
+                // Last: with the newest delivery of all gone, other accounts' sales wait to queue theirs until this commits.
+                self::purgeOutbox($conn, $userId);
 
                 return [$exportFileNames, $unlinked];
             });
         } catch (\Throwable $e) {
             throw new \RuntimeException('User ' . $userId . ' was not deleted: ' . $e->getMessage(), 0, $e);
+        }
+
+        // An event queued by a sale that was still committing.
+        try {
+            self::purgeOutbox($conn, $userId);
+        } catch (\Throwable $e) {
+            error_log('p202 user delete: user ' . $userId . ' was deleted, but not every delivery queued for them: ' . $e->getMessage());
         }
 
         // Best effort: the deleted keys already read nothing.
@@ -474,6 +493,13 @@ final class UserDataPurge
         $stmt->close();
 
         return $names;
+    }
+
+    private static function purgeOutbox(Connection $conn, int $userId): void
+    {
+        foreach (Outbox::CHANNELS as $channel) {
+            (new Outbox($conn))->deleteOf($userId, $channel);
+        }
     }
 
     private function run(string $sql, int $userId): void

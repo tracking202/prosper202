@@ -232,6 +232,12 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
             $page
         );
         self::assertSame(1, self::rows('202_ltv_webhooks', self::DEAD_HOOK_IS . "'dead'"), 'still dead');
+        $held = ' Its events are held for 7 days, and reviving it sends them.</div>';
+        self::assertStringContainsString('Stopped: its receiver kept failing for about three days or more. Fix the receiver, then revive the webhook.' . $held, $page);
+        self::q("UPDATE 202_ltv_webhooks SET status = 'disabled' WHERE webhook_id = " . self::DEAD_HOOK);
+        self::assertStringContainsString("Stopped: its receiver answered that the address is gone (410). If that was a mistake, revive the webhook once"
+            . ' the address works.' . $held, self::post([]));
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . self::DEAD_HOOK);
     }
 
     public function testAFieldAndAnIntegrationAreDeletedOnlyByTheirExactIds(): void

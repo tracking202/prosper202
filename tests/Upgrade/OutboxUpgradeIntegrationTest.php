@@ -54,6 +54,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
             self::assertGreaterThan(1000000, $db->insert_id, 'a new delivery never has an old one\'s number');
         } finally {
             self::q(MiscTables::outbox()->createStatement);
+            self::q(MiscTables::deliveryReceivers()->createStatement);
             foreach (['202_outbox', '202_ltv_webhook_deliveries'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = " . self::USER);
             }
@@ -71,15 +72,27 @@ final class OutboxUpgradeIntegrationTest extends TestCase
             '1.9.81 without the table' => ['1.9.81', 'DROP TABLE 202_outbox'],
             '1.9.82 without the table' => ['1.9.82', 'DROP TABLE 202_outbox'],
             '1.9.82 without an index of the log' => ['1.9.82', 'ALTER TABLE 202_destination_deliveries DROP INDEX user_status'],
+            '1.9.82 without the receivers\' table' => ['1.9.82', 'DROP TABLE 202_delivery_receivers'],
+            '1.9.82 without the receivers\' order' => ['1.9.82', 'ALTER TABLE 202_outbox DROP INDEX endpoint_due, DROP INDEX queued'],
+            '1.9.82 without the pixels\' order' => ['1.9.82', 'ALTER TABLE 202_notification_pending DROP INDEX receiver_due'],
+            '1.9.82 without the destinations\' order' => ['1.9.82', 'ALTER TABLE 202_destination_deliveries DROP INDEX receiver_due'],
             '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN replayed_at'],
         ];
     }
 
     private static function shape(): string
     {
-        // The next number is part of the statement and not of the shape.
-        return (string) preg_replace('/ AUTO_INCREMENT=\d+/', '',
-            (string) self::requireScratch()->query('SHOW CREATE TABLE 202_outbox')->fetch_row()[1]);
+        $shape = '';
+        foreach (['202_outbox', '202_delivery_receivers', '202_notification_pending', '202_destination_deliveries'] as $table) {
+            // The next number is part of the statement and not of the shape; an index put back stands last.
+            $lines = explode("\n", (string) preg_replace('/ AUTO_INCREMENT=\d+/', '',
+                (string) self::requireScratch()->query('SHOW CREATE TABLE ' . $table)->fetch_row()[1]));
+            $lines = array_map(static fn (string $line): string => rtrim($line, ','), $lines);
+            sort($lines);
+            $shape .= implode("\n", $lines) . "\n";
+        }
+
+        return $shape;
     }
 
     private static function runLadder(string ...$args): string

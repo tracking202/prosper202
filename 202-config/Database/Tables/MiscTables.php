@@ -68,6 +68,7 @@ final class MiscTables
             self::dniNetworks(),
             // What this install owes its receivers, and what became of it
             self::outbox(),
+            self::deliveryReceivers(),
             // Slack notices waiting to be sent
             self::slackNotices(),
             // The address lists AI assistants' operators publish
@@ -114,12 +115,42 @@ final class MiscTables
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`delivery_id`),
                 UNIQUE KEY `message` (`channel`,`endpoint_id`,`message_id`),
-                KEY `due` (`channel`,`status`,`next_attempt_at`),
+                KEY `endpoint_due` (`channel`,`endpoint_id`,`status`,`next_attempt_at`),
+                KEY `queued` (`channel`,`status`,`created_at`),
                 KEY `endpoint_log` (`channel`,`endpoint_id`,`delivery_id`),
                 KEY `user_log` (`user_id`,`channel`,`delivery_id`),
                 KEY `user_status` (`user_id`,`channel`,`status`,`delivery_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Deliveries owed to receivers, and what became of them'"
+        );
+    }
+
+    /**
+     * How the receivers of the three delivery queues have answered lately
+     * (Prosper202\Delivery\ReceiverTurns), a row only for one that was ever
+     * in trouble. receiver_id is the channel's own: a webhook, a destination,
+     * a traffic source pixel's URL (NotificationOutbox::receiver()).
+     * standing is ReceiverTurns' by the last try (0 good, 1 poor, 2 hanging),
+     * tried_at when that was, for one not in good standing; failing_since and
+     * failures count the tries that failed without a break.
+     * From 1.9.82.
+     */
+    public static function deliveryReceivers(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::DELIVERY_RECEIVERS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::DELIVERY_RECEIVERS . "` (
+                `channel` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `receiver_id` bigint(20) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `standing` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `tried_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `failing_since` int(10) unsigned NOT NULL DEFAULT '0',
+                `failures` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`channel`,`receiver_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='How the receivers of queued deliveries have answered lately'"
         );
     }
 

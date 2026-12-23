@@ -180,15 +180,43 @@ final class DeliveryLogIntegrationTest extends TestCase
 
     public function testAStoppedWebhooksDeliveryNamesTheReviveFirst(): void
     {
-        $webhook = self::webhook('dead');
-        $id = self::delivery($webhook, 100, 'failed');
-        try {
-            $this->api()->replay('webhook', $id);
-            self::fail('a stopped webhook was sent to');
-        } catch (ConflictException $e) {
-            self::assertStringContainsString('revive webhook ' . $webhook, $e->getMessage());
+        foreach (['dead', 'disabled'] as $status) {
+            $webhook = self::webhook($status);
+            $id = self::delivery($webhook, 100, 'failed');
+            $first = "its webhook is $status, so nothing is sent to it: revive webhook $webhook ";
+            [$row] = $this->api()->list(['channel' => 'webhook'])['data'];
+            self::assertFalse($row['can_replay'], 'a button that is refused is not offered');
+            self::assertStringStartsWith($first, (string) $row['replay_note']);
+            try {
+                $this->api()->replay('webhook', $id);
+                self::fail('a stopped webhook was sent to');
+            } catch (ConflictException $e) {
+                self::assertStringContainsString($first, $e->getMessage());
+            }
+            self::assertSame('failed', self::status('202_outbox', 'delivery_id', $id));
         }
-        self::assertSame('failed', self::status('202_outbox', 'delivery_id', $id));
+        self::delivery(self::webhook(), 101, 'failed');
+        self::assertSame([true, null], array_values(array_intersect_key(
+            $this->api()->list(['channel' => 'webhook'])['data'][0], ['can_replay' => 1, 'replay_note' => 1])));
+    }
+
+    public function testAPostbackOfADeletedConversionIsNotSentAgain(): void
+    {
+        $conv = self::conversion();
+        $id = self::postback($conv, 100, 'failed');
+        self::assertTrue($this->api()->list([])['data'][0]['can_replay']);
+        self::q("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = $conv");
+
+        $row = $this->api()->list([])['data'][0];
+        self::assertSame([false, null], [$row['can_replay'], $row['replay_note']]);
+        try {
+            $this->api()->replay('postback', $id);
+            self::fail('a deleted sale was announced again');
+        } catch (ConflictException $e) {
+            self::assertStringContainsString('conversion', $e->getMessage());
+            self::assertStringContainsString('deleted', $e->getMessage());
+        }
+        self::assertSame('failed', self::status('202_notification_pending', 'notification_id', $id));
     }
 
     /** A page costs what it shows, not what the account or the install has sent. */
@@ -213,6 +241,8 @@ final class DeliveryLogIntegrationTest extends TestCase
             ->query("SHOW SESSION STATUS LIKE 'Handler_read%'")->fetch_all(MYSQLI_ASSOC), 'Value'));
         foreach (DeliveryLog::CHANNELS as $channel) {
             foreach ([null, 'delivered', 'failed'] as $status) {
+                // Once unmeasured: the first use of a table reads its statistics, which counts too.
+                (new DeliveryLog(self::requireScratch()))->page(self::USER, [$channel], $status, 4);
                 $before = $reads();
                 $page = (new DeliveryLog(self::requireScratch()))->page(self::USER, [$channel], $status, 4);
                 self::assertCount($status === 'failed' ? 0 : 4, $page['rows']);

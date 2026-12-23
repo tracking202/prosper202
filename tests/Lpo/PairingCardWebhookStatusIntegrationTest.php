@@ -165,8 +165,8 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         self::assertStringNotContainsString('>Connected<', $card);
         self::assertStringContainsString(
             'alert-danger p202-flash" role="status"><i class="bi bi-x-circle"></i><div class="p202-flash__body">'
-                . self::NOT_RECEIVING . ' was stopped after a delivery to it failed 21 times.'
-                . ' Fix the endpoint, then revive the webhook in LTV Settings.</div>',
+                . self::NOT_RECEIVING . ' was stopped after deliveries to it kept failing. Its events are held for 7 days.'
+                . ' Fix the endpoint, then revive the webhook in LTV Settings, and they are sent.</div>',
             self::decoded($card)
         );
         self::assertMatchesRegularExpression(
@@ -203,8 +203,10 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         self::hook('disabled');
         $card = self::card();
         self::assertStringContainsString('p202-pill p202-pill--bad">Not receiving events<', $card);
-        $off = self::NOT_RECEIVING . ' is switched off: its address answered that it is gone (410). ' . self::PAIR_AGAIN;
+        $off = self::NOT_RECEIVING . ' was stopped when its address answered that it is gone (410). Its events are held for 7 days.'
+            . ' Revive the webhook in LTV Settings once the address works, and they are sent.';
         self::assertStringContainsString($off, self::decoded($card));
+        self::assertStringContainsString('ltv.php?view=settings', $card, 'and the way there');
     }
 
     public function testAPairingRecordThatNamesNoWebhookIsNotConnected(): void

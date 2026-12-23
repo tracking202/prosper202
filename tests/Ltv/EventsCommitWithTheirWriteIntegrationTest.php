@@ -10,13 +10,15 @@ use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\MysqlEngagementRepository;
+use Prosper202\Ltv\MysqlWebhookRepository;
 use Tests\Report\ScratchReportDatabase;
 
 /**
  * An event is queued in the transaction of the write it is about: a process
  * that dies between the two loses neither alone. Shown by an insert into the
  * queue that ends the transaction, as a deadlock does: the write is gone too.
- * Every other failure to queue is the event's own, and the write stands.
+ * Every other failure to queue is the event's own, and the write stands; a
+ * wait for a lock that ran out is one, since it undoes its statement only.
  *
  * @group integration
  */
@@ -119,6 +121,60 @@ final class EventsCommitWithTheirWriteIntegrationTest extends TestCase
         self::assertNotSame($before, self::rows($table));
         self::assertSame([], self::queued());
         self::assertStringContainsString($event . ' was not queued', (string) file_get_contents($this->log));
+    }
+
+    /** Another session holds the queue where this account's events go: the sale is kept without its event. */
+    public function testASaleOutlivesALockWaitOnTheQueue(): void
+    {
+        $db = self::requireScratch();
+        self::assertSame('0', $db->query('SELECT @@innodb_rollback_on_timeout')->fetch_row()[0], 'the default this rests on');
+        $other = self::session();
+        $other->query('BEGIN');
+        $other->query('SELECT delivery_id FROM 202_outbox WHERE user_id = ' . self::USER . ' FOR UPDATE');
+        self::q('SET SESSION innodb_lock_wait_timeout = 1');
+        try {
+            $this->write('conversion');
+        } finally {
+            self::q('SET SESSION innodb_lock_wait_timeout = DEFAULT');
+            $other->query('ROLLBACK');
+            $other->close();
+        }
+
+        self::assertCount(1, self::rows('202_conversion_logs'));
+        self::assertSame('1', self::rows('202_clicks')[0]['click_lead'], 'and the rest of its transaction');
+        self::assertSame([], self::queued());
+        self::assertMatchesRegularExpression('/conversion\.recorded was not queued: .*Lock wait timeout/', (string) file_get_contents($this->log));
+    }
+
+    /** With innodb_rollback_on_timeout the server ends the transaction: the write is not answered as kept. */
+    public function testALockWaitThatTookTheTransactionIsPassedOn(): void
+    {
+        $db = self::requireScratch();
+        $conn = new Connection($db);
+        $before = self::rows('202_users_pref');
+        $passed = null;
+        try {
+            $conn->transaction(function () use ($conn, $db): void {
+                self::q("UPDATE 202_users_pref SET lpo_bridge_config = '' WHERE user_id = " . self::USER);
+                (new MysqlWebhookRepository($conn))->beside('customer.updated', static function () use ($db): void {
+                    $db->query('ROLLBACK');
+                    throw new \mysqli_sql_exception('Lock wait timeout exceeded; try restarting transaction', 1205);
+                });
+                // With no transaction left this would commit by itself.
+                self::q("UPDATE 202_users_pref SET lpo_bridge_config = 'after' WHERE user_id = " . self::USER);
+            });
+        } catch (\Throwable $e) {
+            $passed = $e;
+        }
+
+        self::assertNotNull($passed, 'the write is gone, so it is not answered as made');
+        self::assertSame($before, self::rows('202_users_pref'), 'and nothing is written after it was lost');
+    }
+
+    private static function session(): \mysqli
+    {
+        return new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
     }
 
     /** @return array<string, array{string, string, string}> */

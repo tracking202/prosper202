@@ -48,7 +48,7 @@ final class OldWebhookQueueIntegrationTest extends TestCase
 
     private static function empty(): void
     {
-        foreach (['202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries'] as $table) {
+        foreach (['202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries', '202_delivery_receivers'] as $table) {
             if (self::$db !== null) {
                 self::q('TRUNCATE TABLE ' . $table);
             }
@@ -126,6 +126,53 @@ final class OldWebhookQueueIntegrationTest extends TestCase
         self::assertCount(2, $this->sent, 'and not again');
     }
 
+    /**
+     * What waited more than a week arrives expired, with its reason, and is
+     * sent to nobody; however much of it there is, the first run sends what is new.
+     */
+    public function testAStaleBacklogArrivesExpiredAndHoldsUpNoNewEvent(): void
+    {
+        $hook = self::hook();
+        $now = time();
+        $stale = [];
+        foreach ([400, 30, 8] as $days) {
+            $at = $now - 86400 * $days;
+            $stale[] = self::oldRow($hook, ['created_at' => $at, 'next_attempt_at' => $at, 'updated_at' => $at]);
+        }
+        $digits = '(SELECT 0 n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';
+        $old = $now - 86400 * 90;
+        self::q("INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, next_attempt_at, created_at, updated_at)
+            SELECT $hook, " . self::USER . ", 'revenue.recorded', '{}', 'pending', $old, $old, $old
+            FROM (SELECT 1 FROM $digits a, $digits b, $digits c, $digits d, $digits e WHERE e.n < 5) many");
+        $six = $now - 86400 * 6;
+        $new = [self::oldRow($hook, ['created_at' => $six, 'next_attempt_at' => $six]),
+            self::oldRow($hook, ['created_at' => $now, 'next_attempt_at' => $now])];
+
+        $report = WebhookDispatcher::runExclusive(new Connection(self::requireScratch()), $now + 15, function (array $d): array {
+            $this->sent[] = ['delivery' => (string) $d['delivery_id'], 'id' => ''];
+
+            return [true, 200, 'ok'];
+        }, static function () use ($now): int {
+            // Fifteen seconds that end with the sends: the backlog is not waited for.
+            static $asked = 0;
+
+            return ++$asked > 40 ? $now + 15 : $now;
+        });
+        self::assertNotNull($report);
+        self::assertSame(array_map('strval', $new), array_column($this->sent, 'delivery'));
+        self::assertGreaterThan(0, $report['expired']);
+        self::assertGreaterThan(40000, self::old(), 'the rest waits for later runs');
+
+        self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE payload = '{}'");
+        $this->dispatch();
+        self::assertCount(2, $this->sent, 'no stale event is ever sent');
+        foreach (self::requireScratch()->query('SELECT status, attempts, last_response_body FROM 202_outbox WHERE delivery_id IN ('
+            . implode(',', $stale) . ')')->fetch_all() as $row) {
+            self::assertSame(['failed', '0', WebhookDispatcher::EXPIRED_REASON], $row);
+        }
+        self::assertSame(3, (int) self::requireScratch()->query('SELECT COUNT(*) FROM 202_outbox WHERE delivery_id IN (' . implode(',', $stale) . ')')->fetch_row()[0]);
+    }
+
     /** The old code's claim moved next_attempt_at 300 seconds on. */
     public function testARowTheOldDispatcherIsSendingIsLeftToIt(): void
     {
@@ -157,7 +204,7 @@ final class OldWebhookQueueIntegrationTest extends TestCase
         $id = self::oldRow($hook, ['next_attempt_at' => time() + 300]);
         $take = new \ReflectionMethod(OldWebhookQueue::class, 'take');
         $taken = $take->invoke(new OldWebhookQueue(new Connection(self::requireScratch())),
-            'SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE delivery_id = ?', [$id], time());
+            'SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE delivery_id = ?', [$id], time(), time());
 
         self::assertSame(0, $taken);
         self::assertSame(1, self::old());

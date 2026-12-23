@@ -6191,8 +6191,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
-                // The delivery queue, and the indexes its log reads the older queues by.
+                // The delivery queue, how its receivers answer, and the indexes the older queues are read by.
                 \Prosper202\Database\Tables\MiscTables::outbox(),
+                \Prosper202\Database\Tables\MiscTables::deliveryReceivers(),
                 \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
                 \Prosper202\Database\Tables\ConversionTables::notificationPending(),
             ]) && $outbox_ok;

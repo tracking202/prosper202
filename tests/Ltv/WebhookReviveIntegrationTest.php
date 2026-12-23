@@ -98,6 +98,7 @@ final class WebhookReviveIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
         }
         self::q('TRUNCATE TABLE 202_ltv_webhooks');
+        self::q('TRUNCATE TABLE 202_delivery_receivers');
         self::q('TRUNCATE TABLE 202_outbox');
         self::q('DELETE FROM 202_users_pref WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
         self::receiver()->forget();
@@ -382,13 +383,12 @@ final class WebhookReviveIntegrationTest extends TestCase
 
         $refused = null;
         $clock = function () use (&$refused, $hook, $webRepo, $sending): int {
-            // Asked as the send starts: claimed, not yet recorded. The
+            // Once the delivery is claimed and before it is recorded. The
             // webhook has died meanwhile, as another delivery's last failure
             // in the same run would make it.
-            if ($refused === null) {
-                $row = self::deliveries()[$sending];
+            $row = self::deliveries()[$sending];
+            if ($refused === null && (int) $row['lease_until'] > time()) {
                 self::assertSame('pending', $row['status']);
-                self::assertGreaterThan(time(), (int) $row['lease_until'], 'claimed');
                 self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . $hook['webhookId']);
                 try {
                     $webRepo->revive(self::USER, $hook['webhookId'], false, time(), 1);

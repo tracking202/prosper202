@@ -21836,7 +21836,8 @@ paths:
       summary: Revive an outbound webhook
       description: |
         Needs the `ltv:write` scope. A webhook is marked dead when one delivery fails 21 times (about three days
-        of retries), and disabled when its receiver answers 410; while it is either its deliveries are held, never tried
+        of retries) or it has failed without a break for four days, and disabled when its receiver answers 410; while it
+        is either its events are still queued and held for 7 days, never tried
         (`last_response_body` "held: …").
         `{"status": "active"}` makes it active again with the same id, URL and secret, so anything set up with them
         (the Landing Page Optimizer's pairing) goes on without pairing again. With `requeue` (default true) every
@@ -30254,7 +30255,8 @@ components:
         webhook_id: {type: integer}
         webhook_url: {type: string}
         subscribed_events: {type: string, description: "Comma-separated event names; empty for every event"}
-        status: {type: string, enum: [active, disabled, dead]}
+        status: {type: string, enum: [active, disabled, dead], description: "dead when its receiver kept failing, disabled when it answered 410; either way its events are held for 7 days"}
+        status_reason: {type: string, nullable: true, description: "Why it is off and what to do; null while it is active"}
         created_at: {type: integer, description: "Unix seconds"}
         updated_at: {type: integer, description: "Unix seconds"}
 
@@ -34393,7 +34395,8 @@ components:
         reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed"}
         created_at: {type: integer}
         settled_at: {type: integer, nullable: true}
-        can_replay: {type: boolean, description: "Whether it failed and can be sent again"}
+        can_replay: {type: boolean, description: "Whether it failed and can be sent again now"}
+        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived"}
     DestinationDelivery:
       type: object
       properties:

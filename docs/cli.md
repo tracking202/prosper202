@@ -870,7 +870,8 @@ and when the next try is. A delivery that fails is tried up to 21 times over
 about three days, no sooner than the receiver's `Retry-After` asks; one that
 still fails stays `failed`, and `delivery replay <channel> <delivery_id>` sends
 it again under the same id (rows with `can_replay`). A stopped webhook is
-revived first (`p202 ltv webhooks revive`). Same as Setup › Outbound Log.
+revived first (`p202 ltv webhooks revive`), which sends what it missed; the
+row's `replay_note` says so. Same as Setup › Outbound Log.
 
 ### Inbound log: postbacks, pixels and payment notifications received
 

@@ -125,7 +125,7 @@ final class DeliveryLog
         $webhook = (new MysqlWebhookRepository($this->conn))->get($userId, $endpoint)['status'] ?? null;
         if ($webhook !== 'active') {
             return $webhook === null ? 'its webhook was deleted'
-                : 'its webhook is ' . $webhook . ', so nothing is sent to it: revive webhook ' . $endpoint . ' first';
+                : self::reviveFirst($webhook, $endpoint);
         }
 
         return (new Outbox($this->conn))->replay($userId, self::WEBHOOK, $id, $now) ? null : 'its status changed; read the log again';
@@ -159,7 +159,7 @@ final class DeliveryLog
         [$sql, $id] = match ($channel) {
             self::WEBHOOK => ["SELECT d.delivery_id, d.endpoint_id, d.event_name AS event, NULL AS conversion_id, d.status, d.attempts,
                     d.next_attempt_at, d.last_status_code, d.last_response_body AS reason, d.created_at,
-                    IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, w.webhook_url AS endpoint, NULL AS last_try, 1 AS live
+                    IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, w.webhook_url AS endpoint, w.status AS endpoint_status, NULL AS last_try, 1 AS live
                 FROM 202_outbox d $index LEFT JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id AND w.user_id = d.user_id
                 WHERE d.channel = 'webhook' AND d.user_id = ?", 'd.delivery_id'],
             self::POSTBACK => ["SELECT d.notification_id AS delivery_id, d.pixel_id AS endpoint_id, d.kind AS event, d.conv_id AS conversion_id,
@@ -209,6 +209,12 @@ final class DeliveryLog
         return array_map(static fn (array $row): array => self::shape($channel, $row), $this->conn->fetchAll($stmt));
     }
 
+    private static function reviveFirst(string $status, int $webhookId): string
+    {
+        return 'its webhook is ' . $status . ', so nothing is sent to it: revive webhook ' . $webhookId
+            . ' (Customer LTV › Settings, or p202 ltv webhooks revive ' . $webhookId . '), which sends what it missed in the last 7 days';
+    }
+
     /** The stored answer without credentials, and with any URL cut to its host: a path or query can carry a key. */
     private static function reason(string $stored): string
     {
@@ -232,6 +238,9 @@ final class DeliveryLog
         }
         $reason = ($row['reason'] ?? null) === null || $row['reason'] === '' ? null : self::reason((string) $row['reason']);
         $endpoint = $row['endpoint'] ?? null;
+        $replayable = $status === 'failed' && (int) $row['live'] === 1 && $endpoint !== null && $row['event'] !== 'test'
+            && !($channel === self::DESTINATION && str_starts_with((string) $row['reason'], Ga4Destination::REFUND_UNCONFIRMED));
+        $off = in_array($row['endpoint_status'] ?? 'active', ['active', null], true) ? null : (string) $row['endpoint_status'];
 
         return [
             'channel' => $channel,
@@ -249,8 +258,8 @@ final class DeliveryLog
             'reason' => $reason,
             'created_at' => (int) $row['created_at'],
             'settled_at' => $number('settled_at'),
-            'can_replay' => $status === 'failed' && (int) $row['live'] === 1 && $endpoint !== null && $row['event'] !== 'test'
-                && !($channel === self::DESTINATION && str_starts_with((string) $row['reason'], Ga4Destination::REFUND_UNCONFIRMED)),
+            'can_replay' => $replayable && $off === null,
+            'replay_note' => $replayable && $off !== null ? self::reviveFirst($off, (int) $row['endpoint_id']) : null,
         ];
     }
 }

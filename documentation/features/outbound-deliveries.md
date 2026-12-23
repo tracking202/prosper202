@@ -22,6 +22,12 @@ their own rules and are not in this log.
 - A receiver's `Retry-After` is honoured, up to 6 hours.
 - A `410 Gone` ends it: the webhook is disabled, and a postback is failed
   with no more tries.
+- A webhook is marked dead when one delivery used up its tries, or when every
+  send to it failed for four days. A dead or disabled webhook gets nothing, but
+  its events are still queued and held for 7 days, and reviving it sends them.
+  LTV Settings and `p202 ltv webhooks list` say why it is off (`status_reason`).
+- Receivers take turns. One that does not answer, or answers errors, is sent to
+  after the ones that work, and still tried regularly, so it delays no other.
 - What still fails stays `failed` with the last answer until you send it
   again. Status `withheld` was never sent (consent, privacy, or a traffic
   source with no correction URL), and `cancelled` was overtaken.
@@ -31,7 +37,7 @@ their own rules and are not in this log.
 **Send again** on the page, `p202 delivery replay <channel> <delivery_id>` or
 `POST /deliveries/{channel}/{id}/replay` puts a failed delivery back with all
 its tries under the same idempotency key, so a receiver that already took it
-sees a repeat. It is refused when the webhook was stopped (revive it first),
+sees a repeat. It is refused when the webhook was stopped (revive it, which sends what it missed),
 and when a postback's conversion was deleted or corrected since.
 
 An API key with scopes needs `deliveries:read` to list and `deliveries:write`
