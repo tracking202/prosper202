@@ -24,10 +24,20 @@ final class CpanelPluginTest extends TestCase
     {
         $this->directory = sys_get_temp_dir() . '/p202-cpanel-' . bin2hex(random_bytes(6));
         $bin = $this->directory . '/system/opt/cpanel/ea-php83/root/usr/bin';
-        self::assertTrue(mkdir($bin, 0700, true) && mkdir("{$this->directory}/web/track/bin", 0700, true));
+        self::assertTrue(mkdir($bin, 0700, true));
+        foreach (['web', 'kept', 'home'] as $made) {
+            self::assertTrue(mkdir("{$this->directory}/{$made}", 0700));
+        }
         self::assertTrue(symlink(PHP_BINARY, $bin . '/php'));
+        self::assertTrue(copy(self::PLUGIN . '/../../bin/p202-bootstrap', "{$this->directory}/kept/p202-bootstrap"));
         $this->cpanel = new FakeCpanel($this->directory . '/web');
-        $this->panel = new \P202PanelInstall($this->cpanel, $this->directory . '/kept', $this->directory . '/system');
+        $this->panel = new \P202PanelInstall(
+            $this->cpanel,
+            $this->directory . '/kept',
+            $this->directory . '/system',
+            $this->directory . '/home'
+        );
+        $this->release();
     }
 
     protected function tearDown(): void
@@ -35,17 +45,46 @@ final class CpanelPluginTest extends TestCase
         ScratchDir::remove($this->directory);
     }
 
-    /** A bin/p202-install that notes how it was called and answers $answer; $and runs first. */
-    private function installer(string $answer, string $and = ''): void
+    /**
+     * A release whose installer notes each call, writes the configuration and
+     * answers; $answers replaces a command's answer, $during runs before it.
+     *
+     * @param array<string, string> $answers
+     */
+    private function release(array $answers = [], string $during = ''): void
     {
         $log = var_export($this->directory . '/calls', true);
-        file_put_contents("{$this->directory}/web/track/bin/p202-install", <<<PHP
+        $answers = var_export($answers + [
+            'preflight' => '{"ok":true}',
+            'install' => '{"ok":true,"steps":[],"claim_url":"https://example.com/x"}',
+            'cron' => '{"ok":true,"steps":[{"step":"cron","status":"done","detail":""}]}',
+            'verify' => '{"ok":true,"steps":[]}',
+        ], true);
+        $zip = new \ZipArchive();
+        $path = $this->directory . '/release.zip';
+        self::assertTrue($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE));
+        $zip->addFromString('prosper202/202-config/version.php', '<?php');
+        $zip->addFromString('prosper202/vendor/autoload.php', '<?php');
+        $zip->addFromString('prosper202/bin/p202-install', <<<PHP
             <?php
-            if (\$argv[1] === 'preflight') { echo '{"ok":true}'; exit; }
+            \$root = dirname(__DIR__);
             file_put_contents({$log}, json_encode([\$argv, getenv('P202_DB_PASS')]) . "\\n", FILE_APPEND);
-            {$and}
-            echo '{$answer}';
+            if (\$argv[1] === 'install') { touch(\$root . '/202-config.php'); }
+            {$during}
+            echo ({$answers})[\$argv[1]];
             PHP);
+        self::assertTrue($zip->close());
+        $digest = (string) hash_file('sha256', $path);
+        self::assertTrue(rename($path, "{$this->directory}/kept/release-{$digest}.zip"));
+        self::assertNotFalse(file_put_contents($this->directory . '/kept/current', $digest . "\n"));
+    }
+
+    /** @return list<array{list<string>, string|false}> each call's arguments and password */
+    private function calls(): array
+    {
+        $lines = is_file($this->directory . '/calls') ? file($this->directory . '/calls') : [];
+
+        return array_map(static fn (string $line): array => json_decode($line, true), $lines === false ? [] : $lines);
     }
 
     /** @return list<string> */
@@ -64,47 +103,115 @@ final class CpanelPluginTest extends TestCase
         self::fail('it was not refused');
     }
 
+    /** Nothing in the site or the home directory, and every database made was removed. */
+    private function assertNothingIsLeft(string $where = ''): void
+    {
+        self::assertSame(['.', '..'], scandir($this->directory . '/web'), $where);
+        self::assertSame(['.', '..'], scandir($this->directory . '/home'), $where);
+        $counts = array_count_values($this->functions());
+        foreach (['delete_database', 'delete_user'] as $removed) {
+            self::assertSame($counts['Mysql::create_database'] ?? 0, $counts["Mysql::{$removed}"] ?? 0, $where);
+        }
+    }
+
     public function testTheDatabaseUserGetsWhatTheTerminalInstallGivesAndItsPasswordIsInNoArgument(): void
     {
         self::assertSame(AdminProvisioner::PRIVILEGES, \P202PanelInstall::PRIVILEGES);
-        $this->installer('{"ok":true,"claim_url":"https://example.com/x"}', "touch(dirname(__DIR__) . '/202-config.php');");
         $answer = $this->panel->install('example.com', 'track');
         self::assertSame('https://example.com/x', $answer['claim_url']);
+        self::assertSame('done', array_column($answer['steps'], 'status', 'step')['cron']);
 
-        [$arguments, $password] = json_decode((string) file_get_contents($this->directory . '/calls'), true);
+        [$arguments, $password] = $this->calls()[1];
         $made = array_column($this->cpanel->calls, 1, 0);
         $name = $made['Mysql::create_database']['name'];
         self::assertSame($made['Mysql::create_user'], ['name' => $name, 'password' => $password]);
         self::assertSame(implode(',', AdminProvisioner::PRIVILEGES), $made['Mysql::set_privileges_on_database']['privileges']);
-        self::assertStringNotContainsString($password, implode(' ', $arguments));
+        self::assertStringNotContainsString((string) $password, implode(' ', $arguments));
         self::assertContains("--db-name={$name}", $arguments);
         self::assertContains('--url=https://example.com/track', $arguments);
         self::assertNotContains('Mysql::delete_database', $this->functions());
+        self::assertSame(['.', '..'], scandir($this->directory . '/home'));
 
         $this->cpanel->calls = [];
         $this->panel->install('example.com', 'track');
-        self::assertSame(['DomainInfo::domains_data', 'LangPHP::php_get_vhost_versions'], $this->functions());
+        self::assertNotContains('Mysql::create_database', $this->functions(), 'a second run keeps the first one\'s');
     }
 
-    public function testADatabaseNoConfigurationNamesIsRemoved(): void
+    public function testTheSiteIsNeverThereWithoutItsConfiguration(): void
     {
-        $this->installer('{"ok":false,"error":{"step":"connect","message":"no"}}');
-        self::assertFalse($this->panel->install('example.com', 'track')['ok']);
-        $made = array_column($this->cpanel->calls, 1, 0);
-        self::assertSame($made['Mysql::create_database'], $made['Mysql::delete_database']);
-        self::assertSame($made['Mysql::create_database'], $made['Mysql::delete_user']);
+        $seen = $this->directory . '/seen';
+        $web = $this->directory . '/web';
+        $this->release([], "if (\$argv[1] !== 'cron') { file_put_contents('{$seen}', count(scandir('{$web}')) . ' ', FILE_APPEND); }");
+        $before = umask(0077);
+        $this->panel->install('example.com', 'track');
+        umask($before);
+        self::assertSame(0755, fileperms("{$web}/track/202-config") & 0777, 'the web server can read it');
+        self::assertSame('2 2 ', file_get_contents($seen), 'the site was empty while it was made');
+        foreach (['202-config.php', '202-config/version.php', 'vendor/autoload.php', 'bin/p202-install'] as $file) {
+            self::assertFileExists("{$web}/track/{$file}");
+        }
+        self::assertStringStartsWith($web, $this->calls()[2][0][0], 'the cron job is added for the final address');
+    }
 
+    public function testAFailureAtAnyStepLeavesNothing(): void
+    {
+        foreach (['get_restrictions', 'create_database', 'create_user', 'set_privileges_on_database'] as $function) {
+            $this->cpanel->calls = [];
+            $this->cpanel->refuse = [$function => "No {$function} here."];
+            self::assertStringContainsString("No {$function} here.", $this->refusal());
+            if ($function === 'create_database') {
+                self::assertSame(['.', '..'], scandir($this->directory . '/web'));
+                self::assertNotContains('Mysql::delete_database', $this->functions(), 'one it did not make');
+                continue;
+            }
+            $this->assertNothingIsLeft($function);
+        }
+        $this->cpanel->refuse = [];
+        foreach (['preflight', 'install'] as $command) {
+            $this->cpanel->calls = [];
+            $this->release([$command => '{"ok":false,"error":{"step":"x","message":"no"}}']);
+            self::assertFalse($this->panel->install('example.com', 'track')['ok']);
+            $this->assertNothingIsLeft($command);
+        }
         $this->cpanel->calls = [];
-        $this->cpanel->refuse = ['create_user' => 'Too many users.'];
-        self::assertStringContainsString('Too many users.', $this->refusal());
+        $this->release(['install' => 'Fatal error']);
+        self::assertStringContainsString('stopped without an answer', $this->refusal());
+        $this->assertNothingIsLeft('no answer');
+    }
+
+    public function testTheSecondOfTwoAtOnceTakesNothingFromTheFirst(): void
+    {
+        $track = $this->directory . '/web/track';
+        $this->release([], "if (\$argv[1] === 'install') { @mkdir('{$track}'); file_put_contents('{$track}/202-config.php', 'theirs'); }");
+        self::assertStringContainsString('files at that address already', $this->refusal());
+        self::assertSame('theirs', file_get_contents($track . '/202-config.php'));
         self::assertContains('Mysql::delete_database', $this->functions());
+        self::assertSame(['.', '..'], scandir($this->directory . '/home'));
+    }
+
+    public function testAnUnusedDocumentRootKeepsWhatCpanelPutThere(): void
+    {
+        $web = $this->directory . '/web';
+        self::assertTrue(chmod($web, 0750) && mkdir($web . '/cgi-bin'));
+        file_put_contents($web . '/.htaccess', '# php');
+        self::assertTrue($this->panel->install('example.com', '')['ok']);
+        self::assertSame('# php', file_get_contents($web . '/.htaccess'));
+        self::assertSame(0750, fileperms($web) & 0777);
+        self::assertFileExists($web . '/202-config.php');
+    }
+
+    public function testAnAddonDomainRunsOnItsVirtualHostsPhp(): void
+    {
+        self::assertTrue($this->panel->install('shop.net', '')['ok']);
+        self::assertFileExists($this->directory . '/web/shop/202-config.php');
     }
 
     public function testNothingIsMadeForWhatIsRefused(): void
     {
-        $this->installer('{"ok":true}');
-        self::assertStringContainsString('not one of this account', $this->refusal('evil.com'));
-        self::assertStringContainsString('not one of this account', $this->refusal('no-root.example.com'));
+        self::assertSame(['example.com', 'shop.net'], array_keys($this->panel->domains()));
+        foreach (['evil.com', 'no-root.example.com', '*.example.com'] as $domain) {
+            self::assertStringContainsString('not one of this account', $this->refusal($domain));
+        }
         foreach (['../up', '/etc', 'a/b', "track\n", '.git', 'Track'] as $folder) {
             self::assertStringContainsString('The folder may hold only', $this->refusal('example.com', $folder));
         }
@@ -115,19 +222,18 @@ final class CpanelPluginTest extends TestCase
         $this->cpanel->version = 'ea-php84';
         self::assertStringContainsString('may not run ea-php84', $this->refusal());
         $this->cpanel->version = 'ea-php83';
-        self::assertStringContainsString('has not put a Prosper202 release', $this->refusal('example.com', 'other'));
-        $this->cpanel->refuse = ['get_restrictions' => 'You do not have the feature "mysql".'];
-        self::assertStringContainsString('the feature "mysql"', $this->refusal());
+        self::assertTrue(unlink($this->directory . '/kept/current'));
+        self::assertStringContainsString('has not put a Prosper202 release', $this->refusal());
+        $this->assertNothingIsLeft();
+        self::assertSame([], $this->calls());
+        file_put_contents($this->directory . '/web/index.html', 'theirs');
+        self::assertStringContainsString('files at that address already', $this->refusal('example.com', ''));
         self::assertNotContains('Mysql::create_database', $this->functions());
-        self::assertFileDoesNotExist($this->directory . '/calls');
     }
 
     public function testAnAccountWithoutCrontabIsToldTheCommand(): void
     {
-        $this->installer(
-            '{"ok":false,"claim_url":"https://example.com/x","error":{"step":"cron","message":"no crontab","hint":"h"}}',
-            "touch(dirname(__DIR__) . '/202-config.php');"
-        );
+        $this->release(['cron' => '{"ok":false,"steps":[],"error":{"step":"cron","message":"no crontab","hint":"h"}}']);
         for ($run = 0; $run < 2; $run++) {
             $answer = $this->panel->install('example.com', 'track');
             self::assertStringContainsString('/web/track/202-cronjobs/index.php', $answer['error']['hint']);
@@ -135,11 +241,14 @@ final class CpanelPluginTest extends TestCase
         }
     }
 
-    public function testAnInstallerThatSaysNothingIsNotASuccess(): void
+    public function testASiteInUseIsLeftAlone(): void
     {
-        $this->installer('Fatal error');
-        self::assertStringContainsString('stopped without an answer', $this->refusal());
-        self::assertContains('Mysql::delete_database', $this->functions());
+        $this->panel->install('example.com', 'track');
+        $installer = $this->directory . '/web/track/bin/p202-install';
+        $this->assertNotFalse(file_put_contents($installer, "<?php echo '{\"ok\":true,\"installed\":true}';"));
+        self::assertSame(['ok' => true, 'installed' => true], $this->panel->install('example.com', 'track'), 'no cron job is added');
+        self::assertTrue(unlink($installer));
+        self::assertStringContainsString('An older Prosper202 is there', $this->refusal());
     }
 
     public function testThePluginIsDescribedAsCpanelAsks(): void

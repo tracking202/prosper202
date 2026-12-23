@@ -45,9 +45,15 @@ final class FakeCpanel
                 return $this->answer(1, [
                     ['domain' => 'example.com', 'documentroot' => $this->documentRoot, 'type' => 'main_domain'],
                     ['domain' => 'no-root.example.com', 'type' => 'sub_domain'],
+                    ['domain' => '*.example.com', 'documentroot' => $this->documentRoot . '/any', 'type' => 'sub_domain'],
+                    // Served by the virtual host shop.example.com.
+                    ['domain' => 'shop.net', 'documentroot' => $this->documentRoot . '/shop', 'type' => 'addon_domain'],
                 ]);
             case 'php_get_vhost_versions':
-                return $this->answer(1, ['vhost' => $arguments['vhost'], 'version' => $this->version]);
+                return $this->answer(1, [
+                    ['vhost' => 'shop.example.com', 'documentroot' => $this->documentRoot . '/shop', 'version' => $this->version],
+                    ['vhost' => 'example.com', 'documentroot' => $this->documentRoot, 'version' => $this->version],
+                ]);
             case 'get_restrictions':
                 return $this->answer(1, ['prefix' => self::PREFIX, 'max_database_name_length' => 64]);
             case 'locate_server':
