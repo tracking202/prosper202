@@ -358,20 +358,18 @@ final class AuditLog
     /** @return array{seq: int, head: string, retention_days: int, sealed_through: int, swept_at: int} */
     private function lockedState(): array
     {
-        $read = 'SELECT seq, head, retention_days, sealed_through, swept_at FROM 202_audit_state WHERE state_id = ? FOR UPDATE';
-        $stmt = $this->conn->prepareWrite($read);
+        // Before the read: FOR UPDATE on a row that is not there yet locks only its gap,
+        // which two first runs share until each waits for the other to insert.
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_audit_state (state_id, head) VALUES (?, ?) ON DUPLICATE KEY UPDATE state_id = state_id'
+        );
+        $this->conn->bind($stmt, 'is', [self::STATE, AuditHash::GENESIS]);
+        $this->conn->executeUpdate($stmt);
+        $stmt = $this->conn->prepareWrite(
+            'SELECT seq, head, retention_days, sealed_through, swept_at FROM 202_audit_state WHERE state_id = ? FOR UPDATE'
+        );
         $this->conn->bind($stmt, 'i', [self::STATE]);
-        $row = $this->conn->fetchOne($stmt);
-        if ($row === null) {
-            $stmt = $this->conn->prepareWrite(
-                'INSERT INTO 202_audit_state (state_id, head) VALUES (?, ?) ON DUPLICATE KEY UPDATE state_id = state_id'
-            );
-            $this->conn->bind($stmt, 'is', [self::STATE, AuditHash::GENESIS]);
-            $this->conn->executeUpdate($stmt);
-            $stmt = $this->conn->prepareWrite($read);
-            $this->conn->bind($stmt, 'i', [self::STATE]);
-            $row = $this->conn->fetchOne($stmt) ?? throw new \RuntimeException('The audit log\'s state row was not stored');
-        }
+        $row = $this->conn->fetchOne($stmt) ?? throw new \RuntimeException('The audit log\'s state row was not stored');
 
         return self::typed($row);
     }
