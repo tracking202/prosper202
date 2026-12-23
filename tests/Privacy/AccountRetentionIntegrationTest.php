@@ -134,6 +134,20 @@ final class AccountRetentionIntegrationTest extends TestCase
         self::assertSame(count($old), 3);
     }
 
+    /** A click with a row of another account's is not this account's to delete. */
+    public function testAClickAnotherAccountAlsoHasARowOfStaysAndHoldsNothingUp(): void
+    {
+        $shared = self::click(self::USER, 90, '203.0.113.7', 'a');
+        self::q("INSERT INTO 202_clicks (click_id, user_id, aff_campaign_id, landing_page_id, ppc_account_id, click_cpc, click_payout, click_time)"
+            . " SELECT click_id, " . self::OTHER . ", 0, 0, 0, 0, 0, click_time + 60 FROM 202_clicks WHERE click_id = $shared");
+        self::click(self::USER, 60, '203.0.113.7', 'a');
+        self::click(self::USER, 50, '203.0.113.7', 'a');
+        self::set(self::USER, Windows::CLICKS, 30);
+        self::assertSame([2, true], [($done = self::sweep(1))['done'][Windows::CLICKS], $done['complete']]);
+        self::assertSame([(string) $shared, (string) $shared], self::column('SELECT click_id FROM 202_clicks'));
+        self::assertSame(['1'], self::column("SELECT COUNT(*) FROM 202_clicks_advance WHERE click_id = $shared"));
+    }
+
     public function testAConversionGoesWithItsClickAndItsGoalRowsButNotOneWithANewerRefund(): void
     {
         $click = self::click(self::USER, 60, '203.0.113.7', 'a');
