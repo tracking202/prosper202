@@ -233,6 +233,78 @@ final class GoalEngineIntegrationTest extends TestCase
         self::assertSame(array_column($rows, 'conv_id'), array_column($links, 'conversion_id'));
     }
 
+    /** The sale's payment is imported after the event's transaction has begun: the event is recorded, and the sale linked to the import. */
+    public function testASaleWhosePaymentIsImportedMeanwhileIsRecorded(): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $this->goal(7, ['name' => 'Sale', 'trigger' => ['event' => 'sale'], 'value' => ['type' => 'fixed', 'amount' => 20]]);
+        $customers = new \Prosper202\Ltv\MysqlCustomerRepository($this->conn);
+        $customer = $customers->resolveOrCreateByAlias(1, 'custom', 'buyer', [], null, self::T);
+        $customers->stampClickCustomer(100, $customer);
+
+        $db = $this->hooked('INSERT INTO 202_conversion_logs');
+        $db->meanwhile[] = static fn (): array => $customers->insertRevenueEvent(1, $customer, [
+            'event_type' => 'purchase', 'amount' => 20, 'currency' => 'USD', 'occurred_at' => self::T, 'source' => 'import',
+            'transaction_id' => 'NET-77', 'idempotency_key' => 'NET-77',
+        ], self::T);
+        $result = $this->ingest(100, [$this->event('s1', 'sale', self::T + 2, [], null, false, 'NET-77')]);
+        $db->close();
+
+        self::assertSame(['s1'], $result['accepted']);
+        $rows = $this->ledger(100);
+        self::assertSame(['NET-77'], array_column($rows, 'transaction_id'));
+        self::assertSame([['import', $rows[0]['conv_id']]],
+            self::$db->query('SELECT source, conv_id FROM 202_revenue_events')->fetch_all(), 'one payment, the import\'s');
+    }
+
+    /** Subjects new at the same moment deadlock on the outcomes' indexes, more than once among several. */
+    public function testAnEventThatLosesTwoDeadlocksIsRecordedOnce(): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $this->goal(7, ['name' => 'Sale', 'trigger' => ['event' => 'sale'], 'value' => ['type' => 'fixed', 'amount' => 20]]);
+        $db = $this->hooked('INSERT INTO 202_goal_outcomes');
+        $db->meanwhile = array_fill(0, 2, static function () use ($db): void {
+            $db->query('ROLLBACK'); // as the server does
+            throw new \Prosper202\Database\Exceptions\QueryException('Deadlock found [errno 1213]');
+        });
+
+        $result = $this->ingest(100, [$this->event('s1', 'sale', self::T + 2, [], null, false, 'NET-77')]);
+        $db->close();
+
+        self::assertSame(['s1'], $result['accepted']);
+        self::assertSame(['NET-77'], array_column($this->ledger(100), 'transaction_id'));
+        self::assertSame(['lead' => 1, 'payout' => '20.00000'], $this->clickState(100));
+    }
+
+    /** The engine on a connection of its own, whose first statements starting with $at each run a $meanwhile first. */
+    private function hooked(string $at): \mysqli
+    {
+        $db = new class extends \mysqli {
+            public string $at = '';
+            /** @var list<\Closure> */
+            public array $meanwhile = [];
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (str_starts_with($query, $this->at) && ($run = array_shift($this->meanwhile)) !== null) {
+                    $run();
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        $db->at = $at;
+        $db->real_connect((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''), (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        $conn = new \Prosper202\Database\Connection($db);
+        $this->engine = new \Prosper202\Goals\GoalEngine($conn, new \Prosper202\Goals\MysqlGoalRepository($conn), null, fn (): int => $this->clock);
+
+        return $db;
+    }
+
     public function testReplaceModeShowsTheLatestGoalRowAndMarksTheOtherSuperseded(): void
     {
         $this->campaign(7, 'replace');

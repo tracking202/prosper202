@@ -471,10 +471,11 @@ final class GoalEngine
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
         $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
+            // Subjects new at the same moment deadlock on the indexes they share.
             try {
-                $done = $this->conn->transaction($work);
+                $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
             } catch (Throwable $e) {
-                if (!Connection::isRetryableLockError($e)) {
+                if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
                     throw $e;
                 }
                 $done = $this->conn->transaction($work);

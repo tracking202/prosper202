@@ -10,6 +10,7 @@ use mysqli_stmt;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -331,6 +332,7 @@ final class ConnectionTest extends TestCase
             }, 3);
         };
         $this->assertSame(['done', 3], [$run('Deadlock found [errno 1213]', 2), $ran]);
+        $this->assertTrue(Connection::isRetryableLockError(new RetryTransactionException('again')), 'for a caller that retries its own');
         foreach (['Deadlock found [errno 1213]' => 3, 'Lock wait timeout exceeded [errno 1205]' => 1] as $message => $tries) {
             try {
                 $run($message, 9);

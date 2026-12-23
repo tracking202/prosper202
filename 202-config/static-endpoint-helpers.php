@@ -147,6 +147,9 @@ if (!function_exists('p202ApplyConversionClickSide')) {
                 }
                 $conn->executeUpdate($stmt);
             } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                if (\Prosper202\Database\Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                    throw $e; // the deadlock took the conversion with it: the writer runs it again
+                }
                 error_log('p202ApplyConversionClickSide: the ' . $table . ' update failed: ' . $e->getMessage());
                 if ($table === '202_clicks') {
                     $ok = false;

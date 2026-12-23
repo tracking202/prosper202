@@ -1,0 +1,3 @@
+-- Fixed: Of several sales recorded at the same moment for a customer not seen before, only the first was recorded; the others failed with "Customer alias claim failed and winner not found". All are recorded, for that one customer.
+-- Fixed: Sales that reach a goal at the same moment, for clicks new to goals, could deadlock and be lost after one retry. They are now retried up to five times.
+-- Fixed: A conversion pixel or postback that lost a deadlock on the click's Spy row was logged and answered as recorded, and the conversion was not stored. It is now recorded again.

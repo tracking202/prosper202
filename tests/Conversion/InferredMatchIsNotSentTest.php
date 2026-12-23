@@ -97,10 +97,12 @@ final class InferredMatchIsNotSentTest extends TestCase
     /** Each pixel tries the visitor cookie, and the address only when that found none. */
     public function testThePixelsTryTheVisitorCookieBeforeTheAddress(): void
     {
-        foreach (['gpx', 'upx', 'px'] as $pixel) {
+        $cid = "\\Prosper202\\Click\\ClickId::parse(\$_GET['cid'] ?? null)";
+        $named = ['gpx' => $cid, 'upx' => $cid, 'px' => "(int) \$aff_campaign_row['aff_campaign_id']"];
+        foreach ($named as $pixel => $campaign) {
             $source = (string) file_get_contents(SourceScan::repoRoot() . '/tracking202/static/' . $pixel . '.php');
             self::assertSame(1, preg_match(
-                '/\$visitorClick = p202VisitorCookieClick\(\$db, \$pixelAccount, \$_GET, \$_COOKIE\);\s+'
+                '/\$visitorClick = p202VisitorCookieClick\(\$db, \$pixelAccount, \$_GET, \$_COOKIE, ' . preg_quote($campaign, '/') . '\);\s+'
                 . '\$click_row1 = \$visitorClick === null \? p202SameIpFallbackClick\(\$db, \$pixelAccount, \$_GET\) : null;/',
                 $source
             ), $pixel);
