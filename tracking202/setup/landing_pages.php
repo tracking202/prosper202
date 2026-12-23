@@ -219,9 +219,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							return [0, $refusal];
 						}
 					}
-					$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
-					$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
-					$saveConn->executeUpdate($stmt);
+					\Prosper202\Rotator\RuleSplitTime::withAddressWrite($saveConn, $saveUserId, \Prosper202\Rotator\RuleSplitTime::PAGE, [(int) $postedPageId],
+						static function () use ($saveConn, $saveSet, $saveTypes, $saveValues, $postedPageId, $saveUserId): void {
+							$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
+							$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
+							$saveConn->executeUpdate($stmt);
+						});
 					$splitStore->save($saveUserId, (int) $postedPageId, $splitTest);
 
 					return [(int) $postedPageId, null];

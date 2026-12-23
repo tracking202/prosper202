@@ -571,7 +571,7 @@ if ($error) {
 						<input type="date" class="form-control w-auto" id="split_from" name="split_from" value="<?php echo p202_setup_e($splitFrom); ?>">
 						<button type="submit" class="btn btn-secondary">Read again</button>
 					</form>
-					<div class="form-text">A rule's results count from its last change to a weight, a destination, a criterion or its switch. A rule last changed before Prosper202 1.9.82 has no such day recorded: choose the day after its last change. Do the same when you edited the URL of a campaign or landing page it sends to. Do not choose a day because its result looks better: that makes a lucky result look certain.</div>
+					<div class="form-text">A rule's results count from its last change to a weight, a destination, a criterion or its switch, or to the URL of a campaign or landing page it sends to. A rule last changed before Prosper202 1.9.82 has no such day recorded: choose the day after its last change. Do not choose a day because its result looks better: that makes a lucky result look certain.</div>
 				</div>
 			</details>
 		<?php } ?>

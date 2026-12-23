@@ -41,7 +41,8 @@ final class RotatorTables
                 `default_campaign` int(11) DEFAULT NULL,
                 `default_lp` int(11) DEFAULT NULL,
                 `auto_monetizer` char(4) DEFAULT NULL,
-                PRIMARY KEY (`id`)
+                PRIMARY KEY (`id`),
+                KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -66,7 +67,8 @@ final class RotatorTables
                 `status` int(11) DEFAULT NULL,
                 `position` int(11) unsigned NOT NULL DEFAULT '0',
                 `split_set_at` int(10) unsigned DEFAULT NULL,
-                PRIMARY KEY (`id`)
+                PRIMARY KEY (`id`),
+                KEY `rotator_id` (`rotator_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

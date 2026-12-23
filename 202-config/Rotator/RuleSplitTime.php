@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Rotator;
 
+use Prosper202\Click\CampaignUrls;
 use Prosper202\Database\Connection;
 
 /**
@@ -17,6 +18,15 @@ use Prosper202\Database\Connection;
  */
 final class RuleSplitTime
 {
+    /** A destination's own record: its table, its id and the columns that say where a visitor sent to it goes. */
+    public const CAMPAIGN = '202_aff_campaigns';
+    public const PAGE = '202_landing_pages';
+    public const ADDRESS = [
+        self::CAMPAIGN => ['aff_campaign_url', 'aff_campaign_url_2', 'aff_campaign_url_3', 'aff_campaign_url_4', 'aff_campaign_url_5', 'aff_campaign_rotate'],
+        self::PAGE => ['landing_page_url'],
+    ];
+    private const ID = [self::CAMPAIGN => 'aff_campaign_id', self::PAGE => 'landing_page_id'];
+
     private function __construct()
     {
     }
@@ -52,6 +62,134 @@ final class RuleSplitTime
         $conn->bind($stmt, 'i', [$userId]);
 
         return array_map(intval(...), array_column($conn->fetchAll($stmt), 'split_set_at', 'id'));
+    }
+
+    /**
+     * Run $write, which writes the address columns of the account's campaigns
+     * or landing pages $ids, and restart the results of the account's rules
+     * that send to one whose address it changed: the split is as it was, and
+     * its visitors now go somewhere else. In a transaction with the write,
+     * the caller's when one is open; the time is its last statement.
+     *
+     * The locks are the record, then the account's rotators, rules and
+     * destinations in the order a rule's save takes them. No rule save locks
+     * a campaign or a page.
+     *
+     * @template T
+     * @param self::CAMPAIGN|self::PAGE $table
+     * @param list<int> $ids
+     * @param callable(): T $write
+     * @return T
+     */
+    public static function withAddressWrite(Connection $conn, int $userId, string $table, array $ids, callable $write): mixed
+    {
+        $run = static function () use ($conn, $userId, $table, $ids, $write): mixed {
+            $before = self::addresses($conn, $userId, $table, $ids);
+            $result = $write();
+            $after = $before === [] ? [] : self::addresses($conn, $userId, $table, $ids);
+            foreach ($before as $id => $address) {
+                if (($after[$id] ?? $address) !== $address) {
+                    $conn->beforeCommit(self::class, [$userId, $table, $id], static function (array $changed) use ($conn): void {
+                        self::restart($conn, $changed);
+                    });
+                }
+            }
+
+            return $result;
+        };
+
+        return $conn->inTransaction() ? $conn->joinTransaction($run) : $conn->transaction($run);
+    }
+
+    /**
+     * Where a visitor sent to each record goes, read under its lock: a
+     * campaign's URLs in rotation (its other URLs send nobody anywhere).
+     *
+     * @param list<int> $ids
+     * @return array<int, list<string>> by id, the account's own only
+     */
+    private static function addresses(Connection $conn, int $userId, string $table, array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $id = self::ID[$table];
+        $stmt = $conn->prepareWrite("SELECT $id AS id, " . implode(', ', self::ADDRESS[$table]) . " FROM $table"
+            . " WHERE $id IN (" . implode(', ', array_fill(0, count($ids), '?')) . ") AND user_id = ? ORDER BY $id FOR UPDATE");
+        $conn->bind($stmt, str_repeat('i', count($ids) + 1), [...$ids, $userId]);
+        $out = [];
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $out[(int) $row['id']] = array_map(
+                static fn (mixed $url): string => trim((string) $url),
+                $table === self::CAMPAIGN ? CampaignUrls::inRotation($row) : [$row['landing_page_url']]
+            );
+        }
+
+        return $out;
+    }
+
+    /** @param list<array{int, string, int}> $changed the account, the table and the id of each record whose address changed */
+    private static function restart(Connection $conn, array $changed): void
+    {
+        $to = [];
+        foreach ($changed as [$userId, $table, $id]) {
+            $to[$userId][$table][$id] = $id;
+        }
+        $rules = [];
+        foreach ($to as $userId => $records) {
+            foreach (self::sendingTo($conn, $userId, $records[self::CAMPAIGN] ?? [], $records[self::PAGE] ?? []) as $rule) {
+                $rules[$rule] = $userId;
+            }
+        }
+        $at = time();
+        foreach ($rules as $rule => $userId) {
+            $stmt = $conn->prepareWrite('UPDATE 202_rotator_rules AS ru INNER JOIN 202_rotators AS ro ON ro.id = ru.rotator_id AND ro.user_id = ?'
+                . ' SET ru.split_set_at = ? WHERE ru.id = ?');
+            $conn->bind($stmt, 'iii', [$userId, $at, $rule]);
+            $conn->executeUpdate($stmt);
+        }
+    }
+
+    /**
+     * The account's rules with a destination on one of these, locked: a rule
+     * saved meanwhile is waited for, and read as it was left. The hints keep
+     * the locks to the account's rows, whatever the tables' size.
+     *
+     * @param array<int, int> $campaigns
+     * @param array<int, int> $pages
+     * @return list<int>
+     */
+    private static function sendingTo(Connection $conn, int $userId, array $campaigns, array $pages): array
+    {
+        $on = [];
+        foreach (['redirect_campaign' => $campaigns, 'redirect_lp' => $pages] as $column => $ids) {
+            if ($ids !== []) {
+                $on[] = "rr.$column IN (" . implode(', ', array_fill(0, count($ids), '?')) . ')';
+            }
+        }
+        $sql = static fn (bool $indexed): string => 'SELECT ru.id, ru.split_set_at FROM 202_rotators AS ro' . ($indexed ? ' FORCE INDEX (user_id)' : '')
+            . ' STRAIGHT_JOIN 202_rotator_rules AS ru' . ($indexed ? ' FORCE INDEX (rotator_id)' : '') . ' ON ru.rotator_id = ro.id'
+            . ' STRAIGHT_JOIN 202_rotator_rules_redirects AS rr' . ($indexed ? ' FORCE INDEX (rule_id)' : '') . ' ON rr.rule_id = ru.id'
+            . ' WHERE ro.user_id = ? AND (' . implode(' OR ', $on) . ') FOR UPDATE';
+        try {
+            try {
+                $stmt = $conn->prepareWrite($sql(true));
+            } catch (\RuntimeException $e) {
+                if (!Connection::isMysqlError($e, 1176, "doesn't exist in table")) {
+                    throw $e;
+                }
+                // Before the 1.9.82 upgrade has added the indexes.
+                $stmt = $conn->prepareWrite($sql(false));
+            }
+        } catch (\RuntimeException $e) {
+            if (self::notAddedYet($e)) {
+                return [];
+            }
+            throw $e;
+        }
+        $conn->bind($stmt, str_repeat('i', 1 + count($campaigns) + count($pages)), [$userId, ...array_values($campaigns), ...array_values($pages)]);
+
+        return array_values(array_unique(array_map(intval(...), array_column($conn->fetchAll($stmt), 'id'))));
     }
 
     /** Code served before the 1.9.82 upgrade has run: the rule stays "not known", which offers nothing. */

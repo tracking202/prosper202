@@ -41,9 +41,15 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
         $index = 'ALTER TABLE 202_rotator_rules_redirects DROP INDEX rule_id';
         $criteria = 'ALTER TABLE 202_rotator_rules_criteria DROP INDEX rule_id';
 
+        $rotators = 'ALTER TABLE 202_rotators DROP INDEX user_id';
+        $rules = 'ALTER TABLE 202_rotator_rules DROP INDEX rotator_id';
+        $none = [$column, $index, $criteria, $rotators, $rules];
+
         return [
-            '1.9.81, with none' => ['1.9.81', [$column, $index, $criteria]],
-            '1.9.82, with none' => ['1.9.82', [$column, $index, $criteria]],
+            '1.9.81, with none' => ['1.9.81', $none],
+            '1.9.82, with none' => ['1.9.82', $none],
+            '1.9.82, without the redirectors\' index' => ['1.9.82', [$rotators]],
+            '1.9.82, without the rules\' index' => ['1.9.82', [$rules]],
             '1.9.82, without the column' => ['1.9.82', [$column]],
             '1.9.82, without the destinations\' index' => ['1.9.82', [$index]],
             '1.9.82, without the criteria\'s index' => ['1.9.82', [$criteria]],
@@ -98,7 +104,7 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
     private static function shape(): string
     {
         $out = '';
-        foreach (['202_rotator_rules', '202_rotator_rules_criteria', '202_rotator_rules_redirects'] as $table) {
+        foreach (['202_rotators', '202_rotator_rules', '202_rotator_rules_criteria', '202_rotator_rules_redirects'] as $table) {
             $out .= preg_replace('/ AUTO_INCREMENT=\d+/', '', (string) self::requireScratch()->query("SHOW CREATE TABLE $table")->fetch_row()[1]) . "\n";
         }
 

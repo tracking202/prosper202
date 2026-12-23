@@ -116,6 +116,47 @@ final class ConnectionSnapshotTest extends TestCase
         self::assertTrue($seen);
     }
 
+    public function testWhatComesBeforeTheCommitRunsOnceAndLast(): void
+    {
+        $write = new FakeMysqliConnection();
+        $conn = new Connection($write);
+        $ran = [];
+        $last = static function (array $items) use (&$ran, $write): void {
+            $ran[] = [$items, $write->commitCalled];
+        };
+        $answer = $conn->transaction(static function () use ($conn, $last, &$ran): string {
+            $conn->beforeCommit('a', 1, $last);
+            (new Connection($conn->writeConnection()))->beforeCommit('a', 2, $last);
+            $conn->beforeCommit('b', 3, $last);
+            $ran[] = 'the work';
+
+            return 'answer';
+        });
+        self::assertSame(['answer', ['the work', [[1, 2], false], [[3], false]], true], [$answer, $ran, $write->commitCalled]);
+
+        $ran = [];
+        $conn->transaction(static fn (): bool => true);
+        self::assertSame([], $ran, 'not in the next one');
+        $this->expectException(\LogicException::class);
+        $conn->beforeCommit('a', 1, $last);
+    }
+
+    public function testAFailureBeforeTheCommitRollsBackAndIsForgotten(): void
+    {
+        $write = new FakeMysqliConnection();
+        $conn = new Connection($write);
+        try {
+            $conn->transaction(static function () use ($conn): void {
+                $conn->beforeCommit('a', 1, static fn () => throw new RuntimeException('boom'));
+            });
+            self::fail('it was committed');
+        } catch (RuntimeException $e) {
+            self::assertSame(['boom', false, true], [$e->getMessage(), $write->commitCalled, $write->rollbackCalled]);
+        }
+        $conn->transaction(static fn (): bool => true);
+        self::assertTrue($write->commitCalled);
+    }
+
     public function testALockIsHeldUntilItsTransactionEnds(): void
     {
         $write = new FakeMysqliConnection();

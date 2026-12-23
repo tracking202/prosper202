@@ -63,6 +63,13 @@ final class Connection
     private static ?\WeakMap $held = null;
 
     /**
+     * What each open transaction does last (beforeCommit()), by name.
+     *
+     * @var \WeakMap<mysqli, array<string, array{items: list<mixed>, run: callable(list<mixed>): void}>>|null
+     */
+    private static ?\WeakMap $beforeCommit = null;
+
+    /**
      * The statements that are plain reads of a table, with the handle each
      * was prepared on.
      *
@@ -493,6 +500,9 @@ final class Connection
 
         try {
             $result = $fn();
+            if (!$this->isRollbackOnly()) {
+                $this->runBeforeCommit();
+            }
             $why = self::$rollbackOnly[$this->write] ?? null;
             if ($why !== null) {
                 throw new QueryException('Transaction not committed: it may only roll back (' . $why . ')');
@@ -551,6 +561,34 @@ final class Connection
     }
 
     /**
+     * Have the transaction open on this handle run $run once, after
+     * everything else in it and right before its commit, with every $item
+     * registered under $name in order. One registered inside a
+     * withSavepoint() that is rolled back is dropped with what it was for.
+     * A failure in $run rolls the transaction back.
+     *
+     * @param callable(list<mixed>): void $run
+     * @throws LogicException outside a transaction on this connection
+     */
+    public function beforeCommit(string $name, mixed $item, callable $run): void
+    {
+        if (!$this->inTransaction()) {
+            throw new LogicException('There is no transaction whose commit this could come before.');
+        }
+        $all = self::$beforeCommit ??= new \WeakMap();
+        $steps = $all[$this->write] ?? [];
+        $steps[$name] = ['items' => [...($steps[$name]['items'] ?? []), $item], 'run' => $run];
+        $all[$this->write] = $steps;
+    }
+
+    private function runBeforeCommit(): void
+    {
+        foreach (self::$beforeCommit[$this->write] ?? [] as $step) {
+            ($step['run'])($step['items']);
+        }
+    }
+
+    /**
      * Run $fn inside the caller's transaction, undone by itself if it throws:
      * SAVEPOINT before it, RELEASE after it, and on any throwable (passed on)
      * ROLLBACK TO the savepoint, which keeps the rest of the transaction.
@@ -589,11 +627,17 @@ final class Connection
         if (!$this->write->savepoint($name)) {
             throw $this->boundaryFailed('Unable to set savepoint');
         }
+        $last = self::$beforeCommit[$this->write] ?? null;
 
         try {
             $result = $fn();
         } catch (Throwable $e) {
             $this->rollBackTo($name, $e);
+            if ($last !== null) {
+                self::$beforeCommit?->offsetSet($this->write, $last);
+            } elseif (self::$beforeCommit !== null) {
+                unset(self::$beforeCommit[$this->write]);
+            }
             throw $e;
         }
         if (!$this->write->release_savepoint($name)) {
@@ -687,6 +731,9 @@ final class Connection
         }
         if (self::$held !== null) {
             unset(self::$held[$handle]);
+        }
+        if (self::$beforeCommit !== null) {
+            unset(self::$beforeCommit[$handle]);
         }
     }
 

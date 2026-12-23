@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Controller;
+use Prosper202\Database\Connection;
+use Prosper202\Rotator\RuleSplitTime;
 
 class CampaignsController extends Controller
 {
@@ -204,6 +206,23 @@ class CampaignsController extends Controller
         $this->bind($stmt, 'i', $this->userId);
         $this->execute($stmt, 'Campaign public id repair failed');
         $stmt->close();
+    }
+
+    /** A campaign whose address changed restarts the results of the rules that send to it (RuleSplitTime). */
+    #[\Override]
+    protected function writeRow(?array $current, array $clean, callable $write): mixed
+    {
+        if ($current === null || array_intersect_key($clean, array_flip(RuleSplitTime::ADDRESS[RuleSplitTime::CAMPAIGN])) === []) {
+            return $write();
+        }
+
+        return RuleSplitTime::withAddressWrite(
+            new Connection($this->db),
+            $this->userId,
+            RuleSplitTime::CAMPAIGN,
+            [(int) $current['aff_campaign_id']],
+            $write
+        );
     }
 
     #[\Override]

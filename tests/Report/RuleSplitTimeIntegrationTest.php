@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Report;
 
+use Api\V3\Controllers\CampaignsController;
 use Api\V3\Controllers\PriceTestsController;
 use Api\V3\Controllers\RotatorsController;
 use Api\V3\Controllers\SplitTestsController;
@@ -13,6 +14,7 @@ use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Rotator\RuleSplitTime;
+use Tests\Support\ScratchDir;
 
 /**
  * A redirector rule keeps when its split was last set (RuleSplitTime): every
@@ -33,9 +35,15 @@ final class RuleSplitTimeIntegrationTest extends TestCase
     private const A = 'https://a.example/';
     private const B = 'https://b.example/';
 
+    /** Where the campaign controller keeps its change feed. */
+    private static string $stateDir = '';
+
     public static function setUpBeforeClass(): void
     {
-        self::connectScratch();
+        if (self::connectScratch()) {
+            self::$stateDir = sys_get_temp_dir() . '/p202-split-time-' . getmypid() . bin2hex(random_bytes(3));
+            mkdir(self::$stateDir, 0700);
+        }
     }
 
     public static function tearDownAfterClass(): void
@@ -45,15 +53,23 @@ final class RuleSplitTimeIntegrationTest extends TestCase
             self::$db->close();
         }
         self::$db = null;
+        ScratchDir::remove(self::$stateDir);
+        self::$stateDir = '';
     }
 
     protected function setUp(): void
     {
         self::requireScratch();
+        putenv('P202_SERVER_STATE_DIR=' . self::$stateDir);
         self::removeSplitTests(self::USER);
         self::$nextClick = 575000000;
         self::user(self::USER);
         self::row('202_users_pref', ['user_id' => self::USER, 'user_account_currency' => 'USD']);
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('P202_SERVER_STATE_DIR');
     }
 
     private static function rotators(): RotatorsController
@@ -259,6 +275,220 @@ final class RuleSplitTimeIntegrationTest extends TestCase
         }
     }
 
+    private static function campaign(int $user, string $url, string $more = ''): int
+    {
+        return self::insert("INSERT INTO 202_aff_campaigns SET user_id = $user, aff_campaign_name = 'c', aff_campaign_url = " . self::str($url) . $more
+            . ', aff_campaign_payout = 1, aff_campaign_foreign_payout = 1, aff_network_id = 0, aff_campaign_time = 0');
+    }
+
+    /** A rule whose first destination is the campaign. */
+    private static function ruleTo(int $user, int $campaign): array
+    {
+        $t = self::splitRule($user, [self::A => 50, self::B => 50]);
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, redirect_campaign = $campaign WHERE id = " . $t['to'][self::A]);
+
+        return $t;
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, string, bool}> */
+    public static function campaignEdits(): iterable
+    {
+        $two = ", aff_campaign_url_2 = 'https://two.example/'";
+        $rotates = $two . ', aff_campaign_rotate = 1';
+        yield 'another URL' => [['aff_campaign_url' => 'https://new.example/'], '', true];
+        yield 'the same URL' => [['aff_campaign_url' => 'https://o.example/'], '', false];
+        yield 'the payout' => [['aff_campaign_payout' => 2], '', false];
+        yield 'the second URL of one that rotates' => [['aff_campaign_url_2' => 'https://new.example/'], $rotates, true];
+        yield 'a third URL for one that rotates' => [['aff_campaign_url_3' => 'https://three.example/'], $rotates, true];
+        yield 'rotation on, with a second URL' => [['aff_campaign_rotate' => 1], $two, true];
+        yield 'rotation off' => [['aff_campaign_rotate' => 0], $rotates, true];
+        // The redirects read none of these.
+        yield 'the second URL of one that does not rotate' => [['aff_campaign_url_2' => 'https://new.example/'], $two, false];
+        yield 'rotation on, with one URL' => [['aff_campaign_rotate' => 1], '', false];
+        yield 'no third URL written another way' => [['aff_campaign_url_3' => ''], $rotates, false];
+    }
+
+    /**
+     * @dataProvider campaignEdits
+     * @param array<string, mixed> $edit
+     */
+    public function testARuleRestartsWhenItsCampaignSendsVisitorsElsewhere(array $edit, string $more, bool $moves): void
+    {
+        $campaign = self::campaign(self::USER, 'https://o.example/', $more);
+        [$t, $other] = [self::ruleTo(self::USER, $campaign), self::splitRule(self::USER, [self::A => 50, self::B => 50])];
+        [$before, $otherBefore] = [self::setAt($t), self::setAt($other)];
+        (new CampaignsController(self::$db, self::USER))->update($campaign, $edit);
+        $moves ? self::assertEqualsWithDelta(time(), self::setAt($t), 30) : self::assertSame($before, self::setAt($t));
+        self::assertSame($otherBefore, self::setAt($other), 'a rule that sends nobody there');
+    }
+
+    /** Seen in the last moment before the commit: what a slow bulk write does after a row must not stand between its time and its commit. */
+    public function testTheTimeIsTheTransactionsLastWord(): void
+    {
+        $campaigns = [self::campaign(self::USER, 'https://o.example/'), self::campaign(self::USER, 'https://p.example/')];
+        $rules = array_map(static fn (int $c): array => self::ruleTo(self::USER, $c), $campaigns);
+        $undated = self::ruleTo(self::USER, $campaigns[0]);
+        self::q("UPDATE 202_rotator_rules SET split_set_at = NULL WHERE id = {$undated['rule']}");
+        $conn = new Connection(self::$db);
+        $done = 0;
+        $conn->transaction(function () use ($conn, $campaigns, $rules, &$done): void {
+            (new CampaignsController(self::$db, self::USER))->update($campaigns[0], ['aff_campaign_url' => 'https://new.example/']);
+            $kept = self::setAt($rules[0]);
+            self::assertLessThan(time() - 86400, $kept, 'not yet');
+            try {
+                $conn->withSavepoint(static function () use ($campaigns): void {
+                    (new CampaignsController(self::$db, self::USER))->update($campaigns[1], ['aff_campaign_url' => 'https://new.example/']);
+                    throw new \DomainException('undone');
+                });
+            } catch (\DomainException) {
+            }
+            sleep(2);
+            $done = time();
+        });
+        self::assertGreaterThanOrEqual($done, self::setAt($rules[0]));
+        self::assertGreaterThanOrEqual($done, self::setAt($undated), 'a rule that had none has one now');
+        self::assertLessThan($done - 86400, self::setAt($rules[1]), 'its row was not written');
+    }
+
+    /** A row of another account named by id is not the account's: its rule stays, and so does the row. */
+    public function testAnotherAccountsRuleAndCampaignAreLeftAlone(): void
+    {
+        $other = self::USER + 1;
+        self::removeSplitTests($other);
+        try {
+            $campaign = self::campaign(self::USER, 'https://o.example/');
+            $theirs = self::ruleTo($other, $campaign);
+            $before = self::setAt($theirs);
+            (new CampaignsController(self::$db, self::USER))->update($campaign, ['aff_campaign_url' => 'https://new.example/']);
+            self::assertSame($before, self::setAt($theirs));
+
+            $conn = new Connection(self::$db);
+            RuleSplitTime::withAddressWrite($conn, $other, RuleSplitTime::CAMPAIGN, [$campaign], static function () use ($campaign): void {
+                self::q("UPDATE 202_aff_campaigns SET aff_campaign_url = 'https://newer.example/' WHERE aff_campaign_id = $campaign");
+            });
+            self::assertSame($before, self::setAt($theirs), 'not their campaign');
+        } finally {
+            self::removeSplitTests($other);
+        }
+    }
+
+    /** The write and the time stand or fall together. */
+    public function testAWriteThatFailsMovesNothing(): void
+    {
+        $campaign = self::campaign(self::USER, 'https://o.example/');
+        $t = self::ruleTo(self::USER, $campaign);
+        $before = self::setAt($t);
+        self::q("CREATE TRIGGER swf_refuse BEFORE UPDATE ON 202_rotator_rules FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'");
+        try {
+            (new CampaignsController(self::$db, self::USER))->update($campaign, ['aff_campaign_url' => 'https://new.example/']);
+            self::fail('the time could not be written');
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            self::assertStringContainsString('refused', $e->getMessage());
+        } finally {
+            self::q('DROP TRIGGER swf_refuse');
+        }
+        self::assertSame($before, self::setAt($t));
+        self::assertSame('https://o.example/', self::$db->query("SELECT aff_campaign_url FROM 202_aff_campaigns WHERE aff_campaign_id = $campaign")->fetch_row()[0]);
+    }
+
+    private static function another(): \mysqli
+    {
+        $db = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'), (int) getenv('P202_TEST_DB_PORT'));
+        $db->query('SET SESSION innodb_lock_wait_timeout = 1');
+
+        return $db;
+    }
+
+    /** A rule being saved is waited for, and one of another account is not. */
+    public function testARuleBeingSavedIsWaitedForAndAnotherAccountsIsNot(): void
+    {
+        $other = self::USER + 1;
+        self::removeSplitTests($other);
+        $campaign = self::campaign(self::USER, 'https://o.example/');
+        $t = self::ruleTo(self::USER, $campaign);
+        $theirs = self::ruleTo($other, $campaign);
+        $db = self::another();
+        try {
+            foreach ([$theirs['rotator'] => false, $t['rotator'] => true] as $rotator => $waits) {
+                self::$db->begin_transaction();
+                self::q("SELECT id FROM 202_rotators WHERE id = $rotator FOR UPDATE");
+                self::q("SELECT id FROM 202_rotator_rules WHERE rotator_id = $rotator FOR UPDATE");
+                self::q("SELECT rr.id FROM 202_rotator_rules_redirects rr JOIN 202_rotator_rules ru ON ru.id = rr.rule_id WHERE ru.rotator_id = $rotator FOR UPDATE");
+                try {
+                    (new CampaignsController($db, self::USER))->update($campaign, ['aff_campaign_url' => "https://new$rotator.example/"]);
+                    self::assertFalse($waits, 'it did not wait');
+                } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                    self::assertTrue($waits, $e->getMessage());
+                    self::assertTrue(Connection::isMysqlError($e, 1205, 'Lock wait timeout'), $e->getMessage());
+                } finally {
+                    self::$db->rollback();
+                }
+            }
+        } finally {
+            $db->close();
+            self::removeSplitTests($other);
+        }
+    }
+
+    /**
+     * A campaign's save and a rule's, crossed at each step: the campaign's
+     * holds the campaign, and the rule's never asks for it.
+     */
+    public function testARuleIsSavedWhileACampaignItSendsToIsLocked(): void
+    {
+        $campaign = self::campaign(self::USER, 'https://o.example/');
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id = ' . self::USER . ", aff_campaign_id = 0, landing_page_nickname = 'p',"
+            . " landing_page_url = 'https://lp.example/', landing_page_time = 0");
+        $t = self::ruleTo(self::USER, $campaign);
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, redirect_lp = $page WHERE id = " . $t['to'][self::B]);
+        $db = self::another();
+        try {
+            self::$db->begin_transaction();
+            self::q("SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id = $campaign FOR UPDATE");
+            self::q("SELECT landing_page_id FROM 202_landing_pages WHERE landing_page_id = $page FOR UPDATE");
+            $rotators = new RotatorsController($db, self::USER);
+            $rule = $rotators->get($t['rotator'])['data']['rules'][0];
+            $rule['redirects'][0]['weight'] = 20;
+            foreach (['PUT /rotators/{id}/rules/{ruleId}' => static fn () => $rotators->updateRule($t['rotator'], $t['rule'], $rule),
+                'PUT /rotators/{id}/rules' => static fn () => $rotators->setRules($t['rotator'], ['rules' => [['rule_name' => 'x', 'redirects' => array_reverse($rule['redirects'])] + $rule]], false, static fn (): bool => true),
+                'POST /rotators/{id}/rules' => static fn () => $rotators->createRule($t['rotator'], ['rule_name' => 'y', 'redirects' => [['redirect_campaign' => $campaign, 'weight' => 100]],
+                    'criteria' => [['type' => 'country', 'statement' => 'is', 'value' => 'ALL']]])] as $save) {
+                $save();
+                $this->addToAssertionCount(1);
+            }
+        } finally {
+            self::$db->rollback();
+            $db->close();
+        }
+    }
+
+    /** With 3,000 redirectors of other accounts, the rules are found by index and only the account's rows are read. */
+    public function testTheRulesAreFoundByIndex(): void
+    {
+        $other = self::USER + 1;
+        self::removeSplitTests($other);
+        $campaign = self::campaign(self::USER, 'https://o.example/');
+        self::ruleTo(self::USER, $campaign);
+        try {
+            $rows = ['rotators' => [], 'rules' => [], 'redirects' => []];
+            for ($i = 900001; $i <= 903000; $i++) {
+                $rows['rotators'][] = "($i, $i, $other, 'x')";
+                $rows['rules'][] = "($i, $i, 'x')";
+                $rows['redirects'][] = "($i, $campaign, 'x')";
+            }
+            self::q('INSERT INTO 202_rotators (id, public_id, user_id, name) VALUES ' . implode(', ', $rows['rotators']));
+            self::q('INSERT INTO 202_rotator_rules (id, rotator_id, rule_name) VALUES ' . implode(', ', $rows['rules']));
+            self::q('INSERT INTO 202_rotator_rules_redirects (rule_id, redirect_campaign, name) VALUES ' . implode(', ', $rows['redirects']));
+            $reads = static fn (): int => (int) array_sum(array_column(self::$db->query("SHOW SESSION STATUS LIKE 'Handler_read%'")->fetch_all(MYSQLI_ASSOC), 'Value'));
+            $before = $reads();
+            (new CampaignsController(self::$db, self::USER))->update($campaign, ['aff_campaign_url' => 'https://new.example/']);
+            self::assertLessThan(500, $reads() - $before);
+        } finally {
+            self::removeSplitTests($other);
+        }
+    }
+
     public function testANewRuleIsSetNow(): void
     {
         $rule = ['rule_name' => 'new', 'criteria' => [['type' => 'country', 'statement' => 'is', 'value' => 'ALL']],
@@ -420,6 +650,8 @@ final class RuleSplitTimeIntegrationTest extends TestCase
     public function testARuleIsReadAndWrittenBeforeTheUpgradeAddsTheColumn(): void
     {
         $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+        $campaign = self::campaign(self::USER, 'https://o.example/');
+        self::ruleTo(self::USER, $campaign);
         self::q('ALTER TABLE 202_rotator_rules DROP COLUMN split_set_at');
         try {
             $rule = self::rule($t);
@@ -427,8 +659,37 @@ final class RuleSplitTimeIntegrationTest extends TestCase
             self::rotators()->updateRule($t['rotator'], $t['rule'], $rule);
             self::assertSame('20', self::weights($t['rule'])[$t['to'][self::A]]);
             self::assertNull(self::read($t)['split_set_at']);
+            foreach ([null, 'ALTER TABLE 202_rotators DROP INDEX user_id', 'ALTER TABLE 202_rotator_rules DROP INDEX rotator_id'] as $i => $drop) {
+                $drop === null || self::q($drop);
+                (new CampaignsController(self::$db, self::USER))->update($campaign, ['aff_campaign_url' => "https://new$i.example/"]);
+                self::assertSame("https://new$i.example/", self::$db->query("SELECT aff_campaign_url FROM 202_aff_campaigns WHERE aff_campaign_id = $campaign")->fetch_row()[0]);
+            }
         } finally {
             self::q('ALTER TABLE 202_rotator_rules ADD COLUMN split_set_at int(10) unsigned DEFAULT NULL AFTER position');
+            self::indexes();
+        }
+    }
+
+    private static function indexes(): void
+    {
+        foreach (['202_rotators' => 'user_id', '202_rotator_rules' => 'rotator_id'] as $table => $index) {
+            if (self::$db->query("SHOW INDEX FROM $table WHERE Key_name = '$index'")->num_rows === 0) {
+                self::q("ALTER TABLE $table ADD KEY $index ($index)");
+            }
+        }
+    }
+
+    /** The column is there and an index is not (a database stamped 1.9.82 before the index was added): the rule still restarts. */
+    public function testARuleRestartsBeforeTheIndexesAreAdded(): void
+    {
+        $campaign = self::campaign(self::USER, 'https://o.example/');
+        $t = self::ruleTo(self::USER, $campaign);
+        try {
+            self::q('ALTER TABLE 202_rotators DROP INDEX user_id');
+            (new CampaignsController(self::$db, self::USER))->update($campaign, ['aff_campaign_url' => 'https://new.example/']);
+            self::assertEqualsWithDelta(time(), self::setAt($t), 30);
+        } finally {
+            self::indexes();
         }
     }
 }

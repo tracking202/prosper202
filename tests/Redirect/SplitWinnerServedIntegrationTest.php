@@ -152,12 +152,15 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         return "\nserver log:\n" . (string) @file_get_contents(self::$log);
     }
 
-    /** @return array{int, array<string, mixed>} */
-    private function api(string $method, string $path, ?array $body = null, string $scope = '*'): array
+    /**
+     * @param list<string> $headers
+     * @return array{int, array<string, mixed>}
+     */
+    private function api(string $method, string $path, ?array $body = null, string $scope = '*', array $headers = []): array
     {
         $ch = curl_init(self::$base . '/api/v3' . $path);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::$keys[$scope], 'Content-Type: application/json']]
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::$keys[$scope], 'Content-Type: application/json', ...$headers]]
             + ($body === null ? [] : [CURLOPT_POSTFIELDS => (string) json_encode((object) $body)]));
         $raw = (string) curl_exec($ch);
         $answer = json_decode($raw, true);
@@ -605,6 +608,114 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         $clicked = self::$db->query('SELECT click_time FROM 202_clicks WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC);
         self::assertCount(1, $clicked);
         self::assertGreaterThanOrEqual((int) $clicked[0]['click_time'], $setAt, 'and it happened before that split ended');
+    }
+
+    /** @return array<string, array{'campaign'|'page', string}> */
+    public static function addressWriters(): array
+    {
+        $writers = [];
+        foreach (['PUT', 'bulk-upsert', 'a proposal applied', 'the Setup page'] as $by) {
+            $writers["a campaign, $by"] = ['campaign', $by];
+            $writers["a landing page, $by"] = ['page', $by];
+        }
+
+        return $writers + ['an advanced page, the WordPress plugin' => ['page', 'alp'], 'a simple page, the WordPress plugin' => ['page', 'slp']];
+    }
+
+    /**
+     * The winning destination is a campaign or landing page of the account,
+     * whose own URL is then edited: by every way there is, its next visitor
+     * goes to the new address and the rule's results start again. The same
+     * values sent again leave them, and so does a proposal nobody applied.
+     *
+     * @dataProvider addressWriters
+     */
+    public function testAnEditedCampaignOrLandingPageUrlRestartsTheRule(string $kind, string $by): void
+    {
+        $category = self::insert('INSERT INTO 202_aff_networks SET user_id = ' . self::USER . ", aff_network_name = 'swf', aff_network_time = 0");
+        $campaign = self::insert('INSERT INTO 202_aff_campaigns SET user_id = ' . self::USER . ", aff_campaign_id_public = 95741, aff_network_id = $category, aff_campaign_name = 'swf c',"
+            . " aff_campaign_url = 'https://first.example/', aff_campaign_payout = 1, aff_campaign_foreign_payout = 0, aff_campaign_time = 0");
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id = ' . self::USER . ", landing_page_id_public = 85741, aff_campaign_id = 0, landing_page_nickname = '[WP] swf',"
+            . " landing_page_url = 'https://first.example/', landing_page_time = 0, landing_page_type = 1");
+        $id = $kind === 'campaign' ? $campaign : $page;
+        $on = $kind === 'campaign' ? 'redirect_campaign' : 'redirect_lp';
+        $rule = $this->t['rule'];
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, $on = $id WHERE id = {$this->t['to'][self::B]}");
+        self::q("UPDATE 202_rotator_rules_redirects SET weight = '50' WHERE rule_id = $rule");
+        // Another account's rule that names the same record.
+        self::q('DELETE FROM 202_rotators WHERE user_id = ' . (self::USER + 1));
+        $theirs = self::splitRule(self::USER + 1, ['https://theirs.example/' => 50]);
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, $on = $id WHERE rule_id = {$theirs['rule']}");
+        $setAt = static fn (int $rule): int => (int) self::$db->query("SELECT split_set_at FROM 202_rotator_rules WHERE id = $rule")->fetch_row()[0];
+        [$before, $theirsBefore] = [$setAt($rule), $setAt($theirs['rule'])];
+        try {
+            self::assertTrue($this->results()['send_to_winner']['available'], (string) json_encode($this->results()['send_to_winner']));
+
+            $this->writeAddress($kind, $by, $id, $category, 'https://first.example/', $setAt, $rule);
+            self::assertSame($before, $setAt($rule), 'the same values again');
+            self::assertTrue($this->results()['send_to_winner']['available']);
+
+            $this->writeAddress($kind, $by, $id, $category, 'https://second.example/', $setAt, $rule);
+            self::assertEqualsWithDelta(time(), $setAt($rule), 30, 'another URL' . $this->log());
+            self::assertSame($theirsBefore, $setAt($theirs['rule']), "another account's rule");
+            $now = $this->results();
+            self::assertSame([[0, 0], $setAt($rule) + 1, false, 'not_comparable'], [array_column($now['versions'], 'visitors'), $now['counted_from'],
+                $now['send_to_winner']['available'], $now['send_to_winner']['reason_code']]);
+            $seen = [];
+            for ($i = 0; $i < 60 && count($seen) < 2; $i++) {
+                $seen[$this->visit()] = true;
+            }
+            ksort($seen);
+            self::assertSame([self::A, 'https://second.example/'], array_keys($seen));
+        } finally {
+            self::removeSplitTests(self::USER + 1);
+            self::q('DELETE FROM 202_aff_networks WHERE user_id = ' . self::USER);
+        }
+    }
+
+    /** @return array<string, mixed> the rule's split test as GET answers it */
+    private function results(): array
+    {
+        [$status, $answer] = $this->api('GET', "/rotators/{$this->t['rotator']}/rules/{$this->t['rule']}/split-test");
+        self::assertSame(200, $status, (string) json_encode($answer) . $this->log());
+
+        return $answer['data'];
+    }
+
+    /** @param callable(int): int $setAt */
+    private function writeAddress(string $kind, string $by, int $id, int $category, string $url, callable $setAt, int $rule): void
+    {
+        [$path, $body, $key] = $kind === 'campaign'
+            ? ['/campaigns', ['aff_campaign_url' => $url, 'aff_campaign_name' => 'swf c', 'aff_campaign_payout' => 1, 'aff_network_id' => $category], 'aff_campaign_id']
+            : ['/landing-pages', ['landing_page_url' => $url, 'landing_page_nickname' => '[WP] swf'], 'landing_page_id'];
+        if ($by === 'the Setup page') {
+            [$html] = $kind === 'campaign'
+                ? $this->page('tracking202/setup/aff_campaigns.php', ['edit_aff_campaign_id' => (string) $id], array_map(strval(...), $body)
+                    + ['token' => 'SESSION', 'aff_campaign_id' => (string) $id, 'aff_campaign_url_2' => '', 'aff_campaign_rotate' => '0', 'aff_campaign_cloaking' => '0'])
+                : $this->page('tracking202/setup/landing_pages.php', ['edit_landing_page_id' => (string) $id], $body
+                    + ['token' => 'SESSION', 'landing_page_id' => (string) $id, 'landing_page_type' => '1']);
+            self::assertStringNotContainsString('class="error"', $html);
+        } elseif (in_array($by, ['alp', 'slp'], true)) {
+            $ch = curl_init(self::$base . '/api/v1/reports/index.php?' . http_build_query(['apikey' => self::$keys['*'], 'type' => 'wp_update_lp', 'page_type' => $by,
+                'page_title' => 'swf', 'page_url' => $url, 'lp_pid' => 85741, 'slp_page_campaign' => 95741]));
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+            self::assertSame(['error' => '0'], json_decode((string) curl_exec($ch), true), $this->log());
+        } elseif ($by === 'a proposal applied') {
+            $was = $setAt($rule);
+            [$status, $proposed] = $this->api('PUT', "$path/$id?staged=1", $body);
+            self::assertContains($status, [200, 201, 202], (string) json_encode($proposed));
+            // These routes preview nothing, so a dry run is refused.
+            self::assertSame(422, $this->api('PUT', "$path/$id?dry_run=1", $body)[0]);
+            self::assertSame($was, $setAt($rule), 'a dry run and a proposal write nothing');
+            [$status, $answer] = $this->api('POST', '/staged-changes/' . $proposed['data']['change_id'] . '/apply');
+            self::assertSame(200, $status, (string) json_encode($answer) . $this->log());
+        } elseif ($by === 'PUT') {
+            [$status, $answer] = $this->api('PUT', "$path/$id", $body);
+            self::assertSame(200, $status, (string) json_encode($answer) . $this->log());
+        } else {
+            [$status, $answer] = $this->api('POST', "$path/bulk-upsert", ['rows' => [[$key => $id] + $body]], '*', ['Idempotency-Key: ' . bin2hex(random_bytes(8))]);
+            self::assertSame([200, 'updated'], [$status, $answer['data'][0]['status'] ?? null], (string) json_encode($answer) . $this->log());
+        }
     }
 
     public function testReadingALandingPagesResultNeedsReportsReadToo(): void
