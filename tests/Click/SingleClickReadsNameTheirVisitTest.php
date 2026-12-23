@@ -132,6 +132,9 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' or without an event: whether any visit of the click, of its account, was on the campaign the'
             . ' postback names, where the sale was made before a re-click moved the visitor on. The conversion and'
             . ' the goals credit the latest visit, read through LatestVisit::of().'],
+        '202-config/Privacy/PersonData.php::find' => [2, 'Which ids are the account\'s clicks, and the customer each'
+            . ' names (one 202_clicks_tracking row a click): neither differs between visits.'],
+        '202-config/Privacy/PersonData.php::blankInstallClick' => [1, 'Every address the click stored, to shorten each.'],
         'api/v3/Controllers/ClicksController.php::matchesDeletionFilter' => [1, 'An existence check: deletion\'s filter matches the click when any visit matches. The read locks the current rows under the click lock.'],
         '202-config/Conversion/RevenueUploadImporter.php::preview' => [1, 'Which ids are the account\'s clicks:'
             . ' click_id under user_id, both of which agree across visits, from an id list read at runtime.'],
@@ -144,7 +147,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     ];
 
     /** How many reads ANY_VISIT holds. Lower it when one goes. */
-    private const CEILING = 17;
+    private const CEILING = 20;
 
     /**
      * A table reference: after FROM, a JOIN or a comma; its name, and its

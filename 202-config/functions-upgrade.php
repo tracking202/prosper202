@@ -6258,6 +6258,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\ClickTables::ipRetention(),
                 \Prosper202\Database\Tables\IdentityTables::clicksVisitor(),
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                // Requests to export or delete one person's data (PrivacyRequests).
+                \Prosper202\Database\Tables\IdentityTables::privacyRequests(),
             ]) && $switches_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

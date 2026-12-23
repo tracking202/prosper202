@@ -66,6 +66,7 @@ final class TableRegistry
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
     public const string CLICK_CONSENT_STATES = '202_click_consent_states';
     public const string IP_RETENTION = '202_ip_retention';
+    public const string PRIVACY_REQUESTS = '202_privacy_requests';
     public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
     public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
     public const string CONSENT_RECORDS = '202_consent_records';

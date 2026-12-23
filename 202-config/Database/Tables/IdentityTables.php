@@ -26,6 +26,7 @@ final class IdentityTables
             self::identityObservations(),
             self::identityMerges(),
             self::clicksVisitor(),
+            self::privacyRequests(),
         ];
     }
 
@@ -164,6 +165,40 @@ final class IdentityTables
                 PRIMARY KEY (`click_id`),
                 KEY `user_visitor_time` (`user_id`,`visitor_key`,`click_time`),
                 KEY `user_time` (`user_id`,`click_time`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Each request to export or delete one person's data
+     * (Prosper202\Privacy\PrivacyRequests): who asked, when, and what was
+     * done. The person is named only by the account's keyed hash. pending
+     * holds the row ids a deletion found until it is complete, so one that
+     * stopped part way is finished by the next.
+     */
+    public static function privacyRequests(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PRIVACY_REQUESTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PRIVACY_REQUESTS . "` (
+                `request_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `action` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `source` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `state` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `actor` varchar(191) NOT NULL DEFAULT '',
+                `subject_kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `subject_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `clicks` int(10) unsigned NOT NULL DEFAULT '0',
+                `conversions` int(10) unsigned NOT NULL DEFAULT '0',
+                `customers` int(10) unsigned NOT NULL DEFAULT '0',
+                `requested_at` int(10) unsigned NOT NULL,
+                `started_at` int(10) unsigned DEFAULT NULL,
+                `finished_at` int(10) unsigned DEFAULT NULL,
+                `pending` mediumtext,
+                PRIMARY KEY (`request_id`),
+                KEY `user_state` (`user_id`,`state`,`request_id`),
+                KEY `user_subject` (`user_id`,`subject_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

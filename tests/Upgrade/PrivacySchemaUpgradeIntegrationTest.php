@@ -25,6 +25,7 @@ final class PrivacySchemaUpgradeIntegrationTest extends TestCase
         '202_identity_keys' => ['hash_key_no', 'old_hash_key', 'hash_rotated_at'],
         '202_click_consent_refusals' => ['KEY refused_at'],
         '202_ip_retention' => null,
+        '202_privacy_requests' => null,
         '202_clicks_visitor' => ['KEY user_time'],
         '202_users_pref' => ['user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
             'user_retention_identity_days', 'user_retention_deliveries_days'],

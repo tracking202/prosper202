@@ -197,12 +197,12 @@ final class AccountRetention
             return [0, false];
         }
         // The batch ends at a whole second, so none of it is left behind or taken twice.
-        $stmt = $this->conn->prepareWrite('SELECT MAX(b.click_time) AS last_time, COUNT(*) AS n FROM (SELECT click_time FROM 202_clicks'
-            . ' WHERE user_id = ? AND click_time >= ? AND click_time < ? ORDER BY click_time LIMIT ' . $this->batch . ') AS b');
+        $stmt = $this->conn->prepareWrite('SELECT click_time FROM 202_clicks'
+            . ' WHERE user_id = ? AND click_time >= ? AND click_time < ? ORDER BY click_time LIMIT ' . $this->batch);
         $this->conn->bind($stmt, 'iii', [$user, $from, $cutoff]);
-        $taken = $this->conn->fetchOne($stmt) ?? [];
-        $more = (int) ($taken['n'] ?? 0) === $this->batch;
-        $to = $more ? (int) $taken['last_time'] + 1 : $cutoff;
+        $times = array_column($this->conn->fetchAll($stmt), 'click_time');
+        $more = count($times) === $this->batch;
+        $to = $more ? (int) end($times) + 1 : $cutoff;
         $stmt = $this->conn->prepareWrite(
             'SELECT ca.ip_id, ' . IpAddressSql::address('ip', 'ip6') . ' AS address, ca.click_id FROM 202_clicks AS c'
             . ' JOIN 202_clicks_advance AS ca ON ca.click_id = c.click_id'

@@ -51,6 +51,9 @@ final class StoredVisitorIpSourceTest extends TestCase
                 . ' JVZIPN, ClickBank\'s INS, Zaxaa\'s ZPN): the address is the provider\'s server, never a visitor\'s'
                 . ' (InboundRequest::fromGlobals()), and connect.php, the endpoints\' bootstrap, has no privacy state',
         ],
+        '202-config/Privacy/PersonData.php' => [
+            '$masked' => 'a deleted person\'s click kept for its app install: its stored address, shortened (StoredVisitorIp::mask())',
+        ],
         '202-config/Privacy/AccountRetention.php' => [
             'StoredVisitorIp::mask((string)$address)' => 'the account\'s address window: a stored address, shortened',
         ],

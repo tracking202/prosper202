@@ -63,6 +63,7 @@
 - [Sync](api/16-sync.md)
 - [Capabilities](api/17-capabilities.md)
 - [Me: who is signed in](api/30-me.md)
+- [Privacy: export or delete one person's data](api/34-privacy.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
 
