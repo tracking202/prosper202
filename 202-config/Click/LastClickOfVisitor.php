@@ -64,6 +64,7 @@ final class LastClickOfVisitor
             'SELECT c.click_id FROM 202_clicks_visitor AS cv'
             . ' INNER JOIN 202_clicks AS c ON c.click_id = cv.click_id AND c.user_id = cv.user_id'
             . ' WHERE cv.user_id = ? AND cv.visitor_key IN (' . $in . ') AND c.click_time >= ?'
+            . ' AND ' . LatestVisit::isLatest('c')
             . ' AND NOT EXISTS (SELECT 1 FROM 202_identity_observations AS o WHERE o.click_id = c.click_id'
             . ' AND o.signal_type IN (?, ?) AND o.observed_at = 0)'
             . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1'

@@ -8,11 +8,11 @@ include_once('connect.php');
 // kept in the web server's access log.
 if (is_installed() == true) {
 	if (isset($_GET['customers_api_key']) && $_GET['customers_api_key'] != '') {
-		header('Location: /202-login.php');
+		header('Location: ' . get_absolute_url() . '202-login.php');
 		exit;
 	} else {
 		_die("<h6>Already Installed</h6>
-    <small>You appear to have already installed Prosper202. To reinstall please clear your old database tables first. <a href='/202-login.php'>Login Now</a></small>");
+    <small>You appear to have already installed Prosper202. To reinstall please clear your old database tables first. <a href='" . get_absolute_url() . "202-login.php'>Login Now</a></small>");
 	}
 }
 

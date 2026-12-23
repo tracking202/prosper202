@@ -150,9 +150,19 @@ function p202InstallPlace(): array
     return $install;
 }
 
-/** The install's path below the document root, with forward slashes. */
+/**
+ * The path every URL of this install starts with: the configured base path
+ * (TrackingBaseUrl::configuredPath()), else the install's path below the
+ * document root, with forward slashes.
+ */
 function get_absolute_url(): string
 {
+    // The setup wizard asks before the autoloader is there.
+    require_once __DIR__ . '/Click/TrackingBaseUrl.php';
+    $configured = \Prosper202\Click\TrackingBaseUrl::configuredPath();
+    if ($configured !== null) {
+        return $configured;
+    }
     $root = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
     $path = substr(substr(__DIR__, 0, -10), strlen($root === false ? '' : $root));
 

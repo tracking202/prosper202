@@ -87,7 +87,7 @@ if ($cookie !== '') {
 		$click_id = $click_row1['click_id'];
 		$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::SAME_IP;
 	} else {
-		\Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'No tracking cookie named a click, and the same-IP fallback found none.');
+		\Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'No tracking cookie named a click, and neither the visitor cookie nor the same-IP fallback found one.');
 	}
 
 }

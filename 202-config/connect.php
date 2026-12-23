@@ -155,7 +155,7 @@ if (function_exists('mysqli_report')) {
 $install_path = substr(ROOT_PATH, strlen((string) $_SERVER['DOCUMENT_ROOT']));
 
 $re = '/\b(api|tracking202|202-\w+).*/';
-$str = (string)($_SERVER['REQUEST_URI'] ?? '');
+$str = \Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER, ROOT_PATH);
 preg_match_all($re, $str, $matches, PREG_SET_ORDER, 0);
 
 // Fix for PHP 8 - Check if $matches array exists and has expected structure before accessing it

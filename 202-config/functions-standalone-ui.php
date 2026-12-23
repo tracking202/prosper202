@@ -21,7 +21,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/functions-ui.php';
-require_once __DIR__ . '/request-https.php';
+require_once __DIR__ . '/session-settings.php';
 
 /**
  * Open a standalone page.
@@ -232,6 +232,7 @@ function p202_standalone_wizard_token(): string
 		ini_set('session.cookie_samesite', 'Lax');
 		ini_set('session.cookie_secure', p202_request_is_https($_SERVER) ? '1' : '0');
 		ini_set('session.use_strict_mode', '1');
+		p202_session_cookie_scope();
 		session_start();
 	}
 	if (!isset($_SESSION['token']) || !is_string($_SESSION['token']) || $_SESSION['token'] === '') {

@@ -92,7 +92,7 @@ if ($requestedClick['click_id'] !== null) {
 if (is_numeric($mysql['click_id'])) {
 
     if ((int) $mysql['click_id'] <= 0) {
-        \Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'Nothing named a click, and the same-IP fallback found none.');
+        \Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'Nothing named a click, and neither the visitor cookie nor the same-IP fallback found one.');
         return; // nothing named a click, and none from this address
     }
     // The click's latest visit, which the conversion credits (p202PixelClickSql()).

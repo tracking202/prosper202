@@ -10,6 +10,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/request-https.php';
+require_once __DIR__ . '/Click/TrackingBaseUrl.php';
 
 if (!function_exists('p202_session_settings')) {
     /**
@@ -31,6 +32,29 @@ if (!function_exists('p202_session_settings')) {
         ini_set('session.cookie_samesite', 'Lax');
         ini_set('session.cookie_secure', p202_request_is_https($_SERVER) ? '1' : '0');
         ini_set('session.use_strict_mode', '1');
+        p202_session_cookie_scope();
+    }
+}
+
+if (!function_exists('p202_session_name')) {
+    /**
+     * The session cookie's name. On a path of the brand's own domain the
+     * brand's site may run PHP too, and its PHPSESSID is sent here as well:
+     * ours has a name of its own there.
+     */
+    function p202_session_name(): string
+    {
+        return \Prosper202\Click\TrackingBaseUrl::cookiePath() === '/' ? session_name() : 'P202SESSID';
+    }
+
+    /** Name the session cookie and keep it to the install's base path, before the session starts. */
+    function p202_session_cookie_scope(): void
+    {
+        $path = \Prosper202\Click\TrackingBaseUrl::cookiePath();
+        if ($path !== '/') {
+            session_name(p202_session_name());
+            ini_set('session.cookie_path', $path);
+        }
     }
 }
 

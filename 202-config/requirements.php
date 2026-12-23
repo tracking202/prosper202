@@ -11,7 +11,7 @@ $db = $db ?? null;
 //check to see if this is already installed, if so don't do anything
 if (is_installed() == true) {
 		_die("<h6>Already Installed</h6>
-			  <small>You appear to have already installed Prosper202. To reinstall please clear your old database tables first. <a href='/202-login.php'>Login Now</a></small>");
+			  <small>You appear to have already installed Prosper202. To reinstall please clear your old database tables first. <a href='" . get_absolute_url() . "202-login.php'>Login Now</a></small>");
 }
 
     // Database floors: database_version_check() in version.php
