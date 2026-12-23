@@ -153,7 +153,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | ------- | ----------- |
 | `p202 search <words...>` | Find the command for a task (offline; see [Finding a Command](#finding-a-command)) |
 | `p202 commands [command...]` | Every command and flag, with allowed values, in one call (`--json`, `--ndjson`, `--quiet`); `--brief` for one line per command, the catalog to choose from |
-| `p202 campaign list` | List campaigns; `--url-contains <text>` returns every campaign with an offer URL (any of the five slots) containing the text; `--with-stats` adds each campaign's `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net` for `--period` (default `last30`) or `--days N`, `0` when it had no traffic and a `null` `total_net` when it also earned in another currency (needs `reports:read`); `--min-clicks N` keeps campaigns with at least N clicks |
+| `p202 campaign list` | List campaigns; `--url-contains <text>` returns every campaign with an offer URL (any of the five slots) containing the text; `--with-stats` adds each campaign's `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net` for `--period` (default `last30`) or `--days N`, `0` when it had no traffic and a `null` `total_net` when it also earned an amount that is not 0 in another currency (needs `reports:read`); `--min-clicks N` keeps campaigns with at least N clicks |
 | `p202 campaign get <id>` | Get a single campaign |
 | `p202 campaign create` | Create a campaign |
 | `p202 campaign update <id>` | Update a campaign |
@@ -327,8 +327,8 @@ from those sums, with the server's formula and decimals (profiles at ROI 200%
 and 0% on equal cost total 100%; a ratio whose denominator sums to 0 is 0).
 Money in different currencies is never added: each row carries its server's
 `currency` (from 1.9.79), and when the profiles' currencies differ or a server
-does not state one, or a profile also earned in another currency
-(`other_currencies`), the TOTAL leaves out the amounts and the ratios that need
+does not state one, or a profile's `other_currencies` holds an
+amount that is not 0, the TOTAL leaves out the amounts and the ratios that need
 them (`epc`, `avg_cpc`, `roi`, `cpa`) and keeps the counts and `conv_rate`. The
 money is then added within each currency: `totals_by_currency` under `--json`
 (`currency`, `total_income`, `total_cost`, and `total_net` where all of the

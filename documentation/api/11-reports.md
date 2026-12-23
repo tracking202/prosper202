@@ -1637,7 +1637,8 @@ carries `share_arrived`, `previous_share_arrived`, `complete` and `threshold`.
   first (`trend`), and revenue recorded outside the account currency in the
   current or comparison period (`other_currencies` and `previous_other_currencies`).
   Both lists cover the clicks selected by the report filters. Revenue, return
-  on ad spend and order value are withheld for an affected period. Spend and
+  on ad spend and order value are withheld for a period whose list holds an
+  amount that is not 0. Spend and
   conversion comparisons remain available, and the report uses cost per
   conversion when current revenue cannot support a return goal.
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.

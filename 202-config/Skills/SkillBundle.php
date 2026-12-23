@@ -40,8 +40,9 @@ final class SkillBundle
     public const PROSPER202_NOTE = 'These calls need the Prosper202 connector (`p202 mcp`, or the connector your AI app added). '
         . 'Your AI app may show each tool with the server\'s name in front (in Claude Code, `mcp__<server name>__report_summary`). '
         . 'Prosper202 counts from the click, so it has no impressions or click-through rate: take those from the ad platform\'s export. '
-        . 'Its income is in one currency, the row\'s `currency`. Where `other_currencies` is present and not empty, sales were also made in those, listed apart and not converted: '
+        . 'Its income is in one currency, the row\'s `currency`. Where `other_currencies` lists an amount that is not 0, sales were also made in that currency, listed apart and not converted: '
         . 'profit, return, EPC and value per conversion are then unknown (null), not a loss or nothing earned, so don\'t work them out from `total_income`; judge by cost per conversion and name the other amounts. '
+        . 'A figure it answers is known: an entry of 0 is a sale refunded in full. '
         . 'A refused call means the connection\'s access, or your role in Prosper202, does not cover it.';
 
     /**
