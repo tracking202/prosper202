@@ -180,6 +180,8 @@ final class UserDataPurge
         'DELETE FROM 202_provider_receipt_claims WHERE user_id = ?',
         'DELETE FROM 202_provider_payment_aliases WHERE user_id = ?',
         'DELETE FROM 202_ad_connections WHERE user_id = ?',
+        // Queued and past deliveries: what waits would go to the account's receivers.
+        'DELETE FROM 202_outbox WHERE user_id = ?',
         // Slack notices still waiting: they would go to the account's webhook.
         'DELETE FROM 202_slack_notices WHERE user_id = ?',
     ];

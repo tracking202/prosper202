@@ -33,6 +33,7 @@ if (upgrade_needed() == false && !(
     && (\Prosper202\PaymentNotification\Shopify\SettlementSchema::needsRepair($db)
         || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
         || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db)
+        || \Prosper202\Delivery\OutboxSchema::needsRepair($db)
         || \Prosper202\Notifications\NotificationSchema::needsRepair($db)
         || !\Prosper202\Conversion\Ledger\IngestionTime::columnPresent(new \Prosper202\Database\Connection($db), true)
         || _upgrade_postback_coverage_needs_repair())

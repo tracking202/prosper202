@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Upgrade;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Tables\MiscTables;
+use Prosper202\Delivery\OutboxSchema;
+
+/** @group integration */
+final class OutboxUpgradeIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const USER = 990742;
+
+    public static function setUpBeforeClass(): void
+    {
+        self::connectScratch();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::$db?->close();
+        self::$db = null;
+    }
+
+    /** @dataProvider stamps */
+    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAboveTheOldQueuesNumbers(string $stamp, string $damage): void
+    {
+        $db = self::requireScratch();
+        $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
+        $fresh = self::shape();
+        try {
+            self::q($damage);
+            self::q('DELETE FROM 202_version');
+            self::row('202_version', ['version' => $stamp]);
+            self::row('202_ltv_webhook_deliveries', ['delivery_id' => 4321, 'webhook_id' => 1, 'user_id' => self::USER,
+                'event_name' => 'revenue.recorded', 'payload' => '{}', 'status' => 'pending', 'attempts' => 0,
+                'next_attempt_at' => 1, 'created_at' => 1, 'updated_at' => 1]);
+            self::assertTrue(OutboxSchema::needsRepair($db));
+            self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
+
+            self::assertStringContainsString('RETURNED true', self::runLadder());
+
+            self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
+            self::assertFalse(OutboxSchema::needsRepair($db));
+            self::assertSame($fresh, self::shape());
+            self::row('202_outbox', ['channel' => 'webhook', 'endpoint_id' => 1,
+                'user_id' => self::USER, 'event_name' => 'x', 'message_id' => 'msg_1', 'payload' => '{}', 'status' => 'pending',
+                'next_attempt_at' => 1, 'created_at' => 1, 'updated_at' => 1]);
+            self::assertGreaterThan(1000000, $db->insert_id, 'a new delivery never has an old one\'s number');
+        } finally {
+            self::q(MiscTables::outbox()->createStatement);
+            foreach (['202_outbox', '202_ltv_webhook_deliveries'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+            }
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $row) {
+                self::row('202_version', $row);
+            }
+        }
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function stamps(): array
+    {
+        return [
+            '1.9.81 without the table' => ['1.9.81', 'DROP TABLE 202_outbox'],
+            '1.9.82 without the table' => ['1.9.82', 'DROP TABLE 202_outbox'],
+            '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN replayed_at'],
+        ];
+    }
+
+    private static function shape(): string
+    {
+        // The next number is part of the statement and not of the shape.
+        return (string) preg_replace('/ AUTO_INCREMENT=\d+/', '',
+            (string) self::requireScratch()->query('SHOW CREATE TABLE 202_outbox')->fetch_row()[1]);
+    }
+
+    private static function runLadder(string ...$args): string
+    {
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php', ...$args],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            getenv()
+        );
+        self::assertIsResource($process);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($process), "$stdout $stderr");
+
+        return (string) $stdout;
+    }
+}

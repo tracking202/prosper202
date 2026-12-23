@@ -132,6 +132,7 @@ final class TableRegistry
     public const string NOTIFICATION_PENDING = '202_notification_pending';
     public const string NOTIFICATION_ACK_COUNTERS = '202_notification_ack_counters';
     public const string NOTIFICATION_CORRECTION_URLS = '202_notification_correction_urls';
+    public const string OUTBOX = '202_outbox';
     public const string SLACK_NOTICES = '202_slack_notices';
     public const string OFFLINE_CONVERSION_FEEDS = '202_offline_conversion_feeds';
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';
