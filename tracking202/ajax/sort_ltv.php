@@ -85,7 +85,7 @@ try {
 
 $totalCustomers = (int) ($summary['customers'] ?? 0);
 $currency = (string) $summary['currency'];
-$inTwoCurrencies = array_filter([$summary, ...$breakdown, ...$cohorts, ...$customers['rows']], static fn (array $r): bool => isset($r['other_currencies'])) !== [];
+$inTwoCurrencies = array_column([$summary, ...$breakdown, ...$cohorts, ...$customers['rows']], 'other_currencies') !== [];
 ?>
 
 <?php echo p202_ltv_ui_styles(); ?>
