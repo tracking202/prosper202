@@ -478,6 +478,51 @@ final class RollupWritersAreMarkedTest extends TestCase
         self::assertSame([], $stale, 'classified files with no such statement left; drop them from the list');
     }
 
+    /**
+     * RollupDirty::conversionCurrencies() takes the hours of a conversion's
+     * credits from its conv_time, so nothing may rewrite one. A statement
+     * whose first column the scan cannot read counts as one that does.
+     */
+    public function testNothingRewritesAConversionsTime(): void
+    {
+        $found = [];
+        foreach (\Tests\Support\SourceScan::phpFiles() as $path => $source) {
+            foreach (str_starts_with($path, 'tests/') ? [] : self::findings($source) as [, $kind, $text]) {
+                if (self::setsConversionTime($kind, $text)) {
+                    $found[] = $path;
+                }
+            }
+        }
+        self::assertSame([], $found);
+
+        foreach ([
+            "UPDATE 202_conversion_logs SET currency = ?, conv_time = ? WHERE conv_id = ?" => true,
+            "UPDATE `202_conversion_logs` cl JOIN x ON x.a = cl.a SET cl.`conv_time`=x.b" => true,
+            "INSERT INTO 202_conversion_logs (conv_time) VALUES (?) ON DUPLICATE KEY UPDATE conv_time = VALUES(conv_time)" => true,
+            'UPDATE 202_conversion_logs SET ' . self::UNREAD => true,
+            'UPDATE 202_conversion_logs SET ' => true,
+            'REPLACE INTO 202_conversion_logs (conv_id, conv_time) VALUES (?, ?)' => true,
+            "UPDATE 202_conversion_logs SET currency = ? WHERE conv_time = ?" => false,
+            "INSERT INTO 202_conversion_logs SET conv_time = ?" => false,
+            "UPDATE 202_clicks SET click_payout = 0" => false,
+        ] as $sql => $rewrites) {
+            self::assertSame($rewrites, self::setsConversionTime('write', $sql), $sql);
+        }
+    }
+
+    private static function setsConversionTime(string $kind, string $sql): bool
+    {
+        if ($kind !== 'write' || preg_match('/(?<!\w)202_conversion_logs(?!\w)/', $sql) !== 1) {
+            return false;
+        }
+        if (preg_match('/^\s*REPLACE\b/i', $sql) === 1) {
+            return true;
+        }
+
+        return preg_match('/^\s*UPDATE\b.*?\bSET\b(.*?)(?:\bWHERE\b|$)|\bON\s+DUPLICATE\s+KEY\s+UPDATE\b(.*)$/is', $sql, $m) === 1
+            && preg_match('/\bconv_time`?\s*=|^\s*(?:\x00|$)/i', $m[2] ?? $m[1]) === 1;
+    }
+
     public function testTheWritersClassifiedAsMarkingDoMark(): void
     {
         foreach (self::WRITERS as $file => $kind) {

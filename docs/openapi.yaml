@@ -197,7 +197,7 @@ info:
     | `upstream_unavailable` | 502, 503 | A service this install had to ask (an ad platform) failed |
     | `sync_remote_failed` | 502 | Sync: the remote install did not answer usably |
     | `service_unavailable` | 503 | The API cannot serve requests right now |
-    | `upgrade_pending` | 503 | The database is behind the code: run the upgrade |
+    | `upgrade_pending` | 503 | The database is behind the code, or lacks part of its version's schema: run the upgrade |
   contact:
     name: Prosper202
   license:
@@ -551,7 +551,7 @@ paths:
       description: |
         The Administration page's tiles and its System and PHP limits panels:
         the code and database versions (`database_upgrade_needed` when they differ
-        or receipt storage requires repair through `202-config/upgrade.php`), PHP and MySQL
+        or the database lacks part of its version's schema, which `202-config/upgrade.php` adds), PHP and MySQL
         versions, memcache (installed, and whether its server answers), the
         PHP limits, clicks recorded to date, database size, when the cron job
         last ran, the DataEngine's progress, the caller's keyword
@@ -584,7 +584,7 @@ paths:
                         description: The database's (202_version)
                       database_upgrade_needed:
                         type: boolean
-                        description: The schema version differs from the code version or provider payment receipt storage needs repair
+                        description: The schema version differs from the code version, or the database has that version's number and lacks part of its schema
                       php_version:
                         type: string
                       mysql_version:

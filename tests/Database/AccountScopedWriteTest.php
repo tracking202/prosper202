@@ -626,10 +626,12 @@ final class AccountScopedWriteTest extends TestCase
         if (self::isWord($t[$j] ?? null, ['AS']) && in_array($t[$j + 1]['k'] ?? '', ['word', 'name'], true)) {
             $alias = $t[$j + 1]['v'];
             $j += 2;
-        } elseif (in_array($t[$j]['k'] ?? '', ['word', 'name'], true) && !in_array($t[$j]['u'], $clause, true)) {
+        } elseif (in_array($t[$j]['k'] ?? '', ['word', 'name'], true) && !in_array($t[$j]['u'], $clause, true)
+            && self::pastIndexHints($t, $j) === $j) {
             $alias = $t[$j]['v'];
             $j++;
         }
+        $j = self::pastIndexHints($t, $j);
         $next = $t[$j] ?? null;
         $joins = $next !== null && (self::isPunct($next, ',') || self::isWord($next, self::JOIN_WORDS));
         if ($joins && $known) {
@@ -658,6 +660,24 @@ final class AccountScopedWriteTest extends TestCase
     private static function isWord(?array $tok, array $words): bool
     {
         return $tok !== null && $tok['k'] === 'word' && in_array($tok['u'], $words, true);
+    }
+
+    /**
+     * $i, or where the index hints that start there end (`FORCE INDEX (PRIMARY)`).
+     *
+     * @param list<array{k: string, v: string, u: string}> $t
+     */
+    private static function pastIndexHints(array $t, int $i): int
+    {
+        while (self::isWord($t[$i] ?? null, ['FORCE', 'USE', 'IGNORE']) && self::isWord($t[$i + 1] ?? null, ['INDEX', 'KEY'])) {
+            $i += 2;
+            while (isset($t[$i]) && !self::isPunct($t[$i], '(')) {
+                $i++;
+            }
+            $i = self::closeParen($t, $i) + 1;
+        }
+
+        return $i;
     }
 
     /** @param array{k: string, v: string, u: string} $tok */
@@ -906,13 +926,7 @@ final class AccountScopedWriteTest extends TestCase
                 $alias = $t[$i]['v'];
                 $i++;
             }
-            while (self::isWord($t[$i] ?? null, ['FORCE', 'USE', 'IGNORE']) && self::isWord($t[$i + 1] ?? null, ['INDEX', 'KEY'])) {
-                $i += 2;
-                while ($i < $n && !self::isPunct($t[$i], '(')) {
-                    $i++;
-                }
-                $i = self::closeParen($t, $i) + 1;
-            }
+            $i = self::pastIndexHints($t, $i);
             $on = [];
             if (self::isWord($t[$i] ?? null, ['USING'])) {
                 return null;
@@ -1642,6 +1656,15 @@ final class AccountScopedWriteTest extends TestCase
                 PHP, $or],
             'parenthesized conjuncts' => [<<<'PHP'
                 $c->prepareWrite('UPDATE 202_trackers SET click_cpc = ? WHERE (tracker_id = ?) AND (user_id = ?)');
+                PHP, []],
+            'an index hint, untied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers FORCE INDEX (PRIMARY) SET click_cpc = ? WHERE tracker_id = ?');
+                PHP, $untied],
+            'an index hint after an alias, untied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers t USE KEY FOR ORDER BY (PRIMARY) IGNORE INDEX (user_id) SET click_cpc = ? WHERE t.tracker_id = ?');
+                PHP, $untied],
+            'an index hint, tied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers FORCE INDEX (PRIMARY) SET click_cpc = ? WHERE tracker_id = ? AND user_id = ?');
                 PHP, []],
             'a commented-out tie' => [<<<'PHP'
                 $c->prepareWrite('UPDATE 202_trackers SET click_cpc = ? WHERE tracker_id = ? /* AND user_id = ? */');

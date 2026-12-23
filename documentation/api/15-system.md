@@ -209,7 +209,7 @@ my.tracking202.com).
 ```
 
 `version` is the code's version and `schema_version` is the database's version from `202_version`.
-`database_upgrade_needed` is true when the versions differ or the payment receipt schema needs repair.
+`database_upgrade_needed` is true when the versions differ, or when the database has this version's number and lacks part of its schema (`202-config/upgrade.php` adds it).
 Open `202-config/upgrade.php` while signed in to run the upgrade. `memcache.running` is whether the server named
 by `$mchost` answers. `dataengine.minutes_left` counts one task a minute, as
 the page does. `keyword_preference` is the caller's.

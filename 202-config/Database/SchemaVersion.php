@@ -66,6 +66,29 @@ final class SchemaVersion
     }
 
     /**
+     * pendingUpgrade(), or the same of a schema stamped with this code's
+     * version that lacks part of it (SchemaRepairs). That asks the database
+     * several questions more, so only of a request that has failed already.
+     */
+    public static function unfinishedUpgrade(\mysqli $db, string $codeVersion): ?string
+    {
+        $pending = self::pendingUpgrade($db, $codeVersion);
+        if ($pending !== null) {
+            return $pending;
+        }
+        try {
+            if (!SchemaRepairs::needed($db)) {
+                return null;
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return 'the database needs an upgrade: part of version ' . $codeVersion . ' is missing from its schema.'
+            . ' Open 202-config/upgrade.php on the site (signed in) to add it.';
+    }
+
+    /**
      * Dotted numbers, as 202_version holds them, with the one letter the
      * ladder has written (1.9.30a, 1.9.30b, which version_compare() orders
      * before 1.9.30): it orders anything else by its own rules.

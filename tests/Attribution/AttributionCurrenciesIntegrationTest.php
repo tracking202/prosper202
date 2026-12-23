@@ -8,6 +8,7 @@ use Api\V3\Controllers\AttributionController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionReports;
 use Prosper202\Attribution\AttributionRollup;
+use Prosper202\Attribution\AttributionWorker;
 use Prosper202\Attribution\ExportCsv;
 use Prosper202\Attribution\ExportRunner;
 use Prosper202\Attribution\ModelType;
@@ -36,6 +37,7 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
     {
         // The account's preferences are not among what the shared fixture resets.
         self::$db?->query('TRUNCATE TABLE 202_users_pref');
+        self::$db?->query('TRUNCATE TABLE 202_attribution_backfill');
     }
 
     /**
@@ -67,10 +69,10 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
         $this->work();
     }
 
-    private function sale(int $click, string $tx, string $amount, string $currency): void
+    private function sale(int $click, string $tx, string $amount, string $currency, int $later = 0): void
     {
         $this->ledger->record(1, ['click_id' => $click, 'source' => 'postback', 'transaction_id' => $tx, 'payout' => $amount,
-            'currency' => $currency, 'conv_time' => self::BASE + 30000], MatchMethod::CLICK_ID);
+            'currency' => $currency, 'conv_time' => self::BASE + 30000 + $later], MatchMethod::CLICK_ID);
     }
 
     /** Every sale's currency restated behind the ledger's back, as a fixture; the owner's own way marks the hours (RollupDirty::conversionCurrencies()). */
@@ -218,7 +220,7 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
         self::assertGreaterThan(5, $n, 'the report was read in a few statements, each with the write made before it');
     }
 
-    /** The page's two answers and the file a job writes are of one moment too. */
+    /** The page's two answers, together and each alone, and the file a job writes are of one moment too, as is what they say of the backfill. */
     public function testThePageAndTheExportReadAtOneMoment(): void
     {
         $range = ['time_from' => (string) (self::BASE - 86400), 'time_to' => (string) (self::BASE + 864000)];
@@ -226,18 +228,22 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
             'model_id' => $this->defaultModelId(), 'compare_model_id' => $this->linear];
         $readers = [
             'the page' => fn (\mysqli $db): array => (new AttributionController($db, 1))->reportWithJourneys(['group_by' => 'campaign'] + $range),
+            'the breakdown alone' => fn (\mysqli $db): array => (new AttributionController($db, 1))->breakdown(['group_by' => 'campaign'] + $range),
+            'the journeys alone' => fn (\mysqli $db): array => (new AttributionController($db, 1))->journeyMetrics($range),
             'an export' => fn (\mysqli $db): string => (new \ReflectionMethod(ExportRunner::class, 'build'))->invoke(new ExportRunner(new Connection($db)), $job()),
         ];
         foreach ($readers as $name => $read) {
             for ($n = 1, $made = true; $made; $n++) {
                 $this->setUp();
                 $this->scenario();
+                self::fixture('REPLACE INTO 202_attribution_backfill SET backfill_id = 1, next_click_id = 0, through_click_id = 6, started_at = 1');
                 $before = $read(self::$db);
                 $made = false;
                 $db = $this->writingBefore($n, function () use (&$made): void {
                     $made = true;
                     $this->sale(3, 'M', '500', 'USD');
                     self::fixture("UPDATE 202_attribution_models SET model_name = 'Renamed' WHERE model_id = " . $this->linear);
+                    self::fixture('UPDATE 202_attribution_backfill SET finished_at = 2');
                     $this->work();
                 });
                 $answer = $read($db);
@@ -250,11 +256,11 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
         }
     }
 
-    /** The scratch database on another connection, on which $write runs before the $before-th statement is prepared. */
-    private function writingBefore(int $before, \Closure $write): \mysqli
+    /** The scratch database on another connection, on which $write runs before the $before-th statement is prepared, or before each (null). */
+    private function writingBefore(?int $before, \Closure $write): \mysqli
     {
         return new class ($write, $before) extends \mysqli {
-            public function __construct(private \Closure $write, private int $before)
+            public function __construct(private \Closure $write, private ?int $before)
             {
                 parent::__construct((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
                     (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
@@ -262,8 +268,8 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
 
             public function prepare(string $query): \mysqli_stmt|false
             {
-                if (--$this->before === 0) {
-                    ($this->write)();
+                if ($this->before === null || --$this->before === 0) {
+                    ($this->write)($query);
                 }
 
                 return parent::prepare($query);
@@ -346,6 +352,117 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
             $this->work();
         }
         self::assertSame(0, self::dirtyHours());
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function whoIsInterrupted(): array
+    {
+        return ['the statement, by the worker' => [true], 'the worker, by the statement' => [false]];
+    }
+
+    /**
+     * The owner's statement and the worker, on two connections, the one run
+     * whole before each of the other's statements in turn. Each time a sale
+     * alone in its hour waits for its credit, which the worker writes and
+     * sums: from the statement's commit on, no report has that sum in the
+     * currency it was in.
+     *
+     * @dataProvider whoIsInterrupted
+     */
+    public function testACurrencyStatedWhileTheWorkerSumsIsNeverLost(bool $theWorkerInterrupts): void
+    {
+        $state = fn (Connection $conn): array => RowCurrency::recordBefore($conn, 1, 'GBP', self::BASE + 864000);
+        $work = static fn (Connection $conn): object => (new AttributionWorker($conn))->run(30, 200);
+        [$outer, $inner] = $theWorkerInterrupts ? [$state, $work] : [$work, $state];
+        $this->scenario();
+        $marked = 0;
+        for ($n = 1, $made = true; $made; $n++) {
+            $this->sale(6, "Z$n", '7', 'EUR', $n * 3600);
+            self::fixture("UPDATE 202_conversion_logs SET currency = '' WHERE transaction_id = 'Z$n'");
+
+            $made = false;
+            $db = $this->writingBefore($n, function () use ($inner, &$made): void {
+                $made = true;
+                $inner($this->conn);
+            });
+            $outer(new Connection($db));
+            $db->close();
+            if (!$made) {
+                $inner($this->conn);
+            }
+            $marked += min(1, self::dirtyHours());
+            foreach (['as the two left it', 'after another run'] as $when) {
+                $full = $this->breakdown(false);
+                self::assertSame($full, $this->breakdown(true), "before statement $n, $when");
+                $this->work();
+            }
+            self::assertSame(['currency' => 'GBP', 'attributed_conversions' => $n + 1 . '.00000000', 'attributed_revenue' => 5 + 7 * $n . '.00000'],
+                $full['totals']['other_currencies'][0], "before statement $n");
+            self::assertSame(0, self::dirtyHours());
+        }
+        self::assertGreaterThan(8, $n);
+        self::assertGreaterThan(0, $marked, 'no order left a sum in the old currency, which proves nothing of the mark');
+    }
+
+    /** A row the statement chose is not another writer's to change until it commits: written over, that writer's word would be lost. */
+    public function testTheRowsAStatementChoseAreHeldUntilItCommits(): void
+    {
+        $this->scenario();
+        $this->ledger->record(1, ['click_id' => 6, 'source' => 'postback', 'transaction_id' => 'E', 'payout' => '2', 'currency' => 'EUR',
+            'reversal' => true, 'conv_time' => self::BASE + 40000], MatchMethod::CLICK_ID);
+        self::fixture("UPDATE 202_conversion_logs SET currency = '' WHERE click_id = 6");
+        self::fixture('SET SESSION innodb_lock_wait_timeout = 1');
+        $met = [];
+        $db = $this->writingBefore(null, static function (string $statement) use (&$met): void {
+            if (str_starts_with($statement, 'UPDATE 202_conversion_logs')) {
+                $chosen = str_contains($statement, 'JOIN') ? 'IS NOT NULL' : 'IS NULL';
+                $written = self::$db->query("UPDATE 202_conversion_logs SET currency = 'AUD' WHERE click_id = 6 AND reverses_conv_id $chosen");
+                $met[$chosen] = [$written, self::$db->errno];
+            }
+        });
+        try {
+            self::assertSame(['stamped' => 2, 'left' => 0], RowCurrency::recordBefore(new Connection($db), 1, 'GBP', self::BASE + 864000));
+        } finally {
+            $db->close();
+            self::fixture('SET SESSION innodb_lock_wait_timeout = DEFAULT');
+        }
+        self::assertSame(['IS NULL' => [false, 1205], 'IS NOT NULL' => [false, 1205]], $met, 'the sale, then its refund: a lock wait that ran out');
+        self::assertSame([['currency' => 'GBP'], ['currency' => 'GBP']], self::all('SELECT currency FROM 202_conversion_logs WHERE click_id = 6'));
+    }
+
+    /**
+     * A sale, and then a refund, being recorded while the statement holds the
+     * rows it chose waits for it: neither ends in a deadlock. Most of the
+     * table is chosen, where the server would rather read all of it.
+     */
+    public function testASaleRecordedDuringAStatementWaitsForIt(): void
+    {
+        $this->scenario();
+        $insert = static fn (string $key, string $sale, string $currency): string => 'INSERT INTO 202_conversion_logs (click_id, transaction_id, campaign_id,'
+            . ' click_payout, user_id, click_time, conv_time, time_difference, ip, pixel_type, user_agent, reverses_conv_id, dedupe_key, currency)'
+            . " VALUES (5, '$key', 1, 1, 1, 1, " . self::BASE . ", '', '', 0, '', $sale, '$key', '$currency')";
+        for ($i = 0; $i < 300; $i++) {
+            self::fixture($insert("old$i", 'NULL', ''));
+        }
+        self::fixture('INSERT INTO 202_conversion_logs (click_id, transaction_id, campaign_id, click_payout, user_id, click_time, conv_time, time_difference, ip,'
+            . " pixel_type, user_agent, reverses_conv_id, dedupe_key, currency) SELECT click_id, CONCAT('back', conv_id), 1, 1, 1, 1, conv_time, '', '', 0, '',"
+            . " conv_id, CONCAT('back', conv_id), '' FROM 202_conversion_logs WHERE transaction_id LIKE 'old%'");
+        self::all('ANALYZE TABLE 202_conversion_logs');
+        $inserting = [];
+        $db = $this->writingBefore(null, function (string $statement) use (&$inserting, $insert): void {
+            if (str_starts_with($statement, 'UPDATE 202_conversion_logs')) {
+                $inserting[] = $other = $this->writingBefore(0, static fn () => null);
+                $other->query($insert('new' . count($inserting), count($inserting) === 1 ? 'NULL' : '1', 'AUD'), MYSQLI_ASYNC);
+                usleep(300000);
+            }
+        });
+        self::assertSame(['stamped' => 601, 'left' => 0], RowCurrency::recordBefore(new Connection($db), 1, 'GBP', self::BASE + 864000));
+        $db->close();
+        self::assertCount(2, $inserting);
+        foreach ($inserting as $other) {
+            self::assertTrue($other->reap_async_query(), $other->error);
+            $other->close();
+        }
     }
 
     /** The rollup as code from before `currency` left it: one row for every currency of a sum, none saying which. */

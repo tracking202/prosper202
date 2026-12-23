@@ -111,14 +111,18 @@ final class Bootstrap
 
     /**
      * The answer to a 5xx while the database's schema is not this code's
-     * version (the files deployed, the upgrade not run): the schema is the
-     * likely cause, and /system/health still answers healthy. Null otherwise.
+     * (the files deployed, the upgrade not run or not finished): the schema
+     * is the likely cause, and /system/health still answers healthy. Null
+     * otherwise. Before anything has failed ($failed false) it compares the
+     * versions and asks no more.
      */
-    public static function pendingUpgrade(\mysqli $db): ?string
+    public static function pendingUpgrade(\mysqli $db, bool $failed = true): ?string
     {
         require_once dirname(__DIR__, 2) . '/202-config/version.php';
 
-        return \Prosper202\Database\SchemaVersion::pendingUpgrade($db, \PROSPER202_VERSION);
+        return $failed
+            ? \Prosper202\Database\SchemaVersion::unfinishedUpgrade($db, \PROSPER202_VERSION)
+            : \Prosper202\Database\SchemaVersion::pendingUpgrade($db, \PROSPER202_VERSION);
     }
 
     /** @internal */

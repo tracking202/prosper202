@@ -126,6 +126,25 @@ func TestTheOwnCurrencyRevenueAnswersTheCheckWhereItCoversTheCost(t *testing.T) 
 	}
 }
 
+// A row with no cost has no ROI, whatever it earned: any revenue covers it, and the percentage would divide by it.
+func TestARowWithNoCostHasNoOwnCurrencyROI(t *testing.T) {
+	for _, cost := range []interface{}{"0.00000", "-5.00000", nil} {
+		a := map[string]interface{}{"cost": cost, "attributed_conversions": "2.00000000", "attributed_revenue": "150.00000", "roi": nil, "currency": "EUR",
+			"other_currencies": []interface{}{map[string]interface{}{"currency": "USD", "attributed_revenue": "1.00000"}}}
+		check := &starterCheck{model: "First touch", minAssists: 1, byKey: map[string]map[string]interface{}{"3": a}}
+		if roi, ok := check.ownCurrencyROI(a); ok || roi != 0 {
+			t.Errorf("cost %v: a ROI of %v", cost, roi)
+		}
+		for _, apply := range []func(map[string]interface{}, *starterCheck){applyStarterCheck, applyCloserCheck} {
+			row := map[string]interface{}{"id": 3, "bucket": "CUT", "reason": "why"}
+			apply(row, check)
+			if row["first_touch_roi_at_least"] != nil {
+				t.Errorf("cost %v: %v", cost, row)
+			}
+		}
+	}
+}
+
 func TestAnAttributionTableSaysWhatWasCreditedInOtherCurrencies(t *testing.T) {
 	mixedCreditServer(t)
 	stdout, stderr, err := executeCommand("attribution", "breakdown", "--group-by", "campaign", "--table")

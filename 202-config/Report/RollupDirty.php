@@ -217,22 +217,18 @@ final class RollupDirty
      * The currency these conversions' amounts are in is about to change, and
      * nothing else about them: the hours their credits sit in sum it.
      *
-     * @param list<int> $convIds conversions of the account
+     * The hours are the conversions' own (a credit is stored at its
+     * conversion's conv_time, which nothing rewrites), not read from the
+     * credits: the worker may write one, and sum it in the old currency,
+     * between such a read and this transaction's commit. A sum still open
+     * when this commits is no matter: its transaction consumes only the
+     * marks it read before it began, so this one outlives it.
+     *
+     * @param array<int, int> $convTimes their conv_time, read by the caller
      */
-    public static function conversionCurrencies(Connection $conn, int $userId, array $convIds): void
+    public static function conversionCurrencies(Connection $conn, int $userId, array $convTimes): void
     {
-        $hours = [];
-        foreach (array_chunk($convIds, self::RUN_CHUNK) as $ids) {
-            $stmt = $conn->prepareWrite(
-                'SELECT DISTINCT conv_time DIV 3600 AS h FROM 202_attribution_credits WHERE conv_id IN ('
-                . implode(',', array_fill(0, count($ids), '?')) . ')'
-            );
-            $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
-            foreach ($conn->fetchAll($stmt) as $r) {
-                $hours[(int) $r['h']] = true;
-            }
-        }
-        self::hourRuns($conn, [$userId => array_keys($hours)]);
+        self::hourRuns($conn, [$userId => array_map(static fn (int $t): int => intdiv($t, 3600), array_values($convTimes))]);
     }
 
     /**

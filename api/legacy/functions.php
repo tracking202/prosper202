@@ -207,7 +207,7 @@ function legacy_api_database_error(mysqli $db): array
     error_log('Legacy report API: a report query failed: ' . $db->errno . ' '
         . p202FailedQueryMessage($db->errno, $db->error));
     require_once dirname(__DIR__, 2) . '/202-config/version.php';
-    $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, PROSPER202_VERSION);
+    $pending = \Prosper202\Database\SchemaVersion::unfinishedUpgrade($db, PROSPER202_VERSION);
     $status = $pending !== null ? 503 : 500;
     if (!headers_sent()) {
         http_response_code($status);
