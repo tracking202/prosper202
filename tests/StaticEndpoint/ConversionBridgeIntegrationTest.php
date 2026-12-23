@@ -434,11 +434,11 @@ final class ConversionBridgeIntegrationTest extends TestCase
         $changed = false;
         $sent = 0;
         $clock = function () use ($paired, &$changed): int {
-            if (!$changed) {
+            $claimed = $this->deliveries()[0] ?? null;
+            // The run reads the clock before the claim too.
+            if (!$changed && (int) ($claimed['lease_until'] ?? 0) > time()) {
                 $changed = true;
-                $claimed = $this->deliveries()[0];
                 self::assertSame('pending', $claimed['status']);
-                self::assertGreaterThan(time(), (int) $claimed['lease_until']);
                 (new MysqlWebhookRepository(self::$conn))->delete(1, $paired);
                 $replacement = $this->subscribeWildcard();
                 $config = self::$db->real_escape_string(json_encode(['webhook_id' => $replacement], JSON_THROW_ON_ERROR));

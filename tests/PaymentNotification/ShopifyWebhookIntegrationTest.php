@@ -540,7 +540,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
             self::assertSame([], $store->forOrder($user, $tx));
             self::assertSame(['59.00000', number_format(-(float) $amount, 5, '.', '')], array_column(self::conversions(), 'click_payout'));
-            self::q('UPDATE 202_outbox SET next_attempt_at=1 WHERE delivery_id=' . (int) $queued['delivery_id']);
+            self::q('UPDATE 202_outbox SET next_attempt_at=created_at WHERE delivery_id=' . (int) $queued['delivery_id']);
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
             if ($generic) {
                 self::assertArrayNotHasKey($paired, $seen);
@@ -777,7 +777,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             if ($retry) {
                 WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
                 self::assertCount(1, $seen[$paired]);
-                self::q("UPDATE 202_outbox SET next_attempt_at=1 WHERE endpoint_id=$paired");
+                self::q("UPDATE 202_outbox SET next_attempt_at=created_at WHERE endpoint_id=$paired");
             }
             if ($refund) {
                 self::assertOutcome(OutcomeKind::REVERSED, 200, $this->deliver('refunds/create', ShopifyAdapterTest::refund([

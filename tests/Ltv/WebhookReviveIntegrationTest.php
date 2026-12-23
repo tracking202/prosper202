@@ -450,6 +450,31 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::assertSame('failed', self::deliveries()[$old]['status'], 'older than 7 days: not sent');
     }
 
+    /** @return array<string, array{string, int}> what the webhook's death left of it: its status and tries */
+    public static function replayedRows(): array
+    {
+        return ['held while it was dead' => ['failed', 0], 'waiting out a retry' => ['pending', 3]];
+    }
+
+    /** @dataProvider replayedRows */
+    public function testAnOldDeliverySentAgainSinceIsPartOfTheRevival(string $status, int $attempts): void
+    {
+        $hook = self::hook();
+        $killer = self::kill($hook['webhookId']);
+        self::q("DELETE FROM 202_outbox WHERE delivery_id = $killer");
+        self::queue();
+        $old = (string) array_key_last(self::deliveries());
+        $now = time();
+        self::q("UPDATE 202_outbox SET status = '$status', attempts = $attempts, created_at = " . ($now - 10 * 86400)
+            . ', replayed_at = ' . ($now - 86400) . ', next_attempt_at = ' . ($now + 3600) . " WHERE delivery_id = $old");
+
+        self::assertSame([$hook['webhookId'] => 1], self::repo()->missedCounts(self::USER, $now));
+        self::repo()->revive(self::USER, $hook['webhookId'], true, $now);
+        self::dispatch();
+        self::assertSame([$old], self::received());
+        self::assertSame('delivered', self::deliveries()[$old]['status']);
+    }
+
     public function testAnActiveWebhookIsLeftAsItIsAndAnotherAccountsIsNotFound(): void
     {
         $hook = self::hook();

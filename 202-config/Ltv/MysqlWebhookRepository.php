@@ -855,7 +855,7 @@ final class MysqlWebhookRepository
         $reset = 0;
         foreach ($this->unsentOf($userId, $webhookId, 'pending', 0) as $ids) {
             $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_outbox SET attempts = 0, next_attempt_at = created_at, updated_at = ?
+                "UPDATE 202_outbox SET attempts = 0, next_attempt_at = GREATEST(created_at, replayed_at), updated_at = ?
                  WHERE user_id = ? AND status = 'pending' AND attempts > 0 AND delivery_id IN (" . self::marks($ids) . ')'
             );
             $this->conn->bind($stmt, 'ii' . str_repeat('i', count($ids)), [$now, $userId, ...$ids]);
@@ -866,7 +866,7 @@ final class MysqlWebhookRepository
         foreach ($this->unsentOf($userId, $webhookId, 'failed', $now - WebhookDispatcher::MAX_AGE_SECONDS) as $ids) {
             $stmt = $this->conn->prepareWrite(
                 "UPDATE 202_outbox
-                 SET status = 'pending', attempts = 0, next_attempt_at = created_at, lease_until = 0, updated_at = ?
+                 SET status = 'pending', attempts = 0, next_attempt_at = GREATEST(created_at, replayed_at), lease_until = 0, updated_at = ?
                  WHERE user_id = ? AND status = 'failed' AND delivery_id IN (" . self::marks($ids) . ')'
             );
             $this->conn->bind($stmt, 'ii' . str_repeat('i', count($ids)), [$now, $userId, ...$ids]);
@@ -877,7 +877,7 @@ final class MysqlWebhookRepository
     }
 
     /**
-     * One webhook's deliveries in a status, queued since $since, read without
+     * One webhook's deliveries in a status, queued or sent again since $since, read without
      * a lock and written by key, 500 at a time: a range written here would
      * hold the gap a conversion's own insert waits for.
      *
@@ -887,7 +887,7 @@ final class MysqlWebhookRepository
     {
         $stmt = $this->conn->prepareWrite(
             "SELECT delivery_id FROM 202_outbox
-             WHERE channel = 'webhook' AND endpoint_id = ? AND user_id = ? AND status = ? AND created_at >= ?
+             WHERE channel = 'webhook' AND endpoint_id = ? AND user_id = ? AND status = ? AND GREATEST(created_at, replayed_at) >= ?
              ORDER BY delivery_id"
         );
         $this->conn->bind($stmt, 'iisi', [$webhookId, $userId, $status, $since]);
@@ -1010,7 +1010,7 @@ final class MysqlWebhookRepository
      * For each of the account's webhooks, how many deliveries revive() with
      * requeue would send: the failed ones it requeues and the pending ones it
      * leaves to be sent (queued since the webhook died, or waiting out a
-     * retry), each queued within WebhookDispatcher::MAX_AGE_SECONDS.
+     * retry), each queued or sent again within WebhookDispatcher::MAX_AGE_SECONDS.
      *
      * @return array<int, int> webhook id => count, only webhooks that have some
      */
@@ -1019,7 +1019,7 @@ final class MysqlWebhookRepository
         $counts = [];
         foreach ([
             "SELECT endpoint_id AS webhook_id, COUNT(*) AS c FROM 202_outbox
-             WHERE channel = 'webhook' AND user_id = ? AND status IN ('failed', 'pending') AND created_at >= ?
+             WHERE channel = 'webhook' AND user_id = ? AND status IN ('failed', 'pending') AND GREATEST(created_at, replayed_at) >= ?
              GROUP BY endpoint_id",
             "SELECT webhook_id, COUNT(*) AS c FROM 202_ltv_webhook_deliveries
              WHERE user_id = ? AND status IN ('failed', 'pending') AND created_at >= ?

@@ -21841,7 +21841,7 @@ paths:
         (`last_response_body` "held: …").
         `{"status": "active"}` makes it active again with the same id, URL and secret, so anything set up with them
         (the Landing Page Optimizer's pairing) goes on without pairing again. With `requeue` (default true) every
-        delivery of it that was not delivered and was queued in the last 7 days is sent: the one that failed 21
+        delivery of it that was not delivered and was queued, or sent again, in the last 7 days is sent: the one that failed 21
         times and those held are sent again, and those still pending are sent too, their attempts back at 0;
         oldest first, each with its own
         `X-P202-Delivery`. A delivered one is never sent again, and older ones stay failed. `"requeue": false`

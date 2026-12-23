@@ -1008,8 +1008,8 @@ revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
 - It keeps its id, URL and secret, so a receiver checks the signature as
   before, and the Landing Page Optimizer's pairing webhook goes on with no
   pairing again.
-- By default every delivery of it that was not delivered and was queued in
-  the last 7 days is sent: the one that failed 21 times and the ones held
+- By default every delivery of it that was not delivered and was queued, or
+  sent again, in the last 7 days is sent: the one that failed 21 times and the ones held
   while it was off are sent again, and the ones still pending (queued
   since the last cron run, or waiting out a retry's backoff when it died)
   are sent too. They go oldest first on the next cron run, each with its
