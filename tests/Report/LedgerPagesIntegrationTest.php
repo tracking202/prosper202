@@ -48,8 +48,8 @@ final class LedgerPagesIntegrationTest extends TestCase
     /** @var list<string> every statement the logging connection was handed */
     public static array $log = [];
 
-    /** What a statement holds that the server refuses (error 1054), '' for none. */
-    public static string $refused = '';
+    /** The next query() holding this text is refused by the server, once. */
+    public static ?string $refuse = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -97,9 +97,13 @@ final class LedgerPagesIntegrationTest extends TestCase
                     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
                     {
                         \Tests\Report\LedgerPagesIntegrationTest::$log[] = $query;
-                        $refused = \Tests\Report\LedgerPagesIntegrationTest::$refused;
+                        $refuse = \Tests\Report\LedgerPagesIntegrationTest::$refuse;
+                        if ($refuse !== null && str_contains($query, $refuse)) {
+                            \Tests\Report\LedgerPagesIntegrationTest::$refuse = null;
+                            $query = 'SELECT refused_by_the_test FROM 202_users_pref';
+                        }
 
-                        return parent::query($refused !== '' && str_contains($query, $refused) ? 'SELECT no_such_column FROM 202_dataengine' : $query, $result_mode);
+                        return parent::query($query, $result_mode);
                     }
 
                     public function prepare(string $query): mysqli_stmt|false
@@ -149,6 +153,7 @@ final class LedgerPagesIntegrationTest extends TestCase
         }
         self::cleanUp();
         self::seed();
+        self::$refuse = null;
         $_POST = [];
     }
 
@@ -329,6 +334,71 @@ final class LedgerPagesIntegrationTest extends TestCase
         return html_entity_decode((string) ($last['total_cost'] ?? ''));
     }
 
+    /** @return iterable<string, array{string, bool}> which read fails, and whether the tables read temporary sums */
+    public static function failedReads(): iterable
+    {
+        yield 'the chart, then the prepared tables' => ['chart', true];
+        yield 'the chart, then the tables unprepared' => ['chart', false];
+        yield 'a table, then the prepared others' => ['table', true];
+        yield 'a table, then the others unprepared' => ['table', false];
+    }
+
+    /**
+     * A report's staged costs go with its transaction: the next one on the
+     * same engine stages its own, and does not read the clicks' CPC.
+     *
+     * @dataProvider failedReads
+     */
+    public function testAReportAfterAFailedOneIsStillCostedFromTheLedger(string $failed, bool $prepared): void
+    {
+        self::write(self::USER, 'ad_A', self::$hour, '3.00');
+        self::signIn();
+        [$from, $to] = self::window();
+        $range = returnRanges(new \DateTime('@' . $from), new \DateTime('@' . $to), 'hours');
+        $chart = static fn (\DataEngine $e): array => $e->getChart(
+            $from,
+            $to,
+            [['campaign_id' => '0', 'value_type' => 'cost']],
+            'hours',
+            'M d h:iA',
+            $range
+        );
+        $table = static fn (\DataEngine $e, string $type): array
+            => $e->getReportData($type, (string) $from, (string) $to, false);
+
+        $fresh = new \DataEngine();
+        $expected = $table($fresh, 'campaignOverview');
+        $note = $fresh->spendLedger();
+        // 3.00 billed to ad A's two clicks; the other five of the account's are at their CPC (2.00).
+        self::assertSame('$5.00', self::totalCost($expected));
+        self::assertNotNull($note);
+
+        $engine = new \DataEngine();
+        if ($failed === 'table' && $prepared) {
+            $engine->prepareAccountOverview($from, $to);
+        }
+        self::$refuse = $failed === 'chart' ? 'date_range' : 'ORDER BY 2ac.aff_campaign_id';
+        $refused = false;
+        try {
+            $failed === 'chart' ? $chart($engine) : $table($engine, 'campaignOverview');
+        } catch (\RuntimeException) {
+            $refused = true;
+        }
+        self::assertTrue($refused, 'The report did not fail');
+        self::assertNull(self::$refuse, 'the refused statement was sent');
+        $noteAfterFailure = $engine->spendLedger();
+        if ($failed === 'chart' && $prepared) {
+            $engine->prepareAccountOverview($from, $to);
+        }
+
+        self::assertSame($expected, $table($engine, 'campaignOverview'));
+        if (!($failed === 'table' && $prepared)) {
+            self::assertNull($noteAfterFailure, 'nothing was shown from the ledger yet');
+        }
+        self::assertSame($note, $engine->spendLedger());
+        self::assertSame($chart(new \DataEngine()), $chart($engine));
+    }
+
     public function testALedgerWithNothingInTheWindowLeavesEveryPageAsItWas(): void
     {
         $before = self::pages();
@@ -411,39 +481,6 @@ final class LedgerPagesIntegrationTest extends TestCase
         $kolkata = self::pages('Asia/Kolkata')['pages'];
         foreach (['breakdown', 'hourly', 'weekly'] as $page) {
             self::assertSame($money, self::totalCost($kolkata[$page]), "$page in Asia/Kolkata");
-        }
-    }
-
-    /**
-     * Account Overview goes on after a chart that failed. The rollback of the
-     * chart's snapshot took the staged spend with it, so every table read its
-     * clicks at their CPC ($2.20) under the note that says the spend is in.
-     */
-    public function testAFailedChartLeavesTheTablesBesideItTheirSpend(): void
-    {
-        self::write(self::USER, 'ad_A', self::$hour, '3.00');
-        self::signIn();
-        [$from, $to] = self::window();
-        $range = returnRanges(new \DateTime('@' . $from), new \DateTime('@' . $to), 'hours');
-        foreach ([false, true] as $prepared) {
-            $engine = new \DataEngine();
-            self::$refused = 'date_range';
-            $said = null;
-            try {
-                $engine->getChart($from, $to, [['campaign_id' => '0', 'value_type' => 'cost']], 'hours', 'M d h:iA', $range);
-            } catch (\RuntimeException $e) {
-                $said = $e->getMessage();
-            } finally {
-                self::$refused = '';
-            }
-            self::assertSame('DataEngine chart query failed', $said, 'the chart was not drawn');
-            if ($prepared) {
-                $engine->prepareAccountOverview($from, $to);
-            }
-            foreach (['LpOverview', 'campaignOverview'] as $table) {
-                self::assertSame('$5.00', self::totalCost($engine->getReportData($table, (string) $from, (string) $to, false)), $table);
-            }
-            self::assertStringContainsString('Spend data reaches', (string) ($engine->spendLedger()['note'] ?? ''));
         }
     }
 
