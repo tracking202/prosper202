@@ -21,7 +21,9 @@ php p202-bootstrap --zip=prosper202-<version>.zip --sha256=<digest> --target=/va
 
 `p202-bootstrap` is one file, [`bin/p202-bootstrap`](../bin/p202-bootstrap). It
 unpacks nothing until the digest matches, refuses a zip with a path that leaves
-the directory, and refuses a directory that is not empty.
+the directory, and refuses a directory that is not empty. The setup wizard stays
+closed on a copy it unpacked, so that no visitor sets the site up before you do;
+delete `202-config/terminal-install` to use the wizard after all.
 
 The digest proves that the zip is the one GitHub publishes and arrived whole.
 It is not a signature. Releases are to be signed with an Ed25519 key, but no

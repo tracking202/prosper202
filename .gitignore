@@ -97,6 +97,7 @@ PHPSTAN_AND_CODE_QUALITY_TOOLS.md
 /202-config/install-invitation.php*
 /202-config/temp/cron-seen.json*
 /202-config/temp/claim.lock
+/202-config/terminal-install
 
 # What the GeoIP refresh (Prosper202\GeoIp) leaves beside the database: the
 # database it replaced, its lock, and the parts of a run that was stopped.

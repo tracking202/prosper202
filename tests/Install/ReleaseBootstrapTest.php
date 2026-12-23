@@ -74,6 +74,7 @@ final class ReleaseBootstrapTest extends TestCase
         self::assertSame(0, $status, $output);
         self::assertFileExists($this->directory . '/site/202-config/version.php');
         self::assertSame(0755, fileperms($this->directory . '/site/bin/p202-install') & 0777);
+        self::assertFileExists($this->directory . '/site/202-config/terminal-install', 'the setup wizard is closed');
         self::assertSame([], glob($this->directory . '/.p202-*'));
 
         file_put_contents($this->directory . '/site/202-config.php', 'mine');

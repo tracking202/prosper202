@@ -183,6 +183,10 @@ $files = $staging . '/files';
 $problem = @copy($given['zip'], $copy) && mkdir($files, 0755) ? null : 'The zip could not be read, or not copied.';
 $problem ??= p202_bootstrap_problem($copy, $given['sha256'] ?? null, $signature);
 $problem ??= p202_bootstrap_unpack($copy, $files);
+// Until bin/p202-install writes 202-config.php, the setup wizard would let any visitor set the site up as theirs.
+if ($problem === null && file_put_contents("{$files}/202-config/terminal-install", "Unpacked by p202-bootstrap.\n") === false) {
+    $problem = 'The setup wizard could not be closed for this copy; check the free disk space.';
+}
 if ($problem === null && !(($isEmpty ? rmdir($target) : true) && rename($files, $target))) {
     $problem = "The release could not be put at {$target}.";
 }

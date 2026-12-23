@@ -19,6 +19,7 @@
 202-config/install-invitation.php*
 202-config/temp/cron-seen.json*
 202-config/temp/claim.lock
+202-config/terminal-install
 
 # VCS / CI / editor state
 .git

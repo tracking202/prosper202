@@ -30,6 +30,11 @@ if (!is_writable(substr(__DIR__, 0, -10) . '/')) {
 
 
 require_once __DIR__ . '/functions-setup-config.php';
+if (p202_setup_config_is_terminals(dirname(__DIR__))) {
+	http_response_code(403);
+	_die("<h6>This copy is set up from a terminal</h6>
+	<p><small>Run <code>php bin/p202-install install</code> in its directory. To use this page instead, delete the file <code>202-config/terminal-install</code> on the server first.</small></p>");
+}
 $config_line_re = P202_SETUP_CONFIG_LINE_RE;
 
 // Check if 202-config.php has been created
