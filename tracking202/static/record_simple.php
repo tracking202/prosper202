@@ -494,9 +494,7 @@ $mysql['click_time'] = $db->real_escape_string((string) $click_time);
 //$old_lp_site_url = 'http://'.$_SERVER['SERVER_NAME'].'/tracking202/redirect/lp.php\\\?lpip='.$landing_page_id_public;  
 
 //set the cookie
-if (p202MayRecogniseVisitor($_GET, true)) {
-    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
-}
+setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
 setOutboundCookie($outbound_site_url);
@@ -509,13 +507,13 @@ header('Content-Type: application/javascript; charset=UTF-8');
 // Bot202 Facebook Pixel Assistant: the page's Meta Pixel events, for a visitor that may be tracked in full.
 echo \Prosper202\Click\FacebookPixelAssistantScript::forClick(
 	$conn, (int) $mysql['user_id'], (int) $mysql['landing_page_id'], (int) $mysql['ppc_account_id'], (int) $click_id,
-	\Prosper202\Click\FacebookPixelAssistantScript::mayTrack(p202CookiesAllowed($_GET), $_GET, array_key_exists('identity_signals', $tracker_row) ? $tracker_row['identity_signals'] : null),
+	\Prosper202\Click\FacebookPixelAssistantScript::mayTrack(p202MayRecogniseVisitor($_GET, true), $_GET, array_key_exists('identity_signals', $tracker_row) ? $tracker_row['identity_signals'] : null),
 	\Prosper202\Click\FacebookPixelAssistantScript::bootstrapCache()
 );
 // The ChatGPT Ads pixel, on the same terms, with the proof its browser reference is posted with.
 echo \Prosper202\Click\OpenAiPixelScript::forClick(
 	$conn, (int) $mysql['user_id'], (int) $mysql['landing_page_id'], (int) $mysql['ppc_account_id'], (int) $click_id,
-	\Prosper202\Click\FacebookPixelAssistantScript::mayTrack(p202CookiesAllowed($_GET), $_GET, array_key_exists('identity_signals', $tracker_row) ? $tracker_row['identity_signals'] : null),
+	\Prosper202\Click\FacebookPixelAssistantScript::mayTrack(p202MayRecogniseVisitor($_GET, true), $_GET, array_key_exists('identity_signals', $tracker_row) ? $tracker_row['identity_signals'] : null),
 	static fn (): ?string => \Api\V3\Apps\Android\InstallTokenKey::load($db)
 );
 ?>
@@ -557,7 +555,7 @@ echo p202ClickCookieJs([
     'tracking202subid' => (string) $click_id,
     'tracking202outbound' => (string) $outbound_site_url,
 ], $_GET);
-echo p202MintPersonalizationCookieJs($db, (int) $mysql['user_id'], $_GET, (int) $click_id, p202CookiesAllowed($_GET));
+echo p202MintPersonalizationCookieJs($db, (int) $mysql['user_id'], $_GET, (int) $click_id, p202MayRecogniseVisitor($_GET, true));
 echo p202DcsClickJs(
     $_GET,
     (int) $click_id,
@@ -566,7 +564,7 @@ echo p202DcsClickJs(
     $db,
     (int) $mysql['ppc_account_id']
 );
-echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, p202CookiesAllowed($_GET), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
+echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, p202MayRecogniseVisitor($_GET, true), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
 // The proof a consent choice made after this pageview is sent with (ConsentIntake).
 echo \Prosper202\Consent\ConsentProof::forDatabase(
     (int) $click_id,

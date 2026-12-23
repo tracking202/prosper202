@@ -16,7 +16,8 @@ use Tests\Support\SourceScan;
  * cookie on the tracker's site (setClickIdCookie() and its siblings, a raw
  * setcookie(), the identity cookie through p202ClickIdentity() or
  * sendCookie()) or on the landing page's (p202ClickCookieJs(), the
- * personalization token), or asking trackingEnabled() directly.
+ * personalization token), recording an event or a conversion, or asking
+ * trackingEnabled() directly.
  *
  * The click path applied the install's setting alone: measured live, an
  * account set to 'all' under an install set to 'disabled' had its visitor's
@@ -48,6 +49,8 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
         'setoutboundcookie', 'p202clickcookiejs', 'p202clickcontextcookiejs', 'p202clickidentity', 'p202mayrecognisevisitor',
         'p202mintpersonalizationcookiejs', 'p202addressmasked', 'p202cookiesallowed', 'p202privacyswitches',
         'setcookie', 'setrawcookie', 'sendcookie',
+        // They store the conversion's address and browser, and its refusal.
+        'p202recordwebevent', 'p202recordpurlinkwebevent', 'p202recordconversion',
     ];
 
     /** A cookie written into a landing page's script by hand. */
@@ -136,9 +139,9 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
                 }
             }
             foreach (CallArgs::calls($source, ['p202MintPersonalizationCookieJs']) as $call) {
-                if (CallArgs::text($call['args'][4] ?? []) !== 'p202CookiesAllowed($_GET)') {
+                if (CallArgs::text($call['args'][4] ?? []) !== 'p202MayRecogniseVisitor($_GET,true)') {
                     $problems[] = $path . ':' . $call['line'] . '  p202MintPersonalizationCookieJs() without'
-                        . ' p202CookiesAllowed($_GET) as its fifth argument';
+                        . ' p202MayRecogniseVisitor($_GET, true) as its fifth argument';
                 }
             }
         }

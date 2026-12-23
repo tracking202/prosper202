@@ -125,6 +125,10 @@ if (is_numeric($mysql['click_id'])) {
 		return;
 	}
 
+	// The privacy setting of the click's account, and what the browser's consent
+	// cookies answer, before the event, the gate below and the conversion read them.
+	p202ApplyOwnerPrivacy($cpa_row['user_id'] ?? null);
+
 	// An event (plan §2.2): stored on the click and evaluated by its goals.
 	// The image has already been sent, so a refusal is logged. The event
 	// id dedupes a reload, so the one-conversion-per-click gate below is
@@ -185,9 +189,6 @@ if (is_numeric($mysql['click_id'])) {
 		// Atomic + idempotent: locks the click, dedupes on transaction id, and
 		// applies the click update and conversion_logs insert in one transaction.
 		$conversionResult = ['conv_id' => 0, 'duplicate' => false];
-        // The conversion keeps the address under the setting of the click's
-        // account (p202ApplyOwnerPrivacy()).
-        p202ApplyOwnerPrivacy($cpa_row['user_id'] ?? null);
         \Prosper202\InboundLog\RequestLog::current()?->account($cpa_row['user_id'] ?? null);
 		try {
 		$conversionResult = p202RecordConversion(

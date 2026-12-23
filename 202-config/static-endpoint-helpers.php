@@ -273,19 +273,19 @@ if (!function_exists('p202ConversionPixelTokens')) {
 if (!function_exists('p202ConversionMayTrack')) {
     /**
      * Whether this conversion request's visitor may be sent the click's
-     * Meta Purchase: the privacy switches in force (p202CookiesAllowed(), after
-     * p202ApplyOwnerPrivacy()), p202_consent and the click's campaign
+     * Meta Purchase: the privacy switches in force and the visitor's own
+     * opt-out (p202MayRecogniseVisitor(), after p202ApplyOwnerPrivacy()), p202_consent and the click's campaign
      * (TrafficSourcePixels::visitorMayBeTracked()).
      *
      * @param array<string, mixed> $get
      */
     function p202ConversionMayTrack(mysqli $db, int $clickId, array $get): bool
     {
-        return function_exists('p202CookiesAllowed')
+        return function_exists('p202MayRecogniseVisitor')
             && \Prosper202\Conversion\TrafficSourcePixels::visitorMayBeTracked(
                 new \Prosper202\Database\Connection($db),
                 $clickId,
-                p202CookiesAllowed($get),
+                p202MayRecogniseVisitor($get, true),
                 $get
             );
     }
@@ -560,7 +560,7 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
      *
      * @param array<string,mixed> $get The beacon's $_GET (carries c1-c4/cust).
      * @param bool $cookiesAllowed false for a visitor the privacy setting
-     *        holds back (p202CookiesAllowed()): the engagement is still stamped,
+     *        or their own refusal holds back (p202MayRecogniseVisitor()): the engagement is still stamped,
      *        and no token is minted, since no cookie may carry it. It was
      *        minted and set under every setting.
      */

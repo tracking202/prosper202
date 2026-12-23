@@ -7,19 +7,22 @@ namespace Prosper202\Identity;
 use Prosper202\Database\Connection;
 
 /**
- * A visitor who refuses consent, or withdraws it, for one account: the
- * browser signals that named them (the p202vid cookie, the landing page's
- * p202lpid) are marked withdrawn, so a copy of either that comes back links
- * nothing; every click of the account those signals were seen on counts as
- * refused (ConsentRefusal), so no ad platform is told of its sales; and the
- * clicks' rows in the identity graph are deleted.
+ * A visitor who refuses consent, or withdraws it, for one account. When
+ * their browser sent its own p202vid cookie, that id is marked withdrawn, so
+ * a copy that comes back links nothing; every click of the account it was
+ * seen on counts as refused (ConsentRefusal), so no ad platform is told of
+ * its sales; and those clicks' rows in the identity graph are deleted.
+ *
+ * A refusal that brings no cookie reaches the click it names and no other:
+ * a click id can be guessed, and a landing page's p202lpid travels in any
+ * link copied from it, so neither shows whose earlier visits they are.
  *
  * Another account of the install keeps what it holds: it is another
  * business, which the visitor did not answer.
  *
  * The mark comes first and on its own. What a failure or a long history
  * leaves is finished by the hourly cron (run()), which also takes the
- * refusals a conversion's own request made.
+ * refusals a conversion's own request made, click by click.
  *
  * A signed customer id is the account's own record of its customer and
  * stays; the clicks' link to it goes.
@@ -43,43 +46,27 @@ final class VisitorWithdrawal
 
     /**
      * Click $clickId's visitor refused. $visitorId is the p202vid cookie the
-     * request carried, if any. Returns false when some is left for the cron.
+     * request itself carried, if any. Returns false when some is left for the cron.
      */
     public function ofClick(int $userId, int $clickId, #[\SensitiveParameter] ?string $visitorId, int $now): bool
     {
-        return $this->withdraw($userId, $clickId, $visitorId, $now);
+        $this->again(fn () => $this->conn->transaction(fn (): array => (new IdentityGraph($this->conn))->forgetClicks($userId, [$clickId])));
+
+        return $visitorId === null || $this->ofBrowser($userId, $visitorId, $now);
     }
 
-    /** The browser holding this p202vid opted out, on no click. */
+    /** The browser holding this p202vid refused, or opted out. */
     public function ofBrowser(int $userId, #[\SensitiveParameter] string $visitorId, int $now): bool
     {
-        return $this->withdraw($userId, 0, $visitorId, $now);
-    }
+        $hashes = $this->again(fn () => $this->conn->transaction(function () use ($userId, $visitorId, $now): array {
+            $hashes = $this->hashes($userId, $visitorId);
+            sort($hashes);
+            $this->mark($userId, $hashes, $now);
 
-    private function withdraw(int $userId, int $clickId, #[\SensitiveParameter] ?string $visitorId, int $now): bool
-    {
-        $marked = $this->again(fn () => $this->conn->transaction(function () use ($userId, $clickId, $visitorId, $now): array {
-            $signals = [];
-            if ($visitorId !== null) {
-                foreach ($this->hashes($userId, $visitorId) as $hash) {
-                    $signals['vid:' . $hash] = ['vid', $hash];
-                }
-            }
-            $stmt = $this->conn->prepareWrite(
-                'SELECT signal_type, signal_hash FROM 202_identity_observations WHERE click_id = ? AND signal_type IN '
-                . self::BROWSER_SIGNALS
-            );
-            $this->conn->bind($stmt, 'i', [$clickId]);
-            foreach ($this->conn->fetchAll($stmt) as $row) {
-                $signals[$row['signal_type'] . ':' . $row['signal_hash']] = [(string) $row['signal_type'], (string) $row['signal_hash']];
-            }
-            ksort($signals);
-            $this->mark($userId, array_values($signals), $now);
-
-            return array_values($signals);
+            return $hashes;
         }));
-        foreach ($marked as [$type, $hash]) {
-            if (!$this->erase($userId, $type, $hash, $now, self::REQUEST_BATCHES)) {
+        foreach ($hashes as $hash) {
+            if (!$this->erase($userId, $hash, $now, self::REQUEST_BATCHES)) {
                 return false;
             }
         }
@@ -143,8 +130,8 @@ final class VisitorWithdrawal
             }
         }
         $stmt = $this->conn->prepareWrite(
-            'SELECT user_id, signal_type, signal_hash, withdrawn_at FROM 202_identity_signals'
-            . ' WHERE withdrawn_at IS NOT NULL AND visitor_key <> 0 ORDER BY withdrawn_at LIMIT 5000'
+            "SELECT user_id, signal_hash, withdrawn_at FROM 202_identity_signals WHERE signal_type = 'vid'"
+            . ' AND withdrawn_at IS NOT NULL AND visitor_key <> 0 ORDER BY withdrawn_at LIMIT 5000'
         );
         foreach ($this->conn->fetchAll($stmt) as $row) {
             if (microtime(true) >= $deadline) {
@@ -152,7 +139,6 @@ final class VisitorWithdrawal
             }
             $this->counted($report, 'erased', fn () => $this->erase(
                 (int) $row['user_id'],
-                (string) $row['signal_type'],
                 (string) $row['signal_hash'],
                 (int) $row['withdrawn_at'],
                 PHP_INT_MAX,
@@ -181,27 +167,27 @@ final class VisitorWithdrawal
         }
     }
 
-    /** @param list<array{string, string}> $signals type and hash, sorted: the graph's lock order */
-    private function mark(int $userId, array $signals, int $now): void
+    /** @param list<string> $hashes sorted: the graph's lock order */
+    private function mark(int $userId, array $hashes, int $now): void
     {
         // The current key's number, so a mark outlives the key it was hashed with.
         $keyNo = (new IdentityKeys($this->conn))->forUser($userId)['no'];
-        foreach ($signals as [$type, $hash]) {
+        foreach ($hashes as $hash) {
             $stmt = $this->conn->prepareWrite(
                 'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, created_at, withdrawn_at, key_no)'
-                . ' VALUES (?, ?, ?, 0, 0, ?, ?, ?) ON DUPLICATE KEY UPDATE withdrawn_at = COALESCE(withdrawn_at, VALUES(withdrawn_at))'
+                . " VALUES (?, 'vid', ?, 0, 0, ?, ?, ?) ON DUPLICATE KEY UPDATE withdrawn_at = COALESCE(withdrawn_at, VALUES(withdrawn_at))"
             );
-            $this->conn->bind($stmt, 'issiii', [$userId, $type, $hash, $now, $now, $keyNo]);
+            $this->conn->bind($stmt, 'isiii', [$userId, $hash, $now, $now, $keyNo]);
             $this->conn->executeUpdate($stmt);
         }
     }
 
-    /** Erase what one marked signal named, a batch of clicks at a time. False when some is left. */
-    private function erase(int $userId, string $type, string $hash, int $refusedAt, int $batches, float $deadline = INF): bool
+    /** Erase what one marked cookie named, a batch of clicks at a time. False when some is left. */
+    private function erase(int $userId, string $hash, int $refusedAt, int $batches, float $deadline = INF): bool
     {
         for ($batch = 0; $batch < $batches && microtime(true) < $deadline; $batch++) {
             $more = $this->again(fn () => $this->conn->transaction(
-                fn (): bool => $this->eraseBatch($userId, $type, $hash, $refusedAt)
+                fn (): bool => $this->eraseBatch($userId, $hash, $refusedAt)
             ));
             if (!$more) {
                 return true;
@@ -212,46 +198,33 @@ final class VisitorWithdrawal
     }
 
     /** One batch; whether clicks are left. The signal's row is locked first, as attachClick() locks it. */
-    private function eraseBatch(int $userId, string $type, string $hash, int $refusedAt): bool
+    private function eraseBatch(int $userId, string $hash, int $refusedAt): bool
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT visitor_key FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE'
+            "SELECT visitor_key FROM 202_identity_signals WHERE user_id = ? AND signal_type = 'vid' AND signal_hash = ? FOR UPDATE"
         );
-        $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+        $this->conn->bind($stmt, 'is', [$userId, $hash]);
         $signal = $this->conn->fetchOne($stmt);
         if ($signal === null) {
             return false;
         }
         // The hash is keyed by the account, so its clicks are the account's.
         $stmt = $this->conn->prepareWrite(
-            'SELECT click_id FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ? ORDER BY click_id LIMIT '
+            "SELECT click_id FROM 202_identity_observations WHERE signal_type = 'vid' AND signal_hash = ? ORDER BY click_id LIMIT "
             . self::BATCH
         );
-        $this->conn->bind($stmt, 'ss', [$type, $hash]);
+        $this->conn->bind($stmt, 's', [$hash]);
         $clicks = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
-        $keys = [(int) $signal['visitor_key']];
-        if ($clicks !== []) {
-            $in = implode(',', $clicks);
-            // Another browser signal of those clicks names the same visitor.
-            $stmt = $this->conn->prepareWrite(
-                "SELECT DISTINCT signal_type, signal_hash FROM 202_identity_observations WHERE click_id IN ($in)"
-                . ' AND signal_type IN ' . self::BROWSER_SIGNALS . ' ORDER BY signal_type, signal_hash'
-            );
-            $this->mark($userId, array_map(
-                static fn (array $row): array => [(string) $row['signal_type'], (string) $row['signal_hash']],
-                $this->conn->fetchAll($stmt)
-            ), $refusedAt);
-            foreach ($clicks as $clickId) {
-                ConsentRefusal::record($this->conn, $clickId, $refusedAt);
-            }
-            $keys = [...$keys, ...(new IdentityGraph($this->conn))->forgetClicks($userId, $clicks)];
+        foreach ($clicks as $clickId) {
+            ConsentRefusal::record($this->conn, $clickId, $refusedAt);
         }
+        $keys = [(int) $signal['visitor_key'], ...(new IdentityGraph($this->conn))->forgetClicks($userId, $clicks)];
         $more = count($clicks) === self::BATCH;
         if (!$more) {
             $stmt = $this->conn->prepareWrite(
-                'UPDATE 202_identity_signals SET visitor_key = 0 WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
+                "UPDATE 202_identity_signals SET visitor_key = 0 WHERE user_id = ? AND signal_type = 'vid' AND signal_hash = ?"
             );
-            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+            $this->conn->bind($stmt, 'is', [$userId, $hash]);
             $this->conn->executeUpdate($stmt);
         }
         (new IdentityGraph($this->conn))->deleteUnusedVisitors($userId, $keys);

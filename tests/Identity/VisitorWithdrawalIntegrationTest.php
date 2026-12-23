@@ -101,7 +101,7 @@ final class VisitorWithdrawalIntegrationTest extends TestCase
         }
         self::sweep();
         self::assertSame(2, self::rows('202_identity_visitors'), 'their visitor is gone');
-        self::assertSame(2, self::rows('202_identity_signals', 'withdrawn_at IS NOT NULL AND visitor_key = 0'), 'the cookie and the page id stay refused');
+        self::assertSame(1, self::rows('202_identity_signals', 'withdrawn_at IS NOT NULL AND visitor_key = 0'), 'the cookie stays refused');
 
         $withdrawal = new VisitorWithdrawal(self::conn());
         self::assertTrue($withdrawal->isWithdrawn(self::USER, self::A));
@@ -155,15 +155,30 @@ final class VisitorWithdrawalIntegrationTest extends TestCase
         self::assertSame(['refusals' => 0, 'erased' => 0, 'pruned' => 0, 'failed' => 0], self::sweep(), 'nothing is left to find');
     }
 
-    public function testARefusalWithAConversionIsFoundByTheCron(): void
+    /** gpx.php?subid=<a guessed id>&p202_consent=0: it names a click, not a browser. */
+    public function testARefusalThatBringsNoCookieReachesItsClickOnly(): void
     {
         $earlier = self::click(self::A);
         $converted = self::click(self::A);
         ConsentRefusal::record(self::conn(), $converted, time());
-        self::assertSame(1, self::rows('202_clicks_visitor', "click_id = $earlier"));
         self::assertSame(0, self::sweep()['failed']);
-        self::assertSame(0, self::rows('202_clicks_visitor'));
-        self::assertSame(1, self::rows('202_click_consent_refusals', "click_id = $earlier"));
+        self::assertSame([0, 1], [self::rows('202_clicks_visitor', "click_id = $converted"), self::rows('202_clicks_visitor', "click_id = $earlier")]);
+        self::assertSame(0, self::rows('202_click_consent_refusals', "click_id = $earlier"));
+        self::assertFalse((new VisitorWithdrawal(self::conn()))->isWithdrawn(self::USER, self::A));
+        self::assertSame(['refusals' => 0, 'erased' => 0, 'pruned' => 0, 'failed' => 0], self::sweep(), 'the click is not found again');
+    }
+
+    /** A link copied from a page carries that visitor's p202lpid; whoever opens it may refuse for themselves alone. */
+    public function testAPageIdInACopiedLinkRefusesForNobodyElse(): void
+    {
+        $owner = self::click(self::A, ['p202lpid' => self::PAGE]);
+        $copied = self::click(self::B, ['p202lpid' => self::PAGE]);
+        $refused = self::click(self::B, ['p202lpid' => self::PAGE, 'p202_consent' => '0']);
+        self::sweep();
+        self::assertSame([1, 0, 0], array_map(static fn (int $id): int => self::rows('202_clicks_visitor', "click_id = $id"), [$owner, $copied, $refused]));
+        self::assertSame(0, self::rows('202_click_consent_refusals', "click_id = $owner"));
+        self::assertFalse((new VisitorWithdrawal(self::conn()))->isWithdrawn(self::USER, self::A));
+        self::assertSame(1, self::rows('202_identity_signals', "signal_type = 'lpid' AND withdrawn_at IS NULL"));
     }
 
     public function testAMarkGoesOnceNoCookieCanCarryItsId(): void
