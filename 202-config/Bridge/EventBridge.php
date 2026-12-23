@@ -37,7 +37,8 @@ final class EventBridge
         string $event,
         array $payload,
         array $ext = [],
-        ?int $excludeWebhookId = null
+        ?int $excludeWebhookId = null,
+        bool $extensionsOnly = false
     ): void {
         try {
             $envelope = [
@@ -46,8 +47,12 @@ final class EventBridge
                 'payload' => $payload,
                 'ext' => $ext === [] ? new \stdClass() : $ext,
             ];
-            (new MysqlWebhookRepository($conn))->enqueue($userId, $event, $envelope, $excludeWebhookId);
+            (new MysqlWebhookRepository($conn))->enqueueFor($userId, $event, [$event], $envelope, $excludeWebhookId, $extensionsOnly);
         } catch (\Throwable $e) {
+            if ($extensionsOnly && Connection::isMysqlError($e, 1054, 'Unknown column')) {
+                // Before 1.9.83's upgrade there is no extension to send to.
+                return;
+            }
             error_log('EventBridge emit failed (' . $event . '): ' . $e->getMessage());
         }
     }
@@ -56,14 +61,13 @@ final class EventBridge
      * emit(), gated on the signed remote bridge config explicitly enabling
      * the event (directly or via '*'). Off by default: until the config
      * cron (202-cronjobs/bridge_config.php) has pulled a config that
-     * enables it, nothing is emitted.
+     * enables it, only the account's extensions are sent it.
      */
     public static function emitIfEnabled(Connection $conn, int $userId, string $event, array $payload, array $ext = []): void
     {
-        if (!self::isEventEnabled($conn, $userId, $event)) {
-            return;
-        }
-        self::emit($conn, $userId, $event, $payload, $ext);
+        // The gate is the hosted bridge's; an extension was granted the event by its account.
+        $extensionsOnly = !self::isEventEnabled($conn, $userId, $event);
+        self::emit($conn, $userId, $event, $payload, $ext, null, $extensionsOnly);
     }
 
     /**

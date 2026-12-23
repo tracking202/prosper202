@@ -326,7 +326,7 @@ final class ScopeRefusalTest extends TestCase
         sort($labelled);
         // And ApiKeyStore::replace(), which calls self::insert() (below).
         self::assertSame(
-            ['202-account/account.php', 'api/v3/Controllers/UsersController.php', 'api/v3/Support/AiConnect.php'],
+            ['202-account/account.php', '202-config/Extension/ExtensionLifecycle.php', 'api/v3/Controllers/UsersController.php', 'api/v3/Support/AiConnect.php'],
             $labelled
         );
 
