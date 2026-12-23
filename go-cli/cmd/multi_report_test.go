@@ -888,7 +888,8 @@ func TestOtherCurrenciesNote(t *testing.T) {
 	if note := otherCurrenciesNote([]byte(breakdown)); !strings.Contains(note, "is in GBP") {
 		t.Errorf("a list answer states its currency beside data, got %q", note)
 	}
-	for _, none := range []string{`{"data":{"currency":"EUR"},"other_currencies":[]}`, `{"data":[]}`, `not json`} {
+	for _, none := range []string{`{"data":{"currency":"EUR"},"other_currencies":[]}`,
+		`{"data":[],"currency":"EUR","other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`, `{"data":[]}`, `not json`} {
 		if note := otherCurrenciesNote([]byte(none)); note != "" {
 			t.Errorf("%s: want no note, got %q", none, note)
 		}

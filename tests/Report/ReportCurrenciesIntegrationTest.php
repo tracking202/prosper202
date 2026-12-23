@@ -265,6 +265,37 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         self::assertSame([null, 12.5], [$plan(self::EURO)['aov'], $plan(self::PLAIN)['aov']]);
     }
 
+    /** A sale in another currency refunded in full stays in the list at 0: every profit is known, and is judged. */
+    public function testASaleRefundedInFullLeavesEveryAnswerItsRevenue(): void
+    {
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        try {
+            foreach ([[], ['reversal' => true]] as $kind) {
+                $repo->record(self::PLAIN, ['click_id' => self::FIRST + 21, 'source' => 'postback', 'transaction_id' => 'p2', 'payout' => '8',
+                    'currency' => 'GBP'] + $kind, MatchMethod::CLICK_ID);
+            }
+            // Recording rolled the click up again, without the source the fixture gave its row.
+            self::q('UPDATE 202_dataengine SET ppc_network_id = user_id WHERE user_id = ' . self::PLAIN);
+            $summary = self::reports(self::PLAIN)->summary(self::WINDOW);
+            self::assertSame([['currency' => 'GBP', 'conversions' => 1, 'amount' => 0.0]], $summary['other_currencies']);
+            self::assertSame(10.5, $summary['data']['total_net']);
+
+            $claim = (new PlatformClaimsController(self::$db, self::PLAIN))
+                ->claims(self::WINDOW + ['claimed_conversions' => self::PLAIN . ':9', 'claimed_revenue' => self::PLAIN . ':90'])['data'][0];
+            self::assertSame([7.2, 6.25], [$claim['revenue_over_claim'], $claim['roas_tracked']]);
+
+            $answers = PlanSuggestion::fill(['mode' => 'roas', 'budget' => null, 'aov' => null, 'sales' => null],
+                new AccountReports(self::$db, self::PLAIN), self::TO + 1, new \DateTimeZone('UTC'))[0];
+            self::assertSame(6.25, $answers['aov'], '12.50 over two sales, as after a refund in the account\'s own currency');
+
+            $waste = self::reports(self::PLAIN)->waste(self::WINDOW + ['breakdown' => 'campaign']);
+            self::assertCount(2, $waste['data']);
+            self::assertSame('', RevenueCurrencies::chartNote(self::$db, self::PLAIN, self::FROM, self::TO));
+        } finally {
+            self::seedCurrencies();
+        }
+    }
+
     /** The profile the messaging sync sends has no currency beside its figures, so it sends none that adds two. */
     public function testTheSyncedProfileAddsNoCurrencyToAnother(): void
     {

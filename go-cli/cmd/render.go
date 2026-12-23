@@ -117,7 +117,8 @@ func emptyAnswerError() *CLIError {
 // not all in one currency: the server lists, as `other_currencies`, the
 // revenue of the period that its ledger recorded in another currency than
 // the account's (`currency`), and since 1.9.82 the answer's totals leave it
-// out. "" for any other answer. Under --json the list itself is there.
+// out. "" for any other answer, and for one whose only sales in another
+// currency were refunded in full. Under --json the list itself is there.
 func otherCurrenciesNote(data []byte) string {
 	var answer struct {
 		Currency string `json:"currency"`
@@ -128,7 +129,8 @@ func otherCurrenciesNote(data []byte) string {
 			Amount      json.Number `json:"amount"`
 		} `json:"other_currencies"`
 	}
-	if err := json.Unmarshal(data, &answer); err != nil || len(answer.Others) == 0 {
+	var whole map[string]interface{}
+	if json.Unmarshal(data, &answer) != nil || json.Unmarshal(data, &whole) != nil || !hasOtherMoney(whole[summaryOtherCurrenciesField]) {
 		return ""
 	}
 	account := answer.Currency

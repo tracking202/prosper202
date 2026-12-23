@@ -256,10 +256,10 @@ func (o *otherSums) add(row map[string]interface{}) {
 	list, _ := row[summaryOtherCurrenciesField].([]interface{})
 	for _, item := range list {
 		entry, _ := item.(map[string]interface{})
-		amount := toFloat(entry["amount"])
-		if amount == 0 {
+		if !hasOtherMoney([]interface{}{item}) {
 			continue
 		}
+		amount := toFloat(entry["amount"])
 		if *o == nil {
 			*o = otherSums{}
 		}

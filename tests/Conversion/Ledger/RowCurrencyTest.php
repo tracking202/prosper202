@@ -66,6 +66,7 @@ final class RowCurrencyTest extends TestCase
     {
         self::assertSame('', RevenueCurrencies::sentence([], 'EUR'), 'nothing to say when every amount is in the account\'s currency');
 
+        self::assertSame('', RevenueCurrencies::sentence([['currency' => 'USD', 'conversions' => 1, 'amount' => '0.00000']], 'EUR'), 'a sale refunded in full is no revenue');
         $sentence = RevenueCurrencies::sentence([
             ['currency' => 'USD', 'conversions' => 1204, 'amount' => '12300.50000'],
             ['currency' => null, 'conversions' => 1, 'amount' => '45.00000'],

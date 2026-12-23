@@ -9,6 +9,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\RequestFlag;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Report\Claims\ClaimsEngine;
 use Prosper202\Report\Claims\PlatformClaims;
 
@@ -149,7 +150,7 @@ final class PlatformClaimsController
                 : ($sales[$id]['conversions'] ?? 0);
             $tracked[$id]['revenue'] = (float) $row['total_income'];
             $tracked[$id]['cost'] = (float) $row['total_cost'];
-            $tracked[$id]['other_currency'] = ($row['other_currencies'] ?? []) !== [];
+            $tracked[$id]['other_currency'] = ClickCurrencies::hasMoney($row['other_currencies'] ?? []);
         }
         foreach ($tracked as $id => $_) {
             $tracked[$id]['refunds'] = $sales[$id]['refund_amount'] ?? 0.0;

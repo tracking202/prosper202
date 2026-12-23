@@ -1072,7 +1072,7 @@ class ReportsController
             // Revenue sets each row's target only when neither target_cpa
             // nor payout is given, and recorded revenue in several
             // currencies adds up to no amount in any of them.
-            if ($targetCpa === null && $payout === null && $money['other_currencies'] !== []) {
+            if ($targetCpa === null && $payout === null && ClickCurrencies::hasMoney($money['other_currencies'])) {
                 throw new ValidationException('The rows cannot be judged as asked', [
                     'payout' => 'is needed: some of this period\'s revenue was recorded in another currency than '
                         . $money['currency'] . ' (other_currencies), so the recorded revenue cannot value a conversion. '

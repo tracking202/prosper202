@@ -8,6 +8,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
 
@@ -181,7 +182,7 @@ final class BudgetCurvesController
             if ($id === null || !isset($picked[$id])) {
                 continue;
             }
-            $otherCurrency = $otherCurrency || ($row['other_currencies'] ?? []) !== [];
+            $otherCurrency = $otherCurrency || ClickCurrencies::hasMoney($row['other_currencies'] ?? []);
             $byId[$id][] = [
                 'd' => $dayOf((string) $row['period']),
                 'spend' => (float) $row['total_cost'],

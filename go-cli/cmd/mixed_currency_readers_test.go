@@ -157,6 +157,35 @@ func TestASplitSaysWhatItsRevenueLeavesOut(t *testing.T) {
 	says(t, "the note", stderr, "their revenue change is empty")
 }
 
+// A sale in another currency that was refunded in full stays in other_currencies at 0, and the profit is known.
+func TestOnlyAnAmountThatIsNotZeroIsMoney(t *testing.T) {
+	entry := func(amount interface{}) interface{} {
+		return map[string]interface{}{"currency": "USD", "conversions": 1.0, "amount": amount}
+	}
+	for _, c := range []struct {
+		list interface{}
+		want bool
+	}{
+		{nil, false}, {[]interface{}{}, false}, {[]interface{}{entry(0.0)}, false}, {[]interface{}{entry(json.Number("0.00000"))}, false},
+		{[]interface{}{entry(nil)}, false}, {[]interface{}{entry(0.0), entry(-3.5)}, true}, {[]interface{}{entry(json.Number("0.00001"))}, true},
+		{[]interface{}{entry("?")}, true},
+	} {
+		if got := hasOtherMoney(c.list); got != c.want {
+			t.Errorf("hasOtherMoney(%v) = %v, want %v", c.list, got, c.want)
+		}
+	}
+}
+
+func TestACrosstabCellWhoseForeignSaleWasRefundedIsNotEmpty(t *testing.T) {
+	goalServer(t, 200, `{"data":[{"id":5,"name":"refunded","total_clicks":100,"total_income":40,"total_cost":400,"total_net":-360,`+
+		`"other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}],"truncated":false}`)
+	stdout, stderr := runMixed(t, "report", "crosstab", "--rows", "campaign", "--cols", "country")
+	says(t, "the cell", stdout, "-360")
+	if strings.Contains(stderr, "currency") {
+		t.Errorf("its profit is known: %s", stderr)
+	}
+}
+
 func TestOptimizeNamesNoEpcItCannotKnow(t *testing.T) {
 	mixedReadersServer(t)
 	_, stderr := runMixed(t, "campaign", "optimize", "5")

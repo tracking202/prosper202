@@ -14,6 +14,7 @@ use Prosper202\AccountHealth\AccountExport;
 use Prosper202\AccountHealth\ExportReader;
 use Prosper202\AccountHealth\HealthCheck;
 use Prosper202\AccountHealth\TrackedSales;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Report\AccountZone;
 
 /**
@@ -182,7 +183,7 @@ final class AccountHealthController
         $sameCurrency = $revenueCurrency === $currency;
         // Revenue in a third currency is no part of total_income, so the
         // rows' value would be read as less than they earned.
-        $oneCurrency = $summary['other_currencies'] === [];
+        $oneCurrency = !ClickCurrencies::hasMoney($summary['other_currencies']);
         $matched = TrackedSales::apply($d, $keywords, $campaigns, $clean, $sameCurrency && $oneCurrency);
         $clicks = (int) $summary['data']['total_clicks'];
         $arrived = $reports->salesArrived($scope, $start, $end ?? $now, $clicks, $now);
