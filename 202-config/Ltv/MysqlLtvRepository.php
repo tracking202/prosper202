@@ -83,16 +83,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
     private const REPEAT_RATE_CAP = 0.95;
     private const MIN_COHORT_SIZE = 20;
 
-    /** @var array<int, LtvCurrencies> by account */
-    private array $currencies = [];
-
     public function __construct(private Connection $conn)
     {
-    }
-
-    private function currencies(int $userId): LtvCurrencies
-    {
-        return $this->currencies[$userId] ??= LtvCurrencies::of($this->conn, $userId);
     }
 
     /** The segments customers() filters by. @return list<string> */
@@ -112,8 +104,14 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
     public function summary(LtvQuery $query): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->summaryNow($query));
+    }
+
+    /** @return array<string, mixed> summary()'s answer */
+    private function summaryNow(LtvQuery $query): array
+    {
         [$joins, $where, $types, $binds] = $this->buildCustomerScope($query);
-        $cur = $this->currencies($query->userId);
+        $cur = LtvCurrencies::of($this->conn, $query->userId);
 
         $sql = "SELECT
                 COUNT(*) AS customers,
@@ -163,6 +161,22 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         ?string $segment = null,
         ?int $updatedSince = null
     ): array {
+        return $this->conn->atOneMoment(
+            fn (): array => $this->customersNow($query, $sortBy, $sortDir, $limit, $offset, $search, $segment, $updatedSince)
+        );
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, total: int} customers()'s answer */
+    private function customersNow(
+        LtvQuery $query,
+        string $sortBy,
+        string $sortDir,
+        int $limit,
+        int $offset,
+        ?string $search,
+        ?string $segment,
+        ?int $updatedSince
+    ): array {
         // Refused, never replaced: an unknown sort read as total_revenue and
         // an unknown direction as DESC, so `sort=revenue` came back ranked by
         // revenue-the-default and read as the order asked for (CLAUDE.md #4).
@@ -208,7 +222,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             $binds[] = $updatedSince;
         }
 
-        $cur = $this->currencies($query->userId);
+        $cur = LtvCurrencies::of($this->conn, $query->userId);
         $countStmt = $this->conn->prepareRead("SELECT COUNT(*) AS total FROM 202_customers c {$joins} {$where}");
         $this->conn->bind($countStmt, $types, $binds);
         $total = (int) ($this->conn->fetchOne($countStmt)['total'] ?? 0);
@@ -249,6 +263,12 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
     public function breakdown(LtvQuery $query, string $breakdownType, int $limit, int $offset): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->breakdownNow($query, $breakdownType, $limit, $offset));
+    }
+
+    /** @return list<array<string, mixed>> breakdown()'s answer */
+    private function breakdownNow(LtvQuery $query, string $breakdownType, int $limit, int $offset): array
+    {
         if ($breakdownType === 'product') {
             return $this->productBreakdown($query, $limit, $offset);
         }
@@ -288,7 +308,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 WHERE {$spendWhere}
                 GROUP BY sc.{$bd['spend_col']}
             ) sp ON sp.dim_id = {$bd['id']}";
-        $cur = $this->currencies($query->userId);
+        $cur = LtvCurrencies::of($this->conn, $query->userId);
         $others = $cur->byKey($bd['id'], "202_customers c {$bd['join']} {$joins}", "{$where} AND {$latest}", $types, $binds);
 
         $sql = "SELECT
@@ -347,6 +367,12 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
      */
     public function cohorts(int $userId, int $months = 6, ?int $now = null, string $timezone = 'UTC'): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->cohortsNow($userId, $months, $now, $timezone));
+    }
+
+    /** @return list<array<string, mixed>> cohorts()'s answer */
+    private function cohortsNow(int $userId, int $months, ?int $now, string $timezone): array
+    {
         $months = max(1, min(24, $months));
         $now = $now ?? time();
         $windowStart = (new \DateTimeImmutable('@' . $now))
@@ -362,7 +388,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         // zero-revenue cohorts visible.
         $firstSeen = LocalTime::datetimeSql('c.first_seen_time', $timezone, $now);
         $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
-        $cur = $this->currencies($userId);
+        $cur = LtvCurrencies::of($this->conn, $userId);
         $stmt = $this->conn->prepareRead(
             "SELECT DATE_FORMAT(t.first_seen_local, '%Y-%m') AS cohort_month,
                     COUNT(DISTINCT t.customer_id) AS customers,
@@ -417,7 +443,13 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
     public function mrr(int $userId): array
     {
-        $cur = $this->currencies($userId);
+        return $this->conn->atOneMoment(fn (): array => $this->mrrNow($userId));
+    }
+
+    /** @return array<string, mixed> mrr()'s answer */
+    private function mrrNow(int $userId): array
+    {
+        $cur = LtvCurrencies::of($this->conn, $userId);
         $stmt = $this->conn->prepareRead(
             "SELECT
                 COALESCE(SUM(CASE WHEN status = 'active' THEN {$cur->own('s.mrr', 's')} ELSE 0 END), 0) AS mrr,
@@ -490,6 +522,12 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
     }
 
     public function predict(LtvQuery $query, ?string $breakdownType = null): array
+    {
+        return $this->conn->atOneMoment(fn (): array => $this->predictNow($query, $breakdownType));
+    }
+
+    /** @return array<string, mixed> predict()'s answer */
+    private function predictNow(LtvQuery $query, ?string $breakdownType): array
     {
         $accountMrr = $this->mrr($query->userId);
         $account = $this->predictFromComputed($this->summary($query), $accountMrr);
@@ -638,7 +676,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             $pcBinds[] = $query->timeTo;
         }
         $pcWhereClause = 'WHERE ' . implode(' AND ', $pcWhere);
-        $cur = $this->currencies($query->userId);
+        $cur = LtvCurrencies::of($this->conn, $query->userId);
 
         // Per-product subscriber MRR. Subscriptions carry no product_id, so a
         // subscription's MRR is attributed to the product(s) it bills for (the

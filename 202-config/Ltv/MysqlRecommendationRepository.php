@@ -656,6 +656,16 @@ final class MysqlRecommendationRepository
         if ($campaignIds === []) {
             return [[], []];
         }
+
+        return $this->conn->atOneMoment(fn (): array => $this->campaignBaselinesNow($userId, $campaignIds));
+    }
+
+    /**
+     * @param non-empty-list<int> $campaignIds
+     * @return array{0: array<int, float>, 1: array<int, float>} campaignBaselines()'s answer
+     */
+    private function campaignBaselinesNow(int $userId, array $campaignIds): array
+    {
         $placeholders = implode(', ', array_fill(0, count($campaignIds), '?'));
 
         $totalStmt = $this->conn->prepareRead(

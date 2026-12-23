@@ -361,6 +361,12 @@ final class MysqlCompanyRepository
      */
     public function listWithRollups(int $userId, int $limit = 50, int $offset = 0): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->listWithRollupsNow($userId, $limit, $offset));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, total: int} listWithRollups()'s answer */
+    private function listWithRollupsNow(int $userId, int $limit, int $offset): array
+    {
         $cur = LtvCurrencies::of($this->conn, $userId);
         $stmt = $this->conn->prepareRead(
             'SELECT co.company_id, co.name, co.domain, co.created_at,

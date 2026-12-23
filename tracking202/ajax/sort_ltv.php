@@ -58,18 +58,19 @@ try {
     $ltv = new \Prosper202\Ltv\MysqlLtvRepository($conn);
     $query = new \Prosper202\Ltv\LtvQuery($userId, $timeFrom, $timeTo);
 
-    $summary = $ltv->summary($query);
-    $mrr = $ltv->mrr($userId);
-    if ($by === 'abm') {
+    // One moment for the page: its tables are all labelled in the summary's currency.
+    [$summary, $mrr, $breakdown, $customers, $cohorts] = $conn->atOneMoment(static fn (): array => [
+        $ltv->summary($query),
+        $ltv->mrr($userId),
         // ABM: engagement-based account rollup over the last 90 days.
-        $breakdown = (new \Prosper202\Ltv\MysqlEngagementRepository($conn))->abmBreakdown($userId, 90, 25, 0);
-    } else {
-        $breakdown = $ltv->breakdown($query, $by, 25, 0);
-    }
-    $customers = $ltv->customers($query, 'total_revenue', 'DESC', $limit, $offset, $search, $segment !== '' ? $segment : null);
-    // The account's calendar months: AUTH::set_timezone() put the account's zone
-    // in force for this request, as grab_timeframe() reads it.
-    $cohorts = $ltv->cohorts($userId, 6, null, date_default_timezone_get());
+        $by === 'abm'
+            ? (new \Prosper202\Ltv\MysqlEngagementRepository($conn))->abmBreakdown($userId, 90, 25, 0)
+            : $ltv->breakdown($query, $by, 25, 0),
+        $ltv->customers($query, 'total_revenue', 'DESC', $limit, $offset, $search, $segment !== '' ? $segment : null),
+        // The account's calendar months: AUTH::set_timezone() put the account's zone
+        // in force for this request, as grab_timeframe() reads it.
+        $ltv->cohorts($userId, 6, null, date_default_timezone_get()),
+    ]);
     // Reuse the aggregates computed above — predict($query) would re-run
     // the same summary and MRR queries in the hottest LTV render.
     $predict = $ltv->predictFromComputed($summary, $mrr);

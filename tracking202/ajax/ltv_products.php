@@ -145,39 +145,43 @@ try {
         $offset = $totalProducts > 0 ? (int) (floor(($totalProducts - 1) / $limit) * $limit) : 0;
     }
 
-    $cur = \Prosper202\Ltv\LtvCurrencies::of($conn, $userId);
-    $stmt = $conn->prepareRead(
-        'SELECT p.product_id, p.external_product_id, p.sku, p.name, p.price, p.currency,
-                p.created_at, p.updated_at,
-                COALESCE(li.revenue, 0) AS revenue,
-                COALESCE(li.orders, 0) AS orders,
-                COALESCE(li.units, 0) AS units
-         FROM 202_products p
-         LEFT JOIN (
-            SELECT li.product_id, SUM(' . $cur->own('li.amount', 're') . ') AS revenue,
-                   COUNT(DISTINCT CASE WHEN re.event_type IN (\'purchase\',\'renewal\',\'one_time\')
-                                       THEN li.event_id END) AS orders,
-                   SUM(li.quantity) AS units
-            FROM 202_revenue_line_items li
-            INNER JOIN 202_revenue_events re ON re.event_id = li.event_id
-            WHERE li.user_id = ? AND li.product_id IS NOT NULL
-            GROUP BY li.product_id
-         ) li ON li.product_id = p.product_id
-         WHERE p.user_id = ?
-         ORDER BY revenue DESC, p.product_id ASC
-         LIMIT ? OFFSET ?'
-    );
-    $conn->bind($stmt, 'iiii', [$userId, $userId, $limit, $offset]);
-    $products = $conn->fetchAll($stmt);
-    $others = !$cur->mixed() ? [] : $cur->others(
-        'SELECT li.product_id AS k, re.currency, SUM(li.amount) AS total_revenue
-         FROM 202_revenue_line_items li
-         INNER JOIN 202_revenue_events re ON re.event_id = li.event_id AND re.user_id = li.user_id
-         WHERE li.user_id = ? AND li.product_id IS NOT NULL
-         GROUP BY li.product_id, re.currency',
-        'i',
-        [$userId]
-    );
+    [$cur, $products, $others] = $conn->atOneMoment(static function () use ($conn, $userId, $limit, $offset): array {
+        $cur = \Prosper202\Ltv\LtvCurrencies::of($conn, $userId);
+        $stmt = $conn->prepareRead(
+            'SELECT p.product_id, p.external_product_id, p.sku, p.name, p.price, p.currency,
+                    p.created_at, p.updated_at,
+                    COALESCE(li.revenue, 0) AS revenue,
+                    COALESCE(li.orders, 0) AS orders,
+                    COALESCE(li.units, 0) AS units
+             FROM 202_products p
+             LEFT JOIN (
+                SELECT li.product_id, SUM(' . $cur->own('li.amount', 're') . ') AS revenue,
+                       COUNT(DISTINCT CASE WHEN re.event_type IN (\'purchase\',\'renewal\',\'one_time\')
+                                           THEN li.event_id END) AS orders,
+                       SUM(li.quantity) AS units
+                FROM 202_revenue_line_items li
+                INNER JOIN 202_revenue_events re ON re.event_id = li.event_id
+                WHERE li.user_id = ? AND li.product_id IS NOT NULL
+                GROUP BY li.product_id
+             ) li ON li.product_id = p.product_id
+             WHERE p.user_id = ?
+             ORDER BY revenue DESC, p.product_id ASC
+             LIMIT ? OFFSET ?'
+        );
+        $conn->bind($stmt, 'iiii', [$userId, $userId, $limit, $offset]);
+        $products = $conn->fetchAll($stmt);
+        $others = !$cur->mixed() ? [] : $cur->others(
+            'SELECT li.product_id AS k, re.currency, SUM(li.amount) AS total_revenue
+             FROM 202_revenue_line_items li
+             INNER JOIN 202_revenue_events re ON re.event_id = li.event_id AND re.user_id = li.user_id
+             WHERE li.user_id = ? AND li.product_id IS NOT NULL
+             GROUP BY li.product_id, re.currency',
+            'i',
+            [$userId]
+        );
+
+        return [$cur, $products, $others];
+    });
 } catch (\Throwable $e) {
     error_log('ltv_products: ' . $e->getMessage());
     echo '<div class="alert alert-warning">Product data is unavailable. Run the LTV migration if you have not yet.</div>';

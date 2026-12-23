@@ -129,6 +129,55 @@ final class LtvPagesCurrenciesIntegrationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/(?<!\d)(130\.00|25\.00|65\.00)/', $text, 'EUR and USD added');
     }
 
+    /**
+     * Ann, paid in euros alone, pays USD 500 and starts a USD 50 subscription
+     * while the page is between reading her account's currencies and its
+     * sums: the page is the one from before the sale. Read apart, it showed
+     * the dollars as 500 more euros.
+     *
+     * @dataProvider pages
+     * @param array<string, string> $query
+     */
+    public function testASaleRecordedWhileAPageIsReadIsNotOnIt(string $page, array $query): void
+    {
+        self::seed('EUR');
+        $before = self::readPage($page, $query);
+        $t = time();
+        self::q('LOCK TABLES 202_customers WRITE, 202_revenue_line_items WRITE');
+        try {
+            [$proc, $pipes] = self::startPage($page, $query);
+            self::waitUntilAThreadWaitsForTheLock();
+            $other = mysqli_connect((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+                (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+            $other->query("INSERT INTO 202_revenue_events (event_id, user_id, created_at, customer_id, currency, event_type, amount, occurred_at, source)
+                VALUES (971120, " . self::USER . ", $t, " . self::ANN . ", 'USD', 'purchase', 500, $t, 'api')");
+            $other->query('INSERT INTO 202_subscriptions (user_id, created_at, customer_id, currency, external_sub_id, amount, mrr, status, started_at, current_period_start, current_period_end, updated_at)
+                VALUES (' . self::USER . ", $t, " . self::ANN . ", 'USD', 'sub-mid', 50, 50, 'active', $t, $t, $t + 86400, $t)");
+            $other->close();
+            self::row('202_revenue_line_items', ['user_id' => self::USER, 'created_at' => $t, 'event_id' => 971120, 'product_id' => self::PRODUCT, 'quantity' => 1, 'amount' => 500]);
+            self::q('UPDATE 202_customers SET total_revenue = total_revenue + 500, order_count = order_count + 1, mrr = mrr + 50, active_subscription_count = active_subscription_count + 1
+                WHERE customer_id = ' . self::ANN);
+        } finally {
+            self::q('UNLOCK TABLES');
+        }
+        self::assertSame($before, self::finishPage($page, $proc, $pipes));
+        self::assertStringContainsString('500.00', self::readPage($page, $query), 'the next one shows the sale');
+    }
+
+    /** The page has read its currencies and stands at the sums. */
+    private static function waitUntilAThreadWaitsForTheLock(): void
+    {
+        for ($i = 0; $i < 200; $i++) {
+            foreach (self::$db->query('SHOW PROCESSLIST')->fetch_all(MYSQLI_ASSOC) as $thread) {
+                if ($thread['db'] === getenv('P202_TEST_DB_NAME') && str_contains((string) $thread['State'], 'metadata lock')) {
+                    return;
+                }
+            }
+            usleep(50000);
+        }
+        self::fail('the page did not reach the locked table');
+    }
+
     /** A sale in dollars refunded in full leaves no revenue in them, and is still said beside the euros refunded. */
     public function testARefundInAnotherCurrencyIsShown(): void
     {
@@ -188,6 +237,15 @@ final class LtvPagesCurrenciesIntegrationTest extends TestCase
     /** The page's text, tags as spaces. @param array<string, string> $query */
     private static function readPage(string $page, array $query): string
     {
+        return self::finishPage($page, ...self::startPage($page, $query));
+    }
+
+    /**
+     * @param array<string, string> $query
+     * @return array{resource, array<int, resource>}
+     */
+    private static function startPage(string $page, array $query): array
+    {
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=E_ALL & ~E_DEPRECATED', dirname(__DIR__) . '/Setup/fixtures/page-runner.php', $page],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
@@ -197,6 +255,16 @@ final class LtvPagesCurrenciesIntegrationTest extends TestCase
                 'P202_TEST_POST' => (string) json_encode((object) ($page === 'tracking202/ajax/ltv_company.php' ? $query + ['token' => 'SESSION'] : [])), 'P202_TEST_AJAX' => '1'] + getenv()
         );
         self::assertIsResource($proc);
+
+        return [$proc, $pipes];
+    }
+
+    /**
+     * @param resource $proc
+     * @param array<int, resource> $pipes
+     */
+    private static function finishPage(string $page, $proc, array $pipes): string
+    {
         $html = (string) stream_get_contents($pipes[1]);
         $err = (string) stream_get_contents($pipes[2]);
         fclose($pipes[1]);

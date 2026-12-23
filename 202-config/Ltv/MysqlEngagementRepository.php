@@ -187,6 +187,12 @@ final class MysqlEngagementRepository
      */
     public function abmBreakdown(int $userId, int $days = 90, int $limit = 50, int $offset = 0): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->abmBreakdownNow($userId, $days, $limit, $offset));
+    }
+
+    /** @return list<array<string, mixed>> abmBreakdown()'s answer */
+    private function abmBreakdownNow(int $userId, int $days, int $limit, int $offset): array
+    {
         $since = time() - max(1, $days) * 86400;
         $cur = LtvCurrencies::of($this->conn, $userId);
 
@@ -476,6 +482,12 @@ final class MysqlEngagementRepository
      * @return list<array<string, mixed>>
      */
     public function abmCompanyDetail(int $userId, string $company, int $days = 90): array
+    {
+        return $this->conn->atOneMoment(fn (): array => $this->abmCompanyDetailNow($userId, $company, $days));
+    }
+
+    /** @return list<array<string, mixed>> abmCompanyDetail()'s answer */
+    private function abmCompanyDetailNow(int $userId, string $company, int $days): array
     {
         $now = time();
         $since = $now - max(1, $days) * 86400;

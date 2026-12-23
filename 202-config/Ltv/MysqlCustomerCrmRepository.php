@@ -64,23 +64,24 @@ final class MysqlCustomerCrmRepository
      */
     public function get(int $userId, int $customerId, int $eventLimit = 20): ?array
     {
+        return $this->conn->atOneMoment(fn (): ?array => $this->getNow($userId, $customerId, $eventLimit));
+    }
+
+    /** @return array<string, mixed>|null get()'s answer */
+    private function getNow(int $userId, int $customerId, int $eventLimit): ?array
+    {
         $eventLimit = max(1, min(200, $eventLimit));
-        $stmt = $this->conn->prepareRead(
-            'SELECT customer_id, merged_into_customer_id, primary_ref, first_name, last_name, email,
+        $customer = LtvCurrencies::of($this->conn, $userId)->customer(
+            'customer_id, merged_into_customer_id, primary_ref, first_name, last_name, email,
                     phone, company, company_id, address_line1, address_line2, city, region, postal_code, country,
                     first_seen_time, last_activity_time, first_click_id,
                     order_count, total_revenue, refunded_amount, active_subscription_count, mrr,
-                    status, created_at, updated_at
-             FROM 202_customers WHERE customer_id = ? AND user_id = ? LIMIT 1'
+                    status, created_at, updated_at',
+            $customerId
         );
-        $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
-        $customer = $this->conn->fetchOne($stmt);
         if ($customer === null) {
             return null;
         }
-        $customer = LtvNumbers::decimals($customer, ['total_revenue', 'refunded_amount', 'mrr']);
-        $cur = LtvCurrencies::of($this->conn, $userId);
-        $customer = $cur->split($customer, $cur->byCustomer([$customerId])[(string) $customerId] ?? []);
 
         $stmt = $this->conn->prepareRead(
             'SELECT alias_id, alias_type, alias_value, created_at FROM 202_customer_aliases

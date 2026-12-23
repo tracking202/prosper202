@@ -19,6 +19,10 @@ use Prosper202\Database\Connection;
  * by*() reads what was taken off. An account with one currency runs one
  * lookup for each of the two tables (their user_currency keys) and the
  * statements it always ran.
+ *
+ * What of() answers holds until the next sale is recorded. Every caller
+ * reads it, and all it reads with it, inside Connection::atOneMoment()
+ * (LtvReadsAtOneMomentTest).
  */
 final class LtvCurrencies
 {
@@ -78,6 +82,12 @@ final class LtvCurrencies
     public function own(string $amount, string $alias): string
     {
         return $this->mixed ? "CASE WHEN $alias.currency IN ({$this->own}) THEN $amount END" : $amount;
+    }
+
+    /** The rows of $alias, a table with a currency column, that are in another currency. No binds. */
+    public function foreign(string $alias): string
+    {
+        return "$alias.currency NOT IN ({$this->own})";
     }
 
     /** 202_customers under $alias, for a FROM or a JOIN, its sums in the account's currency. No binds. */
@@ -171,6 +181,18 @@ final class LtvCurrencies
         if ($more !== null) {
             $rows = [...$rows, ...$this->rows(...$more)];
         }
+
+        return $this->listed($rows);
+    }
+
+    /**
+     * others() of rows a caller read with its own.
+     *
+     * @param iterable<array<string, mixed>> $rows k, currency and any of SUMS
+     * @return array<string, list<array<string, mixed>>>
+     */
+    public function listed(iterable $rows): array
+    {
         $units = [];
         foreach ($rows as $row) {
             // Two stored spellings of one currency are one currency.
@@ -255,13 +277,53 @@ final class LtvCurrencies
     }
 
     /**
-     * A 202_customers row read whole, as customers() would have answered it.
+     * One customer's 202_customers row, as customers() answers it, with what
+     * they earned in other currencies: one statement reads the stored sums
+     * and what is taken from them.
      *
-     * @param array<string, mixed> $row with customer_id and SUMS as numbers
+     * @param string $columns of 202_customers, unqualified, customer_id and SUMS among them
+     * @return array<string, mixed>|null null for no such customer of the account
+     */
+    public function customer(string $columns, int $customerId): ?array
+    {
+        $row = "SELECT $columns FROM 202_customers WHERE customer_id = ? AND user_id = ?";
+        if (!$this->mixed) {
+            $row = $this->rows("$row LIMIT 1", 'ii', [$customerId, $this->userId])[0] ?? null;
+
+            return $row === null ? null : $this->stated(LtvNumbers::decimals($row, self::SUMS), []);
+        }
+        $rows = $this->rows(
+            "SELECT c.*, ox.currency AS other_currency, ox.total_revenue AS other_total_revenue,
+                    ox.refunded_amount AS other_refunded_amount, ox.mrr AS other_mrr
+             FROM ($row) c
+             LEFT JOIN (" . $this->otherAmounts(' AND customer_id = ?') . ') ox ON ox.customer_id = c.customer_id',
+            'iiii',
+            [$customerId, $this->userId, $customerId, $customerId]
+        );
+        if ($rows === []) {
+            return null;
+        }
+        $others = [];
+        foreach ($rows as $row) {
+            if ($row['other_currency'] !== null) {
+                $others[] = ['k' => '', 'currency' => $row['other_currency'], 'total_revenue' => $row['other_total_revenue'],
+                    'refunded_amount' => $row['other_refunded_amount'], 'mrr' => $row['other_mrr']];
+            }
+        }
+        $customer = array_diff_key($rows[0], array_flip(['other_currency', 'other_total_revenue', 'other_refunded_amount', 'other_mrr']));
+
+        return $this->split(LtvNumbers::decimals($customer, self::SUMS), $this->listed($others)[''] ?? []);
+    }
+
+    /**
+     * A 202_customers row read whole, as customers() would have answered it.
+     * $others were read by the statement that read $row.
+     *
+     * @param array<string, mixed> $row with SUMS as numbers
      * @param list<array<string, mixed>> $others
      * @return array<string, mixed>
      */
-    public function split(array $row, array $others): array
+    private function split(array $row, array $others): array
     {
         foreach ($others === [] ? [] : self::SUMS as $sum) {
             $units = self::units($row[$sum]) - array_sum(array_map(static fn (array $o): int => self::units($o[$sum]), $others));

@@ -46,8 +46,10 @@ try {
     $conn = new \Prosper202\Database\Connection($db);
     $customersRepo = new \Prosper202\Ltv\MysqlCustomerRepository($conn);
     $subsRepo = new \Prosper202\Ltv\MysqlSubscriptionRepository($conn, $customersRepo);
-    $mrr = (new \Prosper202\Ltv\MysqlLtvRepository($conn))->mrr($userId);
-    $list = $subsRepo->listForUser($userId, $status !== '' ? $status : null, $limit, $offset);
+    [$mrr, $list] = $conn->atOneMoment(static fn (): array => [
+        (new \Prosper202\Ltv\MysqlLtvRepository($conn))->mrr($userId),
+        $subsRepo->listForUser($userId, $status !== '' ? $status : null, $limit, $offset),
+    ]);
 } catch (\Throwable $e) {
     error_log('ltv_subscriptions: ' . $e->getMessage());
     echo '<div class="alert alert-warning">Subscription data is unavailable. '

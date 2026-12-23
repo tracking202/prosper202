@@ -22,8 +22,10 @@ try {
     $conn = new \Prosper202\Database\Connection($db);
     $ltv = new \Prosper202\Ltv\MysqlLtvRepository($conn);
 
-    $summary = $ltv->summary(new \Prosper202\Ltv\LtvQuery($userId));
-    $mrr = $ltv->mrr($userId);
+    [$summary, $mrr] = $conn->atOneMoment(static fn (): array => [
+        $ltv->summary(new \Prosper202\Ltv\LtvQuery($userId)),
+        $ltv->mrr($userId),
+    ]);
 } catch (\Throwable $e) {
     error_log('ltv_snapshot: ' . $e->getMessage());
     return;

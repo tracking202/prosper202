@@ -15,6 +15,7 @@ use Prosper202\Ltv\MysqlCustomerFieldRepository;
 use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Ltv\MysqlEngagementRepository;
 use Prosper202\Ltv\MysqlLtvRepository;
+use Prosper202\Ltv\MysqlRecommendationRepository;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 
 /**
@@ -78,6 +79,7 @@ final class LtvCurrenciesIntegrationTest extends TestCase
             self::$db?->query("DELETE FROM $table WHERE user_id = " . self::USER);
         }
         self::$db?->query('DELETE FROM 202_clicks WHERE user_id = ' . self::USER);
+        self::$db?->query('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
         self::$db?->query('DELETE FROM 202_aff_campaigns WHERE user_id = ' . self::USER);
         self::$db?->query('DELETE FROM 202_click_latest_visits WHERE click_id BETWEEN 607101 AND 607103');
     }
@@ -230,5 +232,217 @@ final class LtvCurrenciesIntegrationTest extends TestCase
         } finally {
             self::$db->query('DELETE FROM 202_revenue_events WHERE user_id = 6072');
         }
+    }
+
+    /** @return array<string, \Closure(Connection): array<mixed>> every LTV read of money, by name */
+    private static function readers(): array
+    {
+        $query = new LtvQuery(self::USER);
+        $ltv = static fn (Connection $c): MysqlLtvRepository => new MysqlLtvRepository($c);
+        $customers = static fn (Connection $c): MysqlCustomerRepository => new MysqlCustomerRepository($c);
+
+        return [
+            'summary' => static fn (Connection $c): array => $ltv($c)->summary($query),
+            'customers' => static fn (Connection $c): array => $ltv($c)->customers($query, 'total_revenue', 'DESC', 10, 0),
+            'breakdown by campaign' => static fn (Connection $c): array => $ltv($c)->breakdown($query, 'campaign', 10, 0),
+            'breakdown by product' => static fn (Connection $c): array => $ltv($c)->breakdown($query, 'product', 10, 0),
+            'cohorts' => static fn (Connection $c): array => $ltv($c)->cohorts(self::USER, 2),
+            'mrr' => static fn (Connection $c): array => $ltv($c)->mrr(self::USER),
+            'prediction' => static fn (Connection $c): array => $ltv($c)->predict($query, 'campaign'),
+            'customer' => static fn (Connection $c): array => (new MysqlCustomerCrmRepository($c, $customers($c), new MysqlCustomerFieldRepository($c)))->get(self::USER, 607101),
+            'companies' => static fn (Connection $c): array => (new MysqlCompanyRepository($c))->listWithRollups(self::USER),
+            'companies by engagement' => static fn (Connection $c): array => (new MysqlEngagementRepository($c))->abmBreakdown(self::USER),
+            'contacts of a company' => static fn (Connection $c): array => (new MysqlEngagementRepository($c))->abmCompanyDetail(self::USER, 'Acme'),
+            'subscriptions' => static fn (Connection $c): array => (new MysqlSubscriptionRepository($c, $customers($c)))->listForUser(self::USER),
+            'offer averages' => static fn (Connection $c): array => (new \ReflectionMethod(MysqlRecommendationRepository::class, 'campaignBaselines'))
+                ->invoke(new MysqlRecommendationRepository($c), self::USER, [607180]),
+        ];
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function readsInParts(): iterable
+    {
+        foreach (array_keys(self::readers()) as $reader) {
+            yield "$reader, one currency until the sale" => [$reader, 'EUR'];
+            yield "$reader, two before it" => [$reader, 'USD'];
+        }
+    }
+
+    /**
+     * Ann pays USD 500 and starts a USD 50 subscription between two
+     * statements of one read: neither is in any of its figures. Read apart,
+     * the account's currencies did not name the dollars and the sums after
+     * them held 500 more euros.
+     *
+     * @dataProvider readsInParts
+     */
+    public function testASaleRecordedWhileTheReadRunsIsInNoneOfIt(string $reader, string $second): void
+    {
+        $this->scenario($second);
+        $this->sale(1, '60', 'EUR');
+        $read = self::readers()[$reader];
+        $before = $read($this->conn);
+        $seen = $this->withASaleBeforeEachStatement($read);
+        self::assertGreaterThan(2, count($seen), 'the read is of several statements');
+        unset($seen[1]); // The snapshot is taken at the first.
+        foreach ($seen as $n => $answer) {
+            self::assertSame($before, $answer, "a sale before statement $n");
+        }
+        self::assertSame($before, $read($this->conn));
+    }
+
+    /**
+     * Where no snapshot can be taken (a caller's own transaction that reads
+     * each statement's moment), a sum and what is taken from it are still of
+     * one: they come from one statement.
+     *
+     * @testWith ["customer"]
+     *           ["subscriptions"]
+     */
+    public function testAStoredSumAndWhatIsTakenFromItAreOneStatement(string $reader): void
+    {
+        $this->scenario();
+        $seen = $this->withASaleBeforeEachStatement(static function (Connection $c) use ($reader): array {
+            $db = $c->writeConnection();
+            $db->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            $db->begin_transaction();
+            try {
+                return self::readers()[$reader]($c);
+            } finally {
+                $db->rollback();
+            }
+        });
+        $dollars = [];
+        foreach ($seen as $n => $answer) {
+            $row = $reader === 'customer' ? $answer : $answer['rows'][0];
+            [$own, $others] = $reader === 'customer' ? [$row['total_revenue'], $row['other_currencies']] : [$row['customer_ltv'], $row['customer_ltv_other_currencies']];
+            self::assertSame(90.0, $own, "a dollar sale before statement $n");
+            $dollars[] = $others[0]['total_revenue'];
+        }
+        self::assertSame([30.0, 530.0], array_values(array_unique(array_reverse($dollars))), 'the sale is seen, and said in dollars');
+    }
+
+    /**
+     * @param \Closure(Connection): array<mixed> $read
+     * @return array<int, array<mixed>> the read's answer with the sale recorded before its nth statement, by n
+     */
+    private function withASaleBeforeEachStatement(\Closure $read): array
+    {
+        $seen = [];
+        for ($n = 1; $n < 60; $n++) {
+            $sold = false;
+            $db = new class (function () use (&$sold): void {
+                $sold = true;
+                self::$db->begin_transaction();
+                $this->sale(2, '500', 'USD');
+                self::$db->query('INSERT INTO 202_subscriptions SET user_id = ' . self::USER . ", customer_id = 607101, external_sub_id = 'mid', amount = 50, currency = 'USD',
+                    status = 'active', mrr = 50, started_at = 1, current_period_start = 1, current_period_end = 2, created_at = 1, updated_at = 1");
+                self::$db->query('UPDATE 202_customers SET mrr = mrr + 50, active_subscription_count = active_subscription_count + 1 WHERE customer_id = 607101');
+                self::$db->commit();
+            }, $n) extends \mysqli {
+                public function __construct(private \Closure $write, private int $before)
+                {
+                    parent::__construct((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+                        (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+                    parent::query("SET SESSION sql_mode = ''");
+                }
+
+                public function prepare(string $query): \mysqli_stmt|false
+                {
+                    if (--$this->before === 0) {
+                        ($this->write)();
+                    }
+
+                    return parent::prepare($query);
+                }
+            };
+            try {
+                $answer = $read(new Connection($db));
+            } finally {
+                $db->close();
+                if ($sold) {
+                    self::$db->query('DELETE FROM 202_revenue_events WHERE event_id = 607902');
+                    self::$db->query('DELETE FROM 202_revenue_line_items WHERE event_id = 607902');
+                    self::$db->query('DELETE FROM 202_conversion_logs WHERE conv_id = 607902');
+                    self::$db->query("DELETE FROM 202_subscriptions WHERE external_sub_id = 'mid' AND user_id = " . self::USER);
+                    self::$db->query('UPDATE 202_customers SET total_revenue = total_revenue - 500, order_count = order_count - 1, mrr = mrr - 50,
+                        active_subscription_count = active_subscription_count - 1 WHERE customer_id = 607101');
+                }
+            }
+            if (!$sold) {
+                return $seen;
+            }
+            $seen[$n] = $answer;
+        }
+        self::fail('the read never ended');
+    }
+
+    /** Ann buys the Book by a conversion, and her rollup holds it, as the writers keep it. */
+    private function sale(int $n, string $amount, string $currency): void
+    {
+        $id = 607900 + $n;
+        $u = self::USER;
+        self::$db->query("INSERT INTO 202_conversion_logs SET conv_id = $id, click_id = 607101, user_id = $u, campaign_id = 607180, transaction_id = 't$n', dedupe_key = 't$n', click_payout = $amount,
+            currency = '$currency', payable = 1, deleted = 0, source = 'postback', conv_time = {$this->now}, click_time = {$this->now}");
+        self::$db->query("INSERT INTO 202_revenue_events SET event_id = $id, user_id = $u, customer_id = 607101, event_type = 'purchase', amount = $amount, currency = '$currency',
+            occurred_at = {$this->now}, source = 'conversion', conv_id = $id, created_at = 1");
+        self::$db->query("INSERT INTO 202_revenue_line_items SET user_id = $u, event_id = $id, product_id = 607170, quantity = 1, amount = $amount, created_at = 1");
+        self::$db->query("UPDATE 202_customers SET total_revenue = total_revenue + $amount, order_count = order_count + 1 WHERE customer_id = 607101");
+    }
+
+    /**
+     * The list pages as it always did: newest change first and, where two
+     * changed together, the later subscription; every filter, page size and
+     * count; with a customer's sums counted once however many of their
+     * subscriptions the page holds, dates that are not set, and a customer
+     * whose row is gone.
+     *
+     * @testWith ["EUR"]
+     *           ["USD"]
+     */
+    public function testTheSubscriptionListKeepsItsOrderItsPagesAndItsCounts(string $second): void
+    {
+        $this->scenario($second);
+        $u = self::USER;
+        foreach ([[607102, 'active', 5, 'NULL'], [607101, 'active', 5, 'NULL'], [607199, 'trialing', 5, 7], [607101, 'canceled', 9, 8], [607103, 'active', 1, 'NULL']] as $i => [$customer, $status, $updated, $canceled]) {
+            self::$db->query("INSERT INTO 202_subscriptions SET user_id = $u, customer_id = $customer, external_sub_id = 'p$i', amount = 1, currency = 'EUR', status = '$status', mrr = 0,
+                started_at = 1, current_period_start = 1, current_period_end = 0, canceled_at = $canceled, created_at = 1, updated_at = $updated");
+        }
+        $list = new MysqlSubscriptionRepository($this->conn, new MysqlCustomerRepository($this->conn));
+        foreach (['', 'active', 'canceled', 'trialing', 'paused'] as $status) {
+            $where = "s.user_id = $u" . ($status === '' ? '' : " AND s.status = '$status'");
+            $plain = self::$db->query("SELECT s.external_sub_id, s.customer_id, s.current_period_end, s.canceled_at, c.first_name FROM 202_subscriptions s
+                LEFT JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
+                WHERE $where ORDER BY s.updated_at DESC, s.subscription_id DESC")->fetch_all(MYSQLI_ASSOC);
+            $columns = array_flip(['external_sub_id', 'customer_id', 'current_period_end', 'canceled_at', 'first_name']);
+            foreach ([1, 2, 3, 50] as $limit) {
+                for ($offset = 0; $offset <= count($plain); $offset += $limit) {
+                    $page = $list->listForUser(self::USER, $status === '' ? null : $status, $limit, $offset);
+                    self::assertSame(count($plain), $page['total']);
+                    self::assertEquals(array_slice($plain, $offset, $limit), array_map(static fn (array $r): array => array_replace($columns, array_intersect_key($r, $columns)), $page['rows']), "$status $limit+$offset");
+                }
+            }
+        }
+        $keys = ['subscription_id', 'external_sub_id', 'plan_name', 'amount', 'currency', 'billing_interval', 'billing_interval_count', 'status', 'mrr', 'started_at',
+            'current_period_end', 'canceled_at', 'customer_id', 'first_name', 'last_name', 'email', 'company', 'customer_ltv', 'customer_ltv_currency'];
+        foreach ($list->listForUser(self::USER)['rows'] as $row) {
+            $paid = $second === 'EUR' ? [] : [['currency' => 'USD', 'total_revenue' => 30.0]];
+            [$ltv, $others] = match ((int) $row['customer_id']) {
+                607101 => [$second === 'EUR' ? 120.0 : 90.0, $paid],
+                607102 => [40.0, []],
+                607103 => [0.0, []],
+                default => [null, []],
+            };
+            self::assertSame([$ltv, $others], [$row['customer_ltv'], $row['customer_ltv_other_currencies'] ?? []]);
+            self::assertSame($others === [] ? $keys : [...$keys, 'customer_ltv_other_currencies'], array_keys($row));
+        }
+    }
+
+    public function testACustomerOfAnotherAccountIsNone(): void
+    {
+        $this->scenario();
+        $crm = new MysqlCustomerCrmRepository($this->conn, new MysqlCustomerRepository($this->conn), new MysqlCustomerFieldRepository($this->conn));
+        self::assertNull($crm->get(self::USER + 1, 607101));
+        self::assertNull($crm->get(self::USER, 607199));
     }
 }

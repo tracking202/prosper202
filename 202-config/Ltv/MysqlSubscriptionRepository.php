@@ -608,40 +608,67 @@ final class MysqlSubscriptionRepository
         }
         $statusWhere = ($status !== null && $status !== '') ? ' AND s.status = ?' : '';
 
-        $sql = 'SELECT s.subscription_id, s.external_sub_id, s.plan_name, s.amount, s.currency,
+        return $this->conn->atOneMoment(fn (): array => $this->listNow($userId, $status, $statusWhere, max(1, $limit), max(0, $offset)));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, total: int} listForUser()'s answer */
+    private function listNow(int $userId, ?string $status, string $statusWhere, int $limit, int $offset): array
+    {
+        $cur = LtvCurrencies::of($this->conn, $userId);
+        // The page first: what its customers paid in other currencies is summed for them alone,
+        // by the statement that reads the stored sum it is taken from.
+        $sql = 'WITH page AS (
+                    SELECT s.subscription_id, s.external_sub_id, s.plan_name, s.amount, s.currency,
+                           s.billing_interval, s.billing_interval_count, s.status, s.mrr,
+                           s.started_at, s.current_period_end, s.canceled_at, s.customer_id, s.user_id, s.updated_at
+                    FROM 202_subscriptions s
+                    WHERE s.user_id = ?' . $statusWhere . '
+                    ORDER BY s.updated_at DESC, s.subscription_id DESC
+                    LIMIT ? OFFSET ?
+                )
+                SELECT s.subscription_id, s.external_sub_id, s.plan_name, s.amount, s.currency,
                        s.billing_interval, s.billing_interval_count, s.status, s.mrr,
                        s.started_at, s.current_period_end, s.canceled_at,
                        s.customer_id, c.first_name, c.last_name, c.email, c.company,
-                       c.total_revenue AS customer_ltv
-                FROM 202_subscriptions s
+                       c.total_revenue AS customer_ltv' . ($cur->mixed() ? ', ox.currency AS other_currency, ox.paid AS other_paid' : '') . '
+                FROM page s' . ($cur->mixed() ? '
+                LEFT JOIN (
+                    SELECT re.customer_id, re.currency, SUM(re.amount) AS paid
+                    FROM (SELECT DISTINCT customer_id, user_id FROM page) ids
+                    INNER JOIN 202_revenue_events re ON re.customer_id = ids.customer_id AND re.user_id = ids.user_id
+                    WHERE ' . $cur->foreign('re') . '
+                    GROUP BY re.customer_id, re.currency
+                ) ox ON ox.customer_id = s.customer_id' : '') . '
                 LEFT JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
-                WHERE s.user_id = ?' . $statusWhere . '
-                ORDER BY s.updated_at DESC, s.subscription_id DESC
-                LIMIT ? OFFSET ?';
+                ORDER BY s.updated_at DESC, s.subscription_id DESC';
         $stmt = $this->conn->prepareRead($sql);
         if ($statusWhere !== '') {
-            $this->conn->bind($stmt, 'isii', [$userId, $status, max(1, $limit), max(0, $offset)]);
+            $this->conn->bind($stmt, 'isii', [$userId, $status, $limit, $offset]);
         } else {
-            $this->conn->bind($stmt, 'iii', [$userId, max(1, $limit), max(0, $offset)]);
+            $this->conn->bind($stmt, 'iii', [$userId, $limit, $offset]);
         }
-        $rows = $this->conn->fetchAll($stmt);
-        $cur = LtvCurrencies::of($this->conn, $userId);
-        $others = $cur->byCustomer(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['customer_id'], $rows))));
+        $rows = $paid = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $id = (int) $row['subscription_id'];
+            if (($row['other_currency'] ?? null) !== null) {
+                $paid[] = ['k' => $id, 'currency' => $row['other_currency'], 'total_revenue' => $row['other_paid']];
+            }
+            unset($row['other_currency'], $row['other_paid']);
+            $rows[$id] ??= $row;
+        }
+        $others = $cur->listed($paid);
         // customer_ltv is null for a subscription whose customer row is gone.
         // It is in the account's currency, the subscription's own amounts in `currency`.
         $rows = array_map(static function (array $row) use ($cur, $others): array {
             $row = LtvNumbers::decimals($row, ['amount', 'mrr', 'customer_ltv']) + ['customer_ltv_currency' => $cur->currency];
-            $paid = array_values(array_filter(
-                array_map(static fn (array $o): array => ['currency' => $o['currency'], 'total_revenue' => $o['total_revenue']], $others[(string) $row['customer_id']] ?? []),
-                static fn (array $o): bool => $o['total_revenue'] !== 0.0
-            ));
+            $paid = $others[(string) $row['subscription_id']] ?? [];
             if ($paid !== [] && $row['customer_ltv'] !== null) {
                 $row['customer_ltv'] = round($row['customer_ltv'] - array_sum(array_column($paid, 'total_revenue')), 5);
                 $row['customer_ltv_other_currencies'] = $paid;
             }
 
             return $row;
-        }, $rows);
+        }, array_values($rows));
 
         $countSql = 'SELECT COUNT(*) AS total FROM 202_subscriptions s WHERE s.user_id = ?' . $statusWhere;
         $countStmt = $this->conn->prepareRead($countSql);
