@@ -245,6 +245,9 @@ func TestJourneysListAsksOnceForASourcesSales(t *testing.T) {
 	if out, _, err := executeCommand("attribution", "journeys", "list", "--touched-by", "ppc_network:2", "-q"); err != nil || strings.TrimSpace(out) != "9" {
 		t.Errorf("-q = %q, %v; want the conversion ids", out, err)
 	}
+	if query.Get("ppc_network_id") != "2" || query.Has("ppc_account_id") {
+		t.Errorf("ppc_network:2 sent %v", *query)
+	}
 
 	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
