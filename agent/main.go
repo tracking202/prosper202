@@ -1,5 +1,5 @@
 // p202-agent looks after a Prosper202 on this server for a control plane it
-// was paired with. It calls out and is never called; it does the six things
+// was paired with. It calls out and is never called; it does the seven things
 // in internal/protocol/job.go and nothing else. See PROTOCOL.md.
 package main
 
@@ -43,6 +43,8 @@ const usage = `p202-agent looks after a Prosper202 on this server for a control 
   p202-agent pair --server=https://... --site=NAME=/full/path   pair this server; the code is read from the terminal
              [--site-user=www-data] [--database=prosper202] [--agent-user=p202-agent]
              [--php=/usr/bin/php] [--key-fingerprint=SHA256]
+  p202-agent pair --server=https://... --whm [--whm-package=NAME]
+                              pair a cPanel server: jobs may make accounts on it, of that package
   p202-agent run [--once]     ask for jobs until stopped
   p202-agent status           what this server is paired with
   p202-agent disable          stop taking jobs; enable starts again
@@ -121,6 +123,8 @@ func (a *app) run(args []string) error {
 		flags.StringVar(&p.agentUser, "agent-user", "p202-agent", "")
 		flags.StringVar(&p.php, "php", "/usr/bin/php", "")
 		flags.StringVar(&p.dbClient, "database-client", "/usr/bin/mysql", "")
+		flags.BoolVar(&p.whm, "whm", false, "")
+		flags.StringVar(&p.plan, "whm-package", "", "")
 		flags.StringVar(&p.fingerprint, "key-fingerprint", "", "")
 		if err := parse(flags, rest); err != nil {
 			return err
@@ -151,7 +155,8 @@ func (a *app) helper() error {
 }
 
 type pairing struct {
-	server, site, siteUser, database, agentUser, php, dbClient, fingerprint string
+	server, site, siteUser, database, agentUser, php, dbClient, fingerprint, plan string
+	whm                                                                           bool
 }
 
 func (a *app) pair(p pairing) error {
@@ -161,9 +166,12 @@ func (a *app) pair(p pairing) error {
 		}
 		return errors.New("this server is paired already; run revoke first to pair it with another")
 	}
-	name, path, ok := strings.Cut(p.site, "=")
-	if !ok {
+	name, path, named := strings.Cut(p.site, "=")
+	if !named && (p.site != "" || !p.whm) {
 		return usageError{errors.New("--site=NAME=/full/path names the site to look after")}
+	}
+	if p.plan != "" && !p.whm {
+		return usageError{errors.New("--whm-package goes with --whm")}
 	}
 	if err := host.CheckServer(p.server); err != nil {
 		return usageError{err}
@@ -175,7 +183,19 @@ func (a *app) pair(p pairing) error {
 	trust := host.Trust{
 		Server: p.server, Host: "not-paired-yet", PHP: p.php, DBClient: p.dbClient, Releases: releases, Machine: machine,
 		Bootstrap: a.root + "/usr/local/lib/p202-agent/p202-bootstrap",
-		Sites:     map[string]host.Site{name: {Path: path, User: p.siteUser, Database: p.database}},
+		Sites:     map[string]host.Site{},
+	}
+	scope := []string{}
+	if named {
+		trust.Sites[name] = host.Site{Path: path, User: p.siteUser, Database: p.database}
+		scope = append(scope, "on the site "+name+" at "+path)
+	}
+	if p.whm {
+		trust.WHM = &host.WHM{Package: p.plan}
+		if _, err := os.Stat(filepath.Join(a.paths.CPanel, "bin/whmapi1")); err != nil {
+			return fmt.Errorf("--whm is for a cPanel server, and this is none: %w", err)
+		}
+		scope = append(scope, "in cPanel accounts it asks for")
 	}
 	ctx := context.Background()
 	client := host.Client{Server: p.server, Now: time.Now, HTTP: host.NewHTTP()}
@@ -224,14 +244,16 @@ func (a *app) pair(p pairing) error {
 	if err := a.giveState(p.agentUser); err != nil {
 		return err
 	}
-	return a.say("Paired with %s as %s. It may ask for: %s, on the site %s at %s.",
-		p.server, trust.Host, operations(), name, path)
+	return a.say("Paired with %s as %s. It may ask for: %s, %s.",
+		p.server, trust.Host, operations(p.whm), strings.Join(scope, " and "))
 }
 
-func operations() string {
-	names := make([]string, len(protocol.Operations))
-	for i, operation := range protocol.Operations {
-		names[i] = string(operation)
+func operations(whm bool) string {
+	var names []string
+	for _, operation := range protocol.Operations {
+		if whm || operation != protocol.Provision {
+			names = append(names, string(operation))
+		}
 	}
 	return strings.Join(names, ", ")
 }
@@ -324,6 +346,9 @@ func (a *app) status() error {
 		if err := a.say("Site %s: %s, as %s, database %s", name, site.Path, site.User, site.Database); err != nil {
 			return err
 		}
+	}
+	if trust.WHM != nil {
+		return a.say("May make cPanel accounts here; root finds their sites in %s", filepath.Join(a.paths.Boundary, "tenants"))
 	}
 	return nil
 }

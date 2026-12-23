@@ -1,0 +1,2 @@
+# 58NA
+-- New: on a cPanel server the host agent can make a customer's account. Paired with `--whm`, it takes a seventh signed job, `provision`: it makes or finds the cPanel account with the server's own `whmapi1` and `uapi` (no API token), makes the database, unpacks the release and installs it as that account, and answers with the customer's one-time claim link. The same job sent again changes nothing, and a job that fails takes back what it made. `agent/PROTOCOL.md` has the fields. It has run against stand-ins for cPanel's commands, not yet on a real cPanel server.

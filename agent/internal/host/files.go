@@ -23,7 +23,9 @@ import (
 type Paths struct {
 	Trust    string // root's; the agent reads it
 	State    string // the agent's: its key, its audit log, results not delivered yet
-	Boundary string // root's: what the helper has seen, its audit log
+	Boundary string // root's: what the helper has seen, its audit log, the tenants it made
+	CPanel   string // cPanel's own directory
+	EasyPHP  string // the PHP versions cPanel installs
 }
 
 // Under is the layout below root, which is "" on a server.
@@ -32,6 +34,8 @@ func Under(root string) Paths {
 		Trust:    root + "/etc/p202-agent",
 		State:    root + "/var/lib/p202-agent",
 		Boundary: root + "/var/lib/p202-agent-helper",
+		CPanel:   root + "/usr/local/cpanel",
+		EasyPHP:  root + "/opt/cpanel",
 	}
 }
 
@@ -43,6 +47,13 @@ type Site struct {
 	Path     string `json:"path"`
 	User     string `json:"user"`     // the web server's, which owns the files
 	Database string `json:"database"` // the database and the user made for it
+	// PHP is a cPanel account's, whose version is its domain's. "" is Trust.PHP.
+	PHP string `json:"php,omitempty"`
+}
+
+// WHM lets provision jobs make cPanel accounts here.
+type WHM struct {
+	Package string `json:"package,omitempty"` // the plan a new account gets; "" is WHM's own default
 }
 
 // Trust is everything a job is checked against. Only root writes it.
@@ -58,11 +69,13 @@ type Trust struct {
 	Poll      int             `json:"poll_seconds"`
 	// Machine tells a copy of the disk from the host that was paired.
 	Machine string `json:"machine"`
+	WHM     *WHM   `json:"whm,omitempty"`
 }
 
 var (
 	userPattern     = regexp.MustCompile(`\A[a-z_][a-z0-9_-]{0,31}\z`)
 	databasePattern = regexp.MustCompile(`\A[a-z0-9_]{1,32}\z`)
+	packagePattern  = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\z`)
 	pathPattern     = regexp.MustCompile(`\A(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\z`)
 )
 
@@ -90,18 +103,22 @@ func (t Trust) Check() error {
 			return fmt.Errorf("%s is not a plain full path: %q", name, path)
 		}
 	}
-	if len(t.Sites) == 0 {
+	if len(t.Sites) == 0 && t.WHM == nil {
 		return errors.New("no site is named")
 	}
+	if t.WHM != nil && t.WHM.Package != "" && !packagePattern.MatchString(t.WHM.Package) {
+		return fmt.Errorf("%q is not a package name", t.WHM.Package)
+	}
 	for name, site := range t.Sites {
-		if err := site.check(name); err != nil {
+		if err := site.Check(name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s Site) check(name string) error {
+// Check refuses a site the helper could not use safely.
+func (s Site) Check(name string) error {
 	switch {
 	case !protocol.IsSite(name):
 		return fmt.Errorf("%q is not a site name: use lowercase letters, digits and hyphens", name)
@@ -111,6 +128,8 @@ func (s Site) check(name string) error {
 		return fmt.Errorf("site %s: %q is not a user a site may run as", name, s.User)
 	case !databasePattern.MatchString(s.Database) || s.Database == "root" || s.Database == "mysql":
 		return fmt.Errorf("site %s: %q is not a name for its database and user", name, s.Database)
+	case s.PHP != "" && !pathPattern.MatchString(s.PHP):
+		return fmt.Errorf("site %s: %q is not a plain full path", name, s.PHP)
 	}
 	return nil
 }

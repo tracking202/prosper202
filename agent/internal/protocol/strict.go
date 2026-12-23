@@ -74,6 +74,11 @@ func (o *Object) take(key string, into any) error {
 	return nil
 }
 
+func (o *Object) has(key string) bool {
+	_, ok := o.fields[key]
+	return ok
+}
+
 // String takes a required string.
 func (o *Object) String(key string) (string, error) {
 	var value string
