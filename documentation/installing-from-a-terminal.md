@@ -132,6 +132,12 @@ claim link out of what you paste.
 conversions to Meta's Conversions API. It does not sign in to the ad account,
 read its spend or change its ads.
 
+## On a hosting platform
+
+`build/one-click/` in the repository has templates for Docker, DigitalOcean,
+Hetzner, Render and Railway, and says what each was checked with. They are not
+in the platforms' marketplaces yet.
+
 ## For programs: `--json`
 
 With `--json`, stdout holds one line, whatever happens:
@@ -142,6 +148,7 @@ With `--json`, stdout holds one line, whatever happens:
 ```
 
 - `status` is `done`, `already`, `skipped`, `unconfirmed` or `failed`.
+- `verify` also answers `first_click_at`: null until the install tracks a click.
 - `complete` is false when something failed or is `unconfirmed`.
 - A failure adds `error` with `step`, `message` and `hint`.
 - `claim_url` and `claim_code` let whoever holds them create the owner's

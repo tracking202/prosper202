@@ -170,7 +170,7 @@ final class ContainerInstall
 
     private function siteUrl(): string
     {
-        foreach (['P202_PUBLIC_ORIGIN', 'SERVICE_URL_WEB'] as $name) {
+        foreach (['P202_PUBLIC_ORIGIN', 'SERVICE_URL_WEB', 'RENDER_EXTERNAL_URL'] as $name) {
             $url = rtrim($this->env($name), '/');
             if (preg_match('#\Ahttps?://[^\s\#?]+\z#', $url) === 1) {
                 return $url;

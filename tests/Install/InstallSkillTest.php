@@ -16,6 +16,10 @@ final class InstallSkillTest extends TestCase
     private const SHOWN_IN = [
         '.claude/skills/install-prosper202/SKILL.md',
         'documentation/installing-from-a-terminal.md',
+        'build/one-click/README.md',
+        'build/one-click/server/setup.sh',
+        'build/one-click/server/finish.sh',
+        'build/scripts/cron-loop.sh',
     ];
 
     public function testTheInstallerCommandsShownAreTheInstallers(): void
@@ -38,7 +42,7 @@ final class InstallSkillTest extends TestCase
 
         $checked = 0;
         foreach (self::SHOWN_IN as $file) {
-            $text = str_replace("\\\n", ' ', (string) file_get_contents("{$root}/{$file}"));
+            $text = str_replace(["\\\n", 'p202-install"'], [' ', 'p202-install'], (string) file_get_contents("{$root}/{$file}"));
             preg_match_all('#bin/p202-install ([^\n`]+)#', $text, $shown);
             foreach ($shown[1] as $line) {
                 $words = preg_split('/\s+/', trim($line)) ?: [];

@@ -51,5 +51,17 @@ if [ -n "${P202_BASE_PATH:-}" ]; then
     fi
 fi
 
+# A platform with one container and one volume for the whole site (build/one-click):
+# the volume starts empty and root-owned, and the scheduled jobs run here.
+if [ "${P202_ONE_CONTAINER:-}" = "1" ]; then
+    for directory in "${P202_SERVER_STATE_DIR:-}" "${P202_GEO_DIR:-}" "${P202_EXPORT_DIR:-}"; do
+        if [ -n "$directory" ]; then
+            install -d -o www-data -g www-data -m 0750 "$directory"
+        fi
+    done
+    setpriv --reuid=www-data --regid=www-data --init-groups \
+        bash /usr/local/lib/prosper202/cron-loop.sh "$(pwd)" &
+fi
+
 # Execute the main command (Apache)
 exec "$@"

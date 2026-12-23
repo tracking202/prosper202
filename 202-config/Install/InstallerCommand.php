@@ -197,6 +197,7 @@ final class InstallerCommand
             return;
         }
         $check->version((string) \PROSPER202::prosper202_version());
+        $check->firstClick($db);
         $schedule = new CronSchedule($this->root, $owner);
         try {
             $mark = $schedule->installedMark();

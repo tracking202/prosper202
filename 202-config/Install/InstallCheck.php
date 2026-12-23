@@ -66,6 +66,22 @@ final readonly class InstallCheck
         return $state;
     }
 
+    /** An install is in use from here on; until then it only runs. */
+    public function firstClick(\mysqli $db): void
+    {
+        $result = DatabaseLogin::run(
+            $db,
+            'first-click',
+            'SELECT click_time FROM 202_clicks ORDER BY click_id LIMIT 1',
+            'Reading the first click'
+        );
+        $row = $result instanceof \mysqli_result ? $result->fetch_assoc() : null;
+        $this->report->set(
+            'first_click_at',
+            is_array($row) ? gmdate('Y-m-d\TH:i:s\Z', (int) $row['click_time']) : null
+        );
+    }
+
     /** The runs another scheduler makes, which 202-cronjobs/index.php records once there is an account. */
     public function recordedCron(\mysqli $db, int $now, int $waitSeconds): void
     {

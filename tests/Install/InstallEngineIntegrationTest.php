@@ -195,6 +195,19 @@ final class InstallEngineIntegrationTest extends TestCase
         self::assertSame(1, $this->cli(['invite'], [])['exit'], 'an install with an owner is not claimed again');
         self::assertSame($config, file_get_contents($this->directory . '/202-config.php'));
 
+        $unused = $this->cli(['verify', '--cron-wait=0'], [])['json'];
+        self::assertArrayHasKey('first_click_at', $unused);
+        self::assertNull($unused['first_click_at']);
+        foreach ([7 => 1700003600, 3 => 1700000000] as $id => $time) {
+            self::assertTrue($this->admin->query(
+                "INSERT INTO `{$this->name}`.`202_clicks` (click_id, click_time) VALUES ({$id}, {$time})"
+            ), $this->admin->error);
+        }
+        self::assertSame(
+            '2023-11-14T22:13:20Z',
+            $this->cli(['verify', '--cron-wait=0'], [])['json']['first_click_at']
+        );
+
         self::assertTrue(unlink($this->directory . '/202-config.php'));
         $second = $this->cli(['install', ...$options], $given);
         self::assertSame(1, $second['exit']);
