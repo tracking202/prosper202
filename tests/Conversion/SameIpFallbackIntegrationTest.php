@@ -41,6 +41,7 @@ final class SameIpFallbackIntegrationTest extends TestCase
     private const FUNCTIONS = [
         'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
         'p202MayRecogniseVisitor', 'p202VisitorMayBeInEu',
+        'p202InstallPrivacy', 'p202PrivacySwitches', 'p202AddressMasked', 'p202CookiesAllowed',
     ];
 
     private static ?\mysqli $db = null;
@@ -311,7 +312,7 @@ final class SameIpFallbackIntegrationTest extends TestCase
         try {
             self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON, $capture), $get));
             self::assertFalse(p202MayRecogniseVisitor($get, $capture), 'and the p202vid cookie is withheld');
-            $found = \Prosper202\Click\LastClickFromAddress::find(self::$conn, p202StoredVisitorIp(), self::ON, 0, !trackingEnabled());
+            $found = \Prosper202\Click\LastClickFromAddress::find(self::$conn, p202StoredVisitorIp(), self::ON, 0, p202AddressMasked());
             self::assertSame($lookupAlone, $found['click_id'] ?? null, 'the lookup alone would have credited it');
         } finally {
             self::q(sprintf("UPDATE 202_users_pref SET user_pref_privacy = 'disabled' WHERE user_id = %d", self::ON));

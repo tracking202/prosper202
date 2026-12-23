@@ -42,7 +42,7 @@ final class LastClickFromAddress
     /**
      * The visitor's most recent click for $userId since $since (a unix time),
      * or null when there is none. $masked says $address is a masked one
-     * (p202StoredVisitorIp() under privacy: pass !trackingEnabled()); then a
+     * (p202StoredVisitorIp() under privacy: pass p202AddressMasked()); then a
      * click is answered only when it is the one click in the window. Its
      * ppc_account_id is its first visit's (FirstVisit), the traffic source a
      * re-click keeps (rows written before it did carry the link's), even when

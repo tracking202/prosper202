@@ -41,6 +41,8 @@ var dailyEmailHours = func() []string {
 	return out
 }()
 
+var privacySettings = []string{"disabled", "eu", "all"}
+
 var prefFlags = []prefFlag{
 	// Personal settings
 	{name: "user_tracking_domain", desc: "Domain tracking links are built on, e.g. track.example.com (\"\" uses this install's own)", clear: true},
@@ -48,7 +50,10 @@ var prefFlags = []prefFlag{
 	{name: "user_keyword_searched_or_bidded", desc: "Keyword to record: the one searched or the one bid on", values: []string{"searched", "bidded"}},
 	{name: "user_pref_referer_data", desc: "Referer to record: the browser's, or the t202ref link parameter", values: []string{"browser", "t202ref"}},
 	{name: "user_pref_dynamic_bid", desc: "Click cost: 0 from the tracker's setup, 1 from the t202b link parameter (0 to 99.99; any other bid costs the tracker's)", values: binaryValues},
-	{name: "user_pref_privacy", desc: "Privacy mode: disabled, eu (European traffic only) or all traffic", values: []string{"disabled", "eu", "all"}},
+	{name: "user_pref_privacy", desc: "Every privacy switch at once: disabled, eu (European traffic only) or all traffic", values: privacySettings},
+	{name: "user_pref_privacy_masking", desc: "Whose IP address is stored shortened: disabled (nobody's), eu or all", values: privacySettings},
+	{name: "user_pref_privacy_cookies", desc: "Who gets no tracking cookies, whatever they answer: disabled (nobody), eu or all", values: privacySettings},
+	{name: "user_pref_privacy_consent", desc: "Who is linked only after a yes, and never sent to destinations: disabled (nobody), eu or all", values: privacySettings},
 	{name: "user_pref_consent_banner", desc: "Landing pages show a consent banner to visitors the privacy mode holds back: 1 on, 0 off (they stay unlinked unless your own consent tool or p202.consent(true) says yes)", values: binaryValues},
 	{name: "user_pref_consent_tools", desc: "Landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool: 1 on, 0 off", values: binaryValues},
 	{name: "user_consent_title", desc: "Consent banner title, at most 80 characters (\"\" the default wording)", clear: true},

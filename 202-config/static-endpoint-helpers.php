@@ -273,7 +273,7 @@ if (!function_exists('p202ConversionPixelTokens')) {
 if (!function_exists('p202ConversionMayTrack')) {
     /**
      * Whether this conversion request's visitor may be sent the click's
-     * Meta Purchase: the privacy setting in force (trackingEnabled(), after
+     * Meta Purchase: the privacy switches in force (p202CookiesAllowed(), after
      * p202ApplyOwnerPrivacy()), p202_consent and the click's campaign
      * (TrafficSourcePixels::visitorMayBeTracked()).
      *
@@ -281,11 +281,11 @@ if (!function_exists('p202ConversionMayTrack')) {
      */
     function p202ConversionMayTrack(mysqli $db, int $clickId, array $get): bool
     {
-        return function_exists('trackingEnabled')
+        return function_exists('p202CookiesAllowed')
             && \Prosper202\Conversion\TrafficSourcePixels::visitorMayBeTracked(
                 new \Prosper202\Database\Connection($db),
                 $clickId,
-                trackingEnabled(),
+                p202CookiesAllowed($get),
                 $get
             );
     }
@@ -464,7 +464,7 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
      *
      * @param array<string,mixed> $get The beacon's $_GET (carries c1-c4/cust).
      * @param bool $cookiesAllowed false for a visitor the privacy setting
-     *        holds back (trackingEnabled()): the engagement is still stamped,
+     *        holds back (p202CookiesAllowed()): the engagement is still stamped,
      *        and no token is minted, since no cookie may carry it. It was
      *        minted and set under every setting.
      */
@@ -1263,7 +1263,7 @@ if (!function_exists('p202SameIpFallbackClick')) {
             p202StoredVisitorIp(),
             $account['user_id'],
             time() - \Prosper202\Conversion\SameIpFallback::LOOKBACK,
-            !trackingEnabled()
+            p202AddressMasked()
         );
     }
 }

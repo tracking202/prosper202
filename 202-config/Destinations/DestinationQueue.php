@@ -23,6 +23,7 @@ use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\SignalType;
 use Prosper202\Http\EuropeanVisitor;
+use Prosper202\Http\PrivacyPurpose;
 use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Notifications\NotificationOutbox;
@@ -972,7 +973,7 @@ final class DestinationQueue
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
         }
-        if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
+        if (PrivacySetting::forPurpose($this->conn, $userId, PrivacyPurpose::Consent) === 'all') {
             return ['withheld', new SendResult(false, false, null, self::PRIVACY_ALL)];
         }
         if ($style === CorrectingDestination::RESTATE) {
@@ -1354,7 +1355,7 @@ final class DestinationQueue
     /** @param array<string, mixed> $settings */
     private function privacyRefusal(int $userId, string $ip, bool $takesConsent, array $settings, bool $current = false): ?string
     {
-        $setting = PrivacySetting::forAccount($this->conn, $userId, $current);
+        $setting = PrivacySetting::forPurpose($this->conn, $userId, PrivacyPurpose::Consent, $current);
         if ($setting === 'all') {
             return self::PRIVACY_ALL;
         }

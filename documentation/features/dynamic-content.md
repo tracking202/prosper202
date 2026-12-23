@@ -36,7 +36,7 @@ Welcome, reader from <span name="t202Country" t202Default="your country">your co
 |---|---|
 | `t202Country`, `t202CountryCode`, `t202Region`, `t202City`, `t202Postal` | Where the visitor is (GeoIP) |
 | `t202Browser`, `t202OS`, `t202Device`, `t202ISP` | The visitor's browser, system, device and ISP |
-| `t202IP` | The visitor's IP address, only when your privacy setting tracks this visitor in full and the visitor has not refused tracking |
+| `t202IP` | The visitor's IP address, only when your privacy setting does not shorten this visitor's address and the visitor has not refused tracking |
 | `t202DayOfWeek`, `t202DayOfWeekShort`, `t202MonthOfYear`, `t202MonthOfYearShort`, `t202DayOfMonth`, `t202Year`, `t202YearShort` | Today, in your account's time zone (`Tuesday`, `Tue`, `November`, `Nov`, `3`, `2026`, `26`) |
 | `t202kw` / `t202Kw`, `t202c1`…`t202c4` / `t202C1`…`t202C4` | The page URL's `t202kw` and `c1`–`c4` |
 | `t202utm_source`… / `t202Utm_source`… | The page URL's `utm_source`, `utm_medium`, `utm_term`, `utm_content`, `utm_campaign` |

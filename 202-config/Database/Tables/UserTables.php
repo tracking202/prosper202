@@ -95,6 +95,10 @@ final class UserTables
      * 1.9.78 -> 1.9.79 rung sets on an upgraded table; an account made
      * before keeps what it had ('disabled', the default until then).
      *
+     * user_pref_privacy_masking, _cookies and _consent (1.9.83) are that
+     * setting split by purpose, NULL following user_pref_privacy, which is
+     * kept as the strictest of the three (Prosper202\Http\PrivacySwitches).
+     *
      * user_pref_same_ip_fallback's DEFAULT, off, is a new account's: an
      * account made from 1.9.79 on credits no conversion by address until it
      * turns the guess on (Prosper202\Conversion\SameIpFallback). The 1.9.78
@@ -155,6 +159,9 @@ final class UserTables
                 `user_cpc_or_cpv` char(3) NOT NULL DEFAULT 'cpc',
                 `user_keyword_searched_or_bidded` varchar(255) NOT NULL DEFAULT 'searched',
                 `user_pref_privacy` varchar(100) NOT NULL DEFAULT 'eu',
+                `user_pref_privacy_masking` varchar(8) DEFAULT NULL,
+                `user_pref_privacy_cookies` varchar(8) DEFAULT NULL,
+                `user_pref_privacy_consent` varchar(8) DEFAULT NULL,
                 `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '1',
                 `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1',
                 `user_consent_title` varchar(80) NOT NULL DEFAULT '',

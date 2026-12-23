@@ -32121,6 +32121,13 @@ components:
           type: string
         user_pref_cloak_referer:
           type: string
+        user_pref_privacy:
+          type: string
+          enum: [disabled, eu, all]
+          description: The strictest of the three privacy switches.
+        user_pref_privacy_masking: {type: string, enum: [disabled, eu, all], description: Whose address is stored masked.}
+        user_pref_privacy_cookies: {type: string, enum: [disabled, eu, all], description: Who is set no tracking cookie.}
+        user_pref_privacy_consent: {type: string, enum: [disabled, eu, all], description: Who must say yes before anything links them.}
         user_pref_same_ip_fallback:
           type: integer
           enum: [0, 1]
@@ -32194,13 +32201,30 @@ components:
           type: string
           enum: [disabled, eu, all]
           description: >-
-            Which visitors get no tracking cookies and a masked address
-            (disabled nobody, eu those GeoIP does not place outside Europe,
-            all everyone). Such a visitor is linked by nothing (no landing
-            page id, no signed customer id) until they say yes on the page
-            (p202.consent(true), the consent banner, or the page's consent
-            tool). An account made from 1.9.79 on starts at eu; one made
-            before keeps what it had.
+            The three privacy switches below at once (disabled nobody, eu those
+            GeoIP does not place outside Europe, all everyone). Sent alone it
+            sets all three. Sent with a switch it is the value GET gave, or the
+            strictest the switches come to, or refused with 422. GET answers
+            the strictest of the three. An account made from 1.9.79 on starts
+            at eu; one made before keeps what it had.
+        user_pref_privacy_masking:
+          type: string
+          enum: [disabled, eu, all]
+          description: >-
+            Whose address is stored masked (an IPv4 /24, an IPv6 /48). A switch
+            not sent keeps its setting.
+        user_pref_privacy_cookies:
+          type: string
+          enum: [disabled, eu, all]
+          description: Who is set no tracking cookie, whatever they answer.
+        user_pref_privacy_consent:
+          type: string
+          enum: [disabled, eu, all]
+          description: >-
+            Who must say yes on the page (p202.consent(true), the consent
+            banner, or the page's consent tool) before anything links them (a
+            cookie, the landing page id, a signed customer id). Destinations
+            follow it too.
         user_pref_consent_banner:
           type: integer
           enum: [0, 1]

@@ -311,7 +311,8 @@ $currentUserEmail = isset($user_row['user_email']) ? (string)$user_row['user_ema
 $accountShownColumns = [
     'profile' => $canPersonal
         ? ['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_pref_referer_data',
-            'user_pref_dynamic_bid', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params',
+            'user_pref_dynamic_bid', 'user_pref_privacy', ...\Prosper202\Http\PrivacyPurpose::columns(),
+            'user_pref_same_ip_fallback', 'user_pref_click_id_params',
             'user_pref_cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']
         : ['user_email'],
     'account_currency' => ['user_account_currency'],
@@ -361,8 +362,14 @@ $keywordChoices = ['searched' => 'Pickup Searched Keyword', 'bidded' => 'Pickup 
 $bidChoices = ['0' => 'Pickup Bid from setup data', '1' => 'Pickup Bid dynamically from t202b variable'];
 $refererChoices = ['browser' => 'Pickup Referer from browser', 't202ref' => 'Pickup Referer from t202ref variable'];
 $privacyChoices = ['disabled' => 'Disabled', 'eu' => 'Enabled for European Traffic', 'all' => 'Enabled for All Traffic'];
-$privacyHelp = 'Which visitors get no tracking cookies and a masked address. European traffic is anyone'
-    . ' the location lookup does not place outside Europe.';
+/** The privacy switches, column => [label, what it does]; each takes $privacyChoices. */
+$privacySwitches = [
+    'user_pref_privacy_masking' => ['Shorten IP addresses', 'Stores 203.0.113.0 in place of 203.0.113.7.'],
+    'user_pref_privacy_cookies' => ['No tracking cookies', 'Sets none, whatever the visitor answers.'],
+    'user_pref_privacy_consent' => ['Ask for consent first', 'No cookie and no link to other visits until the'
+        . ' visitor says yes. Destinations are sent nothing about them.'],
+];
+$privacyHelp = 'European traffic is anyone the location lookup does not place outside Europe.';
 $sameIpChoices = ['0' => 'Off: only a subid or a cookie finds the click', '1' => 'On: guess the click from the IP address'];
 $sameIpHelp = 'When a pixel names no click, credit your latest click from the visitor\'s IP address in the last 30'
     . ' days. A guess: on iPhones (iCloud Private Relay) and mobile networks many visitors share an address. Never'
@@ -512,9 +519,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			if (!array_key_exists((string)($_POST['user_bid'] ?? ''), $bidChoices)) {
 				$error['user_bid'] = 'You must select your cost data preference.';
 			}
-			if (!array_key_exists((string)($_POST['user_pref_privacy'] ?? ''), $privacyChoices)) {
-				$error['user_pref_privacy'] = 'You must select your privacy setting.';
-			}
+            // A page opened before 1.9.83 posts the one setting, which sets every switch.
+            $privacyFields = array_intersect_key($_POST, $privacySwitches) === []
+                ? ['user_pref_privacy']
+                : array_keys($privacySwitches);
+            $postedPrivacy = [];
+            foreach ($privacyFields as $privacyField) {
+                $postedPrivacy[$privacyField] = $_POST[$privacyField] ?? null;
+                if (!in_array($postedPrivacy[$privacyField], \Prosper202\Http\PrivacySetting::SETTINGS, true)) {
+                    $error[$privacyField] = 'You must select your privacy setting.';
+                }
+            }
 			if (!array_key_exists((string)($_POST['user_pref_same_ip_fallback'] ?? ''), $sameIpChoices)) {
 				$error['user_pref_same_ip_fallback'] = 'Choose whether a pixel may guess the click from the IP address.';
 			}
@@ -548,7 +563,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$mysql['user_pref_ad_settings'] = $db->real_escape_string((string)$_POST['user_pref_ad_settings']);
 				$mysql['user_pref_dynamic_bid'] = $db->real_escape_string((string)$_POST['user_bid']);
 				$mysql['user_tracking_domain'] = $db->real_escape_string(trim((string)($_POST['user_tracking_domain'] ?? '')));
-				$mysql['user_pref_privacy'] = $db->real_escape_string((string)$_POST['user_pref_privacy']);
 
 				// cache_time is written only when the form sends it. No form
 				// on this page has sent user_cached_reports for several
@@ -566,7 +580,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					'user_pref_cloak_referer' => (string)$_POST['cloak_referer'],
 					'user_pref_dynamic_bid' => (int)$_POST['user_bid'],
 					'user_pref_ad_settings' => (string)$_POST['user_pref_ad_settings'],
-					'user_pref_privacy' => (string)$_POST['user_pref_privacy'],
+                    ...\Prosper202\Http\PrivacySwitches::uniform('disabled')->changedBy($postedPrivacy)->columns(),
 					'user_pref_same_ip_fallback' => (string)$_POST['user_pref_same_ip_fallback'] === '1' ? 1 : 0,
 				];
                 if ($clickIdParams !== null) {
@@ -715,7 +729,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			$pageFlashes[] = ['kind' => 'bad', 'text' => $consentRefused];
 		}
 		$profileErrors = $error;
-		foreach (['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain'] as $profileField) {
+		foreach (['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_bid', 'user_referer', ...array_keys($privacySwitches), 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain'] as $profileField) {
 			if (isset($_POST[$profileField])) {
 				$profileForm[$profileField] = (string)$_POST[$profileField];
 			}
@@ -1307,7 +1321,8 @@ if (!\Prosper202\Report\AccountZone::isZone($currentTimezone)) {
 	array_unshift($timezoneOptions, $currentTimezone);
 }
 
-$profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
+$profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', ...array_keys($privacySwitches), 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
+$privacyStored = \Prosper202\Http\PrivacySwitches::fromRow($user_row)->columns();
 
 template_top('Personal Settings');
 ?>
@@ -1437,14 +1452,23 @@ echo p202_account_render_flashes($extraFlashes);
 										<div class="form-text">Where a click's referring page is read from.</div>
 										<?php echo p202_account_field_error($profileErrors, 'user_referer'); ?>
 									</div>
-									<div class="col-md-6">
-										<label class="form-label" for="user_pref_privacy">GDPR &amp; privacy</label>
-										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_privacy'); ?>" name="user_pref_privacy" id="user_pref_privacy">
-											<?php echo $renderOptions($privacyChoices, $profileValue('user_pref_privacy', 'user_pref_privacy')); ?>
-										</select>
-										<div class="form-text"><?php echo $e($privacyHelp); ?></div>
-										<?php echo p202_account_field_error($profileErrors, 'user_pref_privacy'); ?>
-									</div>
+                                    <fieldset class="col-12" id="user_pref_privacy">
+                                        <legend class="form-label fs-6">GDPR &amp; privacy</legend>
+                                        <div class="row g-3">
+                                            <?php foreach ($privacySwitches as $privacyColumn => [$privacyLabel, $privacyDoes]) { ?>
+                                                <div class="col-md-4">
+                                                    <label class="form-label" for="<?php echo $e($privacyColumn); ?>"><?php echo $e($privacyLabel); ?></label>
+                                                    <select class="form-select<?php echo p202_account_invalid($profileErrors, $privacyColumn); ?>" name="<?php echo $e($privacyColumn); ?>" id="<?php echo $e($privacyColumn); ?>">
+                                                        <?php echo $renderOptions($privacyChoices, $profileForm[$privacyColumn] ?? $privacyStored[$privacyColumn]); ?>
+                                                    </select>
+                                                    <div class="form-text"><?php echo $e($privacyDoes); ?></div>
+                                                    <?php echo p202_account_field_error($profileErrors, $privacyColumn); ?>
+                                                </div>
+                                            <?php } ?>
+                                        </div>
+                                        <div class="form-text"><?php echo $e($privacyHelp); ?></div>
+                                        <?php echo p202_account_field_error($profileErrors, 'user_pref_privacy'); ?>
+                                    </fieldset>
 									<div class="col-md-6">
 										<label class="form-label" for="user_pref_same_ip_fallback">Match conversions by IP address</label>
 										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_same_ip_fallback'); ?>" name="user_pref_same_ip_fallback" id="user_pref_same_ip_fallback">

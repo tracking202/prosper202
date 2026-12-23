@@ -177,7 +177,7 @@ final class IpqsScoring
     {
         $now = ($this->clock)();
         $counts = ['clicks' => 0, 'filtered' => 0, 'held' => 0, 'failed' => 0];
-        if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
+        if (PrivacySetting::switches($this->conn, $userId)->addressSharing() === 'all') {
             return $counts;
         }
         [$cursorTime, $cursorId, $failures] = $this->progress($userId);

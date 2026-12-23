@@ -244,7 +244,7 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   conversion files leave it out: a guess would teach the platform's bidding
   the wrong clicks.
 - **A visitor who may be in Europe is sent only when two things
-  hold**: your privacy setting is `disabled`, and the destination states
+  hold**: your privacy setting's consent switch is `disabled`, and the destination states
   both consent signals (`ad_user_data` and `ad_personalization`) as
   `granted`. Under `eu`, the default for new accounts, stating consent
   sends none of them. GeoIP decides from the click's address; an address
@@ -256,8 +256,8 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   per-event `opt_out` is about personalisation only), so a visitor who may
   be in the EEA, the UK or Switzerland is never sent to them, whatever the
   setting.
-- **Your privacy setting** (Personal settings, the same setting that masks
-  addresses and drops cookies) applies on top: `all` sends no visitor; `eu`
+- **Your privacy setting's consent switch** (Personal settings, *Ask for
+  consent first*, `user_pref_privacy_consent`) applies on top: `all` sends no visitor; `eu`
   (the default for new accounts) sends only visitors placed outside Europe
   and the EU. The strictest of the install's and the account's setting
   applies.

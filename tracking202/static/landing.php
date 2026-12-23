@@ -131,12 +131,12 @@ if ($t202LandingPageId !== null) {
 }
 
 // 1.9.56's other segments. The visitor's IP only when the page's account's
-// privacy setting tracks this visitor in full; dates in that account's zone.
+// masking switch leaves this visitor's whole; dates in that account's zone.
 $t202ServerData['t202IP'] = '';
 $p202PageOwner = isset($identityRow) ? (int) ($identityRow['page_user_id'] ?? 0) : 0;
 if ($p202PageOwner > 0) {
     p202ApplyOwnerPrivacy($p202PageOwner);
-    if (trackingEnabled()) {
+    if (!p202AddressMasked()) {
         $t202ServerData['t202IP'] = $visitorIp;
     }
 }
@@ -199,7 +199,8 @@ $p202SplitJs = $p202Js($p202Split);
 // setting holds this visitor back until they say yes, and the account's
 // banner and consent tool settings. Settings that cannot be read show no
 // banner and read the page's tool: the visitor stays unasked, so unlinked.
-$p202ConsentRequired = $p202PageOwner > 0 && !trackingEnabled();
+$p202ConsentRequired = $p202PageOwner > 0
+    && p202PrivacySwitches()->holdsBack(\Prosper202\Http\PrivacyPurpose::Consent, p202VisitorMayBeInEu(...));
 $p202Consent = \Prosper202\Consent\BannerSettings::defaults();
 if ($p202PageOwner > 0) {
     try {

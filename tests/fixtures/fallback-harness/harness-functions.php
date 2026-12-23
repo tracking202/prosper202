@@ -94,9 +94,9 @@ function p202StoredVisitorIp(): string
 
 // Whether the address above is stored masked, which LastClickFromAddress is
 // told; the address is empty, so the answer changes nothing here.
-function trackingEnabled(): bool
+function p202AddressMasked(): bool
 {
-    return true;
+    return false;
 }
 
 // connect2.php's click-cookie reader, as it is: the cookie or its -legacy twin.

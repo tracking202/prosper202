@@ -431,7 +431,7 @@ $googleAccounts = new GoogleAdsAccounts();
 $now = time();
 $queue = new DestinationQueue($conn, $store);
 $health = $queue->health($userId, array_map(static fn (array $d): int => (int) $d['destination_id'], $destinations), $now - 7 * 86400, $now);
-$privacy = \Prosper202\Http\PrivacySetting::forAccount($conn, $userId);
+$privacy = \Prosper202\Http\PrivacySetting::forPurpose($conn, $userId, \Prosper202\Http\PrivacyPurpose::Consent);
 $campaignLabels = [];
 foreach (p202_setup_campaign_options($db, $userId) as $group) {
     foreach ($group['options'] as $campaignId => $option) {

@@ -34,6 +34,30 @@ class UserPreferencesUpdateCommand extends BaseCommand
             )
             ->addOption('ipqs-api-key', null, InputOption::VALUE_REQUIRED, 'IPQS fraud detection API key')
             ->addOption(
+                'user-pref-privacy',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Every privacy switch at once: disabled, eu (European traffic only) or all'
+            )
+            ->addOption(
+                'user-pref-privacy-masking',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Whose IP address is stored shortened: disabled (nobody\'s), eu or all'
+            )
+            ->addOption(
+                'user-pref-privacy-cookies',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Who gets no tracking cookies, whatever they answer: disabled (nobody), eu or all'
+            )
+            ->addOption(
+                'user-pref-privacy-consent',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Who is linked only after a yes, and never sent to destinations: disabled (nobody), eu or all'
+            )
+            ->addOption(
                 'user-pref-consent-banner',
                 null,
                 InputOption::VALUE_REQUIRED,
@@ -94,6 +118,7 @@ class UserPreferencesUpdateCommand extends BaseCommand
     protected function handle(InputInterface $input, OutputInterface $output): int
     {
         $body = $this->collectOptions($input, ['user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email', 'ipqs_api_key', 'user_pref_same_ip_fallback', 'user_pref_click_id_params',
+            'user_pref_privacy', 'user_pref_privacy_masking', 'user_pref_privacy_cookies', 'user_pref_privacy_consent',
             'user_pref_consent_banner', 'user_pref_consent_tools', 'user_consent_title', 'user_consent_text',
             'user_consent_accept', 'user_consent_reject', 'user_consent_link', 'user_consent_policy_url']);
         if (empty($body)) {

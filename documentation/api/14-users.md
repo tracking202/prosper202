@@ -198,7 +198,8 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_keyword_searched_or_bidded` | `searched`, `bidded` | Personal settings |
 | `user_pref_referer_data` | `browser`, `t202ref` | Personal settings |
 | `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99, or the tracker's CPC for any other) | Personal settings |
-| `user_pref_privacy` | `disabled`, `eu`, `all` (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_privacy` | `disabled`, `eu`, `all`: the three switches below at once (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_privacy_masking`, `user_pref_privacy_cookies`, `user_pref_privacy_consent` | `disabled`, `eu`, `all`, each for one purpose; one you do not send keeps its setting | Personal settings |
 | `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
 | `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
 | `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
@@ -229,6 +230,27 @@ written. The value `GET` gave, sent back, is no change and passes whatever the
 role (`principal.ltv.settings_write` on [`/capabilities`](17-capabilities.md)).
 
 ### Privacy (`user_pref_privacy`)
+
+From 1.9.83 the setting is three switches, each `disabled`, `eu` or `all`:
+
+| Switch | For a visitor it holds back |
+| ------ | --------------------------- |
+| `user_pref_privacy_masking` | the stored address is masked |
+| `user_pref_privacy_cookies` | no tracking cookie is set or read, even after a yes |
+| `user_pref_privacy_consent` | no cookie, and nothing that links the visit to another, until they say yes; a destination is sent nothing about them, even after a yes |
+
+The upgrade gives all three the value the account had, so nothing changes
+until you change one. To ask first and set cookies after a yes, set
+`user_pref_privacy_consent` to `eu` and `user_pref_privacy_cookies` to
+`disabled`. An address is sent to IPQualityScore only when neither the masking
+nor the consent switch is `all`.
+
+`user_pref_privacy` is the strictest of the three. Sent alone it sets all
+three. Sent with a switch it must be the value `GET` gave (a body sent back)
+or the strictest the switches come to; anything else is `422`. When something
+that knows only `user_pref_privacy` has changed it (an older version, after a
+rollback), its value applies to all three. The rest of this section describes
+a visitor all three hold back.
 
 A visitor the setting holds back is also asked before anything links them:
 until they say yes on the landing page, the page keeps and sends no

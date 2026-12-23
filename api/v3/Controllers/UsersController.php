@@ -16,6 +16,8 @@ use Api\V3\Support\ListQuery;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Http\PrivacySetting;
+use Prosper202\Http\PrivacySwitches;
 use Prosper202\Report\AccountZone;
 use Prosper202\User\ApiKeyStore;
 use Prosper202\User\CurrencyChange;
@@ -1031,7 +1033,7 @@ class UsersController
      */
     private function servedPreferences(array $row, int $userId): array
     {
-        $served = ServedPreferences::serve($row);
+        $served = ServedPreferences::serve(PrivacySwitches::effective($row));
         $store = new IntegrationSecretStore(new Connection($this->db));
         foreach (ServedPreferences::SEALED as $name) {
             $served[$name] = ['stored' => $store->marker($userId, $name, time()) !== null];
@@ -1244,6 +1246,11 @@ class UsersController
                 } else {
                     $secrets->put($userId, ShopifyWebhookSecret::NAME, $shopifySecret, 0, $actorUserId, 'api', time());
                 }
+            }
+            try {
+                $clean = PrivacySetting::withChangedColumns($conn, $userId, $clean);
+            } catch (\InvalidArgumentException $e) {
+                throw new ValidationException('Validation failed', ['user_pref_privacy' => $e->getMessage()]);
             }
             if ($clean !== []) {
                 $sets = [];

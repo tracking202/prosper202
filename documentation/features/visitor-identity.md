@@ -93,8 +93,9 @@ those conversions, and the conversion webhooks to your own endpoints are not
 changed by this. [Destinations](destinations.md#privacy-and-personal-data)
 lists which requests can carry a refusal and which cannot.
 
-The privacy setting ([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
-withholds the `p202vid` cookie too: a visitor it holds back is neither given
+The privacy setting's cookie and consent switches
+([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
+withhold the `p202vid` cookie too: a visitor it holds back is neither given
 one nor read for one, as they are given no click cookie. A new account starts
 at `eu` (since 1.9.79), so while it is there its visitors from Europe, and
 every visitor GeoIP cannot place, get none. Nor do the landing-page id and a

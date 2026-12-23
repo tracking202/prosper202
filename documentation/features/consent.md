@@ -12,7 +12,8 @@ question for your own counsel.
 
 ## Who is asked
 
-The privacy setting ([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
+The privacy setting's *Ask for consent first* switch
+([`user_pref_privacy_consent`](../api/14-users.md#privacy-user_pref_privacy))
 decides. Under `eu`, where a new account starts, every visitor GeoIP does
 not place outside Europe is asked; under `all`, everyone; under `disabled`,
 no one (they are tracked unless they refuse).
@@ -27,7 +28,7 @@ Until a visitor who is asked says yes:
 - no PurLink click-out is issued and no deferred pixel fires.
 
 The click itself is still recorded, with the address masked and no tracking
-cookie, as the privacy setting already did. Having said nothing is not a
+cookie where the setting's other switches say so. Having said nothing is not a
 refusal: the click is not held back for good, and a yes later on the same
 page links it.
 

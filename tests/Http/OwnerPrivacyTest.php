@@ -31,7 +31,7 @@ final class OwnerPrivacyTest extends TestCase
     private const FUNCTIONS = [
         'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
         'p202MayRecogniseVisitor', 'p202ClickIdentity', 'p202ClickCookieJs', 'p202VisitorMayBeInEu',
-        'p202DcsClickJs',
+        'p202DcsClickJs', 'p202InstallPrivacy', 'p202PrivacySwitches', 'p202AddressMasked', 'p202CookiesAllowed',
     ];
 
     private const VISITOR = '203.0.113.77';

@@ -46,7 +46,7 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
     private const GOVERNED = [
         'p202storedvisitorip', 'trackingenabled', 'setclickidcookie', 'setclickidcookieforlp', 'setpcidcookie',
         'setoutboundcookie', 'p202clickcookiejs', 'p202clickcontextcookiejs', 'p202clickidentity', 'p202mayrecognisevisitor',
-        'p202mintpersonalizationcookiejs',
+        'p202mintpersonalizationcookiejs', 'p202addressmasked', 'p202cookiesallowed', 'p202privacyswitches',
         'setcookie', 'setrawcookie', 'sendcookie',
     ];
 
@@ -136,9 +136,9 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
                 }
             }
             foreach (CallArgs::calls($source, ['p202MintPersonalizationCookieJs']) as $call) {
-                if (CallArgs::text($call['args'][4] ?? []) !== 'trackingEnabled()') {
+                if (CallArgs::text($call['args'][4] ?? []) !== 'p202CookiesAllowed($_GET)') {
                     $problems[] = $path . ':' . $call['line'] . '  p202MintPersonalizationCookieJs() without'
-                        . ' trackingEnabled() as its fifth argument';
+                        . ' p202CookiesAllowed($_GET) as its fifth argument';
                 }
             }
         }
@@ -158,6 +158,7 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
         yield 'a method named like a setter is still one' => ["<?php\n\$x->setPCIdCookie(1);", 1];
         yield 'the landing page\'s cookies' => ["<?php\necho p202ClickCookieJs(['tracking202subid' => '1']);", 1];
         yield 'asked directly' => ["<?php\nif (trackingEnabled()) {}", 1];
+        yield 'one switch asked directly' => ["<?php\nif (p202AddressMasked() || p202CookiesAllowed(\$_GET)) {}", 2];
     }
 
     /** @dataProvider shapes */

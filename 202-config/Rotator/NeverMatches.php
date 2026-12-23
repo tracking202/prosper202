@@ -35,7 +35,7 @@ final class NeverMatches
 
         return [
             'ipqs_key' => FraudScore::accountKey($conn, $userId) !== '',
-            'privacy_all' => PrivacySetting::forAccountOrFail($conn, $userId) === 'all',
+            'privacy_all' => PrivacySetting::switchesOrFail($conn, $userId)->addressSharing() === 'all',
             'isp' => (string) ($row['maxmind_isp'] ?? '') === '1',
         ];
     }

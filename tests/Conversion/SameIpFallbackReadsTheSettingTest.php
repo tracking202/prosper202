@@ -202,7 +202,7 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
             . "\$conn=new\\Prosper202\\Database\\Connection(\$db);"
             . "if(!\\Prosper202\\Conversion\\SameIpFallback::enabledFor(\$conn,\$account['user_id'])){returnnull;}"
             . "return\\Prosper202\\Click\\LastClickFromAddress::find(\$conn,p202StoredVisitorIp(),\$account['user_id'],"
-            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,!trackingEnabled());",
+            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,p202AddressMasked());",
             $body
         );
     }
@@ -213,18 +213,18 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-config/connect2.php');
         [$decision] = self::body($source, 'p202MayRecogniseVisitor');
         self::assertSame(
-            'returntrackingEnabled()&&\\Prosper202\\Identity\\RequestSignals::consentGiven('
+            'returnp202CookiesAllowed($get)&&\\Prosper202\\Identity\\RequestSignals::consentGiven('
             . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),$campaignAllows);',
             $decision
         );
         [$identity] = self::body($source, 'p202ClickIdentity');
-        // The cookie asks the shared decision, not its own; trackingEnabled()
-        // is read only for whether a held-back visitor must say yes first.
+        // The cookie asks the shared decision, not its own; the switches are
+        // read only for whether a held-back visitor must say yes first.
         self::assertSame(
             '$recognised=p202MayRecogniseVisitor($get,$campaignAllows);'
             . 'return\\Prosper202\\Identity\\ClickIdentity::fromRequest('
             . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
-            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!trackingEnabled());',
+            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!p202CookiesAllowed([]));',
             $identity
         );
     }
