@@ -163,7 +163,8 @@ final class AdministrationController
                 'version' => $code,
                 'schema_version' => $schema,
                 'database_upgrade_needed' => $schema !== $code || ProviderReceiptSchema::needsRepair($this->db)
-                    || GeoReceiptSchema::needsRepair($this->db),
+                    || GeoReceiptSchema::needsRepair($this->db)
+                    || \Prosper202\User\DeviceKeySchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),

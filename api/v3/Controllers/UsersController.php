@@ -646,7 +646,8 @@ class UsersController
         // label came with 1.9.78; the files can land before its upgrade runs.
         $hasLabelColumn = \Api\V3\Auth::apiKeyLabelColumnExists($this->db);
         $columns = 'user_id, ' . ApiKeyStore::columns($this->db) . ($hasScopeColumn ? ', scope' : '')
-            . ($hasLabelColumn ? ', label' : '') . ', created_at' . ApiKeyStore::useColumns($this->db);
+            . ($hasLabelColumn ? ', label' : '') . ', created_at' . ApiKeyStore::useColumns($this->db)
+            . ApiKeyStore::deviceColumn($this->db);
         $stmt = $this->prepare("SELECT $columns FROM 202_api_keys WHERE user_id = ?"
             . ApiKeyStore::listedCondition($this->db, time()));
         $this->bind($stmt, 'i', $userId);

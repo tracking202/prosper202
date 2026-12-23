@@ -267,7 +267,7 @@ try {
         Bootstrap::jsonResponse(['data' => ['connect' => 1]]);
         exit;
     }
-    if ($path === '/connect/token' || $path === '/connect/revoke') {
+    if ($path === '/connect/token' || $path === '/connect/app/token' || $path === '/connect/revoke') {
         $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
         if ($withheld !== null) {
             Bootstrap::errorResponse(
@@ -294,6 +294,34 @@ try {
             $connectStore,
             $presentedCode,
             fn (): array => (new \Api\V3\Controllers\ConnectController($db, $connectStore))->token($payload)
+        );
+        if (($connectBody['rate_limited'] ?? false) === true) {
+            header('Retry-After: ' . (int) $connectBody['retry_after_seconds']);
+            Bootstrap::errorResponse('Rate limit exceeded', 429, ['retry_after_seconds' => $connectBody['retry_after_seconds']]);
+            exit;
+        }
+        Bootstrap::jsonResponse($connectBody, $connectStatus);
+        exit;
+    }
+    // An app a person signs in from their own computer (AppSignIn,
+    // 202-account/connect-app.php): GET /connect/app tells it the install
+    // offers that and where the approval page is, and POST /connect/app/token
+    // exchanges the approval for the device's key, under a failure budget of
+    // its own, so junk sent here never counts against the MCP server's.
+    // The app signs out with POST /connect/revoke, below.
+    if ($path === '/connect/app' && $method === 'GET') {
+        Bootstrap::jsonResponse(['data' => ['app_sign_in' => 1, 'approval_path' => \Api\V3\Support\AppSignIn::APPROVAL_PATH]]);
+        exit;
+    }
+    if ($path === '/connect/app/token' && $method === 'POST') {
+        $connectStore = ServerStateStore::forInstall($db);
+        [$connectStatus, $connectBody] = \Api\V3\Support\AiConnect::tokenWithFailureBudget(
+            $connectStore,
+            is_array($payload) ? ($payload['code'] ?? null) : null,
+            fn (): array => (new \Api\V3\Controllers\ConnectController($db, $connectStore))->appToken($payload),
+            null,
+            \Api\V3\Support\AppSignIn::FAILURE_BUCKET,
+            \Api\V3\Support\AppSignIn::codeHash(...)
         );
         if (($connectBody['rate_limited'] ?? false) === true) {
             header('Retry-After: ' . (int) $connectBody['retry_after_seconds']);

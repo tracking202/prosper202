@@ -208,10 +208,33 @@ final class ApiKeyStoreTest extends TestCase
 
         $ai = p202_account_key_use(['label' => AiConnect::LABEL_PREFIX . 'Claude'] + $key, 5000);
         self::assertFalse($ai['replaceable']);
+        self::assertFalse(p202_account_key_use(['device_name' => 'Mac'] + $key, 5000)['replaceable']);
         self::assertSame(
             ['used' => '', 'ending' => '', 'ended' => false, 'replaceable' => false],
             p202_account_key_use(['use_recorded' => false] + $key, 5000)
         );
+    }
+
+    public function testADevicesKeySaysItIsSignedOutAndAnyOtherThatItIsRevoked(): void
+    {
+        require_once dirname(__DIR__, 2) . '/202-config/functions-account-ui.php';
+        $device = p202_account_key_ending_words(['label' => 'App on Mac', 'device_name' => 'Mac']);
+        self::assertSame('Sign out this device…', $device['button']);
+        self::assertStringStartsWith('Sign out Mac?', $device['confirm']);
+        foreach ([['label' => 'By hand', 'device_name' => null], ['label' => null]] as $key) {
+            $words = p202_account_key_ending_words($key);
+            self::assertSame('Revoke…', $words['button']);
+            self::assertStringStartsWith('Revoke this API key?', $words['confirm']);
+        }
+    }
+
+    public function testADevicesNameIsWrittenWhateverTheTableHolds(): void
+    {
+        $db = self::db(true);
+        ApiKeyStore::insert($db, 7, self::KEY, null, 'App on Mac', 100, 'Mac');
+        $insert = $db->statementsContaining('INSERT INTO 202_api_keys')[0];
+        self::assertStringContainsString('scope, label, device_name, created_at)', $insert->sql);
+        self::assertSame([null, 'App on Mac', 'Mac', 100], array_slice($insert->boundValues, -4));
     }
 
     public function testAKeysNameIsOneShortLineThatIsNotAnAiConnections(): void

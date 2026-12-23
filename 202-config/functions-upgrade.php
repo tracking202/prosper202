@@ -2089,6 +2089,9 @@ class UPGRADE
                 if ($laddered) {
                     $laddered = \Prosper202\Destinations\GeoReceiptSchema::repair(DB::getInstance()->getConnection());
                 }
+                if ($laddered) {
+                    $laddered = \Prosper202\User\DeviceKeySchema::repair(DB::getInstance()->getConnection());
+                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
@@ -6186,6 +6189,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+                // device_name, on the keys apps sign in for (AppSignIn).
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

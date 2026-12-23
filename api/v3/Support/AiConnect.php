@@ -444,21 +444,26 @@ final class AiConnect
      * @param mixed $presentedCode the request's `code`, read only to ask
      *        whether it is a live approval; the exchange reads the body
      * @param callable(): array{0: int, 1: array<string, mixed>} $exchange
+     * @param string $bucket whose failures are counted together
+     * @param callable(string): string|null $codeHash what a presented code is
+     *        stored under; null for a connection's (AppSignIn has its own)
      * @return array{0: int, 1: array<string, mixed>}
      */
     public static function tokenWithFailureBudget(
         ServerStateStore $store,
         mixed $presentedCode,
         callable $exchange,
-        ?string $peerIp = null
+        ?string $peerIp = null,
+        string $bucket = 'connect-token-failed',
+        ?callable $codeHash = null
     ): array {
         $limited = static fn (int $after): array => [429, ['rate_limited' => true, 'retry_after_seconds' => $after]];
-        $bucket = 'connect-token-failed';
+        $codeHash ??= static fn (string $code): string => hash('sha256', $code);
         $over = $store->softIpRateLimitExceeded($bucket, self::FAILURE_BUDGET, self::FAILURE_WINDOW, $peerIp);
         if ($over !== null) {
             $live = false;
             try {
-                $live = is_string($presentedCode) && $store->hasConnectCode(hash('sha256', $presentedCode));
+                $live = is_string($presentedCode) && $store->hasConnectCode($codeHash($presentedCode));
             } catch (\Throwable $e) {
                 // An approval that cannot be read cannot be exchanged either
                 // (consumeConnectCode reads strictly), so this is no live one.
