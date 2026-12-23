@@ -69,7 +69,7 @@ func TestHelpNamesFlagsAsDisplayed(t *testing.T) {
 		"long":     {func(c *cobra.Command) { c.Long = "See\n--" + "criteria_json." }, "its Long writes --" + "criteria_json"},
 		"example":  {func(c *cobra.Command) { c.Example = "  p202 x --" + "aff_campaign_id=3" }, "its Example writes --" + "aff_campaign_id"},
 		"no flag":  {func(c *cobra.Command) { c.Long = "See --" + "no_such_flag" }, "names --" + "no_such_flag, which is not a flag"},
-		"usage":    {func(c *cobra.Command) { c.Flags().String("other", "", "(or --" + "criteria_json)") }, "--other's usage writes --" + "criteria_json"},
+		"usage":    {func(c *cobra.Command) { c.Flags().String("other", "", "(or --"+"criteria_json)") }, "--other's usage writes --" + "criteria_json"},
 		"itself":   {func(c *cobra.Command) { c.Flags().String("sort_dir", "", "Direction (also --sort-dir)") }, "--sort-dir's usage names itself"},
 		"harmless": {func(c *cobra.Command) { c.Long = "field sort_dir, --sort-dir, a--b_c" }, ""},
 	} {
