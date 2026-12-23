@@ -19,9 +19,9 @@ final class ConnectionFactory
         . '|@?\$this->_connectionro=new\\\\?mysqli\(\$dbhostro,\$dbuser,\$dbpass,\$dbname\))\z/';
     /** What sets a connection up beyond opening it. set_charset is not here: the character set is carried over. */
     private const SETS_A_CONNECTION_UP = [
-        'query', 'real_query', 'multi_query', 'prepare', 'execute_query', 'options', 'set_opt', 'ssl_set', 'real_connect', 'init', 'autocommit',
+        'query', 'real_query', 'multi_query', 'prepare', 'execute_query', 'options', 'set_opt', 'ssl_set', 'real_connect', 'init',
         'mysqli_query', 'mysqli_real_query', 'mysqli_multi_query', 'mysqli_prepare', 'mysqli_execute_query', 'mysqli_options',
-        'mysqli_set_opt', 'mysqli_ssl_set', 'mysqli_real_connect', 'mysqli_init', 'mysqli_autocommit', '_mysqli_query',
+        'mysqli_set_opt', 'mysqli_ssl_set', 'mysqli_real_connect', 'mysqli_init', '_mysqli_query',
     ];
 
     private static ?Connection $instance = null;
