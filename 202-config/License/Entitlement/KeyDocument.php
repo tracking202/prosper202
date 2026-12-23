@@ -34,7 +34,7 @@ final readonly class KeyDocument
         }
         $keys = [];
         foreach ($entries as $i => $entry) {
-            $at = 'keys[' . $i . ']';
+            $at = 'keys.' . $i;
             if (!is_array($entry)) {
                 Claim::refuse($at, 'is not a key');
             }

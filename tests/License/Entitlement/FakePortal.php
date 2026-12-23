@@ -46,6 +46,8 @@ final class FakePortal
             throw new \RuntimeException('the fake portal did not start: ' . $line . @file_get_contents($dir . '/stderr.log'));
         }
         $portal->process = $process;
+        // PHPUnit skips tearDownAfterClass() when setUpBeforeClass() threw.
+        register_shutdown_function($portal->stop(...));
         $portal->origin = 'https://127.0.0.1:' . (int) substr($line, 6);
         $portal->caFile = $dir . '/tls/cert.pem';
 
@@ -54,10 +56,11 @@ final class FakePortal
 
     public function stop(): void
     {
-        if (is_resource($this->process)) {
-            proc_terminate($this->process);
-            proc_close($this->process);
+        if (!is_resource($this->process)) {
+            return;
         }
+        proc_terminate($this->process);
+        proc_close($this->process);
         ScratchDir::remove($this->dir . '/tls');
         ScratchDir::remove($this->dir);
     }

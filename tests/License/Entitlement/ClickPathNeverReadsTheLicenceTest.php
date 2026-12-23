@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\License\Entitlement;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\SourceScan;
 
 /**
  * Redirects, pixels, postbacks and recording never read licence state: no
@@ -80,15 +81,9 @@ final class ClickPathNeverReadsTheLicenceTest extends TestCase
     /** @return iterable<string, string> path => source, comments left in: a name in one is worth asking about too */
     private static function files(bool $withLicence = false): iterable
     {
-        $root = dirname(__DIR__, 3);
-        $skip = '#^(?:vendor|tests|build|node_modules|\.git|\.claude|go-cli|docs|documentation' . ($withLicence ? '' : '|202-config/License') . ')(?:/|$)#';
-        $walk = new \RecursiveIteratorIterator(new \RecursiveCallbackFilterIterator(
-            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
-            static fn (\SplFileInfo $file): bool => preg_match($skip, substr($file->getPathname(), strlen($root) + 1)) !== 1
-        ));
-        foreach ($walk as $file) {
-            if ($file->getExtension() === 'php') {
-                yield substr($file->getPathname(), strlen($root) + 1) => (string) file_get_contents($file->getPathname());
+        foreach (SourceScan::phpFiles() as $path => $source) {
+            if ($withLicence || !str_starts_with($path, '202-config/License/')) {
+                yield $path => $source;
             }
         }
     }

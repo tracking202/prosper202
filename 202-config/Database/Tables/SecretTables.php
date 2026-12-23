@@ -143,7 +143,7 @@ final class SecretTables
     /**
      * The signed licence this install holds, and the key document it is
      * checked with, as they came (Prosper202\License\Entitlement): one row,
-     * held_id 1. last_seen is the latest time known, which a clock set back
+     * only_row 1. last_seen is the latest time known, which a clock set back
      * does not undo; the last four are the renewals'. From 1.9.83, added by
      * its rung.
      */
@@ -152,7 +152,7 @@ final class SecretTables
         return SchemaBuilder::fromRawSql(
             TableRegistry::LICENCE_ENTITLEMENT,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LICENCE_ENTITLEMENT . "` (
-                `held_id` tinyint(3) unsigned NOT NULL,
+                `only_row` tinyint(3) unsigned NOT NULL,
                 `entitlement` text CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `key_document` text CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `last_seen` bigint(20) unsigned NOT NULL DEFAULT '0',
@@ -161,7 +161,7 @@ final class SecretTables
                 `next_attempt_at` bigint(20) unsigned DEFAULT NULL,
                 `last_outcome` varchar(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `last_message` varchar(500) DEFAULT NULL,
-                PRIMARY KEY (`held_id`)
+                PRIMARY KEY (`only_row`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The signed licence this install holds, and how its renewals went'"
         );

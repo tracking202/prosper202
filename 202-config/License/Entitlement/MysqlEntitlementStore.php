@@ -9,7 +9,6 @@ use Prosper202\Database\Connection;
 /** EntitlementStore in the install's database: 202_licence_entitlement's one row and 202_licence_revocations. */
 final class MysqlEntitlementStore implements EntitlementStore
 {
-    private const int ROW = 1;
     private const int MESSAGE_CHARACTERS = 500;
     /** A next attempt further off than this was set by a clock that was wrong. */
     private const int LONGEST_WAIT = 2 * 86400;
@@ -33,12 +32,12 @@ final class MysqlEntitlementStore implements EntitlementStore
             $after = $taken->held;
             $stmt = $this->conn->prepareWrite(
                 'UPDATE 202_licence_entitlement SET entitlement = ?, key_document = ?, last_seen = ?, renew_after = ?
-                 WHERE held_id = ?'
+                 WHERE only_row = 1'
             );
             $this->conn->bind(
                 $stmt,
-                'ssiii',
-                [$after->entitlement, $after->keyDocument, $after->lastSeen, $after->renewAfter, self::ROW]
+                'ssii',
+                [$after->entitlement, $after->keyDocument, $after->lastSeen, $after->renewAfter]
             );
             $this->conn->executeUpdate($stmt);
             foreach ($after->revocations as $issuer => $list) {
@@ -60,9 +59,9 @@ final class MysqlEntitlementStore implements EntitlementStore
     public function saw(int $clock): void
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_licence_entitlement SET last_seen = ? WHERE held_id = ? AND last_seen < ?'
+            'UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = 1 AND last_seen < ?'
         );
-        $this->conn->bind($stmt, 'iii', [$clock, self::ROW, $clock]);
+        $this->conn->bind($stmt, 'ii', [$clock, $clock]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -71,11 +70,11 @@ final class MysqlEntitlementStore implements EntitlementStore
         $this->makeRow();
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_licence_entitlement SET last_attempt_at = ?, next_attempt_at = ?
-             WHERE held_id = ? AND (? = 1 OR next_attempt_at IS NULL OR next_attempt_at <= ? OR next_attempt_at > ?
+             WHERE only_row = 1 AND (? = 1 OR next_attempt_at IS NULL OR next_attempt_at <= ? OR next_attempt_at > ?
                  OR (? = 1 AND (last_attempt_at IS NULL OR last_attempt_at <= ? OR last_attempt_at > ?)))'
         );
-        $this->conn->bind($stmt, 'iiiiiiiii', [
-            $clock, $clock + $holdOff, self::ROW, $asked ? 1 : 0, $clock, $clock + self::LONGEST_WAIT,
+        $this->conn->bind($stmt, 'iiiiiiii', [
+            $clock, $clock + $holdOff, $asked ? 1 : 0, $clock, $clock + self::LONGEST_WAIT,
             $urgent ? 1 : 0, $clock - $holdOff, $clock,
         ]);
 
@@ -85,26 +84,24 @@ final class MysqlEntitlementStore implements EntitlementStore
     public function recordOutcome(string $outcome, string $message, int $nextAttemptAt): void
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_licence_entitlement SET last_outcome = ?, last_message = ?, next_attempt_at = ? WHERE held_id = ?'
+            'UPDATE 202_licence_entitlement SET last_outcome = ?, last_message = ?, next_attempt_at = ? WHERE only_row = 1'
         );
         $message = mb_substr($message, 0, self::MESSAGE_CHARACTERS);
-        $this->conn->bind($stmt, 'ssii', [$outcome, $message, $nextAttemptAt, self::ROW]);
+        $this->conn->bind($stmt, 'ssi', [$outcome, $message, $nextAttemptAt]);
         $this->conn->executeUpdate($stmt);
     }
 
     public function askSoon(): void
     {
-        $stmt = $this->conn->prepareWrite('UPDATE 202_licence_entitlement SET next_attempt_at = NULL WHERE held_id = ?');
-        $this->conn->bind($stmt, 'i', [self::ROW]);
+        $stmt = $this->conn->prepareWrite('UPDATE 202_licence_entitlement SET next_attempt_at = NULL WHERE only_row = 1');
         $this->conn->executeUpdate($stmt);
     }
 
     private function makeRow(): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_licence_entitlement (held_id) VALUES (?) ON DUPLICATE KEY UPDATE held_id = held_id'
+            'INSERT INTO 202_licence_entitlement (only_row) VALUES (1) ON DUPLICATE KEY UPDATE only_row = only_row'
         );
-        $this->conn->bind($stmt, 'i', [self::ROW]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -115,9 +112,8 @@ final class MysqlEntitlementStore implements EntitlementStore
         $stmt = $this->conn->prepareWrite(
             'SELECT entitlement, key_document, last_seen, renew_after, last_attempt_at, next_attempt_at, last_outcome,
                     last_message
-             FROM 202_licence_entitlement WHERE held_id = ?' . $lock
+             FROM 202_licence_entitlement WHERE only_row = 1' . $lock
         );
-        $this->conn->bind($stmt, 'i', [self::ROW]);
         $row = $this->conn->fetchOne($stmt);
         $lists = [];
         foreach ($this->conn->fetchAll($this->conn->prepareWrite('SELECT issuer, revocations FROM 202_licence_revocations' . $lock)) as $list) {
