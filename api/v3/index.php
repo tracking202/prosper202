@@ -2697,6 +2697,7 @@ try {
             $mw();
         }
         $stagePreview = null;
+        $answeredPayload = null;
         if ($method === 'DELETE') {
             $previewMatch = $previewRouter->match('DELETE', $path);
             if ($previewMatch !== null) {
@@ -2740,15 +2741,21 @@ try {
             }
         }
         if ($method === 'POST' && preg_match('#^/campaigns/[^/]+/clone$#', $path) === 1) {
-            // The approver sees the copy as the dry run answers it, and a
-            // proposal that names no campaign, or a field there is not, is
-            // refused now. A key that may not read campaigns stages it blind.
+            // The approver sees the copy as the dry run answers it, and the
+            // proposal names the source's version, so applying it makes that
+            // copy or none. One that names no campaign, or a field there is
+            // not, is refused now. A key that may not read campaigns stages
+            // it without the preview.
+            $campaigns = new \Api\V3\Controllers\CampaignsController($db, $userId);
+            $sourceId = PathId::of($match['pathParams']);
+            $sentPayload = $payload;
+            $payload = $campaigns->pinnedClone($sourceId, $payload);
             try {
                 $auth->requireScope('campaigns:read');
-                $previewed = $buildRouters($payload, ['dry_run' => '1'], $userId)['router']->match($method, $path);
-                $stagePreview = $previewed === null ? null : ($previewed['handler'])($previewed['pathParams'])['data'];
+                $stagePreview = $campaigns->cloneCampaign($sourceId, $payload, true)['data'];
             } catch (AuthException) {
                 $stagePreview = null;
+                $answeredPayload = $sentPayload;
             }
         }
         if ($scopeArea !== null) {
@@ -2756,6 +2763,10 @@ try {
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
+        if ($answeredPayload !== null) {
+            // The version added is a read of the campaign, which this key may not make.
+            $response['data']['payload'] = $answeredPayload;
+        }
     } else {
         // Run middleware stack
         foreach ($match['middleware'] as $mw) {

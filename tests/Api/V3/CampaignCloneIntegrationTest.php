@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Controllers\CampaignsController;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -162,6 +163,9 @@ final class CampaignCloneIntegrationTest extends TestCase
             'a field a clone does not take' => [['aff_campaign_payout' => 1], 'aff_campaign_payout'],
             'an empty name' => [['aff_campaign_name' => ''], 'aff_campaign_name'],
             'a null name' => [['aff_campaign_name' => null], 'aff_campaign_name'],
+            'a version that is empty' => [['source_version' => ''], 'source_version'],
+            'a null version' => [['source_version' => null], 'source_version'],
+            'a version that is not one' => [['source_version' => 'latest'], 'source_version'],
             'a name over the limit' => [['aff_campaign_name' => str_repeat('x', 51)], 'aff_campaign_name'],
         ];
     }
@@ -190,12 +194,54 @@ final class CampaignCloneIntegrationTest extends TestCase
 
         $preview = $this->campaigns()->cloneCampaign($id, [], true)['data'];
         self::assertSame(1, self::stored());
-        self::assertSame(['dry_run' => true, 'action' => 'clone', 'resource' => 'campaigns', 'source_id' => $id], array_diff_key($preview, ['record' => 1]));
+        self::assertSame(
+            ['dry_run' => true, 'action' => 'clone', 'resource' => 'campaigns', 'source_id' => $id,
+                'source_version' => $this->campaigns()->get($id)['data']['version']],
+            array_diff_key($preview, ['record' => 1])
+        );
 
         $clone = $this->campaigns()->cloneCampaign($id, [], false)['data'];
         // MySQL's JSON-bound numbers and PHP's differ only in 0 and 0.0.
         self::assertEquals(self::settings($clone), $preview['record']);
         self::assertSame(gettype($clone['identity_signals']), gettype($preview['record']['identity_signals']));
+    }
+
+    public function testACloneThatNamesThePreviewedVersionIsThatCopyOrNone(): void
+    {
+        $id = $this->source();
+        $other = (int) $this->campaigns()->create(['aff_campaign_name' => 'Hats', 'aff_campaign_url' => 'https://o.example/h', 'aff_campaign_payout' => 1,
+            'aff_network_id' => $this->network])['data']['aff_campaign_id'];
+        $preview = $this->campaigns()->cloneCampaign($id, [], true)['data'];
+        $pinned = ['source_version' => $preview['source_version']];
+
+        $this->campaigns()->update($other, ['aff_campaign_payout' => 99]);
+        $clone = $this->campaigns()->cloneCampaign($id, $pinned, false)['data'];
+        self::assertEquals($preview['record'], self::settings($clone));
+
+        $this->campaigns()->update($id, ['aff_campaign_payout' => 99]);
+        $stored = self::stored();
+        foreach ([true, false] as $dryRun) {
+            try {
+                $this->campaigns()->cloneCampaign($id, $pinned, $dryRun);
+                self::fail('a copy other than the previewed one was made');
+            } catch (ConflictException $e) {
+                self::assertStringContainsString("Campaign $id changed after this clone was previewed", $e->getMessage());
+                self::assertSame($preview['source_version'], $e->getDetails()['source_version']);
+            }
+        }
+        self::assertSame($stored, self::stored());
+        self::assertEquals(99, $this->campaigns()->cloneCampaign($id, [], false)['data']['aff_campaign_payout']);
+    }
+
+    /** Reading a campaign gives it the public id it lacks; that is no change to what was previewed. */
+    public function testThePreviewedVersionOutlivesTheReadThatGivesAPublicId(): void
+    {
+        $id = $this->source();
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_id_public = 0 WHERE aff_campaign_id = $id");
+        $version = $this->campaigns()->cloneCampaign($id, [], true)['data']['source_version'];
+        self::assertSame($version, $this->campaigns()->get($id)['data']['version']);
+        self::assertSame(['source_version' => $version], $this->campaigns()->pinnedClone($id, []));
+        self::assertSame('Boots (Clone)', $this->campaigns()->cloneCampaign($id, ['source_version' => $version], false)['data']['aff_campaign_name']);
     }
 
     public function testAnotherAccountsCampaignIsNotFound(): void
