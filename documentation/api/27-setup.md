@@ -323,7 +323,8 @@ SubID the same way and look the click up by the same ad click ids:
   click must also be one of its own campaign's (`acip`), as a click its SubID
   names must: `404 Unknown subid for this campaign` otherwise.
 - **`gpx.php` and `upx.php`** first try the visitor's tracking cookie, then
-  the ad click id, then, where your account has it on, the
+  the ad click id, then the visitor cookie's latest click (inferred,
+  `visitor_cookie`), then, where your account has it on, the
   [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) as before. A pixel answers its
   visitor the same either way, so an id that finds no click, or more than
   one, records nothing by itself; the Inbound Log says why.

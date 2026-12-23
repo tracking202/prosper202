@@ -92,7 +92,8 @@ sent to no ad platform: no [destination](../features/destinations.md), no
 offline conversion file, and none of the traffic source's postbacks or browser
 pixels. Webhooks to your own endpoints still carry it.
 
-`GET /conversions?match_method=same_ip` lists the guesses, and
+`GET /conversions?match_method=same_ip` lists the guesses by address
+(`visitor_cookie` those by the visitor cookie), and
 `GET /clicks/{id}/conversions` gives each row's `match_method` with its
 label. `GET /conversions/match-methods` counts them per campaign:
 
@@ -306,8 +307,8 @@ under the first that does not:
    follow. A refusal the install cannot read yet (before the 1.9.80 upgrade)
    fails the export rather than send a refused visitor;
 3. its click was named: `match_method` `click_id`, `ad_click_id` or `cookie`. A click found
-   by the landing page's visitor id (`visitor_id`), guessed from the visitor's
-   address (`same_ip`) or recorded before 1.9.79 (`match_unknown`) would teach
+   by the landing page's visitor id (`visitor_id`), inferred from the visitor
+   cookie (`visitor_cookie`) or the visitor's address (`same_ip`) or recorded before 1.9.79 (`match_unknown`) would teach
    the platform's bidding clicks the conversion may not have come from;
 4. the click came with an id the platform issues (`no_click_id`; for
    `google_uploads`, a click with only a gbraid or wbraid is
