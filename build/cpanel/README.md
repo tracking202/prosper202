@@ -21,7 +21,8 @@ then remove `/usr/local/prosper202-cpanel` and the theme's `prosper202` folder.
 
 An account needs the MySQL feature and PHP 8.3 on the domain. The page says so
 when one is missing, and gives the cron command when the account may not run
-`crontab`. A host that offers none of this still has the setup wizard.
+`crontab`. The site is made in the account's home directory and moved in once it
+has its configuration, so a failure leaves neither files nor a database. A host that offers none of this still has the setup wizard.
 
 ## Not yet seen on a real cPanel server
 
@@ -31,5 +32,6 @@ real database, release zip and crontab. On a test server, check that:
 1. the icon appears, and disappears when Feature Manager switches it off;
 2. an install in a folder ends with a link that opens the account page;
 3. the cron job shows in cPanel's Cron Jobs, and "Check the install" says it ran;
-4. it works for an account in CageFS or a jailed shell, where PHP and `crontab` may differ;
+4. it works for an account in CageFS or a jailed shell, where PHP and `crontab` may differ
+   and `/usr/local/prosper202-cpanel` may have to be added to what the cage shows;
 5. a server that keeps MySQL on another machine is found.

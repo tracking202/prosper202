@@ -3,6 +3,8 @@
 #   sudo build/cpanel/install.sh --zip=prosper202-<version>.zip --sha256=<digest from the release page>
 # Run it again with a newer release to replace the one new installs get. It changes no account.
 set -euo pipefail
+# Accounts read what this puts down, whatever root's own umask is.
+umask 022
 
 stop() { echo "Error: $1" >&2; exit 1; }
 

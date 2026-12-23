@@ -62,17 +62,25 @@ final class CpanelPluginIntegrationTest extends TestCase
         $this->directory = sys_get_temp_dir() . '/p202-cpanel-it-' . bin2hex(random_bytes(6));
         $bin = $this->directory . '/system/opt/cpanel/ea-php83/root/usr/bin';
         $site = $this->directory . '/web/track';
-        self::assertTrue(mkdir($bin, 0700, true) && mkdir($site, 0700, true));
-        foreach (self::COPIED as $path) {
-            exec('cp -a ' . escapeshellarg(dirname(__DIR__, 2) . '/' . $path) . ' ' . escapeshellarg($site), $said, $status);
-            self::assertSame(0, $status, implode("\n", $said));
+        $release = $this->directory . '/release/prosper202';
+        foreach ([$bin, $release, "{$this->directory}/web", "{$this->directory}/kept", "{$this->directory}/home"] as $made) {
+            self::assertTrue(mkdir($made, 0700, true));
         }
+        foreach (self::COPIED as $path) {
+            $this->shell('cp', '-a', dirname(__DIR__, 2) . '/' . $path, $release);
+        }
+        $zip = $this->directory . '/kept/release.zip';
+        $this->shell('sh', '-c', 'cd "$1" && zip -q -1 -r "$2" prosper202', 'zip', dirname($release), $zip);
+        $digest = (string) hash_file('sha256', $zip);
+        self::assertTrue(rename($zip, "{$this->directory}/kept/release-{$digest}.zip"));
+        self::assertTrue(copy(dirname(__DIR__, 2) . '/bin/p202-bootstrap', $this->directory . '/kept/p202-bootstrap'));
+        self::assertNotFalse(file_put_contents($this->directory . '/kept/current', $digest));
         $tab = $this->directory . '/crontab.txt';
         $this->script($bin . '/crontab', "if [ \"\$1\" = -l ]; then [ -f {$tab} ] && cat {$tab} || { echo 'no crontab for x' >&2; exit 1; }; else cat > {$tab}; fi");
         $this->script($bin . '/php', "PATH={$bin}:\$PATH exec " . PHP_BINARY . ' "$@"');
 
         $this->cpanel = new FakeCpanel($this->directory . '/web', $this->admin, $host);
-        $panel = new \P202PanelInstall($this->cpanel, $this->directory . '/kept', $this->directory . '/system');
+        $panel = new \P202PanelInstall($this->cpanel, $this->directory . '/kept', $this->directory . '/system', $this->directory . '/home');
         $first = $panel->install('example.com', 'track');
         self::assertTrue($first['ok'], (string) json_encode($first));
         self::assertStringStartsWith('https://example.com/track/202-config/claim.php#code=', $first['claim_url']);
@@ -87,6 +95,12 @@ final class CpanelPluginIntegrationTest extends TestCase
         $steps = array_column($panel->verify('example.com', 'track')['steps'], 'status', 'step');
         self::assertSame('done', $steps['database-user'], 'the user has nothing on the whole server');
         self::assertSame('unconfirmed', $steps['cron-run'], 'a job that was not seen to run is not said to have');
+    }
+
+    private function shell(string ...$command): void
+    {
+        exec(implode(' ', array_map(escapeshellarg(...), array_values($command))) . ' 2>&1', $said, $status);
+        self::assertSame(0, $status, implode("\n", $said));
     }
 
     private function script(string $path, string $body): void
