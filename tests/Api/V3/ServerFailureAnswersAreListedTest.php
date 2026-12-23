@@ -36,6 +36,10 @@ final class ServerFailureAnswersAreListedTest extends TestCase
     /** "path | callee | message | status" => [how many, why] */
     private const LISTED = [
         '.well-known/postback-prelude.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
+        '.well-known/referral-keys/index.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
+        'api/v3/Support/PublicReferral.php | errorresponse | $pending | 503' => [1, self::UPGRADE],
+        "api/v3/Support/PublicReferral.php | jsonresponse | \$result['body'] ?? [] | \$result['status']" => [1, self::CARRIES
+            . 'a pending upgrade was answered by the line above; the receipt endpoint\'s own 503 names the merchant whose keys could not be read'],
         'api/legacy/functions.php | http_response_code |  | $status' => [1,
             'legacy_api_database_error(): ' . self::UPGRADE . ', else 500 "Database error"'],
         'api/legacy/functions.php | http_response_code |  | 500' => [1,

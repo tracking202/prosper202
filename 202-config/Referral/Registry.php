@@ -145,8 +145,12 @@ final class Registry
 
     private function postpone(string $referrerId, int $now): void
     {
-        $stmt = $this->conn->prepareWrite('UPDATE 202_referral_registry SET refresh_at = ? WHERE referrer_id = ?');
-        $this->conn->bind($stmt, 'is', [$now + self::REFRESH_AFTER, $referrerId]);
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_referral_registry (referrer_id, domain, document, registered_at, checked_at, refresh_at)'
+            . ' SELECT referrer_id, domain, document, registered_at, checked_at, refresh_at FROM 202_referral_registry WHERE referrer_id = ?'
+            . ' ON DUPLICATE KEY UPDATE refresh_at = ?'
+        );
+        $this->conn->bind($stmt, 'si', [$referrerId, $now + self::REFRESH_AFTER]);
         $this->conn->executeUpdate($stmt);
     }
 }

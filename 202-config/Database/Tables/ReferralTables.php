@@ -118,18 +118,22 @@ final class ReferralTables
         );
     }
 
-    /** Merchants' key documents as last read from their domains; document NULL for one that could not be. */
+    /**
+     * Merchants' key documents as last read from their domains; document
+     * NULL for one that could not be. A domain has a slot it can lose to
+     * another, so what strangers name can never fill the table.
+     */
     public static function referralMerchantKeys(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
             TableRegistry::REFERRAL_MERCHANT_KEYS,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REFERRAL_MERCHANT_KEYS . "` (
+                `slot` smallint(5) unsigned NOT NULL,
                 `domain` varchar(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `document` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
                 `fetched_at` int(10) unsigned DEFAULT NULL,
                 `tried_at` int(10) unsigned NOT NULL,
-                PRIMARY KEY (`domain`),
-                KEY `tried_at` (`tried_at`)
+                PRIMARY KEY (`slot`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Merchants'' published keys, cached'"
         );

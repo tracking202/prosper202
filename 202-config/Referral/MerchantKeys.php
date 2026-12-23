@@ -17,7 +17,7 @@ final class MerchantKeys
     private const STALE = 86400;
     /** Seconds between tries for a domain that failed, or whose document lacks the key named. */
     private const RETRY = 60;
-    private const KEEP = 30 * 86400;
+    private const SLOTS = 4096;
 
     public function __construct(private readonly Connection $conn, private readonly RemoteJson $remote = new RemoteJson())
     {
@@ -29,8 +29,8 @@ final class MerchantKeys
      */
     public function of(string $domain, string $keyId, int $now): KeyDocument
     {
-        $stmt = $this->conn->prepareWrite('SELECT document, fetched_at, tried_at FROM 202_referral_merchant_keys WHERE domain = ?');
-        $this->conn->bind($stmt, 's', [$domain]);
+        $stmt = $this->conn->prepareWrite('SELECT document, fetched_at, tried_at FROM 202_referral_merchant_keys WHERE slot = ? AND domain = ?');
+        $this->conn->bind($stmt, 'is', [self::slot($domain), $domain]);
         $row = $this->conn->fetchOne($stmt);
         $kept = $row === null || $row['document'] === null || (int) $row['fetched_at'] < $now - self::STALE
             ? null : KeyDocument::parse(json_decode((string) $row['document'], true));
@@ -55,14 +55,18 @@ final class MerchantKeys
     private function keep(string $domain, ?string $text, int $now): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_referral_merchant_keys (domain, document, fetched_at, tried_at) VALUES (?, ?, ?, ?)'
-            . ' ON DUPLICATE KEY UPDATE document = COALESCE(VALUES(document), document),'
-            . ' fetched_at = COALESCE(VALUES(fetched_at), fetched_at), tried_at = VALUES(tried_at)'
+            // Assigned left to right: the domain last, so the first two still compare with the slot's old one.
+            'INSERT INTO 202_referral_merchant_keys (slot, domain, document, fetched_at, tried_at) VALUES (?, ?, ?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE document = IF(domain = VALUES(domain), COALESCE(VALUES(document), document), VALUES(document)),'
+            . ' fetched_at = IF(domain = VALUES(domain), COALESCE(VALUES(fetched_at), fetched_at), VALUES(fetched_at)),'
+            . ' tried_at = VALUES(tried_at), domain = VALUES(domain)'
         );
-        $this->conn->bind($stmt, 'ssii', [$domain, $text, $text === null ? null : $now, $now]);
+        $this->conn->bind($stmt, 'issii', [self::slot($domain), $domain, $text, $text === null ? null : $now, $now]);
         $this->conn->executeUpdate($stmt);
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_referral_merchant_keys WHERE tried_at < ?');
-        $this->conn->bind($stmt, 'i', [$now - self::KEEP]);
-        $this->conn->executeUpdate($stmt);
+    }
+
+    private static function slot(string $domain): int
+    {
+        return crc32($domain) % self::SLOTS;
     }
 }

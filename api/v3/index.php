@@ -1311,18 +1311,10 @@ try {
             $auth->requireAdmin();
             $auth->requirePermission($db, 'access_to_settings');
         };
-        $router->group('/referral', function (Router $r) use ($crud, $payload, $queryParams, $idempotent, $auth, $db, $referralInstall) {
+        $router->group('/referral', function (Router $r) use ($crud, $payload, $queryParams, $idempotent, $setupSection, $referralInstall) {
             $cls = \Api\V3\Controllers\ReferralController::class;
             $r->get('/settings', fn() => $crud($cls)->settings());
-            $r->put('/settings', function () use ($crud, $cls, $payload, $auth, $db, $referralInstall) {
-                if ($cls::changesInstall($payload)) {
-                    $referralInstall();
-                }
-                if (array_key_exists('emit_token', $payload)) {
-                    $auth->requirePermission($db, 'access_to_setup_section');
-                }
-                return $crud($cls)->updateSettings($payload);
-            });
+            $r->put('/settings', fn() => $crud($cls)->updateSettings($payload, $setupSection, $referralInstall));
             $r->get('/key', fn() => $crud($cls)->key());
             $r->get('/ledger', fn() => $crud($cls)->ledger());
             $r->get('/clicks/{click}', fn($ctx) => $crud($cls)->click((string) $ctx['click']));

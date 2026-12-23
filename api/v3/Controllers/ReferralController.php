@@ -50,12 +50,6 @@ final class ReferralController
         $this->settings = new ReferralSettings($this->conn);
     }
 
-    /** Whether a settings body changes what every account shares. @param array<array-key, mixed> $payload */
-    public static function changesInstall(array $payload): bool
-    {
-        return array_intersect(array_map(strval(...), array_keys($payload)), self::INSTALL_KEYS) !== [];
-    }
-
     /** @return array<string, mixed> */
     public function settings(): array
     {
@@ -68,11 +62,19 @@ final class ReferralController
 
     /**
      * @param array<array-key, mixed> $payload
+     * @param \Closure(): void $mayChangeLinks refuses a caller who may not change the account's links
+     * @param \Closure(): void $mayChangeInstall refuses one who may not change what every account shares
      * @return array<string, mixed>
      */
-    public function updateSettings(array $payload): array
+    public function updateSettings(array $payload, \Closure $mayChangeLinks, \Closure $mayChangeInstall): array
     {
         PayloadKeys::refuseUnknown($payload, [...self::ACCOUNT_KEYS, ...self::INSTALL_KEYS], 'the referral settings');
+        if (array_intersect_key($payload, array_flip(self::INSTALL_KEYS)) !== []) {
+            $mayChangeInstall();
+        }
+        if (array_key_exists('emit_token', $payload)) {
+            $mayChangeLinks();
+        }
         if ($payload === []) {
             throw new ValidationException('Nothing to change', ['emit_token' => 'send at least one of ' . implode(', ', [...self::ACCOUNT_KEYS, ...self::INSTALL_KEYS])]);
         }

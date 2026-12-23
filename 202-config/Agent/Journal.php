@@ -29,13 +29,13 @@ final class Journal
     public const CONFIRM_BY = 60;
     /** What an entry holds that its writer sends, with each column's bind type. */
     public const FIELDS = [
-        'status' => 's', 'title' => 's', 'body' => 's', 'agent' => 's', 'subject_type' => 's', 'subject_id' => 's',
+        'status' => 's', 'title' => 's', 'body' => 's', 'agent' => 's', 'subject_type' => 's', 'subject_ref' => 's',
         'related_id' => 'i', 'tags' => 's', 'hypothesis' => 's', 'metric' => 's', 'expected' => 's', 'horizon_days' => 'i',
         'outcome' => 's', 'revenue' => 's', 'currency' => 's', 'revenue_state' => 's', 'occurred_at' => 'i',
     ];
     private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
     /** Where a keyword is looked for. */
-    private const SEARCHED = ['title', 'body', 'hypothesis', 'expected', 'outcome', 'metric', 'tags', 'agent', 'subject_type', 'subject_id'];
+    private const SEARCHED = ['title', 'body', 'hypothesis', 'expected', 'outcome', 'metric', 'tags', 'agent', 'subject_ref'];
 
     public function __construct(private readonly Connection $conn)
     {
@@ -87,7 +87,7 @@ final class Journal
     /**
      * The entries that match every filter given, the latest first.
      *
-     * @param array{kind?: string, status?: string, subject_type?: string, subject_id?: string, agent?: string, revenue_state?: string,
+     * @param array{kind?: string, status?: string, subject_type?: string, subject_ref?: string, agent?: string, revenue_state?: string,
      *     from?: int, to?: int, confirm_due?: int, tag?: string, words?: list<string>} $filter confirm_due is the time it is asked at
      * @return list<array<string, mixed>>
      */
@@ -101,7 +101,7 @@ final class Journal
             $types .= str_repeat($type, count($bound));
             array_push($values, ...$bound);
         };
-        foreach (['kind', 'status', 'subject_type', 'subject_id', 'agent', 'revenue_state'] as $column) {
+        foreach (['kind', 'status', 'subject_type', 'subject_ref', 'agent', 'revenue_state'] as $column) {
             if (isset($filter[$column])) {
                 $add($column . ' = ?', 's', $filter[$column]);
             }

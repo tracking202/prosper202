@@ -19,8 +19,9 @@ use Prosper202\Database\Tables\ClickTables;
  * no cause, and a read that works is untouched. So does every 5xx answered
  * outside the dispatcher's last catch: the key's roles (an AuthException),
  * the Android install intake (pre-auth, its own catch), the Apple postback
- * receiver (its own entry point) and an offline conversion fetch URL
- * (pre-auth, its own catch).
+ * receiver (its own entry point), an offline conversion fetch URL
+ * (pre-auth, its own catch) and the referral key document (its own entry
+ * point).
  *
  * @group integration
  */
@@ -31,7 +32,7 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
     private const USER = 3962;
     private const BEHIND = '1.9.55';
     /** The tables the failures below take away, each for one request. */
-    private const BROKEN = ['202_roles', '202_app_registrations', '202_offline_conversion_feeds'];
+    private const BROKEN = ['202_roles', '202_app_registrations', '202_offline_conversion_feeds', '202_referral_keys'];
     /** Stands for the seeded API key in a header a data provider writes. */
     private const KEY = '{key}';
 
@@ -232,6 +233,8 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
             'an offline conversion fetch URL' => [
                 '202_offline_conversion_feeds', 'GET', '/api/v3/offline-conversions/' . str_repeat('k', 43) . '?file=conversions.csv',
                 [], '', ['strict' => $feed, 'off' => $feed]],
+            'the referral key document' => ['202_referral_keys', 'GET', '/.well-known/referral-keys/index.php', [], '',
+                ['strict' => 'Internal server error', 'off' => 'Internal server error']],
         ];
         $out = [];
         foreach ($cases as $name => [$table, $method, $path, $headers, $body, $messages]) {

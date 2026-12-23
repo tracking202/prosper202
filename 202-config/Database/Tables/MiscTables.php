@@ -1065,7 +1065,7 @@ final class MiscTables
                 `body` text NOT NULL,
                 `agent` varchar(64) NOT NULL DEFAULT '',
                 `subject_type` varchar(40) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
-                `subject_id` varchar(64) DEFAULT NULL,
+                `subject_ref` varchar(64) DEFAULT NULL,
                 `related_id` int(10) unsigned DEFAULT NULL,
                 `tags` text NOT NULL,
                 `hypothesis` text DEFAULT NULL,

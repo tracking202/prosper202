@@ -15,11 +15,12 @@ use Prosper202\Database\Connection;
 /** The agent journal (Prosper202\Agent\Journal), under /reports/journal. */
 final class JournalController
 {
-    private const PARAMS = ['kind', 'status', 'from', 'to', 'q', 'tag', 'subject_type', 'subject_id', 'agent', 'revenue_state', 'confirm_due', 'limit', 'offset'];
+    private const PARAMS = ['kind', 'status', 'from', 'to', 'q', 'tag', 'subject_type', 'subject_ref', 'agent', 'revenue_state', 'confirm_due', 'limit', 'offset'];
     private const EXPORT_PAGE = 1000;
+    private const SUBJECT_TYPE = '/\A[a-z][a-z0-9_-]*\z/D';
     /** The most characters each text takes. */
     private const LENGTHS = [
-        'title' => 200, 'body' => 16000, 'agent' => 64, 'subject_type' => 40, 'subject_id' => 64,
+        'title' => 200, 'body' => 16000, 'agent' => 64, 'subject_type' => 40, 'subject_ref' => 64,
         'hypothesis' => 4000, 'metric' => 64, 'expected' => 200, 'outcome' => 16000,
     ];
     private const NEVER_NULL = ['status', 'title', 'body', 'agent', 'tags', 'occurred_at'];
@@ -40,7 +41,7 @@ final class JournalController
     {
         self::refuseUnknownParams($params, self::PARAMS);
         $filter = [];
-        foreach (['kind', 'status', 'tag', 'subject_type', 'subject_id', 'agent', 'revenue_state', 'q'] as $name) {
+        foreach (['kind', 'status', 'tag', 'subject_type', 'subject_ref', 'agent', 'revenue_state', 'q'] as $name) {
             if (array_key_exists($name, $params)) {
                 if (!is_string($params[$name]) || trim($params[$name]) === '') {
                     throw new ValidationException('Invalid ' . $name, [$name => 'must be text, or left out']);
@@ -51,6 +52,9 @@ final class JournalController
         $kinds = array_keys(Journal::STATUSES);
         self::oneOf($filter, 'kind', $kinds);
         self::oneOf($filter, 'status', isset($filter['kind']) ? Journal::STATUSES[$filter['kind']] : array_merge(...array_values(Journal::STATUSES)));
+        if (isset($filter['subject_type']) && preg_match(self::SUBJECT_TYPE, $filter['subject_type']) !== 1) {
+            throw new ValidationException('Invalid subject_type', ['subject_type' => 'must be a lower-case word, such as campaign']);
+        }
         self::oneOf($filter, 'revenue_state', [Journal::PROVISIONAL, Journal::CONFIRMED]);
         foreach (['from', 'to'] as $end) {
             if (array_key_exists($end, $params)) {
@@ -165,9 +169,10 @@ final class JournalController
      */
     private function read(array $payload, string $kind, ?array $current, int $now): array
     {
-        $errors = PayloadKeys::valueListErrors($payload, 'tags', 'a tag', static fn (mixed $tag): ?string
-            => is_string($tag) && preg_match('/\A[^\s"\\\\](?:[^"\\\\\p{Cc}]{0,38}[^\s"\\\\])?\z/u', $tag) === 1 ? null : 'must be text of 1 to 40 characters');
-        if (is_array($payload['tags'] ?? null) && count($payload['tags']) > 20) {
+        PayloadKeys::refuse(PayloadKeys::valueListErrors($payload, 'tags', 'tags', static fn (mixed $tag): ?string
+            => is_string($tag) && preg_match('/\A[^\s"\\\\](?:[^"\\\\\p{Cc}]{0,38}[^\s"\\\\])?\z/u', $tag) === 1 ? null : 'must be text of 1 to 40 characters without quotes or backslashes'));
+        $errors = [];
+        if (count($payload['tags'] ?? []) > 20) {
             $errors['tags'] = 'must list at most 20';
         }
         foreach (self::LENGTHS as $field => $most) {
@@ -184,7 +189,7 @@ final class JournalController
         if (($current === null || array_key_exists('title', $payload)) && !isset($errors['title']) && trim((string) ($payload['title'] ?? '')) === '') {
             $errors['title'] = 'is required';
         }
-        if (isset($payload['subject_type']) && !isset($errors['subject_type']) && preg_match('/\A[a-z][a-z0-9_-]*\z/D', $payload['subject_type']) !== 1) {
+        if (isset($payload['subject_type']) && !isset($errors['subject_type']) && preg_match(self::SUBJECT_TYPE, $payload['subject_type']) !== 1) {
             $errors['subject_type'] = 'must be a lower-case word, such as campaign';
         }
         if (isset($payload['status']) && !in_array($payload['status'], Journal::STATUSES[$kind], true)) {
@@ -258,8 +263,8 @@ final class JournalController
             $at = is_int($payload['occurred_at'] ?? null) ? $payload['occurred_at'] : (int) ($current['occurred_at'] ?? $now);
             $from = $at + Journal::CONFIRM_FROM * 86400;
             if ($now < $from) {
-                $errors['revenue_state'] = 'can be confirmed from ' . gmdate('Y-m-d', $from) . ', ' . Journal::CONFIRM_FROM
-                    . ' days after the entry\'s date: until then a sale can still be reversed';
+                $errors['revenue_state'] = 'can be confirmed ' . Journal::CONFIRM_FROM . ' days after the entry\'s date (on '
+                    . gmdate('Y-m-d', $from) . '): until then a sale can still be reversed';
             }
         }
 

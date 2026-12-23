@@ -189,6 +189,35 @@ final class EventLedgerIntegrationTest extends TestCase
         self::assertStringNotContainsString('secret', json_encode($this->keys->document(null), JSON_THROW_ON_ERROR));
     }
 
+    public function testRunsAtOnceBesideClicksLoseNothingAndForkNothing(): void
+    {
+        $started = [];
+        foreach ([['seal', 0, 30], ['seal', 0, 30], ['seal', 0, 30], ['click', 5000, 400], ['click', 6000, 400]] as [$what, $first, $count]) {
+            $child = proc_open(
+                [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/ledger-runner.php',
+                    $what, (string) self::USER, (string) (self::LATER + 1000), (string) $first, (string) $count],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes
+            );
+            self::assertIsResource($child);
+            $started[] = [$child, $pipes];
+        }
+        foreach ($started as [$child, $pipes]) {
+            self::assertSame('done', stream_get_contents($pipes[1]), (string) stream_get_contents($pipes[2]));
+            self::assertSame(0, proc_close($child));
+        }
+        $last = $this->runAt(self::LATER + 1000);
+        self::assertTrue($last['complete']);
+        self::assertSame('800', self::scalar('SELECT COUNT(*) FROM 202_clicks WHERE user_id = ' . self::USER), 'no click was refused');
+        self::assertSame(['800', '800', '0'], [
+            self::scalar('SELECT COUNT(*) FROM 202_ledger_entries'),
+            self::scalar('SELECT COUNT(DISTINCT sealed_seq) FROM 202_ledger_records'),
+            self::scalar('SELECT COUNT(*) FROM 202_ledger_records WHERE sealed_seq IS NULL'),
+        ], 'each click is chained once');
+        $read = $this->ledger->verify();
+        self::assertSame([[], 800, 800], [$read['problems'], $read['entries'], $read['records']]);
+    }
+
     /** @return array{enabled: bool, clicks: int, conversions: int, sealed: int, checkpoint: int|null, complete: bool} */
     private function runAt(int $now): array
     {
@@ -226,7 +255,7 @@ final class EventLedgerIntegrationTest extends TestCase
         foreach (['202_clicks', '202_conversion_logs', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
-        self::q('DELETE FROM 202_click_latest_visits WHERE click_id IN (101, 102, 103)');
+        self::q('DELETE FROM 202_click_latest_visits WHERE click_id IN (101, 102, 103) OR click_id BETWEEN 5000 AND 6999');
         self::q('DELETE FROM 202_integration_secrets WHERE user_id = 0');
         foreach (['202_referral_keys', '202_ledger_state', '202_ledger_records', '202_ledger_entries', '202_ledger_checkpoints'] as $table) {
             self::q("DELETE FROM $table");
