@@ -32,6 +32,7 @@ on:
       - 'tests/fixtures/summary-totals/**'
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
+      - 'tests/fixtures/app-sdk-contract/customer-id.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
       - '202-config/Skills/skills.json'
   pull_request:
@@ -56,6 +57,7 @@ on:
       - 'tests/fixtures/summary-totals/**'
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
+      - 'tests/fixtures/app-sdk-contract/customer-id.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
       - '202-config/Skills/skills.json'
 
