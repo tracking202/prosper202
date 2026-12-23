@@ -90,12 +90,11 @@ if ($signedPurLink === null && $legacyPurLink === null) {
 }
 
 // The click's latest visit, which the conversion credits (p202PostbackClickSql()).
-$cvar_sql = p202PostbackClickSql($parsedClickId);
-$cvar_sql_result = $db->query($cvar_sql);
-if ($cvar_sql_result === false) {
-    record_mysql_error($db, $cvar_sql);
+try {
+    $cvar_sql_row = p202PreparedRow($db, p202PostbackClickSql(), [$parsedClickId, $parsedClickId], 0);
+} catch (\Prosper202\Database\Exceptions\QueryException $cvarReadError) {
+    record_mysql_error($db, 'reading click ' . $parsedClickId, $cvarReadError->getMessage());
 }
-$cvar_sql_row = p202FetchRow($cvar_sql_result, $cvar_sql);
 // A click found by a parameter an account lists is that account's.
 $notTheListingAccounts = $cvar_sql_row && $adClickOwners !== null
     && !in_array((int) $cvar_sql_row['user_id'], $adClickOwners, true);
@@ -110,12 +109,11 @@ p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
 
 // The traffic source and cost, whose pixels announce it: the first visit's,
 // when it is the same account's (p202ClickSourceSql()).
-$source_sql = p202ClickSourceSql($parsedClickId, (int) $cvar_sql_row['user_id']);
-$source_result = $db->query($source_sql);
-if ($source_result === false) {
-    record_mysql_error($db, $source_sql);
+try {
+    $source_row = p202PreparedRow($db, p202ClickSourceSql(), [$parsedClickId, (int) $cvar_sql_row['user_id']], 0);
+} catch (\Prosper202\Database\Exceptions\QueryException $sourceReadError) {
+    record_mysql_error($db, 'reading click ' . $parsedClickId . "'s traffic source", $sourceReadError->getMessage());
 }
-$source_row = p202FetchRow($source_result, $source_sql);
 // The privacy setting in force for this visitor: the stricter of the
 // install's and this click's account's (p202ApplyOwnerPrivacy()), before
 // the address is stored or a cookie set.
@@ -127,8 +125,7 @@ $mysql['ppc_account_id'] = (string) ($source_row['ppc_account_id'] ?? '');
 
 if (array_key_exists('amount', $request) && is_numeric($request['amount'])) {
 	$mysql['use_pixel_payout'] = 1;
-	$mysql['payout'] = $db->real_escape_string((string)$request['amount']);
-	$mysql['click_payout'] = $db->real_escape_string((string)$request['amount']);
+	$mysql['payout'] = (string)$request['amount'];
 }
 
 // Raw: replaceTokens() encodes them, and no statement here reads them.
