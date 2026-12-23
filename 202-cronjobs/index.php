@@ -276,6 +276,9 @@ function RunHourlyCronJob()
         // Replaced API keys that ended over a week ago (ApiKeyStore::ENDED_KEY_KEPT).
         PruneEndedApiKeys();
 
+        // Page views the usage analytics delivered over 30 days ago (MessagingService::PAGE_VIEW_DAYS).
+        PruneDeliveredPageViews();
+
         // Traffic source accounts on another user's traffic source record no
         // custom variable values. Where every such account was put on the
         // source after it was last saved, each of those users is given a copy
@@ -724,6 +727,19 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+}
+
+function PruneDeliveredPageViews(): void
+{
+    try {
+        $removed = MessagingService::pruneDeliveredPageViews(getDatabaseConnection(), time());
+        if ($removed > 0) {
+            echo 'Usage analytics: ' . $removed . ' delivered page view(s) over '
+                . MessagingService::PAGE_VIEW_DAYS . ' days old removed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Delivered page view removal failed: ' . $e->getMessage());
     }
 }
 
