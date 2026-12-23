@@ -883,6 +883,38 @@ p202 learning release --key <key> --subject ppc_network:3
 that setting again at once. A refresh that meets another run learning for the
 account answers 409; try again in a minute. None of them takes `--staged`.
 
+## Extensions
+
+`p202 extension` installs, runs and removes extensions: services on their
+publishers' own servers that get an API key holding only what you grant,
+signed events and pages in fixed places ([Extensions](../features/extensions.md)).
+It needs an administrator's key. The same acts are on My Account › Extensions.
+
+```bash
+p202 extension validate manifest.json          # what it asks for; installs nothing
+p202 extension install manifest.json --grant conversions:read --trust-publisher-key ed25519:...
+p202 extension settings com.example.analytics --set region=eu --set-file token=./token.txt
+p202 extension activate com.example.analytics  # shows its API key and signing secret, once
+p202 extension health-check com.example.analytics
+p202 extension upgrade manifest-2.json
+p202 extension rollback com.example.analytics
+p202 extension uninstall com.example.analytics --dry-run
+```
+
+`install`, `upgrade` and `validate` read the signature from
+`manifest.json.sig` when it is there, or from `--signature-file`. The first
+signed install names the publisher's key (`--trust-publisher-key`); an
+unsigned manifest needs `--acknowledge-unsigned` each time. A secret setting
+is read from a file, never typed after `--set`. `--clear <name>` puts a
+setting back to its default. `deactivate`, `rollback`, `rotate-credentials`
+and `uninstall` ask first (`--force` skips it); `uninstall --ignore-service`
+goes on when the extension's service does not confirm.
+
+`install`, `upgrade`, `deactivate`, `rollback` and `uninstall` take
+`--staged`. For publishers, `p202 extension keygen --key-file <file>` makes a
+signing key and `p202 extension sign <manifest> --key-file <file>` signs.
+Extensions are not among the `p202 mcp` tools.
+
 ## Maxx (Landing Page Optimizer)
 
 `p202 maxx` runs Maxx tests from the command line: the sites Maxx serves and

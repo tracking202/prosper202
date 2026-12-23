@@ -27,7 +27,8 @@ final readonly class Auth
         /** @var string[] lower-cased api key scopes */
         private array $scopes = ['*'],
         /** The key's ledger reference (SourceRef::apiKey()): a digest, never the key. */
-        private string $apiKeyRef = ''
+        private string $apiKeyRef = '',
+        private ?\Prosper202\Extension\CallingExtension $extension = null
     )
     {
     }
@@ -89,12 +90,22 @@ final readonly class Auth
             throw new AuthException(\Prosper202\User\ApiKeyStore::endedMessage($endedAt), 401);
         }
 
+        // An extension's key works only while the extension is active.
+        $extension = null;
+        if (($row['extension_id'] ?? null) !== null) {
+            $extension = \Prosper202\Extension\CallingExtension::of($db, (int)$row['user_id'], (int)$row['extension_id']);
+            if ($extension === null) {
+                throw new AuthException('The extension this API key belongs to is not active. Its owner can see why in My Account › Extensions.', 401);
+            }
+        }
+
         $scopes = self::parseScopes((string)($row['scope'] ?? ''));
         $auth = self::loadRoles(
             (int)$row['user_id'],
             $db,
             $scopes,
-            \Prosper202\Conversion\Ledger\SourceRef::apiKey($apiKey)
+            \Prosper202\Conversion\Ledger\SourceRef::apiKey($apiKey),
+            $extension
         );
         // A use is a request that got through: recorded last.
         $headers = array_change_key_case($headers, CASE_LOWER);
@@ -172,8 +183,13 @@ final readonly class Auth
         return trim(substr($authHeader, 7));
     }
 
-    private static function loadRoles(int $userId, \mysqli $db, array $scopes = ['*'], string $apiKeyRef = ''): self
-    {
+    private static function loadRoles(
+        int $userId,
+        \mysqli $db,
+        array $scopes = ['*'],
+        string $apiKeyRef = '',
+        ?\Prosper202\Extension\CallingExtension $extension = null
+    ): self {
         $roles = [];
         $stmt = $db->prepare(
             'SELECT r.role_name FROM 202_user_role ur '
@@ -201,7 +217,13 @@ final readonly class Auth
         }
         $stmt->close();
 
-        return new self($userId, $roles, $scopes, $apiKeyRef);
+        return new self($userId, $roles, $scopes, $apiKeyRef, $extension);
+    }
+
+    /** The extension whose key authenticated the request, or null for anyone else. */
+    public function extension(): ?\Prosper202\Extension\CallingExtension
+    {
+        return $this->extension;
     }
 
     public function userId(): int
@@ -263,6 +285,7 @@ final readonly class Auth
         'sync',
         'staged-changes',
         'agent-guard',
+        'extensions',
     ];
 
     /**
@@ -300,6 +323,10 @@ final readonly class Auth
         }
         if ($first === 'me' && count($segments) === 1) {
             // Who the caller is and what it may do: any valid key reads it.
+            return true;
+        }
+        if ($first === 'extensions' && ($segments[1] ?? '') === 'self' && count($segments) === 2) {
+            // An extension reading its own record; its handler refuses any other key.
             return true;
         }
         if ($first === 'system' && ($segments[1] ?? '') === 'health') {

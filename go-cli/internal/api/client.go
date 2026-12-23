@@ -784,6 +784,11 @@ func (c *Client) DeleteReturning(path string) ([]byte, error) {
 	return c.do("DELETE", path, nil, nil)
 }
 
+// DeleteWithBody is DeleteReturning for a route whose delete takes options.
+func (c *Client) DeleteWithBody(path string, body interface{}) ([]byte, error) {
+	return c.do("DELETE", path, nil, body)
+}
+
 // DeletePreview asks the server what a delete would remove without removing
 // it (DELETE with dry_run=1) and returns the preview body. A server that
 // supports previews fails closed per endpoint: paths without preview support

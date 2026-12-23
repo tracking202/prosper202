@@ -405,7 +405,12 @@ try {
         $limit = 10;
         $bucketKey .= ':google-ads';
     }
-    if ($limit !== null) {
+    $limits = $limit === null ? [] : [$bucketKey => $limit];
+    if ($auth->extension() !== null) {
+        // The budget its manifest declared, whatever it calls.
+        $limits['extension:' . $auth->extension()->installationId] = $auth->extension()->requestsPerMinute;
+    }
+    foreach ($limits as $bucketKey => $limit) {
         $rate = $stateStore()->consumeRateLimit($bucketKey, $limit, $windowSeconds);
         if (!$rate['allowed']) {
             $retryAfter = max(1, (int)$rate['reset_at'] - time());
@@ -1300,6 +1305,29 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
         }]);
 
+        // ── Extensions (Prosper202\Extension): services an account installs ─
+        // An admin with the API integrations permission. /self is the
+        // extension's own read, with its own key.
+        $extensions = fn() => new \Api\V3\Controllers\ExtensionsController($db, $actorUserId, $auth);
+        $router->get('/extensions/self', fn() => $extensions()->self());
+        $router->group('/extensions', function (Router $r) use ($extensions, $payload) {
+            $r->get('', fn() => $extensions()->list());
+            $r->post('', fn() => ['_status' => 201] + $extensions()->install($payload));
+            $r->post('/validate', fn() => $extensions()->validate($payload));
+            $r->get('/{key}', fn($ctx) => $extensions()->get((string) $ctx['key']));
+            $r->delete('/{key}', fn($ctx) => $extensions()->uninstall((string) $ctx['key'], $payload));
+            $r->post('/{key}/activate', fn($ctx) => $extensions()->activate((string) $ctx['key'], $payload));
+            $r->post('/{key}/deactivate', fn($ctx) => $extensions()->deactivate((string) $ctx['key'], $payload));
+            $r->post('/{key}/upgrade', fn($ctx) => $extensions()->upgrade((string) $ctx['key'], $payload));
+            $r->post('/{key}/rollback', fn($ctx) => $extensions()->returnToPrevious((string) $ctx['key'], $payload));
+            $r->post('/{key}/rotate-credentials', fn($ctx) => $extensions()->rotateCredentials((string) $ctx['key'], $payload));
+            $r->post('/{key}/health-check', fn($ctx) => $extensions()->healthCheck((string) $ctx['key'], $payload));
+            $r->put('/{key}/settings', fn($ctx) => $extensions()->configure((string) $ctx['key'], $payload));
+        }, [static function () use ($auth, $db): void {
+            $auth->requireAdmin();
+            $auth->requirePermission($db, 'access_to_api_integrations');
+        }]);
+
         // ── Ad connections: ad platform accounts reached through their API ─
         // Setup's, like the destinations they set up. Not stageable: a body
         // carries a key, and a check or setup is a call to the platform.
@@ -2128,6 +2156,7 @@ try {
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'learning'      => '/learning[/refresh|/hold|/release]',
+                'extensions'    => '/extensions[/validate|/self|/{id}[/activate|/deactivate|/upgrade|/rollback|/rotate-credentials|/health-check|/settings]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|offer-tests|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
@@ -2165,6 +2194,7 @@ try {
         $previewRouter->delete('/reports/review-plans/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ReviewPlansController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/destinations/{id}', fn($ctx) => $crud(\Api\V3\Controllers\DestinationsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));
+        $previewRouter->delete('/extensions/{key}', fn($ctx) => $extensions()->uninstallPreview((string) $ctx['key']));
         $previewRouter->delete('/maxx/experiments/{key}', fn($ctx) => $crud(\Api\V3\Controllers\MaxxController::class)->deleteExperiment((string) $ctx['key'], [], true));
         $previewRouter->delete('/conversions/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ConversionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deletePreview(PathId::of($ctx)));
@@ -2444,6 +2474,16 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
+    // Settings are not here: a body can hold a secret. Nor are new
+    // credentials: applying a proposal would show them to nobody.
+    $stageableRouter->group('/extensions', function (Router $r) use ($stageable) {
+        $r->post('', $stageable);
+        $r->delete('/{key}', $stageable);
+        $r->post('/{key}/deactivate', $stageable);
+        $r->post('/{key}/upgrade', $stageable);
+        $r->post('/{key}/rollback', $stageable);
+    });
+
     $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
@@ -2645,6 +2685,11 @@ try {
             // override, as /apps/verify is.
             $scopeAction = 'read';
         }
+        if ($method === 'POST' && $path === '/extensions/validate') {
+            // Checking a manifest computes over the body and stores nothing.
+            // After the staged override, as /apps/verify is.
+            $scopeAction = 'read';
+        }
         if ($method === 'POST' && $path === '/trackers/check-links') {
             // Checking links reads the account's trackers and stores
             // nothing: a read that arrives as POST because the links are
@@ -2735,6 +2780,11 @@ try {
             } catch (AuthException | \Api\V3\Exception\UpstreamUnavailableException | \Api\V3\Exception\TooManyRequestsException) {
                 $stagePreview = null;
             }
+        }
+        if ($method === 'POST' && preg_match('#^/extensions(?:/[^/]+/upgrade)?$#', $path) === 1) {
+            // The manifest is one string in the body: the person approving
+            // it is shown what it says, and one that cannot be used is refused here.
+            $stagePreview = (new \Api\V3\Controllers\ExtensionsController($db, $userId, $auth))->stagePreview($payload);
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.

@@ -450,19 +450,22 @@ final class ApiKeyStore
         if (!Auth::apiKeyUseColumnsExist($db)) {
             throw new \DomainException('Replacing a key needs the 1.9.80 database upgrade, which has not run yet.');
         }
-        $hasLabel = Auth::apiKeyLabelColumnExists($db);
         [$refMatch, $refTypes, $refValues] = self::matchRef($db, $ref);
         $conn = new Connection($db);
         $refBind = ['i' . $refTypes, [$userId, ...$refValues]];
-        $replace = static function () use ($conn, $db, $userId, $newKey, $now, $hasLabel, $refMatch, $refBind): ?array {
-            $read = $conn->prepareWrite('SELECT scope, ends_at' . ($hasLabel ? ', label' : '')
-                . ' FROM 202_api_keys WHERE user_id = ? AND ' . $refMatch . ' LIMIT 1 FOR UPDATE');
+        $replace = static function () use ($conn, $db, $userId, $newKey, $now, $refMatch, $refBind): ?array {
+            // extension_id arrives with 1.9.83's upgrade, so the row is read whole.
+            $read = $conn->prepareWrite('SELECT * FROM 202_api_keys WHERE user_id = ? AND ' . $refMatch . ' LIMIT 1 FOR UPDATE');
             $conn->bind($read, $refBind[0], $refBind[1]);
             $old = $conn->fetchOne($read);
             if ($old === null) {
                 return null;
             }
             $label = isset($old['label']) ? (string) $old['label'] : null;
+            if (($old['extension_id'] ?? null) !== null) {
+                // Its replacement would belong to no extension, and outlive this one.
+                throw new \DomainException('An extension\'s key is replaced with its signing secret, in My Account › Extensions.');
+            }
             if (AiConnect::isConnectionLabel($label)) {
                 throw new \DomainException('An AI app\'s key is replaced by connecting the app again.');
             }

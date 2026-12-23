@@ -102,6 +102,14 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
         $p202StripItems[] = ['Test Planner', 'tracking202/analyze/test_planner.php', ['test_planner.php']];
     }
+    require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
+    foreach (p202_extension_slots('reporting.tabs') as $p202Slot) {
+        $p202StripItems[] = [
+            $p202Slot['title'],
+            'tracking202/analyze/extension.php?extension=' . rawurlencode($p202Slot['extension']),
+            ($_GET['extension'] ?? null) === $p202Slot['extension'] ? ['extension.php'] : [],
+        ];
+    }
     // Gated like every other attribution link (202-config/template.php) and
     // like Delete Subids below: the page itself redirects anyone without the
     // permission, so an ungated entry is a visible dead end that also tells

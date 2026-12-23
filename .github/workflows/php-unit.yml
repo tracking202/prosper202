@@ -11,11 +11,15 @@ on:
       - '**.php'
       - '202-js/consent-prompt.js'
       - 'tests/Messaging/consent-prompt.test.mjs'
+      - '202-js/p202-extension-frame.js'
+      - 'tests/Extension/extension-frame.test.mjs'
   pull_request:
     paths:
       - '**.php'
       - '202-js/consent-prompt.js'
       - 'tests/Messaging/consent-prompt.test.mjs'
+      - '202-js/p202-extension-frame.js'
+      - 'tests/Extension/extension-frame.test.mjs'
 
 # A new push to a pull request cancels that PR's older run, which no longer
 # describes its head and would hold runners the newer run is queued for.
@@ -32,6 +36,9 @@ jobs:
 
       - name: Test the EU consent prompt
         run: node --test tests/Messaging/consent-prompt.test.mjs
+
+      - name: Test the bridge to an extension's page
+        run: node --test tests/Extension/extension-frame.test.mjs
 
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0

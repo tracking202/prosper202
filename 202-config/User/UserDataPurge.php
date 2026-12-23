@@ -239,6 +239,10 @@ final class UserDataPurge
         // The publishers the account's links credit (the accounts whose
         // links credit the user lose their grants by removeGrantsOfUser()).
         'DELETE FROM 202_publisher_grants WHERE user_id = ?',
+        // The extensions the account installed; their keys and webhooks go with the account's own.
+        'DELETE FROM 202_extension_versions WHERE user_id = ?',
+        'DELETE FROM 202_extension_events WHERE user_id = ?',
+        'DELETE FROM 202_extensions WHERE user_id = ?',
     ];
 
     /** The accounts whose links credit the user, read under lock. */

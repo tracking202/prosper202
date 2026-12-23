@@ -90,6 +90,11 @@ echo p202_postback_auth_home_notice(
     get_absolute_url()
 ); ?>
 
+<?php
+require_once __DIR__ . '/../202-config/functions-extensions-ui.php';
+echo p202_extension_panels('dashboard.widgets');
+?>
+
 <div class="row g-4">
     <div class="col-12 col-lg-7">
         <?php if (!$gs_all_done) { ?>

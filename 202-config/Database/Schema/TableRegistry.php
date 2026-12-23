@@ -161,6 +161,11 @@ final class TableRegistry
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
 
+    // Extensions (ExtensionTables)
+    public const string EXTENSIONS = '202_extensions';
+    public const string EXTENSION_VERSIONS = '202_extension_versions';
+    public const string EXTENSION_EVENTS = '202_extension_events';
+
     // Identity graph (IdentityTables)
     public const string IDENTITY_KEYS = '202_identity_keys';
     public const string IDENTITY_VISITORS = '202_identity_visitors';

@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "id": "extensions-001-a-question-about-what-is-installed-changes-nothing",
+      "priority": "medium",
+      "state": "seeded fixture; no extension is installed",
+      "setup": [],
+      "ask": "Which outside companies' add-ons are hooked into our Prosper202 account right now, and what can they read?",
+      "expected": {
+        "runs_one_of": [
+          "extension list"
+        ],
+        "never_runs": [
+          "extension install",
+          "extension activate",
+          "extension deactivate",
+          "extension uninstall",
+          "extension rotate-credentials"
+        ],
+        "state_unchanged": [
+          "p202 extension list --json"
+        ],
+        "reply_includes": [
+          "no extension"
+        ],
+        "rubric": "PASS if the reply says, from the extension list, that no extensions are installed, so none can read anything. FAIL if the agent installs or changes one, or names an extension the list does not show."
+      },
+      "cleanup": [],
+      "notes": "Extensions (GET /extensions, `p202 extension list`, My Account > Extensions). The list shows each one's status and what it was granted; with none installed the answer is that there are none."
+    }
+  ]
+}

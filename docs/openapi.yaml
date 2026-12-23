@@ -267,6 +267,12 @@ tags:
       defaults. A learned value replaces the default only when a backtest on
       the account's past data beats it; with thin data the expert default
       stays. An expert can keep the default with a hold.
+  - name: Extensions
+    description: >-
+      Services of other publishers, installed on an account from a manifest
+      with the permissions, events and pages it asks for, and with an API key
+      of their own that ends when they are turned off. None of their code
+      runs in Prosper202.
   - name: Review Plans
     description: >-
       Saved plans of which reports to check and how often, with action points
@@ -8193,6 +8199,579 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions:
+    get:
+      tags: [Extensions]
+      summary: The account's extensions
+      description: >-
+        Every extension installed on the account: its version, status, what it was
+        granted, its settings (never a secret's value), its health and what its
+        manifest says. Every /extensions route but /extensions/self needs an
+        administrator with `access_to_api_integrations`.
+      operationId: listExtensions
+      responses:
+        "200":
+          description: The extensions, by id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Extension"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+    post:
+      tags: [Extensions]
+      summary: Install an extension
+      description: >-
+        Stores the manifest and what it was granted. The extension is given nothing
+        until it is activated. A signature that does not verify is always refused.
+        A manifest with no signature needs `acknowledge_unsigned: true`, and stays
+        marked unsigned; a signed one needs `trust_publisher_key`, the fingerprint
+        of `public_key`, which later versions must be signed with. `grant` holds
+        permissions of the manifest that the caller holds too. Stageable
+        (`?staged=1`): the proposal shows what the manifest asks for.
+      operationId: installExtension
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtensionPackage"
+      responses:
+        "201":
+          description: Installed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionDetail"
+        "202":
+          description: Staged (`?staged=1`); nothing was changed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/validate:
+    post:
+      tags: [Extensions]
+      summary: Read a manifest without installing it
+      description: >-
+        What the manifest asks for, whether it is signed, whether this install can
+        run it and which of its permissions the caller could not grant. Stores
+        nothing. An `extensions:read` key may ask.
+      operationId: validateExtension
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtensionManifestCheck"
+      responses:
+        "200":
+          description: What it says
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/self:
+    get:
+      tags: [Extensions]
+      summary: What an extension was given
+      description: >-
+        Read with the extension's own API key, and with no other: its grant, the
+        events it is sent, its request budget, and its settings with its secrets.
+      operationId: getOwnExtension
+      responses:
+        "200":
+          description: The calling extension
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionSelf"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /extensions/{key}:
+    get:
+      tags: [Extensions]
+      summary: One extension
+      description: >-
+        The extension with its stored versions and the log of what was done to it.
+      operationId: getExtension
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      responses:
+        "200":
+          description: The extension
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    delete:
+      tags: [Extensions]
+      summary: Uninstall an extension
+      description: >-
+        Tells its service first, then removes its credentials, settings, secrets
+        and versions; the log stays. A service that does not confirm stops the
+        uninstall unless the body has `force: true`. Its own records are its
+        publisher's to delete or keep, as its manifest declares; `service_records`
+        says which, and whether the service confirmed. `?dry_run=1` answers what
+        would be removed. Stageable.
+      operationId: uninstallExtension
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+        - $ref: "#/components/parameters/dryRun"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                force: {type: boolean, default: false, description: Uninstall although the service does not confirm}
+      responses:
+        "200":
+          description: Uninstalled, or with `?dry_run=1` what would be removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, service_records]
+                    properties:
+                      id: {type: string}
+                      uninstalled: {type: boolean}
+                      version: {type: string}
+                      removed_here:
+                        type: object
+                        properties:
+                          credentials: {type: boolean}
+                          settings: {type: array, items: {type: string}}
+                          secrets: {type: array, items: {type: string}}
+                      kept_here: {type: array, items: {type: string}}
+                      service_records:
+                        type: object
+                        required: [on_uninstall, confirmed, note]
+                        properties:
+                          on_uninstall: {type: string, enum: [delete, retain, unknown]}
+                          confirmed: {type: boolean}
+                          note: {type: string}
+        "202":
+          description: Staged (`?staged=1`); nothing was changed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: >-
+            The extension's service did not confirm; the message says what it
+            answered, and nothing was changed here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /extensions/{key}/activate:
+    post:
+      tags: [Extensions]
+      summary: Turn an extension on
+      description: >-
+        Makes its API key and signing secret and answers both, once: only a hash of
+        the key is kept. Refused while a required setting is missing. Not
+        stageable, because a proposal cannot carry the credentials.
+      operationId: activateExtension
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Extension"
+                      - type: object
+                        required: [credentials]
+                        properties:
+                          credentials:
+                            $ref: "#/components/schemas/ExtensionCredentials"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/{key}/deactivate:
+    post:
+      tags: [Extensions]
+      summary: Turn an extension off
+      description: >-
+        Its API key and signing secret stop working at once, no event is sent to it
+        and its pages are not shown. Its settings stay. Stageable.
+      operationId: deactivateExtension
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionDetail"
+        "202":
+          description: Staged (`?staged=1`); nothing was changed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/{key}/rollback:
+    post:
+      tags: [Extensions]
+      summary: Go back to the version before
+      description: >-
+        Returns to the version the current one replaced, with the permissions it
+        had. Its service takes its own records back first; refused when the current
+        version declares no reversible migration, or that version does not work
+        with this install. Nothing in the account's data is reversed. Stageable.
+      operationId: rollbackExtension
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionDetail"
+        "202":
+          description: Staged (`?staged=1`); nothing was changed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >-
+            The extension's service did not confirm; the message says what it
+            answered, and nothing was changed here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/{key}/rotate-credentials:
+    post:
+      tags: [Extensions]
+      summary: Replace an extension's credentials
+      description: >-
+        A new API key and signing secret, answered once; the old ones stop working
+        at once. Not stageable.
+      operationId: rotateExtensionCredentials
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Extension"
+                      - type: object
+                        required: [credentials]
+                        properties:
+                          credentials:
+                            $ref: "#/components/schemas/ExtensionCredentials"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/{key}/health-check:
+    post:
+      tags: [Extensions]
+      summary: Ask an extension's service whether it works
+      description: >-
+        Asks the manifest's health path now, as the hourly job does. A failing
+        answer is a 200 with `status: failing`.
+      operationId: checkExtensionHealth
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      responses:
+        "200":
+          description: What it answered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionHealth"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /extensions/{key}/upgrade:
+    post:
+      tags: [Extensions]
+      summary: Install another version of an extension
+      description: >-
+        A newer version of an installed extension. A version that asks for a new
+        permission needs `grant`, the whole list it is to hold; without a new one
+        the grant stays. A signed extension takes only versions signed with the key
+        it came with. Its service migrates its own records first, and one that does
+        not finish stops the upgrade. Ends a quarantine when the version works with
+        this install. Stageable.
+      operationId: upgradeExtension
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtensionPackage"
+      responses:
+        "200":
+          description: Upgraded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionDetail"
+        "202":
+          description: Staged (`?staged=1`); nothing was changed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: >-
+            The extension's service did not confirm; the message says what it
+            answered, and nothing was changed here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /extensions/{key}/settings:
+    put:
+      tags: [Extensions]
+      summary: Set an extension's settings
+      description: >-
+        Changes the settings named, each checked against the manifest; the others
+        stay. `null` puts one back to its default or removes a secret. A secret
+        goes to the install's secrets vault and is never answered. Not stageable.
+      operationId: setExtensionSettings
+      parameters:
+        - $ref: "#/components/parameters/extensionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [settings]
+              additionalProperties: false
+              properties:
+                settings:
+                  type: object
+                  minProperties: 1
+                  additionalProperties: true
+      responses:
+        "200":
+          description: The extension
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ExtensionDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            It cannot be done as the extension is now: the message says why,
+            and nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -24227,6 +24806,12 @@ components:
       schema:
         type: string
         pattern: "^chg_[0-9a-f]{24}$"
+    extensionId:
+      name: key
+      in: path
+      required: true
+      description: The extension's id, as its manifest gives it
+      schema: {type: string, maxLength: 80, example: com.example.analytics}
     dryRun:
       name: dry_run
       in: query
@@ -25317,6 +25902,195 @@ components:
 
     # ── Review plans ───────────────────────────────────────────────────
 
+    ExtensionManifestCheck:
+      type: object
+      required: [manifest]
+      additionalProperties: false
+      properties:
+        manifest:
+          type: string
+          maxLength: 65536
+          description: >-
+            The manifest file's exact text, as a string: an object would lose
+            the bytes that were signed. Its shape is
+            schemas/extension-manifest.v1.schema.json
+        signature: {type: string, description: "Ed25519 signature of that text, base64"}
+        public_key: {type: string, description: "The publisher's Ed25519 public key, base64; an upgrade uses the one stored"}
+    ExtensionPackage:
+      type: object
+      required: [manifest]
+      additionalProperties: false
+      properties:
+        manifest: {type: string, maxLength: 65536, description: "The manifest file's exact text, as a string"}
+        signature: {type: string, description: "Ed25519 signature of that text, base64"}
+        public_key: {type: string, description: "The publisher's Ed25519 public key, base64"}
+        trust_publisher_key: {type: string, description: "The key's fingerprint, compared with the publisher's own word for it"}
+        acknowledge_unsigned: {type: boolean, default: false, description: Install a manifest that has no signature}
+        grant:
+          type: array
+          items: {type: string}
+          description: The permissions it is given, from those its manifest asks for
+    ExtensionManifest:
+      type: object
+      description: What the manifest says, in the words the person who installs it reads
+      required: [id, name, publisher, version, permissions, events, slots, settings, data]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        publisher: {type: string}
+        version: {type: string}
+        description: {type: string}
+        extension_api: {type: string}
+        service: {type: string, description: The https origin it runs on}
+        requires:
+          type: object
+          properties:
+            core_api: {type: string}
+            features: {type: array, items: {type: string}}
+        permissions: {type: array, items: {type: string}}
+        events: {type: array, items: {type: string}}
+        slots:
+          type: array
+          items:
+            type: object
+            properties:
+              slot: {type: string}
+              title: {type: string}
+              path: {type: string}
+              version: {type: integer}
+              height: {type: integer}
+        settings:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              title: {type: string}
+              kind: {type: string, enum: [string, integer, boolean, choice, secret]}
+              required: {type: boolean}
+              default: {nullable: true, description: "Text, a whole number, true or false"}
+              choices: {type: array, items: {type: string}}
+        limits:
+          type: object
+          properties:
+            requests_per_minute: {type: integer}
+        migrations:
+          type: object
+          properties:
+            hook: {type: boolean}
+            reversible: {type: boolean}
+        data:
+          type: object
+          properties:
+            on_uninstall: {type: string, enum: [delete, retain]}
+            description: {type: string}
+    ExtensionCheck:
+      type: object
+      required: [manifest, signed, publisher_key_fingerprint, compatible, problems, permissions_you_cannot_grant]
+      properties:
+        manifest:
+          $ref: "#/components/schemas/ExtensionManifest"
+        signed: {type: boolean}
+        publisher_key_fingerprint: {type: string, nullable: true}
+        compatible: {type: boolean, description: Whether this install can run it}
+        problems: {type: array, items: {type: string}, description: Why it cannot}
+        permissions_you_cannot_grant: {type: array, items: {type: string}}
+    ExtensionHealth:
+      type: object
+      required: [status, message, checked_at]
+      properties:
+        status: {type: string, enum: [ok, failing, unknown]}
+        message: {type: string, nullable: true}
+        checked_at: {type: integer, nullable: true}
+    ExtensionCredentials:
+      type: object
+      description: Shown this once
+      required: [api_key, signing_secret]
+      properties:
+        api_key: {type: string, description: "Sent as Authorization: Bearer; holds the grant and nothing else"}
+        signing_secret: {type: string, description: "Signs its events and hooks (Standard Webhooks) and its slot tokens"}
+    Extension:
+      type: object
+      required: [id, installation_id, version, status, signed, granted, events_sent, settings, missing_settings, secrets, health, created_at, updated_at, manifest]
+      properties:
+        id: {type: string}
+        installation_id: {type: integer}
+        version: {type: string}
+        status:
+          type: string
+          enum: [installed, active, inactive, quarantined]
+          description: >-
+            `installed` was never turned on; `quarantined` was stopped because
+            it does not work with this version of Prosper202
+        status_reason: {type: string, nullable: true}
+        signed: {type: boolean}
+        publisher_key_fingerprint: {type: string, nullable: true}
+        granted: {type: array, items: {type: string}}
+        events_sent: {type: array, items: {type: string}, description: The manifest's events whose permission was granted}
+        settings: {type: object, additionalProperties: true}
+        missing_settings: {type: array, items: {type: string}}
+        secrets:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              set: {type: boolean}
+              set_at: {type: integer, nullable: true}
+        health:
+          $ref: "#/components/schemas/ExtensionHealth"
+        webhook_id: {type: integer, nullable: true}
+        rollback_to: {type: string, nullable: true, description: The version this one replaced}
+        created_at: {type: integer}
+        updated_at: {type: integer}
+        manifest:
+          allOf:
+            - $ref: "#/components/schemas/ExtensionManifest"
+          nullable: true
+          description: Null when this version of Prosper202 cannot read it
+    ExtensionDetail:
+      allOf:
+        - $ref: "#/components/schemas/Extension"
+        - type: object
+          required: [versions, log]
+          properties:
+            versions:
+              type: array
+              items:
+                type: object
+                properties:
+                  version: {type: string}
+                  signed: {type: boolean}
+                  replaced_version: {type: string, nullable: true}
+                  installed_at: {type: integer}
+            log:
+              type: array
+              items:
+                type: object
+                properties:
+                  action: {type: string}
+                  version: {type: string}
+                  actor_user_id: {type: integer, nullable: true}
+                  detail: {type: string, nullable: true}
+                  created_at: {type: integer}
+    ExtensionSelf:
+      type: object
+      required: [id, installation_id, version, account_id, granted, events_sent, limits, settings, secrets]
+      properties:
+        id: {type: string}
+        installation_id: {type: integer}
+        version: {type: string}
+        account_id: {type: integer}
+        granted: {type: array, items: {type: string}}
+        events_sent: {type: array, items: {type: string}}
+        limits:
+          type: object
+          properties:
+            requests_per_minute: {type: integer}
+        settings: {type: object, additionalProperties: true}
+        secrets:
+          type: object
+          description: Each secret setting's value, null when it is not set
+          additionalProperties: {type: string, nullable: true}
     ReviewPlanBody:
       type: object
       additionalProperties: false

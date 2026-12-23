@@ -6207,6 +6207,10 @@ class UPGRADE
                 // is taken: the licence answers above go on deciding.
                 \Prosper202\Database\Tables\SecretTables::licenceEntitlement(),
                 \Prosper202\Database\Tables\SecretTables::licenceRevocations(),
+                // Extensions, and the keys and webhooks that belong to one.
+                ...\Prosper202\Database\Tables\ExtensionTables::getDefinitions(),
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
+                \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

@@ -98,7 +98,7 @@ func readSecretFile(file, flag, what, emptyHint string) (string, error) {
 	if file == "-" {
 		if isTerminal(os.Stdin) {
 			return "", validationError("--%s - reads piped stdin, and nothing is piped", flag).
-				WithHint("Pipe it in (`printf %%s \"$SECRET\" | p202 destination create … --%s -`) or pass a file path.", flag)
+				WithHint("Pipe it in (`printf %%s \"$SECRET\" | p202 … --%s -`) or pass a file path.", flag)
 		}
 		raw, err = io.ReadAll(io.LimitReader(os.Stdin, 4096))
 	} else {

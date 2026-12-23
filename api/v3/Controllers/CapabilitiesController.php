@@ -121,7 +121,26 @@ class CapabilitiesController
 
     public function capabilities(): array
     {
-        $licensed = $this->cliAccess();
+        return $this->document($this->cliAccess());
+    }
+
+    /**
+     * Each feature's name and whether this install has it, with no licence
+     * check: what an extension's manifest may require.
+     *
+     * @return array<string, bool>
+     */
+    public function featureSwitches(): array
+    {
+        return array_map(
+            static fn (mixed $feature): bool => $feature !== false,
+            $this->document(false)['data']['features']
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function document(bool $licensed): array
+    {
         return [
             'data' => [
                 'api_version' => 'v3',
@@ -301,6 +320,14 @@ class CapabilitiesController
                     // /learning: values learned from the account's own data in
                     // place of expert defaults; refresh, hold and release.
                     'learning' => true,
+                    // /extensions: signed or acknowledged extensions that run
+                    // in their own service, with the extension API's version,
+                    // the UI slots and the events they can use.
+                    'extensions' => [
+                        'extension_api' => \Prosper202\Extension\ExtensionApi::VERSION,
+                        'slots' => \Prosper202\Extension\ExtensionApi::SLOTS,
+                        'events' => array_keys(\Prosper202\Extension\ExtensionApi::EVENT_SCOPES),
+                    ],
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

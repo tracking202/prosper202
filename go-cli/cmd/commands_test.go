@@ -164,7 +164,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 41,700 for `p202 attribution journeys list`, `user identity-key
 // sign`, `system licence`'s 3 commands and the web UI's words for traffic
 // sources, bringing it to 41,689.
-const briefCatalogBudget = 41700
+// Raised to 42,800 for `p202 extension`'s 14 commands, bringing it to 42,759.
+const briefCatalogBudget = 42800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

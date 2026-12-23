@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Prosper202 extension manifest, version 1",
+  "description": "What an extension is, where its service is and what it asks for. Prosper202 also refuses, with the field named: a setting, event or slot listed twice, an event whose permission the manifest does not ask for, events without runtime.events_path, a permission that is not an API scope, a setting's default that its kind does not take, and a character that cannot be shown. `p202 extension validate` asks the install.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifest_version", "id", "name", "publisher", "version", "extension_api", "runtime", "requires", "data"],
+  "properties": {
+    "$schema": { "description": "This file, for an editor. Not read.", "type": "string" },
+    "manifest_version": { "const": 1 },
+    "id": {
+      "description": "A reverse-DNS name in lower case. It never changes: a later version with the same id is an upgrade.",
+      "type": "string", "maxLength": 80, "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*){1,7}$"
+    },
+    "name": { "$ref": "#/$defs/line80" },
+    "publisher": { "$ref": "#/$defs/line80" },
+    "version": {
+      "description": "major.minor.patch, with -alpha.N, -beta.N or -rc.N for one before it.",
+      "type": "string", "maxLength": 32,
+      "pattern": "^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(-(alpha|beta|rc)\\.(0|[1-9][0-9]{0,3}))?$"
+    },
+    "description": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" },
+    "extension_api": {
+      "description": "The extension API versions it works with: ^1.0 (1.0 and any later 1.x), ~1.2 or 1.2 (1.2 only).",
+      "type": "string", "maxLength": 16, "pattern": "^[\\^~]?(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})$"
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "base_url"],
+      "properties": {
+        "type": { "description": "The extension runs in its own service. None of its code runs in Prosper202.", "const": "remote-service" },
+        "base_url": {
+          "description": "The service's https origin, with no path, on port 443 or 8443.",
+          "type": "string", "maxLength": 300, "pattern": "^https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:(443|8443))?$"
+        },
+        "events_path": { "$ref": "#/$defs/path" },
+        "health_path": { "$ref": "#/$defs/path" },
+        "migrate_path": { "$ref": "#/$defs/path" },
+        "uninstall_path": { "$ref": "#/$defs/path" }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["core_api"],
+      "properties": {
+        "core_api": { "description": "The API version it calls.", "type": "string", "maxLength": 16, "pattern": "^v[0-9]{1,3}$" },
+        "features": {
+          "description": "Names GET /capabilities lists. The extension is stopped while one of them is missing.",
+          "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9_]{0,63}$" }
+        }
+      }
+    },
+    "permissions": {
+      "description": "API scopes of the installing account. The person who installs it may grant fewer.",
+      "type": "array", "maxItems": 40, "items": { "type": "string", "maxLength": 40, "pattern": "^[a-z-]+:(read|write|stage)$" }
+    },
+    "events": {
+      "description": "Events sent to runtime.events_path, such as conversion.recorded.v1.",
+      "type": "array", "maxItems": 40, "items": { "type": "string", "minLength": 1, "maxLength": 100 }
+    },
+    "ui": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slot", "title", "path"],
+        "properties": {
+          "slot": {
+            "description": "navigation.extensions, dashboard.widgets, campaign.sidebar, reporting.tabs or customer.settings.",
+            "type": "string", "maxLength": 64, "pattern": "^[a-z]+(\\.[a-z]+)+$"
+          },
+          "title": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "\\S" },
+          "path": { "$ref": "#/$defs/path" },
+          "version": { "description": "The slot's contract version. 1 when left out.", "type": "integer", "minimum": 1, "maximum": 99 },
+          "height": { "description": "The frame's first height in pixels. 320 when left out.", "type": "integer", "minimum": 80, "maximum": 2000 }
+        }
+      }
+    },
+    "settings": {
+      "description": "What the account fills in. A secret is kept in the install's secrets vault.",
+      "type": "array", "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "title", "kind"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+          "title": { "$ref": "#/$defs/line80" },
+          "kind": { "enum": ["string", "integer", "boolean", "choice", "secret"] },
+          "required": { "type": "boolean" },
+          "default": { "type": ["string", "integer", "boolean"] },
+          "choices": {
+            "description": "The values allowed, for kind choice only.",
+            "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "\\S" }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests_per_minute": { "description": "API requests its key may make a minute. 60 when left out.", "type": "integer", "minimum": 1, "maximum": 600 }
+      }
+    },
+    "migrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reversible": { "description": "Whether the service can take its own records back to the version before. A rollback is refused without it.", "type": "boolean" }
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on_uninstall", "description"],
+      "properties": {
+        "on_uninstall": { "description": "What the service does with the records it keeps when it is uninstalled.", "enum": ["delete", "retain"] },
+        "description": { "description": "The records the service keeps, in words the person who installs it reads.", "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" }
+      }
+    }
+  },
+  "$defs": {
+    "line80": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S" },
+    "path": { "type": "string", "maxLength": 200, "pattern": "^/[A-Za-z0-9._~/-]{0,199}$" }
+  }
+}

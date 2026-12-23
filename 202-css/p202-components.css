@@ -1389,3 +1389,31 @@ a.p202-sort:hover {
 .p202-cohort-curve__dot {
     fill: var(--bs-body-color);
 }
+
+/* An extension's page inside one of this install's (functions-extensions-ui.php). */
+.p202-extension-frame {
+    display: block;
+    width: 100%;
+    border: 0;
+}
+
+/* The page inside that frame (202-account/extension-frame.php), which loads
+   this sheet alone. */
+.p202-extension-page {
+    margin: 0;
+    background: transparent;
+}
+
+.p202-extension-page__frame {
+    display: block;
+    width: 100%;
+    height: 100vh;
+    border: 0;
+}
+
+.p202-extension-page__note {
+    margin: 0;
+    padding: 12px;
+    font: 14px/1.5 system-ui, sans-serif;
+    color: var(--bs-secondary-color, #6b7280);
+}
