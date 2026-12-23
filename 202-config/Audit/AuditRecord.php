@@ -70,8 +70,8 @@ final class AuditRecord
         array $details = [],
         ?int $accountId = null
     ): self {
-        if (preg_match('/\A[a-z0-9-]{1,64}\z/', $entity) !== 1) {
-            throw new \InvalidArgumentException('An audit entity is lower-case letters, digits and hyphens');
+        if (!in_array($entity, AuditTables::entities(), true)) {
+            throw new \InvalidArgumentException('"' . $entity . '" is not an entity of the audit log: list it in AuditTables::NAMED_BY_CALLERS');
         }
         if (preg_match('/\A[a-z_]{1,16}\z/', $action) !== 1) {
             throw new \InvalidArgumentException('An audit action is one short word');

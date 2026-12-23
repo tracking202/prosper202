@@ -49,6 +49,9 @@ final class AuditRecorder
                 && !in_array($table, AuditTables::NAMED_BY_PARENT, true)) {
                 $id = (string) $insertId;
             }
+            if ($id !== null && (AuditTables::COUNTERS[$table] ?? null) === $id) {
+                continue;
+            }
             $account = $table === '202_users' ? $id : self::placed($write, 'user_id', $bound);
             $this->add(AuditRecord::captured(
                 $watched['entity'],

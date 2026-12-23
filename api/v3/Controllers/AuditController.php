@@ -14,6 +14,7 @@ use Api\V3\Support\TimeBound;
 use Prosper202\Audit\AuditContext;
 use Prosper202\Audit\AuditLog;
 use Prosper202\Audit\AuditRetention;
+use Prosper202\Audit\AuditTables;
 use Prosper202\Audit\AuditTrail;
 use Prosper202\Database\Connection;
 use Prosper202\Report\AccountZone;
@@ -169,6 +170,9 @@ final class AuditController
                 continue;
             }
             $filters[$name] = $value;
+        }
+        if (isset($filters['entity']) && !in_array($filters['entity'], AuditTables::entities(), true)) {
+            $errors['entity'] = 'one of ' . implode(', ', AuditTables::entities());
         }
         if ($errors !== []) {
             throw new ValidationException('Invalid audit filter', $errors);

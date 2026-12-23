@@ -67,7 +67,7 @@ final class AuditTables
 
         '202_postback_auth' => ['postback-auth', 'user_id', self::SETUP],
         '202_integration_secrets' => ['integration-secrets', null, self::SETUP],
-        '202_deployment_secrets' => ['deployment-secrets', null, self::SETUP],
+        '202_deployment_secrets' => ['deployment-secrets', 'secret_name', self::SETUP],
         '202_egress_proxy' => ['egress-proxy', null, self::SETUP],
         '202_sign_in_page' => ['sign-in-page', null, self::SETUP],
         '202_identity_keys' => ['identity-keys', 'user_id', self::SETUP],
@@ -290,6 +290,9 @@ final class AuditTables
         'user_data_feedback' => 'answers to the my.tracking202.com survey prompt',
     ];
 
+    /** Rows that are a counter the app moves on by itself beside other writes: table => the id. */
+    public const array COUNTERS = ['202_deployment_secrets' => 'api_state_epoch'];
+
     /**
      * Columns whose change alone is not a change anyone made: when a key was
      * last used, and the filters a report page keeps from its last view.
@@ -328,6 +331,18 @@ final class AuditTables
         '202_offline_conversion_feeds' => ['last_fetched_at', 'last_fetch_rows'],
         '202_postback_auth' => ['switch_checked_at', 'switch_evidence_from', 'updated_at'],
     ];
+
+    /** What a caller names itself (AuditRecord::of()): writes to files, and acts that are not one table's. */
+    public const array NAMED_BY_CALLERS = ['audit-log', 'data-subject-requests', 'schema', 'staged-changes', 'sync-jobs'];
+
+    /** @return list<string> every entity a line may be about */
+    public static function entities(): array
+    {
+        $names = array_values(array_unique([...array_column(self::ENTITIES, 0), ...self::NAMED_BY_CALLERS]));
+        sort($names);
+
+        return $names;
+    }
 
     /** @param list<array-key> $tables */
     public static function watches(array $tables): bool
