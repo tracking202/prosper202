@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Identity;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 
@@ -50,6 +51,8 @@ final class ClickIdentity
          */
         public readonly bool $refused = false,
         private readonly int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
+        /** What the request adds to its click's ConsentState: granted, pending, or null for nothing. */
+        public readonly ?string $consentState = null,
     ) {
     }
 
@@ -79,11 +82,16 @@ final class ClickIdentity
         bool $askFirst = false,
         int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS
     ): self {
-        if (!RequestSignals::consentGiven($get, $campaignAllows)) {
-            return new self([], [], null, true, !RequestSignals::consentGiven($get));
-        }
-        if ($askFirst && !RequestSignals::consentSaidYes($get)) {
-            return new self([], [], null, true, false);
+        $refused = !RequestSignals::consentGiven($get);
+        $saidYes = !$refused && RequestSignals::consentSaidYes($get);
+        $state = match (true) {
+            $refused => null, // ConsentRefusal's to keep
+            $saidYes => ConsentState::GRANTED,
+            $askFirst => ConsentState::PENDING,
+            default => null,
+        };
+        if ($refused || !$campaignAllows || ($askFirst && !$saidYes)) {
+            return new self([], [], null, true, $refused, consentState: $state);
         }
         $vid = RequestSignals::visitorCookie($cookies) ?? ($mayMint ? RequestSignals::mintVisitorId() : null);
         $signals = $vid !== null ? [new IdentitySignal(SignalType::VISITOR_COOKIE, $vid)] : [];
@@ -92,7 +100,7 @@ final class ClickIdentity
             $signals[] = new IdentitySignal(SignalType::LANDING_PAGE, $lpid);
         }
 
-        return new self($signals, self::customerParams($get), $vid, cookieDays: $cookieDays);
+        return new self($signals, self::customerParams($get), $vid, cookieDays: $cookieDays, consentState: $state);
     }
 
     /**

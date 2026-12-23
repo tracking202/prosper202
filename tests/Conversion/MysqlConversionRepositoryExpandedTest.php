@@ -134,9 +134,9 @@ final class MysqlConversionRepositoryExpandedTest extends TestCase
         // so the INSERT can't fail under STRICT sql_mode with "Field doesn't have a
         // default value"; then the six ledger columns, the row's currency
         // with what was stated and how it is known, and how the click was
-        // found, with the time the row was taken in before the method. The
+        // found, with the click's consent and the time the row was taken in before the method. The
         // amount is bound as the exact decimal string (Amount), never a float.
-        self::assertSame('isisiii' . 'ssis' . 'sssiis' . 'sssi' . 'i' . 's', $insertStmts[0]->boundTypes);
+        self::assertSame('isisiii' . 'ssis' . 'sssiis' . 'sssi' . 's' . 'i' . 's', $insertStmts[0]->boundTypes);
         $bound = $insertStmts[0]->boundValues;
         self::assertSame('2.75000', $bound[3], 'the click payout, exactly, when no amount is given (replace mode)');
         self::assertSame('', $bound[8], 'ip defaults to empty string');
@@ -337,9 +337,9 @@ final class MysqlConversionRepositoryExpandedTest extends TestCase
         self::assertCount(1, $insert);
         // Base 7 columns + the 4 legacy columns (time_difference, ip,
         // pixel_type, user_agent) + the 6 ledger columns + the 4 currency
-        // columns + ingested_at + match_method = 23 bound params, the method
+        // columns + consent_state + ingested_at + match_method = 24 bound params, the method
         // last, as the caller named it.
-        self::assertSame(23, strlen($insert[0]->boundTypes));
+        self::assertSame(24, strlen($insert[0]->boundTypes));
         self::assertStringStartsWith('isisiii', $insert[0]->boundTypes);
         self::assertStringContainsString('pixel_type', $insert[0]->sql);
         self::assertStringContainsString('match_method', $insert[0]->sql);

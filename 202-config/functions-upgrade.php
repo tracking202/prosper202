@@ -6247,6 +6247,9 @@ class UPGRADE
                 // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
                 // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules).
                 \Prosper202\Database\Tables\UserTables::usersPref(),
+                // The consent captured at the click, and as its conversions carry it (ConsentState).
+                \Prosper202\Database\Tables\ClickTables::clickConsentStates(),
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
             ]) && $switches_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

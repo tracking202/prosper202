@@ -27995,6 +27995,17 @@ components:
           $ref: "#/components/schemas/ConversionSource"
         match_method:
           $ref: "#/components/schemas/MatchMethod"
+        consent_state:
+          type: string
+          nullable: true
+          enum: [granted, pending, refused, implied, null]
+          description: >-
+            What the click's visitor had answered about consent when the
+            conversion was recorded: granted (a yes), pending (asked first,
+            no answer), refused, or implied (no answer, and none needed).
+            Null on a row recorded before 1.9.83. Whether a conversion may be
+            sent is asked again at each send, so a later refusal holds back a
+            granted one.
         source_ref:
           type: string
           nullable: true

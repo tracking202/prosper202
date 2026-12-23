@@ -111,6 +111,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('maxx_paid_confirmed', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN maxx_paid_confirmed');
         }
+        if (in_array('consent_state', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
+            self::q('ALTER TABLE 202_conversion_logs DROP COLUMN consent_state');
+        }
         self::q('DROP TABLE 202_provider_receipt_claims');
         self::q('DROP TABLE ' . self::SIGNED_ALIASES);
         $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'");

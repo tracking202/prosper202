@@ -280,6 +280,7 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
                     . ' AFTER `reversal_requested`',
                 "ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0'"
                     . ' AFTER `ingested_at`',
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `consent_state` varchar(8) DEFAULT NULL AFTER `maxx_paid_confirmed`',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)',

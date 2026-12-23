@@ -64,6 +64,7 @@ final class TableRegistry
     public const string CLICKS_TOTAL = '202_clicks_total';
     public const string CLICK_LATEST_VISITS = '202_click_latest_visits';
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
+    public const string CLICK_CONSENT_STATES = '202_click_consent_states';
     public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
     public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
     public const string CONSENT_RECORDS = '202_consent_records';

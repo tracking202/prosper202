@@ -171,6 +171,16 @@ request issued, so it can be sent only for that click, and is recorded in
 made under, kept once in `202_consent_notices`. Personal settings shows the
 last 30 days' counts. Records are deleted with their click.
 
+Each click keeps its visitor's answer (`202_click_consent_states`), and each
+conversion a copy of it as it stood when the sale was recorded:
+`consent_state` in `GET /conversions` is `granted`, `pending` (asked first,
+no answer yet), `refused` or `implied` (no answer, and none needed), and null
+on a sale from before 1.9.83. It is a record, not the gate: every
+destination, traffic source pixel, postback and offline file asks again at
+each send, so a refusal made after the sale holds that person's sale back
+and nobody else's. Your own webhooks are not ad platforms and still get the
+event, with `consent_withheld: true`.
+
 ## For your counsel to check
 
 - The click is recorded before any answer: a masked address and the ad's

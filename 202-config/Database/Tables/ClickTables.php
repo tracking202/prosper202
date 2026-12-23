@@ -34,6 +34,7 @@ final class ClickTables
             self::clicksTotal(),
             self::clickLatestVisits(),
             self::clickConsentRefusals(),
+            self::clickConsentStates(),
             self::clickOpenAiRefs(),
             self::clickRequestFlags(),
             self::consentRecords(),
@@ -300,6 +301,26 @@ final class ClickTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_CONSENT_REFUSALS . "` (
                 `click_id` bigint(20) unsigned NOT NULL,
                 `refused_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a click's visitor had answered about consent, from 1.9.83 on
+     * (Prosper202\Consent\ConsentState): 'granted', or 'pending' for one the
+     * account asks first who had not answered. No row: no answer, and none
+     * was needed. A refusal is 202_click_consent_refusals' and wins over a
+     * row here. Deleted with the click (ClickRetention).
+     */
+    public static function clickConsentStates(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_CONSENT_STATES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_CONSENT_STATES . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `state` varchar(8) NOT NULL,
+                `answered_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

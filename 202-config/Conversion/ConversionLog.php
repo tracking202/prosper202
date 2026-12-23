@@ -62,7 +62,7 @@ final class ConversionLog
     {
         return 'SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.transaction_id, cl.click_payout,
                     cl.click_time, cl.conv_time, cl.ip, cl.pixel_type, cl.user_agent, cl.deleted,
-                    cl.source, cl.reverses_conv_id, cl.currency, cl.stated_amount, cl.stated_currency,
+                    cl.source, cl.reverses_conv_id, cl.currency, cl.stated_amount, cl.stated_currency, cl.consent_state,
                     ac.aff_campaign_name, ' . ConsentWithheld::partsSql() . '
              FROM 202_conversion_logs cl
              LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id';
@@ -355,6 +355,8 @@ final class ConversionLog
             'user_agent' => (string) $r['user_agent'],
             // Where its visitor refused consent, or null: no ad platform or traffic source is told of it (AdPlatformConsent).
             'consent_withheld' => ConsentWithheld::refusalOf($r),
+            // What the visitor had answered when it was recorded (ConsentState); null before 1.9.83.
+            'consent_state' => $r['consent_state'] ?? null,
         ];
     }
 

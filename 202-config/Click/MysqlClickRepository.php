@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use LogicException;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
@@ -73,6 +74,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             if ($click->identity?->refused === true) {
                 ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
             }
+            ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
             $this->write(
                 'INSERT INTO 202_clicks_advance (click_id, text_ad_id, keyword_id, ip_id, country_id, region_id,'
                     . ' isp_id, city_id, platform_id, browser_id, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -187,6 +189,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             if ($click->identity?->refused === true) {
                 ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
             }
+            ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
             // The redirector records no text ad: the click's is kept unless
             // the re-click brings one. The keyword is the click's.
             $this->write(

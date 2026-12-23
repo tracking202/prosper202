@@ -226,6 +226,8 @@ final class UserDeletionPurgeTest extends TestCase
         '202_click_latest_visits' => 'the traffic record: clicks are kept',
         '202_click_consent_refusals' => 'the traffic record: clicks are kept, and with each the consent'
             . ' its visitor withheld, which holds for as long as the click is there',
+        '202_click_consent_states' => 'the traffic record: clicks are kept, and with each what its visitor had'
+            . ' answered about consent',
         '202_consent_records' => 'the traffic record: clicks are kept, and with each the consent choices'
             . ' its visitor made, the account\'s record that consent was given',
         '202_consent_notices' => 'the wording the kept consent records were given under',
