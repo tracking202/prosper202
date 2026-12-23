@@ -695,19 +695,28 @@ final class RuleSplitTimeIntegrationTest extends TestCase
 
     /**
      * A rule with no recorded time: the verdict itself says it is not
-     * certain, with the figures as they are; a named day takes the words away, and "all time" (0) names none.
+     * certain, in the split test and the price test, with the figures as they
+     * are; a named day takes the words away, and "all time" (0) names none.
      */
     public function testTheVerdictOfARuleWithNoTimeSaysItIsNotCertain(): void
     {
         $t = self::splitRule(self::USER, [self::A => 50, self::B => 50], 1, null);
         self::clicks($t, self::A, 2000, 100);
         self::clicks($t, self::B, 2000, 200);
+        $prices = ['prices' => '10,10'];
         $read = [
             'split test' => static fn (array $params): array => self::read($t, $params),
+            'price test' => static fn (array $params): array => (new PriceTestsController(self::$db, self::USER))->rotatorRule($t['rotator'], $t['rule'], $prices + $params)['data'],
         ];
         $day = gmdate('Y-m-d', time() - 25 * 86400);
-        // The days run on between two reads, and with them the plan and the settings.
-        $figures = static fn (array $analysis): array => array_diff_key($analysis, ['verdict' => 1, 'warnings' => 1, 'settings' => 1, 'plan' => 1]);
+        // The days run on between two reads, and with them the plan, the settings and what a month loses.
+        $figures = static function (array $analysis): array {
+            array_walk_recursive($analysis, static function (mixed &$value, int|string $key): void {
+                $value = $key === 'loss_per_month' && $value !== null ? 'some' : $value;
+            });
+
+            return array_diff_key($analysis, ['verdict' => 1, 'warnings' => 1, 'settings' => 1, 'plan' => 1]);
+        };
         foreach ($read as $name => $of) {
             $dated = $of(['time_from' => $day])['analysis'];
             self::assertNotContains('split_time_unknown', $dated['warnings'], $name);
@@ -722,5 +731,8 @@ final class RuleSplitTimeIntegrationTest extends TestCase
             }
         }
         self::assertSame('split_time_unknown', self::read($t, ['time_from' => '0'])['send_to_winner']['reason_code']);
+        // With no prices stated there is no verdict, and the reasons say it.
+        self::assertContains(\Prosper202\Stats\SplitTestAnalysis::SPLIT_TIME_UNKNOWN,
+            (new PriceTestsController(self::$db, self::USER))->rotatorRule($t['rotator'], $t['rule'], [])['data']['problems']);
     }
 }

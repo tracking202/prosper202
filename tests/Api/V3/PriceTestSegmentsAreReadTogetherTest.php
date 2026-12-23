@@ -25,6 +25,7 @@ final class PriceTestSegmentsAreReadTogetherTest extends TestCase
             'prices' => [['name' => 'A', 'chance_best' => 0.5], ['name' => 'B', 'chance_best' => 0.5]],
             'differs' => $kind !== 'open',
             'problems' => [],
+            'warnings' => [],
         ];
     }
 
@@ -49,7 +50,7 @@ final class PriceTestSegmentsAreReadTogetherTest extends TestCase
             self::row('GB', 'clear', 0.01),
             self::row('DE', 'open', 0.3),
             self::row('FR', 'safe', 0.4),
-            ['name' => 'AU', 'verdict' => null, 'prices' => [], 'differs' => false, 'problems' => ['No price has a sale yet.']],
+            ['name' => 'AU', 'verdict' => null, 'prices' => [], 'differs' => false, 'problems' => ['No price has a sale yet.'], 'warnings' => []],
         ];
         $out = self::holm($rows);
         self::assertSame(['open', 'clear', 'clear', 'open', 'safe'], array_column(array_column(array_slice($out, 0, 5), 'verdict'), 'kind'));

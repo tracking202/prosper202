@@ -13,6 +13,7 @@ use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Stats\PriceTestAnalysis;
+use Prosper202\Stats\SplitTestAnalysis;
 
 /**
  * Which price wins a price test on revenue per visitor
@@ -227,7 +228,9 @@ final class PriceTestsController
         );
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days !== null && $days >= 7 ? $recent / 7 : null;
+        $undated = SplitTestVersions::undated($t['weights_known'], $params);
         $options = [
+            'split_time_unknown' => $undated,
             'confidence' => $settings['confidence'],
             'mde' => $settings['mde'],
             'cost_per_sale' => $settings['cost'],
@@ -242,6 +245,7 @@ final class PriceTestsController
             'versions' => array_map(static fn (array $v): array => array_diff_key($v, ['key' => 1, 'price_sd' => 1]), $versions),
             'first_click_at' => $first,
             'counted_from' => $countedFrom,
+            'split_set_at' => $t['split_set_at'],
             ...$reports->money(array_diff_key($params, array_flip(self::OWN_PARAMS)), $currency),
             'money_note' => $moneyNote,
             'refunds_tracked' => $refundsTracked,
@@ -255,7 +259,7 @@ final class PriceTestsController
             ? PriceTestAnalysis::analyze(self::prices($testedRows, $figures, $figures, $refundsTracked), $options)
             : ['problems' => $problems];
         if (isset($result['problems'])) {
-            $answer += ['analysis' => null, 'problems' => $result['problems']];
+            $answer += ['analysis' => null, 'problems' => [...$result['problems'], ...($undated ? [SplitTestAnalysis::SPLIT_TIME_UNKNOWN] : [])]];
         } else {
             $answer += ['analysis' => $result, 'problems' => []];
         }
@@ -269,7 +273,8 @@ final class PriceTestsController
                 $refundsTracked,
                 $settings,
                 $days,
-                $result['verdict'] ?? null
+                $result['verdict'] ?? null,
+                $undated
             );
         }
 
@@ -335,6 +340,7 @@ final class PriceTestsController
      * @param array{confidence: float, mde: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
      * @param float|null $days how long the test has run, which holds a group's call as it holds the test's
      * @param array<string, mixed>|null $overall the test's verdict
+     * @param bool $undated whether nobody has said when the split was last set (SplitTestVersions::undated())
      * @return array<string, mixed>
      */
     private function segments(
@@ -346,7 +352,8 @@ final class PriceTestsController
         bool $refundsTracked,
         array $settings,
         ?float $days,
-        ?array $overall
+        ?array $overall,
+        bool $undated
     ): array {
         $segment = (string) $settings['segment'];
         $sql = ReportsController::breakdownSql($segment);
@@ -390,6 +397,7 @@ final class PriceTestsController
                 'prices' => [],
                 'differs' => false,
                 'problems' => [],
+                'warnings' => $undated ? ['split_time_unknown'] : [],
             ];
             foreach ($judged as $v) {
                 $key = $v['key'];
@@ -412,6 +420,7 @@ final class PriceTestsController
                 'cost_per_sale' => $settings['cost'],
                 'draws' => self::SEGMENT_DRAWS,
                 'days' => $days,
+                'split_time_unknown' => $undated,
             ]);
             if (isset($result['problems'])) {
                 $row['problems'] = $result['problems'];
@@ -471,7 +480,7 @@ final class PriceTestsController
             if ($standing) {
                 continue;
             }
-            $rows[$i]['verdict'] = PriceTestAnalysis::heldAmongGroups($rows[$i]['verdict']);
+            $rows[$i]['verdict'] = PriceTestAnalysis::heldAmongGroups($rows[$i]['verdict'], $rows[$i]['warnings']);
             $rows[$i]['differs'] = false;
         }
 
