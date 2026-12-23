@@ -212,7 +212,8 @@ final class InstallEngineIntegrationTest extends TestCase
         self::assertNull($unused['first_click_at']);
         foreach ([3 => 1700003600, 7 => 1700000000] as $id => $time) {
             self::assertTrue($this->admin->query(
-                "INSERT INTO `{$this->name}`.`202_clicks` (click_id, click_time) VALUES ({$id}, {$time})"
+                "INSERT INTO `{$this->name}`.`202_clicks` (click_id, user_id, click_time)
+                 VALUES ({$id}, {$id}, {$time})"
             ), $this->admin->error);
         }
         self::assertSame(

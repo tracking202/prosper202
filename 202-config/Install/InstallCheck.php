@@ -77,15 +77,14 @@ final readonly class InstallCheck
         $result = DatabaseLogin::run(
             $db,
             'first-click',
-            // Grouped so that the (user_id, click_time) index answers it; ids are not in time order.
-            'SELECT MIN(earliest) AS click_time'
-                . ' FROM (SELECT MIN(click_time) AS earliest FROM 202_clicks GROUP BY user_id) AS accounts',
+            // One row an account, from the (user_id, click_time) index; ids are not in time order.
+            'SELECT MIN(click_time) AS earliest FROM 202_clicks GROUP BY user_id',
             'Reading the first click'
         );
-        $row = $result instanceof \mysqli_result ? $result->fetch_assoc() : null;
+        $rows = $result instanceof \mysqli_result ? $result->fetch_all(MYSQLI_ASSOC) : [];
         $this->report->set(
             'first_click_at',
-            isset($row['click_time']) ? gmdate('Y-m-d\TH:i:s\Z', (int) $row['click_time']) : null
+            $rows === [] ? null : gmdate('Y-m-d\TH:i:s\Z', min(array_map(intval(...), array_column($rows, 'earliest'))))
         );
     }
 
