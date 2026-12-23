@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Prosper202\Privacy;
 
 use Prosper202\Database\Connection;
-use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
@@ -43,12 +42,12 @@ final class PrivacyRequests
 
     public function subjectHash(int $userId, string $kind, string $value): string
     {
-        $key = (new IdentityKeys($this->conn))->forUser($userId)['hash'];
+        $keys = new IdentityKeys($this->conn);
 
         return match ($kind) {
-            PersonData::VISITOR_ID => IdentityGraph::hash($key, new IdentitySignal(SignalType::VISITOR_COOKIE, $value)),
-            PersonData::EMAIL => IdentityGraph::hash($key, new IdentitySignal(SignalType::CUSTOMER, 'email_sha256:' . $value)),
-            PersonData::CLICK_ID => hash_hmac('sha256', "click\0" . $value, (string) hex2bin($key)),
+            PersonData::VISITOR_ID => $keys->hashes($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $value))[0],
+            PersonData::EMAIL => $keys->hashes($userId, new IdentitySignal(SignalType::CUSTOMER, 'email_sha256:' . $value))[0],
+            PersonData::CLICK_ID => hash_hmac('sha256', "click\0" . $value, (string) hex2bin($keys->forUser($userId)['hash'])),
         };
     }
 
@@ -123,19 +122,25 @@ final class PrivacyRequests
     /**
      * A visitor asked for the deletion of what their browser's cookie names.
      * Asking twice is one request. False when the account's list is full.
+     *
+     * @param array{all: list<int>, customers: list<int>, visitors: list<int>} $person what names them now
      */
-    public function receive(int $userId, string $hash, int $now): bool
+    public function receive(int $userId, string $hash, array $person, int $now): bool
     {
-        $stmt = $this->conn->prepareWrite("SELECT 1 AS one FROM 202_privacy_requests WHERE user_id = ? AND subject_hash = ?"
+        $stmt = $this->conn->prepareWrite("SELECT request_id FROM 202_privacy_requests WHERE user_id = ? AND subject_hash = ?"
             . " AND action = 'delete' AND source = 'visitor' AND state IN ('received', 'started', 'partial', 'failed') LIMIT 1");
         $this->conn->bind($stmt, 'is', [$userId, $hash]);
-        if ($this->conn->fetchOne($stmt) !== null) {
+        $row = $this->conn->fetchOne($stmt);
+        if ($row !== null) {
+            $this->keep($userId, (int) $row['request_id'], $person);
+
             return true;
         }
         if ($this->waiting($userId) >= self::MAX_WAITING) {
             return false;
         }
-        $this->insert($userId, self::DELETE, 'visitor', self::RECEIVED, '', PersonData::VISITOR_ID, $hash, $now);
+        $id = $this->insert($userId, self::DELETE, 'visitor', self::RECEIVED, '', PersonData::VISITOR_ID, $hash, $now);
+        $this->keep($userId, $id, $person);
 
         return true;
     }

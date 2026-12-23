@@ -41,7 +41,9 @@ refused.
 
 Global Privacy Control (`Sec-GPC: 1` on a request, `navigator.globalPrivacyControl`
 on the page) is a refusal for every visitor under every setting. A yes, from
-any source, does not override it.
+any source, does not override it. So is the opt-out on the
+[tracking domain's privacy page](../api/34-privacy.md#the-visitors-page), for
+every request the browser sends its cookie with.
 
 ## How the answer is given
 

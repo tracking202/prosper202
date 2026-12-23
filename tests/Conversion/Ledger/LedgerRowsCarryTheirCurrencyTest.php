@@ -45,6 +45,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
     private const READERS = [
         'api/v3/Controllers/FatigueController.php' => [self::TOTALS, 'compares revenue with spend only when counted click amounts reconcile in the same currency'],
         'api/v3/Controllers/SplitTestsController.php' => [self::TOTALS, 'verifies the rollup against counted click amounts and shows revenue only in one verified currency'],
+        'api/v3/Controllers/PrivacyController.php' => [self::ROW, 'one person\'s export shows each row in its own currency'],
         '202-config/Conversion/ConversionLog.php' => [self::ROW, 'the conversion log shows each row in its own currency'],
         '202-config/Conversion/Ledger/ClickBreakdown.php' => [self::ROW, 'the click breakdown shows each row in its own currency, and says when the counted ones differ'],
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => [self::ROW, 'the writer: the baseline takes its click\'s rows\' currency'],

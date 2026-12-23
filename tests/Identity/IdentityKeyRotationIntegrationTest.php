@@ -148,7 +148,7 @@ final class IdentityKeyRotationIntegrationTest extends TestCase
     {
         $found = [];
         foreach (['202-config', 'api', 'tracking202', '202-cronjobs', '202-account'] as $dir) {
-            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(__DIR__, 2) . '/' . $dir, \FilesystemIterator::SKIP_DOTS));
+            $files = new \RecursiveIteratorIterator(\Tests\Support\SourceScan::tree(dirname(__DIR__, 2) . '/' . $dir));
             foreach ($files as $file) {
                 if ($file->getExtension() !== 'php') {
                     continue;

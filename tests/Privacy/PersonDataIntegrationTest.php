@@ -226,8 +226,8 @@ final class PersonDataIntegrationTest extends TestCase
     {
         $requests = new PrivacyRequests(self::conn());
         [$hash] = (new PersonData(self::conn()))->visitorHashes(self::USER, self::LAPTOP);
-        self::assertTrue($requests->receive(self::USER, $hash, time()));
-        self::assertTrue($requests->receive(self::USER, $hash, time()), 'asking twice');
+        self::assertTrue($requests->receive(self::USER, $hash, ['all' => [], 'customers' => [], 'visitors' => []], time()));
+        self::assertTrue($requests->receive(self::USER, $hash, ['all' => [], 'customers' => [], 'visitors' => []], time()), 'asking twice');
         [$row] = self::api()->requests(['state' => 'received'])['data'];
         self::assertSame(1, $requests->waiting(self::USER));
 
@@ -245,7 +245,7 @@ final class PersonDataIntegrationTest extends TestCase
     {
         $requests = new PrivacyRequests(self::conn());
         [$hash] = (new PersonData(self::conn()))->visitorHashes(self::USER, self::LAPTOP);
-        $requests->receive(self::USER, $hash, time());
+        $requests->receive(self::USER, $hash, ['all' => [], 'customers' => [], 'visitors' => []], time());
         $id = (int) self::column('SELECT request_id FROM 202_privacy_requests')[0];
         self::assertTrue($requests->take(self::USER, $id, 'someone', time()));
         $this->expectException(ConflictException::class);

@@ -16,6 +16,7 @@ namespace Prosper202\Identity;
 final class RequestSignals
 {
     public const VISITOR_COOKIE = 'p202vid';
+    public const OPT_OUT_COOKIE = 'p202optout';
     public const LANDING_PAGE_PARAM = 'p202lpid';
     public const CONSENT_PARAM = 'p202_consent';
 
@@ -78,9 +79,46 @@ final class RequestSignals
     }
 
     /**
+     * Whether this browser opted out on the tracking domain's privacy page
+     * (tracking202/static/privacy.php): a refusal under every privacy
+     * setting, as Global Privacy Control is.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function optedOut(array $server): bool
+    {
+        $cookies = $server['HTTP_COOKIE'] ?? null;
+
+        return is_string($cookies) && preg_match('/(?:^|;)\s*' . self::OPT_OUT_COOKIE . '=1\s*(?:;|$)/', $cookies) === 1;
+    }
+
+    /** The opt-out holds no id. SameSite=None where it can, so a page on another site's request brings it too. */
+    public static function setOptOut(bool $secure): void
+    {
+        setcookie(self::OPT_OUT_COOKIE, '1', [
+            'expires' => time() + VisitorCookieLifetime::MAX_DAYS * 86400,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => $secure ? 'None' : 'Lax',
+        ]);
+    }
+
+    public static function clearOptOut(bool $secure): void
+    {
+        setcookie(self::OPT_OUT_COOKIE, '', [
+            'expires' => 1,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => $secure ? 'None' : 'Lax',
+        ]);
+    }
+
+    /**
      * The request's parameters as the consent readers take them: with
-     * Global Privacy Control sent, a refusal (p202_consent=0) whatever the
-     * request names, so it also wins over a yes.
+     * Global Privacy Control sent, or this browser opted out, a refusal
+     * (p202_consent=0) whatever the request names, so it also wins over a yes.
      *
      * @param array<string, mixed> $get
      * @param array<string, mixed> $server
@@ -88,7 +126,7 @@ final class RequestSignals
      */
     public static function withGlobalPrivacyControl(array $get, array $server): array
     {
-        if (self::globalPrivacyControl($server)) {
+        if (self::globalPrivacyControl($server) || self::optedOut($server)) {
             $get[self::CONSENT_PARAM] = '0';
         }
 

@@ -88,5 +88,33 @@ the key is replaced (every 400 days) nothing can match it to anyone.
 privacy page and nobody has carried out yet. Send its `request_id` to
 `/privacy/delete`.
 
+`visitor_page` in the answer is the address of that page.
+
+## The visitors' page
+
+`tracking202/static/privacy.php` on your tracking domain is for the people
+whose clicks you track. Link to it from your privacy policy. It loads nothing
+from any other server, and shows the visitor:
+
+- the id their browser carries (`p202vid`), or that it carries none;
+- **a copy** of the visits made under that very id: time, address, location,
+  device, referring page, keyword, their consent answers and when a
+  conversion was recorded. Not your campaigns or amounts, and not the
+  person's other devices or customer record, which someone sharing the
+  browser could otherwise read. Up to the newest 500 visits of each account;
+- **an opt-out**: the id is removed from the browser, withdrawn in every
+  account that holds it (as [a refusal](../features/consent.md) is), and a
+  `p202optout` cookie, the same for everyone, makes every later click of that
+  browser a refusal for 13 months, whatever a link or banner says;
+- **a request to be deleted**, which also opts them out. It deletes nothing
+  by itself: it waits under `?state=received` for you, since a cookie proves
+  a browser and not a person, and a deletion takes your conversions with it.
+
+A visitor with several browsers, or who clicked links on several of your
+tracking domains, opens the page in each. A landing page on another site than
+your tracking domain does not see the opt-out in a browser that blocks
+third-party cookies; Global Privacy Control reaches those too. An address
+may open the page 60 times and press its buttons 10 times a minute.
+
 CLI: `p202 privacy export|delete|requests`
 ([Go CLI](../cli/10-go-cli.md)).

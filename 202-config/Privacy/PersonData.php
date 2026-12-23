@@ -250,7 +250,7 @@ final class PersonData
         (new MysqlCustomerCrmRepository($this->conn, $customers, new MysqlCustomerFieldRepository($this->conn)))->erase($userId, $customerId);
         // Payloads already sent name the customer; one still waiting is sent and goes with the deliveries window.
         $stmt = $this->conn->prepareWrite("DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND status <> 'pending'"
-            . " AND JSON_VALID(payload) AND JSON_EXTRACT(payload, '$.data.customer_id') = ?");
+            . " AND JSON_VALID(payload) AND JSON_EXTRACT(payload, '$' '.data.customer_id') = ?");
         $this->conn->bind($stmt, 'ii', [$userId, $customerId]);
         $this->conn->executeUpdate($stmt);
         try {

@@ -12,6 +12,8 @@ use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\StatementHelpers;
+use Api\V3\Support\TrackingBaseLookup;
 use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
 use Prosper202\Click\ClickId;
@@ -28,6 +30,9 @@ use Prosper202\Privacy\PrivacyRequests;
  */
 final class PrivacyController
 {
+    use StatementHelpers;
+    use TrackingBaseLookup;
+
     /** Keys a caller is likely to send, and what to do instead. */
     private const EXPLAIN = [
         'email' => 'send email_sha256: the SHA-256 of the trimmed, lower-case address, in hex',
@@ -148,7 +153,8 @@ final class PrivacyController
         }
         unset($row);
 
-        return ['data' => $rows, 'truncated' => $truncated, 'limit' => $limit, 'offset' => $offset];
+        return ['data' => $rows, 'truncated' => $truncated, 'limit' => $limit, 'offset' => $offset,
+            'visitor_page' => $this->trackingBaseUrl() . 'tracking202/static/privacy.php'];
     }
 
     private const NOTE = 'A person is the clicks the identity graph gives one visitor and the customers their conversions name.'

@@ -47,6 +47,17 @@ final class VisitorWithdrawal
      */
     public function ofClick(int $userId, int $clickId, ?string $visitorId, int $now): bool
     {
+        return $this->withdraw($userId, $clickId, $visitorId, $now);
+    }
+
+    /** The browser holding this p202vid opted out, on no click. */
+    public function ofBrowser(int $userId, string $visitorId, int $now): bool
+    {
+        return $this->withdraw($userId, 0, $visitorId, $now);
+    }
+
+    private function withdraw(int $userId, int $clickId, ?string $visitorId, int $now): bool
+    {
         $marked = $this->again(fn () => $this->conn->transaction(function () use ($userId, $clickId, $visitorId, $now): array {
             $signals = [];
             if ($visitorId !== null) {

@@ -4510,6 +4510,7 @@ paths:
                   truncated: {type: boolean}
                   limit: {type: integer}
                   offset: {type: integer}
+                  visitor_page: {type: string, description: "The page on your tracking domain where a visitor sees their id, opts out and asks. Link to it from your privacy policy."}
         "403":
           description: The role lacks `access_to_campaign_data`, or the key lacks `privacy:read`.
         "422":
