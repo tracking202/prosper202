@@ -11,7 +11,11 @@ use Tests\Support\ScratchDir;
 /** bin/p202-bootstrap, run as a person runs it: alone, on a zip and a directory. */
 final class ReleaseBootstrapTest extends TestCase
 {
-    private const RELEASE = ['202-config/version.php' => '<?php', 'vendor/autoload.php' => '<?php', 'bin/p202-install' => '<?php'];
+    private const RELEASE = [
+        '202-config/version.php' => '<?php',
+        'vendor/autoload.php' => '<?php',
+        'bin/p202-install' => '<?php',
+    ];
 
     private string $directory = '';
 

@@ -15,7 +15,11 @@ final readonly class InstallCheck
     {
         $config = new ConfigFile($this->root);
         if (!$config->exists()) {
-            throw new InstallProblem('config', "There is no 202-config.php in {$this->root}.", 'Run the install first.');
+            throw new InstallProblem(
+                'config',
+                "There is no 202-config.php in {$this->root}.",
+                'Run the install first.'
+            );
         }
         $target = $config->read();
         $mode = @fileperms($config->path);
@@ -24,7 +28,8 @@ final readonly class InstallCheck
         }
         if (($mode & 0007) !== 0) {
             $this->report->add('config', InstallReport::FAILED, sprintf(
-                '202-config.php holds the database password and every user of the server may read it (mode %04o): chmod 640',
+                '202-config.php holds the database password and every user of the server may read it (mode %04o):'
+                    . ' chmod 640',
                 $mode & 0777
             ));
         } else {

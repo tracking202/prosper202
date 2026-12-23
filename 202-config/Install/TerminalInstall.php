@@ -131,7 +131,7 @@ final class TerminalInstall
             );
         }
         if ($state === InstallState::Installed) {
-            $this->report->add('schema',InstallReport::ALREADY, 'This install has an owner; nothing was changed');
+            $this->report->add('schema', InstallReport::ALREADY, 'This install has an owner; nothing was changed');
             $this->report->set('installed', true);
 
             return $state;
@@ -160,7 +160,11 @@ final class TerminalInstall
     public function invite(?string $url, int $hours): void
     {
         $code = (new OwnerInvitation($this->root))->issue($this->owner, time(), $hours);
-        $this->report->add('invitation', InstallReport::DONE, "Works once, for {$hours} hours; an earlier one no longer does");
+        $this->report->add(
+            'invitation',
+            InstallReport::DONE,
+            "Works once, for {$hours} hours; an earlier one no longer does"
+        );
         $this->report->set('claim_code', $code);
         $this->report->set(
             'claim_url',
@@ -173,7 +177,11 @@ final class TerminalInstall
     {
         $since = time();
         $line = $schedule->install();
-        $this->report->add('cron', $line['added'] ? InstallReport::DONE : InstallReport::ALREADY, 'One crontab line, every minute');
+        $this->report->add(
+            'cron',
+            $line['added'] ? InstallReport::DONE : InstallReport::ALREADY,
+            'One crontab line, every minute'
+        );
         $this->observe($schedule, $line['mark'], $since, $waitSeconds);
     }
 

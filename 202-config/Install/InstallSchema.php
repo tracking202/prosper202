@@ -71,7 +71,11 @@ final class InstallSchema
         );
         $row = $result instanceof \mysqli_result ? $result->fetch_assoc() : null;
         if (!is_array($row) || (string) $row['held'] !== '1') {
-            throw new InstallProblem('schema', 'Another install is running on this database.', 'Try again in a minute.');
+            throw new InstallProblem(
+                'schema',
+                'Another install is running on this database.',
+                'Try again in a minute.'
+            );
         }
         try {
             return $work();

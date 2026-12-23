@@ -59,7 +59,11 @@ final class InstallEngineTest extends TestCase
 
         self::assertSame(0640, fileperms($config->path) & 0777);
         self::assertSame(self::target()->toConfig(), $config->read()->toConfig());
-        self::assertSame(['202-config', '202-config-sample.php', '202-config.php'], array_values(array_diff((array) scandir($this->root), ['.', '..'])), 'no copy of the password is left behind');
+        self::assertSame(
+            ['202-config', '202-config-sample.php', '202-config.php'],
+            array_values(array_diff((array) scandir($this->root), ['.', '..'])),
+            'no copy of the password is left behind'
+        );
     }
 
     public function testAConfigurationThatIsThereIsNeverReplaced(): void
@@ -96,7 +100,10 @@ final class InstallEngineTest extends TestCase
                 $settings = ['host' => 'localhost', 'name' => 'track', 'user' => 'tracker'];
                 $settings[$setting] = $value;
                 $target = new DatabaseTarget($settings['host'], $settings['name'], $settings['user'], 'p');
-                self::assertStringContainsString("database {$setting}", self::problem(fn () => $target->checked())->getMessage());
+                self::assertStringContainsString(
+                    "database {$setting}",
+                    self::problem(fn () => $target->checked())->getMessage()
+                );
             }
         }
         self::target()->checked();
@@ -142,7 +149,10 @@ final class InstallEngineTest extends TestCase
             self::assertFalse(InstallOwner::holds($_SESSION, $this->root));
             InstallOwner::grant($this->root);
             self::assertTrue(InstallOwner::holds($_SESSION, $this->root . '/'));
-            self::assertFalse(InstallOwner::holds($_SESSION, $this->root . '/202-config'), 'another install on this server');
+            self::assertFalse(
+                InstallOwner::holds($_SESSION, $this->root . '/202-config'),
+                'another install on this server'
+            );
             self::assertFalse(InstallOwner::holds(['p202_install_owner' => true], $this->root));
         } finally {
             $_SESSION = $before;
@@ -178,7 +188,8 @@ final class InstallEngineTest extends TestCase
     {
         $path = $this->root . '/crontab';
         file_put_contents($path, "#!/bin/bash\nT=" . escapeshellarg($this->root . '/table') . "\n{$extra}\n"
-            . 'case $1 in -l) [ -f "$T" ] && cat "$T" || { echo "no crontab for x" >&2; exit 1; };; -) cat > "$T";; esac');
+            . 'case $1 in -l) [ -f "$T" ] && cat "$T" || { echo "no crontab for x" >&2; exit 1; };; '
+            . '-) cat > "$T";; esac');
         chmod($path, 0755);
 
         return $path;
@@ -198,7 +209,10 @@ final class InstallEngineTest extends TestCase
         $lines = explode("\n", rtrim((string) file_get_contents($this->root . '/table'), "\n"));
         self::assertSame(['# mine', '5 5 * * * /bin/true % x'], array_slice($lines, 0, 2));
         self::assertCount(3, $lines);
-        self::assertStringContainsString("{$first['mark']} /usr/bin/php {$this->root}/202-cronjobs/index.php >", $lines[2]);
+        self::assertStringContainsString(
+            "{$first['mark']} /usr/bin/php {$this->root}/202-cronjobs/index.php >",
+            $lines[2]
+        );
 
         $other = new CronSchedule($this->root, WebUser::none(), '/usr/bin/php8', $this->root . '/crontab');
         self::assertTrue($other->install()['added'], 'our line for another PHP is replaced');
@@ -210,7 +224,9 @@ final class InstallEngineTest extends TestCase
         file_put_contents($this->root . '/table', "5 5 * * * /bin/true\n");
         $broken = $this->crontab('[ "$1" = -l ] && { echo "permission denied" >&2; exit 1; }');
 
-        $problem = self::problem(fn () => (new CronSchedule($this->root, WebUser::none(), '/usr/bin/php', $broken))->install());
+        $problem = self::problem(
+            fn () => (new CronSchedule($this->root, WebUser::none(), '/usr/bin/php', $broken))->install()
+        );
 
         self::assertStringContainsString('was not changed', $problem->getMessage());
         self::assertSame("5 5 * * * /bin/true\n", file_get_contents($this->root . '/table'));
@@ -249,10 +265,26 @@ final class InstallEngineTest extends TestCase
 
         self::assertSame('Checked by its SHA-256', ReleaseCheck::verify($zip, $sha256, null));
         self::assertStringContainsString('signature', ReleaseCheck::verify($zip, null, $good, $key));
-        self::assertStringContainsString('not checked', self::problem(fn () => ReleaseCheck::verify($zip, null, null))->getMessage());
-        self::assertStringContainsString('differs', self::problem(fn () => ReleaseCheck::verify($zip, hash('sha256', 'x'), null))->getMessage());
-        self::assertStringContainsString('64', self::problem(fn () => ReleaseCheck::verify($zip, strtoupper($sha256), null))->getMessage());
-        self::assertStringContainsString('not signed', self::problem(fn () => ReleaseCheck::verify($zip, $sha256, $bad, $key))->getMessage());
-        self::assertStringContainsString('no release signing key', self::problem(fn () => ReleaseCheck::verify($zip, $sha256, $good))->getMessage(), 'the key is a placeholder');
+        self::assertStringContainsString(
+            'not checked',
+            self::problem(fn () => ReleaseCheck::verify($zip, null, null))->getMessage()
+        );
+        self::assertStringContainsString(
+            'differs',
+            self::problem(fn () => ReleaseCheck::verify($zip, hash('sha256', 'x'), null))->getMessage()
+        );
+        self::assertStringContainsString(
+            '64',
+            self::problem(fn () => ReleaseCheck::verify($zip, strtoupper($sha256), null))->getMessage()
+        );
+        self::assertStringContainsString(
+            'not signed',
+            self::problem(fn () => ReleaseCheck::verify($zip, $sha256, $bad, $key))->getMessage()
+        );
+        self::assertStringContainsString(
+            'no release signing key',
+            self::problem(fn () => ReleaseCheck::verify($zip, $sha256, $good))->getMessage(),
+            'the key is a placeholder'
+        );
     }
 }

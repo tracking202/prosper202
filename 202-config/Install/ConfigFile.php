@@ -54,7 +54,10 @@ final readonly class ConfigFile
         $content = p202_setup_config_render($sample, $target->toConfig());
         // A sample with other placeholders would leave a setting unwritten.
         if (p202_setup_config_values($content) != $target->toConfig()) {
-            throw new InstallProblem('config', '202-config-sample.php does not hold every setting; nothing was written.');
+            throw new InstallProblem(
+                'config',
+                '202-config-sample.php does not hold every setting; nothing was written.'
+            );
         }
         $temp = $this->root . '/.202-config.' . bin2hex(random_bytes(8)) . '.tmp.php';
         try {

@@ -42,7 +42,11 @@ final class InstallSkillTest extends TestCase
 
         $checked = 0;
         foreach (self::SHOWN_IN as $file) {
-            $text = str_replace(["\\\n", 'p202-install"'], [' ', 'p202-install'], (string) file_get_contents("{$root}/{$file}"));
+            $text = str_replace(
+                ["\\\n", 'p202-install"'],
+                [' ', 'p202-install'],
+                (string) file_get_contents("{$root}/{$file}")
+            );
             preg_match_all('#bin/p202-install ([^\n`]+)#', $text, $shown);
             foreach ($shown[1] as $line) {
                 $words = preg_split('/\s+/', trim($line)) ?: [];

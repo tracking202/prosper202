@@ -1312,8 +1312,7 @@ main() {
             if [ "$QUICK_MODE" = true ]; then
                 print_warning "Could not connect with defaults. Manual configuration needed."
             fi
-            configure_database_interactive || true
-            install_with_database_settings || installed=false
+            configure_database_interactive && install_with_database_settings || installed=false
         fi
         if [ "$installed" != true ]; then
             show_error_summary

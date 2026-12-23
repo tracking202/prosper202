@@ -33,7 +33,10 @@ final readonly class OwnerInvitation
             throw new InstallProblem('invitation', 'An invitation lasts from 1 hour to 30 days.');
         }
         $code = self::PREFIX . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-        $record = json_encode(['hash' => hash('sha256', $code), 'expires' => $now + $hours * 3600], JSON_THROW_ON_ERROR);
+        $record = json_encode(
+            ['hash' => hash('sha256', $code), 'expires' => $now + $hours * 3600],
+            JSON_THROW_ON_ERROR
+        );
         $temp = $this->path . '.' . bin2hex(random_bytes(8)) . '.php';
         try {
             $handle = @fopen($temp, 'x');
@@ -78,7 +81,9 @@ final readonly class OwnerInvitation
     public function discard(): void
     {
         if (is_file($this->path) && !@unlink($this->path)) {
-            error_log('Prosper202 install: ' . self::FILE . ' could not be removed; it is of no use once an account exists');
+            error_log(
+                'Prosper202 install: ' . self::FILE . ' could not be removed; it is of no use once an account exists'
+            );
         }
     }
 

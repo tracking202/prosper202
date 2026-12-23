@@ -157,18 +157,29 @@ final class InstallEngineIntegrationTest extends TestCase
         if ($given['P202_DB_PASS'] === '') {
             self::markTestSkipped('The test database user has no password.');
         }
-        $options = ["--db-host={$this->host}", "--db-name={$this->name}", '--db-user=' . (getenv('P202_TEST_DB_USER') ?: 'root')];
+        $options = [
+            "--db-host={$this->host}",
+            "--db-name={$this->name}",
+            '--db-user=' . (getenv('P202_TEST_DB_USER') ?: 'root'),
+        ];
         $this->directory = sys_get_temp_dir() . '/p202-install-cli-' . bin2hex(random_bytes(6));
         self::assertTrue(mkdir($this->directory));
         foreach (self::COPIED as $path) {
-            exec('cp -R ' . escapeshellarg(dirname(__DIR__, 2) . '/' . $path) . ' ' . escapeshellarg("{$this->directory}/{$path}"), $out, $status);
+            $from = escapeshellarg(dirname(__DIR__, 2) . '/' . $path);
+            exec("cp -R {$from} " . escapeshellarg("{$this->directory}/{$path}"), $out, $status);
             self::assertSame(0, $status, "copying {$path}");
         }
 
         $first = $this->cli(['install', ...$options, '--url=https://t.example/x'], $given);
         self::assertSame(0, $first['exit'], $first['raw']);
-        self::assertSame(['done', 'done', 'done', 'done', 'done', 'skipped'], array_column($first['json']['steps'], 'status'));
-        self::assertStringStartsWith('https://t.example/x/202-config/claim.php#code=p202own_', $first['json']['claim_url']);
+        self::assertSame(
+            ['done', 'done', 'done', 'done', 'done', 'skipped'],
+            array_column($first['json']['steps'], 'status')
+        );
+        self::assertStringStartsWith(
+            'https://t.example/x/202-config/claim.php#code=p202own_',
+            $first['json']['claim_url']
+        );
         if ($given['P202_DB_PASS'] !== getenv('P202_TEST_DB_USER')) {
             self::assertStringNotContainsString($given['P202_DB_PASS'], $first['raw']);
         }
@@ -186,7 +197,8 @@ final class InstallEngineIntegrationTest extends TestCase
         self::assertNotNull($this->admin);
         self::assertTrue($this->admin->query("SET SESSION sql_mode = ''"));
         self::assertTrue($this->admin->query(
-            "INSERT INTO `{$this->name}`.`202_users` (user_name, user_pass, user_email) VALUES ('o', 'x', 'o@example.com')"
+            "INSERT INTO `{$this->name}`.`202_users` (user_name, user_pass, user_email)
+             VALUES ('o', 'x', 'o@example.com')"
         ), $this->admin->error);
         $done = $this->cli(['install'], []);
         self::assertSame(0, $done['exit'], $done['raw']);

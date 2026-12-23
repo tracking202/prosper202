@@ -27,7 +27,9 @@ final class OneClickTemplatesTest extends TestCase
         $sha = str_repeat('ab', 32);
         self::assertSame(0, $this->make("--version 1.9.83 --sha256 {$sha} --out " . escapeshellarg($this->out)));
 
-        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->out, \FilesystemIterator::SKIP_DOTS));
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->out, \FilesystemIterator::SKIP_DOTS)
+        );
         $seen = 0;
         foreach ($files as $file) {
             $text = (string) file_get_contents((string) $file);
@@ -60,8 +62,10 @@ final class OneClickTemplatesTest extends TestCase
     private function assertSettingsAreRead(string $template, string $text): void
     {
         $readers = '';
-        foreach (['202-config/Install/ContainerInstall.php', '202-config/Attribution/ExportFiles.php',
-            '202-config/connect2.php', 'build/scripts/docker-entrypoint.sh'] as $file) {
+        foreach (
+            ['202-config/Install/ContainerInstall.php', '202-config/Attribution/ExportFiles.php',
+            '202-config/connect2.php', 'build/scripts/docker-entrypoint.sh'] as $file
+        ) {
             $readers .= (string) file_get_contents(self::ROOT . '/' . $file);
         }
         $readers .= (string) shell_exec('grep -rhoE "P202_[A-Z_]+" --include=*.php '
@@ -69,13 +73,21 @@ final class OneClickTemplatesTest extends TestCase
         preg_match_all('/\b((?:P202|DB|MC|MYSQL)_[A-Z_]+)\b/', $text, $named);
         self::assertGreaterThan(8, count(array_unique($named[1])));
         foreach (array_diff(array_unique($named[1]), self::NOT_THE_APPS, ['P202_PORT']) as $name) {
-            self::assertMatchesRegularExpression('/\b' . $name . '\b/', $readers, "{$template} sets {$name}, which nothing reads");
+            self::assertMatchesRegularExpression(
+                '/\b' . $name . '\b/',
+                $readers,
+                "{$template} sets {$name}, which nothing reads"
+            );
         }
     }
 
     private function make(string $arguments): int
     {
-        exec('python3 ' . escapeshellarg(self::ROOT . '/build/one-click/make.py') . " {$arguments} 2>/dev/null", $output, $status);
+        exec(
+            'python3 ' . escapeshellarg(self::ROOT . '/build/one-click/make.py') . " {$arguments} 2>/dev/null",
+            $output,
+            $status
+        );
 
         return $status;
     }

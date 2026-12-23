@@ -24,13 +24,25 @@ final readonly class DatabaseTarget
      */
     public function checked(): self
     {
-        $hosts = ['database host' => $this->host, 'reporting host' => $this->readHost, 'cache host' => $this->cacheHost];
+        $hosts = [
+            'database host' => $this->host,
+            'reporting host' => $this->readHost,
+            'cache host' => $this->cacheHost,
+        ];
         foreach ($hosts as $what => $host) {
             if ($host === '' && $what !== 'database host') {
                 continue;
             }
-            if (preg_match('/\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?(?::[1-9][0-9]{0,4})?\z/', $host) !== 1) {
-                throw new InstallProblem('config', "The {$what} is not a host name or address, with an optional :port.");
+            if (
+                preg_match(
+                    '/\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?(?::[1-9][0-9]{0,4})?\z/',
+                    $host
+                ) !== 1
+            ) {
+                throw new InstallProblem(
+                    'config',
+                    "The {$what} is not a host name or address, with an optional :port."
+                );
             }
         }
         if (preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $this->name) !== 1) {

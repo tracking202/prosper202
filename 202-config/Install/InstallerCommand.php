@@ -17,7 +17,15 @@ final class InstallerCommand
     /** Everything that ran worked, and something is not known to: the cron job was not seen, no owner yet. */
     public const int INCOMPLETE = 3;
 
-    private const array DATABASE = ['db-host', 'db-name', 'db-user', 'db-user-host', 'db-admin-user', 'db-read-host', 'cache-host'];
+    private const array DATABASE = [
+        'db-host',
+        'db-name',
+        'db-user',
+        'db-user-host',
+        'db-admin-user',
+        'db-read-host',
+        'cache-host',
+    ];
 
     /** command => [its options that take a value, its flags, what it does] */
     private const array COMMANDS = [
@@ -27,7 +35,11 @@ final class InstallerCommand
             ['cron'],
             'Database, 202-config.php, tables and the owner\'s invitation; safe to run again.',
         ],
-        'invite' => [['url', 'invite-hours', 'web-user'], [], 'Print a new owner invitation; the last one stops working.'],
+        'invite' => [
+            ['url', 'invite-hours', 'web-user'],
+            [],
+            'Print a new owner invitation; the last one stops working.',
+        ],
         'cron' => [['cron-wait', 'web-user'], [], 'Add the crontab line and wait to see it run.'],
         'verify' => [['cron-wait', 'web-user'], [], 'Check the install. Changes nothing.'],
         'upgrade' => [['zip', 'sha256', 'signature-file'], ['backup-taken'], 'Upgrade from a release zip.'],
@@ -158,7 +170,11 @@ final class InstallerCommand
         if (isset($this->options['cron'])) {
             $terminal->cron(new CronSchedule($this->root, $owner), $wait);
         } else {
-            $this->report->add('cron', InstallReport::SKIPPED, 'Not asked for (--cron); reports need 202-cronjobs/index.php every minute');
+            $this->report->add(
+                'cron',
+                InstallReport::SKIPPED,
+                'Not asked for (--cron); reports need 202-cronjobs/index.php every minute'
+            );
         }
     }
 
@@ -217,7 +233,11 @@ final class InstallerCommand
     {
         $zip = $this->options['zip'] ?? null;
         if ($zip === null) {
-            throw new InstallProblem('upgrade', '--zip names no release.', 'Download the release zip and pass its path.');
+            throw new InstallProblem(
+                'upgrade',
+                '--zip names no release.',
+                'Download the release zip and pass its path.'
+            );
         }
         if (!isset($this->options['backup-taken'])) {
             throw new InstallProblem(
@@ -238,7 +258,7 @@ final class InstallerCommand
         if (InstallState::of($db) !== InstallState::Installed) {
             throw new InstallProblem('upgrade', 'This install has no owner yet, so there is nothing to upgrade.');
         }
-        $upgrade =new TerminalUpgrade($this->root, $this->report);
+        $upgrade = new TerminalUpgrade($this->root, $this->report);
         $upgrade->files($zip, $this->options['sha256'] ?? null, $signature);
         $upgrade->databaseInNewProcess();
     }
@@ -285,9 +305,9 @@ final class InstallerCommand
                 throw new InstallProblem(
                     'database',
                     'Nothing says how to reach the database.',
-                    'Either pass --db-admin-user (its password in P202_DB_ADMIN_PASS; none is needed where root signs in'
-                        . ' by socket) to have a database and a user made, or name a database you made with --db-name and'
-                        . ' --db-user and put its password in P202_DB_PASS.'
+                    'Either pass --db-admin-user (its password in P202_DB_ADMIN_PASS; none is needed where root'
+                        . ' signs in by socket) to have a database and a user made, or name a database you made with'
+                        . ' --db-name and --db-user and put its password in P202_DB_PASS.'
                 );
             }
 
@@ -363,10 +383,18 @@ final class InstallerCommand
 
         $config = $this->root . '/202-config.php';
         if (!is_file($config)) {
-            throw new InstallProblem('config', "There is no 202-config.php in {$this->root}.", 'Run the install first.');
+            throw new InstallProblem(
+                'config',
+                "There is no 202-config.php in {$this->root}.",
+                'Run the install first.'
+            );
         }
         if (!is_readable($config)) {
-            throw new InstallProblem('config', '202-config.php may not be read by this user.', "Run this as the site's user, or as root.");
+            throw new InstallProblem(
+                'config',
+                '202-config.php may not be read by this user.',
+                "Run this as the site's user, or as root."
+            );
         }
         date_default_timezone_set('GMT');
         $_SESSION['user_timezone'] = 'UTC';
@@ -374,7 +402,10 @@ final class InstallerCommand
         $this->loadVersion();
         require_once $config;
         if (!$db instanceof \mysqli) {
-            throw new InstallProblem('database', 'The database named in 202-config.php could not be reached with its user.');
+            throw new InstallProblem(
+                'database',
+                'The database named in 202-config.php could not be reached with its user.'
+            );
         }
         foreach (['functions-tracking202', 'functions', 'functions-auth', 'functions-install'] as $file) {
             require_once $this->root . "/202-config/{$file}.php";
@@ -414,7 +445,10 @@ final class InstallerCommand
         if (is_string($url)) {
             $this->line($this->out, "\nCreate the first account at:\n  {$url}");
         } elseif (is_string($code)) {
-            $this->line($this->out, "\nCreate the first account: open 202-config/claim.php on the site and give this code:\n  {$code}");
+            $this->line(
+                $this->out,
+                "\nCreate the first account: open 202-config/claim.php on the site and give this code:\n  {$code}"
+            );
         }
     }
 

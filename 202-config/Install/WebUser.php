@@ -40,8 +40,14 @@ final readonly class WebUser
         if ($user['uid'] === 0) {
             return;
         }
-        if (!posix_initgroups($user['name'], $user['gid']) || !posix_setgid($user['gid']) || !posix_setuid($user['uid'])) {
-            throw new InstallProblem('upgrade', "Root could not continue as {$user['name']}, who owns the site's files.");
+        $became = posix_initgroups($user['name'], $user['gid'])
+            && posix_setgid($user['gid'])
+            && posix_setuid($user['uid']);
+        if (!$became) {
+            throw new InstallProblem(
+                'upgrade',
+                "Root could not continue as {$user['name']}, who owns the site's files."
+            );
         }
     }
 
