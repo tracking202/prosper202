@@ -57,7 +57,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
         self::assertSame($fresh, self::shape(), 'the table is the installed one');
-        self::assertSame('1.9.82', self::storedVersion());
+        self::assertSame('1.9.83', self::storedVersion());
     }
 
     public function testTheRungConvergesOnATableAlreadyThere(): void
@@ -71,7 +71,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err);
         self::assertSame($fresh, self::shape());
-        self::assertSame('1.9.82', self::storedVersion());
+        self::assertSame('1.9.83', self::storedVersion());
     }
 
     /** Moving from 1.9.81 and retrying the upgrade must leave the existing log intact. */
@@ -84,7 +84,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
         for ($pass = 1; $pass <= 2; $pass++) {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame('1.9.83', self::storedVersion());
             self::assertSame($fresh, self::shape());
         }
     }
@@ -101,7 +101,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertFalse(SettlementSchema::needsRepair($db));
-        self::assertSame('1.9.82', self::storedVersion());
+        self::assertSame('1.9.83', self::storedVersion());
         // A failed reconcile can leave both tables but a missing index.
         self::q('ALTER TABLE 202_shopify_pending_refunds DROP INDEX pending_order');
         self::assertTrue(SettlementSchema::needsRepair($db));
@@ -124,7 +124,8 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
     {
         yield 'ordinary upgrade' => ['1.9.80'];
         yield 'early 1.9.81 upgrade' => ['1.9.81'];
-        yield 'early current-version upgrade' => ['1.9.82'];
+        yield 'early 1.9.82 upgrade' => ['1.9.82'];
+        yield 'early current-version upgrade' => ['1.9.83'];
     }
 
     /** @dataProvider ledgerUpgradeVersions */
@@ -140,7 +141,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
         try {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame('1.9.83', self::storedVersion());
             self::assertSame($fresh, $columns());
             $row = $db->query("SELECT conv_time, ingested_at FROM 202_conversion_logs WHERE conv_id=$id")->fetch_assoc();
             self::assertSame(12345, (int) $row['conv_time']);

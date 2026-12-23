@@ -22,8 +22,8 @@ use Tests\TestCase;
  */
 final class UpgradeLadderTest extends TestCase
 {
-    private const CURRENT_VERSION = '1.9.82';
-    private const PRIOR_VERSION = '1.9.81';
+    private const CURRENT_VERSION = '1.9.83';
+    private const PRIOR_VERSION = '1.9.82';
 
     /**
      * The step that reconciles 202_users_pref and drops the chat cache:

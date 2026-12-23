@@ -214,7 +214,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
 
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.82', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.83', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
         self::assertSame(['user_id', 'source', 'transaction_id'], array_column($receiptIndex, 'Column_name'));
         self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims')->fetch_row()[0]);
@@ -323,7 +323,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 'line_items' => [['properties' => [['name' => 't202subid', 'value' => (string) $click]]]],
             ]);
             $info = new AdministrationController($db, $user);
-            self::assertSame('1.9.82', $info->info()['data']['schema_version']);
+            self::assertSame('1.9.83', $info->info()['data']['schema_version']);
             self::assertTrue($info->info()['data']['database_upgrade_needed']);
             [$out, $err] = self::upgrade('--needed');
             self::assertSame('RETURNED true', $out, $err);

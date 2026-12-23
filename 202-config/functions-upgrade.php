@@ -2072,8 +2072,8 @@ class UPGRADE
     {
         try {
             $laddered = self::ladder($time_from);
-            if ($laddered === true && PROSPER202::prosper202_version() === '1.9.82'
-                && PROSPER202::php_version() === '1.9.82') {
+            if ($laddered === true && PROSPER202::prosper202_version() === '1.9.83'
+                && PROSPER202::php_version() === '1.9.83') {
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
@@ -6199,10 +6199,19 @@ class UPGRADE
             }
         }
 
-        //This will enable p202 to downgrade to this version if installed over a newer version
-        if (version_compare((string) $prosper202_version, '1.9.82', '>')) {
+        if ($prosper202_version == '1.9.82') {
+            // Reconcile schema changes for 1.9.83 here before recording the new version.
+            if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
+                $prosper202_version = '1.9.83';
+            } else {
+                _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+            }
+        }
 
-            $prosper202_version = '1.9.82';
+        //This will enable p202 to downgrade to this version if installed over a newer version
+        if (version_compare((string) $prosper202_version, '1.9.83', '>')) {
+
+            $prosper202_version = '1.9.83';
             $sql = "UPDATE 202_version SET version='" . $prosper202_version . "'";
             $result = _upgrade_query($sql);
         }

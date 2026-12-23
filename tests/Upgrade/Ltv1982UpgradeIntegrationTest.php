@@ -54,7 +54,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         try {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame('1.9.83', self::storedVersion());
             self::assertSame(1, $db->query("SHOW TABLES LIKE '202_revenue_receipts'")->num_rows);
             $keys = $db->query('SHOW INDEX FROM 202_revenue_events')->fetch_all(MYSQLI_ASSOC);
             self::assertContains('user_transaction', array_column($keys, 'Key_name'));
@@ -64,7 +64,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
 
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame('1.9.83', self::storedVersion());
             self::assertSame('{}', $db->query('SELECT receipt FROM 202_revenue_receipts WHERE user_id=97082')
                 ->fetch_row()[0]);
             self::assertSame('24.50000', $db->query("SELECT amount FROM 202_revenue_events WHERE event_id=$id")
@@ -90,7 +90,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
             foreach (['upgrade', 'retry'] as $run) {
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
-                self::assertSame('1.9.82', self::storedVersion());
+                self::assertSame('1.9.83', self::storedVersion());
                 foreach (['202_offer_tests', '202_offer_decisions'] as $table) {
                     self::assertSame(1, $db->query("SHOW TABLES LIKE '$table'")->num_rows, "$run missing $table");
                 }

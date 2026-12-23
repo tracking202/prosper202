@@ -59,7 +59,7 @@ final class CompanyProbeIndexUpgradeIntegrationTest extends TestCase
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
-            self::assertSame('1.9.82', self::storedVersion(), "pass $pass");
+            self::assertSame('1.9.83', self::storedVersion(), "pass $pass");
             self::assertSame($fresh, self::shape(), "pass $pass: the table is the installed one");
         }
     }

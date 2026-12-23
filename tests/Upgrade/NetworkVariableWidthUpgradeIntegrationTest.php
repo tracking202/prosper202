@@ -147,7 +147,7 @@ final class NetworkVariableWidthUpgradeIntegrationTest extends TestCase
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.82', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.83', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         self::assertSame($fresh, self::shape(), 'the upgraded table is the installed one');
         self::assertSame('8388607', self::sourceOf(self::VARIABLE), 'a variable already there keeps its source');
 

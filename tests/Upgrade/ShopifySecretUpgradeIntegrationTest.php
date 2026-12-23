@@ -126,7 +126,7 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.82', self::version());
+        self::assertSame('1.9.83', self::version());
         self::assertFalse(self::hasColumn(), 'the plaintext column is gone');
         self::assertSame($installed, self::shape(), 'the table is the installed one');
         self::assertSame('demo-store-webhook-secret-A1', self::store()->open(self::A, 'shopify_webhook_secret', time())?->current);
@@ -173,7 +173,7 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringContainsString('2 account(s) already had a Shopify webhook secret in the encrypted store', $err);
         self::assertFalse(self::hasColumn());
-        self::assertSame('1.9.82', self::version());
+        self::assertSame('1.9.83', self::version());
         self::assertSame($sealed, self::$db->query('SELECT user_id, sealed FROM 202_integration_secrets WHERE user_id IN (' . self::A . ','
             . self::B . ') ORDER BY user_id')->fetch_all(MYSQLI_NUM), 'nothing sealed again');
         self::assertSame('demo-store-saved-since-A2', $store->open(self::A, 'shopify_webhook_secret', time())?->current);

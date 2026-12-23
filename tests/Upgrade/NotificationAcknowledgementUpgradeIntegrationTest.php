@@ -77,7 +77,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         try {
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.82']);
+            self::row('202_version', ['version' => '1.9.83']);
             self::assertFalse(NotificationSchema::needsRepair($db));
 
             self::q('ALTER TABLE 202_notification_pending DROP INDEX user_receipt');
@@ -115,7 +115,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         try {
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.82']);
+            self::row('202_version', ['version' => '1.9.83']);
             self::q("INSERT INTO 202_notification_pending
                 SET user_id=$user,conv_id=$conv,pixel_id=10,kind='reached',status='sent',
                     url='https://network.test/reached',attempts=1,next_attempt_at=$now,
@@ -203,6 +203,6 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         fclose($pipes[1]);
         fclose($pipes[2]);
         self::assertSame(0, proc_close($process), "$stdout $stderr");
-        self::assertSame('1.9.82', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.83', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
     }
 }

@@ -46,7 +46,7 @@ final class GeoReceiptUpgradeIntegrationTest extends TestCase
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
 
-            self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.83', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
             self::assertFalse(GeoReceiptSchema::needsRepair($db));
             self::assertSame($fresh, self::shape());
@@ -76,6 +76,7 @@ final class GeoReceiptUpgradeIntegrationTest extends TestCase
         return [
             '1.9.81 without the table' => ['1.9.81', $drop],
             '1.9.82 without the table' => ['1.9.82', $drop],
+            '1.9.83 without the table' => ['1.9.83', $drop],
             '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_google_ads_geo_receipts DROP COLUMN resolved_at'],
         ];
     }
