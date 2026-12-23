@@ -161,7 +161,9 @@ This stack is a development configuration (PHP `display_errors` is on). For prod
    # Edit 202-config.php with your database credentials
    ```
 
-3. Configure nginx to point to the project root. Example site configuration, tuned for click traffic (many small concurrent requests):
+3. To serve Prosper202 under a path of a site you already have (`https://www.example.com/t/`), follow [path mode](documentation/features/path-mode.md) instead of this step: it has the configs for nginx, Cloudflare, Fastly and AWS CloudFront.
+
+   For a domain of its own, the older setup, configure nginx to point to the project root. Example site configuration, tuned for click traffic (many small concurrent requests):
    ```nginx
    # Reuse FastCGI connections to PHP-FPM instead of opening one per request
    upstream php_fpm {

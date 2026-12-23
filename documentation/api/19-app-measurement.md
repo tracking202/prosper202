@@ -178,7 +178,8 @@ dropped with a line saying so, and the rest of the report is still shown.
    (SKAdNetwork) and
    `https://your-domain.com/.well-known/appattribution/report-attribution/`
    (AdAttributionKit) — shipped as real directories, so no rewrite rules are
-   needed and the bundled Apache/nginx configs already keep `/.well-known/`
+   needed (an install served [under a path](../features/path-mode.md#what-stays-at-the-root-of-the-domain)
+   has the site send it these two) and the bundled Apache/nginx configs already keep `/.well-known/`
    servable. A GET to either URL returns
    `{"data":{"status":"ready","protocol":...}}`. The URLs must be served
    over HTTPS on port 443 for devices to deliver to them.
