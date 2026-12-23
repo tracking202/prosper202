@@ -50,6 +50,13 @@ use Prosper202\Report\RollupDirty;
  *    asked for are exactly those, and sync() marks every built hour dirty
  *    when they change.
  *
+ * Credits and totals are summed for each currency apart: `currency` is the
+ * text the conversion's ledger row holds, so an account that changes its own
+ * currency needs nothing summed again. A row summed before the column existed
+ * says UNLABELLED, and the account's state names the one currency all such
+ * rows are in (unlabelled_currency, labelOldRows()); until it does, a report
+ * reads them only for an account whose whole ledger is in its own currency.
+ *
  * The rollup is maintained by the attribution worker's run (it holds the
  * worker lock, so no credit changes while it sums) and needs no schedule of
  * its own.
@@ -95,6 +102,9 @@ final class AttributionRollup
 
     /** model_id of the effective rows, and of the parts no model shapes. */
     public const EFFECTIVE = 0;
+
+    /** `currency` of a credit or totals row summed before the column existed (its default); '' is the ledger's "not recorded". */
+    public const UNLABELLED = '?';
 
     /** An hour is built once it ended this long ago. */
     public const SEAL_SECONDS = 7200;
@@ -224,14 +234,15 @@ final class AttributionRollup
             $default = $this->currentDefault($userId);
 
             $stmt = $this->conn->prepareWrite(
-                'SELECT built_through_hour, default_model_id FROM 202_attribution_rollup_state WHERE user_id = ? FOR UPDATE'
+                'SELECT built_through_hour, default_model_id, unlabelled_currency FROM 202_attribution_rollup_state WHERE user_id = ? FOR UPDATE'
             );
             $this->conn->bind($stmt, 'i', [$userId]);
             $state = $this->conn->fetchOne($stmt);
 
             if ($state === null) {
                 $ins = $this->conn->prepareWrite(
-                    'INSERT INTO 202_attribution_rollup_state (user_id, built_through_hour, default_model_id, updated_at) VALUES (?, 0, ?, ?)'
+                    // Nothing is summed yet, so no row will be without its currency.
+                    "INSERT INTO 202_attribution_rollup_state (user_id, built_through_hour, default_model_id, unlabelled_currency, updated_at) VALUES (?, 0, ?, '', ?)"
                 );
                 $this->conn->bind($ins, 'iii', [$userId, $default, ($this->clock)()]);
                 $this->conn->executeUpdate($ins);
@@ -251,6 +262,10 @@ final class AttributionRollup
                 }
             }
 
+            if ($state['unlabelled_currency'] === null) {
+                $this->labelOldRows($userId, (int) $state['built_through_hour']);
+            }
+
             $stored = $this->storedOverrides($userId);
             $storedDefault = $state['default_model_id'] !== null ? (int) $state['default_model_id'] : null;
             if ($stored === $current && $storedDefault === $default) {
@@ -268,6 +283,63 @@ final class AttributionRollup
                 RollupDirty::hours($this->conn, $userId, 0, $built - 1);
             }
         });
+    }
+
+    /**
+     * Say what the account's rows summed before `currency` existed are in,
+     * once: the currency most of its ledger is in, with every hour that may
+     * hold anything else marked to be summed again. An account with one
+     * currency has none to mark. A change of a conversion's currency marks
+     * its own hours (RollupDirty::conversionCurrencies()), so what is said
+     * here stays true.
+     *
+     * Those sums also took a credit whose conversion is not the account's
+     * (or is gone), so its hour is marked too. One whose click alone is
+     * another account's stays in its row until something else marks the
+     * hour: finding it looks up the click of every credit.
+     */
+    private function labelOldRows(int $userId, int $built): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY currency ORDER BY COUNT(*) DESC, currency LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $currency = (string) ($this->conn->fetchOne($stmt)['currency'] ?? '');
+
+        $hours = [];
+        $models = $built > 0 ? $this->modelIds($userId) : [];
+        if ($models !== []) {
+            $in = self::intList($models);
+            $until = $built * 3600;
+            foreach ([
+                "SELECT DISTINCT cr.conv_time DIV 3600 AS h
+                 FROM 202_conversion_logs cl JOIN 202_attribution_credits cr ON cr.conv_id = cl.conv_id
+                 WHERE cl.user_id = ? AND cl.currency <> ? AND cr.model_id IN ($in) AND cr.conv_time < $until"
+                    => ['is', [$userId, $currency]],
+                "SELECT DISTINCT cr.conv_time DIV 3600 AS h
+                 FROM 202_attribution_credits cr LEFT JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = ?
+                 WHERE cr.model_id IN ($in) AND cr.conv_time < $until AND cl.conv_id IS NULL"
+                    => ['i', [$userId]],
+            ] as $sql => [$types, $values]) {
+                $stmt = $this->conn->prepareWrite($sql);
+                $this->conn->bind($stmt, $types, $values);
+                array_push($hours, ...array_map(static fn (array $r): int => (int) $r['h'], $this->conn->fetchAll($stmt)));
+            }
+        }
+        RollupDirty::hourRuns($this->conn, [$userId => $hours]);
+
+        $upd = $this->conn->prepareWrite('UPDATE 202_attribution_rollup_state SET unlabelled_currency = ? WHERE user_id = ?');
+        $this->conn->bind($upd, 'si', [$currency, $userId]);
+        $this->conn->executeUpdate($upd);
+    }
+
+    /** @return list<int> every model of the account */
+    private function modelIds(int $userId): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT model_id FROM 202_attribution_models WHERE user_id = ? ORDER BY model_id');
+        $this->conn->bind($stmt, 'i', [$userId]);
+
+        return array_map(static fn (array $r): int => (int) $r['model_id'], $this->conn->fetchAll($stmt));
     }
 
     /**
@@ -344,6 +416,11 @@ final class AttributionRollup
             // hours of $next's day.
             $chunkEnd = min(intdiv($next, 24) * 24 + 23, $last);
             $hours = $this->dirtyHoursWithin($rows, $next, $chunkEnd);
+            if (count($hours) > 1) {
+                // One read of the day from its first dirty hour to its last
+                // costs less than a set of reads for each run of them.
+                $hours = [[$hours[0][0], $hours[count($hours) - 1][1]]];
+            }
             $this->conn->transaction(function () use ($userId, $hours, &$rows, $chunkEnd, $built): void {
                 $default = $this->buildDefault($userId);
                 foreach ($hours as [$a, $b]) {
@@ -445,45 +522,48 @@ final class AttributionRollup
         $from = $hourFrom * 3600;
         $to = $hourTo * 3600 + 3599;
 
-        $stmt = $this->conn->prepareWrite('SELECT model_id FROM 202_attribution_models WHERE user_id = ? ORDER BY model_id');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $modelIds = array_map(static fn (array $r): int => (int) $r['model_id'], $this->conn->fetchAll($stmt));
+        $modelIds = $this->modelIds($userId);
 
         // A click is summed at its latest visit, as AttributionReports reads
         // it: a re-click moves it out of the hour of its earlier rows, which
         // the re-click's mark (RollupDirty::click()) sends back to exact.
         $latest = LatestVisit::isLatest('c');
+        // When the clicks these hours read were made: every join on a click
+        // id below is held to it, so a partitioned 202_clicks is probed in
+        // all its weeks once here rather than by each of the reads.
+        $span = $this->clicksReadBetween($userId, array_merge($modelIds, [$defaultModelId ?? 0]), $from, $to);
+        $within = 'c.click_time BETWEEN ' . $span[0] . ' AND ' . $span[1];
         $rows = [];
         foreach (self::DIMENSION_CODES as $dimension => $code) {
             [$key, $joins] = self::keySql($dimension, 'cr.conv_time');
             if ($modelIds !== []) {
                 [$source, $where] = self::modelSource($userId, $modelIds, "cr.conv_time BETWEEN $from AND $to");
                 $stmt = $this->conn->prepareWrite(
-                    "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
+                    "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k, cl.currency AS cur,
                             COUNT(*) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
                      FROM $source
                      JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
                      $joins
-                     WHERE $where AND {$latest}
-                     GROUP BY m, b, k"
+                     WHERE $where AND $within AND {$latest}
+                     GROUP BY m, b, k, cur"
                 );
                 foreach ($this->conn->fetchAll($stmt) as $r) {
-                    $rows[] = [self::PART_CREDITS, $code, (int) $r['m'], (int) $r['b'], (int) $r['kn'], (string) $r['k'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
+                    $rows[] = [self::PART_CREDITS, $code, (int) $r['m'], (int) $r['b'], (int) $r['kn'], (string) $r['k'], (string) $r['cur'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
                 }
             }
             if ($defaultModelId !== null) {
                 [$source, $where] = self::effectiveSource($userId, $defaultModelId, array_merge($modelIds, [$defaultModelId]), "cr.conv_time BETWEEN $from AND $to");
                 $stmt = $this->conn->prepareWrite(
-                    "SELECT cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
+                    "SELECT cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k, cl.currency AS cur,
                             COUNT(*) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
                      FROM $source
                      JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
                      $joins
-                     WHERE $where AND {$latest}
-                     GROUP BY b, k"
+                     WHERE $where AND $within AND {$latest}
+                     GROUP BY b, k, cur"
                 );
                 foreach ($this->conn->fetchAll($stmt) as $r) {
-                    $rows[] = [self::PART_CREDITS, $code, self::EFFECTIVE, (int) $r['b'], (int) $r['kn'], (string) $r['k'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
+                    $rows[] = [self::PART_CREDITS, $code, self::EFFECTIVE, (int) $r['b'], (int) $r['kn'], (string) $r['k'], (string) $r['cur'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
                 }
             }
 
@@ -498,7 +578,7 @@ final class AttributionRollup
             );
             $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
             foreach ($this->conn->fetchAll($stmt) as $r) {
-                $rows[] = [self::PART_COST, $code, self::EFFECTIVE, (int) $r['b'], (int) $r['kn'], (string) $r['k'], (int) $r['n'], '0', '0', (string) $r['cost']];
+                $rows[] = [self::PART_COST, $code, self::EFFECTIVE, (int) $r['b'], (int) $r['kn'], (string) $r['k'], '', (int) $r['n'], '0', '0', (string) $r['cost']];
             }
 
             [$key, $joins] = self::keySql($dimension, 'jm.conv_time');
@@ -509,35 +589,35 @@ final class AttributionRollup
                  JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id AND j.position + 1 < jm.touches
                  JOIN 202_clicks c ON c.click_id = j.click_id
                  $joins
-                 WHERE jm.user_id = ? AND jm.conv_time >= ? AND jm.conv_time <= ? AND {$latest}
+                 WHERE jm.user_id = ? AND jm.conv_time >= ? AND jm.conv_time <= ? AND $within AND {$latest}
                  GROUP BY b, k"
             );
             $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
             foreach ($this->conn->fetchAll($stmt) as $r) {
-                $rows[] = [self::PART_ASSISTS, $code, self::EFFECTIVE, (int) $r['b'], (int) $r['kn'], (string) $r['k'], (int) $r['n'], '0', '0', '0'];
+                $rows[] = [self::PART_ASSISTS, $code, self::EFFECTIVE, (int) $r['b'], (int) $r['kn'], (string) $r['k'], '', (int) $r['n'], '0', '0', '0'];
             }
         }
 
         if ($modelIds !== []) {
             [$source, $where] = self::modelSource($userId, $modelIds, "cr.conv_time BETWEEN $from AND $to");
             $stmt = $this->conn->prepareWrite(
-                "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, COUNT(DISTINCT cr.conv_id) AS n,
+                "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, cl.currency AS cur, COUNT(DISTINCT cr.conv_id) AS n,
                         SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
                  FROM $source WHERE $where
-                 GROUP BY m, b"
+                 GROUP BY m, b, cur"
             );
             foreach ($this->conn->fetchAll($stmt) as $r) {
-                $rows[] = [self::PART_TOTALS, 0, (int) $r['m'], (int) $r['b'], 0, '0', (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
+                $rows[] = [self::PART_TOTALS, 0, (int) $r['m'], (int) $r['b'], 0, '0', (string) $r['cur'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
             }
         }
         if ($defaultModelId !== null) {
             [$source, $where] = self::effectiveSource($userId, $defaultModelId, array_merge($modelIds, [$defaultModelId]), "cr.conv_time BETWEEN $from AND $to");
             $stmt = $this->conn->prepareWrite(
-                "SELECT cr.conv_time DIV 3600 AS b, COUNT(DISTINCT cr.conv_id) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
-                 FROM $source WHERE $where GROUP BY b"
+                "SELECT cr.conv_time DIV 3600 AS b, cl.currency AS cur, COUNT(DISTINCT cr.conv_id) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
+                 FROM $source WHERE $where GROUP BY b, cur"
             );
             foreach ($this->conn->fetchAll($stmt) as $r) {
-                $rows[] = [self::PART_TOTALS, 0, self::EFFECTIVE, (int) $r['b'], 0, '0', (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
+                $rows[] = [self::PART_TOTALS, 0, self::EFFECTIVE, (int) $r['b'], 0, '0', (string) $r['cur'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
             }
         }
 
@@ -546,14 +626,14 @@ final class AttributionRollup
         foreach (array_chunk($rows, self::INSERT_CHUNK) as $chunk) {
             $values = [];
             foreach ($chunk as $r) {
-                array_push($values, $userId, $r[0], $r[1], $r[2], self::GRAIN_HOUR, $r[3], $r[4], $r[5], $r[6], $r[7], $r[8], $r[9]);
+                array_push($values, $userId, $r[0], $r[1], $r[2], self::GRAIN_HOUR, $r[3], $r[4], $r[5], $r[6], $r[7], $r[8], $r[9], $r[10]);
             }
             $stmt = $this->conn->prepareWrite(
                 'INSERT INTO 202_attribution_rollup
-                    (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost) VALUES '
-                . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'))
+                    (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, currency, n, credit, revenue, cost) VALUES '
+                . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'))
             );
-            $this->conn->bind($stmt, str_repeat('iiiiiiisisss', count($chunk)), $values);
+            $this->conn->bind($stmt, str_repeat('iiiiiiississs', count($chunk)), $values);
             $this->conn->executeUpdate($stmt);
         }
 
@@ -565,6 +645,9 @@ final class AttributionRollup
         // hour holds one. The credits are read as well as the journeys: a
         // journey that lost a position still credits its click.
         $young = ($this->clock)() - self::SEAL_SECONDS;
+        if ($span[1] <= $young) {
+            return;
+        }
         $stmt = $this->conn->prepareWrite(
             'SELECT DISTINCT jm.conv_time DIV 3600 AS h
              FROM 202_attribution_journey_meta jm
@@ -590,15 +673,39 @@ final class AttributionRollup
     }
 
     /**
+     * The first and last time of any row of the clicks the credits and
+     * journeys of [$from, $to] (seconds) name.
+     *
+     * @param list<int> $modelIds
+     * @return array{0: int, 1: int}
+     */
+    private function clicksReadBetween(int $userId, array $modelIds, int $from, int $to): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT MIN(c.click_time) AS a, MAX(c.click_time) AS b FROM (
+                SELECT cr.click_id FROM 202_attribution_credits cr
+                WHERE cr.model_id IN (' . self::intList($modelIds) . ') AND cr.conv_time BETWEEN ? AND ?
+                UNION
+                SELECT j.click_id FROM 202_attribution_journey_meta jm JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id
+                WHERE jm.user_id = ? AND jm.conv_time BETWEEN ? AND ?
+             ) named JOIN 202_clicks c ON c.click_id = named.click_id'
+        );
+        $this->conn->bind($stmt, 'iiiii', [$from, $to, $userId, $from, $to]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return [(int) ($row['a'] ?? 0), (int) ($row['b'] ?? 0)];
+    }
+
+    /**
      * The journey part's hour rows for [$from, $to] (seconds): the same
      * counts, over the same joins, as AttributionReports' full computation.
      *
-     * @return list<array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string, 6: int, 7: string, 8: string, 9: string}>
+     * @return list<array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string, 6: string, 7: int, 8: string, 9: string, 10: string}>
      */
     private function journeyRows(int $userId, int $from, int $to): array
     {
         $rows = [];
-        $row = static fn (int $dim, int $bucket, int $keyNull, string $key, int $n): array => [self::PART_JOURNEYS, $dim, self::EFFECTIVE, $bucket, $keyNull, $key, $n, '0', '0', '0'];
+        $row = static fn (int $dim, int $bucket, int $keyNull, string $key, int $n): array => [self::PART_JOURNEYS, $dim, self::EFFECTIVE, $bucket, $keyNull, $key, '', $n, '0', '0', '0'];
 
         $stmt = $this->conn->prepareWrite(
             'SELECT jm.conv_time DIV 3600 AS b, jm.touches AS k, COUNT(*) AS n,
@@ -673,11 +780,11 @@ final class AttributionRollup
 
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_attribution_rollup
-                (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost)
-             SELECT user_id, part, dim, model_id, ?, ?, key_null, dim_key, SUM(n), SUM(credit), SUM(revenue), SUM(cost)
+                (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, currency, n, credit, revenue, cost)
+             SELECT user_id, part, dim, model_id, ?, ?, key_null, dim_key, currency, SUM(n), SUM(credit), SUM(revenue), SUM(cost)
              FROM 202_attribution_rollup
              WHERE user_id = ? AND grain = ? AND bucket BETWEEN ? AND ? AND dim <> ?
-             GROUP BY user_id, part, dim, model_id, key_null, dim_key'
+             GROUP BY user_id, part, dim, model_id, key_null, dim_key, currency'
         );
         $this->conn->bind($stmt, 'iiiiiii', [self::GRAIN_DAY, $day, $userId, self::GRAIN_HOUR, $day * 24, $day * 24 + 23, self::DIMENSION_CODES['day']]);
         $this->conn->executeUpdate($stmt);
@@ -753,6 +860,22 @@ final class AttributionRollup
         [$key, $joins] = self::keySql($dimension, $timeColumn);
 
         return [$key, null, $joins];
+    }
+
+    /**
+     * That a row of 202_clicks is within the time the account has clicks in:
+     * true of every row of the account, and a constant range, so a join on
+     * the click id opens only those weeks of a partitioned table. An install
+     * partitions three years ahead, and every join probed all of them once a
+     * credit.
+     */
+    public static function clickSpanSql(Connection $conn, string $clicks, int $userId): string
+    {
+        $stmt = $conn->prepareWrite('SELECT MIN(click_time) AS a, MAX(click_time) AS b FROM 202_clicks WHERE user_id = ?');
+        $conn->bind($stmt, 'i', [$userId]);
+        $span = $conn->fetchOne($stmt);
+
+        return "$clicks.click_time BETWEEN " . (int) ($span['a'] ?? 0) . ' AND ' . (int) ($span['b'] ?? 0);
     }
 
     /**
@@ -907,8 +1030,8 @@ final class AttributionRollup
     private function markJourneysKept(int $userId): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_attribution_rollup (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost)
-             VALUES (?, ?, 0, ?, ?, 0, 0, 0, 1, 0, 0, 0) ON DUPLICATE KEY UPDATE n = 1'
+            "INSERT INTO 202_attribution_rollup (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, currency, n, credit, revenue, cost)
+             VALUES (?, ?, 0, ?, ?, 0, 0, 0, '', 1, 0, 0, 0) ON DUPLICATE KEY UPDATE n = 1"
         );
         $this->conn->bind($stmt, 'iiii', [$userId, self::PART_JOURNEYS, self::EFFECTIVE, self::GRAIN_MARKER]);
         $this->conn->executeUpdate($stmt);

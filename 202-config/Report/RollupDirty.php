@@ -214,6 +214,28 @@ final class RollupDirty
     }
 
     /**
+     * The currency these conversions' amounts are in is about to change, and
+     * nothing else about them: the hours their credits sit in sum it.
+     *
+     * @param list<int> $convIds conversions of the account
+     */
+    public static function conversionCurrencies(Connection $conn, int $userId, array $convIds): void
+    {
+        $hours = [];
+        foreach (array_chunk($convIds, self::RUN_CHUNK) as $ids) {
+            $stmt = $conn->prepareWrite(
+                'SELECT DISTINCT conv_time DIV 3600 AS h FROM 202_attribution_credits WHERE conv_id IN ('
+                . implode(',', array_fill(0, count($ids), '?')) . ')'
+            );
+            $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+            foreach ($conn->fetchAll($stmt) as $r) {
+                $hours[(int) $r['h']] = true;
+            }
+        }
+        self::hourRuns($conn, [$userId => array_keys($hours)]);
+    }
+
+    /**
      * The cost of one existing click changed, and nothing else about it:
      * only the hours its own rows sit in sum it (credits and assists never
      * read click_cpc), so those are marked directly, from the rows as the

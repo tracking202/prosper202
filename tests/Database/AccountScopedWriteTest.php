@@ -275,9 +275,6 @@ final class AccountScopedWriteTest extends TestCase
             'table built at runtime | {$table} | UPDATE {$table} SET click_lead = 0 WHERE click_id = ?' => self::R_CLICK_LOCK,
             'no user_id tie | 202_conversion_logs | conv_id = ? #3' => self::R_CLICK_LOCK,
         ],
-        '202-config/Conversion/Ledger/RowCurrency.php' => [
-            'no WHERE read | 202_conversion_logs | UPDATE 202_conversion_logs SET currency = ? , currency_basis = IF ( currency_basis = 3 , 3 , 2 ) {$where} LIMIT {self::BATCH}' => 'tied: $where, built a few lines above, starts `WHERE user_id = ?` (bound to the account first); a variable the scan does not follow',
-        ],
         '202-config/Conversion/MysqlConversionRepository.php' => [
             'no user_id tie | 202_conversion_logs | conv_id = ?' => 'the row recordLocked() just inserted, by its insert id, under the click lock',
             'no user_id tie | 202_conversion_logs | conv_id = ? AND deleted = 1 AND superseded_reason IN ( \'replay\' , \'reevaluation\' ) AND superseded_by IS NULL' => 'a row read just before under the click lock `WHERE … AND user_id = ? … FOR UPDATE`, by its id',
@@ -438,7 +435,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 130;
+    private const REVIEWED_CEILING = 129;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
