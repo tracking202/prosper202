@@ -6,6 +6,7 @@ namespace Tests\Report;
 
 use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Attribution\AttributionReports;
 use Tests\Support\SourceScan;
 
 /**
@@ -22,6 +23,9 @@ final class ReportReadsAtOneMomentTest extends TestCase
         'payout' => 'one row',
         'firstOrderAmounts' => 'one statement, after the account\'s time zone',
     ];
+
+    /** Public methods of AttributionReports with no snapshot of their own: breakdownAll()'s first rows, and a count kept from the last read. */
+    private const array ATTRIBUTION_APART = ['breakdown', 'lastServedHours'];
 
     /** Files making a ReportsController that read the account's currency outside atOneMoment(), and why. */
     private const array CURRENCY_APART = [
@@ -56,10 +60,28 @@ final class ReportReadsAtOneMomentTest extends TestCase
         self::assertGreaterThan(18, $held);
     }
 
+    /** The attribution reports the same: AttributionReports reads through its connection's atOneMoment(). */
+    public function testEveryAttributionReportReadsAtOneMoment(): void
+    {
+        $class = new \ReflectionClass(AttributionReports::class);
+        $lines = file((string) $class->getFileName());
+        self::assertIsArray($lines);
+        $apart = [];
+        foreach ($class->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+            $source = implode('', array_slice($lines, $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1));
+            if (!$method->isStatic() && !$method->isConstructor() && !self::isHeld($source, $method->getName())) {
+                $apart[] = $method->getName();
+            }
+        }
+        sort($apart);
+        self::assertSame(self::ATTRIBUTION_APART, $apart, 'reads outside atOneMoment(): wrap it, or list why it need not');
+    }
+
     /** @return iterable<string, array{string, bool}> */
     public static function bodies(): iterable
     {
         yield 'the wrapper' => ['return $this->atOneMoment(fn (): array => $this->xNow($a));', true];
+        yield 'the wrapper, through the connection' => ['return $this->conn->atOneMoment(fn (): array => $this->xNow($a));', true];
         yield 'no wrapper' => ['return $this->xNow($a);', false];
         yield 'a read before it' => ['$b = $this->y(); return $this->atOneMoment(fn (): array => $this->xNow($b));', false];
         yield 'another read in the arguments' => ['return $this->atOneMoment(fn (): array => $this->yNow($a));', false];
@@ -103,7 +125,7 @@ final class ReportReadsAtOneMomentTest extends TestCase
         }
         $arguments = '[$\w,]*';
 
-        return preg_match('/\{return\$this->atOneMoment\(fn\(\):\w+=>\$this->' . $name . "Now\\($arguments\\)\\);\\}\$/D", $code) === 1;
+        return preg_match('/\{return\$this->(?:conn->)?atOneMoment\(fn\(\):\??\w+=>\$this->' . $name . "Now\\($arguments\\)\\);\\}\$/D", $code) === 1;
     }
 
     /** @return array{int, int} the calls of accountCurrency() within atOneMoment()'s parentheses, and those not */

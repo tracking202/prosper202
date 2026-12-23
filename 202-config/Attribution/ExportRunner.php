@@ -198,6 +198,12 @@ final class ExportRunner
      */
     private function build(array $row): string
     {
+        return $this->conn->atOneMoment(fn (): string => $this->buildNow($row));
+    }
+
+    /** @param array<string, mixed> $row */
+    private function buildNow(array $row): string
+    {
         $userId = (int) $row['user_id'];
         $groupBy = (string) $row['group_by'];
         if (!in_array($groupBy, AttributionReports::dimensions(), true)) {

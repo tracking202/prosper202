@@ -236,6 +236,12 @@ final class AttributionReports
      */
     public function breakdownAll(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, string $cohort = self::COHORT_CONVERSION, ?string $timezone = null): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->breakdownAllNow($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $cohort, $timezone));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, totals: array<string, mixed>} */
+    private function breakdownAllNow(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, string $cohort, ?string $timezone): array
+    {
         if (!isset(self::DIMENSIONS[$groupBy])) {
             throw new \InvalidArgumentException('unknown dimension ' . $groupBy);
         }
@@ -575,6 +581,12 @@ final class AttributionReports
      */
     public function journeyMetrics(int $userId, int $from, int $to): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->journeyMetricsNow($userId, $from, $to));
+    }
+
+    /** @return array<string, mixed> */
+    private function journeyMetricsNow(int $userId, int $from, int $to): array
+    {
         $this->servedHours = 0;
         $counts = $this->useRollup ? $this->rolledJourneyCounts($userId, $from, $to) : null;
         ['summary' => $s, 'lengths' => $lengths, 'ttc' => $ttc, 'browsers' => $browsers] = $counts ?? $this->journeyCounts($userId, $from, $to);
@@ -857,6 +869,12 @@ final class AttributionReports
      */
     public function recentJourneys(int $userId, int $from, int $to, int $limit): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->recentJourneysNow($userId, $from, $to, $limit));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function recentJourneysNow(int $userId, int $from, int $to, int $limit): array
+    {
         $stmt = $this->conn->prepareRead(
             'SELECT jm.conv_id, jm.conv_time, jm.touches, jm.identified, jm.truncated, cl.click_payout, cl.currency,
                     cl.payable, cl.deleted, cl.superseded_reason, cl.reverses_conv_id, ac.aff_campaign_name
@@ -888,6 +906,12 @@ final class AttributionReports
      * @return array<string, mixed>|null
      */
     public function journey(int $userId, int $convId): ?array
+    {
+        return $this->conn->atOneMoment(fn (): ?array => $this->journeyNow($userId, $convId));
+    }
+
+    /** @return array<string, mixed>|null */
+    private function journeyNow(int $userId, int $convId): ?array
     {
         $stmt = $this->conn->prepareRead(
             'SELECT conv_id, click_id, click_payout, currency, payable, deleted, superseded_reason, reverses_conv_id, conv_time
@@ -997,6 +1021,12 @@ final class AttributionReports
      * @return array<string, mixed>
      */
     public function queue(int $userId, int $limit = 50): array
+    {
+        return $this->conn->atOneMoment(fn (): array => $this->queueNow($userId, $limit));
+    }
+
+    /** @return array<string, mixed> */
+    private function queueNow(int $userId, int $limit): array
     {
         $stmt = $this->conn->prepareRead(
             'SELECT COUNT(*) AS pending, MIN(p.enqueued_at) AS oldest, COALESCE(SUM(p.attempts > 0), 0) AS failing

@@ -469,7 +469,7 @@ if ($view === 'report' && $loadError === null) {
 		$query['to'] = $window['to_date'];
 	}
 	try {
-		$report = $api->breakdown(array_filter([
+		[$report, $journeyShare] = $api->reportWithJourneys(array_filter([
 			'group_by' => $groupBy,
 			'model_id' => $modelChoice,
 			'compare_model_id' => $compareChoice,
@@ -477,7 +477,7 @@ if ($view === 'report' && $loadError === null) {
 			'time_to' => (string) $window['to'],
 			'limit' => $limit,
 		], static fn (string $v): bool => $v !== ''));
-		$journeyShare = $api->journeyMetrics(['time_from' => (string) $window['from'], 'time_to' => (string) $window['to']])['data'];
+		$journeyShare = $journeyShare['data'];
 	} catch (ConflictException | ValidationException $e) {
 		$reportError = $e->getMessage() . '.';
 	} catch (\Throwable $e) {
