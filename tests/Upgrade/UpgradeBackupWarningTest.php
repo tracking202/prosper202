@@ -43,8 +43,12 @@ final class UpgradeBackupWarningTest extends TestCase
      * flat {"version": ...} object (fetched 2026-10-03). The call site is
      * still there, so the file is listed, and testNothingCallsUpdateNeeded
      * holds this reason to the tree.
+     *
+     * TerminalUpgrade.php: `p202-install upgrade` refuses to start without
+     * --backup-taken, and says why (InstallerCommand::upgrade()).
      */
     private const NO_FORM = [
+        '202-config/Install/TerminalUpgrade.php',
         '202-config/functions.php',
     ];
 

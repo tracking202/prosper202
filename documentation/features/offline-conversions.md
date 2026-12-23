@@ -57,7 +57,7 @@ conversion records how its click was found (`match_method`): named by the
 postback, the pixel's subid, an API call or an upload (`click_id`), or by a
 tracking cookie in the converting browser (`cookie`). Those are sent. A
 click found by the landing page's visitor id, or guessed as the latest click
-from the visitor's IP address, is not: a guess sent to the platform would
+of the visitor cookie or from the visitor's IP address, is not: a guess sent to the platform would
 teach its bidding clicks the conversion may not have come from. Conversions
 recorded before 1.9.79, which kept no record of how their click was found,
 are not sent either.

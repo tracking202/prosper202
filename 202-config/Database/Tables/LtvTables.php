@@ -655,6 +655,7 @@ final class LtvTables
                 `webhook_headers` text DEFAULT NULL,
                 `subscribed_events` varchar(500) NOT NULL DEFAULT '',
                 `status` enum('active','disabled','dead') NOT NULL DEFAULT 'active',
+                `extension_id` int(10) unsigned DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`webhook_id`),

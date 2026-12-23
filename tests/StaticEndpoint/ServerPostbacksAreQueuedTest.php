@@ -236,11 +236,18 @@ final class ServerPostbacksAreQueuedTest extends TestCase
         self::assertSame([], $sending, 'a request path sends queued postbacks before it answers');
 
         $helpers = (string) file_get_contents(self::ROOT . '202-config/static-endpoint-helpers.php');
-        self::assertSame(1, substr_count($helpers, '->sendDue('), 'the helpers send in one place');
-        $body = substr($helpers, (int) strpos($helpers, 'function p202SendQueuedPostbacksAfterAnswer('));
-        $body = substr($body, 0, (int) strpos($body, '->sendDue('));
-        self::assertStringContainsString('$released = fastcgi_finish_request();', $body, 'after releasing the client');
-        self::assertStringContainsString("if (\$released !== true) {\n            return;", $body, 'and only then');
+        self::assertSame(2, substr_count($helpers, '->sendDue('), 'the helpers send in two places');
+        $body = substr($helpers, (int) strpos($helpers, 'function p202ReleaseSender('));
+        $body = substr($body, 0, (int) strpos($body, "\nif (!function_exists("));
+        self::assertStringContainsString('$released = fastcgi_finish_request();', $body, 'by releasing the client');
+        self::assertStringContainsString("if (\$released !== true) {\n            return false;", $body, 'and saying whether it did');
+        foreach (['p202SendQueuedPostbacksAfterAnswer' => 'if (!p202ReleaseSender()) {', 'p202WorkPostbacksAfterAnswer' => 'if (!$released) {'] as $name => $gate) {
+            $body = substr($helpers, (int) strpos($helpers, 'function ' . $name . '('));
+            $body = substr($body, 0, (int) strpos($body, '->sendDue('));
+            self::assertStringContainsString($gate . "\n            return;", $body, "$name() sends after releasing the client, and only then");
+            self::assertSame(1, substr_count($body, 'function '), "$name() was read alone");
+        }
+        self::assertStringContainsString("\n        \$released = p202ReleaseSender();\n", $body);
 
         // The Slack notice queue sends a request's notices in one place, after
         // the answer: FPM's finish (false there is a request already finished),

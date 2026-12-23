@@ -182,7 +182,18 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         foreach ($calls as $site => $args) {
             $path = substr($site, 0, (int) strrpos($site, ':'));
             self::assertArrayHasKey($path, $expected, "$site calls " . self::FALLBACK . '() from a file this test does not know');
-            self::assertSame(['$db', $expected[$path], '$_GET'], $args, "$site: the account is the pixel's campaign's, and the request is this one");
+            self::assertSame(['$db', '$pixelAccount', '$_GET'], $args, "$site: the account is the pixel's campaign's, and the request is this one");
+            // The one write of $pixelAccount in the file, whatever its layout.
+            $code = '';
+            foreach (token_get_all((string) file_get_contents(SourceScan::repoRoot() . '/' . $path)) as $token) {
+                if (!is_array($token)) {
+                    $code .= $token;
+                } elseif (!in_array($token[0], [T_COMMENT, T_DOC_COMMENT, T_WHITESPACE], true)) {
+                    $code .= $token[1];
+                }
+            }
+            self::assertSame(1, preg_match_all('/\$pixelAccount=/', $code), $path);
+            self::assertStringContainsString('$pixelAccount=' . $expected[$path] . ';', $code, $path);
         }
     }
 

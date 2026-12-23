@@ -92,7 +92,7 @@ var conversionSources = []string{"pixel", "postback", "universal_pixel", "api", 
 
 // conversionMatchMethods is how a conversion's click can have been found
 // (MatchMethod in 202-config/Conversion/Ledger), in the server's order.
-var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "same_ip", "unknown"}
+var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "visitor_cookie", "same_ip", "unknown"}
 
 var conversionMatchMethodsCmd = &cobra.Command{
 	Use:   "match-methods",
@@ -100,7 +100,8 @@ var conversionMatchMethodsCmd = &cobra.Command{
 	Long: "Counts each campaign's conversions by how the click they credit was found: click_id (the\n" +
 		"postback, pixel, API call or upload named it), ad_click_id (a postback or pixel with no SubID\n" +
 		"sent back an ad click id, such as a gclid, that a click carries), cookie (a tracking cookie\n" +
-		"did), visitor_id (the landing-page script's visitor id), same_ip (nothing named a click: the\n" +
+		"did), visitor_id (the landing-page script's visitor id), visitor_cookie (nothing named a click:\n" +
+		"inferred as the visitor's latest click from the p202vid cookie), same_ip (nothing named one: the\n" +
 		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). conversions excludes\n" +
 		"reversals, counted is how many count toward their click's value, and income is what those\n" +
 		"add up to. The window is the conversion time's; the table ends with every method's totals.\n\n" +
@@ -387,10 +388,10 @@ func init() {
 	conversionListCmd.Flags().StringP("limit", "l", "", "Max results")
 	conversionListCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 	conversionListCmd.Flags().Bool("all", false, "Fetch all rows across pages")
-	conversionListCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
+	conversionListCmd.Flags().String("aff_campaign_id", "", withIDSource("aff_campaign_id", "Filter by campaign ID"))
 	conversionListCmd.Flags().String("time_from", "", timeFromHelp)
 	conversionListCmd.Flags().String("time_to", "", timeToHelp)
-	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (see also `p202 click conversions <id>`)")
+	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (from `p202 click list`; see also `p202 click conversions <id>`)")
 	conversionListCmd.Flags().String("source", "", "Only conversions from this source")
 	enumFlag(conversionListCmd, "source", newEnum(conversionSources))
 	conversionListCmd.Flags().String("match_method", "", "Only conversions whose click was found this way (same_ip: a guess from the address)")
@@ -404,7 +405,7 @@ func init() {
 	emptyHint(conversionListCmd, "goal", "Omit --goal to list every goal's conversions, or pass a goal id from `p202 goal list`.")
 	emptyHint(conversionListCmd, "aff_campaign_id", "Omit --aff-campaign-id to list every campaign's conversions, or pass a campaign id from `p202 campaign list`.")
 
-	conversionCreateCmd.Flags().String("click_id", "", "Click ID (required)")
+	conversionCreateCmd.Flags().String("click_id", "", "Click ID (from `p202 click list`) (required)")
 	conversionCreateCmd.Flags().String("click_id_public", "", "Legacy alias for --click-id")
 	conversionCreateCmd.Flags().String("payout", "", "Payout amount")
 	conversionCreateCmd.Flags().String("conversion_payout", "", "Legacy alias for --payout")

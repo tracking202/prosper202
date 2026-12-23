@@ -147,7 +147,7 @@ function wpCreateLp($db, $user): array {
             if ($db->query($sql) === false) {
                 return legacy_api_database_error($db);
             }
-            $insert_id = $db->insert_id;
+            $insert_id = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
         } else if ($_GET['page_type'] == 'slp' && isset($_GET['slp_page_campaign'])) {
             // The campaign by its public id read exactly, compared as a
             // number: as text, `12abc` named campaign 12. Anything else names
@@ -179,7 +179,7 @@ function wpCreateLp($db, $user): array {
                 if ($db->query($sql) === false) {
                     return legacy_api_database_error($db);
                 }
-                $insert_id = $db->insert_id;
+                $insert_id = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
             }
         }
 

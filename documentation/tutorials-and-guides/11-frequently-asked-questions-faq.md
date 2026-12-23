@@ -46,7 +46,7 @@ To the tracking domain stored in **Account › Personal Settings**, never to the
 
 ## Does the installer set my tracking domain?
 
-No. A fresh install has no tracking domain stored, and until you set one:
+Only when you choose **A path on an existing domain** and enter the address ([path mode](../features/path-mode.md)). An install on a domain of its own has no tracking domain stored, and until you set one:
 
 - The pages build the links, snippets and postback URLs they show you on the address your browser used to open the page. Open them on the address your visitors and networks will use, or the links name that other address.
 - Anything sent to someone else uses the server's own name and port instead: the address registered with the hosted service (which runs the automatic cron jobs by calling your install back) and its cookie for your install's address. Behind a reverse proxy or a published container port, that may be an address nobody outside can reach.

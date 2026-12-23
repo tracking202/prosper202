@@ -266,6 +266,41 @@ func TestPostbackURLPrintsTheURLAloneFromTheServer(t *testing.T) {
 	}
 }
 
+func TestPostbackURLCanNameTheParameterSid(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
+	const simple = "https://t.example/tracking202/static/gpb.php?amount={payout}&sid={aff_sub}"
+	const advanced = "https://t.example/tracking202/static/gpb.php?amount={payout}&cid=3&sid={aff_sub}"
+	for args, want := range map[string]string{"--sid": simple, "--sid --campaign 3": advanced, "--sid -q": simple} {
+		stdout, stderr, err := executeCommand(append([]string{"conversion", "postback-url"}, strings.Fields(args)...)...)
+		if err != nil || strings.TrimSpace(stdout) != want {
+			t.Errorf("%s: %q, %v; want %q", args, stdout, err, want)
+		}
+		if strings.Contains(stderr, "rerun with --sid") {
+			t.Errorf("%s: stderr offers --sid again: %q", args, stderr)
+		}
+	}
+	stdout, _, err := executeCommand("conversion", "postback-url", "--sid", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Data struct {
+			Simple, Advanced struct {
+				URL string `json:"postback_url"`
+			}
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Data.Simple.URL != simple || answer.Data.Advanced.URL != advanced {
+		t.Errorf("--json names it %q and %q", answer.Data.Simple.URL, answer.Data.Advanced.URL)
+	}
+	if _, err := withSidParameter("https://t.example/gpb.php?amount=1"); err == nil || exitCodeForError(err) != ExitServer {
+		t.Errorf("a URL with no subid parameter: %v", err)
+	}
+}
+
 func TestPixelPrintsTheChosenForm(t *testing.T) {
 	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
 	for args, want := range map[string]string{

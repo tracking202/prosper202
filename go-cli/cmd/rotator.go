@@ -535,14 +535,14 @@ func init() {
 	registerIdempotencyKeyFlag(rotatorCreateCmd)
 	registerIdempotencyKeyFlag(rotatorRuleCreateCmd)
 	rotatorCreateCmd.Flags().String("name", "", "Rotator name (required)")
-	rotatorCreateCmd.Flags().String("default_url", "", "Default destination: an http(s) URL (one of --default-url, --default-campaign, --default-lp)")
-	rotatorCreateCmd.Flags().String("default_campaign", "", "Default destination: one of your campaign ids")
-	rotatorCreateCmd.Flags().String("default_lp", "", "Default destination: one of your landing page ids")
+	rotatorCreateCmd.Flags().String("default_url", "", "Default destination: an http(s) URL (give one default: this, --default-campaign or --default-lp)")
+	rotatorCreateCmd.Flags().String("default_campaign", "", "Default destination: one of your campaign ids (from `p202 campaign list`)")
+	rotatorCreateCmd.Flags().String("default_lp", "", "Default destination: one of your landing page ids (from `p202 landing-page list`)")
 
 	rotatorUpdateCmd.Flags().String("name", "", "Rotator name")
 	rotatorUpdateCmd.Flags().String("default_url", "", "New default: an http(s) URL; replaces the current default, whatever its kind")
-	rotatorUpdateCmd.Flags().String("default_campaign", "", "New default: one of your campaign ids; replaces the current default")
-	rotatorUpdateCmd.Flags().String("default_lp", "", "New default: one of your landing page ids; replaces the current default")
+	rotatorUpdateCmd.Flags().String("default_campaign", "", "New default: one of your campaign ids (from `p202 campaign list`); replaces the current default")
+	rotatorUpdateCmd.Flags().String("default_lp", "", "New default: one of your landing page ids (from `p202 landing-page list`); replaces the current default")
 
 	registerDeleteFlags(rotatorDeleteCmd, "rotator")
 
@@ -553,12 +553,12 @@ func init() {
 	enumFlag(rotatorRuleCreateCmd, "status", newEnum(binaryValues))
 	rotatorRuleCreateCmd.Flags().String("criteria_json", "", `Criteria JSON array, e.g. [{"type":"country","statement":"is","value":"United States(US)"}]`)
 	rotatorRuleCreateCmd.Flags().String("redirects_json", "", `Redirects JSON array, e.g. [{"redirect_campaign":"90008","weight":"100","name":"A"}]`)
-	rotatorRuleCreateCmd.Flags().String("country", "", "Sugar: ISO country code (e.g. US) -> a country `is` criterion; avoids hand-writing --criteria-json")
-	rotatorRuleCreateCmd.Flags().String("redirect-campaign", "", "Sugar: redirect to this campaign id at full weight; avoids hand-writing --redirects-json")
+	rotatorRuleCreateCmd.Flags().String("country", "", "One ISO country code, instead of --criteria-json: US becomes the criterion country is United States(US). `p202 rotator criteria-values` lists the codes")
+	rotatorRuleCreateCmd.Flags().String("redirect-campaign", "", "One campaign (id from `p202 campaign list`), instead of --redirects-json, at full weight: 100, so every visitor the rule matches goes there")
 
 	registerDeleteFlags(rotatorRuleDeleteCmd, "rule")
 
-	rotatorRuleUpdateCmd.Flags().String("rule_id", "", "Rule ID (alternative to the second positional arg)")
+	rotatorRuleUpdateCmd.Flags().String("rule_id", "", "Rule ID, from `p202 rotator get <rotator_id>` (alternative to the second positional arg)")
 	rotatorRuleUpdateCmd.Flags().String("rule_name", "", "Rule name")
 	rotatorRuleUpdateCmd.Flags().String("splittest", "", "Enable split test")
 	enumFlag(rotatorRuleUpdateCmd, "splittest", newEnum(binaryValues))

@@ -13,7 +13,6 @@
 declare(strict_types=1);
 
 use Api\V3\Controllers\CohortCurvesController;
-use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Ltv\Cohort\CohortReport;
 
@@ -63,8 +62,6 @@ try {
     $answer = (new CohortCurvesController($db, $accountId))->curves($params);
 } catch (ValidationException $refused) {
     $fieldErrors = $refused->getFieldErrors() ?: ['months' => $refused->getMessage()];
-} catch (HttpException $refused) {
-    $failure = $refused->getMessage() . '.';
 } catch (\Throwable $thrown) {
     error_log('Analyze cohort curves: the report failed: ' . $thrown->getMessage());
     $failure = 'The cohort curves could not be worked out. Try again in a moment; if it keeps happening,'

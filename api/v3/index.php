@@ -7,6 +7,11 @@ require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 require_once dirname(__DIR__, 2) . '/202-config/mysql-error-args.php';
 require_once dirname(__DIR__, 2) . '/202-config/functions-shared.php';
 
+// Every write the API makes is kept in the audit log, by the connection itself.
+if (!defined('P202_DB_CLASS')) {
+    define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
+}
+
 // Load config at file scope so DB globals ($dbhost, $dbuser, etc.) are
 // available via the 'global' keyword in the DB class constructor.
 // Including inside Bootstrap::init() scopes them locally and breaks DB.
@@ -39,6 +44,7 @@ header('Cache-Control: no-store');
 // ─── Bootstrap ───────────────────────────────────────────────────────
 try {
     Bootstrap::init();
+    \Prosper202\Audit\AuditTrail::watch(\DB::getInstance(), RequestContext::audit(...));
     $db = Bootstrap::db();
 } catch (\Throwable $e) {
     error_log(p202UncaughtLogLine('API v3 could not start, answered 503', $e));
@@ -65,7 +71,8 @@ if ($method === 'OPTIONS') {
 }
 
 // ─── Parse request ───────────────────────────────────────────────────
-$path = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/';
+// From the install's root, whether a proxy passed the base path through or stripped it.
+$path = parse_url(\Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER, dirname(__DIR__, 2)), PHP_URL_PATH) ?: '/';
 if (str_starts_with($path, '/api/v3')) {
     $path = substr($path, strlen('/api/v3'));
 } elseif (str_starts_with($path, '/api/')) {
@@ -404,7 +411,12 @@ try {
         $limit = 10;
         $bucketKey .= ':google-ads';
     }
-    if ($limit !== null) {
+    $limits = $limit === null ? [] : [$bucketKey => $limit];
+    if ($auth->extension() !== null) {
+        // The budget its manifest declared, whatever it calls.
+        $limits['extension:' . $auth->extension()->installationId] = $auth->extension()->requestsPerMinute;
+    }
+    foreach ($limits as $bucketKey => $limit) {
         $rate = $stateStore()->consumeRateLimit($bucketKey, $limit, $windowSeconds);
         if (!$rate['allowed']) {
             $retryAfter = max(1, (int)$rate['reset_at'] - time());
@@ -459,6 +471,10 @@ try {
         'forecast-events'   => \Api\V3\Controllers\ForecastEventsController::class,
     ];
 
+    // The audit log's line for a write kept in a file, which no statement shows it.
+    $auditLine = static fn(\Prosper202\Audit\AuditRecord $line) => (new \Prosper202\Audit\AuditLog(new \Prosper202\Database\Connection($db)))
+        ->append(RequestContext::audit(), $line);
+
     // ── Route definitions ────────────────────────────────────────────
     // Routes are built as a pure function of the request context: the
     // payload, the query string, and the user the write is performed as.
@@ -472,7 +488,7 @@ try {
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
     $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $headers): array {
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $auditLine, $headers): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -754,6 +770,13 @@ try {
         $router->group('/conversions', function (Router $r) use ($db, $actorUserId) {
             $r->post('/inbound-log/{id}/record', fn($ctx) => (new \Api\V3\Controllers\InboundLogController($db, $actorUserId, false))
                 ->recordNow(PathId::of($ctx)));
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }, $updateSection]);
+        // The postbacks answered before they were recorded: seen and tried again as the log's are.
+        $router->group('/conversions', function (Router $r) use ($db, $actorUserId, $queryParams) {
+            $r->get('/postback-queue', fn() => (new \Api\V3\Controllers\PostbackQueueController($db, $actorUserId))->show($queryParams));
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }]);
+        $router->group('/conversions', function (Router $r) use ($db, $actorUserId, $payload) {
+            $r->post('/postback-queue/retry', fn() => (new \Api\V3\Controllers\PostbackQueueController($db, $actorUserId))->retry($payload));
         }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }, $updateSection]);
         // The Shopify refunds Setup › Inbound Log lists above the log, asked
         // as the page asks (RefundAccess): seen by a Setup role or the role
@@ -1315,6 +1338,29 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
         }]);
 
+        // ── Extensions (Prosper202\Extension): services an account installs ─
+        // An admin with the API integrations permission. /self is the
+        // extension's own read, with its own key.
+        $extensions = fn() => new \Api\V3\Controllers\ExtensionsController($db, $actorUserId, $auth);
+        $router->get('/extensions/self', fn() => $extensions()->self());
+        $router->group('/extensions', function (Router $r) use ($extensions, $payload) {
+            $r->get('', fn() => $extensions()->list());
+            $r->post('', fn() => ['_status' => 201] + $extensions()->install($payload));
+            $r->post('/validate', fn() => $extensions()->validate($payload));
+            $r->get('/{key}', fn($ctx) => $extensions()->get((string) $ctx['key']));
+            $r->delete('/{key}', fn($ctx) => $extensions()->uninstall((string) $ctx['key'], $payload));
+            $r->post('/{key}/activate', fn($ctx) => $extensions()->activate((string) $ctx['key'], $payload));
+            $r->post('/{key}/deactivate', fn($ctx) => $extensions()->deactivate((string) $ctx['key'], $payload));
+            $r->post('/{key}/upgrade', fn($ctx) => $extensions()->upgrade((string) $ctx['key'], $payload));
+            $r->post('/{key}/rollback', fn($ctx) => $extensions()->returnToPrevious((string) $ctx['key'], $payload));
+            $r->post('/{key}/rotate-credentials', fn($ctx) => $extensions()->rotateCredentials((string) $ctx['key'], $payload));
+            $r->post('/{key}/health-check', fn($ctx) => $extensions()->healthCheck((string) $ctx['key'], $payload));
+            $r->put('/{key}/settings', fn($ctx) => $extensions()->configure((string) $ctx['key'], $payload));
+        }, [static function () use ($auth, $db): void {
+            $auth->requireAdmin();
+            $auth->requirePermission($db, 'access_to_api_integrations');
+        }]);
+
         // ── Ad connections: ad platform accounts reached through their API ─
         // Setup's, like the destinations they set up. Not stageable: a body
         // carries a key, and a check or setup is a call to the platform.
@@ -1450,13 +1496,13 @@ try {
         ]);
 
         // ── Server-side sync orchestration (admin + write scope) ───────
-        $router->group('/sync', function (Router $r) use ($crud, $payload) {
-            $cls = \Api\V3\Controllers\SyncController::class;
-            $r->post('/jobs', fn() => ['_status' => 202] + $crud($cls)->createJob($payload));
-            $r->post('/worker/run', fn() => $crud($cls)->runWorker($payload));
-            $r->post('/jobs/{id}/run', fn($ctx) => $crud($cls)->runJob((string)$ctx['id']));
-            $r->post('/jobs/{id}/cancel', fn($ctx) => $crud($cls)->cancelJob((string)$ctx['id']));
-            $r->post('/re-sync', fn() => ['_status' => 202] + $crud($cls)->reSync($payload));
+        $router->group('/sync', function (Router $r) use ($db, $actorUserId, $auditLine, $payload) {
+            $sync = fn() => (new \Api\V3\Controllers\SyncController($db, $actorUserId))->auditedBy($auditLine);
+            $r->post('/jobs', fn() => ['_status' => 202] + $sync()->createJob($payload));
+            $r->post('/worker/run', fn() => $sync()->runWorker($payload));
+            $r->post('/jobs/{id}/run', fn($ctx) => $sync()->runJob((string)$ctx['id']));
+            $r->post('/jobs/{id}/cancel', fn($ctx) => $sync()->cancelJob((string)$ctx['id']));
+            $r->post('/re-sync', fn() => ['_status' => 202] + $sync()->reSync($payload));
         }, [
             static function () use ($auth): void {
                 $auth->requireAdmin();
@@ -1485,6 +1531,19 @@ try {
                 $auth->requireScope('sync:read');
             },
         ]);
+
+        // ── The audit log ────────────────────────────────────────────────
+        // An account reads its own entries; the controller asks for Admin
+        // where another account's are named.
+        $router->group('/audit', function (Router $r) use ($db, $actorUserId, $auth, $queryParams) {
+            $r->get('', fn() => (new \Api\V3\Controllers\AuditController($db, $actorUserId, $auth->isAdmin(), RequestContext::audit()))->list($queryParams));
+        }, [static fn() => $auth->requireScope('audit:read')]);
+        $router->group('/audit', function (Router $r) use ($db, $actorUserId, $auth, $queryParams, $payload) {
+            $make = fn() => new \Api\V3\Controllers\AuditController($db, $actorUserId, $auth->isAdmin(), RequestContext::audit());
+            $r->get('/verify', fn() => $make()->verify($queryParams));
+            $r->get('/settings', fn() => $make()->settings());
+            $r->put('/settings', fn() => $make()->setSettings($payload));
+        }, [$auth->requireAdmin(...)]);
 
         // ── Audit & provenance (admin only) ────────────────────────────
         $router->group('/audit', function (Router $r) use ($crud, $queryParams) {
@@ -1616,6 +1675,7 @@ try {
             $cls = \Api\V3\Controllers\AttributionController::class;
             $r->get('/reports/breakdown',          fn() => $crud($cls)->breakdown($queryParams));
             $r->get('/reports/journeys',           fn() => $crud($cls)->journeyMetrics($queryParams));
+            $r->get('/journeys', fn() => $crud($cls)->listJourneys($queryParams));
             $r->get('/conversions/{id}/journey',   fn($ctx) => $crud($cls)->journey(PathId::of($ctx)));
             $r->get('/queue',                      fn() => $crud($cls)->queue($queryParams));
             $r->post('/queue/retry', fn() => $crud($cls)->retryQueue());
@@ -2095,6 +2155,16 @@ try {
             $r->post('/integrations/record-held', fn() => $crud($cls)->recordHeld($payload));
         }, [$auth->requireAdmin(...), $integrationsPage]);
 
+        // ── The install's signed licence (202-account/licence.php) ───────
+        // Outside the Go CLI's licence gate (isCliGateExempt()), not outside
+        // these two. Not stageable: a proposal would keep the licence file.
+        $router->group('/system', function (Router $r) use ($db, $payload) {
+            $make = fn() => new \Api\V3\Controllers\LicenceController($db);
+            $r->get('/licence', fn() => $make()->show());
+            $r->post('/licence', fn() => $make()->install($payload));
+            $r->post('/licence/renew', fn() => $make()->renew($payload));
+        }, [$auth->requireAdmin(...), $settingsPage]);
+
         // ── Traffic sources another user's accounts name ─────────────────
         // What Setup › Traffic Sources' rename could leave before 1.9.79, and
         // the repair and split an operator runs on it. Gated as the install
@@ -2133,11 +2203,12 @@ try {
                 'privacy'       => '/privacy/{requests|export|delete}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'learning'      => '/learning[/refresh|/hold|/release]',
+                'extensions'    => '/extensions[/validate|/self|/{id}[/activate|/deactivate|/upgrade|/rollback|/rotate-credentials|/health-check|/settings]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|offer-tests|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
                 'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
-                'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
+                'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
@@ -2145,10 +2216,10 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
-                'audit'         => '/audit/sync-jobs',
+                'audit'         => '/audit[/verify|/settings|/sync-jobs]',
             ],
             'auth' => 'Authorization: Bearer <api_key>',
         ]);
@@ -2170,6 +2241,7 @@ try {
         $previewRouter->delete('/reports/review-plans/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ReviewPlansController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/destinations/{id}', fn($ctx) => $crud(\Api\V3\Controllers\DestinationsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));
+        $previewRouter->delete('/extensions/{key}', fn($ctx) => $extensions()->uninstallPreview((string) $ctx['key']));
         $previewRouter->delete('/maxx/experiments/{key}', fn($ctx) => $crud(\Api\V3\Controllers\MaxxController::class)->deleteExperiment((string) $ctx['key'], [], true));
         $previewRouter->delete('/conversions/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ConversionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deletePreview(PathId::of($ctx)));
@@ -2450,7 +2522,17 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
+    // Settings are not here: a body can hold a secret. Nor are new
+    // credentials: applying a proposal would show them to nobody.
+    $stageableRouter->group('/extensions', function (Router $r) use ($stageable) {
+        $r->post('', $stageable);
+        $r->delete('/{key}', $stageable);
+        $r->post('/{key}/deactivate', $stageable);
+        $r->post('/{key}/upgrade', $stageable);
+        $r->post('/{key}/rollback', $stageable);
+    });
+
+    $stagedChanges = fn() => (new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth))->auditedBy($auditLine);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a
@@ -2530,6 +2612,7 @@ try {
         Bootstrap::errorResponse('Not found', 404);
         exit;
     }
+    RequestContext::setOperation($method . ' ' . $match['pattern']);
     // A PATCH reaches every PUT route (Router::match), and a rule set is
     // replaced whole: a PATCH naming one rule would remove the others.
     if ($method === 'PATCH' && preg_match('#^/rotators/[^/]+/rules$#', $path) === 1) {
@@ -2655,6 +2738,11 @@ try {
             // override, as /apps/verify is.
             $scopeAction = 'read';
         }
+        if ($method === 'POST' && $path === '/extensions/validate') {
+            // Checking a manifest computes over the body and stores nothing.
+            // After the staged override, as /apps/verify is.
+            $scopeAction = 'read';
+        }
         if ($method === 'POST' && $path === '/trackers/check-links') {
             // Checking links reads the account's trackers and stores
             // nothing: a read that arrives as POST because the links are
@@ -2745,6 +2833,11 @@ try {
             } catch (AuthException | \Api\V3\Exception\UpstreamUnavailableException | \Api\V3\Exception\TooManyRequestsException) {
                 $stagePreview = null;
             }
+        }
+        if ($method === 'POST' && preg_match('#^/extensions(?:/[^/]+/upgrade)?$#', $path) === 1) {
+            // The manifest is one string in the body: the person approving
+            // it is shown what it says, and one that cannot be used is refused here.
+            $stagePreview = (new \Api\V3\Controllers\ExtensionsController($db, $userId, $auth))->stagePreview($payload);
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
@@ -3016,6 +3109,6 @@ function shouldEmitDeprecationNotice(string $path, string $requestedVersion): bo
 
     return str_starts_with($path, '/sync')
         || str_starts_with($path, '/changes')
-        || str_starts_with($path, '/audit')
+        || str_starts_with($path, '/audit/sync-jobs')
         || str_contains($path, '/bulk-upsert');
 }

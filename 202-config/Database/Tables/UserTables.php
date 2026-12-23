@@ -114,6 +114,10 @@ final class UserTables
      * postback parameter a network sends an ad click id back in, '' for none
      * (Prosper202\Conversion\ClickIdParameters).
      *
+     * user_pref_fast_postbacks (1.9.83): whether a server postback is answered
+     * before its conversion is recorded, off for every account until it asks
+     * (Prosper202\Conversion\PostbackQueue\FastPostbacks).
+     *
      * The consent columns (1.9.81, Prosper202\Consent\BannerSettings): the
      * landing page script's built-in banner (on for an account made from
      * 1.9.81 on; the upgrade leaves it off for every account already there,
@@ -157,6 +161,7 @@ final class UserTables
                 `user_pref_dynamic_bid` tinyint(1) NOT NULL DEFAULT '0',
                 `user_pref_same_ip_fallback` tinyint(1) NOT NULL DEFAULT '0',
                 `user_pref_click_id_params` varchar(255) NOT NULL DEFAULT '',
+                `user_pref_fast_postbacks` tinyint(1) NOT NULL DEFAULT '0',
                 `user_pref_referer` varchar(100) DEFAULT NULL,
                 `user_pref_keyword` varchar(100) DEFAULT NULL,
                 `user_pref_breakdown` varchar(100) NOT NULL DEFAULT 'day',
@@ -351,6 +356,7 @@ final class UserTables
                 `last_used_api` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `last_used_client` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `ends_at` int(10) unsigned DEFAULT NULL,
+                `extension_id` int(10) unsigned DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

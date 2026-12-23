@@ -71,6 +71,7 @@ final class PreferenceRules
         'user_pref_consent_banner' => ['0', '1'],
         'user_pref_consent_tools' => ['0', '1'],
         'user_pref_same_ip_fallback' => ['0', '1'],
+        'user_pref_fast_postbacks' => ['0', '1'],
         'user_pref_cloak_referer' => ['origin', 'never'],
         'user_pref_ad_settings' => ['show_all', 'hide_all'],
         'user_pref_limit' => self::REPORT_ROW_LIMITS,
@@ -90,7 +91,7 @@ final class PreferenceRules
 
     /** Integer columns among CHOICES: bound as 'i'. */
     private const INTEGER_COLUMNS = [
-        'user_pref_dynamic_bid', 'user_pref_same_ip_fallback', 'user_pref_limit', 'user_ltv_customer_cparam',
+        'user_pref_dynamic_bid', 'user_pref_same_ip_fallback', 'user_pref_fast_postbacks', 'user_pref_limit', 'user_ltv_customer_cparam',
         'user_pref_consent_banner', 'user_pref_consent_tools', 'user_pref_visitor_cookie_days',
         'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
         'user_retention_identity_days', 'user_retention_deliveries_days',

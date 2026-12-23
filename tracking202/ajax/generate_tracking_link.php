@@ -332,7 +332,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
                 die('Error creating tracker');
             }
 
-            $tracker_row['tracker_id'] = $db->insert_id;
+            $tracker_row['tracker_id'] = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
             $mysql['tracker_id'] = $db->real_escape_string((string)$tracker_row['tracker_id']);
 
             // A digit, the tracker's id, a digit, as every Get Links link has

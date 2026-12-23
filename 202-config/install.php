@@ -1,5 +1,9 @@
 <?php
 declare(strict_types=1);
+
+use Prosper202\Install\InstallOwner;
+use Prosper202\Install\InstallSchema;
+
 //include mysql settings
 include_once(__DIR__ . '/connect.php');
 include_once(__DIR__ . '/functions-install.php');
@@ -45,6 +49,24 @@ function install_json(array $payload): never
 	exit;
 }
 
+/**
+ * The success panel, on the address the install answers at: the one given
+ * for a path of an existing site ($url), which need not be the host the
+ * installer was opened on, else this request's own.
+ *
+ * @param array<string,mixed> $html
+ * @param list<string> $warnings
+ */
+function install_show_success(array $html, array $warnings, string $url): void
+{
+	if ($url !== '') {
+		render_install_success($html, $warnings, htmlspecialchars($url, ENT_QUOTES, 'UTF-8'), '', $url);
+		return;
+	}
+	$base = get_absolute_url();
+	render_install_success($html, $warnings, $base, \Prosper202\Click\TrackingBaseUrl::requestHost($_SERVER), install_request_base_url($_SERVER, $base));
+}
+
 // Buffer everything for AJAX requests so stray output never corrupts the JSON body.
 if ($isAjax) {
 	ob_start();
@@ -66,7 +88,8 @@ $html = [
 $error = [
 	'user_email' => '',
 	'user_name' => '',
-	'user_pass' => ''
+	'user_pass' => '',
+	'install_url' => ''
 ];
 
 // The license key reaches the installer from the fetch-a-key step via the
@@ -101,6 +124,12 @@ if (is_installed() == true) {
 			  <small>Prosper202 is already installed — your account is ready. <a href='" . get_absolute_url() . "202-login.php'>Log in to continue</a>.<br>Reinstalling? Clear your old database tables first.</small>");
 }
 
+// The first account is the install's owner: made by whoever set it up, not by
+// the first visitor.
+if (!InstallOwner::holds($_SESSION ?? [], ROOT_PATH)) {
+	install_send_to_claim($isAjax);
+}
+
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	// CSRF: the form embeds the app-wide session token (set in connect.php and
@@ -128,6 +157,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	$error['user_name']  = $fieldErrors['user_name'];
 	$error['user_pass']  = $fieldErrors['user_pass'];
 
+	// Where it is served: a domain of its own, or a path of an existing site.
+	$path_from_env = \Prosper202\Click\TrackingBaseUrl::pathIsFromEnvironment();
+	$location = install_read_location($_POST, \Prosper202\Click\TrackingBaseUrl::configuredPath(), $path_from_env);
+	$error['install_url'] = $location['error'];
+	if ($location['error'] === '' && $location['path'] !== null && !$path_from_env && !is_writable(__DIR__)) {
+		$error['install_url'] = '<div class="error">PHP may not write to 202-config/, so the path cannot be saved here. Set '
+			. \Prosper202\Click\TrackingBaseUrl::PATH_ENV . '=' . $location['path'] . ' in the web server\'s or container\'s environment, then submit again.</div>';
+	}
+
 	// Validate the license key here, server-side, with the same service the
 	// fetch-a-key page used. This is why the installer no longer depends on a
 	// pre-login AJAX check that could not run before an account existed. Only
@@ -152,10 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	}
 
 	//if the CSRF check passed, the license key is valid and no validation error occurred, create the account
-	if ($csrf_ok && $placeholder === null && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass'])) {
-
-		//no error, so now set up the mysql database structures and the account
-		$installer = new INSTALL();
+	if ($csrf_ok && $placeholder === null && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass']) && $error['install_url'] === '') {
 
 		// Raw, unescaped values — these are bound as parameters below, so prepared
 		// statements handle the escaping. No manual real_escape_string() needed.
@@ -184,11 +219,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		// Build the schema, then create the user / preference / role rows atomically
 		// so a mid-way failure can't leave a half-built account behind.
 		try {
-			// DDL implicitly commits, so all table creation/seeding must happen
-			// before the account's transaction (InstallAccount::create()).
-			$installer->install_databases();
-
-			$user_id = \Prosper202\User\InstallAccount::create(new \Prosper202\Database\Connection($db), [
+			$user_id = InstallSchema::createOwner($db, ROOT_PATH, [
 				'email' => $user_email,
 				'name' => $user_name,
 				'pass_hash' => $user_pass,
@@ -197,6 +228,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				'install_hash' => $hash,
 				'user_hash' => $user_hash,
 				'customer_key' => $user_api,
+				'tracking_domain' => $location['domain'],
 			]);
 		} catch (\Throwable $e) {
 			$user_id = 0;
@@ -204,7 +236,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 			// Transient DB conditions are worth an automatic retry; anything else
 			// gets an actionable message pointing at the manual fallbacks.
-			if (\Prosper202\User\InstallAccount::isTransient($e)) {
+			if ($e instanceof \Prosper202\Install\InstallProblem && $e->step === 'account') {
+				$retryable = false;
+				$error['general'] = '<div class="error">Prosper202 is already installed. <a href="'
+					. get_absolute_url() . '202-login.php">Log in to continue</a>.</div>';
+			} elseif (\Prosper202\User\InstallAccount::isTransient($e)) {
 				$retryable = true;
 				$error['general'] = '<div class="error">The database was briefly unavailable while creating your account. This is usually temporary — please try again.</div>';
 			} else {
@@ -219,6 +255,22 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		// non-critical: the account already works, so failures become a friendly note
 		// (CLAUDE.md-style explicit handling) instead of blocking a successful install.
 		if ($user_id > 0) {
+			// After the account: the session cookie moves with the path, and a
+			// retry of a failed account step still needs the session it has.
+			if (!$path_from_env) {
+				$kept = $location['path'] !== null
+					? \Prosper202\Click\TrackingBaseUrl::savePath($location['path'])
+					: \Prosper202\Click\TrackingBaseUrl::forgetPath();
+				if (!$kept) {
+					error_log('Prosper202 install: the base path could not be saved in 202-config/' . \Prosper202\Click\TrackingBaseUrl::PATH_FILE);
+					$install_warnings[] = 'The path Prosper202 is served at could not be saved, so its links leave it out. Set <code>'
+						. \Prosper202\Click\TrackingBaseUrl::PATH_ENV . '=' . ($location['path'] ?? '/') . '</code> in the web server\'s environment.';
+				} elseif ($location['path'] !== null && auto_upgrade_disabled()) {
+					$install_warnings[] = 'The next deploy replaces this container\'s files, the saved path among them. Set <code>'
+						. \Prosper202\Click\TrackingBaseUrl::PATH_ENV . '=' . $location['path'] . '</code> in its environment before then, or the links lose the path.';
+				}
+			}
+
 			// The licence answer that let the install go ahead, for the grace
 			// period; recorded now that its table exists.
 			\Prosper202\License\ShellAccessCache::recordLicence(
@@ -267,7 +319,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 			// Partitioning depends on MySQL features and is purely a performance step.
 			try {
-				$installer->install_database_partitions();
+				InstallSchema::partition();
 			} catch (\Throwable $e) {
 				error_log('Prosper202 install: install_database_partitions failed: ' . $e->getMessage());
 				$install_warnings[] = 'Database partitioning was skipped (your MySQL build may not support it). Tracking works normally; high-volume tuning can be added later.';
@@ -299,8 +351,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	if ($isAjax) {
 		if ($success) {
 			ob_start();
-			$base_url = install_request_base_url($_SERVER, get_absolute_url());
-			render_install_success($html, $install_warnings, get_absolute_url(), \Prosper202\Click\TrackingBaseUrl::requestHost($_SERVER), $base_url);
+			install_show_success($html, $install_warnings, $location['url']);
 			$panel = ob_get_clean();
 			install_json([
 				'success'  => true,
@@ -316,6 +367,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				'user_email' => $error['user_email'] ?? '',
 				'user_name'  => $error['user_name'] ?? '',
 				'user_pass'  => $error['user_pass'] ?? '',
+				'install_url' => $error['install_url'],
 				'general'    => $error['general'] ?? '',
 			],
 		]);
@@ -445,6 +497,32 @@ if (!$success) {
 				</div>
 			</div>
 
+			<?php
+			// What was posted, else the path the server is already set to.
+			$configured_path = \Prosper202\Click\TrackingBaseUrl::configuredPath();
+			$in_path = ($_POST['install_location'] ?? ($configured_path !== null && $configured_path !== '/' ? 'path' : 'standalone')) === 'path';
+			$install_url = is_string($_POST['install_url'] ?? null)
+				? $_POST['install_url']
+				: ($in_path ? install_request_base_url($_SERVER, get_absolute_url()) : '');
+			?>
+			<fieldset class="mb-3">
+				<legend class="form-label fs-6">Where will visitors reach Prosper202?</legend>
+				<div class="form-check">
+					<input class="form-check-input" type="radio" name="install_location" id="install_location_path" value="path"<?php echo $in_path ? ' checked' : ''; ?>>
+					<label class="form-check-label" for="install_location_path"><strong>A path on an existing domain</strong>, such as www.example.com/t/. Its cookies are your own site's. Your web server or CDN has to send that path here first.</label>
+				</div>
+				<div class="form-check">
+					<input class="form-check-input" type="radio" name="install_location" id="install_location_standalone" value="standalone"<?php echo $in_path ? '' : ' checked'; ?>>
+					<label class="form-check-label" for="install_location_standalone"><strong>A domain of its own</strong>, such as track.example.com. The older setup.</label>
+				</div>
+				<div class="mt-2" id="install_url_row"<?php echo $in_path ? '' : ' hidden'; ?>>
+					<label for="install_url" class="form-label">Full address, with the path</label>
+					<input type="url" class="form-control<?php echo $error['install_url'] ? ' is-invalid' : ''; ?>" id="install_url" name="install_url" value="<?php echo htmlspecialchars($install_url, ENT_QUOTES, 'UTF-8'); ?>" placeholder="https://www.example.com/t/">
+					<div class="form-text">You sign in there after the install, and every link and pixel starts with it.</div>
+				</div>
+				<div class="invalid-feedback d-block js-field-error" id="error-install_url"><?php echo $error['install_url']; ?></div>
+			</fieldset>
+
 			<button class="btn btn-primary btn-lg w-100" type="submit">Install Prosper202 ClickServer</button>
 			<p class="small text-secondary mt-3 mb-0">Need help? Read the <a href="https://support.tracking202.com/" target="_blank" rel="noopener noreferrer">install guide</a>.</p>
 			<script type="text/javascript">
@@ -470,7 +548,21 @@ if (!$success) {
 					setHtml('install-general-error', flash('info', 'bi-arrow-repeat', 'Connection issue — retrying… (attempt ' + nextAttempt + ' of ' + MAX_ATTEMPTS + ')'));
 				}
 				// The fields a message belongs to: a password message marks both password fields.
-				var FIELDS = { user_email: ['user_email'], user_name: ['user_name'], user_pass: ['user_pass', 'verify_user_pass'] };
+				var FIELDS = { user_email: ['user_email'], user_name: ['user_name'], user_pass: ['user_pass', 'verify_user_pass'], install_url: ['install_url'] };
+				var ERRORS = Object.keys(FIELDS);
+				var pathChoice = document.getElementById('install_location_path');
+				function showLocation() { document.getElementById('install_url_row').hidden = !pathChoice.checked; }
+				// Opened through the path already: the browser knows the prefix a proxy may have taken off.
+				(function () {
+					var page = '202-config/install.php', at = window.location.pathname;
+					var prefix = at.slice(-page.length) === page ? at.slice(0, -page.length) : '';
+					if (prefix && prefix !== '/' && prefix !== BASE && form.install_url.value === '') {
+						form.install_url.value = window.location.origin + prefix;
+						pathChoice.checked = true;
+					}
+				})();
+				form.querySelectorAll('[name="install_location"]').forEach(function (r) { r.addEventListener('change', showLocation); });
+				showLocation();
 				function markField(name, on) {
 					(FIELDS[name] || []).forEach(function (f) {
 						var input = form.querySelector('[name="' + f + '"]');
@@ -479,14 +571,14 @@ if (!$success) {
 				}
 				function clearErrors() {
 					setHtml('install-general-error', '');
-					['user_email', 'user_name', 'user_pass'].forEach(function (f) { setHtml('error-' + f, ''); markField(f, false); });
+					ERRORS.forEach(function (f) { setHtml('error-' + f, ''); markField(f, false); });
 				}
 				// Server messages already carry <div class="error"> markup; wrap plain client text to match.
 				function wrap(msg) { return msg.indexOf('<div') !== -1 ? msg : '<div class="error">' + msg + '</div>'; }
 
 				function showErrors(errors) {
 					if (errors.general) { setHtml('install-general-error', flash('danger', 'bi-x-circle', wrap(errors.general))); }
-					['user_email', 'user_name', 'user_pass'].forEach(function (f) {
+					ERRORS.forEach(function (f) {
 						if (errors[f]) { setHtml('error-' + f, wrap(errors[f])); markField(f, true); }
 					});
 				}
@@ -519,6 +611,9 @@ if (!$success) {
 					if (pass && pass.length > RULES.password_max) { passErr += 'Your password must be no more than ' + RULES.password_max + ' characters long. '; }
 					if (pass && verify && pass !== verify) { passErr += 'Your passwords did not match, please try again. '; }
 					if (passErr) { errors.user_pass = passErr.trim(); }
+					if (pathChoice.checked && !/^https?:\/\/[^\/]+\/+[^\/]/i.test(form.install_url.value.trim())) {
+						errors.install_url = 'Enter the full address with its path, such as https://www.example.com/t/.';
+					}
 					return errors;
 				}
 
@@ -597,7 +692,6 @@ if (!$success) {
 //if success is equal to true, and this campaign did complete
 if ($success) {
 	info_top(['title' => 'Installed - Prosper202 ClickServer', 'wide' => true]);
-	$base_url = install_request_base_url($_SERVER, get_absolute_url());
-	render_install_success($html, $install_warnings, get_absolute_url(), \Prosper202\Click\TrackingBaseUrl::requestHost($_SERVER), $base_url);
+	install_show_success($html, $install_warnings, $location['url']);
 	info_bottom();
 }

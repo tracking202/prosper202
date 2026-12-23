@@ -68,7 +68,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// at 105,331.
 	// The instructions' line on which questions these tools answer, and which
 	// tool answers each (mcpJobs), about 470, which met it at 105,805.
-	const budget = 105850
+	// attribution_breakdown's model types, sort, source filter and what a key
+	// is per dimension about 1,400, and campaign payout's format and currency
+	// about 600, met it at 107,203.
+	const budget = 107300
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}

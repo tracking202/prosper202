@@ -70,6 +70,7 @@ var prefFlags = []prefFlag{
 	{name: "user_consent_link", desc: "Consent banner privacy policy link text, at most 40 characters (\"\" the default)", clear: true},
 	{name: "user_consent_policy_url", desc: "Privacy policy the consent banner links to, http:// or https:// (\"\" no link)", clear: true},
 	{name: "user_pref_same_ip_fallback", desc: "When a pixel names no click: 1 credits your latest click from the visitor's IP address in the last 30 days (a guess, matched by same_ip), 0 credits none", values: binaryValues},
+	{name: "user_pref_fast_postbacks", desc: "Answer a network's postback (pb.php, gpb.php) once it is checked and kept, and record it right after (1), or after it is recorded (0)", values: binaryValues},
 	{name: "user_pref_click_id_params", desc: "Postback parameters your networks send an ad click id back in, comma-separated (aff_sub3): read when a postback's SubID is empty (\"\" for none)", clear: true},
 	{name: "user_pref_cloak_referer", desc: "What a cloaked link shows as referer: origin (this domain) or never (blank)", values: []string{"origin", "never"}},
 	{name: "user_pref_ad_settings", desc: "Whether the offers panel shows", values: []string{"show_all", "hide_all"},

@@ -8,6 +8,7 @@ use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\Http\StoredVisitorIp;
@@ -153,6 +154,26 @@ final class PersonData
         ];
     }
 
+    /**
+     * Record the postbacks waiting on these clicks: one can name a customer
+     * nothing else does. True when there were any, so the person is read again.
+     *
+     * @param list<int> $clicks
+     */
+    public function recordWaiting(int $userId, array $clicks): bool
+    {
+        if ($clicks === []) {
+            return false;
+        }
+        $waiting = $this->ids("SELECT DISTINCT click_id AS id FROM 202_postback_queue WHERE user_id = ? AND status = 'queued' AND click_id IN ("
+            . implode(',', $clicks) . ')', $userId);
+        foreach ($waiting as $clickId) {
+            PostbackWorker::settleClick($this->conn, $clickId);
+        }
+
+        return $waiting !== [];
+    }
+
     /** @return list<int> the account's clicks that carried this very cookie */
     public function clicksOfBrowser(int $userId, string $hash): array
     {
@@ -263,7 +284,7 @@ final class PersonData
 
     /**
      * A conversion's row stays after its click is deleted, marked deleted:
-     * the visitor's address and browser go, and the log of what sent it.
+     * the visitor's address and browser go, and what is kept of the requests that sent it.
      *
      * @param list<int> $clicks
      */
@@ -280,6 +301,9 @@ final class PersonData
             $this->conn->bind($stmt, 'i', [$userId]);
             $this->conn->executeUpdate($stmt);
             $stmt = $this->conn->prepareWrite('DELETE FROM 202_inbound_log WHERE user_id = ? AND click_id IN (' . $in . ')');
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $this->conn->executeUpdate($stmt);
+            $stmt = $this->conn->prepareWrite('DELETE FROM 202_postback_queue WHERE user_id = ? AND click_id IN (' . $in . ')');
             $this->conn->bind($stmt, 'i', [$userId]);
             $this->conn->executeUpdate($stmt);
         });

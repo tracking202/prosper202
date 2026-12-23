@@ -6,31 +6,54 @@ This is the Go CLI (`go-cli/`). The repository also ships a legacy PHP CLI at `b
 
 ## Installation
 
-### Download a prebuilt binary
+### From the server zip
 
-Download the appropriate archive for your platform from the releases page. Each archive contains a single `p202` binary (or `p202.exe` on Windows). Extract it and place it in your `PATH`.
+Every release zip (`prosper202-<version>.zip` on the
+[releases page](https://github.com/tracking202/prosper202/releases)) carries the CLI already
+built, so an install made from it has the binary on the server and you have it in the download:
 
-| Platform         | Archive directory  | Binary      |
-|------------------|--------------------|-------------|
-| Linux (x86_64)   | `linux-amd64/`     | `p202`      |
-| Linux (ARM64)    | `linux-arm64/`     | `p202`      |
-| macOS (Intel)    | `darwin-amd64/`    | `p202`      |
-| macOS (Apple Si) | `darwin-arm64/`    | `p202`      |
-| Windows (x86_64) | `windows-amd64/`   | `p202.exe`  |
-| Windows (ARM64)  | `windows-arm64/`   | `p202.exe`  |
+| Platform         | Path in the zip                               |
+|------------------|-----------------------------------------------|
+| Linux (x86_64)   | `prosper202/go-cli/dist/linux-amd64/p202`       |
+| Linux (ARM64)    | `prosper202/go-cli/dist/linux-arm64/p202`       |
+| macOS (Intel)    | `prosper202/go-cli/dist/darwin-amd64/p202`      |
+| macOS (Apple Si) | `prosper202/go-cli/dist/darwin-arm64/p202`      |
+| Windows (x86_64) | `prosper202/go-cli/dist/windows-amd64/p202.exe` |
+| Windows (ARM64)  | `prosper202/go-cli/dist/windows-arm64/p202.exe` |
 
-The binary is always named `p202` on every platform.
+Copy the one for your computer to a directory on your `PATH`.
+
+### On its own, from 1.9.83
+
+From 1.9.83 each release also attaches the CLI alone, one archive per platform, with
+`checksums.txt` over all six. Earlier releases have only the server zip.
+
+`p202_<version>_<os>_<arch>.tar.gz` for `linux` and `darwin` (macOS), `.zip` for `windows`;
+`<arch>` is `amd64` or `arm64`. Each holds the binary and the licence.
+
+```bash
+VERSION=1.9.83 OS=linux ARCH=amd64
+BASE="https://github.com/tracking202/prosper202/releases/download/v$VERSION"
+curl -fLO "$BASE/p202_${VERSION}_${OS}_${ARCH}.tar.gz"
+curl -fLO "$BASE/checksums.txt"
+grep "p202_${VERSION}_${OS}_${ARCH}.tar.gz" checksums.txt | sha256sum --check    # macOS: shasum -a 256 --check
+tar -xzf "p202_${VERSION}_${OS}_${ARCH}.tar.gz" p202
+sudo mv p202 /usr/local/bin/
+p202 --version
+```
 
 ### Build from source
 
-Requires Go 1.27.5+ (the release with the latest security fixes).
+Needs Go 1.27.5+ and a checkout of the repository (the release zip carries no Go source).
 
 ```bash
 cd go-cli
-make build          # Build for current platform
-make all            # Cross-compile for all platforms
-make install        # Install to $GOPATH/bin
+make build          # ./p202 for this computer
+make all            # every platform, under dist/<os>-<arch>/
 ```
+
+`go install` does not work, on purpose: the module is named `p202`, not by its address, and
+renaming it was decided against. Use an archive or build from a checkout.
 
 ## Quick start
 
@@ -39,7 +62,7 @@ make install        # Install to $GOPATH/bin
 p202 config set-url https://your-prosper202.example.com
 
 # 2. Set your API key
-p202 config set-key YOUR_API_KEY
+echo "$KEY" | p202 config set-key     # or run it alone and type the key at the hidden prompt
 
 # 3. Verify the connection
 p202 config test
@@ -61,7 +84,7 @@ p202 commands --json               # every command and flag, with allowed values
 `p202 commands --brief` is the catalog to read when choosing a command: each command
 on one line with its summary and the web UI pages it does (with each page's command
 line), then the pages no command does and where they are done instead. It is about
-6,000 tokens, prints as text even for an agent (`--json` gives it as JSON), and takes
+10,000 tokens, prints as text even for an agent (`--json` gives it as JSON), and takes
 a subtree like `p202 commands` does.
 
 `p202 search <words...>` matches your words against every command's name, aliases,
@@ -216,6 +239,21 @@ p202 config remove-profile stage --force
 
 `config set-url`, `config set-key`, `config show`, and all `config *-default` commands operate on the resolved profile (`--profile` override or active profile).
 
+### One run without saving: `P202_URL` and `P202_API_KEY`
+
+```bash
+P202_URL=https://staging.example.com P202_API_KEY="$STAGING_KEY" p202 campaign list
+```
+
+Either variable overrides the active profile for that run and is never saved. A profile you name
+(`--profile`, `--group`, a shell `use`, `exec --profiles`) ranks above both. `config show` and `whoami`
+say which are in use, and never print the key.
+
+The saved key goes only to the address it was saved for: `P202_URL` naming another scheme, host, port or
+path without `P202_API_KEY` is refused (exit 1) before any request. A value that cannot be read stops the
+run. `p202 mcp` and `p202 mcp install` need `--profile` while either is set. Unset them in a script or CI
+job that means to use the saved profile.
+
 ### Config defaults
 
 Set reusable defaults for high-frequency flags:
@@ -250,8 +288,8 @@ Seven resource types share identical CRUD commands:
 |----------------|------------------|
 | Campaigns      | `p202 campaign`  |
 | Categories     | `p202 aff-network` |
-| PPC networks   | `p202 ppc-network` |
-| PPC accounts   | `p202 ppc-account` |
+| Traffic sources | `p202 ppc-network` |
+| Traffic source accounts | `p202 ppc-account` |
 | Trackers       | `p202 tracker`   |
 | Landing pages  | `p202 landing-page` |
 | Text ads       | `p202 text-ad`   |
@@ -508,7 +546,7 @@ and hint, and prints nothing else; it is never shown as an empty ranking. The ca
 | `--aff-network-name` | Yes | Category name |
 | `--dni-network-id` | No | DNI network ID |
 
-### PPC network (`p202 ppc-network`)
+### Traffic source (`p202 ppc-network`)
 
 | Flag                 | Required | Description  |
 |----------------------|----------|--------------|
@@ -549,13 +587,13 @@ retired: clicks already recorded keep its values. Needs a role with
 `remove_traffic_source` and `access_to_setup_section` (Super user or Admin):
 the page shows its variables dialog only to such a role.
 
-### PPC account (`p202 ppc-account`)
+### Traffic source account (`p202 ppc-account`)
 
 | Flag | Required | Description |
 |------|----------|-------------|
 | `--ppc-account-name` | Yes | Account name |
-| `--ppc-network-id` | Yes | PPC network ID |
-| `--ppc-account-default` | No | Set as default account (0/1) |
+| `--ppc-network-id` | Yes | The traffic source it is in (`p202 ppc-network list`) |
+| `--ppc-account-default` | No | Mark it the default account (1) or not (0, the default) |
 
 The pixels an account fires when one of its clicks converts (Setup › Traffic
 Sources › the account's Advanced):
@@ -583,7 +621,7 @@ per code URL in the same order. A removed pixel goes with its correction URL.
 | Flag | Required | Description |
 |------|----------|-------------|
 | `--aff-campaign-id` | Yes | Campaign ID |
-| `--ppc-account-id` | No | PPC account ID |
+| `--ppc-account-id` | No | Traffic source account id (`p202 ppc-account list`) |
 | `--text-ad-id` | No | Text ad ID |
 | `--landing-page-id` | No | Landing page ID |
 | `--rotator-id` | No | Rotator ID |
@@ -696,7 +734,7 @@ p202 click list --follow --ndjson --stop-after 10m
 | `--time-from`       |         | Start: unix seconds, a date (`2026-10-01`, account timezone) or a time with offset |
 | `--time-to`         |         | End, inclusive: the same forms (a date runs through its last second) |
 | `--aff-campaign-id` |         | Filter by campaign                   |
-| `--ppc-account-id`  |         | Filter by PPC account                |
+| `--ppc-account-id`  |         | Filter by traffic source account            |
 | `--landing-page-id` |         | Filter by landing page               |
 | `--click-lead`      |         | 0 = clicks only, 1 = conversions only |
 | `--click-bot`       |         | 0 = human, 1 = bot                   |
@@ -752,7 +790,7 @@ value (and the reason when it does not: `deleted`, `unpaid`, `superseded
 (replace|batch|pre_ledger|legacy_non_lead|replay|reevaluation)`, `not_netted`), its source,
 what that is (a goal and version, an upload, the sale a reversal nets, the API
 key that wrote it), how its click was found (`matched_by`: `click_id`,
-`ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown`), its transaction id and event. The table ends with the
+`ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`), its transaction id and event. The table ends with the
 click's value and says so if the counted rows do not add up to it. `--json`
 prints the API's answer unchanged (`GET /clicks/{id}/conversions`). The PHP
 CLI's `click:conversions <id>` prints the same.
@@ -799,7 +837,7 @@ p202 conversion list --all
 | `--time-to`     |         | End, inclusive: the same forms |
 | `--click-id`    |         | Only this click's conversions |
 | `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
-| `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown` |
+| `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown` |
 | `--goal`        |         | Only this goal's outcomes (every version) |
 | `--all`         | false   | Fetch all rows across pages |
 
@@ -820,7 +858,9 @@ found: `click_id` (the postback, pixel, API call, upload or app install named
 it), `ad_click_id` (a global postback with no SubID sent back an ad click id,
 such as a gclid, that a click carries), `cookie` (a tracking cookie did),
 `visitor_id` (a landing page's
-`p202.track()` visitor id), `same_ip` (nothing named a click, so the latest
+`p202.track()` visitor id), `visitor_cookie` (nothing named a click, so the
+latest click in 30 days of the visitor whose `p202vid` cookie came with the
+pixel: inferred), `same_ip` (nothing named a click, so the latest
 click from the visitor's address: a guess) or `unknown` (recorded before
 1.9.79). `conversions` leaves out reversals, `counted` is how many count
 toward their click's value and `income` what those add up to. The window is
@@ -1122,6 +1162,8 @@ p202 conversion pixel --json                                          # every pi
 What Setup › Postback / Pixel shows, on this install's tracking domain.
 `--subid` is your network's sub id macro and `--amount` a number or its
 payout macro (empty pays the campaign's payout), written in as given;
+`--sid` names the parameter `sid` instead of `subid`, for a network whose
+postback form takes only that;
 `--campaign` fills the advanced pixel's `cid`; `--scheme http|https` overrides
 the protocol. Stdout is the URL or pixel alone, the guidance on stderr, and
 `-q` prints the same where JSON would otherwise be chosen (for an agent): the
@@ -1256,9 +1298,9 @@ All report commands (`report summary|breakdown|timeseries|daypart|weekpart|cross
 | `--time-from`       | Start: unix seconds, a date (`2026-10-01`, account timezone) or a time with offset (`2026-10-01T09:30:00Z`) |
 | `--time-to`         | End, inclusive: the same forms (a date runs through its last second) |
 | `--aff-campaign-id` | Filter by campaign       |
-| `--ppc-account-id`  | Filter by PPC account    |
+| `--ppc-account-id`  | Filter by traffic source account|
 | `--aff-network-id`  | Filter by category       |
-| `--ppc-network-id`  | Filter by PPC network    |
+| `--ppc-network-id`  | Filter by traffic source |
 | `--landing-page-id` | Filter by landing page   |
 | `--country-id`      | Filter by country        |
 | `--text-ad-id`      | Filter by text ad        |
@@ -1405,6 +1447,10 @@ p202 analytics --group-by campaign --days 14 --sort roi --limit 10
 - `--group-by` takes the breakdown dimensions above; `lp`, `source`, `network`, `offer` and `geo` map to `landing_page`, `ppc_account`, `aff_network`, `campaign` and `country`
 - `--sort conversions` maps to `total_leads`
 - `--period` takes precedence over `--days`
+- `--min-clicks N`, `--min-cost N` (at least that total cost), `--zero-leads` (no conversions) and
+  `--having '<metric><op><number>'` keep only the rows that match, as in `report breakdown`. They
+  filter the rows that were read, and the note says so when the server had more. They are refused
+  with `--split-at`, which compares every row
 - a page with rows after it carries `truncated` and gets the same note as `report breakdown`
 
 #### Before/after a date (`--split-at`)
@@ -1761,7 +1807,10 @@ p202 attribution model delete 3
 ```bash
 p202 attribution breakdown --group-by campaign
 p202 attribution breakdown --group-by traffic_source --model 3 --compare-model 4 --period last7
+p202 attribution breakdown --group-by campaign --model last_touch --compare-model first_touch --sort compare_attributed_revenue
+p202 attribution breakdown --group-by c1 --ppc-network-id 3        # one traffic source's clicks only
 p202 attribution journeys --period last30
+p202 attribution journeys list --touched-by ppc_account:7 --limit 5   # the last five sales a source was part of
 p202 attribution journey 1234
 p202 attribution queue
 p202 attribution retry
@@ -1779,11 +1828,14 @@ failure, `waiting` when it was asked less than 30 seconds ago, with
 | Flag              | Default  | Description |
 |-------------------|----------|-------------|
 | `--group-by`      | campaign | campaign, traffic_source, landing_page, keyword, c1–c4, country, device, day |
-| `--model`         | effective | A model id; without it each conversion uses its campaign's override, else the account default |
-| `--compare-model` |          | A second model, side by side |
+| `--model`         | effective | A model id, or a type such as `first_touch` for its first active model; without it each conversion uses its campaign's override, else the account default |
+| `--compare-model` |          | A second model, side by side: an id or a type |
+| `--ppc-network-id`, `--ppc-account-id` | | Only this traffic source's, or traffic source account's, clicks (`--traffic-source` and `--traffic-source-account` mean the same) |
+| `--keys`          |          | Only these rows, by `key` |
+| `--sort`, `--sort-dir` | attributed revenue | Orders the rows before `--limit`. The CLI sorts the 1,000 rows with the most attributed revenue and says so when there are more |
 | `--period`        | last 30 days | today, yesterday, last7, last14, last30, last90, thismonth, lastmonth, thisyear, lastyear, alltime |
-| `--time-from/--time-to` |    | Unix seconds (exclusive with `--period`) |
-| `--limit`         | 100      | Rows, 1–1000 |
+| `--time-from/--time-to` |    | A date, unix seconds or a time with its offset (exclusive with `--period`) |
+| `--limit`, `--offset` | 100, 0 | Rows, 1–1000, and where they start |
 
 Each row has attributed conversions (Σ credit), attributed revenue, the
 dimension's own clicks and cost, ROI, and assisted conversions.
@@ -1962,6 +2014,7 @@ The full API key is displayed only once at creation time. Store it securely.
 
 ```bash
 p202 user identity-key get 1          # the key your server signs customer ids with
+p202 user identity-key sign 1 --cust user-42   # the cust_sig your server should make for one id
 p202 user identity-key rotate 1       # asks first; --force skips the prompt
 ```
 
@@ -1973,7 +2026,8 @@ cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>"))
 ```
 
 `cust_type` defaults to `custom`; `email_md5` and `email_sha256` digests are signed
-in lower case. Rotating the key stops every signature made with the old one from
+in lower case. `sign` prints the signature `tests/fixtures/app-sdk-contract/customer-id.json`'s vector
+is held to, so your own code can be checked against it. Rotating the key stops every signature made with the old one from
 linking; clicks already linked stay linked.
 
 ### Preferences
@@ -2119,7 +2173,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `login-log`, `retention …`, `isp-lookup …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `login-log`, `retention …`, `isp-lookup …`, `licence …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 
@@ -2154,6 +2208,10 @@ p202 system retention delete-before --date 2026-01-01             # previews, th
 p202 system isp-lookup show         # on/off, and whether the MaxMind ISP database is in place
 p202 system isp-lookup enable       # refused while GeoIP2-ISP.mmdb / GeoIPISP.dat is missing
 p202 system isp-lookup disable
+
+p202 system licence show                          # licensed or not, until when, and what to do
+p202 system licence renew                         # ask my.tracking202.com for the licence now
+p202 system licence install --file licence.json   # for a server that cannot reach it; - reads stdin
 ```
 
 Retention applies to every account's clicks on the install (the cron job

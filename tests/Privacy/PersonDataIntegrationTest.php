@@ -14,6 +14,8 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\PostbackQueue\PostbackQueue;
+use Prosper202\Conversion\PostbackQueue\Receipt;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\ClickIdentity;
 use Prosper202\Privacy\PersonData;
@@ -50,7 +52,7 @@ final class PersonDataIntegrationTest extends TestCase
         }
         self::requireScratch();
         foreach ([...ClickRetention::TABLES, '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_merges',
-            '202_identity_keys', '202_customers', '202_customer_aliases', '202_revenue_events', '202_privacy_requests', '202_inbound_log',
+            '202_identity_keys', '202_customers', '202_customer_aliases', '202_revenue_events', '202_privacy_requests', '202_inbound_log', '202_postback_queue',
             '202_ltv_webhook_deliveries', '202_app_installs', '202_attribution_pending', '202_users_pref'] as $table) {
             self::q("TRUNCATE TABLE $table");
         }
@@ -197,6 +199,33 @@ final class PersonDataIntegrationTest extends TestCase
         // A second time finds nobody, and says so.
         $again = self::api()->delete($body, false)['data'];
         self::assertSame(0, array_sum($again['deleted']));
+    }
+
+    public function testAPostbackStillWaitingGoesWithThePersonAndTheCustomerItNames(): void
+    {
+        $queue = new PostbackQueue(self::conn());
+        $carol = hash('sha256', 'carol@example.com');
+        foreach (['phone1' => $carol, 'laptop' => null, 'stranger' => null] as $click => $email) {
+            $receipt = Receipt::of(
+                ['click_id' => $this->clicks[$click], 'user_id' => self::USER, 'conv_time' => time(), 'ip' => '203.0.113.7', 'pixel_type' => 2,
+                    'user_agent' => 'Mozilla/5.0', 'click_payout' => '7.00', 'source' => 'postback', 'once_per_click' => false],
+                MatchMethod::CLICK_ID, '', true, '7.00', 'waiting-' . $click,
+                $email === null ? [] : ['customer_ref' => $email, 'customer_ref_type' => 'email_sha256'], [], []
+            );
+            self::assertNotNull($receipt);
+            self::assertNotNull($queue->accept('gpb', $receipt, time()));
+        }
+        // One that gave up keeps what it was sent for 30 days.
+        self::q("UPDATE 202_postback_queue SET status = 'failed', finished_at = 1 WHERE click_id = {$this->clicks['laptop']}");
+
+        self::api()->delete([PersonData::VISITOR_ID => self::PHONE], true);
+        self::assertSame(['3'], self::column('SELECT COUNT(*) FROM 202_postback_queue WHERE payload IS NOT NULL'), 'a preview writes nothing');
+
+        $done = self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false)['data'];
+        self::assertSame([3, 3, 2], [$done['deleted']['clicks'], $done['deleted']['conversions'], $done['deleted']['customers']]);
+        self::assertSame([(string) $this->clicks['stranger']], self::column('SELECT click_id FROM 202_postback_queue'));
+        self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_customer_aliases WHERE alias_value = '$carol'"));
+        self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_conversion_logs WHERE transaction_id = 'waiting-phone1' AND (deleted = 0 OR ip <> '')"));
     }
 
     public function testAnotherAccountsClickNamesNobodyHere(): void

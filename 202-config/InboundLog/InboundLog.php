@@ -43,14 +43,14 @@ final class InboundLog
     public const PRUNE_BATCH = 5000;
 
     /** Outcomes that leave nothing to fix; every other one is listed as refused. */
-    public const ACCEPTED_OUTCOMES = ['recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded'];
+    public const ACCEPTED_OUTCOMES = ['queued', 'recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded'];
 
     /**
-     * Accepted outcomes that wrote a conversion or event (the accepted column
-     * is 1). The others, a replayed transaction id included, wrote nothing and
+     * Accepted outcomes that wrote a conversion or event, or a receipt that is
+     * to become one (the accepted column is 1). The others, a replayed transaction id included, wrote nothing and
      * can be sent at any rate, so they are capped and pruned with the refusals.
      */
-    public const BACKED_OUTCOMES = ['recorded', 'reversed', 'event_recorded'];
+    public const BACKED_OUTCOMES = ['queued', 'recorded', 'reversed', 'event_recorded'];
 
     /**
      * Refusals of a conversion that named no click of the account: an unknown
@@ -84,6 +84,12 @@ final class InboundLog
     /** Answers whether the row was written. */
     public function append(Entry $entry, ?int $now = null): bool
     {
+        return $this->insert($entry, $now) !== null;
+    }
+
+    /** The row's id, or null when it was not written. */
+    public function insert(Entry $entry, ?int $now = null): ?int
+    {
         try {
             $now ??= time();
             $userId = max(0, $entry->userId);
@@ -91,7 +97,7 @@ final class InboundLog
             $accepted = $userId > 0 && in_array($entry->outcome, self::BACKED_OUTCOMES, true);
             if (!$accepted && $this->unbackedCapReached($conn, $userId, $now)) {
                 if ($userId === 0 || $this->canOmitCappedReceipt($conn, $userId, $now)) {
-                    return false;
+                    return null;
                 }
             }
             $stmt = $conn->prepareWrite(
@@ -115,14 +121,31 @@ final class InboundLog
                 in_array($entry->auth, PostbackAuthGate::PRESENTED, true) ? $entry->auth : '',
                 $entry->matchMethod === null ? null : substr($entry->matchMethod, 0, 16),
             ]);
-            $conn->executeInsert($stmt);
-
-            return true;
+            return $conn->executeInsert($stmt);
         } catch (\Throwable $e) {
             error_log('Inbound log: the ' . $entry->endpoint . ' request could not be logged: ' . $e->getMessage());
 
-            return false;
+            return null;
         }
+    }
+
+    /** What became of a request logged as `queued` (PostbackWorker). */
+    public function complete(int $userId, int $inboundId, string $outcome, ?int $conversionId, string $reason): void
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite(
+            'UPDATE ' . TableRegistry::INBOUND_LOG . ' SET outcome = ?, accepted = ?, conversion_id = ?, reason = ?'
+            . " WHERE inbound_id = ? AND user_id = ? AND outcome IN ('queued', 'failed')"
+        );
+        $conn->bind($stmt, 'siisii', [
+            $outcome,
+            in_array($outcome, self::BACKED_OUTCOMES, true) ? 1 : 0,
+            $conversionId,
+            mb_substr($reason, 0, 500, 'UTF-8'),
+            $inboundId,
+            $userId,
+        ]);
+        $conn->executeUpdate($stmt);
     }
 
     /**

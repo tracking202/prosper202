@@ -18,7 +18,7 @@ namespace Api\V3;
  */
 final class Router
 {
-    /** @var array{method: string, regex: string, paramNames: string[], handler: callable, middleware: callable[]}[] */
+    /** @var array{method: string, pattern: string, regex: string, paramNames: string[], handler: callable, middleware: callable[]}[] */
     private array $routes = [];
 
     /** @var callable[] */
@@ -66,6 +66,7 @@ final class Router
             'method'     => strtoupper($method),
             'regex'      => '#^' . $regex . '$#',
             'paramNames' => $paramNames,
+            'pattern'    => $full,
             'handler'    => $handler,
             'middleware'  => $this->groupMiddleware,
         ];
@@ -102,7 +103,7 @@ final class Router
      * will also match PATCH requests, and vice-versa. If you need distinct behaviour,
      * register the more specific handler first.
      *
-     * @return array{handler: callable, middleware: callable[], pathParams: array<string, string>}|null
+     * @return array{pattern: string, handler: callable, middleware: callable[], pathParams: array<string, string>}|null
      */
     public function match(string $method, string $path): ?array
     {
@@ -127,6 +128,7 @@ final class Router
             }
 
             return [
+                'pattern'    => $route['pattern'],
                 'handler'    => $route['handler'],
                 'middleware'  => $route['middleware'],
                 'pathParams' => $pathParams,

@@ -49,7 +49,7 @@ final class ServedPreferences
         'user_ltv_customer_cparam', 'user_ltv_personalization_fields',
         'user_ltv_score_weights', 'user_ltv_rec_fatigue', 'lpo_status',
         'lpo_ctx_kw', 'user_delete_data_before', 'user_pref_same_ip_fallback',
-        'user_pref_click_id_params',
+        'user_pref_click_id_params', 'user_pref_fast_postbacks',
         // The landing page consent banner's settings and wording (Prosper202\Consent\BannerSettings).
         'user_pref_consent_banner', 'user_pref_consent_tools', 'user_consent_title', 'user_consent_text',
         'user_consent_accept', 'user_consent_reject', 'user_consent_link', 'user_consent_policy_url',

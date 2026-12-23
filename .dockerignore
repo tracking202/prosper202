@@ -11,8 +11,14 @@
 202-config.php
 202-config*.php
 !202-config-sample.php
+# Where this machine's install is served on its domain; an image takes P202_BASE_PATH.
+202-config/base-path.php*
 # This machine's count of clicks redirected unsaved (Prosper202\Click\UnsavedClickRedirects).
 202-config/temp/unsaved-click-redirects.json*
+# This checkout's own install: its owner's invitation, cron sighting, claim lock.
+202-config/install-invitation.php*
+202-config/temp/cron-seen.json*
+202-config/temp/claim.lock
 
 # VCS / CI / editor state
 .git
@@ -25,11 +31,12 @@
 tests
 
 # build/ holds release tools and stack configs, none of them the app's. Only
-# the two files the Dockerfile copies out of the docroot by name are sent, and
+# the files the Dockerfile copies out of the docroot by name are sent, and
 # the app stage removes build/ after its COPY . (TestScriptsAreNotServedTest).
 build
 !build/scripts/docker-entrypoint.sh
 !build/scripts/write-config.php
+!build/scripts/cron-loop.sh
 
 # Dependencies are installed during the image build (composer) or not needed
 # at runtime (node).
@@ -47,5 +54,6 @@ docs
 202-cronjobs/cron-run.lock
 202-cronjobs/analytics-delivery.lock
 202-cronjobs/analytics-page.lock
+agent
 go-cli/prosper202-cli
 go-cli/*.exe

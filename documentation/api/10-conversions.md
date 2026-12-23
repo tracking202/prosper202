@@ -13,6 +13,8 @@ List, inspect, manually create, and delete conversions.
 | `GET` | `/conversions/offline-export/summary` | What that file holds, and why each other conversion is left out |
 | `GET` | `/conversions/inbound-log` | The postbacks, pixels and payment notifications received, and why each was refused ([below](#inbound-log)) |
 | `POST` | `/conversions/inbound-log/{id}/record` | Record the conversion of a refused postback from the log ([below](#inbound-log)) |
+| `GET` | `/conversions/postback-queue` | Postbacks answered and not recorded yet, and those that failed ([below](#answer-postbacks-at-once-user_pref_fast_postbacks)) |
+| `POST` | `/conversions/postback-queue/retry` | Try the failed ones again, or the one `receipt_id` names |
 | `GET` | `/conversions/shopify-refunds` | The Shopify refunds not recorded while their order's sale is ([below](#shopify-refunds-left-to-settle)) |
 | `POST` | `/conversions/shopify-refunds/{id}/record` | Record one as a reversal of its order's sale |
 | `POST` | `/conversions/shopify-refunds/{id}/close` | Close one with nothing recorded |
@@ -46,7 +48,7 @@ uploading a revenue report — the UI's Update section — are in the
 | `time_to` | string | — | End, inclusive: the same forms; a date runs through its last second |
 | `click_id` | integer | — | Only this click's conversions |
 | `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `app_install`, `goal`, `legacy_baseline`) |
-| `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
+| `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
 | `goal` | integer | — | Only this goal's outcomes, under every version of it |
 
 A filter value that cannot be read — `click_id=7x`, an unknown `source` or `match_method`, a
@@ -76,6 +78,7 @@ conversion stores one:
 | `ad_click_id` | an ad platform's click id the postback sent back (`gclid`, `gbraid`, `wbraid`, `ttclid`, `msclkid`, `fbclid` or `oppref`), carried by a click visited in the last 30 days (the latest of one visitor's clicks on one campaign) | `gpb.php`, `pb.php`, `gpx.php` and `upx.php` when the `subid` is empty or arrives as the network's unfilled macro (the pixels when no cookie names the click either) |
 | `cookie` | a tracking cookie in the visitor's browser | `gpx.php` and `upx.php` with no subid (the campaign's `tracking202subid_a_<cid>` cookie, then `tracking202subid`); `px.php` |
 | `visitor_id` | the landing-page script's own visitor id (`p202lpid`), on the click it was last seen on | `p202.track()` events (`event.php`) |
+| `visitor_cookie` | nothing naming a click: the account's latest click, in the last 30 days, of the visitor the `p202vid` cookie belongs to in the [identity graph](../features/visitor-identity.md). Inferred: a person can buy through an earlier click than their last | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a click cookie, before `same_ip` is tried. A browser sends `p202vid` to a pixel only from the same site, so the match needs Prosper202 on the site that shows the pixel ([path mode](../features/path-mode.md)) |
 | `same_ip` | nothing naming a click: the account's latest click from the visitor's address in the last 30 days, a guess, made only for an account with the [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) on and a visitor the privacy setting does not hold back | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a cookie |
 | `unknown` | not recorded | a conversion recorded before 1.9.79, the `legacy_baseline` row that carries a pre-ledger value, and a goal reached by an event stored before 1.9.79 |
 
@@ -86,7 +89,13 @@ already recorded changes nothing, its method included. `unknown` is the one
 spelling for "not recorded": it is the column's default, so every row from
 before 1.9.79 holds it, and no reader takes it for a match.
 
-`GET /conversions?match_method=same_ip` lists the guesses, and
+An inferred match (`visitor_cookie`, `same_ip`) counts in your reports and is
+sent to no ad platform: no [destination](../features/destinations.md), no
+offline conversion file, and none of the traffic source's postbacks or browser
+pixels. Webhooks to your own endpoints still carry it.
+
+`GET /conversions?match_method=same_ip` lists the guesses by address
+(`visitor_cookie` those by the visitor cookie), and
 `GET /clicks/{id}/conversions` gives each row's `match_method` with its
 label. `GET /conversions/match-methods` counts them per campaign:
 
@@ -108,7 +117,7 @@ label. `GET /conversions/match-methods` counts them per campaign:
     {"match_method": "click_id", "match_method_label": "Click id", "conversions": 40, "counted": 38, "income": 190.0},
     {"match_method": "cookie", "match_method_label": "Cookie", "conversions": 0, "counted": 0, "income": 0.0}
   ],
-  "match_methods": ["click_id", "ad_click_id", "cookie", "visitor_id", "same_ip", "unknown"]
+  "match_methods": ["click_id", "ad_click_id", "cookie", "visitor_id", "visitor_cookie", "same_ip", "unknown"]
 }
 ```
 
@@ -271,6 +280,55 @@ keeps its answer (empty is a refusal, none is consent, as at the endpoint);
 a row logged by an earlier version holds `[redacted]` there, which is
 recorded as a refusal.
 
+## Answer postbacks at once (`user_pref_fast_postbacks`)
+
+By default a server postback (`pb.php`, `gpb.php`) is answered after its
+conversion is recorded. With `user_pref_fast_postbacks` at `1` (Personal
+settings › Advanced › **Answer postbacks**, or
+`p202 user prefs update <user_id> --user-pref-fast-postbacks 1`) it is checked,
+kept in the database, answered, and recorded right after. The setting is off
+for every account, new and upgraded, until it is turned on.
+
+**What still waits for the record.** The sender is answered as before, after
+the record, whenever its answer depends on it: a reversal or a negative amount,
+an `event=`, an amount out of range, a PurLink SubID, a request that withholds
+consent, a transaction id already on file, a click that has converted (when
+there is no transaction id), and a click whose traffic source has a browser
+pixel on `gpb.php`. A bad click id, campaign or token is refused before
+anything is kept, with the same status as ever. Pixels and payment platforms
+(ClickBank, JVZoo, PayKickstart, Shopify, Zaxaa) are not changed.
+
+**What differs when it is on.**
+
+- The conversion shows in reports a moment later, dated when the postback came.
+- A repeat that comes before the first one is recorded gets the answer of a new
+  conversion. It is recognised when it is recorded, and counted once.
+- A failure after the answer is not told to the network. It is tried again
+  here, so watch for failed ones.
+- A click re-clicked through a redirector in between credits the later visit.
+
+**When it is recorded.** On PHP-FPM and LiteSpeed, by the same PHP process once
+the network has its answer; at most 3 processes do this at once, and take the
+others' postbacks too. On any other server, by the cron job: usually within a
+minute, longer while a longer cron run is going. If the cron job does not run
+there, nothing is recorded, so leave the setting off.
+
+**Order and failures.** One click's postbacks are recorded in the order they
+came, and before a refund, a pixel or an API conversion on the same click is
+written. A try that fails is made again after 10 seconds, 30 seconds, then 1,
+2, 5, 10 and 30 minutes; after the eighth the postback is failed. It holds back
+only later postbacks of its own click while it is tried. A database outage or
+a lock does not count as the last try until three days have passed. A
+refund that comes while its sale is still not recorded is answered `500`, so
+the network sends it again.
+
+`GET /conversions/postback-queue` says how many wait and since when, and lists
+the newest 50 that failed, with why. Setup › Inbound Log shows the same above
+the log, where a waiting request's outcome is `queued`. `POST
+/conversions/postback-queue/retry` gives the failed ones their tries back. What
+is kept of a request, a buyer's reference and the stored IP address with it, is
+deleted once it is recorded, and after 30 days when it failed.
+
 ## Offline conversion files
 
 `GET /conversions/offline-export?format=google` answers the account's
@@ -300,8 +358,8 @@ under the first that does not:
    follow. A refusal the install cannot read yet (before the 1.9.80 upgrade)
    fails the export rather than send a refused visitor;
 3. its click was named: `match_method` `click_id`, `ad_click_id` or `cookie`. A click found
-   by the landing page's visitor id (`visitor_id`), guessed from the visitor's
-   address (`same_ip`) or recorded before 1.9.79 (`match_unknown`) would teach
+   by the landing page's visitor id (`visitor_id`), inferred from the visitor
+   cookie (`visitor_cookie`) or the visitor's address (`same_ip`) or recorded before 1.9.79 (`match_unknown`) would teach
    the platform's bidding clicks the conversion may not have come from;
 4. the click came with an id the platform issues (`no_click_id`; for
    `google_uploads`, a click with only a gbraid or wbraid is

@@ -296,8 +296,8 @@ func init() {
 	for _, c := range []*cobra.Command{adCampaignPauseCmd, adCampaignActivateCmd, adCampaignSetTemplateCmd, adCampaignAttachEventsCmd} {
 		c.Flags().Bool("dry-run", false, "Say what would change; change nothing")
 	}
-	adCampaignListCmd.Flags().String("campaign-id", "", "With --level ad-groups: only this campaign's")
-	adCampaignListCmd.Flags().String("ad-group-id", "", "With --level ads: only this ad group's")
+	adCampaignListCmd.Flags().String("campaign-id", "", "With --level ad-groups: only this campaign's (id from `p202 ad-campaign list <connection-id>`)")
+	adCampaignListCmd.Flags().String("ad-group-id", "", "With --level ads: only this ad group's (id from `p202 ad-campaign list <connection-id> --level ad-groups`)")
 	adCampaignListCmd.Flags().Int("limit", 100, "Rows to return (1-500)")
 	adCampaignListCmd.Flags().String("after", "", "Continue after this row: meta.after of the previous answer")
 	adCampaignSetTemplateCmd.Flags().String("template", "", "The query string to append (at most 2048 characters); default the generic ChatGPT Ads template, not your tracker's")

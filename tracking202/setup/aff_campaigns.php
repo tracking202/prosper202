@@ -344,7 +344,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 
 		if ($editing != true) {
 			//if this landing page is brand new, add on a landing_page_id_public
-			$aff_campaign_row['aff_campaign_id'] = $db->insert_id;
+			$aff_campaign_row['aff_campaign_id'] = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
 			$aff_campaign_id_public = random_int(1, 9) . $aff_campaign_row['aff_campaign_id'] . random_int(1, 9);
 			$mysql['aff_campaign_id_public'] = $db->real_escape_string($aff_campaign_id_public);
 			$mysql['aff_campaign_id'] = $db->real_escape_string((string)$aff_campaign_row['aff_campaign_id']);
@@ -660,6 +660,12 @@ if ($error) {
 	</div>
 
 	<div class="col-12 col-lg-6">
+		<?php
+		if ($editing && $editId > 0) {
+			require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
+			echo p202_extension_panels('campaign.sidebar', ['campaign_id' => $editId]);
+		}
+		?>
 		<section class="p202-panel">
 			<div class="p202-panel__head">
 				<h2 class="p202-panel__title">Your campaigns</h2>

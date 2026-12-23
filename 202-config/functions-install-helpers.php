@@ -165,6 +165,63 @@ if (!function_exists('install_encode_response')) {
     }
 }
 
+if (!function_exists('install_read_location')) {
+    /**
+     * Where the installer was told Prosper202 is served: on a domain of its
+     * own, or under a path of an existing site ("https://brand.com/t/").
+     * A form sent without the choice is a domain of its own, as every
+     * install was before there was one.
+     *
+     * @param array<string, mixed> $post raw $_POST
+     * @param ?string $configured the base path in force (TrackingBaseUrl::configuredPath())
+     * @param bool $fromEnvironment whether the server's environment sets it
+     * @return array{path: ?string, domain: string, url: string, error: string}
+     *         path null and domain '' for a domain of its own; error is HTML, '' when valid
+     */
+    function install_read_location(array $post, ?string $configured, bool $fromEnvironment): array
+    {
+        $refuse = static fn (string $why): array => [
+            'path' => null, 'domain' => '', 'url' => '',
+            'error' => '<div class="error">' . htmlspecialchars($why, ENT_QUOTES, 'UTF-8') . '</div>',
+        ];
+        $env = \Prosper202\Click\TrackingBaseUrl::PATH_ENV;
+        $choice = $post['install_location'] ?? 'standalone';
+        if ($choice === 'standalone') {
+            return $fromEnvironment && $configured !== null && $configured !== '/'
+                ? $refuse('This server\'s ' . $env . ' says Prosper202 is served at ' . $configured
+                    . '. Choose the path option, or take ' . $env . ' out of the server\'s environment first.')
+                : ['path' => null, 'domain' => '', 'url' => '', 'error' => ''];
+        }
+        if ($choice !== 'path') {
+            return $refuse('Choose whether Prosper202 has a domain of its own or a path on an existing one.');
+        }
+        $url = is_string($post['install_url'] ?? null) ? trim($post['install_url']) : '';
+        $parts = preg_match('#^https?://#i', $url) === 1 ? parse_url($url) : false;
+        if (!is_array($parts) || !isset($parts['host']) || array_diff_key($parts, ['scheme' => 1, 'host' => 1, 'port' => 1, 'path' => 1]) !== []) {
+            return $refuse('Enter the full address Prosper202 will answer at, such as https://www.example.com/t/.');
+        }
+        $host = $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        if (\Prosper202\Http\RequestHost::parse($host) === null) {
+            return $refuse('"' . $host . '" is not a domain name.');
+        }
+        try {
+            $path = \Prosper202\Click\TrackingBaseUrl::parsePath($parts['path'] ?? '/');
+        } catch (\InvalidArgumentException $e) {
+            return $refuse($e->getMessage());
+        }
+        if ($path === '/') {
+            return $refuse('That address has no path. Add one, such as https://' . $host . '/t/, or choose a domain of its own.');
+        }
+        if ($fromEnvironment && $path !== $configured) {
+            return $refuse('This server\'s ' . $env . ' sets the base path to ' . ($configured ?? 'something it cannot use')
+                . ', and it wins over the address entered here. Use the same path in both.');
+        }
+        $domain = strtolower((string) strstr($url, '://', true)) . '://' . $host;
+
+        return ['path' => $path, 'domain' => $domain, 'url' => $domain . $path, 'error' => ''];
+    }
+}
+
 if (!function_exists('install_request_base_url')) {
     /**
      * Build the absolute base URL (scheme://host + app path) for the success screen's
@@ -250,5 +307,25 @@ if (!function_exists('render_install_success')) {
             </div></section>
         </div>
         <?php
+    }
+}
+
+if (!function_exists('install_send_to_claim')) {
+    /** Whoever has not shown that the install is theirs is sent to do so; a posted form is told in its answer. */
+    function install_send_to_claim(bool $isAjax): never
+    {
+        $claim = get_absolute_url() . '202-config/claim.php';
+        if ($isAjax) {
+            install_json([
+                'success' => false,
+                'retryable' => false,
+                'errors' => [
+                    'general' => '<div class="error">This install is waiting for its owner, and your session no longer'
+                        . ' shows that is you. <a href="' . $claim . '">Claim it again</a>.</div>',
+                ],
+            ]);
+        }
+        header('Location: ' . $claim);
+        exit;
     }
 }

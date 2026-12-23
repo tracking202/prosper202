@@ -155,7 +155,7 @@ if (function_exists('mysqli_report')) {
 $install_path = substr(ROOT_PATH, strlen((string) $_SERVER['DOCUMENT_ROOT']));
 
 $re = '/\b(api|tracking202|202-\w+).*/';
-$str = (string)($_SERVER['REQUEST_URI'] ?? '');
+$str = \Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER, ROOT_PATH);
 preg_match_all($re, $str, $matches, PREG_SET_ORDER, 0);
 
 // Fix for PHP 8 - Check if $matches array exists and has expected structure before accessing it
@@ -173,6 +173,21 @@ foreach ($navigation as $key => $row) {
     if (!empty($split_chars)) {
         $navigation[$key] = $split_chars[0][0];
     }
+}
+
+// The pages' and workers' writes are kept in the audit log, by the connection
+// itself (Prosper202\Audit\AuditTrail, below). The public pixels and payment
+// notifications under tracking202/static are not: the inbound log and the
+// conversion ledger keep what they record. Decided by the file the server
+// runs, never by the URL, whose spelling is the visitor's.
+$p202Script = (string) realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+$p202Script = str_starts_with($p202Script, (string) realpath(ROOT_PATH) . '/')
+    ? substr($p202Script, strlen((string) realpath(ROOT_PATH)) + 1)
+    : basename($p202Script);
+$p202Audited = preg_match('~\Atracking202/(?:static|redirect)/~', $p202Script) !== 1;
+if ($p202Audited && !defined('P202_DB_CLASS') && is_file(ROOT_PATH . 'vendor/autoload.php')) {
+    require_once ROOT_PATH . 'vendor/autoload.php';
+    define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
 }
 
 if (file_exists(ROOT_PATH  . '202-config.php')) {
@@ -338,6 +353,9 @@ try {
         $errno = $db ? $db->connect_errno : 'N/A';
         $error = $db ? $db->connect_error : 'DB object is null';
         throw new Exception("MySQL Connection Error ({$errno}): {$error}");
+    }
+    if ($p202Audited) {
+        $db = \Prosper202\Audit\AuditTrail::watchPage($database, $p202Script);
     }
     // The read connection is not asked for here: the config opens it when
     // something reads through it (the Spy view), so a page that does not

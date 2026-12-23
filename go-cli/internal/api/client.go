@@ -65,6 +65,8 @@ func StagedMode() bool {
 type Client struct {
 	rootURL      string
 	profileName  string
+	urlSource    string
+	keySource    string
 	readIdentity string
 	apiKey       string
 	http         *http.Client
@@ -445,6 +447,7 @@ func NewFromConfigWithProfileName() (*Client, string, error) {
 	}
 	c := newClient(profile.URL, profile.APIKey)
 	c.profileName = name
+	c.urlSource, c.keySource = profile.URLSource(), profile.KeySource()
 	return c, name, nil
 }
 
@@ -779,6 +782,11 @@ func (c *Client) Delete(path string) error {
 // --staged.
 func (c *Client) DeleteReturning(path string) ([]byte, error) {
 	return c.do("DELETE", path, nil, nil)
+}
+
+// DeleteWithBody is DeleteReturning for a route whose delete takes options.
+func (c *Client) DeleteWithBody(path string, body interface{}) ([]byte, error) {
+	return c.do("DELETE", path, nil, body)
 }
 
 // DeletePreview asks the server what a delete would remove without removing

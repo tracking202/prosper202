@@ -90,6 +90,7 @@ final class ConversionTables
             self::adConnections(),
             self::inboundLog(),
             self::inboundLogPrune(),
+            self::postbackQueue(),
             self::heldPaymentNotifications(),
             self::shopifyPendingRefunds(),
             self::shopifyRefundTransactions(),
@@ -759,6 +760,40 @@ final class ConversionTables
                 `removed_through` int(10) unsigned NOT NULL,
                 `capped_through` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`accepted`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The server postbacks answered and not recorded yet, and what became of
+     * them (Prosper202\Conversion\PostbackQueue). payload is what the writer
+     * is owed, a buyer's reference and the stored address with it: cleared when
+     * the conversion is on file, kept on a failed one so it can be tried again.
+     */
+    public static function postbackQueue(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::POSTBACK_QUEUE,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::POSTBACK_QUEUE . "` (
+                `receipt_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `endpoint` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `status` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `attempts` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `next_attempt_at` int(10) unsigned NOT NULL,
+                `received_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned DEFAULT NULL,
+                `inbound_id` bigint(20) unsigned DEFAULT NULL,
+                `conversion_id` int(11) unsigned DEFAULT NULL,
+                `outcome` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `last_error` varchar(500) NOT NULL DEFAULT '',
+                `payload` mediumtext,
+                PRIMARY KEY (`receipt_id`),
+                KEY `due` (`status`,`next_attempt_at`),
+                KEY `click_order` (`click_id`,`status`,`receipt_id`),
+                KEY `account_status` (`user_id`,`status`,`receipt_id`),
+                KEY `finished` (`status`,`finished_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

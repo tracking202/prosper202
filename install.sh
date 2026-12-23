@@ -293,33 +293,7 @@ confirm() {
     [[ "$answer" =~ ^[Yy]$ ]]
 }
 
-escape_php_single_quote() {
-    local value="$1"
-    value="${value//\\/\\\\}"
-    value="${value//\'/\\\'}"
-    printf '%s' "$value"
-}
-
-escape_sed_replacement() {
-    local value="$1"
-    value="${value//\\/\\\\}"
-    value="${value//&/\\&}"
-    value="${value//|/\\|}"
-    printf '%s' "$value"
-}
-
-sed_in_place() {
-    local expr="$1"
-    local file="$2"
-
-    if [[ "$OSTYPE" == "darwin"* ]]; then
-        sed -i '' -e "$expr" "$file"
-    else
-        sed -i -e "$expr" "$file"
-    fi
-}
-
-# Hex only: safe to embed in .env, sed replacements, and PHP single quotes
+# Hex only: safe to embed in .env
 generate_db_password() {
     if command -v openssl &>/dev/null; then
         openssl rand -hex 16
@@ -791,98 +765,31 @@ try {
     fi
 }
 
-create_config_file() {
-    local config_file="$SCRIPT_DIR/202-config.php"
-    local sample_file="$SCRIPT_DIR/202-config-sample.php"
-    local db_host_ro_value=""
-
-    if [ ! -f "$sample_file" ]; then
-        print_error "Sample config file not found: 202-config-sample.php"
-        return 1
+# The engine every way of installing shares (bin/p202-install): it writes
+# 202-config.php, makes the tables and prints the owner's invitation, finishes
+# an install that stopped, and leaves a finished one alone. Passwords go in its
+# environment, never on a command line.
+run_engine() {
+    if P202_DB_PASS="${ENGINE_DB_PASS:-}" P202_DB_ADMIN_PASS="${ENGINE_ADMIN_PASS:-}" \
+        php "$SCRIPT_DIR/bin/p202-install" install "$@"; then
+        print_success "Prosper202 is ready for its first account"
+        return 0
     fi
+    print_error "The install stopped; what to do is above. Running this again carries on from there."
+    return 1
+}
 
-    # Create config from sample with our values
-    cp "$sample_file" "$config_file"
-
-    # Escape values for PHP single-quoted strings and sed replacement
-    local db_name_php db_user_php db_pass_php db_host_php db_host_ro_php mc_host_php
-    local db_name_sed db_user_sed db_pass_sed db_host_sed db_host_ro_sed mc_host_sed
-    local dbname_pattern dbuser_pattern dbpass_pattern dbhost_pattern dbhostro_pattern mchost_pattern
-    local dbname_replacement dbuser_replacement dbpass_replacement dbhost_replacement dbhostro_replacement mchost_replacement
-
-    db_name_php=$(escape_php_single_quote "$DB_NAME")
-    db_user_php=$(escape_php_single_quote "$DB_USER")
-    db_pass_php=$(escape_php_single_quote "$DB_PASS")
-    db_host_php=$(escape_php_single_quote "$DB_HOST")
-
-    db_host_ro_value="$DB_HOST_RO"
-    if [ -z "$db_host_ro_value" ]; then
-        db_host_ro_value="$DB_HOST"
+install_with_database_settings() {
+    local options=(--db-host="$DB_HOST" --db-name="$DB_NAME" --cache-host="$MC_HOST")
+    if [ -n "$DB_HOST_RO" ]; then
+        options+=(--db-read-host="$DB_HOST_RO")
     fi
-    db_host_ro_php=$(escape_php_single_quote "$db_host_ro_value")
-    mc_host_php=$(escape_php_single_quote "$MC_HOST")
-
-    db_name_sed=$(escape_sed_replacement "$db_name_php")
-    db_user_sed=$(escape_sed_replacement "$db_user_php")
-    db_pass_sed=$(escape_sed_replacement "$db_pass_php")
-    db_host_sed=$(escape_sed_replacement "$db_host_php")
-    db_host_ro_sed=$(escape_sed_replacement "$db_host_ro_php")
-    mc_host_sed=$(escape_sed_replacement "$mc_host_php")
-
-    dbname_pattern="\\\$dbname = 'putyourdbnamehere'"
-    dbuser_pattern="\\\$dbuser = 'usernamehere'"
-    dbpass_pattern="\\\$dbpass = 'yourpasswordhere'"
-    dbhost_pattern="\\\$dbhost = 'localhosthere'"
-    dbhostro_pattern="\\\$dbhostro = 'localhostreplica'"
-    mchost_pattern="\\\$mchost = 'localhostmemcache'"
-
-    dbname_replacement="\$dbname = '$db_name_sed'"
-    dbuser_replacement="\$dbuser = '$db_user_sed'"
-    dbpass_replacement="\$dbpass = '$db_pass_sed'"
-    dbhost_replacement="\$dbhost = '$db_host_sed'"
-    dbhostro_replacement="\$dbhostro = '$db_host_ro_sed'"
-    mchost_replacement="\$mchost = '$mc_host_sed'"
-
-    sed_in_place "s|$dbname_pattern|$dbname_replacement|" "$config_file"
-    sed_in_place "s|$dbuser_pattern|$dbuser_replacement|" "$config_file"
-    sed_in_place "s|$dbpass_pattern|$dbpass_replacement|" "$config_file"
-    sed_in_place "s|$dbhost_pattern|$dbhost_replacement|" "$config_file"
-    sed_in_place "s|$dbhostro_pattern|$dbhostro_replacement|" "$config_file"
-    sed_in_place "s|$mchost_pattern|$mchost_replacement|" "$config_file"
-
-    # 202-config.php holds DB credentials, so keep it non-world-readable (0640),
-    # matching the PHP writers (setup-config.php and build/scripts/write-config.php).
-    chmod 640 "$config_file" 2>/dev/null || true
-
-    # ...but the web server (often www-data/apache/nginx, distinct from the user
-    # running this script on a VPS) must still be able to read it, or every request
-    # 500s right after we report success. Hand the file to the web user/group: honor
-    # APACHE_RUN_USER/APACHE_RUN_GROUP first (the same override build/scripts/write-config.php
-    # uses, so a custom web user is covered), else probe the common service users.
-    # Like write-config.php, we refuse to relax the mode on a credentials file: if we
-    # can't grant access we keep 0640 and warn loudly rather than fall back to a
-    # world-readable 0644 that would expose the DB password.
-    local current_user web_user web_group
-    current_user="$(id -un 2>/dev/null)"
-    web_user="${APACHE_RUN_USER:-}"
-    web_group="${APACHE_RUN_GROUP:-}"
-    if [ -z "$web_user" ]; then
-        for u in www-data apache nginx http; do
-            if id "$u" >/dev/null 2>&1; then web_user="$u"; break; fi
-        done
+    if [ "$DB_USER" = "root" ]; then
+        # root makes a user for this database alone; it is not what the site runs as.
+        ENGINE_ADMIN_PASS="$DB_PASS" run_engine "${options[@]}" --db-admin-user=root
+    else
+        ENGINE_DB_PASS="$DB_PASS" run_engine "${options[@]}" --db-user="$DB_USER"
     fi
-    [ -z "$web_group" ] && web_group="$web_user"
-    if [ -n "$web_user" ] && [ "$web_user" != "$current_user" ]; then
-        if chown "$web_user":"$web_group" "$config_file" 2>/dev/null \
-            || chgrp "$web_group" "$config_file" 2>/dev/null; then
-            : # web user can now read the 0640 file via owner or group read
-        else
-            print_warning "202-config.php (mode 0640, owner '$current_user') may be unreadable by the web user '$web_user', which would 500 every request. Run the installer as root, or grant access yourself: chown $web_user 202-config.php && chmod 640 202-config.php. Refusing to relax the file to world-readable since it holds DB credentials."
-        fi
-    fi
-
-    print_success "Config file created: 202-config.php"
-    return 0
 }
 
 configure_database_interactive() {
@@ -1034,14 +941,6 @@ start_docker_containers() {
         return 1
     fi
     print_success "Dependencies installed"
-
-    # Set Docker-specific database config
-    DB_HOST="db"
-    DB_NAME="prosper202"
-    DB_USER="root"
-    DB_PASS="$db_root_pass"
-    DB_HOST_RO="db"
-    MC_HOST="memcached"
 
     return 0
 }
@@ -1258,8 +1157,7 @@ show_summary() {
     if [ "$install_type" = "docker" ]; then
         lines+=("${ARROW} Application:  ${BOLD}http://localhost:8000${RESET}")
         lines+=("")
-        lines+=("${WARN} Open the app and finish the install wizard now —")
-        lines+=("  until then anyone who can reach port 8000 can claim it.")
+        lines+=("Create the first account with the link above; nobody can without it.")
         lines+=("")
         lines+=("phpMyAdmin (optional, loopback only):")
         lines+=("  docker compose --profile debug up -d")
@@ -1276,11 +1174,12 @@ show_summary() {
         lines+=("     ${BOLD}${SCRIPT_DIR}${RESET}")
         lines+=("")
         lines+=("  2. Open the application in your browser")
-        lines+=("     Complete the setup wizard to create your admin account")
+        lines+=("     Give 202-config/claim.php the invitation printed above, or the")
+        lines+=("     database password, then create your admin account")
         lines+=("")
-        lines+=("  3. Keep background jobs running — add this to your crontab")
-        lines+=("     (${DIM}crontab -e${RESET}; replace the URL with your site):")
-        lines+=("     ${BOLD}* * * * * curl -s \"http://your-domain/202-cronjobs/index.php\" >/dev/null 2>&1${RESET}")
+        lines+=("  3. Keep background jobs running — add")
+        lines+=("     202-cronjobs/index.php to your crontab and see it run:")
+        lines+=("     ${BOLD}php bin/p202-install cron${RESET}")
         lines+=("")
         if [ -f "$SCRIPT_DIR/202-config.php" ]; then
             lines+=("  ${CHECK} Config file: 202-config.php")
@@ -1363,7 +1262,10 @@ main() {
     # Docker installation path
     if [ "$use_docker" = true ]; then
         if start_docker_containers; then
-            create_config_file
+            # The container's start wrote 202-config.php; this prints the owner's link.
+            $(docker compose version &>/dev/null && echo "docker compose" || echo "docker-compose") \
+                exec -T web php bin/p202-install invite --url=http://localhost:8000 \
+                || print_warning "The owner's link is in the web container's log: docker compose logs web | grep claim.php"
             show_summary "docker"
             exit 0
         else
@@ -1393,46 +1295,28 @@ main() {
         fi
     fi
 
-    # Configure database
-    if [ "$CI_MODE" != true ]; then
+    # Database, configuration, tables and the owner's invitation
+    if [ "$CI_MODE" = true ]; then
+        print_info "Dependencies only (--ci). To install: php bin/p202-install help"
+    else
         print_header "Configuration"
 
-        # Check if config already exists
+        local installed=true
         if [ -f "$SCRIPT_DIR/202-config.php" ]; then
-            print_info "Config file already exists: 202-config.php"
-            if [ "$INTERACTIVE" = true ]; then
-                if confirm "Overwrite existing config?" "n"; then
-                    configure_database_interactive
-                    create_config_file
-                fi
-            fi
+            print_info "202-config.php exists and is left as it is"
+            run_engine || installed=false
+        elif [ "$QUICK_MODE" = true ] && test_db_connection "$DB_HOST" "$DB_USER" "$DB_PASS" "" &>/dev/null; then
+            print_info "Using default database settings..."
+            install_with_database_settings || installed=false
         else
             if [ "$QUICK_MODE" = true ]; then
-                # Use defaults and try to connect
-                print_info "Using default database settings..."
-                local result
-                result=$(test_db_connection "$DB_HOST" "$DB_USER" "$DB_PASS" "$DB_NAME" 2>&1)
-                local status=$?
-
-                if [ $status -eq 0 ] || [ $status -eq 2 ]; then
-                    if [ $status -eq 2 ]; then
-                        create_database "$DB_HOST" "$DB_USER" "$DB_PASS" "$DB_NAME"
-                    fi
-                    create_config_file
-                else
-                    print_warning "Could not connect with defaults. Manual configuration needed."
-                    configure_database_interactive
-                    create_config_file
-                fi
-            else
-                configure_database_interactive
-                create_config_file
+                print_warning "Could not connect with defaults. Manual configuration needed."
             fi
+            configure_database_interactive && install_with_database_settings || installed=false
         fi
-    else
-        # CI mode - just create config with defaults
-        if [ ! -f "$SCRIPT_DIR/202-config.php" ]; then
-            create_config_file
+        if [ "$installed" != true ]; then
+            show_error_summary
+            exit 1
         fi
     fi
 

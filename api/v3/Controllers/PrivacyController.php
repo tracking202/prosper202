@@ -100,6 +100,9 @@ final class PrivacyController
         $wrote = false;
         try {
             $person = $this->person($kind, $value);
+            if ($this->people->recordWaiting($this->userId, $person['clicks'])) {
+                $person = $this->person($kind, $value);
+            }
             $this->requests->keep($this->userId, $request, $person);
             $wrote = $person['clicks'] !== [] || $person['customers'] !== [] || $person['visitors'] !== [];
             $done = $this->people->delete($this->userId, $person);

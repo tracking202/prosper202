@@ -103,8 +103,11 @@ cd prosper202
 The install script will:
 - Check for PHP and Composer (installs Composer if missing)
 - Install PHP dependencies
-- Create config file from sample
-- Test/create the database and print the cron line to add
+- Make the database, `202-config.php` and the tables
+- Print a one-time link that creates your account, and how to add the cron job
+
+It runs `bin/p202-install`, which also installs without questions, from a script
+or an agent: [Installing from a terminal](documentation/installing-from-a-terminal.md).
 
 #### Docker
 
@@ -115,7 +118,7 @@ echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 16)" > .env
 docker compose up -d
 ```
 
-Dependencies are automatically installed on container startup. Alternatively, run `./install.sh` and pick the Docker option — it generates the `.env` for you.
+Dependencies are automatically installed on container startup. Alternatively, run `./install.sh` and pick the Docker option — it generates the `.env` for you. The link that creates your account is in the web container's log: `docker compose logs web | grep claim.php`.
 
 - Application: `http://localhost:8000`
 - phpMyAdmin (optional): `docker compose --profile debug up -d`, then `http://127.0.0.1:8080` (user `root`, password from your `.env`)
@@ -161,7 +164,9 @@ This stack is a development configuration (PHP `display_errors` is on). For prod
    # Edit 202-config.php with your database credentials
    ```
 
-3. Configure nginx to point to the project root. Example site configuration, tuned for click traffic (many small concurrent requests):
+3. To serve Prosper202 under a path of a site you already have (`https://www.example.com/t/`), follow [path mode](documentation/features/path-mode.md) instead of this step: it has the configs for nginx, Cloudflare, Fastly and AWS CloudFront.
+
+   For a domain of its own, the older setup, configure nginx to point to the project root. Example site configuration, tuned for click traffic (many small concurrent requests):
    ```nginx
    # Reuse FastCGI connections to PHP-FPM instead of opening one per request
    upstream php_fpm {
@@ -418,10 +423,13 @@ reference: [p202 CLI reference](https://prosper.tracking202.com/documentation/cl
 
 **1. Set up once**
 
+A release zip has the binary built, under `go-cli/dist/<os>-<arch>/`; from 1.9.83 each
+release also attaches it on its own ([Installation](docs/cli.md#installation)). From a
+checkout, `cd go-cli && make build` writes `./p202`.
+
 ```bash
-cd go-cli && make build
 ./p202 config set-url https://your-server
-./p202 config set-key <api-key>
+echo "$KEY" | ./p202 config set-key    # or run it alone to type the key
 ./p202 config test            # verifies URL + key against the instance
 ```
 

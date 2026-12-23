@@ -54,6 +54,13 @@ final class CookieDomainSourceTest extends TestCase
     ];
 
     /**
+     * remember_me, which only AUTH reads: the install's base path, '/' unless
+     * one is configured. The click cookies stay on '/', where the landing
+     * pages and pixels of the whole site see them.
+     */
+    private const BASE_PATH_IN_FILE = ['202-config/functions-auth.php' => '\\Prosper202\\Click\\TrackingBaseUrl::cookiePath()'];
+
+    /**
      * header() calls whose line is computed, so the scan cannot tell whether
      * they set a cookie: file => how many, and why none of them can.
      */
@@ -116,7 +123,7 @@ final class CookieDomainSourceTest extends TestCase
         foreach (SourceScan::phpFiles() as $path => $source) {
             foreach (self::scan($source, self::ALLOWED_IN_FILE[$path] ?? [])['paths'] as [$line, $value]) {
                 $read++;
-                if ($value !== "'/'" && $value !== '"/"') {
+                if ($value !== "'/'" && $value !== '"/"' && $value !== (self::BASE_PATH_IN_FILE[$path] ?? null)) {
                     $problems[] = $path . ':' . $line . '  Path ' . ($value ?? '(none: the script\'s directory)');
                 }
             }

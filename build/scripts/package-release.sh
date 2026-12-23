@@ -10,7 +10,9 @@
 #
 # Usage: build/scripts/package-release.sh
 # Output: dist/prosper202-<version>.zip and dist/prosper202-<version>-upgrade.zip
-#         (the same tree without the prosper202/ prefix, for the 1-click upgraders)
+#         (the same tree without the prosper202/ prefix, for the 1-click upgraders),
+#         and the CLI on its own: dist/p202_<version>_<os>_<arch>.tar.gz (.zip for
+#         Windows) with dist/checksums.txt (package-cli.sh)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -73,7 +75,8 @@ git archive --format=tar HEAD | tar -x -C "$STAGE"
 # The manifest and its checker are taken from the same commit as the source,
 # and copied out before pruning removes build/ from the tree.
 cp "$STAGE/build/release-manifest.php" "$TOOLS/build/"
-cp "$STAGE/build/scripts/release-tree.php" "$STAGE/build/scripts/ReleaseTree.php" "$TOOLS/build/scripts/"
+cp "$STAGE/build/scripts/release-tree.php" "$STAGE/build/scripts/ReleaseTree.php" \
+    "$STAGE/build/scripts/package-cli.sh" "$TOOLS/build/scripts/"
 
 # --- 2. bake production Composer deps into vendor/, exactly as locked ---
 # validate exits non-zero when composer.lock no longer matches composer.json;
@@ -130,6 +133,10 @@ UPGRADE_ZIP_PATH="$DIST_DIR/prosper202-${VERSION}-upgrade.zip"
 rm -f "$UPGRADE_ZIP_PATH"
 echo "==> Creating $UPGRADE_ZIP_PATH ..."
 ( cd "$STAGE" && zip -rqX "$UPGRADE_ZIP_PATH" . )
+
+# --- 7. the CLI on its own, from the binaries the zip carries ---
+echo "==> Packaging the CLI for each platform..."
+bash "$TOOLS/build/scripts/package-cli.sh" "$STAGE/go-cli/dist" "$VERSION" "$STAGE/LICENSE" "$DIST_DIR"
 
 echo ""
 echo "Release artifact ready:"

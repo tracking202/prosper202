@@ -132,6 +132,8 @@ final class RequestLog
         }
     }
 
+    public const RECORDED = 'A conversion was recorded.';
+
     /** Why p202RecordLegacyConversion() recorded nothing, in the operator's words. */
     public const LEGACY_REASONS = [
         'unknown_click' => 'No click has this id.',
@@ -154,7 +156,7 @@ final class RequestLog
     {
         $this->click($clickId);
         if ($conversionId > 0 && !$duplicate) {
-            $this->converted('recorded', $conversionId, $transactionId, 'A conversion was recorded.');
+            $this->converted('recorded', $conversionId, $transactionId, self::RECORDED);
         } elseif ($duplicate) {
             $this->converted($conversionId > 0 ? 'duplicate' : 'already_lead', $conversionId, $transactionId,
                 self::LEGACY_REASONS[$conversionId > 0 ? 'duplicate' : 'already_lead']);
@@ -162,6 +164,31 @@ final class RequestLog
             $this->legacyResult('unknown_click');
         } else {
             $this->converted('not_recorded', null, $transactionId, 'The click is on file, and no conversion was recorded.');
+        }
+    }
+
+    /** The postback is accepted and kept (PostbackQueue); its worker settles this line. */
+    public function queued(int $clickId, string $transactionId): void
+    {
+        $this->click($clickId);
+        $this->converted('queued', null, $transactionId, 'Accepted; its conversion is recorded next.');
+    }
+
+    /**
+     * Run $work with no request watched: what it records is another request's.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function aside(callable $work): mixed
+    {
+        $current = self::$current;
+        self::$current = null;
+        try {
+            return $work();
+        } finally {
+            self::$current = $current;
         }
     }
 
@@ -219,21 +246,25 @@ final class RequestLog
         }
     }
 
-    public function write(): void
+    /** The line's id, or null when it was not written now. */
+    public function write(): ?int
     {
         if ($this->written) {
-            return;
+            return null;
         }
         $this->written = true;
+        $id = null;
         try {
             $code = http_response_code();
             $status = is_int($code) && $code > 0 ? $code : ($this->status ?? 200);
-            $this->log->append($this->entry($status, $this->presentedAuth()));
+            $id = $this->log->insert($this->entry($status, $this->presentedAuth()));
         } catch (\Throwable $e) {
             error_log('Inbound log: the ' . $this->endpoint . ' request could not be logged: ' . $e->getMessage());
         }
         if (self::$current === $this) {
             self::$current = null;
         }
+
+        return $id;
     }
 }

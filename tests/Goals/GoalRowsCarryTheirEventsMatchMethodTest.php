@@ -62,6 +62,27 @@ final class GoalRowsCarryTheirEventsMatchMethodTest extends TestCase
         self::assertSame(['sale' => 'same_ip'], self::rows(100));
     }
 
+    /** @return iterable<string, array{MatchMethod, string}> */
+    public static function notified(): iterable
+    {
+        yield 'the click was named' => [MatchMethod::COOKIE, 'reached'];
+        yield 'the landing page\'s visitor id' => [MatchMethod::VISITOR_ID, 'reached'];
+        yield 'inferred from the visitor cookie' => [MatchMethod::VISITOR_COOKIE, 'off'];
+        yield 'inferred from the address' => [MatchMethod::SAME_IP, 'off'];
+    }
+
+    /** @dataProvider notified */
+    public function testAGoalOfAnInferredClickIsNotAnnouncedToTheTrafficSource(MatchMethod $method, string $kind): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->goal(7, ['name' => 'Sale', 'trigger' => ['event' => 'sale'], 'value' => ['type' => 'fixed', 'amount' => 20]]);
+
+        $result = $this->ingestBy(100, [$this->event('s1', 'sale', self::T + 1)], $method);
+
+        self::assertSame([$kind], array_column($result['outcomes'], 'kind'));
+    }
+
     /**
      * B waits for A. B arrives first through a cookie and reaches nothing;
      * A arrives later, earlier in time, through a request that named the

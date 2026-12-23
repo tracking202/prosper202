@@ -148,7 +148,7 @@ limit that user — a scope can narrow a key further, never past its role:
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
 | Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
-| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
+| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`, `/licence`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
 | A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `remove_traffic_source` and `access_to_setup_section` | Traffic Sources' variables dialog, shown only to a role with both |
 | Goals, reads and `/goals/validate` and `/goals/evaluate` included: every `/goals` route | `access_to_setup_section`; a write to an app's or the account's goal (create, edit, archive, re-evaluate) also `manage_attribution_models` | Setup › Campaigns (a campaign's goals) and Setup › Mobile Apps (an app's) ([Goals](22-goals.md)) |
@@ -739,6 +739,7 @@ checked: put it where only the server's user can write.
 | Reports | Summary, breakdown, timeseries, daypart, weekpart | [Reports](11-reports.md) |
 | Review Plans | Saved report checks with action points, run on a schedule and on request (delete with `?dry_run=1`) | [Review Plans](32-review-plans.md) |
 | Learning | Settings learned from the account's own data, used only where they beat the expert default on past results: list, refresh, hold, release | [Learning](33-learning.md) |
+| Extensions | Other publishers' services on the account: check, install, activate, configure, upgrade, roll back, uninstall (with `?dry_run=1`) | [Extensions](34-extensions.md) |
 | Spend Ledger | What each ad platform billed per ad per hour: write (with `?dry_run=1`) and read | [Spend Ledger](29-spend-ledger.md) |
 | Maxx | The landing page optimizer's sites and experiments: create, edit, publish, pause, read stats (with `?dry_run=1`) | [Maxx](31-maxx.md) |
 | Rotators | CRUD + nested rules, criteria, redirects | [Rotators](12-rotators.md) |
@@ -749,6 +750,7 @@ checked: put it where only the server's user can write.
 | Users | CRUD + roles, API keys, preferences | [Users](14-users.md) |
 | System | Health, version, cron, errors, metrics, db-stats | [System](15-system.md) |
 | Sync | Jobs, planning, change feed, audit | [Sync](16-sync.md) |
+| Audit log | Who changed what, when and from where: list, export by cursor, check that nothing was altered, how long entries are kept | [Audit log](35-audit.md) |
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |

@@ -32,7 +32,8 @@ use Tests\Support\SqlJoinScan;
  * `(int) $userId`) and is not a request superglobal. A user_id in the SET
  * list is not one. A table with no user_id column is owned through its
  * parent (a redirector's rules, a traffic source's variables): its row
- * cannot say whose it is. A statement naming several tables ties each table
+ * cannot say whose it is. A table the install has one row of (ONE_ROW) names
+ * it by the fixed number, written in the SQL, where no request reaches it. A statement naming several tables ties each table
  * it writes (multiTableFinding()): one with a user_id column by its own, one
  * without by an equality with a tied table, in the WHERE or an inner join's
  * ON.
@@ -89,6 +90,13 @@ final class AccountScopedWriteTest extends TestCase
     ];
 
     private const THROUGH = 'owned through its parent';
+
+    /**
+     * Tables that hold one row for the whole install => the column that is
+     * their whole primary key (testEachOneRowTableIsKeyedByItsColumn()). A
+     * write ties the row with `<column> = 1`; a `?` there is still a finding.
+     */
+    private const ONE_ROW = ['202_licence_entitlement' => 'only_row'];
 
     private const ROTATOR_REMOVAL = 'the rules, criteria and redirects of the redirector removed in the same'
         . ' transaction, which first locks it `WHERE id = ? AND user_id = ?` and removes nothing when that finds'
@@ -803,7 +811,7 @@ final class AccountScopedWriteTest extends TestCase
             return 'OR in the WHERE | ' . $table . ' | ' . $detail;
         }
         foreach ($conjuncts as $conjunct) {
-            if (self::isTie($conjunct, $table, $target['alias'], true)) {
+            if (self::isTie($conjunct, $table, $target['alias'], true) || self::isTheOneRow($conjunct, $table)) {
                 return null;
             }
         }
@@ -1197,6 +1205,21 @@ final class AccountScopedWriteTest extends TestCase
     }
 
     /**
+     * `<column> = 1` on a ONE_ROW table, in that spelling alone.
+     *
+     * @param list<array{k: string, v: string, u: string}> $c
+     */
+    private static function isTheOneRow(array $c, string $table): bool
+    {
+        $c = self::unwrap($c);
+
+        return isset(self::ONE_ROW[$table]) && count($c) === 3
+            && in_array($c[0]['k'], ['word', 'name'], true) && strtolower($c[0]['v']) === self::ONE_ROW[$table]
+            && $c[1]['k'] === 'op' && $c[1]['v'] === '='
+            && $c[2]['k'] === 'word' && $c[2]['v'] === '1';
+    }
+
+    /**
      * `[t.]user_id = <the account>`, either way round.
      *
      * @param list<array{k: string, v: string, u: string}> $c
@@ -1397,6 +1420,19 @@ final class AccountScopedWriteTest extends TestCase
             . 'checks, which testEveryGuardedWriteRunsAfterItsGuard() holds).',
             implode("\n", $unexpected)
         ));
+    }
+
+    public function testEachOneRowTableIsKeyedByItsColumn(): void
+    {
+        $definitions = [];
+        foreach (\Prosper202\Database\Tables\SecretTables::getDefinitions() as $definition) {
+            $definitions[$definition->tableName] = $definition->createStatement;
+        }
+        foreach (self::ONE_ROW as $table => $column) {
+            self::assertArrayHasKey($table, $definitions);
+            self::assertStringContainsString("PRIMARY KEY (`$column`)", $definitions[$table]);
+            self::assertArrayNotHasKey($table, AccountScopedJoinTest::accountTables(), "$table has a user_id: tie that");
+        }
     }
 
     public function testEveryListedWriteStillExists(): void
@@ -1607,6 +1643,18 @@ final class AccountScopedWriteTest extends TestCase
         $noWhere = ['no WHERE read'];
 
         return [
+            'the install\'s one row, by its fixed number' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = 1 AND last_seen < ?');
+                PHP, []],
+            'the install\'s one row, by a value' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = ?');
+                PHP, [self::THROUGH]],
+            'the install\'s one row, or any other' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = 1 OR last_seen < ?');
+                PHP, $or],
+            'a fixed number in a table of many rows' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_rotator_rules SET rule_name = ? WHERE only_row = 1');
+                PHP, [self::THROUGH]],
             'tied, interpolated' => [<<<'PHP'
                 $db->query("UPDATE 202_ppc_networks SET ppc_network_name = 'x'
                     WHERE ppc_network_id = '$id' AND user_id = '{$mysql['user_id']}'");

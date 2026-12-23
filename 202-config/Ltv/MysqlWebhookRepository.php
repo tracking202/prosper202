@@ -264,8 +264,27 @@ final class MysqlWebhookRepository
         return ['webhookId' => $webhookId, 'secret' => $secret];
     }
 
+    /**
+     * An extension's webhook is changed through the extension: revived here,
+     * a quarantined extension would be sent events again, and deleted here
+     * it would lose the secret its hooks and pages are signed with.
+     *
+     * @param array<string, mixed>|null $row a 202_ltv_webhooks row read whole; extension_id arrives with 1.9.83's upgrade
+     */
+    private static function refuseExtensionWebhook(?array $row): void
+    {
+        if (($row['extension_id'] ?? null) !== null) {
+            throw new LtvInputException('webhook_id', 'This webhook belongs to an extension. Turn the extension off, replace its'
+                . ' credentials or uninstall it in My Account › Extensions or with p202 extension');
+        }
+    }
+
     public function delete(int $userId, int $webhookId): void
     {
+        $owner = $this->conn->prepareWrite('SELECT * FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? LIMIT 1');
+        $this->conn->bind($owner, 'ii', [$webhookId, $userId]);
+        self::refuseExtensionWebhook($this->conn->fetchOne($owner));
+
         $stmt = $this->conn->prepareWrite(
             'DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND user_id = ?'
         );
@@ -313,14 +332,15 @@ final class MysqlWebhookRepository
         string $eventName,
         array $subscribedToAny,
         array $payload,
-        ?int $excludeWebhookId = null
+        ?int $excludeWebhookId = null,
+        bool $extensionsOnly = false
     ): int {
         self::assertEventName($eventName);
         foreach ($subscribedToAny as $name) {
             self::assertEventName($name);
         }
 
-        $webhooks = $this->subscribers($userId, $subscribedToAny);
+        $webhooks = $this->subscribers($userId, $subscribedToAny, $extensionsOnly);
         if ($excludeWebhookId !== null) {
             $webhooks = array_filter($webhooks, static fn (array $hook): bool => (int) $hook['webhook_id'] !== $excludeWebhookId);
         }
@@ -329,8 +349,12 @@ final class MysqlWebhookRepository
         }
 
         $now = time();
-        $body = json_encode(self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId()));
-        if ($body === false) {
+        $envelope = self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId());
+        $body = json_encode($envelope);
+        // The install hash is this install's name to the hosted services, which an extension is not one of.
+        unset($envelope['data']['install']['install_hash']);
+        $extensionBody = json_encode($envelope);
+        if ($body === false || $extensionBody === false) {
             throw new RuntimeException('Failed to encode webhook payload for ' . $eventName);
         }
 
@@ -344,7 +368,7 @@ final class MysqlWebhookRepository
                 (int) $webhook['webhook_id'],
                 $userId,
                 $eventName,
-                $body,
+                ($webhook['extension_id'] ?? null) === null ? $body : $extensionBody,
                 $now,
                 $now,
                 $now,
@@ -495,11 +519,13 @@ final class MysqlWebhookRepository
      * @param non-empty-list<string> $subscribedToAny
      * @return list<array<string, mixed>>
      */
-    private function subscribers(int $userId, array $subscribedToAny): array
+    private function subscribers(int $userId, array $subscribedToAny, bool $extensionsOnly = false): array
     {
         $stmt = $this->conn->prepareWrite(
-            "SELECT webhook_id FROM 202_ltv_webhooks
-             WHERE user_id = ? AND status IN ('active', 'dead')
+            // Read whole: extension_id arrives with 1.9.83's upgrade.
+            "SELECT * FROM 202_ltv_webhooks
+             WHERE user_id = ? AND status IN ('active', 'dead')"
+            . ($extensionsOnly ? ' AND extension_id IS NOT NULL' : '') . "
                AND (subscribed_events = ''"
             . str_repeat(' OR FIND_IN_SET(?, subscribed_events) > 0', count($subscribedToAny)) . ')'
         );
@@ -822,12 +848,16 @@ final class MysqlWebhookRepository
     private function reviveLocked(int $userId, int $webhookId, bool $requeue, int $now): array
     {
         $lock = $this->conn->prepareWrite(
-            'SELECT status FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? FOR UPDATE'
+            'SELECT * FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? FOR UPDATE'
         );
         $this->conn->bind($lock, 'ii', [$webhookId, $userId]);
         $row = $this->conn->fetchOne($lock);
         if ($row === null) {
             throw new RecordNotFoundException('Webhook not found');
+        }
+        if ((string) $row['status'] === 'disabled') {
+            // A dead one is the extension's service failing, which a revival is for.
+            self::refuseExtensionWebhook($row);
         }
         if ((string) $row['status'] === 'active') {
             return ['revived' => false, 'requeued' => 0, 'attempts_reset' => 0, 'held' => 0];
@@ -903,13 +933,14 @@ final class MysqlWebhookRepository
 
         return $this->conn->transaction(function () use ($userId, $webhookId, $overlapSeconds, $now): array {
             $lock = $this->conn->prepareWrite(
-                'SELECT webhook_secret FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? FOR UPDATE'
+                'SELECT * FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? FOR UPDATE'
             );
             $this->conn->bind($lock, 'ii', [$webhookId, $userId]);
             $row = $this->conn->fetchOne($lock);
             if ($row === null) {
                 throw new RecordNotFoundException('Webhook not found');
             }
+            self::refuseExtensionWebhook($row);
 
             $pairing = $this->pairingWebhookOf($userId, true);
             if ($pairing === false || $pairing === $webhookId) {

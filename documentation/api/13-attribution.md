@@ -26,6 +26,7 @@ way around a read the role does not allow.
 | `DELETE` | `/attribution/models/{id}` | Delete a model and its credits (`?dry_run=1` previews); never the default |
 | `GET` | `/attribution/reports/breakdown` | Attributed conversions, revenue, cost, ROI and assists by a click dimension |
 | `GET` | `/attribution/reports/journeys` | Journey length, time to convert, one-touch share by browser |
+| `GET` | `/attribution/journeys` | Conversions in the range, newest first; with `ppc_network_id` or `ppc_account_id`, those that traffic source touched |
 | `GET` | `/attribution/conversions/{id}/journey` | One conversion's touches, the signals that linked them, every model's credit |
 | `GET` | `/attribution/queue` | The worker's backlog: waiting, failing (with the error), and why each row was queued; identity merges awaiting their re-queue, failing (`merges_failing`), each listed in `merge_rows` with its `last_error`; model changes awaiting their recompute (`models_awaiting_recompute`), failing (`models_failing`), each listed in `model_rows` with its `last_error` |
 | `POST` | `/attribution/queue/retry` | Try the account's failed work again now: its failed conversions, merges and model changes are made due and the worker is run once. Answers `made_due` (`conversions`, `merges`, `models`), `worker` (`ran`; `busy` when another run held the lock and takes them next; `failed` when the run itself failed, logged, and the cron job's next run takes them; `idle` when nothing was waiting on a failure, so nothing was run; `waiting` when the account asked less than 30 seconds ago, with `retry_after_seconds`) and `queue`, the backlog after. No body |
@@ -124,6 +125,7 @@ GET /attribution/reports/breakdown?group_by=campaign&model_id=3&compare_model_id
 | `offset` | 0 | Rows to skip. Rows keep the report's order (attributed revenue, highest first, then `key`) and `meta.groups` is how many there are, so a larger `offset` reads the rows past the first `limit` |
 | `keys` | | Only these rows: 1–1000 row keys as `data[].key` returns them, comma-separated. Rows keep the report's order, `meta.groups` counts the matches and `totals` still cover the whole report. Every request computes the whole report, so asking for a few rows by key is one computation where paging is one per page |
 | `cohort` | `conversion` | `conversion`: the conversions made in the range, credited to clicks of any age. `click`: the credit and assists that land on clicks made in the range, whenever they converted (see below) |
+| `ppc_network_id`, `ppc_account_id` | | Only clicks from this traffic source, or this traffic source account (422 for one the account does not have). A `c1` value used on two sources is then that source's alone. See below |
 
 Unknown parameters are refused (422), as is a model that is not the
 account's; an inactive or invalid model answers 409 with the reason.
@@ -161,6 +163,31 @@ differs by model. A click cohort report is always computed in full, since the
 report rollup is kept by conversion hour. `meta.cohort` says which cohort was
 read.
 
+With `ppc_network_id` or `ppc_account_id`, every column is that source's
+clicks' alone: their credit, assists, clicks and cost. Credit is still split
+over each conversion's whole journey, so a row holds the source's share of it
+and `totals` is what the source earned under the model. The report is computed
+in full. `meta.ppc_network_id` and `meta.ppc_account_id` say what it was
+narrowed to.
+
+## Sales a traffic source touched
+
+```
+GET /attribution/journeys?ppc_account_id=7&limit=5
+```
+
+The conversions made in the range (`period`, or `time_from`/`time_to`; the last
+30 days without either), newest first, that had a click from the source
+anywhere in the journey, whether or not that click was the last one. `limit` is
+1–500 (default 50); `offset` and `truncated` read on. Without a source, every
+conversion in the range.
+
+Each row: `conv_id`, `conv_time`, `touches` (the journey's clicks),
+`source_touches` (how many were the source's), `source_converted` (whether the
+converting click was), `amount`, `recorded_amount`, `counted`, `campaign_id`,
+`campaign_name`, `identified` and `truncated`. A conversion the worker has not
+built a journey for yet (`/attribution/queue`) is not listed.
+
 ## Exports
 
 An export is a job the export runner (`202-cronjobs/attribution-exports.php`,
@@ -175,7 +202,7 @@ reading, retrying and deleting exports needs `view_attribution_reports`.
 | `group_by` | `campaign` | A breakdown dimension |
 | `model_id` | the account default | Stored as the id, so the job reads a fixed model |
 | `compare_model_id` | none | Adds `compare_*` columns |
-| `period` or `time_from`/`time_to` | the last 30 days | As in the breakdown; times are JSON numbers |
+| `period` or `time_from`/`time_to` | the last 30 days | As in the breakdown; Unix seconds are JSON numbers, dates and times with an offset are strings |
 | `run_at` | now | Unix seconds, at most a year ahead |
 | `webhook_url` | none | See below |
 | `webhook_secret` | generated | 16–255 printable characters; returned once, in the create response |
@@ -251,10 +278,15 @@ curl -H "Authorization: Bearer $KEY" -X POST "$URL/api/v3/attribution/models" \
 
 curl -H "Authorization: Bearer $KEY" "$URL/api/v3/attribution/reports/breakdown?group_by=traffic_source&model_id=2"
 
+curl -H "Authorization: Bearer $KEY" "$URL/api/v3/attribution/reports/breakdown?group_by=c1&ppc_network_id=3"
+
+curl -H "Authorization: Bearer $KEY" "$URL/api/v3/attribution/journeys?ppc_account_id=7&limit=5"
+
 curl -H "Authorization: Bearer $KEY" "$URL/api/v3/attribution/conversions/1234/journey"
 ```
 
 The CLI equivalents are `p202 attribution model …`, `p202 attribution
-breakdown`, `p202 attribution journeys`, `p202 attribution journey <id>`,
+breakdown`, `p202 attribution journeys`, `p202 attribution journeys list
+--touched-by ppc_account:<id>`, `p202 attribution journey <id>`,
 `p202 attribution queue` and `p202 attribution export …`. The dashboard,
 Account › Attribution, reads and writes through the same controller.

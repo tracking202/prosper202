@@ -43,7 +43,8 @@ final class InstallAccount
      * read by name.
      *
      * @param array{email: string, name: string, pass_hash: string, timezone: string, registered: int,
-     *              install_hash: string, user_hash: string, customer_key: string} $account
+     *              install_hash: string, user_hash: string, customer_key: string,
+     *              tracking_domain?: string} $account tracking_domain: the site a path-mode install is served on
      * @return int the user's id
      * @throws Throwable when nothing was written
      */
@@ -79,6 +80,13 @@ final class InstallAccount
             $stmt = $conn->prepareWrite('INSERT IGNORE INTO 202_users_pref SET user_id = ?');
             $conn->bind($stmt, 'i', [$userId]);
             $conn->executeUpdate($stmt);
+
+            $trackingDomain = $account['tracking_domain'] ?? '';
+            if ($created && $trackingDomain !== '') {
+                $stmt = $conn->prepareWrite('UPDATE 202_users_pref SET user_tracking_domain = ? WHERE user_id = ?');
+                $conn->bind($stmt, 'si', [$trackingDomain, $userId]);
+                $conn->executeUpdate($stmt);
+            }
 
             $stmt = $conn->prepareWrite('INSERT IGNORE INTO `202_user_role` (`user_id`, `role_id`) VALUES (?, 1)');
             $conn->bind($stmt, 'i', [$userId]);

@@ -90,6 +90,7 @@ ENV COMPOSER_ALLOW_SUPERUSER=1
 # stage leaves build/ out of the docroot (.dockerignore sends only these two).
 COPY build/scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY build/scripts/write-config.php /usr/local/lib/prosper202/write-config.php
+COPY build/scripts/cron-loop.sh /usr/local/lib/prosper202/cron-loop.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 WORKDIR /var/www/html
@@ -115,7 +116,7 @@ RUN composer validate --no-check-publish --no-check-all \
     && composer install --no-dev --no-interaction --no-scripts --no-autoloader --no-progress
 COPY --chown=www-data:www-data . /var/www/html
 RUN composer dump-autoload --optimize --no-dev
-# The two build/ files .dockerignore lets through are for the COPY lines above;
+# The build/ files .dockerignore lets through are for the COPY lines above;
 # nothing under build/ is the app's (TestScriptsAreNotServedTest).
 RUN rm -rf /var/www/html/build
 # Pre-create the volume mount points owned by the web user: a named volume

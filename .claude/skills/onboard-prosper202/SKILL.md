@@ -44,6 +44,10 @@ $P202 config test          # hits /api/v3/system/health — must succeed before 
 If `config test` fails, recheck the URL/key with the user and retry. Do not proceed
 until it passes.
 
+Run by an agent, the CLI refuses a write that does not name the install and
+account it is meant for. Read them with `$P202 whoami --json`, confirm `url` and
+`user_id` with the user, then `export P202_TASK_TARGET=<task_target>`.
+
 ## 2. Basic settings
 
 Ask for their tracking domain and currency, then apply them (you need their numeric **user id**, shown on the success screen;
@@ -64,7 +68,7 @@ for the next call. See `cli-guide.md` in this skill for the full flag reference.
 $P202 ppc-network  create --ppc-network-name="Google Ads" --json
 $P202 ppc-account  create --ppc-account-name="<acct>" --ppc-network-id=<id> --json
 $P202 aff-network  create --aff-network-name="<network>" --json
-$P202 campaign     create --aff-campaign-name="<offer>" --aff-campaign-url="<offer url>" --aff-network-id=<id> --json
+$P202 campaign     create --aff-campaign-name="<offer>" --aff-campaign-url="<offer url>" --aff-campaign-payout=<payout> --aff-network-id=<id> --json
 # optional pre-sell page:
 $P202 landing-page create --landing-page-url="<lp url>" --aff-campaign-id=<id> --json
 $P202 tracker      create --aff-campaign-id=<id> --ppc-account-id=<id> [--landing-page-id=<id>] --json

@@ -334,7 +334,14 @@ var userAPIKeyCreateCmd = &cobra.Command{
 		"access (`*`). A scoped key cannot mint a key broader than itself.\n\n" +
 		"--name says what will use the key (up to 100 characters on one line, not\n" +
 		"starting with \"AI:\"); it shows in `p202 user apikey list` and in My Account,\n" +
-		"and carries over when the key is rotated.",
+		"and carries over when the key is rotated.\n\n" +
+		"The new key is the api_key field (data.api_key under --json). It is shown once,\n" +
+		"here: `p202 user apikey list` shows only its first characters. -q prints the user\n" +
+		"id, not the key, so capture it from --json.",
+	Example: "  p202 user apikey create 1 --scope read --name \"Reporting agent\"\n\n" +
+		"  # Keep the key off the screen: into a file only you can read, or a variable\n" +
+		"  (umask 077; p202 user apikey create 1 --scope read --json | jq -r .data.api_key > p202.key)\n" +
+		"  KEY=$(p202 user apikey create 1 --scope read --json | jq -r .data.api_key)",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Flag validation runs before the client is built: it needs no
@@ -552,18 +559,18 @@ func extractAPIKey(obj map[string]interface{}) (string, error) {
 
 var userIdentityKeyCmd = &cobra.Command{
 	Use:   "identity-key",
-	Short: "Show or rotate the key your server signs customer ids with",
+	Short: "Show, rotate or try the key your server signs customer ids with",
 	Long: "The identity linking key is what your own server signs customer ids with, so a\n" +
 		"`cust` on a public pixel or tracking link joins a person's journeys only when it\n" +
-		"carries `cust_sig`:\n\n" +
-		"  cust_sig = hex(HMAC-SHA256(linking_key, \"<cust_type>:<cust>\"))\n\n" +
-		"cust_type defaults to custom; email_md5/email_sha256 digests are signed in lower case.",
+		"carries `cust_sig`.\n\n" + custSigHelp,
 }
 
 var userIdentityKeyGetCmd = &cobra.Command{
 	Use:   "get <user_id>",
 	Short: "Show the identity linking key (minted on first use)",
-	Args:  cobra.ExactArgs(1),
+	Long: "Shows the account's identity linking key, 64 hex characters, in linking_key. It is a\n" +
+		"signing secret: keep it on your server, never in a page. The first read makes it.\n\n" + custSigHelp,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -675,8 +682,9 @@ func init() {
 	registerIdempotencyKeyFlag(userCreateCmd)
 
 	// Role flags
-	userRoleAssignCmd.Flags().String("role_id", "", "Role ID (alternative to the second positional arg)")
-	userRoleRemoveCmd.Flags().String("role_id", "", "Role ID (alternative to the second positional arg)")
+	for _, c := range []*cobra.Command{userRoleAssignCmd, userRoleRemoveCmd} {
+		c.Flags().String("role_id", "", "Role ID, from `p202 user role list` (alternative to the second positional arg)")
+	}
 	registerSingleDeleteFlags(userRoleRemoveCmd)
 
 	// API key flags
@@ -705,7 +713,7 @@ func init() {
 	userAPIKeyCmd.AddCommand(userAPIKeyListCmd, userAPIKeyCreateCmd, userAPIKeyDeleteCmd, userAPIKeyRotateCmd)
 	userPrefsCmd.AddCommand(userPrefsGetCmd, userPrefsUpdateCmd)
 	userIdentityKeyRotateCmd.Flags().BoolP("force", "f", false, "Skip confirmation prompt")
-	userIdentityKeyCmd.AddCommand(userIdentityKeyGetCmd, userIdentityKeyRotateCmd)
+	userIdentityKeyCmd.AddCommand(userIdentityKeyGetCmd, userIdentityKeyRotateCmd, userIdentityKeySignCmd)
 
 	userCmd.AddCommand(userListCmd, userGetCmd, userCreateCmd, userUpdateCmd, userDeleteCmd)
 	userCmd.AddCommand(userRoleCmd, userAPIKeyCmd, userPrefsCmd, userIdentityKeyCmd)

@@ -34,6 +34,7 @@ final class GoogleRowsAreNotJoinedTest extends TestCase
      * @var array<string, array{int, string}>
      */
     private const NAMED = [
+        '202-config/Audit/AuditTables.php' => [1, 'the list of the tables the audit log keeps or leaves out, by name'],
         '202-config/Database/Schema/TableRegistry.php' => [1, 'the name itself (TableRegistry::GOOGLE, read as the name)'],
         '202-config/Database/Tables/TrackingTables.php' => [1, 'google(): the name its definition is registered under'],
         '202-config/Click/ClickRetention.php' => [1, 'TABLES: its rows are deleted with their click'],

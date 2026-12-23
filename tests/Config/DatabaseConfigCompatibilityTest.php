@@ -62,6 +62,7 @@ final class DatabaseConfigCompatibilityTest extends TestCase
         $runner = 'require ' . var_export(self::root() . '/202-config/Database/ConnectionFactory.php', true) . ";\n";
         $runner .= <<<'CODE'
         $shape = $argv[1];
+        $p202Audited = false; // which connection keeps the audit log: Tests\Audit\
         $primary = (object) ['connect_error' => str_contains($shape, 'primary-failure') ? 'primary unavailable' : null,
             'connect_errno' => 2002];
         $replica = (object) ['connect_error' => null];

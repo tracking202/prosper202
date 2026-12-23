@@ -494,12 +494,15 @@ var conversionPostbackURLCmd = &cobra.Command{
 		"  --subid   the network's sub id macro, e.g. {aff_sub} (HasOffers), #s2# (Cake)\n" +
 		"  --amount  a number or the network's payout macro, e.g. {payout}; empty pays the\n" +
 		"            campaign's payout\n" +
-		"  --campaign <id>  the advanced postback, which also carries cid\n\n" +
+		"  --campaign <id>  the advanced postback, which also carries cid\n" +
+		"  --sid     name the sub id parameter sid instead of subid, for a network whose\n" +
+		"            postback form takes only sid. The postback reads either name.\n\n" +
+		"The network replaces its macro with the click id when it calls the URL, so give it\n" +
+		"the URL as printed.\n\n" +
 		"Stdout is the URL alone, under --quiet too; --json prints every pixel and postback\n" +
-		"the page shows.\n" +
-		"If the network only supports sid, change ?subid= to ?sid=. Needs a role with\n" +
-		"access_to_setup_section.",
+		"the page shows. Needs a role with access_to_setup_section.",
 	Example: "  p202 conversion postback-url --subid '{aff_sub}' --amount '{payout}'\n" +
+		"  p202 conversion postback-url --subid '{aff_sub}' --sid\n" +
 		"  p202 conversion postback-url --campaign 3 --subid '#s2#'",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -511,25 +514,92 @@ var conversionPostbackURLCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		sid, _ := cmd.Flags().GetBool("sid")
 		if setupMachineOutput() {
+			if sid {
+				if data, err = postbackCodeWithSid(data); err != nil {
+					return err
+				}
+			}
 			return render(data)
 		}
 		url := code.Data.Simple.PostbackURL
 		if kind == "advanced" {
 			url = code.Data.Advanced.PostbackURL
 		}
+		name := "subid"
+		if sid {
+			if url, err = withSidParameter(url); err != nil {
+				return err
+			}
+			name = "sid"
+		}
 		fmt.Fprintf(os.Stderr, "Server-to-server postback URL, %s (give this to your network):\n", kind)
 		if params["subid"] == "" {
-			fmt.Fprintln(os.Stderr, "  subid= is empty: put your network's sub id macro after it, or rerun with --subid.")
+			fmt.Fprintf(os.Stderr, "  %s= is empty: put your network's sub id macro after it, or rerun with --subid.\n", name)
 		}
 		if kind == "advanced" && params["campaign_id"] == "" {
 			fmt.Fprintln(os.Stderr, "  cid= is empty: rerun with --campaign <id> for the campaign this postback reports under.")
 		}
-		fmt.Fprintln(os.Stderr, "  If the network only supports sid, change ?subid= to ?sid=.")
+		if !sid {
+			fmt.Fprintln(os.Stderr, "  If the network only supports sid, rerun with --sid.")
+		}
 		noteWithheldToken(code)
 		fmt.Println(url)
 		return nil
 	},
+}
+
+var subidParameterRe = regexp.MustCompile(`([?&])subid=`)
+
+// withSidParameter renames the URL's subid parameter to sid, which gpb.php
+// reads when no subid is sent.
+func withSidParameter(url string) (string, error) {
+	at := subidParameterRe.FindStringIndex(url)
+	if at == nil {
+		return "", &CLIError{Category: "server", ExitCode: ExitServer,
+			Message: "the server's postback URL has no subid parameter to name sid",
+			Hint:    "Run it without --sid to see the URL the server gives."}
+	}
+	return url[:at[0]+1] + "sid=" + url[at[1]:], nil
+}
+
+// postbackCodeWithSid is the API's answer with both postback URLs' subid
+// parameter named sid; everything else is as the server sent it.
+func postbackCodeWithSid(data []byte) ([]byte, error) {
+	var answer map[string]json.RawMessage
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return nil, fmt.Errorf("reading the postback code: %w", err)
+	}
+	if err := json.Unmarshal(answer["data"], &body); err != nil {
+		return nil, fmt.Errorf("reading the postback code: %w", err)
+	}
+	for _, kind := range []string{"simple", "advanced"} {
+		var snippets map[string]json.RawMessage
+		var url string
+		if err := json.Unmarshal(body[kind], &snippets); err != nil {
+			return nil, fmt.Errorf("reading the %s postback: %w", kind, err)
+		}
+		if err := json.Unmarshal(snippets["postback_url"], &url); err != nil {
+			return nil, fmt.Errorf("reading the %s postback: %w", kind, err)
+		}
+		url, err := withSidParameter(url)
+		if err != nil {
+			return nil, err
+		}
+		if snippets["postback_url"], err = json.Marshal(url); err != nil {
+			return nil, fmt.Errorf("encoding the %s postback: %w", kind, err)
+		}
+		if body[kind], err = json.Marshal(snippets); err != nil {
+			return nil, fmt.Errorf("encoding the %s postback: %w", kind, err)
+		}
+	}
+	var err error
+	if answer["data"], err = json.Marshal(body); err != nil {
+		return nil, fmt.Errorf("encoding the postback code: %w", err)
+	}
+	return json.Marshal(answer)
 }
 
 var conversionPixelCmd = &cobra.Command{
@@ -598,6 +668,7 @@ func noteWithheldToken(code *postbackCode) {
 func init() {
 	registerPostbackCodeFlags(conversionPostbackURLCmd, []string{"simple", "advanced"},
 		"The universal smart pixel has no postback URL; print it with `p202 conversion pixel --type universal`.")
+	conversionPostbackURLCmd.Flags().Bool("sid", false, "Name the sub id parameter sid instead of subid, for a network whose postback form takes only sid")
 	registerPostbackCodeFlags(conversionPixelCmd, postbackTypes,
 		"simple is the image pixel, advanced adds the campaign (--campaign), universal also fires your traffic sources' pixels.")
 	conversionPixelCmd.Flags().Bool("iframe", false, "Print the universal pixel's plain iframe instead of its JavaScript tag")

@@ -126,6 +126,8 @@ try {
 		'notify_traffic_source' => true,
         // The visitor's refusal, relayed: no destination is sent it.
         'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+        // An account that asks for it is answered once the postback is kept; it is recorded below.
+        'accept' => static fn (array $recording): ?int => p202AcceptPostback($db, 'pb', $recording, $_GET),
 	] + p202ExtractReversal($_GET));
 } catch (\Prosper202\Conversion\PurLinkCampaignChanged $campaignError) {
 	p202RespondJsonError(404, 'Unknown subid for this campaign');
@@ -145,6 +147,10 @@ try {
 	// unrecorded conversion as accepted and drop it for good.
 	error_log('pb: conversion recording failed for click ' . $click_id . ': ' . $conversionError->getMessage());
 	p202RespondJsonError(500, 'Failed to record conversion');
+}
+if ($outcome['reason'] === 'queued') {
+	p202WorkPostbacksAfterAnswer($db, ...$outcome['receipt']);
+	exit;
 }
 if ($outcome['recorded'] || $outcome['duplicate']) {
 	p202LinkConversionIdentity($db, $click_id, $_GET);

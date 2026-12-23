@@ -48,14 +48,23 @@ docker compose up -d --build
 
 cat <<'EOF'
 
-Prosper202 is starting up.
+Prosper202 is starting up at http://localhost:8000
 
-  Open:  http://localhost:8000
+The database is ready. Create the first account with the link the web
+container printed; nobody without it can claim this install:
 
-The setup wizard opens with the database step already done — just create your
-admin account to finish.
-
-SECURITY: the app is reachable before any account exists. Anyone who can reach
-port 8000 before you finish the wizard can claim the install. Complete the
-wizard now, especially on a machine with a public address.
 EOF
+# The link is printed once the container's dependencies are installed, which
+# takes a minute or two on the first run.
+for _ in $(seq 1 60); do
+    link=$(docker compose logs --no-log-prefix web 2>/dev/null | grep -o '/202-config/claim\.php#code=[A-Za-z0-9_-]*' | tail -1 || true)
+    [ -n "$link" ] && break
+    if docker compose logs web 2>/dev/null | grep -q 'resuming normal operations'; then break; fi
+    sleep 5
+done
+if [ -n "${link:-}" ]; then
+    echo "  http://localhost:8000$link"
+else
+    echo "  docker compose logs web | grep claim.php"
+    echo "  (no link there means this install already has its account: sign in)"
+fi

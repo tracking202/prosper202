@@ -43,6 +43,7 @@ record links only to the caller's own records
 | Get Links | `POST /trackers`, `GET /trackers/{id}/url` (`t202kw`, `c1`–`c4`, `utm_*`, the source's custom variables) | `p202 tracker create`, `tracker create-with-url`, `tracker get-url`, `tracker bulk-urls` | ✅ |
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
+| Inbound Log: postbacks waiting or failed | `GET /conversions/postback-queue`, `POST /conversions/postback-queue/retry` | `p202 conversion postback-queue`, `p202 conversion postback-queue retry` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
 | Offline Conversions: the download | `GET /conversions/offline-export`, `GET /conversions/offline-export/summary` | `p202 conversion offline-export` (`--summary`) | ◐ the conversion names and the fetch URLs are set on the page only: a URL's key is shown once, there |
 
@@ -113,6 +114,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
 | Settings: ISP lookup | `/system/isp-lookup` | `p202 system isp-lookup show/enable/disable` | ✅ |
 | Settings: traffic sources in another user's account (the notice and its panel) | `/system/traffic-source-owners`, `/system/traffic-source-owners/repair`, `/system/traffic-source-owners/split` | `p202 system traffic-source-owners show/repair/split` | ✅ |
+| Licence: state, ask for one, install a licence file | `/system/licence`, `/system/licence/renew` | `p202 system licence show/renew/install` | ✅ |
 | Settings: AutoCron, "update available" | — | — | — hosted service |
 | 3rd Party API Integrations: secrets (IPQS, ClickBank, JVZoo, Zaxaa, Slack, PayKickstart's IPN keys) | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
 | 3rd Party API Integrations: the URLs to paste into each network | `/system/integrations` | `p202 system integrations` | ✅ |
@@ -123,6 +125,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | User Management: users, roles, keys | `/users`, `/users/{id}/roles`, `/users/{id}/api-keys` | `p202 user …`, `user role …`, `user apikey …` | ✅ |
 | AI Skills: the media buyer skills for your settings, their ZIPs, checking a SKILL.md | `/reports/skills`, `/reports/skills/{id}`, `/reports/skills/check` | `p202 skill list/show/install/check` | ◐ the ZIPs for claude.ai are the page's; `p202 skill install` writes the folders Claude Code reads |
 | What Prosper202 Learned: each learned setting, its evidence, Check now, Use expert default / Use learned | `/learning`, `/learning/refresh`, `/learning/hold`, `/learning/release` | `p202 learning list/refresh/hold/release` | ✅ |
+| Extensions: add, turn on and off, settings, new credentials, upgrade, go back, uninstall | `/extensions…` | `p202 extension …` | ✅ |
 | 1-click upgrade | — | — | ✗ run the upgrade from the page; `p202 system info` says when one is needed |
 | GeoIP database: MaxMind account, refresh now | — | — | ✗ set up and run in Settings › GeoIP database; `p202 system info` reads its age and how the last refresh ended (`geoip_database`, `geoip_refresh`) |
 | ClickServers, VIP Perks, App Store, Hot Deals, TV202, Help | — | — | — hosted services and content |

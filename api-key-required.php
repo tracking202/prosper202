@@ -93,6 +93,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['api_key'])) {
 }
 
 $base = get_absolute_url();
+// An install that cannot reach Tracking202 takes its licence as a file.
+$licence_file_link = $session_may_change_settings && \Prosper202\License\Entitlement\RootKeys::usable() !== []
+    ? '<p class="mt-3 mb-0 text-center small">Can this server not reach my.tracking202.com? <a href="'
+        . htmlspecialchars($base, ENT_QUOTES, 'UTF-8') . '202-account/licence.php">Install a licence file</a></p>'
+    : '';
 info_top(['title' => 'License key needed - Prosper202 ClickServer']);
 
 if ($success) {
@@ -111,7 +116,7 @@ if ($success) {
     echo '<p class="small mb-3">For help, contact <a href="mailto:support@tracking202.com">support@tracking202.com</a>'
         . ' or the support chat.</p>';
     echo '<a href="' . htmlspecialchars($base, ENT_QUOTES, 'UTF-8') . '202-login.php" class="btn btn-primary w-100">'
-        . 'Try again</a>';
+        . 'Try again</a>' . $licence_file_link;
     echo p202_standalone_card_end();
 } else {
 	echo p202_standalone_card('Your license key is missing or expired', 'Prosper202 ClickServer needs a valid license key (your API key from my.tracking202.com) to run.');
@@ -149,6 +154,7 @@ if ($success) {
 		</form>
 		<p class="mt-3 mb-0 text-center small">No key yet? <a href="https://my.tracking202.com/api/customers/login?redirect=get-api" target="_blank" rel="noopener">Get your API key</a></p>
 <?php
+	echo $licence_file_link;
 	echo p202_standalone_card_end();
 }
 // The license service's cookie for this install's address (an image, as

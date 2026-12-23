@@ -128,6 +128,7 @@ final class ClickRetention
         '202_attribution_credits' => 'a conversion\'s credits, kept with the conversion: its totals stay whole; breakdowns join the click',
         '202_attribution_rollup_dirty_clicks' => 'rollup marks: resolving a click that is gone marks the hours of the journeys that still hold it',
         '202_attribution_backfill' => 'next_click_id and through_click_id are the ledger backfill\'s cursor, not a click\'s row',
+        '202_postback_queue' => 'postbacks waiting to be recorded, pruned on their own ages; one whose click is gone fails and is shown',
         '202_reclick_backfill' => 'next_click_id and through_click_id are the re-click backfill\'s cursor,'
             . ' not a click\'s row',
         '202_ipqs_progress' => 'cursor_click_id is IPQualityScore scoring\'s cursor, not a click\'s row',

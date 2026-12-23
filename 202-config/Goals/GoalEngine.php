@@ -1468,6 +1468,10 @@ final class GoalEngine
             $notify = false;
             $note = FastGoalPolicy::HELD_NOTE;
         }
+        // No ad platform is told of a conversion whose click was inferred.
+        if ($event?->matchMethod->isInferred() === true) {
+            $notify = false;
+        }
 
         return [
             'payable' => $payable, 'units' => $amountUnits, 'source' => $source, 'note' => $note,

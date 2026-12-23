@@ -64,6 +64,7 @@ final class RollupWritersAreMarkedTest extends TestCase
 
     /** @var array<string, string> file => marks | rollup | the reason it need not */
     private const WRITERS = [
+        '202-config/Audit/AuditTables.php' => 'the list of the tables the audit log keeps or leaves out, by name; it writes none of them',
         '202-config/Attribution/AttributionStore.php' => self::MARKS,
         '202-config/static-endpoint-helpers.php' => self::MARKS,
         '202-config/Ltv/MysqlCustomerRepository.php' => self::MARKS,

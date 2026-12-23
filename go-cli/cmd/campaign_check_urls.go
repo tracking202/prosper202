@@ -581,7 +581,7 @@ func newCampaignCheckURLsCmd() *cobra.Command {
 	cmd.Flags().String("url-contains", "", "Only offer URLs containing this text (case-insensitive)")
 	cmd.Flags().String("slot", "all", "URL slots to check: 1-5, comma-separated, or all")
 	cmd.Flags().String("ids", "", "Only these campaign IDs (comma-separated)")
-	cmd.Flags().String("aff-network-id", "", "Only campaigns in this category (ids from p202 aff-network list)")
+	cmd.Flags().String("aff-network-id", "", "Only campaigns in this category (from `p202 aff-network list`)")
 	cmd.Flags().Duration("timeout", 5*time.Second, "Time allowed per host for DNS, connect and TLS together (and per --http request)")
 	cmd.Flags().Bool("http", false, "Also send a HEAD request per URL and report its status; the offer's network may count it as a click")
 	cmd.Flags().BoolP("force", "f", false, "Skip the --http confirmation prompt")

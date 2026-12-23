@@ -1191,12 +1191,16 @@ func init() {
 	forecastCmd.Flags().String("event-tag", "", "Filter forecast events by tag (comma-separated, e.g. us-holidays,promos)")
 
 	// Entity filters — same as report commands for consistency.
-	forecastCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
-	forecastCmd.Flags().String("ppc_account_id", "", "Filter by PPC account ID")
-	forecastCmd.Flags().String("aff_network_id", "", "Filter by category ID")
-	forecastCmd.Flags().String("ppc_network_id", "", "Filter by PPC network ID")
-	forecastCmd.Flags().String("landing_page_id", "", "Filter by landing page ID")
-	forecastCmd.Flags().String("country_id", "", "Filter by country ID")
+	for _, f := range [][2]string{
+		{"aff_campaign_id", "Filter by campaign ID"},
+		{"ppc_account_id", "Filter by traffic source account ID"},
+		{"aff_network_id", "Filter by category ID"},
+		{"ppc_network_id", "Filter by traffic source ID"},
+		{"landing_page_id", "Filter by landing page ID"},
+	} {
+		forecastCmd.Flags().String(f[0], "", withIDSource(f[0], f[1]))
+	}
+	forecastCmd.Flags().String("country_id", "", "Filter by country ID (the id of a `p202 report breakdown --breakdown country` row)")
 
 	rootCmd.AddCommand(forecastCmd)
 }

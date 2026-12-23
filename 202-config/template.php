@@ -337,6 +337,13 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_campaign_data')) {
 		$menu[] = ['id' => 'LearningPage', 'href' => '202-account/learning.php', 'label' => 'What Prosper202 Learned', 'active' => $nav2 === 'learning.php'];
 	}
+	if ($can('access_to_api_integrations')) {
+		$menu[] = ['id' => 'ExtensionsPage', 'href' => '202-account/extensions.php', 'label' => 'Extensions', 'active' => $nav2 === 'extensions.php'];
+	}
+	require_once __DIR__ . '/functions-extensions-ui.php';
+	foreach (p202_extension_slots('navigation.extensions') as $slot) {
+		$menu[] = ['id' => 'Extension' . $slot['installation_id'], 'href' => '202-account/extension.php?extension=' . rawurlencode($slot['extension']), 'label' => $slot['title'], 'active' => $nav2 === 'extension.php' && ($_GET['extension'] ?? null) === $slot['extension']];
+	}
 	$menu[] = ['id' => 'HelpPage', 'href' => '202-account/help.php', 'label' => 'Help', 'icon' => 'question', 'active' => $nav2 === 'help.php'];
 
 	$html = '<header class="p202c-header"><div class="p202c-header__inner">';
@@ -439,7 +446,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 					throw new \RuntimeException('product analytics is not installed beside this template');
 				}
 				require_once $p202_analytics;
-				$p202_route = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: 'unknown';
+				$p202_route = parse_url(\Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER), PHP_URL_PATH) ?: 'unknown';
 				Analytics::event('page_viewed', ['path' => $p202_route], 'analytics');
 				$p202_consent_db = $GLOBALS['db'] ?? null;
 				$p202_needs_prompt = ($p202_consent_db instanceof mysqli)

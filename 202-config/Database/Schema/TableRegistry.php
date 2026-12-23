@@ -25,6 +25,11 @@ final class TableRegistry
     public const string DELETED_LOG = '202_deleted_log';
     public const string SYNC_AUDIT = '202_sync_audit';
 
+    // The append-only audit log (Prosper202\Audit)
+    public const string AUDIT_LOG = '202_audit_log';
+    public const string AUDIT_CHAIN = '202_audit_chain';
+    public const string AUDIT_STATE = '202_audit_state';
+
     // Product analytics for the portal (202-config/Messaging/MessagingService.class.php)
     public const string MESSAGING_SYNC = '202_messaging_sync';
     public const string MESSAGING_EVENTS = '202_messaging_events';
@@ -146,6 +151,8 @@ final class TableRegistry
     public const string AD_CONNECTIONS = '202_ad_connections';
     public const string INBOUND_LOG = '202_inbound_log';
     public const string INBOUND_LOG_PRUNE = '202_inbound_log_prune';
+    // Server postbacks answered before they were recorded (Prosper202\Conversion\PostbackQueue)
+    public const string POSTBACK_QUEUE = '202_postback_queue';
     public const string HELD_PAYMENT_NOTIFICATIONS = '202_held_payment_notifications';
     public const string SHOPIFY_PENDING_REFUNDS = '202_shopify_pending_refunds';
     public const string SHOPIFY_REFUND_TRANSACTIONS = '202_shopify_refund_transactions';
@@ -156,11 +163,18 @@ final class TableRegistry
     public const string DEPLOYMENT_SECRETS = '202_deployment_secrets';
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
+    public const string LICENCE_ENTITLEMENT = '202_licence_entitlement';
+    public const string LICENCE_REVOCATIONS = '202_licence_revocations';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
+
+    // Extensions (ExtensionTables)
+    public const string EXTENSIONS = '202_extensions';
+    public const string EXTENSION_VERSIONS = '202_extension_versions';
+    public const string EXTENSION_EVENTS = '202_extension_events';
 
     // Identity graph (IdentityTables)
     public const string IDENTITY_KEYS = '202_identity_keys';

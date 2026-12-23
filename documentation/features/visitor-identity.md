@@ -50,6 +50,12 @@ sig = hmac.new(bytes.fromhex(linking_key), f"custom:{account_id}".encode(), hash
 ```
 
 Then add `cust=<id>&cust_type=<type>&cust_sig=<sig>` to the link or postback.
+
+To check your code, compare it with `p202 user identity-key sign --cust <id>`,
+which signs an id with your account's key and prints the text it signed. Its
+`--help` carries a test vector, held to
+`tests/fixtures/app-sdk-contract/customer-id.json`.
+
 An id without a valid signature is still recorded for lifetime value, and
 links nothing.
 
@@ -155,9 +161,24 @@ Upgrading to 1.9.83 shortens it from 400 days to 90 at the visitor's next
 visit; set `user_pref_visitor_cookie_days` for longer, up to 13 months.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any
-switch above, is not matched to a click by IP address either: a conversion
-pixel that names no click guesses none for them, whatever the account's
+switch above, is not matched to a click by that cookie or by IP address either: a
+conversion pixel that names no click infers none for them, whatever the account's
 [same-IP fallback](../api/14-users.md#same-ip-fallback-user_pref_same_ip_fallback).
+
+## Conversions matched by the visitor cookie
+
+A pixel (`gpx.php`, `upx.php`, `px.php`) whose request carries no subid and no
+click cookie credits the visitor's latest click of the last 30 days, when the
+browser sent `p202vid`. The clicks are the person's, not the browser's: a
+signed customer id that joined two devices joins their clicks here too. The
+conversion's [`match_method`](../api/10-conversions.md#how-each-conversions-click-was-found)
+is `visitor_cookie`, labelled as inferred, and no ad platform is sent it. A
+quarantined id, a click whose last visit refused consent and another account's
+clicks are never matched.
+
+`p202vid` is `SameSite=Lax`, so a browser sends it with a pixel only when the
+page and the pixel are on the same site. On a tracking domain of its own the
+match does not happen; served from [a path of your site](path-mode.md) it does.
 
 ## Limits
 

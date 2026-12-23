@@ -741,6 +741,10 @@ func mcpListsAll(text string, values []string) bool {
 	return true
 }
 
+// mcpIDSource is where a flag's id comes from, as a CLI help line says it. A
+// tool's arguments leave it out: the server's instructions say it once for all.
+var mcpIDSource = regexp.MustCompile(" \\((?:(?:id )?from `p202 [^`]+`|the id of a `[^`]+` row)\\)")
+
 // tool builds the MCP listing of one spec.
 func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 	c, err := s.command(root)
@@ -772,7 +776,7 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 			schema.Properties[p.property] = *p.schema
 			continue
 		}
-		prop := mcpProperty{Type: p.kind, Description: mcpText(info.Usage)}
+		prop := mcpProperty{Type: p.kind, Description: mcpText(mcpIDSource.ReplaceAllString(info.Usage, ""))}
 		// A full example on each of the report tools costs thousands of
 		// characters. Keep their time units and account-day semantics.
 		switch {

@@ -88,6 +88,10 @@ $config_locked = p202_setup_config_locked(
 	$odbname ?? null
 );
 
+// A database is configured and nobody has an account: whoever set it up may
+// change it, not the first visitor, and the form below holds its password.
+$config_owner = $config_source === false || \Prosper202\Install\InstallOwner::holds($_SESSION ?? [], dirname(__DIR__));
+
 if (isset($_GET['step'])) {
 	$step = $_GET['step'];
 } else {
@@ -170,6 +174,10 @@ if ($config_locked) {
 		<p><small>This install already has a <code>202-config.php</code> and an account, so the setup wizard will not change its database settings. To change them, edit <code>202-config.php</code> on the server.</small></p>"
 		. ($config_legacy ? "<p><small>Its <code>202-config.php</code> is from an older release and needs updating to the current format, which keeps every setting.</small></p><p><a class='btn btn-primary w-100' href='setup-config.php?step=1.1'>Update 202-config.php</a></p>" : '')
 		. "<p><a class='btn " . ($config_legacy ? 'btn-secondary' : 'btn-primary') . " w-100' href='" . get_absolute_url() . "202-login.php'>Sign in</a></p>");
+}
+if (!$config_owner) {
+	header('Location: ' . get_absolute_url() . '202-config/claim.php');
+	exit;
 }
 
 
@@ -272,19 +280,19 @@ switch ($step) {
 			<p><a href='setup-config.php?step=1' class='btn btn-primary w-100'>Enter the database settings</a></p>");
 		}
 
-		// Probe the connection with return values rather than exceptions so we
-		// can distinguish "host/credentials wrong" from "database not created
-		// yet" and try to create the database ourselves.
-		mysqli_report(MYSQLI_REPORT_OFF);
-
-		// First connect to the server WITHOUT a database, so a missing database
-		// isn't mistaken for bad credentials.
-		$connect = mysqli_connect($dbhost, $dbuser, $dbpass);
+		// Tells wrong credentials from a missing database, which it creates.
+		$target = new \Prosper202\Install\DatabaseTarget($dbhost, $dbname, $dbuser, $dbpass, $dbhostro, $mchost);
+		try {
+			(new \Prosper202\Install\ExistingProvisioner())->apply($target);
+			$database_problem = null;
+		} catch (\Prosper202\Install\InstallProblem $e) {
+			$database_problem = $e;
+		}
 
 		//if it could not connect, error
-		if (!$connect) {
-			$db_error_msg = htmlspecialchars((string) mysqli_connect_error(), ENT_QUOTES, 'UTF-8');
-			$db_error_no = (int) mysqli_connect_errno();
+		if ($database_problem?->step === \Prosper202\Install\ExistingProvisioner::CONNECT) {
+			$db_error_msg = htmlspecialchars($database_problem->getMessage(), ENT_QUOTES, 'UTF-8');
+			$db_error_no = $database_problem->errno;
 			$dbhost_html = htmlspecialchars($dbhost, ENT_QUOTES, 'UTF-8');
 
 			_die("<h6>Error establishing a database connection</h6>
@@ -302,25 +310,13 @@ switch ($step) {
 		");
 		}
 
-		// Host + credentials are good. Select the database; if it doesn't exist
-		// yet, try to create it. On shared hosting the account often lacks the
-		// CREATE privilege (the DB must be made in the control panel first), so
-		// fail gracefully with that guidance. Check every return value.
-		$create_error = '';
-		if (!mysqli_select_db($connect, $dbname)) {
-			$dbname_quoted = str_replace('`', '``', $dbname);
-			$create_sql = "CREATE DATABASE IF NOT EXISTS `$dbname_quoted` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";
-			if (!mysqli_query($connect, $create_sql)) {
-				$create_error = mysqli_error($connect);
-			} elseif (!mysqli_select_db($connect, $dbname)) {
-				$create_error = mysqli_error($connect) ?: 'could not select the database after creating it';
-			}
-		}
-		if ($create_error !== '') {
+		// On shared hosting the account often may not create a database (it must
+		// be made in the control panel first), so say that.
+		if ($database_problem !== null) {
 			$dbname_html = htmlspecialchars($dbname, ENT_QUOTES, 'UTF-8');
 			$dbhost_html = htmlspecialchars($dbhost, ENT_QUOTES, 'UTF-8');
 			$dbuser_html = htmlspecialchars($dbuser, ENT_QUOTES, 'UTF-8');
-			$create_error_html = htmlspecialchars($create_error, ENT_QUOTES, 'UTF-8');
+			$create_error_html = htmlspecialchars($database_problem->getMessage(), ENT_QUOTES, 'UTF-8');
 			_die("<h6>Could not create the database</h6>
 			<p><small>We connected to <code>$dbhost_html</code> as <code>$dbuser_html</code>, but the database <code>$dbname_html</code> does not exist and we couldn't create it. On shared hosting you usually have to create the database yourself first (for example cPanel &rarr; <em>MySQL Databases</em>), then come back and re-run this step.</small></p>
 			<p class='text-danger'><strong>MySQL Error: $create_error_html</strong></p>
@@ -328,13 +324,22 @@ switch ($step) {
 		");
 		}
 
-		$written = p202_setup_config_replace($config_path, p202_setup_config_render($configFile, [
-			'dbname' => $dbname, 'dbuser' => $dbuser, 'dbpass' => $dbpass,
-			'dbhost' => $dbhost, 'dbhostro' => $dbhostro, 'mchost' => $mchost,
-		]));
+		if ($config_source === false) { // never replaces one that appeared meanwhile
+			try {
+				$config_file = new \Prosper202\Install\ConfigFile(dirname(__DIR__));
+				$config_file->create($target, \Prosper202\Install\WebUser::none());
+				$written = true;
+			} catch (\Prosper202\Install\InstallProblem $e) {
+				error_log('Prosper202 install: ' . $e->getMessage());
+				$written = false;
+			}
+		} else {
+			$written = p202_setup_config_replace($config_path, p202_setup_config_render($configFile, $target->toConfig()));
+		}
 		if (!$written) {
 			_die("<p>Could not write <code>202-config.php</code>. Please check the directory permissions, or create the file manually from <code>202-config-sample.php</code>.</p>");
 		}
+		\Prosper202\Install\InstallOwner::grant(dirname(__DIR__));
 
 			_die("<h6>Database connected</h6><p><small>All right sparky! You've made it through this part of the installation. Prosper202 can now communicate with your database.</small></p><p><a class='btn btn-primary w-100' href=\"requirements.php\">Continue the install</a></p>");
 	}

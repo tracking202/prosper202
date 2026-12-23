@@ -38,6 +38,12 @@ separate server.
 
 ## 3. Set the domain
 
+To serve Prosper202 under a path of a site you already have
+(`https://www.example.com/t/`), set `P202_BASE_PATH` to the path on this
+resource, and send the path here from your site's web server or CDN:
+[path mode](features/path-mode.md). The site's name, not a tracking domain, is
+then what visitors see. For a domain of its own, the older setup, read on.
+
 On the **web** service, set the domain your tracker will run on, e.g.
 `https://track.example.com` (the compose file's `SERVICE_FQDN_WEB_80` variable
 tells Coolify to route the domain to Apache on port 80). Point the domain's
@@ -48,8 +54,10 @@ Everything else is hands-off:
 
 - **Database password** — Coolify generates `SERVICE_PASSWORD_MYSQL` on first
   deploy and injects it into both the web and db containers. The container
-  writes its own `202-config.php` from it at startup; you never edit a config
-  file. Note the password is baked into the MySQL data volume on first start,
+  writes its own `202-config.php` at startup; you never edit a config file.
+  This is MySQL's root password. The web container uses it only to make a
+  database user that may act on the Prosper202 database alone, and the site
+  runs as that user. Set `DB_USER` and `DB_PASSWORD` to use one of your own. Note the password is baked into the MySQL data volume on first start,
   so don't rotate the variable later without also changing it inside MySQL.
 - **Cron** — the `cron` service polls `202-cronjobs/index.php` once a minute,
   and the `attribution-cron` service runs the standalone CLI workers that
@@ -86,11 +94,11 @@ every build of one commit runs the same dependency set — first build takes a f
 minutes) and starts the stack; the web service reports healthy once `/health/`
 responds.
 
-Then open your domain. The setup wizard runs with the database step already
-completed — you only validate your API key and create the admin account.
-
-> **Do this immediately after deploying.** Until the wizard is finished the
-> install has no account, and anyone who reaches the domain first can claim it.
+Then open the **web** service's log. Until there is an account, each start
+prints a link of the form `https://<your domain>/202-config/claim.php#code=…`.
+Open it, validate your API key and create the admin account. The link works
+once, for 72 hours; restart the web service for a new one. Nobody without it
+can claim the install.
 
 ## Day-2 operations
 

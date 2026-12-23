@@ -30,7 +30,7 @@ use Prosper202\Database\Connection;
  */
 final class ClickIdentity
 {
-    private const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
+    public const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
     /** A race or a deadlock costs one attempt; a third racer can cost a second. */
     private const ATTEMPTS = 3;
 

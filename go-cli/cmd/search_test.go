@@ -525,3 +525,28 @@ func TestSearchHeldOutTasks(t *testing.T) {
 		t.Errorf("%d of 20 held-out asks find their command first, under the floor of %d", first, floor)
 	}
 }
+
+// A first-against-last-touch ask is the attribution report's: `report losers`
+// reads last-click rows only (5ZAY).
+func TestSearchSendsModelComparisonsToAttribution(t *testing.T) {
+	for _, ask := range []string{
+		"compare first touch and last touch",
+		"first touch vs last touch campaigns",
+		"campaigns that lose on last touch but win on first touch",
+		"which campaigns look bad on last touch but good on first touch",
+		"which sources lose money on last touch but start sales on first touch",
+		"compare campaign revenue under first-touch and last-touch models",
+	} {
+		a := searchJSON(t, ask)
+		if rank := rankOf(a, "p202 attribution breakdown"); rank < 1 || rank > 2 {
+			t.Errorf("%q: attribution breakdown ranks %d", ask, rank)
+		}
+		if rankOf(a, "p202 report losers") == 1 {
+			t.Errorf("%q: report losers ranks first", ask)
+		}
+	}
+	a := searchJSON(t, "last five sales a traffic source was part of")
+	if rankOf(a, "p202 attribution journeys list") != 1 {
+		t.Errorf("journeys list ranks %d for the sales a source was part of", rankOf(a, "p202 attribution journeys list"))
+	}
+}

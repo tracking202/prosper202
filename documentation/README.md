@@ -6,6 +6,8 @@
 ### Documentation
 
 - [Introduction](00-introduction.md)
+- [Serving Prosper202 under a path of your own site](features/path-mode.md)
+- [Installing from a terminal, a script or an agent](installing-from-a-terminal.md)
 - [Deploying Prosper202 on Coolify](deploying-on-coolify.md)
 - [Upgrading from paid Prosper202 1.9.56](upgrading/from-paid-1.9.56.md)
 
@@ -48,6 +50,7 @@
 - [Reports](api/11-reports.md)
 - [Review plans: scheduled report checks with action points](api/32-review-plans.md)
 - [Learning: values learned from the account's own data, and the expert defaults they replaced](api/33-learning.md)
+- [Extensions: install, run and remove other publishers' services](api/34-extensions.md)
 - [Rotators](api/12-rotators.md)
 - [Attribution](api/13-attribution.md)
 - [LTV: customers, revenue, subscriptions, products, custom fields, companies, webhooks](api/20-ltv.md)
@@ -65,6 +68,7 @@
 - [Me: who is signed in](api/30-me.md)
 - [Privacy: export or delete one person's data](api/34-privacy.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
+- [Audit log: who changed what, with a check that it was not altered](api/35-audit.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
 
 ### CLI Reference
@@ -103,6 +107,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 
 - [Multi-touch Attribution Engine](features/advanced-attribution-engine.md)
 - [The Prosper202 UI Standard](features/ui-standard.md)
+- [Extensions](features/extensions.md) — other publishers' services with a narrow API key, signed events and pages in fixed places; how to install one, and how to write one
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
 - [Visitor identity](features/visitor-identity.md) — how clicks are linked to one person, with first-party signals only
 - [Visitor consent](features/consent.md) — asking before a visitor is linked: the built-in banner, your own consent tool (IAB TCF, Google Consent Mode, or one line of JavaScript), and the record of each choice

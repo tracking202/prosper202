@@ -114,8 +114,12 @@ func apiArea(path string) string {
 	switch first {
 	case "capabilities", "versions", "":
 		return ""
-	case "changes", "audit":
+	case "changes":
 		return "sync"
+	case "audit":
+		if strings.HasPrefix(rest, "audit/sync-jobs") {
+			return "sync"
+		}
 	}
 	return first
 }

@@ -30,9 +30,9 @@ class ReportBreakdownCommand extends BaseCommand
             ->addOption('limit', 'l', InputOption::VALUE_REQUIRED, 'Max results', '50')
             ->addOption('offset', 'o', InputOption::VALUE_REQUIRED, 'Offset', '0')
             ->addOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED, 'Filter by campaign ID')
-            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID')
+            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source account ID')
             ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by category ID')
-            ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC network ID')
+            ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source ID')
             ->addOption('landing-page-id', null, InputOption::VALUE_REQUIRED, 'Filter by landing page ID')
             ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID')
             ->addOption(

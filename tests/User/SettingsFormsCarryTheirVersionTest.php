@@ -61,6 +61,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'id="agent-limits-repair-kill"' => 'turns the kill switch on while the stored limits do not read; rewrites no shown value',
             'value="start_over"' => 'shown only while the stored limits do not read, so no version of them is shown to carry; replaces them with the starting limits in a dry run',
         ],
+        '202-account/licence.php' => [
+            'id="licence-ask"' => 'asks for a licence; posts no values',
+            'id="licence-install"' => 'installs a signed file, which names what it may replace; rewrites no shown value',
+        ],
         '202-account/api-integrations.php' => [
             'name="postback_auth_action" value="rotate"' => 'names the credential it rotates',
             'name="delete_dni_network"' => 'deletes the network it names',
@@ -74,6 +78,16 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         '202-account/benchmarks.php' => [
             'name="delete_all"' => 'deletes what the account shared; posts no shown values',
             'name="delete_tool"' => 'deletes what the account shared from the tool it names',
+        ],
+        '202-account/extensions.php' => [
+            'name="action" value="review"' => 'reads a manifest and shows what it asks for; stores nothing',
+            'name="action" value="install"' => 'installs or upgrades to the manifest it posts, which was the one reviewed',
+            'name="action" value="activate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="deactivate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="rotate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="health"' => 'asks the extension it names; posts no values',
+            'name="action" value="go_back"' => 'acts on the extension it names; posts no values',
+            'name="action" value="uninstall"' => 'removes the extension it names; posts no shown values',
         ],
         '202-account/learning.php' => [
             'name="action" value="refresh"' => 'learns again from the data; posts no values',

@@ -7,6 +7,7 @@ namespace Prosper202\PaymentNotification;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Click\ClickRef;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\ConversionSource;
@@ -329,6 +330,8 @@ final class Processor
             return $this->unknownClick($clickId, $provider->clickField());
         }
         $conn = new Connection($this->db);
+        // A sale that came as a postback and is not recorded yet is the one to find.
+        PostbackWorker::settleClick($conn, $clickId);
         $stamped = RowCurrency::columnsPresent($conn);
         $target = TransactionSale::reversalTarget($conn, $owner, $clickId, $original, $provider->source(), $stamped,
             allowHistoricalDirect: $n->allowHistoricalDirect);

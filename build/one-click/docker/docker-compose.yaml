@@ -1,0 +1,50 @@
+# Prosper202 from its published image: no checkout, no build.
+#   printf 'MYSQL_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+#   docker compose up -d && docker compose logs web
+# The log has the link that creates the account. Put an HTTPS proxy in front
+# of the port and set P202_PUBLIC_ORIGIN to the site's address.
+services:
+  web:
+    image: ghcr.io/tracking202/prosper202:@VERSION@
+    restart: unless-stopped
+    ports:
+      - "${P202_PORT:-8080}:80"
+    environment:
+      APP_ENV: production
+      P202_DISABLE_AUTO_UPGRADE: "1"
+      P202_ONE_CONTAINER: "1"
+      P202_DB_WAIT: "300"
+      P202_PUBLIC_ORIGIN: ${P202_PUBLIC_ORIGIN:-http://localhost:8080}
+      P202_SERVER_STATE_DIR: /var/lib/prosper202/api-v3-state
+      P202_GEO_DIR: /var/lib/prosper202/geo
+      P202_EXPORT_DIR: /var/lib/prosper202/exports
+      P202_TRUSTED_PROXIES: ${P202_TRUSTED_PROXIES:-cloudflare}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: prosper202
+      DB_HOST: db
+      MC_HOST: memcached
+    volumes:
+      - state:/var/lib/prosper202
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    command: ["--max-connections=400", "--skip-log-bin"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: prosper202
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$${MYSQL_ROOT_PASSWORD}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+  memcached:
+    image: memcached:1.6-alpine
+    restart: unless-stopped
+volumes:
+  state:
+  mysql:

@@ -202,7 +202,7 @@ class Application extends ConsoleApplication
                 'name' => 'ppc-network',
                 'endpoint' => 'ppc-networks',
                 'fields' => [
-                    'ppc_network_name' => 'Traffic source network name',
+                    'ppc_network_name' => 'Traffic source name',
                 ],
                 'required' => ['ppc_network_name'],
             ],
@@ -211,18 +211,18 @@ class Application extends ConsoleApplication
                 'endpoint' => 'ppc-accounts',
                 'fields' => [
                     'ppc_account_name' => 'Account name',
-                    'ppc_network_id' => 'PPC network ID',
+                    'ppc_network_id' => 'Traffic source ID',
                     'ppc_account_default' => 'Default account (0|1)',
                 ],
                 'required' => ['ppc_account_name', 'ppc_network_id'],
-                'listParams' => ['filter[ppc_network_id]' => 'Filter by PPC network'],
+                'listParams' => ['filter[ppc_network_id]' => 'Filter by traffic source'],
             ],
             [
                 'name' => 'tracker',
                 'endpoint' => 'trackers',
                 'fields' => [
                     'aff_campaign_id' => 'Campaign ID',
-                    'ppc_account_id' => 'PPC account ID',
+                    'ppc_account_id' => 'Traffic source account ID',
                     'text_ad_id' => 'Text ad ID',
                     'landing_page_id' => 'Landing page ID',
                     'rotator_id' => 'Rotator ID',
@@ -233,7 +233,7 @@ class Application extends ConsoleApplication
                 'required' => ['aff_campaign_id'],
                 'listParams' => [
                     'filter[aff_campaign_id]' => 'Filter by campaign',
-                    'filter[ppc_account_id]' => 'Filter by PPC account',
+                    'filter[ppc_account_id]' => 'Filter by traffic source account',
                 ],
             ],
             [

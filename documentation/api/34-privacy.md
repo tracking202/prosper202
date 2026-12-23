@@ -63,7 +63,7 @@ curl -X POST "$P202/api/v3/privacy/delete?dry_run=1" -H "Authorization: Bearer $
 | Conversions | marked deleted, with the address and browser blanked; pending postbacks are cancelled and sent ones get a retraction record |
 | Customers | name, contact, aliases, custom fields and tokens, as `DELETE /ltv/customers/{id}`; webhooks hear `customer.updated` with `erased: true` |
 | Identity graph | the person's signals and visitor rows |
-| Logs | the inbound log's rows for their clicks, and finished webhook deliveries that name the customer |
+| Logs | the inbound log's rows and the kept postbacks for their clicks, and finished webhook deliveries that name the customer |
 
 | Stays | Why |
 | ----- | --- |

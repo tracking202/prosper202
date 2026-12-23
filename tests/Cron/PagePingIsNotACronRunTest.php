@@ -36,6 +36,7 @@ final class PagePingIsNotACronRunTest extends TestCase
 {
     /** Every file that names 202_cronjob_logs (or its TableRegistry constant), and why. */
     private const NAMED_BY = [
+        '202-config/Audit/AuditTables.php' => 'lists it as a table whose writes the audit log leaves out',
         '202-cronjobs/index.php' => 'the one write: a scheduler\'s run, behind CronRun',
         '202-cronjobs/health.php' => 'reads row 1: the cron\'s health is a scheduler\'s',
         '202-account/administration.php' => 'reads row 1: the AutoCron switch\'s five-minute check'
@@ -50,6 +51,7 @@ final class PagePingIsNotACronRunTest extends TestCase
         '202-config/Cron/CronRun.php' => 'names it in its docblock',
         '202-config/Notifications/OutboxBacklog.php' => 'reads row 1: queued traffic-source postbacks are reported unsent'
             . ' only when no scheduler has run since they were due',
+        '202-config/Install/InstallCheck.php' => 'reads row 1: `p202-install verify` asks whether a scheduler ran',
         '202-config/Cron/AutoCronSwitch.php' => 'names it in its docblock (Settings reads it)',
     ];
 

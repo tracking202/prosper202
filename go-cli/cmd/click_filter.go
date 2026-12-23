@@ -332,7 +332,7 @@ func init() {
 		clickFilterGetCmd, clickFilterSetCmd, clickFilterListCmd, clickFilterListAddCmd,
 		clickFilterListUpdateCmd, clickFilterListRemoveCmd, clickFilterTestCmd,
 	} {
-		c.Flags().String("user_id", "", "Account whose click filter this is (default: the API key's own user)")
+		c.Flags().String("user_id", "", "Account whose click filter this is (from `p202 user list`; default: the API key's own user)")
 	}
 	for _, f := range []struct{ name, desc string }{
 		{"sign_in_addresses", "1 filters clicks from an address a user of this install last signed in from, 0 counts them"},

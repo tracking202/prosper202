@@ -352,6 +352,7 @@ const ACCOUNT_PAGES = [
   { name: 'Users', path: '/202-account/user-management.php' },
   { name: 'API integrations', path: '/202-account/api-integrations.php', banned: ['label-primary', 'label-important', 'glyphicon'] },
   { name: 'Settings', path: '/202-account/administration.php', banned: ['label-important', 'radio-inline', 'pull-right'] },
+  { name: 'Licence', path: '/202-account/licence.php' },
   { name: 'Help', path: '/202-account/help.php' },
   { name: 'Document', path: '/202-account/docs.php?doc=ui-standard' },
   { name: 'VIP Perks', path: '/202-account/vip-perks.php', banned: ['radio-inline'] },

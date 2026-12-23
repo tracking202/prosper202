@@ -1,0 +1,5 @@
+# 0XSW
+-- New: One-click templates for Docker, DigitalOcean, Hetzner, Render and Railway in `build/one-click/`, filled in for a release by `make.py`. They install from the published image or a release whose SHA-256 is checked, make their own passwords, run the scheduled jobs, and give the owner a one-time link to create the account. Not listed in any marketplace yet; the README there says what each was checked with. Cloudflare cannot run Prosper202, so it has none.
+-- New: One container can run the whole site with one volume: `P202_ONE_CONTAINER=1` runs the scheduled jobs beside the web server and prepares the directories `P202_SERVER_STATE_DIR`, `P202_GEO_DIR` and `P202_EXPORT_DIR` name. `P202_EXPORT_DIR` is now also read from the environment.
+-- New: `php bin/p202-install verify --json` answers `first_click_at`, when the install tracked its first click.
+app: New: One-click install templates for Docker, DigitalOcean, Hetzner, Render and Railway.

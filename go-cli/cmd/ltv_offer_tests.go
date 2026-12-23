@@ -120,7 +120,7 @@ func init() {
 			f.String("approval", "", "Plan approval digest")
 		}
 		if spec.name == "preview" || spec.name == "shown" {
-			f.String("customer-id", "", "Customer ID for this offer")
+			f.String("customer-id", "", "Customer ID for this offer (from `p202 ltv customers`)")
 		}
 		switch spec.name {
 		case "discover":

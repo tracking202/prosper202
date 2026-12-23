@@ -2111,6 +2111,12 @@ class UPGRADE
     /** The ladder and what follows it, with the upgrade lock held; it releases the lock. */
     private static function underTheLock($time_from, string $lockName): bool
     {
+        // The ladder's own rewrites are not anyone's changes, and until it is done
+        // there may be no audit log: the upgrade is one line, once it is whole.
+        $connection = DB::getInstance()->getConnection();
+        $audited = $connection instanceof \Prosper202\Audit\AuditedMysqli ? $connection : null;
+        $was = (string) PROSPER202::prosper202_version();
+        $resume = $audited?->pause();
         try {
             $laddered = self::ladder($time_from);
             if ($laddered === true && PROSPER202::prosper202_version() === '1.9.83'
@@ -2136,6 +2142,9 @@ class UPGRADE
             }
         } finally {
             _upgrade_query('SELECT RELEASE_LOCK(' . $lockName . ')');
+            if ($resume !== null) {
+                $resume();
+            }
         }
         if ($laddered !== true) {
             return false;
@@ -2152,6 +2161,9 @@ class UPGRADE
                 . '); see the messages above. Run the upgrade again.');
 
             return false;
+        }
+        if ($was !== $stored) {
+            $audited?->recordUpgrade($was, $stored);
         }
 
         return true;
@@ -6241,11 +6253,25 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.82') {
-            // Reconcile schema changes for 1.9.83 here before recording the new version.
+            // Reconcile all 1.9.83 tables before advancing the stored version.
             $switches_ok = _upgrade_privacy_switches();
             $step_ok = _upgrade_measurement_tables([
+                // The signed licence this install holds, and the withdrawn
+                // ones (Prosper202\License\Entitlement). Empty until a licence
+                // is taken: the licence answers above go on deciding.
+                \Prosper202\Database\Tables\SecretTables::licenceEntitlement(),
+                \Prosper202\Database\Tables\SecretTables::licenceRevocations(),
+                // Extensions, and the keys and webhooks that belong to one.
+                ...\Prosper202\Database\Tables\ExtensionTables::getDefinitions(),
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
+                \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // The append-only audit log (Prosper202\Audit).
+                ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
+                // Postbacks answered before they are recorded.
+                \Prosper202\Database\Tables\ConversionTables::postbackQueue(),
                 // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
-                // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules).
+                // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules). Also the
+                // switch for postbacks answered at once.
                 \Prosper202\Database\Tables\UserTables::usersPref(),
                 // The hashing key's rotation (IdentityKeys::rotateDue()).
                 \Prosper202\Database\Tables\IdentityTables::identityKeys(),

@@ -88,12 +88,14 @@ final class RolePermissionTest extends TestCase
 
     /** [path pattern, why no role permission] for the rest. */
     private const NO_ROLE_CHECK = [
+        ['#^/audit$#', 'the key\'s own account\'s entries: record ids and field names, no value; another account\'s asks for Admin in the controller'],
         ['#^/events$#', 'goal events, sent by the account\'s own sites; no page'],
         ['#^/staged-changes(/|$)#', 'a proposal; applying runs the target route, its checks included, as the applier'],
         ['#^/capabilities$#', 'what the server offers; no account data'],
         ['#^/agent-guard(/log|/check)?$#', 'the AI agent limits that hold the caller\'s own key, their log and a check against them; changing them asks access_to_personal_settings'],
         ['#^/me$#', 'who the caller is and what it may do; every role may read its own'],
         ['#^/$#', 'the API root'],
+        ['#^/extensions/self$#', 'an extension\'s own grant and settings, for its own key alone (ExtensionsController::self()); its key holds no role page'],
         ['#^/reports/test-plan$#', 'a calculator over the figures the request gives; reads no account data but its zone'],
         ['#^/users/roles$#', 'the role catalogue (names), not an account\'s data'],
         ['#^/reports/skills(/|$)#', 'instructions for an AI assistant, written for the settings sent and the account\'s currency; no figure from the account (SkillsController)'],

@@ -195,6 +195,8 @@ final class UserDeletionPurgeTest extends TestCase
      * of these columns fails here until it is purged or named below.
      */
     private const KEPT = [
+        '202_audit_log' => 'who changed what, by ids and field names: an audit log that loses a removed user\'s lines is none; AuditRetention removes them by age',
+        '202_audit_chain' => 'the audit log\'s hash chain, which no longer checks once an entry is removed',
         // The account's setup and traffic record: a user delete is a soft
         // delete of the login, and these were always kept with it.
         '202_ad_network_feeds' => 'account setup, kept with the soft-deleted user',

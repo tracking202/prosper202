@@ -1,0 +1,11 @@
+#cloud-config
+# Prosper202 @VERSION@ on Ubuntu 24.04 (2 GB of memory or more). Paste as the
+# server's "Cloud config". When it is up, point your domain at it, then:
+#   ssh root@<server> prosper202-finish track.example.com you@example.com
+package_update: true
+write_files:
+@FILES@
+runcmd:
+  - [/opt/prosper202-setup/setup.sh, packages]
+  - [/opt/prosper202-setup/setup.sh, release, "@VERSION@", "@SHA256@"]
+  - [/opt/prosper202-setup/setup.sh, site]

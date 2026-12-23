@@ -26,6 +26,7 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
     private const OPTIONS_BUILT_ELSEWHERE = [
         '202-config/Attribution/WebhookSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Notifications/PostbackSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
+        '202-config/License/Entitlement/CurlLicencePortal.php' => "options(): PostbackSender::curlOptions()'s limits, TIMEOUT in all",
         '202-config/GeoIp/GuardedCurlTransport.php' =>
             "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         'api/v3/Support/RemoteApiClient.php' => 'curlOptions(): CONNECT_TIMEOUT and REQUEST_TIMEOUT',

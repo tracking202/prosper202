@@ -23,6 +23,10 @@ no Go toolchain**:
 - Pre-built Go CLI binaries for all six targets (linux/darwin/windows ×
   amd64/arm64) under `go-cli/dist/`.
 
+The CLI is also published on its own: `p202_<version>_<os>_<arch>.tar.gz` (`.zip`
+for Windows) for the same six targets, with `checksums.txt` over them
+(`build/scripts/package-cli.sh`, from the same binaries the zip carries).
+
 That is the "download the release, not the git clone" promise: shared-hosting
 users upload the zip and the browser wizard does the rest.
 
@@ -262,8 +266,10 @@ This is the normal path. CI builds and publishes; you only tag.
    - runs `build/scripts/package-release.sh` (no build logic is duplicated in
      YAML),
    - writes a job summary with the artifact name, size, and SHA256, and
-   - publishes a GitHub Release for the tag with the zip attached and
-     `.github/release-notes/<version>.md` as its notes.
+   - publishes a GitHub Release for the tag with the zips, the six CLI archives
+     and `checksums.txt` attached and `.github/release-notes/<version>.md` as
+     its notes. A manual run from a branch stops before publishing and keeps the
+     same files as the run's `release-zips` artifact for a day.
 
 6. **Verify on the Releases page.** Confirm `prosper202-<version>.zip` is
    attached and the version in the filename matches the tag. The build has
@@ -347,6 +353,21 @@ You can also trigger the workflow manually from the Actions tab
 though a manual run won't create a Release unless it was started from a tag ref.
 To redo a botched release, delete the GitHub Release and the tag, fix the issue,
 and re-tag.
+
+## The CLI's install paths
+
+- **Archives**: attached by the release, above.
+- **`go install`: not supported** (decided for 1.9.83). The module is named
+  `p202`, so `go install` has no address to fetch. Supporting it means renaming
+  the module and every import and moving `main.go`, for people who already have
+  a Go toolchain; the archives serve everyone.
+- **Homebrew**: built, and off. There is no tap repository yet.
+  `build/scripts/homebrew-formula.py <version> dist/checksums.txt` prints the
+  formula, and the Release workflow's `homebrew` job writes it to a tap after a
+  stable release is published. To turn it on, make the tap repository
+  (`owner/homebrew-<name>`), set the repository variable `P202_HOMEBREW_TAP` to
+  it, and put a token that may push to it in the `release` environment as
+  `P202_HOMEBREW_TAP_TOKEN`. Then test `brew install` before documenting it.
 
 ## Building locally (fallback / testing)
 

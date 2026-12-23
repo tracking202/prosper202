@@ -68,6 +68,12 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . ' options (' . self::ROUTED . '), no redirects',
             self::GUARDED,
         ],
+        '202-config/License/Entitlement/CurlLicencePortal.php' => [
+            1,
+            "the licence's renewal: my.tracking202.com, through WebhookGuard::check(), PostbackSender's options ("
+            . self::ROUTED . '), no redirects, body capped; the override (P202_LICENCE_ORIGIN) is loopback only',
+            self::GUARDED,
+        ],
         'api/v3/Support/RemoteApiClient.php' => [
             1,
             "a sync profile's url: WebhookGuard::checkSync() at every request, " . self::ROUTED . ', no redirects',
@@ -246,7 +252,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(5, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, GuardedCurlTransport, RemoteApiClient');
+        self::assertSame(6, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, GuardedCurlTransport, RemoteApiClient, CurlLicencePortal');
     }
 
     private static function code(string $source): string

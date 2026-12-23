@@ -354,6 +354,9 @@ func rawHintFor(err error) string {
 		return ""
 	}
 	if hint := api.HintFor(err); hint != "" {
+		if api.ErrorCategory(err) == "auth" && envKeyInUse() {
+			hint += " This run's key came from " + configpkg.APIKeyEnv + ", not the saved profile."
+		}
 		return siblingCommandHint(hint)
 	}
 	if hint := unknownInputHint(err); hint != "" {
@@ -363,6 +366,9 @@ func rawHintFor(err error) string {
 	// command's --help sends an agent the wrong way: name the setup.
 	if errors.Is(err, configpkg.ErrNoURL) {
 		return "Point the CLI at your install: `p202 config set-url https://tracker.example.com`, then `p202 config set-key <key>` with a REST API key (made on the UI's Personal Settings page). `p202 config test` checks both."
+	}
+	if errors.Is(err, configpkg.ErrKeyWithheld) {
+		return "Set " + configpkg.APIKeyEnv + " to a key for that address, unset " + configpkg.URLEnv + ", or save both as a profile (`p202 config add-profile <name> --url <address>`) and pass --profile."
 	}
 	if errors.Is(err, configpkg.ErrNoAPIKey) {
 		return "Set a REST API key: `p202 config set-key <key>` (made on the UI's Personal Settings page; omit <key> to be prompted without echo). `p202 config test` checks it."

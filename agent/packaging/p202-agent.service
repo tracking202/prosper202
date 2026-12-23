@@ -1,0 +1,19 @@
+[Unit]
+Description=Prosper202 host agent (outbound only)
+Documentation=https://github.com/tracking202/prosper202/blob/master/agent/PROTOCOL.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=p202-agent
+ExecStart=/usr/local/bin/p202-agent run
+Restart=on-failure
+RestartSec=60
+# The helper is started through sudo and writes where the site is, so
+# NoNewPrivileges and ProtectSystem cannot be set here.
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStopSec=45min
+
+[Install]
+WantedBy=multi-user.target

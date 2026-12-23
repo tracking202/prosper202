@@ -72,7 +72,7 @@ if (isset($_POST['post_vars']) && $_POST['post_vars'] == true && isset($_POST['v
             : "UPDATE 202_ppc_network_variables " . $set . " WHERE ppc_variable_id = '" . $variableId . "' AND ppc_network_id = '" . $ppcNetworkId . "'";
         $db->query($sql) or record_mysql_error($db, $sql);
 
-        $kept[] = $isNew ? (int) $db->insert_id : $variableId;
+        $kept[] = $isNew ? \Prosper202\Audit\AuditedMysqli::insertIdOf($db) : $variableId;
     }
 
     // Everything this source had that the dialog no longer lists is retired.

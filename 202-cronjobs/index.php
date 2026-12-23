@@ -16,6 +16,11 @@ try {
     require_once __DIR__ . '/../202-config/connect.php';
     require_once __DIR__ . '/../202-config/class-dataengine.php';
 
+    // The installer waits to read this, before there is an account too.
+    if (PHP_SAPI === 'cli') {
+        \Prosper202\Install\CronSighting::record(ROOT_PATH, getenv(\Prosper202\Install\CronSighting::VARIABLE), time());
+    }
+
     // Before the install has made its tables there is nothing to run: a
     // scheduler that starts with the server (the Docker stack's cron
     // service) logged a missing-table error for every job, every minute.
@@ -72,6 +77,10 @@ function getDatabaseConnection(): mysqli
 
     $startedAt = time();
 
+    // First, and in every run: on a server that cannot work after its answer
+    // these postbacks wait for this job.
+    RecordWaitingPostbacks();
+
     if (RunSecondsCronjob() == true) {
         if (RunHourlyCronJob() == true) {
             RunDailyCronjob();
@@ -82,6 +91,11 @@ function getDatabaseConnection(): mysqli
         AutoOptimizeDatabase();
         ClearOldClicks();
     }
+
+    // The signed licence, renewed at its time and at most hourly while
+    // failing. Not in the hourly tier: that runs on the hour everywhere, and
+    // every install would ask at once.
+    RenewLicence();
 
     // The cron job's last run, which Account › Settings, health.php, the
     // /system routes and `p202 system cron` read: a scheduler's run that held
@@ -272,6 +286,10 @@ function RunHourlyCronJob()
 
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
+        PruneWaitingPostbacks();
+
+        // The audit log's lines past the days an administrator keeps them; none by default.
+        PruneAuditLog();
 
         // Replaced API keys that ended over a week ago (ApiKeyStore::ENDED_KEY_KEPT).
         PruneEndedApiKeys();
@@ -335,6 +353,7 @@ function RunHourlyCronJob()
         // trailing 72 hours from OpenAI into the spend ledger. After the hour
         // is recorded: these are outbound fetches.
         SyncAdSpend();
+        CheckExtensionHealth();
 
         // The GeoIP database, refreshed with the operator's MaxMind account
         // when a refresh is due (weekly once one has succeeded). After the
@@ -431,6 +450,46 @@ function RunMoneyLossAlerts(): void
         }
     } catch (\Throwable $e) {
         error_log('Money-loss alerts failed: ' . $e->getMessage());
+    }
+}
+
+function RecordWaitingPostbacks(): void
+{
+    try {
+        $worked = (new \Prosper202\Conversion\PostbackQueue\PostbackWorker(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->drain(20);
+        if ($worked['done'] + $worked['waiting'] + $worked['failed'] > 0) {
+            echo 'Postbacks: ' . $worked['done'] . ' recorded, ' . $worked['waiting'] . ' to try again, ' . $worked['failed'] . ' failed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('The waiting postbacks were not all recorded, the next minute goes on: ' . $e->getMessage());
+    }
+}
+
+function PruneWaitingPostbacks(): void
+{
+    try {
+        (new \Prosper202\Conversion\PostbackQueue\PostbackQueue(new \Prosper202\Database\Connection(getDatabaseConnection())))->prune(time());
+    } catch (\Throwable $e) {
+        error_log('The recorded postbacks\' receipts were not pruned, the next hour tries again: ' . $e->getMessage());
+    }
+}
+
+function SealAuditLog(): void
+{
+    try {
+        (new \Prosper202\Audit\AuditLog(new \Prosper202\Database\Connection(getDatabaseConnection())))->seal(time() + 10);
+    } catch (\Throwable $e) {
+        error_log('The audit log\'s new lines were not sealed, the next minute tries again: ' . $e->getMessage());
+    }
+}
+
+function PruneAuditLog(): void
+{
+    try {
+        (new \Prosper202\Audit\AuditRetention(new \Prosper202\Database\Connection(getDatabaseConnection())))->run(time() + 60);
+    } catch (\Throwable $e) {
+        error_log('Audit log retention failed, the next hour tries again: ' . $e->getMessage());
     }
 }
 
@@ -592,6 +651,26 @@ function RefreshGeoIpDatabase(): void
         }
     } catch (\Throwable $e) {
         error_log('GeoIP refresh failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Asks my.tracking202.com for this install's signed licence when one is due
+ * (Prosper202\License\Entitlement\Renewal). A failure leaves the held one as
+ * it is and is shown on Account › Licence. Nothing is read or asked by a
+ * release without a licence root key.
+ */
+function RenewLicence(): void
+{
+    try {
+        $licence = \Prosper202\License\InstallLicence::of(getDatabaseConnection());
+        $result = $licence->usable() ? $licence->renewal()->runIfDue() : null;
+        if ($result !== null) {
+            echo 'Licence: ' . htmlspecialchars($result['message'], ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('p202: the licence renewal failed: ' . $e->getMessage());
     }
 }
 
@@ -838,6 +917,20 @@ function SyncAdSpend(): void
     }
 }
 
+/** The hourly health checks of extensions, under their own time budget. */
+function CheckExtensionHealth(): void
+{
+    try {
+        $health = (new \Prosper202\Extension\HealthSweep(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->run(time() + \Prosper202\Extension\HealthSweep::RUN_SECONDS);
+        if ($health['failing'] > 0) {
+            echo 'Extensions: ' . (int) $health['failing'] . ' failing their health check, ' . (int) $health['ok'] . ' ok<br>';
+        }
+    } catch (\Throwable $error) {
+        error_log('Extension health checks failed: ' . $error->getMessage());
+    }
+}
+
 /**
  * The hourly automatic split of traffic sources. Hourly, not every minute:
  * since 1.9.79 nothing puts an account on another user's source, so what
@@ -1055,6 +1148,8 @@ function RunSecondsCronjob()
             }
         }
 
+        SealAuditLog();
+
         // Process DataEngine tasks: two jobs, so the one that fails does not
         // keep the other from running.
         try {
@@ -1205,6 +1300,18 @@ function RunSecondsCronjob()
             }
         } catch (\Throwable $e) {
             error_log('IPQualityScore scoring failed: ' . $e->getMessage());
+        }
+
+        // After an upgrade, the extensions made for another version are
+        // stopped, before the events below reach them.
+        try {
+            $swept = \Prosper202\Extension\CompatibilitySweep::forInstall(new \Prosper202\Database\Connection($db))->run(time());
+            if ($swept['quarantined'] + $swept['restored'] + $swept['failed'] > 0) {
+                echo 'Extensions: ' . (int) $swept['quarantined'] . ' stopped, ' . (int) $swept['restored'] . ' started again, '
+                    . (int) $swept['failed'] . ' could not be checked<br>';
+            }
+        } catch (\Throwable $e) {
+            error_log('The extension compatibility check failed: ' . $e->getMessage());
         }
 
         // LTV webhooks, the Landing Page Optimizer's pairing among them:
