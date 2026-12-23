@@ -193,11 +193,14 @@ final class AttributionReports
      * @param string|null $timezone the account's zone, whose calendar days
      *                           group_by=day reads; null reads it from the
      *                           account (breakdownAll())
+     * @param TouchSource|null $source only this traffic source's clicks, in
+     *                           every column and in the totals. The rollup has
+     *                           no source, so the report is computed in full
      * @return array{rows: list<array<string, mixed>>, totals: array<string, mixed>, groups: int}
      */
-    public function breakdown(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, int $limit, int $offset = 0, string $cohort = self::COHORT_CONVERSION, ?array $keys = null, ?string $timezone = null): array
+    public function breakdown(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, int $limit, int $offset = 0, string $cohort = self::COHORT_CONVERSION, ?array $keys = null, ?string $timezone = null, ?TouchSource $source = null): array
     {
-        $all = $this->breakdownAll($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $cohort, $timezone);
+        $all = $this->breakdownAll($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $cohort, $timezone, $source);
         $rows = $all['rows'];
         if ($keys !== null) {
             $wanted = array_flip($keys);
@@ -223,7 +226,7 @@ final class AttributionReports
      *                              account, as the export cron does
      * @return array{rows: list<array<string, mixed>>, totals: array<string, mixed>}
      */
-    public function breakdownAll(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, string $cohort = self::COHORT_CONVERSION, ?string $timezone = null): array
+    public function breakdownAll(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, string $cohort = self::COHORT_CONVERSION, ?string $timezone = null, ?TouchSource $source = null): array
     {
         if (!isset(self::DIMENSIONS[$groupBy])) {
             throw new \InvalidArgumentException('unknown dimension ' . $groupBy);
@@ -236,17 +239,17 @@ final class AttributionReports
         $zone = $groupBy === 'day' ? ($timezone ?? AccountZone::read($this->conn, $userId)) : null;
 
         $this->servedHours = 0;
-        $parts = $this->useRollup && !$byClick ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone) : null;
+        $parts = $this->useRollup && !$byClick && $source === null ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone) : null;
         if ($parts !== null) {
             ['primary' => $primary, 'compare' => $compare, 'cost' => $cost, 'assists' => $assists,
                 'totals' => $totals, 'compareTotals' => $compareTotals] = $parts;
         } else {
-            $primary = $this->creditsBy($userId, $modelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone);
-            $compare = $compareModelId !== null ? $this->creditsBy($userId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone) : null;
-            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone);
-            $assists = $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone);
-            $totals = $this->totals($userId, $modelId, $defaultModelId, $from, $to, $byClick);
-            $compareTotals = $compareModelId !== null ? $this->totals($userId, $compareModelId, $defaultModelId, $from, $to, $byClick) : null;
+            $primary = $this->creditsBy($userId, $modelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone, $source);
+            $compare = $compareModelId !== null ? $this->creditsBy($userId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone, $source) : null;
+            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone, $source);
+            $assists = $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone, $source);
+            $totals = $this->totals($userId, $modelId, $defaultModelId, $from, $to, $byClick, $source);
+            $compareTotals = $compareModelId !== null ? $this->totals($userId, $compareModelId, $defaultModelId, $from, $to, $byClick, $source) : null;
         }
 
         $keys = array_unique(array_merge(array_keys($primary), array_keys($cost), array_keys($assists), array_keys($compare ?? [])));
@@ -292,19 +295,19 @@ final class AttributionReports
     /**
      * @return array<string, array{name: string|null, conversions: string, revenue: string}>
      */
-    private function creditsBy(int $userId, ?int $modelId, int $defaultModelId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone): array
+    private function creditsBy(int $userId, ?int $modelId, int $defaultModelId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone, ?TouchSource $touchSource): array
     {
         $time = $byClick ? 'c.click_time' : 'cr.conv_time';
         [$key, $name, $joins] = self::dimensionSql($groupBy, $time, $timezone);
         [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $time);
-        $latest = LatestVisit::isLatest('c');
+        $counted = self::countedClicks($userId, $touchSource);
 
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue
              FROM $source
              JOIN 202_clicks c ON c.click_id = cr.click_id
              $joins
-             WHERE $where AND $latest
+             WHERE $where AND $counted
              GROUP BY k"
         );
         $this->conn->bind($stmt, $types, $binds);
@@ -373,8 +376,14 @@ final class AttributionReports
         ];
     }
 
+    /** The 202_clicks rows (alias c) a report counts: each click's latest visit, of the source asked for. */
+    private static function countedClicks(int $userId, ?TouchSource $source): string
+    {
+        return LatestVisit::isLatest('c') . ($source !== null ? ' AND ' . $source->sql('c', $userId) : '');
+    }
+
     /** @return array<string, array{name: string|null, clicks: int, cost: string}> */
-    private function costBy(int $userId, string $groupBy, int $from, int $to, ?string $timezone): array
+    private function costBy(int $userId, string $groupBy, int $from, int $to, ?string $timezone, ?TouchSource $touchSource): array
     {
         [$key, $name, $joins] = self::dimensionSql($groupBy, 'c.click_time', $timezone);
         $stmt = $this->conn->prepareRead(
@@ -382,7 +391,7 @@ final class AttributionReports
              FROM 202_clicks c
              $joins
              WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ? AND c.click_bot = 0
-               AND " . LatestVisit::isLatest('c') . "
+               AND " . self::countedClicks($userId, $touchSource) . "
              GROUP BY k"
         );
         $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
@@ -402,18 +411,18 @@ final class AttributionReports
      *
      * @return array<string, array{name: string|null, assists: int}>
      */
-    private function assistsBy(int $userId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone): array
+    private function assistsBy(int $userId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone, ?TouchSource $touchSource): array
     {
         $time = $byClick ? 'c.click_time' : 'jm.conv_time';
         [$key, $name, $joins] = self::dimensionSql($groupBy, $time, $timezone);
-        $latest = LatestVisit::isLatest('c');
+        $counted = self::countedClicks($userId, $touchSource);
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, COUNT(DISTINCT j.conv_id) AS assists
              FROM 202_attribution_journey_meta jm
              JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id AND j.position + 1 < jm.touches
              JOIN 202_clicks c ON c.click_id = j.click_id
              $joins
-             WHERE jm.user_id = ? AND $time >= ? AND $time <= ? AND $latest
+             WHERE jm.user_id = ? AND $time >= ? AND $time <= ? AND $counted
              GROUP BY k"
         );
         $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
@@ -432,14 +441,16 @@ final class AttributionReports
      *
      * @return array{conversions: int, attributed_conversions: string, attributed_revenue: string}
      */
-    private function totals(int $userId, ?int $modelId, int $defaultModelId, int $from, int $to, bool $byClick = false): array
+    private function totals(int $userId, ?int $modelId, int $defaultModelId, int $from, int $to, bool $byClick, ?TouchSource $touchSource): array
     {
         [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $byClick ? 'c.click_time' : 'cr.conv_time');
-        $clicks = $byClick ? 'JOIN 202_clicks c ON c.click_id = cr.click_id' : '';
-        $latest = $byClick ? ' AND ' . LatestVisit::isLatest('c') : '';
+        // The conversion cohort reads no click unless a source narrows it.
+        $readsClicks = $byClick || $touchSource !== null;
+        $clicks = $readsClicks ? 'JOIN 202_clicks c ON c.click_id = cr.click_id' : '';
+        $counted = $readsClicks ? ' AND ' . self::countedClicks($userId, $touchSource) : '';
         $stmt = $this->conn->prepareRead(
             "SELECT COUNT(DISTINCT cr.conv_id) AS conversions, COALESCE(SUM(cr.credit), 0) AS credit, COALESCE(SUM(cr.revenue), 0) AS revenue
-             FROM $source $clicks WHERE $where$latest"
+             FROM $source $clicks WHERE $where$counted"
         );
         $this->conn->bind($stmt, $types, $binds);
         $r = $this->conn->fetchOne($stmt) ?? [];
@@ -765,6 +776,50 @@ final class AttributionReports
             'identified' => (int) $r['identified'] === 1,
             'truncated' => (int) $r['truncated'] === 1,
             ...CountedAmount::fields($this->conn, $r),
+            'campaign_name' => $r['aff_campaign_name'] !== null ? (string) $r['aff_campaign_name'] : null,
+        ], $this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * The conversions in range, newest first, with their journeys' shape;
+     * with a source, those with a click from it anywhere in the journey, and
+     * of each how many clicks were its and whether the converting one was.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function journeysTouchedBy(int $userId, ?TouchSource $source, int $from, int $to, int $limit, int $offset = 0): array
+    {
+        $touch = '';
+        $columns = '';
+        if ($source !== null) {
+            // DISTINCT: two visits in one second are both the latest, and the touch is one.
+            $touched = 'FROM 202_attribution_journeys j JOIN 202_clicks c ON c.click_id = j.click_id
+                WHERE j.conv_id = jm.conv_id AND c.user_id = jm.user_id AND ' . self::countedClicks($userId, $source);
+            $touch = "AND EXISTS (SELECT 1 $touched)";
+            $columns = ", (SELECT COUNT(DISTINCT j.position) $touched) AS source_touches,
+                EXISTS (SELECT 1 $touched AND j.position + 1 = jm.touches) AS source_converted";
+        }
+        $stmt = $this->conn->prepareRead(
+            "SELECT jm.conv_id, jm.conv_time, jm.touches, jm.identified, jm.truncated, cl.click_payout,
+                    cl.payable, cl.deleted, cl.superseded_reason, cl.reverses_conv_id,
+                    ac.aff_campaign_id, ac.aff_campaign_name$columns
+             FROM 202_attribution_journey_meta jm
+             JOIN 202_conversion_logs cl ON cl.conv_id = jm.conv_id AND cl.user_id = jm.user_id
+             LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id
+             WHERE jm.user_id = ? AND jm.conv_time >= ? AND jm.conv_time <= ? $touch
+             ORDER BY jm.conv_time DESC, jm.conv_id DESC LIMIT ? OFFSET ?"
+        );
+        $this->conn->bind($stmt, 'iiiii', [$userId, $from, $to, $limit, $offset]);
+
+        return array_map(fn (array $r): array => [
+            'conv_id' => (int) $r['conv_id'],
+            'conv_time' => (int) $r['conv_time'],
+            'touches' => (int) $r['touches'],
+            ...($source !== null ? ['source_touches' => (int) $r['source_touches'], 'source_converted' => (int) $r['source_converted'] === 1] : []),
+            'identified' => (int) $r['identified'] === 1,
+            'truncated' => (int) $r['truncated'] === 1,
+            ...CountedAmount::fields($this->conn, $r),
+            'campaign_id' => $r['aff_campaign_id'] !== null ? (int) $r['aff_campaign_id'] : null,
             'campaign_name' => $r['aff_campaign_name'] !== null ? (string) $r['aff_campaign_name'] : null,
         ], $this->conn->fetchAll($stmt));
     }
