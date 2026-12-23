@@ -1186,8 +1186,9 @@ func init() {
 	reportBreakevenCmd.Flags().StringP("offset", "o", "", "Rows to skip")
 	reportCmd.AddCommand(reportBreakevenCmd)
 
-	losers := triageCmd("losers", "Rows to CUT: over-bid keywords/geos and zero-conversion spend; rows that start sales come back as TEST", false)
+	losers := triageCmd("losers", "Rows to CUT by last click: only zero-conversion spend unless --payout or --max-cpc; rows that start sales come back as TEST", false)
 	losers.Long = "Rows to CUT from the classic (last-click) report: zero conversions with spend, or CPC above break-even.\n" +
+		"To compare first with last touch, use `p202 attribution breakdown --compare-model first_touch`.\n" +
 		"Break-even is --max-cpc, or a payout × the row's own conversions per click: --payout (your revenue per conversion) or\n" +
 		"the payout of --aff-campaign-id (a payout that cannot be read fails the command). Without one, only\n" +
 		"zero-conversion spend is CUT: a row that sells at a loss is WATCH and isn't listed. --payout doesn't filter the report, so the attribution check below still runs, and it\n" +
@@ -1198,7 +1199,7 @@ func init() {
 		"starts sales comes back as TEST, with its first-touch ROI and assists: it pays for itself as a first click\n" +
 		"(first-touch ROI 0% or better), or it had a click in at least --min-assists sales (default 1) that another row\n" +
 		"closed. Cutting it on last-click numbers would likely lose those sales, so test a cut on part of its traffic first.\n\n" +
-		"The check runs for campaign, ppc_account (traffic source), landing_page, keyword and country. ROI comes from the\n" +
+		"The check runs for campaign, ppc_account (traffic source account), landing_page, keyword and country. ROI comes from the\n" +
 		"first active First touch model (or --first-touch-model); without one, rows are checked on assists only. It needs\n" +
 		"an attribution:read key; when it can't run, the command still lists the classic losers and says why on stderr.\n" +
 		"A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off: the\n" +
@@ -1229,7 +1230,7 @@ func init() {
 		"and range. A row that loses money under first touch comes back as CLOSER, with its first-touch ROI and assists:\n" +
 		"last-click credits it with sales other rows started (retargeting, brand search and email often look like this),\n" +
 		"so more budget won't bring more new buyers. Check what feeds it before scaling.\n\n" +
-		"The check runs for campaign, ppc_account (traffic source), landing_page, keyword and country, and needs a First\n" +
+		"The check runs for campaign, ppc_account (traffic source account), landing_page, keyword and country, and needs a First\n" +
 		"touch model (the first active one, or --first-touch-model) and an attribution:read key. When it can't run, the\n" +
 		"classic winners are still listed with the reason on stderr. A filter other than the breakdown itself (an entity\n" +
 		"id, --keyword, --show, ...) turns it off; --no-attribution-check does too.\n\n" +
@@ -1243,9 +1244,9 @@ func init() {
 		c.Flags().Float64("payout", 0, "Revenue per conversion, e.g. your average order value: each row's break-even CPC is this × its conversions per click, and its profit at this payout (payout_net; total_net stays the breakdown's) and first-touch ROI value each sale at this. Unlike --aff-campaign-id it doesn't filter the report, so the attribution check still runs")
 		reportCmd.AddCommand(c)
 	}
-	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (default: the first active First touch model)")
+	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (from `p202 attribution model list`; default: the first active First touch model)")
 	losers.Flags().Bool("no-attribution-check", false, "List classic last-click losers only, without the first-touch starter check")
-	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")
+	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (from `p202 attribution model list`; default: the first active First touch model)")
 	winners.Flags().Bool("no-attribution-check", false, "List classic last-click winners only, without the first-touch closer check")
 	losers.Flags().Int64("min-assists", 1, "A CUT row with at least this many assisted sales comes back as TEST (0 turns the assists rule off)")
 	losers.Flags().Int64("min-sure", 90, "List only rows at least this % sure to lose money (0 to 99; 0: all)")
