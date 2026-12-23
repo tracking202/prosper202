@@ -138,6 +138,25 @@ final class AuditChainIntegrationTest extends TestCase
         self::assertTrue($log->verify()['intact']);
     }
 
+    public function testSealersThatAllFindNoStateRowDoNotDeadlock(): void
+    {
+        $script = 'require "vendor/autoload.php"; mysqli_report(MYSQLI_REPORT_STRICT);'
+            . '$db = new mysqli(getenv("P202_TEST_DB_HOST"), getenv("P202_TEST_DB_USER"), getenv("P202_TEST_DB_PASS"), getenv("P202_TEST_DB_NAME"), (int) getenv("P202_TEST_DB_PORT"));'
+            . '$log = new Prosper202\Audit\AuditLog(new Prosper202\Database\Connection($db)); time_sleep_until((float) $argv[1]); $log->seal(time() + 20);';
+        for ($round = 0; $round < 8; $round++) {
+            self::q('DELETE FROM 202_audit_state');
+            $running = [];
+            $at = (string) (microtime(true) + 0.4);
+            for ($i = 0; $i < 4; $i++) {
+                $running[] = [proc_open([PHP_BINARY, '-r', $script, $at], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2)), $pipes];
+            }
+            foreach ($running as [$proc, $pipes]) {
+                $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+                self::assertSame(0, proc_close($proc), $said);
+            }
+        }
+    }
+
     public function testAnAccountIsAnsweredItsOwnEntriesByCursor(): void
     {
         $log = $this->log(3);
