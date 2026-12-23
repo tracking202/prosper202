@@ -1,7 +1,7 @@
 BINARY := p202
-# Fallback only — the release build overrides this with VERSION from
-# 202-config/version.php (the single source of truth). Keep it in sync.
-VERSION := 1.9.59
+# 202-config/version.php is the single source of truth; the release build passes
+# the same value. A tree without it builds "dev".
+VERSION := $(or $(shell sed -n "s/^.version_string = '\([^']*\)';.*/\1/p" ../202-config/version.php 2>/dev/null),dev)
 BUILD_DIR := dist
 
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
