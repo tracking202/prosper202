@@ -208,7 +208,7 @@ final class ReferralFlowIntegrationTest extends TestCase
         $ledger->run($start + 7260, static fn (): int => $start + 7200);
         self::q('DELETE FROM 202_ledger_records WHERE click_id = 203');
         $api = new ReferralController(self::$db, self::USER);
-        $body = ['merchant' => 'shop.example', 'from' => $start, 'to' => $start + 7200, 'campaign_ids' => [$campaign]];
+        $body = ['merchant' => 'shop.example', 'time_from' => $start, 'time_to' => $start + 7200, 'campaign_ids' => [$campaign]];
 
         $claim = $api->createClaim($body)['data'];
         self::assertSame([1, 1], [$claim['clicks'], $claim['clicks_without_record']], 'the bot is left out and the unrecorded click counted');
@@ -220,7 +220,7 @@ final class ReferralFlowIntegrationTest extends TestCase
         self::assertSame(2, $api->createClaim($body + ['include_excluded' => true])['data']['clicks']);
         self::assertNull((new \Prosper202\Referral\Claims($this->conn, $this->keys))->get(self::OTHER, $claim['claim_id']));
 
-        foreach (['campaign_ids' => ['campaign_ids' => [$foreign]], 'merchant' => ['merchant' => 'https://shop.example'], 'to' => ['to' => time()]] as $field => $change) {
+        foreach (['campaign_ids' => ['campaign_ids' => [$foreign]], 'merchant' => ['merchant' => 'https://shop.example'], 'time_to' => ['time_to' => time()]] as $field => $change) {
             try {
                 $api->createClaim($change + $body);
                 self::fail("$field was accepted");

@@ -6,16 +6,22 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
+use Api\V3\Support\StatementHelpers;
+use Api\V3\Support\TimeBound;
 use Prosper202\Agent\Journal;
 use Prosper202\Database\Connection;
 
 /** The agent journal (Prosper202\Agent\Journal), under /reports/journal. */
 final class JournalController
 {
-    private const PARAMS = ['kind', 'status', 'from', 'to', 'q', 'tag', 'subject_type', 'subject_ref', 'agent', 'revenue_state', 'confirm_due', 'limit', 'offset'];
+    use AccountTimezone;
+    use StatementHelpers;
+
+    private const PARAMS = ['kind', 'status', 'time_from', 'time_to', 'q', 'tag', 'subject_type', 'subject_ref', 'agent', 'revenue_state', 'confirm_due', 'limit', 'offset'];
     private const EXPORT_PAGE = 1000;
     private const SUBJECT_TYPE = '/\A[a-z][a-z0-9_-]*\z/D';
     /** The most characters each text takes. */
@@ -28,7 +34,7 @@ final class JournalController
 
     private readonly Journal $journal;
 
-    public function __construct(\mysqli $db, private readonly int $userId)
+    public function __construct(private readonly \mysqli $db, private readonly int $userId)
     {
         $this->journal = new Journal(new Connection($db));
     }
@@ -56,11 +62,8 @@ final class JournalController
             throw new ValidationException('Invalid subject_type', ['subject_type' => 'must be a lower-case word, such as campaign']);
         }
         self::oneOf($filter, 'revenue_state', [Journal::PROVISIONAL, Journal::CONFIRMED]);
-        foreach (['from', 'to'] as $end) {
-            if (array_key_exists($end, $params)) {
-                $filter[$end] = QueryInt::required($params, $end, 0, 4294967295, 'a Unix time');
-            }
-        }
+        [$from, $to] = TimeBound::window($params, fn (): string => $this->accountTimezone());
+        $filter += array_filter(['from' => $from, 'to' => $to], static fn (?int $at): bool => $at !== null);
         if (RequestFlag::param($params, 'confirm_due', false)) {
             $filter['confirm_due'] = time();
         }
@@ -172,6 +175,9 @@ final class JournalController
         PayloadKeys::refuse(PayloadKeys::valueListErrors($payload, 'tags', 'tags', static fn (mixed $tag): ?string
             => is_string($tag) && preg_match('/\A[^\s"\\\\](?:[^"\\\\\p{Cc}]{0,38}[^\s"\\\\])?\z/u', $tag) === 1 ? null : 'must be text of 1 to 40 characters without quotes or backslashes'));
         $errors = [];
+        if (is_string($payload['occurred_at'] ?? null)) {
+            $payload['occurred_at'] = TimeBound::parse($payload, 'occurred_at', fn (): string => $this->accountTimezone());
+        }
         if (count($payload['tags'] ?? []) > 20) {
             $errors['tags'] = 'must list at most 20';
         }

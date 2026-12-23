@@ -54,7 +54,7 @@ final class JournalIntegrationTest extends TestCase
         self::assertSame($now + 13 * self::DAY, $experiment['ends_at']);
         self::assertSame([$experiment['id'], $change['id'], $proposal['id']], $this->ids([]));
         self::assertSame([$proposal['id']], $this->ids(['status' => 'proposed']));
-        self::assertSame([$change['id']], $this->ids(['from' => (string) ($now - 2 * self::DAY - 5), 'to' => (string) ($now - self::DAY - 5)]));
+        self::assertSame([$change['id']], $this->ids(['time_from' => (string) ($now - 2 * self::DAY - 5), 'time_to' => (string) ($now - self::DAY - 5)]));
         self::assertSame([$change['id'], $proposal['id']], $this->ids(['q' => 'BUDGET']));
         self::assertSame([$proposal['id']], $this->ids(['q' => 'budget lisbon']), 'every word must be there');
         self::assertSame([$proposal['id']], $this->ids(['tag' => 'pt']));

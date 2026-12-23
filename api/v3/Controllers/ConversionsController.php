@@ -22,6 +22,7 @@ use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Referral\ReferralIdentity;
 
 class ConversionsController
 {
@@ -96,7 +97,7 @@ class ConversionsController
         // (CLAUDE.md #4).
         $errors = [];
         if (array_key_exists('click_id', $params)) {
-            $clickId = self::positiveId($params['click_id']);
+            $clickId = self::positiveId($params['click_id']) ?? ReferralIdentity::clickIdOf($params['click_id']);
             if ($clickId === null) {
                 $errors['click_id'] = 'Must be a positive integer click id (see `p202 click list`)';
             } else {
@@ -451,6 +452,8 @@ class ConversionsController
         );
         // Read strictly: (int) made "12abc" click 12 and "abc" no click, and
         // a conv_time of "2026-10-07" the 2026th second of 1970.
+        // A network's report returns what the offer link sent, which may be this install's referral token.
+        $payload['click_id'] = ReferralIdentity::clickIdOf($payload['click_id'] ?? null) ?? $payload['click_id'] ?? null;
         $clickId = QueryInt::required($payload, 'click_id', 1, PHP_INT_MAX, 'the click the conversion is recorded on');
 
         $data = [

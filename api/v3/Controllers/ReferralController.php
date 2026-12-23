@@ -7,8 +7,11 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\StatementHelpers;
+use Api\V3\Support\TimeBound;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Click\ClickRef;
 use Prosper202\Click\TrackingDomain;
@@ -34,16 +37,19 @@ use Prosper202\Referral\RemoteJson;
  */
 final class ReferralController
 {
+    use AccountTimezone;
+    use StatementHelpers;
+
     private const ACCOUNT_KEYS = ['emit_token'];
     private const INSTALL_KEYS = ['ledger_enabled', 'witness_url', 'witness_public_key', 'registry_open', 'registry_url'];
-    private const CLAIM_KEYS = ['merchant', 'from', 'to', 'campaign_ids', 'include_excluded'];
+    private const CLAIM_KEYS = ['merchant', 'time_from', 'time_to', 'campaign_ids', 'include_excluded'];
     private const MAX_CAMPAIGNS = 100;
 
     private readonly Connection $conn;
     private readonly ReferralKeys $keys;
     private readonly ReferralSettings $settings;
 
-    public function __construct(\mysqli $db, private readonly int $userId)
+    public function __construct(private readonly \mysqli $db, private readonly int $userId)
     {
         $this->conn = new Connection($db);
         $this->keys = new ReferralKeys($this->conn);
@@ -226,16 +232,14 @@ final class ReferralController
         if (!is_string($merchant) || !MerchantDomain::isOne($merchant)) {
             $errors['merchant'] = 'must be the merchant\'s lower-case domain, such as shop.example';
         }
-        foreach (['from', 'to'] as $end) {
-            if (!is_int($payload[$end] ?? null) || $payload[$end] < 0) {
-                $errors[$end] = 'must be a Unix time';
+        [$from, $to] = TimeBound::window($payload, fn (): string => $this->accountTimezone());
+        foreach (['time_from' => $from, 'time_to' => $to] as $end => $at) {
+            if ($at === null) {
+                $errors[$end] = 'is required: the period the clicks were sent in';
             }
         }
-        if ($errors === [] && $payload['from'] > $payload['to']) {
-            $errors['from'] = 'must not be after to';
-        }
-        if ($errors === [] && $payload['to'] > $now - Claims::SETTLE) {
-            $errors['to'] = 'must be at least ' . intdiv(Claims::SETTLE, 60) . ' minutes ago: newer clicks may not be in the ledger yet';
+        if ($to !== null && $to > $now - Claims::SETTLE) {
+            $errors['time_to'] = 'must be at least ' . intdiv(Claims::SETTLE, 60) . ' minutes ago: newer clicks may not be in the ledger yet';
         }
         $errors += PayloadKeys::valueListErrors($payload, 'campaign_ids', 'a campaign id', static fn (mixed $id): ?string
             => is_int($id) && $id > 0 ? null : 'must be a campaign id');
@@ -252,7 +256,7 @@ final class ReferralController
         $claims = new Claims($this->conn, $this->keys);
         try {
             $made = $claims->issue(
-                $this->userId, $merchant, $payload['from'], $payload['to'], $campaigns, $payload['include_excluded'] ?? false, $now
+                $this->userId, $merchant, $from, $to, $campaigns, $payload['include_excluded'] ?? false, $now
             );
         } catch (InvalidDocument $e) {
             throw new ValidationException('The claim was not signed', [$e->field => $e->getMessage()], $e);

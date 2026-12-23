@@ -46,7 +46,7 @@ final class Claims
         $this->conn->bind($stmt, 'iii' . str_repeat('i', count($campaignIds)), [$userId, $from, $to, ...$campaignIds]);
         $rows = $this->conn->fetchAll($stmt);
         if (count($rows) > self::MAX_CLICKS) {
-            throw new InvalidDocument('to', 'the period holds more than ' . self::MAX_CLICKS . ' clicks; sign it in shorter periods');
+            throw new InvalidDocument('time_to', 'the period holds more than ' . self::MAX_CLICKS . ' clicks; sign it in shorter periods');
         }
         $referrerId = $this->keys->ensure('api', $now);
         $clicks = [];
@@ -68,7 +68,7 @@ final class Claims
         }
         $without = count(array_filter($rows, static fn (array $row): bool => $row['commitment'] === null));
         if ($clicks === []) {
-            throw new InvalidDocument('from', $without > 0
+            throw new InvalidDocument('time_from', $without > 0
                 ? 'none of the period\'s ' . $without . ' clicks has a ledger record, so there is nothing to sign'
                 : 'the campaigns sent no clicks in the period');
         }
