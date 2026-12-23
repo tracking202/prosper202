@@ -196,12 +196,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
         // predecessor had already announced the outcome at that destination:
         // the destination has heard it although this row's reached never
         // went out.
-        $stmt = $this->conn->prepareWrite(
-            "SELECT notification_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
-             WHERE user_id = ? AND conv_id = ? AND kind IN ('reached', 'correction') ORDER BY notification_id FOR UPDATE"
-        );
-        $this->conn->bind($stmt, 'ii', [$userId, $oldConvId]);
-        $old = $this->conn->fetchAll($stmt);
+        $old = array_values(array_filter(
+            $this->lockConversionNotifications($oldConvId),
+            static fn (array $row): bool => (int) $row['user_id'] === $userId
+                && in_array($row['kind'], [self::KIND_REACHED, self::KIND_CORRECTION], true)
+        ));
         if ($old === []) {
             return;
         }
@@ -230,17 +229,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 // replacement's own "reached" there would count it twice
                 // upstream. Only there — a destination the replaced row never
                 // reached still gets the replacement's.
-                $cancel = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending SET status = 'cancelled', last_error = ?
-                     WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = 'reached' AND status = 'pending' AND attempts = 0"
-                );
-                $this->conn->bind($cancel, 'siii', [
-                    'conversion ' . $oldConvId . ' already announced this outcome here; a correction is recorded instead',
+                $this->cancelUnsentReached(
                     $newConvId,
                     $pixelId,
                     $destination,
-                ]);
-                $this->conn->executeUpdate($cancel);
+                    'conversion ' . $oldConvId . ' already announced this outcome here; a correction is recorded instead'
+                );
             }
             $this->amend(
                 $userId,
@@ -732,13 +726,52 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     private function openRetractions(int $convId): array
     {
-        $stmt = $this->conn->prepareWrite(
-            "SELECT pixel_id, destination, kind, status FROM 202_notification_pending
-             WHERE conv_id = ? AND kind IN ('retraction', 'correction') ORDER BY notification_id FOR UPDATE"
-        );
-        $this->conn->bind($stmt, 'i', [$convId]);
+        return self::standingRetractions(array_values(array_filter(
+            $this->lockConversionNotifications($convId),
+            static fn (array $row): bool => in_array($row['kind'], [self::KIND_RETRACTION, self::KIND_CORRECTION], true)
+        )));
+    }
 
-        return self::standingRetractions($this->conn->fetchAll($stmt));
+    /** Cancel the conversion's own announcement at one destination, when it has not been tried yet. */
+    private function cancelUnsentReached(int $convId, int $pixelId, int $destination, string $note): void
+    {
+        foreach ($this->lockConversionNotifications($convId) as $row) {
+            if (
+                (int) $row['pixel_id'] === $pixelId && (int) $row['destination'] === $destination
+                && $row['kind'] === self::KIND_REACHED && $row['status'] === 'pending' && (int) $row['attempts'] === 0
+            ) {
+                $this->setStatus((int) $row['notification_id'], 'cancelled', $note);
+            }
+        }
+    }
+
+    /**
+     * A conversion's notifications, in id order and locked by their ids. A
+     * locking read by conversion also locks the gaps beside its rows, where
+     * other conversions' notifications go (CLAUDE.md #36). The look for the
+     * ids misses none: they are added only under the lock on the
+     * conversion's click or install, which the caller holds.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function lockConversionNotifications(int $convId): array
+    {
+        $find = $this->conn->prepareWrite('SELECT notification_id FROM 202_notification_pending WHERE conv_id = ? ORDER BY notification_id');
+        $this->conn->bind($find, 'i', [$convId]);
+        $rows = [];
+        foreach ($this->conn->fetchAll($find) as $found) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT notification_id, user_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
+                 WHERE notification_id = ? AND conv_id = ? FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'ii', [(int) $found['notification_id'], $convId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row !== null) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -783,14 +816,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     public function onRevived(int $userId, int $convId): void
     {
-        $stmt = $this->conn->prepareWrite(
-            'SELECT notification_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
-             WHERE conv_id = ? ORDER BY notification_id FOR UPDATE'
-        );
-        $this->conn->bind($stmt, 'i', [$convId]);
         /** @var array<string, array{pixel: int, destination: int, reached: array<string, mixed>|null, retraction: array<string, mixed>|null, corrected: bool}> $at */
         $at = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($this->lockConversionNotifications($convId) as $row) {
             $key = (int) $row['pixel_id'] . ':' . (int) $row['destination'];
             $at[$key] ??= ['pixel' => (int) $row['pixel_id'], 'destination' => (int) $row['destination'], 'reached' => null, 'retraction' => null, 'corrected' => false];
             $kind = (string) $row['kind'];
@@ -911,12 +939,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
             if ((int) ($this->conn->fetchOne($has)['n'] ?? 0) > 0) {
                 continue;
             }
-            $cancel = $this->conn->prepareWrite(
-                "UPDATE 202_notification_pending SET status = 'cancelled', last_error = ?
-                 WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = 'reached' AND status = 'pending' AND attempts = 0"
-            );
-            $this->conn->bind($cancel, 'siii', [$note, $newConvId, $d['pixel'], $d['destination']]);
-            $this->conn->executeUpdate($cancel);
+            $this->cancelUnsentReached($newConvId, $d['pixel'], $d['destination'], $note);
             // A retraction-only history (its reached cancelled, a correction
             // suppressed) still names the row the network heard of.
             [$lastConv, $retracted] = $d['last'] ?? [$priorConvIds[0], false];

@@ -365,9 +365,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_messaging_events | id = ? #2' => 'the messaging sync\'s outcome of an event it read for this service\'s account to send',
         ],
         '202-config/Notifications/NotificationOutbox.php' => [
-            'no user_id tie | 202_notification_pending | conv_id = ? AND pixel_id = ? AND destination = ? AND kind = \'reached\' AND status = \'pending\' AND attempts = 0' => 'notifications of a conversion its caller holds under the click lock for the account (onReplaced(userId, …)), read just above by conv_id',
             'no user_id tie | 202_notification_pending | notification_id = ? AND status = \'cancelled\' AND attempts = 0' => 'a notification read just above for the revived conversion, which its caller holds under the click lock',
-            'no user_id tie | 202_notification_pending | conv_id = ? AND pixel_id = ? AND destination = ? AND kind = \'reached\' AND status = \'pending\' AND attempts = 0 #2' => 'notifications of a conversion its caller holds under the click lock for the account, read just above by conv_id',
             'no user_id tie | 202_notification_pending | notification_id = ?' => 'a notification read just above for a conversion its caller holds under the click lock',
         ],
         '202-config/OfflineConversion/FeedStore.php' => [
@@ -459,7 +457,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 133;
+    private const REVIEWED_CEILING = 131;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
