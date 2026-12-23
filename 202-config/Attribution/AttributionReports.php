@@ -318,21 +318,21 @@ final class AttributionReports
         $time = $byClick ? 'c.click_time' : 'cr.conv_time';
         [$key, $name, $joins] = self::dimensionSql($groupBy, $time, $timezone);
         [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $time);
-        $click = '202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id AND ' . LatestVisit::isLatest('c');
-        $counted = $byClick ? "JOIN $click" : '';
+        $counted = $byClick ? 'JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id' : '';
+        $andLatest = $byClick ? ' AND ' . LatestVisit::isLatest('c') : '';
 
         $stmt = $this->conn->prepareRead(
             "SELECT c.click_id IS NULL AS gone, COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, cl.currency AS currency,
                     SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue, NULL AS cnt
              FROM $source
-             LEFT JOIN $click
+             LEFT JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
              $joins
-             WHERE $where
+             WHERE $where AND " . LatestVisit::isLatest('c') . "
              GROUP BY gone, k, cl.currency
              UNION ALL
              SELECT NULL, NULL, NULL, NULL, NULL, NULL, COUNT(DISTINCT cr.conv_id)
              FROM $source $counted
-             WHERE $where"
+             WHERE $where$andLatest"
         );
         $this->conn->bind($stmt, $types . $types, [...$binds, ...$binds]);
 

@@ -2,3 +2,5 @@
 -- New: GET /attribution/reports/breakdown rows and totals carry currency, and other_currencies ({currency, attributed_conversions, attributed_revenue}) when they earned in others (compare_other_currencies under the comparison model); GET /attribution/reports/journeys and /attribution/conversions/{id}/journey state each conversion's currency.
 -- Changed: An attribution export ends with a currency column, and a row that earned in another currency is followed by a line for it.
 app: Fixed: Attribution no longer adds credited revenue recorded in different currencies.
+-- Changed: p202 attribution breakdown says when revenue was also credited in other currencies and how much. p202 report winners and losers do not judge a row whose attribution is in two currencies (attribution_checked false, with a note): with no ROI it was read as having no cost, so losers said cut for a row credited USD 300.
+-- Fixed: The attribution report leaves out a credit whose click or conversion is another account's.
