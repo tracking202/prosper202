@@ -312,7 +312,7 @@ $accountShownColumns = [
     'profile' => $canPersonal
         ? ['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_pref_referer_data',
             'user_pref_dynamic_bid', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params',
-            'user_pref_cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']
+            'user_pref_fast_postbacks', 'user_pref_cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']
         : ['user_email'],
     'account_currency' => ['user_account_currency'],
     'consent' => [
@@ -364,6 +364,9 @@ $privacyChoices = ['disabled' => 'Disabled', 'eu' => 'Enabled for European Traff
 $privacyHelp = 'Which visitors get no tracking cookies and a masked address. European traffic is anyone'
     . ' the location lookup does not place outside Europe.';
 $sameIpChoices = ['0' => 'Off: only a subid or a cookie finds the click', '1' => 'On: guess the click from the IP address'];
+$fastPostbackChoices = ['0' => 'After its conversion is recorded', '1' => 'At once, and record it right after'];
+$fastPostbackHelp = 'At once: a network\'s postback (pb.php, gpb.php) is checked, kept and answered, then recorded. A server that'
+    . ' cannot work after an answer records it with the next cron run, about a minute later. Setup › Inbound Log shows any that failed.';
 $sameIpHelp = 'When a pixel names no click, credit your latest click from the visitor\'s IP address in the last 30'
     . ' days. A guess: on iPhones (iCloud Private Relay) and mobile networks many visitors share an address. Never'
     . ' for a visitor your privacy setting holds back. Conversions it finds read Same IP.';
@@ -518,7 +521,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			if (!array_key_exists((string)($_POST['user_pref_same_ip_fallback'] ?? ''), $sameIpChoices)) {
 				$error['user_pref_same_ip_fallback'] = 'Choose whether a pixel may guess the click from the IP address.';
 			}
-            // Only when the form sent it: a page loaded before the field existed clears nothing.
+            // These two only when the form sent them: a page loaded before the field existed changes nothing.
+            if (isset($_POST['user_pref_fast_postbacks'])
+                && (!is_string($_POST['user_pref_fast_postbacks']) || !isset($fastPostbackChoices[$_POST['user_pref_fast_postbacks']]))) {
+                $error['user_pref_fast_postbacks'] = 'Choose when a postback is answered.';
+            }
             $clickIdParams = null;
             if (isset($_POST['user_pref_click_id_params'])) {
                 try {
@@ -571,6 +578,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				];
                 if ($clickIdParams !== null) {
                     $prefSet['user_pref_click_id_params'] = $clickIdParams;
+                }
+                if (isset($_POST['user_pref_fast_postbacks'])) {
+                    $prefSet['user_pref_fast_postbacks'] = $_POST['user_pref_fast_postbacks'] === '1' ? 1 : 0;
                 }
 
 				// The account row and the preferences row are one save: both
@@ -715,7 +725,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			$pageFlashes[] = ['kind' => 'bad', 'text' => $consentRefused];
 		}
 		$profileErrors = $error;
-		foreach (['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain'] as $profileField) {
+		foreach (['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain'] as $profileField) {
 			if (isset($_POST[$profileField])) {
 				$profileForm[$profileField] = (string)$_POST[$profileField];
 			}
@@ -1307,7 +1317,7 @@ if (!\Prosper202\Report\AccountZone::isZone($currentTimezone)) {
 	array_unshift($timezoneOptions, $currentTimezone);
 }
 
-$profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
+$profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
 
 template_top('Personal Settings');
 ?>
@@ -1468,6 +1478,14 @@ echo p202_account_render_flashes($extraFlashes);
                                         echo p202_account_field_error($profileErrors, 'user_pref_click_id_params');
                                         ?>
                                     </div>
+									<div class="col-md-6">
+										<label class="form-label" for="user_pref_fast_postbacks">Answer postbacks</label>
+										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_fast_postbacks'); ?>" name="user_pref_fast_postbacks" id="user_pref_fast_postbacks">
+											<?php echo $renderOptions($fastPostbackChoices, $profileValue('user_pref_fast_postbacks', 'user_pref_fast_postbacks')); ?>
+										</select>
+										<div class="form-text"><?php echo $e($fastPostbackHelp); ?></div>
+										<?php echo p202_account_field_error($profileErrors, 'user_pref_fast_postbacks'); ?>
+									</div>
 									<div class="col-md-6">
 										<label class="form-label" for="cloak_referer">Cloaked referer</label>
 										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'cloak_referer'); ?>" name="cloak_referer" id="cloak_referer">

@@ -765,6 +765,13 @@ try {
             $r->post('/inbound-log/{id}/record', fn($ctx) => (new \Api\V3\Controllers\InboundLogController($db, $actorUserId, false))
                 ->recordNow(PathId::of($ctx)));
         }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }, $updateSection]);
+        // The postbacks answered before they were recorded: seen and tried again as the log's are.
+        $router->group('/conversions', function (Router $r) use ($db, $actorUserId, $queryParams) {
+            $r->get('/postback-queue', fn() => (new \Api\V3\Controllers\PostbackQueueController($db, $actorUserId))->show($queryParams));
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }]);
+        $router->group('/conversions', function (Router $r) use ($db, $actorUserId, $payload) {
+            $r->post('/postback-queue/retry', fn() => (new \Api\V3\Controllers\PostbackQueueController($db, $actorUserId))->retry($payload));
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }, $updateSection]);
         // The Shopify refunds Setup › Inbound Log lists above the log, asked
         // as the page asks (RefundAccess): seen by a Setup role or the role
         // that runs the Shopify connection on Account › API Integrations;

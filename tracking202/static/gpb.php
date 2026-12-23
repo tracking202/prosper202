@@ -174,9 +174,9 @@ if ($webEvent !== null && $webEvent['status'] !== 'no_goals') {
 $eventName = $webEvent['event_name'] ?? null;
 
 $reversal = p202ExtractReversal($request);
+$pixelTypes = [];
 try {
-	$conversionResult = p202RecordConversion(
-		$db,
+	$recording = [
 		[
 			'click_id'        => (int) $mysql['click_id'],
             'expected_campaign_id' => $legacyPurLink['campaign_id'] ?? null,
@@ -210,7 +210,14 @@ try {
 		p202ExtractItems($request),
         $signedPurLinkValue,
         $purLinkKey,
-	);
+	];
+	// A new conversion is answered by the account's pixels alone. A browser pixel carries the
+	// recorded amount, so a click whose traffic source has one is recorded before the answer.
+	$receiptId = p202AcceptPostback($db, 'gpb', $recording, $request, static function () use ($db, $mysql, &$pixelTypes): bool {
+		$pixelTypes = p202TrafficSourcePixelTypes($db, (int) $mysql['ppc_account_id']);
+		return $pixelTypes === [] || $pixelTypes === [4];
+	});
+	$conversionResult = $receiptId === null ? p202RecordConversion($db, ...$recording) : null;
 } catch (\Prosper202\Conversion\PurLinkCampaignChanged $campaignError) {
     p202RespondJsonError(404, 'SubID no longer matches the campaign');
 } catch (\Prosper202\Conversion\Ledger\AmountOutOfRange $amountError) {
@@ -227,6 +234,13 @@ try {
 	// unrecorded conversion as accepted and drop it for good.
 	error_log('gpb: conversion recording failed for click ' . $mysql['click_id'] . ': ' . $conversionError->getMessage());
 	p202RespondJsonError(500, 'Failed to record conversion');
+}
+if ($receiptId !== null) {
+	if ($pixelTypes === [4]) {
+		p202AnswerPostbackSuccessful();
+	}
+	p202WorkPostbacksAfterAnswer($db, (int) $cvar_sql_row['user_id'], $receiptId);
+	exit;
 }
 $conversionId = $conversionResult['conv_id'];
 if ($conversionId > 0) {
@@ -276,8 +290,7 @@ if ($newlyRecorded && $conversionResult['reverses_conv_id'] === 0 && $mysql['ppc
 	}
 	echo $fired['markup'];
 	if (in_array(4, $fired['types'], true)) {
-		header('Content-Type: application/json');
-		echo json_encode(['error' => false, 'code' => 202, 'msg' => 'Postback successful']);
+		p202AnswerPostbackSuccessful();
 	}
 }
 

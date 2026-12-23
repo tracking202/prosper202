@@ -6216,6 +6216,9 @@ class UPGRADE
             $step_ok = _upgrade_measurement_tables([
                 // The append-only audit log (Prosper202\Audit).
                 ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
+                // Postbacks answered before they are recorded, and the switch for it (usersPref()).
+                \Prosper202\Database\Tables\ConversionTables::postbackQueue(),
+                \Prosper202\Database\Tables\UserTables::usersPref(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

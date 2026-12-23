@@ -280,9 +280,11 @@ final class Connection
     private function fetchFailed(object $stmt, mysqli_result $result): never
     {
         $error = self::text(static fn (): string => $stmt->error, '');
+        $errno = self::number(static fn (): int => $stmt->errno);
         $result->free();
         $stmt->close();
-        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)'));
+        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)')
+            . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
     }
 
     /**
@@ -304,8 +306,11 @@ final class Connection
         $result = $stmt->get_result();
         if (!$result instanceof mysqli_result) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
+            // A lock wait that ends inside a locking read is told here, not by execute().
+            $errno = self::number(static fn (): int => $stmt->errno);
             $stmt->close();
-            throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? $error : '(no result set)'));
+            throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? $error : '(no result set)')
+                . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
         }
         return $result;
     }

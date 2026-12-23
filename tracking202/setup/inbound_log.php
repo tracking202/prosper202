@@ -21,6 +21,7 @@ require_once dirname(__DIR__, 2) . '/202-config/functions-ui-overview.php';
 
 use Api\V3\Controllers\InboundLogController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Conversion\PostbackQueue\PostbackQueue;
 use Prosper202\Http\PostedId;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\InboundReplay;
@@ -66,6 +67,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && array_key_exists('inbound_id', $_PO
 }
 
 $canSettle = RefundAccess::maySettle($hasPermission);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? null) === 'retry_postbacks') {
+    if (!AUTH::check_csrf_token()) {
+        $flash = ['bad', 'That form has expired. Reload the page and try again; nothing was changed.'];
+    } elseif (!$mayRecord) {
+        $flash = ['bad', 'Your role may not record conversions, so nothing was changed.'];
+    } else {
+        try {
+            $again = (new PostbackQueue(new \Prosper202\Database\Connection($db)))->retry($userId, null, time());
+            $flash = [$again > 0 ? 'ok' : 'info', PostbackQueue::retryMessage($again)];
+        } catch (\Throwable $e) {
+            error_log(p202UncaughtLogLine('Setup › Inbound Log: the failed postbacks could not be tried again', $e));
+            $flash = ['bad', 'That could not be done just now, and nothing was changed. If it keeps failing, the server\'s error log says why.'];
+        }
+    }
+    $_SESSION['p202_inbound_log_flash'] = $flash;
+    header('location: ' . $self);
+    die();
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !array_key_exists('inbound_id', $_POST)) {
     $flash = ['bad', 'That form has expired. Reload the page and try again; nothing was changed.'];
@@ -138,6 +158,15 @@ try {
     error_log(p202UncaughtLogLine('Setup › Inbound Log: the Shopify refunds could not be read', $e));
     $errors['shopify_refunds'] = 'The Shopify refunds that are not recorded could not be read just now. If it keeps'
         . ' failing, the server\'s error log says why (an upgrade may be pending).';
+}
+$postbacks = ['waiting' => 0, 'failed' => 0, 'oldest_waiting_at' => null, 'failed_receipts' => []];
+if ($seesLog) {
+    try {
+        $postbacks = (new PostbackQueue(new \Prosper202\Database\Connection($db)))->status($userId, 1);
+    } catch (\Throwable $e) {
+        // The log says what each request got; an upgrade that is pending has no queue.
+        error_log(p202UncaughtLogLine('Setup › Inbound Log: the waiting postbacks could not be read', $e));
+    }
 }
 $older = count($rows) === $limit ? (int) $rows[$limit - 1]['inbound_id'] : null;
 
@@ -230,6 +259,29 @@ if ($recorded !== null) {
     }, $recorded['message']);
 }
 echo p202_setup_error_flashes($errors, ['outcome', 'endpoint', 'search', 'before']);
+if ($postbacks['waiting'] > 0) {
+    $waited = time() - (int) $postbacks['oldest_waiting_at'];
+    echo p202_flash($waited > 600 ? 'bad' : 'info', $postbacks['waiting'] . ($postbacks['waiting'] === 1 ? ' postback is' : ' postbacks are')
+        . ' answered and not recorded yet, the oldest from ' . $when((int) $postbacks['oldest_waiting_at']) . '.'
+        . ($waited > 600 ? ' That is longer than it should take: check that the cron job runs (Account › Settings).' : ''));
+}
+if ($postbacks['failed'] > 0) { ?>
+<div class="alert alert-danger p202-flash" role="alert">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div class="p202-flash__body">
+        <?php echo p202_setup_e($postbacks['failed'] . ($postbacks['failed'] === 1 ? ' postback was' : ' postbacks were')
+            . ' answered and could not be recorded. The last: click ' . ($postbacks['failed_receipts'][0]['click_id'] ?? '?') . ', '
+            . ($postbacks['failed_receipts'][0]['error'] ?? '')); ?>
+        <?php if ($mayRecord) { ?>
+        <form method="post" action="<?php echo p202_setup_e($self); ?>">
+            <?php echo p202_setup_token_field((string) ($_SESSION['token'] ?? '')); ?>
+            <input type="hidden" name="action" value="retry_postbacks">
+            <button type="submit" class="btn btn-sm btn-outline-danger">Try again</button>
+        </form>
+        <?php } ?>
+    </div>
+</div>
+<?php }
 if (isset($filters['click_id'])) {
     echo '<div class="alert alert-info p202-flash" role="status"><i class="bi bi-info-circle"></i><div class="p202-flash__body">'
         . p202_setup_e('Showing the requests for click ' . $filters['click_id'] . '.')

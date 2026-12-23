@@ -3817,6 +3817,121 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /conversions/postback-queue:
+    get:
+      tags: [Conversions]
+      summary: Postbacks answered and not recorded yet, and those that failed
+      description: |
+        The server postbacks (`pb.php`, `gpb.php`) of an account with
+        `user_pref_fast_postbacks` 1, answered once they were checked and
+        kept: how many are not recorded yet, and the newest 50 that used up
+        their tries. Asks for the role's access to the Setup section. It
+        takes no parameters.
+      operationId: getPostbackQueue
+      responses:
+        "200":
+          description: The queue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [enabled, waiting, oldest_waiting_at, failed, failed_receipts]
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: Whether the account's postbacks are answered before they are recorded now
+                      waiting:
+                        type: integer
+                      oldest_waiting_at:
+                        type: integer
+                        nullable: true
+                        description: When the oldest waiting postback came (Unix time); null when none waits
+                      failed:
+                        type: integer
+                      failed_receipts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            receipt_id:
+                              type: integer
+                            endpoint:
+                              type: string
+                              enum: [pb, gpb]
+                            click_id:
+                              type: integer
+                            transaction_id:
+                              type: string
+                              nullable: true
+                            received_at:
+                              type: integer
+                            failed_at:
+                              type: integer
+                            attempts:
+                              type: integer
+                            outcome:
+                              type: string
+                              description: unknown_click, amount_out_of_range or failed
+                            error:
+                              type: string
+                            inbound_id:
+                              type: integer
+                              nullable: true
+                              description: The request's row in the inbound log
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /conversions/postback-queue/retry:
+    post:
+      tags: [Conversions]
+      summary: Try the failed postbacks again
+      description: |
+        Gives the account's failed postbacks their tries back, or the one
+        `receipt_id` names. They are recorded by the next postback or cron
+        run; one that is on file already is recognised and not counted
+        again. Asks for the role's access to the Setup and Update sections.
+      operationId: retryPostbackQueue
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                receipt_id:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          description: How many wait again (0 when none had failed)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [queued, message]
+                    properties:
+                      queued:
+                        type: integer
+                      message:
+                        type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /conversions/shopify-refunds:
     get:
       tags: [Conversions]
@@ -32306,6 +32421,10 @@ components:
           type: string
         user_pref_cloak_referer:
           type: string
+        user_pref_fast_postbacks:
+          type: integer
+          enum: [0, 1]
+          description: Whether a server postback is answered before its conversion is recorded.
         user_pref_same_ip_fallback:
           type: integer
           enum: [0, 1]
@@ -32412,6 +32531,14 @@ components:
           description: >-
             The privacy policy the banner links to, an http:// or https://
             address; "" for no link.
+        user_pref_fast_postbacks:
+          type: integer
+          enum: [0, 1]
+          description: >-
+            1 answers a network's server postback (pb.php, gpb.php) once it is
+            checked and kept, and records its conversion right after; 0, the
+            default, records it before the answer. GET
+            /conversions/postback-queue shows what waits and what failed.
         user_pref_same_ip_fallback:
           type: integer
           enum: [0, 1]

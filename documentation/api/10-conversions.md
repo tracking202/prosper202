@@ -13,6 +13,8 @@ List, inspect, manually create, and delete conversions.
 | `GET` | `/conversions/offline-export/summary` | What that file holds, and why each other conversion is left out |
 | `GET` | `/conversions/inbound-log` | The postbacks, pixels and payment notifications received, and why each was refused ([below](#inbound-log)) |
 | `POST` | `/conversions/inbound-log/{id}/record` | Record the conversion of a refused postback from the log ([below](#inbound-log)) |
+| `GET` | `/conversions/postback-queue` | Postbacks answered and not recorded yet, and those that failed ([below](#answer-postbacks-at-once-user_pref_fast_postbacks)) |
+| `POST` | `/conversions/postback-queue/retry` | Try the failed ones again, or the one `receipt_id` names |
 | `GET` | `/conversions/shopify-refunds` | The Shopify refunds not recorded while their order's sale is ([below](#shopify-refunds-left-to-settle)) |
 | `POST` | `/conversions/shopify-refunds/{id}/record` | Record one as a reversal of its order's sale |
 | `POST` | `/conversions/shopify-refunds/{id}/close` | Close one with nothing recorded |
@@ -270,6 +272,55 @@ a request without it has none. Recording the request later from the log
 keeps its answer (empty is a refusal, none is consent, as at the endpoint);
 a row logged by an earlier version holds `[redacted]` there, which is
 recorded as a refusal.
+
+## Answer postbacks at once (`user_pref_fast_postbacks`)
+
+By default a server postback (`pb.php`, `gpb.php`) is answered after its
+conversion is recorded. With `user_pref_fast_postbacks` at `1` (Personal
+settings › Advanced › **Answer postbacks**, or
+`p202 user prefs update <user_id> --user-pref-fast-postbacks 1`) it is checked,
+kept in the database, answered, and recorded right after. The setting is off
+for every account, new and upgraded, until it is turned on.
+
+**What still waits for the record.** The sender is answered as before, after
+the record, whenever its answer depends on it: a reversal or a negative amount,
+an `event=`, an amount out of range, a PurLink SubID, a request that withholds
+consent, a transaction id already on file, a click that has converted (when
+there is no transaction id), and a click whose traffic source has a browser
+pixel on `gpb.php`. A bad click id, campaign or token is refused before
+anything is kept, with the same status as ever. Pixels and payment platforms
+(ClickBank, JVZoo, PayKickstart, Shopify, Zaxaa) are not changed.
+
+**What differs when it is on.**
+
+- The conversion shows in reports a moment later, dated when the postback came.
+- A repeat that comes before the first one is recorded gets the answer of a new
+  conversion. It is recognised when it is recorded, and counted once.
+- A failure after the answer is not told to the network. It is tried again
+  here, so watch for failed ones.
+- A click re-clicked through a redirector in between credits the later visit.
+
+**When it is recorded.** On PHP-FPM and LiteSpeed, by the same PHP process once
+the network has its answer; at most 3 processes do this at once, and take the
+others' postbacks too. On any other server, by the cron job: usually within a
+minute, longer while a longer cron run is going. If the cron job does not run
+there, nothing is recorded, so leave the setting off.
+
+**Order and failures.** One click's postbacks are recorded in the order they
+came, and before a refund, a pixel or an API conversion on the same click is
+written. A try that fails is made again after 10 seconds, 30 seconds, then 1,
+2, 5, 10 and 30 minutes; after the eighth the postback is failed. It holds back
+only later postbacks of its own click while it is tried. A database outage or
+a lock does not count as the last try until three days have passed. A
+refund that comes while its sale is still not recorded is answered `500`, so
+the network sends it again.
+
+`GET /conversions/postback-queue` says how many wait and since when, and lists
+the newest 50 that failed, with why. Setup › Inbound Log shows the same above
+the log, where a waiting request's outcome is `queued`. `POST
+/conversions/postback-queue/retry` gives the failed ones their tries back. What
+is kept of a request, a buyer's reference and the stored IP address with it, is
+deleted once it is recorded, and after 30 days when it failed.
 
 ## Offline conversion files
 

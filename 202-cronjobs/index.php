@@ -72,6 +72,10 @@ function getDatabaseConnection(): mysqli
 
     $startedAt = time();
 
+    // First, and in every run: on a server that cannot work after its answer
+    // these postbacks wait for this job.
+    RecordWaitingPostbacks();
+
     if (RunSecondsCronjob() == true) {
         if (RunHourlyCronJob() == true) {
             RunDailyCronjob();
@@ -272,6 +276,7 @@ function RunHourlyCronJob()
 
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
+        PruneWaitingPostbacks();
 
         // The audit log's lines past the days an administrator keeps them; none by default.
         PruneAuditLog();
@@ -422,6 +427,28 @@ function RunMoneyLossAlerts(): void
         }
     } catch (\Throwable $e) {
         error_log('Money-loss alerts failed: ' . $e->getMessage());
+    }
+}
+
+function RecordWaitingPostbacks(): void
+{
+    try {
+        $worked = (new \Prosper202\Conversion\PostbackQueue\PostbackWorker(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->drain(20);
+        if ($worked['done'] + $worked['waiting'] + $worked['failed'] > 0) {
+            echo 'Postbacks: ' . $worked['done'] . ' recorded, ' . $worked['waiting'] . ' to try again, ' . $worked['failed'] . ' failed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('The waiting postbacks were not all recorded, the next minute goes on: ' . $e->getMessage());
+    }
+}
+
+function PruneWaitingPostbacks(): void
+{
+    try {
+        (new \Prosper202\Conversion\PostbackQueue\PostbackQueue(new \Prosper202\Database\Connection(getDatabaseConnection())))->prune(time());
+    } catch (\Throwable $e) {
+        error_log('The recorded postbacks\' receipts were not pruned, the next hour tries again: ' . $e->getMessage());
     }
 }
 

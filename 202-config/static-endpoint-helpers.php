@@ -291,6 +291,113 @@ if (!function_exists('p202ConversionMayTrack')) {
     }
 }
 
+if (!function_exists('p202ReleaseSender')) {
+    /** Send the answer and go on without the sender (PHP-FPM, LiteSpeed); false where the server cannot. */
+    function p202ReleaseSender(): bool
+    {
+        if (function_exists('fastcgi_finish_request')) {
+            $released = fastcgi_finish_request();
+        } elseif (function_exists('litespeed_finish_request')) {
+            $released = litespeed_finish_request();
+        } else {
+            return false;
+        }
+        if ($released !== true) {
+            return false;
+        }
+        ignore_user_abort(true);
+
+        return true;
+    }
+}
+
+if (!function_exists('p202AcceptPostback')) {
+    /**
+     * Keep a verified postback to record after its answer, when its account asks
+     * for that (Prosper202\Conversion\PostbackQueue\FastPostbacks) and its answer
+     * does not depend on what the writer finds. The receipt is committed when this
+     * answers its id. Null: record it now, as ever; a failure to keep it is that too.
+     *
+     * @param array<int, mixed> $recording p202RecordConversion()'s arguments after $db
+     * @param array<array-key, mixed> $request
+     * @param (\Closure(): bool)|null $answerIsKnown whether the endpoint can write its answer without the conversion
+     */
+    function p202AcceptPostback(mysqli $db, string $endpoint, array $recording, array $request, ?\Closure $answerIsKnown = null): ?int
+    {
+        try {
+            if (($recording[8] ?? null) !== null || ($recording[9] ?? null) !== null) {
+                return null; // a signed PurLink SubID: its offer decides
+            }
+            $receipt = \Prosper202\Conversion\PostbackQueue\Receipt::of(...[...array_slice($recording, 0, 8), $request]);
+            $conn = new \Prosper202\Database\Connection($db);
+            if ($receipt === null || !\Prosper202\Conversion\PostbackQueue\FastPostbacks::enabledFor($conn, $receipt->userId())
+                || ($answerIsKnown !== null && !$answerIsKnown())) {
+                return null;
+            }
+            $receiptId = (new \Prosper202\Conversion\PostbackQueue\PostbackQueue($conn))->accept($endpoint, $receipt, time());
+            if ($receiptId !== null) {
+                \Prosper202\InboundLog\RequestLog::current()?->queued($receipt->clickId(), $receipt->transactionId);
+            }
+
+            return $receiptId;
+        } catch (\Throwable $e) {
+            error_log($endpoint . ': the postback could not be kept to record later, so it is recorded now: ' . $e->getMessage());
+
+            return null;
+        }
+    }
+
+    /** @return list<int> the kinds of pixel the traffic source account has, each once */
+    function p202TrafficSourcePixelTypes(mysqli $db, int $ppcAccountId): array
+    {
+        if ($ppcAccountId <= 0) {
+            return [];
+        }
+        $conn = new \Prosper202\Database\Connection($db);
+        $stmt = $conn->prepareRead('SELECT DISTINCT pixel_type_id FROM 202_ppc_account_pixels WHERE ppc_account_id = ? ORDER BY pixel_type_id');
+        $conn->bind($stmt, 'i', [$ppcAccountId]);
+
+        return array_map('intval', array_column($conn->fetchAll($stmt), 'pixel_type_id'));
+    }
+
+    /** gpb.php's answer for a new conversion on a traffic source told by a server postback. */
+    function p202AnswerPostbackSuccessful(): void
+    {
+        header('HTTP/1.1 202 Accepted', true, 202);
+        header('Content-Type: application/json');
+        echo json_encode(['error' => false, 'code' => 202, 'msg' => 'Postback successful']);
+    }
+
+    /**
+     * After an accepted postback's answer is written: log the request, and where
+     * the sender can be let go first, record what is due. Elsewhere the cron job does.
+     */
+    function p202WorkPostbacksAfterAnswer(mysqli $db, int $userId, int $receiptId): void
+    {
+        $released = p202ReleaseSender();
+        $conn = new \Prosper202\Database\Connection($db);
+        try {
+            $inboundId = \Prosper202\InboundLog\RequestLog::current()?->write();
+            if ($inboundId !== null) {
+                (new \Prosper202\Conversion\PostbackQueue\PostbackWorker($conn))->logged($userId, $receiptId, $inboundId);
+            }
+        } catch (\Throwable $e) {
+            error_log('Inbound log: receipt ' . $receiptId . ' could not be tied to its request: ' . $e->getMessage());
+        }
+        if (!$released) {
+            return;
+        }
+        try {
+            $recorded = (new \Prosper202\Conversion\PostbackQueue\PostbackWorker($conn))->drainInASlot(20);
+            if ($recorded !== []) {
+                (new \Prosper202\Notifications\NotificationOutbox($conn))->sendDue(20, $recorded, 20);
+            }
+        } catch (\Throwable $e) {
+            error_log('p202 postback queue: receipt ' . $receiptId . ' was left to the cron job: ' . $e->getMessage());
+        }
+    }
+}
+
 if (!function_exists('p202SendQueuedPostbacksAfterAnswer')) {
     /**
      * Send a conversion's queued postbacks once the answer has gone to the
@@ -302,17 +409,9 @@ if (!function_exists('p202SendQueuedPostbacksAfterAnswer')) {
         if ($convId <= 0) {
             return;
         }
-        if (function_exists('fastcgi_finish_request')) {
-            $released = fastcgi_finish_request();
-        } elseif (function_exists('litespeed_finish_request')) {
-            $released = litespeed_finish_request();
-        } else {
+        if (!p202ReleaseSender()) {
             return;
         }
-        if ($released !== true) {
-            return;
-        }
-        ignore_user_abort(true);
         try {
             (new \Prosper202\Notifications\NotificationOutbox(new \Prosper202\Database\Connection($db)))
                 ->sendDue(20, [$convId], 20);
@@ -1442,7 +1541,8 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     conv_time?: int,
      *     notify_traffic_source?: bool,
      *     items?: list<array<string, mixed>>,
-     *     consent_withheld?: bool
+     *     consent_withheld?: bool,
+     *     accept?: \Closure(array<int, mixed>): ?int
      * } $opts source is the ledger source the row is recorded under
      *     (legacy_pixel for px and pb, clickbank for cb202); event_name is
      *     a campaign-without-goals hit's `event=`, kept on the row; conv_time
@@ -1452,12 +1552,16 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     notifications ask for it; px.php, a browser pixel like gpx.php,
      *     does not). A reversal never announces anything. items are the
      *     product lines of a request that carried them (p202ExtractItems()).
+     *     accept is asked with p202RecordConversion()'s arguments, once every
+     *     check here has passed; an id says the request is kept to record
+     *     after its answer (pb.php: p202AcceptPostback()).
      *     consent_withheld: the request withheld consent
      *     (!RequestSignals::consentGiven()); no destination is sent it.
      *     $matchedBy is how the endpoint found the click (match_method).
-     * @return array{recorded: bool, duplicate: bool, conv_id: int, reason: string}
+     * @return array{recorded: bool, duplicate: bool, conv_id: int, reason: string, receipt?: array{int, int}}
      *         reason is '' when recorded; otherwise one of unknown_click,
-     *         foreign_click, campaign_mismatch, already_lead, duplicate.
+     *         foreign_click, campaign_mismatch, already_lead, duplicate, or
+     *         queued: accepted, and receipt is its account and id.
      */
     function p202RecordLegacyConversion(
         mysqli $db,
@@ -1531,8 +1635,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
         if (!is_int($convTime) || $convTime <= 0) {
             throw new \InvalidArgumentException('p202RecordLegacyConversion: conv_time must be a positive Unix time');
         }
-        $result = p202RecordConversion(
-            $db,
+        $recording = [
             [
                 'click_id'        => $clickId,
                 'user_id'         => (int) $click['user_id'],
@@ -1569,7 +1672,12 @@ if (!function_exists('p202RecordLegacyConversion')) {
             is_array($opts['items'] ?? null) ? array_values($opts['items']) : [],
             $purLinkSubid[0] ?? null,
             $purLinkSubid[1] ?? null,
-        );
+        ];
+        $receiptId = isset($opts['accept']) ? $opts['accept']($recording) : null;
+        if ($receiptId !== null) {
+            return $none + ['reason' => 'queued', 'receipt' => [(int) $click['user_id'], $receiptId]];
+        }
+        $result = p202RecordConversion($db, ...$recording);
 
         // conv_id 0 with duplicate = the writer's under-lock gate: another
         // id-less request converted this click first. conv_id 0 without it =

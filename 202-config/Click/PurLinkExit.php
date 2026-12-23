@@ -8,6 +8,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 
 /**
  * Records a PurLink exit for the click and landing page named by its proof,
@@ -293,6 +294,7 @@ final class PurLinkExit
         if ($claims === null) {
             return null;
         }
+        PostbackWorker::settleClick($this->conn, $claims['click_id']);
         $result = $this->convert(
             $subid,
             $key,

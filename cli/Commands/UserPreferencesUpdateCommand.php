@@ -81,6 +81,7 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 InputOption::VALUE_REQUIRED,
                 'Privacy policy the consent banner links to, http:// or https:// ("" no link)'
             )
+            ->addOption('user-pref-fast-postbacks', null, InputOption::VALUE_REQUIRED, 'Answer a network\'s postback: 1 once it is kept, recording it right after; 0 after it is recorded')
             ->addOption('user-pref-same-ip-fallback', null, InputOption::VALUE_REQUIRED, 'When a pixel names no click: 1 credits your latest click from the visitor\'s IP address in the last 30 days (a guess), 0 none')
             ->addOption(
                 'user-pref-click-id-params',
@@ -93,7 +94,7 @@ class UserPreferencesUpdateCommand extends BaseCommand
 
     protected function handle(InputInterface $input, OutputInterface $output): int
     {
-        $body = $this->collectOptions($input, ['user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email', 'ipqs_api_key', 'user_pref_same_ip_fallback', 'user_pref_click_id_params',
+        $body = $this->collectOptions($input, ['user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email', 'ipqs_api_key', 'user_pref_same_ip_fallback', 'user_pref_fast_postbacks', 'user_pref_click_id_params',
             'user_pref_consent_banner', 'user_pref_consent_tools', 'user_consent_title', 'user_consent_text',
             'user_consent_accept', 'user_consent_reject', 'user_consent_link', 'user_consent_policy_url']);
         if (empty($body)) {

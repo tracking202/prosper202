@@ -152,6 +152,7 @@ final class AuditTables
         '202_currency_changes' => self::RECORDS_OF_IT,
         '202_inbound_log' => self::RECORDS_OF_IT,
         '202_inbound_log_prune' => self::RECORDS_OF_IT,
+        '202_postback_queue' => self::RECORDS_OF_IT,
         '202_mysql_errors' => self::RECORDS_OF_IT,
         '202_learned_setting_history' => self::RECORDS_OF_IT,
         '202_app_skan_encoding_history' => self::RECORDS_OF_IT,
