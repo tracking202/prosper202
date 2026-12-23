@@ -63,7 +63,7 @@ final class AuditRetention
         }
         $cutoff = $clock() - $days * 86400;
         $stmt = $this->conn->prepareWrite(
-            'SELECT COUNT(*) AS n FROM 202_audit_log l INNER JOIN 202_audit_chain c ON c.audit_id = l.audit_id WHERE c.sealed_at < ? AND l.created_at < ?'
+            'SELECT COUNT(*) AS n FROM 202_audit_log l INNER JOIN 202_audit_chain c ON c.audit_id = l.audit_id AND c.user_id = l.user_id WHERE c.sealed_at < ? AND l.created_at < ?'
         );
         $this->conn->bind($stmt, 'ii', [$cutoff, $cutoff]);
         $due = (int) ($this->conn->fetchOne($stmt)['n'] ?? 0);
@@ -79,18 +79,23 @@ final class AuditRetention
         do {
             // Taken by the chain's own index; a line removed is out of the next batch.
             $stmt = $this->conn->prepareWrite(
-                'SELECT l.audit_id FROM 202_audit_log l INNER JOIN 202_audit_chain c ON c.audit_id = l.audit_id'
+                'SELECT l.audit_id, l.user_id FROM 202_audit_log l INNER JOIN 202_audit_chain c ON c.audit_id = l.audit_id AND c.user_id = l.user_id'
                 . ' WHERE c.sealed_at < ? AND l.created_at < ? ORDER BY l.audit_id LIMIT ' . self::BATCH
             );
             $this->conn->bind($stmt, 'ii', [$cutoff, $cutoff]);
-            $ids = array_map(static fn (array $row): int => (int) $row['audit_id'], $this->conn->fetchAll($stmt));
-            if ($ids === []) {
-                break;
+            $rows = $this->conn->fetchAll($stmt);
+            $accounts = [];
+            foreach ($rows as $row) {
+                $accounts[(int) $row['user_id']][] = (int) $row['audit_id'];
             }
-            $stmt = $this->conn->prepareWrite('DELETE FROM 202_audit_log WHERE audit_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')');
-            $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
-            $removed += $this->conn->executeUpdate($stmt);
-        } while (count($ids) === self::BATCH && $clock() < $deadline);
+            foreach ($accounts as $account => $ids) {
+                $stmt = $this->conn->prepareWrite(
+                    'DELETE FROM 202_audit_log WHERE user_id = ? AND audit_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')'
+                );
+                $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$account, ...$ids]);
+                $removed += $this->conn->executeUpdate($stmt);
+            }
+        } while (count($rows) === self::BATCH && $clock() < $deadline);
 
         return $removed;
     }

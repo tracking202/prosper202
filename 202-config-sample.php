@@ -72,7 +72,7 @@ class DB {
                 global $dbname;
 
                 // The pages and the API ask for a connection that keeps the audit log.
-                $class = defined('P202_DB_CLASS') ? P202_DB_CLASS : 'mysqli';
+                $class = defined('P202_DB_CLASS') ? P202_DB_CLASS : mysqli::class;
                 $this->_connection = new $class($dbhost, $dbuser, $dbpass, $dbname);
         }
 

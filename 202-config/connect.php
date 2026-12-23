@@ -355,10 +355,7 @@ try {
         throw new Exception("MySQL Connection Error ({$errno}): {$error}");
     }
     if ($p202Audited) {
-        $db = \Prosper202\Audit\AuditTrail::watch(
-            $database,
-            static fn (): \Prosper202\Audit\AuditContext => \Prosper202\Audit\AuditTrail::pageContext($p202Script)
-        );
+        $db = \Prosper202\Audit\AuditTrail::watchPage($database, $p202Script);
     }
     // The read connection is not asked for here: the config opens it when
     // something reads through it (the Spy view), so a page that does not

@@ -48,6 +48,12 @@ final class AuditTrail
         return $held;
     }
 
+    /** watch() for a page or a worker: $script is its path from the install's root. */
+    public static function watchPage(object $database, string $script): \mysqli
+    {
+        return self::watch($database, static fn (): AuditContext => self::pageContext($script));
+    }
+
     /**
      * $db as one that logs, for the version 1 API: it connects as the click
      * path does, and only the requests that write come here.

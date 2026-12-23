@@ -211,8 +211,8 @@ final class AuditLog
         }
         $order = $oldestFirst ? 'ASC' : 'DESC';
         $stmt = $this->conn->prepareWrite(
-            'SELECT c.seq, c.sealed_at, c.entry_hash, l.* FROM 202_audit_chain c INNER JOIN 202_audit_log l ON l.audit_id = c.audit_id'
-            . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)) . ' ORDER BY c.seq ' . $order . ' LIMIT ?'
+            'SELECT c.seq, c.sealed_at, c.entry_hash, l.* FROM 202_audit_chain c INNER JOIN 202_audit_log l ON l.audit_id = c.audit_id AND l.user_id = c.user_id'
+            . ' WHERE ' . implode(' AND ', ['1 = 1', ...$where]) . ' ORDER BY c.seq ' . $order . ' LIMIT ?'
         );
         $this->conn->bind($stmt, $types . 'i', [...$values, $limit]);
 
@@ -348,8 +348,8 @@ final class AuditLog
         );
         $this->conn->bind($stmt, 'is', [self::STATE, AuditHash::GENESIS]);
         $this->conn->executeUpdate($stmt);
-        $stmt = $this->conn->prepareWrite('UPDATE 202_audit_state SET ' . $set . ' WHERE state_id = ?');
-        $this->conn->bind($stmt, $types . 'i', [...$values, self::STATE]);
+        $stmt = $this->conn->prepareWrite('INSERT INTO 202_audit_state (state_id, head) VALUES (?, ?) ON DUPLICATE KEY UPDATE ' . $set);
+        $this->conn->bind($stmt, 'is' . $types, [self::STATE, AuditHash::GENESIS, ...$values]);
         $this->conn->executeUpdate($stmt);
     }
 
