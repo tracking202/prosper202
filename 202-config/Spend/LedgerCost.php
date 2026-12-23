@@ -274,18 +274,16 @@ final class LedgerCost
      * every click at its CPC under a note that says the spend is counted. The
      * ads are read here alone, and are too wide for a MyISAM key.
      *
-     * Null when this connection cannot make such a table (the privilege is
-     * missing, the engine is off, a server with GTIDs on and
-     * binlog_format=STATEMENT refuses it in a transaction): forReport() then
-     * joins plan()'s derived tables, which answer the same, slower.
+     * Null when this connection cannot make such a table or write to it (the
+     * privilege is missing, the engine is off, a server with GTIDs on and
+     * binlog_format=STATEMENT refuses both in a transaction): forReport()
+     * then joins plan()'s derived tables, which answer the same, slower.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
      */
     private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets): ?int
     {
-        $handle = $conn->readConnection();
-        self::$unstageable ??= new \WeakMap();
-        if (isset(self::$unstageable[$handle])) {
+        if (isset(self::$unstageable[$conn->readConnection()])) {
             return null;
         }
         try {
@@ -312,8 +310,7 @@ final class LedgerCost
                 }
             }
         } catch (\Throwable $e) {
-            self::$unstageable[$handle] = true; // Said once a request, not once a report.
-            error_log('Spend ledger temporary tables unavailable, the report joins derived tables: ' . $e->getMessage());
+            self::refused($conn, $e);
 
             return null;
         }
@@ -325,14 +322,14 @@ final class LedgerCost
             foreach ($sets as $set) {
                 $rows[] = "($k, " . $set['set_no'] . ', ' . $set['network_id'] . ', ' . $adNo[self::adKey($set['ad_ref'])] . ')';
             }
-            self::insertRows($conn, 'INSERT INTO p202_ledger_sets (k, set_no, network_id, ad_no) VALUES ', $rows);
+            $staged = self::insertRows($conn, 'INSERT INTO p202_ledger_sets (k, set_no, network_id, ad_no) VALUES ', $rows);
 
             // The ads by bound value: an ad id is the platform's text.
             $binds = [];
             foreach ($adNo as $ref => $no) {
                 $binds[] = [(string) $ref, $no];
             }
-            self::insertRows(
+            $staged = $staged && self::insertRows(
                 $conn,
                 'INSERT INTO p202_ledger_ads (k, ad_ref, ad_no) VALUES ',
                 array_fill(0, count($binds), "($k, ?, ?)"),
@@ -353,7 +350,7 @@ final class LedgerCost
             // Slices of whole UTC hours; each reads the ledger rows and the
             // clicks of its hours that the whole read would have.
             $span = max(1, intdiv(self::$slicePairs, count($adNo)));
-            for ($first = intdiv($lo, 3600); $first <= intdiv($hi, 3600); $first += $span) {
+            for ($first = intdiv($lo, 3600); $staged && $first <= intdiv($hi, 3600); $first += $span) {
                 $last = $first + $span - 1;
                 $stmt = $conn->prepareRead($ledgerSql);
                 $conn->bind($stmt, 'isii', [$userId, $currency, max($lo, $first * 3600), min($hi, $last * 3600 + 3599)]);
@@ -379,14 +376,23 @@ final class LedgerCost
                     $rows[] = "($k, " . (int) $c['ad_no'] . ', ' . (int) $c['h'] . ', ' . $spend . ', '
                         . (int) $c['clicks'] . ', ' . (int) $l['ledger_rows'] . ')';
                 }
-                self::insertRows($conn, 'INSERT INTO p202_ledger_hours (k, ad_no, h, spend, clicks, ledger_rows) VALUES ', $rows);
+                $staged = self::insertRows($conn, 'INSERT INTO p202_ledger_hours (k, ad_no, h, spend, clicks, ledger_rows) VALUES ', $rows);
             }
         } catch (\Throwable $e) {
             self::unstage($conn, $k);
             throw $e;
         }
 
-        return $k;
+        // Rows of a refused write stay until the connection ends: nothing joins them, and the DELETE would be refused too.
+        return $staged ? $k : null;
+    }
+
+    /** This connection's reports join derived tables from here on: said once a request, not once a report. */
+    private static function refused(Connection $conn, \Throwable $e): void
+    {
+        self::$unstageable ??= new \WeakMap();
+        self::$unstageable[$conn->readConnection()] = true;
+        error_log('Spend ledger temporary tables unavailable, the report joins derived tables: ' . $e->getMessage());
     }
 
     /**
@@ -452,25 +458,34 @@ final class LedgerCost
 
     /**
      * Rows after $insert (`INSERT INTO <one of stage()'s tables> (...) VALUES `),
-     * a thousand a statement.
+     * a thousand a statement. False when the server refused one: reads that
+     * fail are the report's failure, a write is not (refused()).
      *
      * @param list<string> $rows each a VALUES tuple of numbers, or of numbers and placeholders
      * @param list<list<int|string>> $binds each row's values for its placeholders, typed $types
      */
-    private static function insertRows(Connection $conn, string $insert, array $rows, array $binds = [], string $types = ''): void
+    private static function insertRows(Connection $conn, string $insert, array $rows, array $binds = [], string $types = ''): bool
     {
-        foreach (array_chunk($rows, 1000, true) as $chunk) {
-            $stmt = $conn->prepareRead($insert . implode(', ', $chunk));
-            if ($binds !== []) {
-                $values = [];
-                foreach (array_keys($chunk) as $i) {
-                    array_push($values, ...$binds[$i]);
+        try {
+            foreach (array_chunk($rows, 1000, true) as $chunk) {
+                $stmt = $conn->prepareRead($insert . implode(', ', $chunk));
+                if ($binds !== []) {
+                    $values = [];
+                    foreach (array_keys($chunk) as $i) {
+                        array_push($values, ...$binds[$i]);
+                    }
+                    $conn->bind($stmt, str_repeat($types, count($chunk)), $values);
                 }
-                $conn->bind($stmt, str_repeat($types, count($chunk)), $values);
+                $conn->execute($stmt);
+                $stmt->close();
             }
-            $conn->execute($stmt);
-            $stmt->close();
+        } catch (\Throwable $e) {
+            self::refused($conn, $e);
+
+            return false;
         }
+
+        return true;
     }
 
     /** Removes report $k's rows from stage()'s tables. */

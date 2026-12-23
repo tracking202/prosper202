@@ -426,6 +426,95 @@ final class LedgerCostIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * A report read inside a caller's transaction that has written: its
+     * figures are right and the transaction ends as the caller ends it,
+     * whether the server takes the staged rows or refuses one (a full disk;
+     * MySQL's 1785 for a MyISAM table, with GTIDs on). A server that refuses
+     * the tables themselves there passes the first two over derived tables.
+     *
+     * @testWith ["", true]
+     *           ["", false]
+     *           ["sets", true]
+     *           ["ads", true]
+     *           ["hours", true]
+     *           ["hours", false]
+     */
+    public function testARefusedStagingWriteFailsNeitherTheReportNorTheCallersTransaction(string $refused, bool $commit): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public string $refused = '';
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                // A last row the server refuses as it runs the statement (1242), the rows before it written.
+                $two = '(SELECT 1 UNION SELECT 2)';
+                $row = ['sets' => "(1, 1, 1, $two)", 'ads' => "(1, 'x', $two)", 'hours' => "(1, 1, 1, 1, 1, $two)"];
+
+                return parent::prepare($query . ($this->refused !== '' && str_starts_with($query, "INSERT INTO p202_ledger_$this->refused ")
+                    ? ', ' . $row[$this->refused] : ''));
+            }
+        };
+        $conn = new Connection($db);
+        $report = static fn (): ?LedgerCost => LedgerCost::forReport($conn, self::USER, self::$hour, self::$hour + 7199, 'USD');
+        $cost = static function (LedgerCost $ledger) use ($conn): float {
+            $stmt = $conn->prepareRead('SELECT SUM(' . $ledger->costSql() . ") AS cost FROM 202_dataengine de $ledger->join WHERE de.user_id = ?"
+                . ' AND de.click_time >= ? AND de.click_time <= ?');
+            $conn->bind($stmt, $ledger->types . 'iii', [...$ledger->binds, self::USER, self::$hour, self::$hour + 7199]);
+
+            return (float) $conn->fetchOne($stmt)['cost'];
+        };
+        self::q('DROP TABLE IF EXISTS p202_lc_caller');
+        self::q('CREATE TABLE p202_lc_caller (a INT NOT NULL) ENGINE=InnoDB');
+        $log = (string) tempnam(sys_get_temp_dir(), 'p202lc');
+        $was = ini_set('error_log', $log);
+        try {
+            // The tables are made here, outside a transaction.
+            $before = $report();
+            self::assertNotNull($before);
+            self::assertStringContainsString('p202_ledger_sets', $before->join);
+            $db->refused = $refused;
+            $ended = false;
+            try {
+                $conn->transaction(static function () use ($db, $report, $cost, $before, $refused, $commit): void {
+                    self::assertTrue($db->query('INSERT INTO p202_lc_caller VALUES (1)'));
+                    foreach ([1, 2] as $_) {
+                        $ledger = $report();
+                        self::assertNotNull($ledger);
+                        if ($refused !== '') {
+                            self::assertStringNotContainsString('p202_ledger_', $ledger->join);
+                        }
+                        self::assertEqualsWithDelta(5.0, $cost($ledger), 1e-9);
+                        self::assertSame($before->meta(self::ZONE), $ledger->meta(self::ZONE));
+                        unset($ledger);
+                    }
+                    self::assertTrue($db->query('INSERT INTO p202_lc_caller VALUES (2)'));
+                    if (!$commit) {
+                        throw new \DomainException('the caller rolls back');
+                    }
+                });
+                $ended = $commit;
+            } catch (\DomainException $e) {
+                $ended = !$commit;
+            }
+            self::assertTrue($ended);
+            self::assertFalse($conn->inTransaction());
+            self::assertSame($commit ? '2' : '0', (string) self::$db->query('SELECT COUNT(*) FROM p202_lc_caller')->fetch_row()[0]);
+            // The report made before it still has its rows.
+            self::assertEqualsWithDelta(5.0, $cost($before), 1e-9);
+            if ($refused !== '') {
+                self::assertSame(1, substr_count((string) file_get_contents($log), 'Spend ledger temporary tables unavailable'));
+            }
+        } finally {
+            ini_set('error_log', (string) $was);
+            unlink($log);
+            self::q('DROP TABLE p202_lc_caller');
+            unset($before);
+            $db->close();
+        }
+    }
+
     /** Runs $fn on a connection of a user that may not create temporary tables. */
     private static function withoutTemporaryTables(\Closure $fn): void
     {
