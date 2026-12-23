@@ -685,6 +685,18 @@ final class SplitTestWinnerIntegrationTest extends TestCase
             }
         }
         self::assertSame($said[0]['reason'], $said[1]['reason'], 'behind and not known read alike');
+
+        // What it answers of the result is what that role's split test says of it: here with another chance.
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+        self::clicks($t, self::A, 2000, 100, 10.0, 0.2);
+        self::clicks($t, self::B, 2000, 165, 10.0, 0.2);
+        $data = self::read($t);
+        $body = self::shown($data);
+        $act = new SplitTestWinnerController(self::$db, self::USER);
+        $told = array_map(static fn (bool $figures): string => $act->rotatorRule($t['rotator'], $t['rule'], $body, true, $figures)['data']['result'], [true, false]);
+        self::assertSame($data['analysis']['verdict']['summary'], $told[0]);
+        self::assertSame(SplitTestsController::asSeenBy(['data' => $data], false)['data']['analysis']['verdict']['summary'], $told[1]);
+        self::assertNotSame($told[0], $told[1], 'the full sentence says more than the role may read');
     }
 
     /** @return int the page's id */
@@ -728,6 +740,23 @@ final class SplitTestWinnerIntegrationTest extends TestCase
             self::assertSame('split_changed', $e->getDetails()['reason']);
         }
         $store->save(self::USER, $page, $before);
+
+        // The weights set another way and back: the visitors counted are others.
+        self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = split_updated_at + 86400 WHERE landing_page_id = ' . $page);
+        self::assertTrue($tests->landingPage($page, [])['data']['send_to_winner']['available']);
+        try {
+            $act->landingPage($page, $body, false, true);
+            self::fail('results counted from another day were taken for the ones shown');
+        } catch (ConflictException $e) {
+            self::assertSame('split_changed', $e->getDetails()['reason']);
+        }
+        self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = split_updated_at - 86400 WHERE landing_page_id = ' . $page);
+
+        // Removed in Setup after the result was read.
+        self::q('UPDATE 202_landing_pages SET landing_page_deleted = 1 WHERE landing_page_id = ' . $page);
+        self::assertFalse($store->sendAllTo(self::USER, $page, 'swf-b', 100, static fn () => null));
+        self::q('UPDATE 202_landing_pages SET landing_page_deleted = 0 WHERE landing_page_id = ' . $page);
+        self::assertSame($before, $store->load(self::USER, $page));
 
         $sent = $act->landingPage($page, $body, false, true)['data'];
         self::assertSame([['name' => 'swf-A', 'from' => 5, 'to' => 0], ['name' => 'swf-b', 'from' => 5, 'to' => 100]], $sent['weights']);
