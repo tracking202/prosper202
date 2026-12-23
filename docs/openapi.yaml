@@ -11533,6 +11533,22 @@ paths:
             that needs a few rows asks for them here instead of paging.
           schema:
             type: string
+        - name: ppc_network_id
+          in: query
+          description: >-
+            Only clicks from this traffic source of the account (its id in GET /ppc-networks; 422 for
+            another). Every column is then those clicks' alone: their credit, assists, clicks and cost.
+            Credit is still split over each conversion's whole journey, so a row holds the source's
+            share, and `totals` is what the source earned. The report is computed in full.
+          schema:
+            type: integer
+            minimum: 1
+        - name: ppc_account_id
+          in: query
+          description: Only clicks from this traffic source account (its id in GET /ppc-accounts; 422 for another), as ppc_network_id narrows to a source. With both, clicks that are in both.
+          schema:
+            type: integer
+            minimum: 1
       responses:
         "200":
           description: One row per dimension value, sorted by attributed revenue
@@ -11542,6 +11558,79 @@ paths:
                 $ref: "#/components/schemas/AttributionBreakdownResponse"
         "409":
           description: The model named is inactive or invalid and has no credits; the message gives the reason.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /attribution/journeys:
+    get:
+      tags: [Attribution]
+      summary: The conversions a traffic source touched
+      description: >-
+        Conversions whose conv_time is in range, newest first, one row each. With ppc_network_id or
+        ppc_account_id, those with a click from it anywhere in the journey, whether or not it was
+        the last one. Conversions the attribution worker has not built a journey for yet
+        (GET /attribution/queue) are not listed. Unknown parameters are refused.
+      operationId: listAttributionJourneys
+      parameters:
+        - name: ppc_network_id
+          in: query
+          description: Only conversions this traffic source of the account touched (GET /ppc-networks; 422 for another).
+          schema:
+            type: integer
+            minimum: 1
+        - name: ppc_account_id
+          in: query
+          description: Only conversions this traffic source account touched (GET /ppc-accounts; 422 for another). With both, conversions with a click that is in both.
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: "#/components/parameters/attributionPeriod"
+        - $ref: "#/components/parameters/attributionTimeFrom"
+        - $ref: "#/components/parameters/attributionTimeTo"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: The conversions, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AttributionTouchedConversion"
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  meta:
+                    type: object
+                    properties:
+                      time_from:
+                        type: integer
+                      time_to:
+                        type: integer
+                      limit:
+                        type: integer
+                      offset:
+                        type: integer
+                      ppc_network_id:
+                        type: integer
+                        nullable: true
+                      ppc_account_id:
+                        type: integer
+                        nullable: true
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -31594,6 +31683,51 @@ components:
             offset:
               type: integer
               description: The offset the rows start at (0 when none was sent).
+            ppc_network_id:
+              type: integer
+              nullable: true
+              description: The traffic source the report was narrowed to, null for every one.
+            ppc_account_id:
+              type: integer
+              nullable: true
+              description: The traffic source account the report was narrowed to, null for every one.
+
+    AttributionTouchedConversion:
+      type: object
+      properties:
+        conv_id:
+          type: integer
+          description: Read its journey, touch by touch, with GET /attribution/conversions/{id}/journey.
+        conv_time:
+          type: integer
+        touches:
+          type: integer
+          description: Clicks in the journey, the converting one included.
+        source_touches:
+          type: integer
+          description: How many of them were the source's. Only when the read names a source.
+        source_converted:
+          type: boolean
+          description: Whether the converting click was the source's. Only when the read names a source.
+        identified:
+          type: boolean
+        truncated:
+          type: boolean
+          description: Whether the journey had more clicks than are stored.
+        campaign_id:
+          type: integer
+          nullable: true
+        campaign_name:
+          type: string
+          nullable: true
+        amount:
+          type: string
+          description: What the conversion counts for, net of its reversals, as an exact decimal; 0 when it is not counted.
+        recorded_amount:
+          type: string
+          description: The conversion's own recorded amount, before reversals (negative for a reversal row).
+        counted:
+          type: boolean
 
     AttributionExportInput:
       type: object
@@ -31612,10 +31746,17 @@ components:
           type: string
           enum: [today, yesterday, last7, last14, last30, last90, thismonth, lastmonth, thisyear, lastyear, alltime]
         time_from:
-          type: integer
-          description: Unix seconds; with time_to, instead of period. Default the last 30 days.
+          description: >-
+            Unix seconds as a JSON number, a date (`2026-10-01`, the start of that day in the account's
+            timezone) or a time with its offset; with time_to, instead of period. Default the last 30 days.
+          oneOf:
+            - type: integer
+            - type: string
         time_to:
-          type: integer
+          description: As time_from; a date runs through that day's last second.
+          oneOf:
+            - type: integer
+            - type: string
         run_at:
           type: integer
           description: Unix seconds, at most a year ahead; a past time means as soon as possible. Default now.
