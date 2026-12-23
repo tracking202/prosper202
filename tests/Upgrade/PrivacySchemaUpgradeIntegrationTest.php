@@ -23,6 +23,10 @@ final class PrivacySchemaUpgradeIntegrationTest extends TestCase
         '202_conversion_logs' => ['consent_state'],
         '202_identity_signals' => ['withdrawn_at', 'KEY withdrawn'],
         '202_click_consent_refusals' => ['KEY refused_at'],
+        '202_ip_retention' => null,
+        '202_clicks_visitor' => ['KEY user_time'],
+        '202_users_pref' => ['user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
+            'user_retention_identity_days', 'user_retention_deliveries_days'],
     ];
 
     public static function setUpBeforeClass(): void

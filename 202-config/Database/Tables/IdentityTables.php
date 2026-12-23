@@ -158,7 +158,8 @@ final class IdentityTables
                 `visitor_key` bigint(20) unsigned NOT NULL,
                 `click_time` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`),
-                KEY `user_visitor_time` (`user_id`,`visitor_key`,`click_time`)
+                KEY `user_visitor_time` (`user_id`,`visitor_key`,`click_time`),
+                KEY `user_time` (`user_id`,`click_time`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

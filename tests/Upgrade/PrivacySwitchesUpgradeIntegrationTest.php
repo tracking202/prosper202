@@ -72,7 +72,8 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
     /** @return list<string> the columns 1.9.83 adds */
     private static function added(): array
     {
-        return [...PrivacyPurpose::columns(), 'user_pref_consent_signals', 'user_pref_visitor_cookie_days'];
+        return [...PrivacyPurpose::columns(), 'user_pref_consent_signals', 'user_pref_visitor_cookie_days',
+            ...array_keys(\Prosper202\Privacy\RetentionWindows::SHORTEST)];
     }
 
     /** @return list<array<string, mixed>> */

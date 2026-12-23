@@ -225,6 +225,11 @@ final class UserTables
                 `consent_acked_version` bigint unsigned NOT NULL DEFAULT '0',
                 `analytics_revoked_version` bigint unsigned NOT NULL DEFAULT '0',
                 `user_request_headers_days` smallint(5) unsigned NOT NULL DEFAULT '60',
+                `user_retention_clicks_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_conversions_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_ips_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_identity_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_deliveries_days` smallint(5) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

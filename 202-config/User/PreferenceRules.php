@@ -14,6 +14,7 @@ use Prosper202\Notifications\SlackWebhook;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
 use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
+use Prosper202\Privacy\RetentionWindows;
 
 /**
  * Every preference `PUT /users/{id}/preferences` writes, and the rule the
@@ -91,6 +92,8 @@ final class PreferenceRules
     private const INTEGER_COLUMNS = [
         'user_pref_dynamic_bid', 'user_pref_same_ip_fallback', 'user_pref_limit', 'user_ltv_customer_cparam',
         'user_pref_consent_banner', 'user_pref_consent_tools', 'user_pref_visitor_cookie_days',
+        'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
+        'user_retention_identity_days', 'user_retention_deliveries_days',
     ];
 
     /**
@@ -112,6 +115,8 @@ final class PreferenceRules
         'user_ltv_personalization_fields', 'user_ltv_score_weights', 'user_ltv_rec_fatigue',
         'paykickstart_ipn_secret_keys', 'jvzoo_ipn_secret_key', 'shopify_webhook_secret',
         'user_pref_click_id_params', 'user_pref_visitor_cookie_days',
+        'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
+        'user_retention_identity_days', 'user_retention_deliveries_days',
         'user_consent_title', 'user_consent_text', 'user_consent_accept', 'user_consent_reject',
         'user_consent_link', 'user_consent_policy_url',
     ];
@@ -184,6 +189,9 @@ final class PreferenceRules
         }
         if ($column === VisitorCookieLifetime::COLUMN) {
             return VisitorCookieLifetime::accepted($value);
+        }
+        if (isset(RetentionWindows::SHORTEST[$column])) {
+            return RetentionWindows::accepted($column, $value);
         }
         if (!is_string($value)) {
             throw new \InvalidArgumentException('Must be a string');

@@ -370,6 +370,62 @@ final class IdentityGraph
         }
     }
 
+    /**
+     * Take these clicks of the account out of the graph, in the caller's
+     * transaction: their links, observations and merges, then every signal
+     * no other click carries and every visitor nothing names any more. A
+     * withdrawn signal stays (VisitorWithdrawal).
+     *
+     * @param list<int> $clicks the account's
+     * @return list<int> the visitor keys they named
+     */
+    public function forgetClicks(int $userId, array $clicks): array
+    {
+        if ($clicks === []) {
+            return [];
+        }
+        $in = implode(',', array_map('intval', $clicks));
+        // The signals' rows first, in attachClick()'s order.
+        $stmt = $this->conn->prepareWrite(
+            'SELECT s.signal_type, s.signal_hash, s.visitor_key, s.withdrawn_at FROM 202_identity_signals AS s JOIN'
+            . " (SELECT DISTINCT signal_type, signal_hash FROM 202_identity_observations WHERE click_id IN ($in)) AS o"
+            . ' ON o.signal_type = s.signal_type AND o.signal_hash = s.signal_hash'
+            . ' WHERE s.user_id = ? ORDER BY s.signal_type, s.signal_hash FOR UPDATE'
+        );
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $signals = $this->conn->fetchAll($stmt);
+        $keys = array_map(static fn (array $row): int => (int) $row['visitor_key'], $signals);
+        $stmt = $this->conn->prepareWrite("SELECT click_id, visitor_key FROM 202_clicks_visitor WHERE user_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $linked = $this->conn->fetchAll($stmt);
+        foreach ($linked as $row) {
+            $keys[] = (int) $row['visitor_key'];
+        }
+        foreach ([
+            "DELETE FROM 202_clicks_visitor WHERE user_id = ? AND click_id IN ($in)",
+            "DELETE FROM 202_identity_merges WHERE user_id = ? AND click_id IN ($in)",
+        ] as $sql) {
+            $stmt = $this->conn->prepareWrite($sql);
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->conn->executeUpdate($this->conn->prepareWrite("DELETE FROM 202_identity_observations WHERE click_id IN ($in)"));
+        foreach ($signals as $signal) {
+            if ($signal['withdrawn_at'] !== null) {
+                continue;
+            }
+            $stmt = $this->conn->prepareWrite(
+                'DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
+                . ' AND NOT EXISTS (SELECT 1 FROM 202_identity_observations AS o WHERE o.signal_type = ? AND o.signal_hash = ?)'
+            );
+            $this->conn->bind($stmt, 'issss', [$userId, $signal['signal_type'], $signal['signal_hash'], $signal['signal_type'], $signal['signal_hash']]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->deleteUnusedVisitors($userId, $keys);
+
+        return $keys;
+    }
+
     private function newVisitor(int $userId, int $now): int
     {
         $stmt = $this->conn->prepareWrite('INSERT INTO 202_identity_visitors (user_id, alias_of, created_at) VALUES (?, NULL, ?)');

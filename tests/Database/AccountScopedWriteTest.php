@@ -254,6 +254,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_clicks_spy | click_id = ? AND click_time BETWEEN ? AND ?' => 'ReClickBackfill\'s repair (cron) of a click id its own cursor read chose',
             'no user_id tie | 202_clicks_spy | click_id = ? AND click_time BETWEEN ? AND ? #2' => 'ReClickBackfill\'s repair (cron) of a click id its own cursor read chose',
             'owned through its parent | 202_clicks_filter_reason | click_id = ? AND filter_reason = ?' => self::R_CLICK_LOCK,
+            'owned through its parent | 202_clicks_advance | ip_id = ? AND click_id IN ( {$in} )' => 'shortenAddresses(): clicks AccountRetention read with `c.user_id = ?`',
             'owned through its parent | 202_clicks_advance | click_id = ? #2' => 'the click record_simple/record_adv just wrote (the template is the click being recorded)',
         ],
         '202-config/Click/PurLinkExitRetention.php' => [
@@ -314,10 +315,10 @@ final class AccountScopedWriteTest extends TestCase
         ],
         '202-config/Identity/IdentityGraph.php' => [
             'owned through its parent | 202_identity_observations | click_id = ? AND signal_type IN ( ? , ? )' => 'a click its caller has shown is the account\'s (MysqlClickRepository under the click lock, ClickIdentity on the click path)',
+            'owned through its parent | 202_identity_observations | click_id IN ( {$in} )' => 'forgetClicks(): clicks read by the account\'s own signal hash (VisitorWithdrawal) or from its 202_clicks_visitor rows (AccountRetention)',
         ],
         '202-config/Identity/VisitorWithdrawal.php' => [
             'no user_id tie | 202_identity_signals | withdrawn_at < ? AND visitor_key = 0' => self::R_RETENTION,
-            'owned through its parent | 202_identity_observations | click_id IN ( {$in} )' => 'clicks read from the observations of a signal hash, which is keyed by the account (IdentityKeys)',
         ],
         '202-config/Ltv/MysqlCompanyRepository.php' => [
             'OR in the WHERE | 202_customers | c.company IS NULL OR c.company <> co.name' => 'LtvMaintenance (cron): every account\'s customers, each from its own company (`co.user_id = c.user_id` in the join)',
@@ -442,7 +443,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 132;
+    private const REVIEWED_CEILING = 133;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

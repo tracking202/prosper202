@@ -224,18 +224,7 @@ final class VisitorWithdrawal
             foreach ($clicks as $clickId) {
                 ConsentRefusal::record($this->conn, $clickId, $refusedAt);
             }
-            $stmt = $this->conn->prepareWrite(
-                "SELECT DISTINCT visitor_key FROM 202_clicks_visitor WHERE user_id = ? AND click_id IN ($in)"
-            );
-            $this->conn->bind($stmt, 'i', [$userId]);
-            foreach ($this->conn->fetchAll($stmt) as $row) {
-                $keys[] = (int) $row['visitor_key'];
-            }
-            $this->delete("DELETE FROM 202_clicks_visitor WHERE user_id = ? AND click_id IN ($in)", $userId);
-            $this->delete("DELETE FROM 202_identity_merges WHERE user_id = ? AND click_id IN ($in)", $userId);
-            $this->conn->executeUpdate($this->conn->prepareWrite(
-                "DELETE FROM 202_identity_observations WHERE click_id IN ($in)"
-            ));
+            $keys = [...$keys, ...(new IdentityGraph($this->conn))->forgetClicks($userId, $clicks)];
         }
         $more = count($clicks) === self::BATCH;
         if (!$more) {
@@ -248,13 +237,6 @@ final class VisitorWithdrawal
         (new IdentityGraph($this->conn))->deleteUnusedVisitors($userId, $keys);
 
         return $more;
-    }
-
-    private function delete(string $sql, int $userId): void
-    {
-        $stmt = $this->conn->prepareWrite($sql);
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $this->conn->executeUpdate($stmt);
     }
 
     /**

@@ -256,6 +256,26 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $this->link($click);
     }
 
+    /**
+     * Name these clicks' addresses by another row: the shortened one, once
+     * the account's address window is past (Prosper202\Privacy\AccountRetention).
+     * The clicks are the account's own. The attribution rollup sums no address.
+     *
+     * @param list<int> $clickIds
+     */
+    public function shortenAddresses(int $userId, int $ipId, int $shortenedIpId, array $clickIds): int
+    {
+        $in = implode(',', array_map('intval', $clickIds));
+        $stmt = $this->conn->prepareWrite("UPDATE 202_clicks_advance SET ip_id = ? WHERE ip_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'ii', [$shortenedIpId, $ipId]);
+        $shortened = $this->conn->executeUpdate($stmt);
+        $stmt = $this->conn->prepareWrite("UPDATE 202_dataengine SET ip_id = ? WHERE user_id = ? AND ip_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'iii', [$shortenedIpId, $userId, $ipId]);
+        $this->conn->executeUpdate($stmt);
+
+        return $shortened;
+    }
+
     #[\Override]
     public function recordExit(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
     {

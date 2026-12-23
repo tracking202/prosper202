@@ -6252,6 +6252,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\ClickTables::clickConsentRefusals(),
                 // The consent captured at the click, and as its conversions carry it (ConsentState).
                 \Prosper202\Database\Tables\ClickTables::clickConsentStates(),
+                // Each account's retention windows (their columns are in usersPref()): AccountRetention.
+                \Prosper202\Database\Tables\ClickTables::ipRetention(),
+                \Prosper202\Database\Tables\IdentityTables::clicksVisitor(),
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
             ]) && $switches_ok;
             if ($step_ok) {

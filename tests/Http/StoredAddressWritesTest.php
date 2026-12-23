@@ -98,6 +98,7 @@ final class StoredAddressWritesTest extends TestCase
                     'tracking202/static/record_adv.php', 'tracking202/redirect/rtr.php',
                 ],
             ],
+            '202_dataengine.ip_id' => [self::DERIVED, 'shortenAddresses(): the shortened address its click is given in the same call'],
         ],
         '202-config/Fraud/IpqsScoring.php' => [
             '202_ipqs_scores.ip_id' => [
@@ -143,6 +144,12 @@ final class StoredAddressWritesTest extends TestCase
                 self::UNREAD,
                 'the click\'s lead and payout, on the table the loop names',
                 ['202_clicks', '202_clicks_spy'],
+            ],
+        ],
+        '202-config/Privacy/AccountRetention.php' => [
+            '202_conversion_logs.ip' => [
+                self::DERIVED,
+                'the address window: the stored address, shortened (StoredVisitorIp::mask())',
             ],
         ],
         // ── The app intakes ─────────────────────────────────────────────

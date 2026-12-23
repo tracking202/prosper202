@@ -323,6 +323,7 @@ $accountShownColumns = [
         \Prosper202\Consent\Signals\SignalPolicy::COLUMN,
         \Prosper202\Identity\VisitorCookieLifetime::COLUMN,
     ],
+    'retention' => array_keys(\Prosper202\Privacy\RetentionWindows::SHORTEST),
     'clickserver_api_key' => ['clickserver_api_key'],
     'p202_customer_api_key' => ['p202_customer_api_key'],
 ];
@@ -791,6 +792,56 @@ if (isset($_POST['update_consent_banner'])) {
     }
 }
 
+// ─── How long this account's data is kept (AccountRetention) ───
+/** @var array<string, string> column => sentence, for the retention form */
+$retentionErrors = [];
+/** @var array<string, string> what the person typed, shown again after a refused save */
+$retentionForm = [];
+if (isset($_POST['update_retention'])) {
+    if (!AUTH::check_csrf_token()) {
+        p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
+        p202_account_redirect('202-account/account.php#retention');
+    }
+    foreach ($accountShownColumns['retention'] as $retentionColumn) {
+        $retentionPosted = $_POST[$retentionColumn] ?? null;
+        if (!is_string($retentionPosted)) {
+            $retentionErrors[$retentionColumn] = 'This field was not sent; reload the page and try again.';
+            continue;
+        }
+        $retentionForm[$retentionColumn] = trim($retentionPosted);
+    }
+    $retentionClean = [];
+    if ($retentionErrors === []) {
+        [$retentionClean, $retentionErrors] = \Prosper202\User\PreferenceRules::validate(
+            $retentionForm,
+            \Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES
+        );
+    }
+    if ($retentionErrors === []) {
+        $user_row = array_merge(
+            $user_row,
+            $accountRequireShown('retention', (int) $_SESSION['user_id'], '202-account/account.php#retention')
+        );
+        try {
+            p202_account_save_preferences(
+                new \Prosper202\Database\Connection($db),
+                (int) $_SESSION['user_id'],
+                $retentionClean
+            );
+            p202_account_flash('ok', array_sum($retentionClean) > 0
+                ? 'Saved. Records past these limits are deleted from the next hour on.'
+                : 'Saved. Nothing is deleted by age.');
+            p202_account_redirect('202-account/account.php#retention');
+        } catch (Throwable $retentionFailed) {
+            error_log('account.php: the retention windows were not saved: ' . $retentionFailed->getMessage());
+            $pageFlashes[] = [
+                'kind' => 'bad',
+                'text' => 'These limits could not be saved, and nothing changed; try again.',
+            ];
+        }
+    }
+}
+
 if (!empty($_POST['update_account_currency']) && $_POST['update_account_currency'] == '1') {
 
 	if (!AUTH::check_csrf_token()) {
@@ -1225,6 +1276,14 @@ $consentBannerChoices = [
 $consentToolChoices = [
     '1' => 'On: read IAB TCF and Google Consent Mode',
     '0' => 'Off: only p202.consent() calls count',
+];
+/** Each retention window, column => [label, what it does]. */
+$retentionFields = [
+    'user_retention_clicks_days' => ['Clicks', 'Deletes a click and its row in every report.'],
+    'user_retention_conversions_days' => ['Conversions', 'Deletes them with their clicks, so reports for those days empty out. Customers and their revenue in LTV stay.'],
+    'user_retention_ips_days' => ['IP addresses', 'Shortens 203.0.113.7 to 203.0.113.0 and removes a conversion\'s browser details; the click and conversion stay.'],
+    'user_retention_identity_days' => ['Links between visits', 'Forgets which clicks came from one visitor; multi-touch reports keep what they have already credited.'],
+    'user_retention_deliveries_days' => ['Webhook deliveries', 'Deletes the record of delivered and failed LTV webhooks, with their contents.'],
 ];
 $consentLabels = [
     'user_consent_title' => 'Title',
@@ -1721,6 +1780,42 @@ echo p202_account_render_flashes($extraFlashes);
                             <?php echo (int) $consentCounts['withdrawn']; ?> withdrawn.
                         <?php } ?>
                     </p>
+                </div>
+            </section>
+
+            <section class="p202-panel mt-4" id="retention">
+                <div class="p202-panel__head">
+                    <h2 class="p202-panel__title">How long data is kept</h2>
+                    <span class="p202-panel__sub">delete or shorten old records, for your account only</span>
+                </div>
+                <div class="p202-panel__body">
+                    <p class="mb-3">
+                        In days. 0 keeps them. What a limit deletes cannot be brought back.
+                    </p>
+                    <form method="post" action="<?php echo $e(get_absolute_url() . '202-account/account.php#retention'); ?>">
+                        <input type="hidden" name="update_retention" value="1">
+                        <?php echo p202_account_token_field(); ?>
+                        <?php echo p202_account_shown_field('retention', $accountShown('retention', $user_row)); ?>
+                        <?php foreach ($retentionFields as $retentionColumn => [$retentionLabel, $retentionHelp]) { ?>
+                            <div class="mb-3">
+                                <label class="form-label" for="<?php echo $e($retentionColumn); ?>">
+                                    <?php echo $e($retentionLabel); ?>
+                                </label>
+                                <input type="number" min="0" step="1"
+                                    max="<?php echo \Prosper202\Privacy\RetentionWindows::MAX_DAYS; ?>"
+                                    class="form-control<?php echo p202_account_invalid($retentionErrors, $retentionColumn); ?>"
+                                    name="<?php echo $e($retentionColumn); ?>" id="<?php echo $e($retentionColumn); ?>"
+                                    value="<?php echo $e($retentionForm[$retentionColumn] ?? (string) ($user_row[$retentionColumn] ?? '0')); ?>">
+                                <div class="form-text">
+                                    <?php echo $e($retentionHelp); ?>
+                                    At least <?php echo \Prosper202\Privacy\RetentionWindows::SHORTEST[$retentionColumn]; ?>
+                                    day<?php echo \Prosper202\Privacy\RetentionWindows::SHORTEST[$retentionColumn] === 1 ? '' : 's'; ?>.
+                                </div>
+                                <?php echo p202_account_field_error($retentionErrors, $retentionColumn); ?>
+                            </div>
+                        <?php } ?>
+                        <button type="submit" class="btn btn-primary">Save limits</button>
+                    </form>
                 </div>
             </section>
         <?php } ?>

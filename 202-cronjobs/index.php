@@ -282,6 +282,9 @@ function RunHourlyCronJob()
         // Visitors who refused consent, out of the identity graph (VisitorWithdrawal).
         WithdrawRefusedVisitors();
 
+        // Each account's own retention windows (AccountRetention); none are set until an account sets one.
+        ApplyAccountRetention();
+
         // Traffic source accounts on another user's traffic source record no
         // custom variable values. Where every such account was put on the
         // source after it was last saved, each of those users is given a copy
@@ -730,6 +733,22 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+}
+
+function ApplyAccountRetention(): void
+{
+    try {
+        $report = (new \Prosper202\Privacy\AccountRetention(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->run(time(), microtime(true) + \Prosper202\Privacy\AccountRetention::RUN_SECONDS);
+        foreach ($report['errors'] as $error) {
+            error_log('Account retention: ' . $error);
+        }
+        foreach (array_filter($report['done']) as $window => $n) {
+            echo htmlspecialchars($window) . ': ' . $n . ' record(s)' . ($report['complete'] ? '' : ', more next run') . '<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Account retention failed: ' . $e->getMessage());
     }
 }
 

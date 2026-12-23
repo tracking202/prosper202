@@ -35,6 +35,7 @@ final class ClickTables
             self::clickLatestVisits(),
             self::clickConsentRefusals(),
             self::clickConsentStates(),
+            self::ipRetention(),
             self::clickOpenAiRefs(),
             self::clickRequestFlags(),
             self::consentRecords(),
@@ -323,6 +324,23 @@ final class ClickTables
                 `state` varchar(8) NOT NULL,
                 `answered_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * How far each account's address window has shortened its clicks'
+     * addresses: every click before through_time is done
+     * (Prosper202\Privacy\AccountRetention, 1.9.83).
+     */
+    public static function ipRetention(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::IP_RETENTION,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::IP_RETENTION . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `through_time` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

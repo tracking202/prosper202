@@ -300,6 +300,15 @@ final class ClickRetention
         return $clicks;
     }
 
+    /** One batch of an account's own retention (Prosper202\Privacy\AccountRetention): the clicks deleted. */
+    public function deleteBatchOfAccount(int $userId, int $cutoff, int $limit): int
+    {
+        $ids = $this->expiredClicks($userId, $cutoff, $limit);
+        $this->deleteClicks($ids);
+
+        return count($ids);
+    }
+
     /** Whether deleteOlderThan($cutoff) would delete any click now. */
     public function anyOlderThan(int $cutoff): bool
     {
