@@ -280,6 +280,7 @@ if (isset($_POST['sign_in_ad'])) {
 
 // The hosting survey's answer, for the whole install (Prosper202\HostSurvey\HostSurvey).
 if (isset($_POST['host_survey_save'])) {
+    $adminRequireShown('host_survey', 'host-survey');
     try {
         $surveyAnswer = p202_host_survey_posted($_POST, (new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $surveyValues);
     } catch (\Prosper202\HostSurvey\ValueRefused $refused) {
@@ -290,7 +291,6 @@ if (isset($_POST['host_survey_save'])) {
         p202_account_flash('bad', 'Choose Yes or No; nothing was changed.');
         p202_account_redirect('202-account/administration.php#host-survey');
     }
-    $adminRequireShown('host_survey', 'host-survey');
     try {
         $survey = new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db));
         if ($surveyValues !== null) {
