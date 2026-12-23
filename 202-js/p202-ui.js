@@ -11,6 +11,7 @@
  *   [data-p202-reveal="#id"]      swaps a masked value for the real one held in
  *                                 the target's data-p202-value attribute
  *   form[data-p202-confirm="…"]   asks before submitting
+ *   form[data-p202-once]          its buttons are off once it is sent
  *   select[data-p202-range="…"]   a report's range picker; the value names the
  *                                 option that means "custom"
  *   [data-p202-range-field="n"]   a date input that range picker governs; the
@@ -197,6 +198,32 @@
         var message = form.getAttribute('data-p202-confirm') || 'Are you sure?';
         if (!window.confirm(message)) {
             event.preventDefault();
+        }
+    });
+
+    /* form[data-p202-once]: its buttons, wherever they stand on the page, are
+       off from the moment it is sent, so a second click sends nothing. A page
+       the browser brings back from its cache has them on again. */
+    function setButtons(form, disabled) {
+        Array.prototype.forEach.call(form.elements, function (control) {
+            if (control.type === 'submit') {
+                control.disabled = disabled;
+            }
+        });
+    }
+
+    document.addEventListener('submit', function (event) {
+        var form = event.target;
+        if (!event.defaultPrevented && form && form.hasAttribute && form.hasAttribute('data-p202-once')) {
+            setButtons(form, true);
+        }
+    });
+
+    window.addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+            Array.prototype.forEach.call(document.querySelectorAll('form[data-p202-once]'), function (form) {
+                setButtons(form, false);
+            });
         }
     });
 

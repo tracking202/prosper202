@@ -14,9 +14,10 @@ import (
 // splitTestStateRe is the form of send_to_winner.state.
 var splitTestStateRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-const sendToWinnerLong = "Once a split test's result is certain (the split-test verdict is winner or control, at 95%, however\n" +
-	"often it was read), this sets the winner's weight to 100 and every other version's to 0. Nothing is\n" +
-	"removed: the answer lists each weight as it was (from), and setting those again undoes it.\n\n" +
+const sendToWinnerLong = "Once a split test's result is certain (the split-test verdict is winner or control, at 95%), this\n" +
+	"sets the winner's weight to 100 and every other version's to 0. Nothing is removed: the answer lists\n" +
+	"each weight as it was (from), and setting those again brings the weights back. The results count from\n" +
+	"each change on, so the ones so far do not come back with them.\n\n" +
 	"The server works the result out again and changes nothing when it is no longer certain, when another\n" +
 	"version wins or earns more, or when the split was edited since it was read. --winner names the version\n" +
 	"you expect to win. --state is send_to_winner.state from the split-test answer you decided on; without\n" +
@@ -49,6 +50,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 	if err != nil {
 		return err
 	}
+	undated := false
 	if state == "" {
 		data, err := c.Get(path, query)
 		if err != nil {
@@ -57,7 +59,8 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 		var answer struct {
 			Data struct {
 				SendToWinner struct {
-					State string `json:"state"`
+					State      string `json:"state"`
+					ReasonCode string `json:"reason_code"`
 				} `json:"send_to_winner"`
 			} `json:"data"`
 		}
@@ -66,6 +69,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 				WithHint("Upgrade it to 1.9.82 or later, or set the weights yourself.")
 		}
 		state = answer.Data.SendToWinner.State
+		undated = answer.Data.SendToWinner.ReasonCode == "split_time_unknown"
 	}
 	body["state"] = state
 	params := map[string]string{}
@@ -76,6 +80,8 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 	if err != nil {
 		var apiErr *api.APIError
 		switch {
+		case errors.As(err, &apiErr) && apiErr.Status == 409 && undated:
+			return withHint(err, "Run it again with --time-from YYYY-MM-DD, the day after the rule's last change to a weight, a destination, a criterion or its switch.")
 		case errors.As(err, &apiErr) && apiErr.Status == 409:
 			return withHint(err, "Run `p202 %s` to see where the test stands now, then decide again.", read)
 		case errors.As(err, &apiErr) && apiErr.Status == 404:
@@ -118,8 +124,8 @@ func newLandingPageSendToWinnerCmd(entity crudEntity) *cobra.Command {
 var rotatorSendToWinnerCmd = &cobra.Command{
 	Use:   "send-to-winner <rotator_id> <rule_id>",
 	Short: "End a rotator rule's split test: send every visitor to the destination that won",
-	Long: sendToWinnerLong + "\n\n--time-from counts the test from a later day, for a rule whose weights changed since; give the same\n" +
-		"one the test was read with. Writes POST /rotators/{id}/rules/{ruleId}/split-test/winner.",
+	Long: sendToWinnerLong + "\n\n--time-from counts the test from a later day, and is needed for a rule last changed before 1.9.82\n" +
+		"(split_set_at is null); give the same one the test was read with. Writes POST /rotators/{id}/rules/{ruleId}/split-test/winner.",
 	Example: "  p202 rotator split-test 3 7\n" +
 		"  p202 rotator send-to-winner 3 7 --winner 41 --dry-run\n" +
 		"  p202 rotator send-to-winner 3 7 --winner 41",

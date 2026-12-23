@@ -30,6 +30,8 @@ final class SplitWinnerServedIntegrationTest extends TestCase
 
     /** A page asks Tracking202 for the newest version as it is drawn: nothing leaves this machine from here. */
     private const NO_OUTSIDE = ['HTTPS_PROXY' => 'http://127.0.0.1:9', 'https_proxy' => 'http://127.0.0.1:9'];
+    /** The browsing session's token. */
+    private const TOKEN = 'swf-token';
 
     /** @var resource|null */
     private static $server = null;
@@ -63,6 +65,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         self::$dir = sys_get_temp_dir() . '/p202-split-winner-' . getmypid() . bin2hex(random_bytes(3));
         mkdir(self::$dir . '/state', 0700, true);
         mkdir(self::$dir . '/sessions', 0700);
+        mkdir(self::$dir . '/served', 0700);
         self::$log = self::$dir . '/server.log';
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $name = (string) stream_socket_get_name($probe, false);
@@ -70,7 +73,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         fclose($probe);
         self::$server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
-                '-S', "127.0.0.1:$port", '-t', $root],
+                '-d', 'session.save_path=' . self::$dir . '/served', '-S', "127.0.0.1:$port", '-t', $root],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
@@ -210,7 +213,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/(Fatal error|Warning|Notice):/', $out . $err);
         $session = [];
         foreach (glob(self::$dir . '/sessions/sess_*') ?: [] as $file) {
-            if (preg_match('/p202_split_winner_flash\|(a:2:\{.*?\})/s', (string) file_get_contents($file), $m) === 1) {
+            if (preg_match('/p202_split_winner_flash\|(a:[23]:\{.*?\})/s', (string) file_get_contents($file), $m) === 1) {
                 $session = (array) unserialize($m[1], ['allowed_classes' => false]);
             }
         }
@@ -218,6 +221,48 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         mkdir(self::$dir . '/sessions', 0700);
 
         return [$out, $session];
+    }
+
+    /** @return string what the Redirector page puts in the rule's panel once it has drawn */
+    private function panel(string $html, ?int $rule = null): string
+    {
+        $rule ??= $this->t['rule'];
+        self::assertSame(1, preg_match('/data-p202-split-results="[^"?]*?(tracking202\/ajax\/split_test\.php)\?([^"]*rule_id=' . $rule . '(?:&amp;[^"]*)?)" data-p202-split-token="([^"]*)"/', $html, $m), $html);
+        parse_str(html_entity_decode($m[2]), $get);
+
+        $post = ['token' => $m[3]];
+
+        // In the session that drew the page: browse()'s, or the page runner's own.
+        return $m[3] === self::TOKEN
+            ? $this->browse(substr($m[1], strlen('tracking202/')) . '?' . http_build_query($get), $post)[2]
+            : $this->page($m[1], array_map(strval(...), $get), $post)[0];
+    }
+
+    /**
+     * A signed-in browser at the served pages, one session kept between its requests.
+     *
+     * @param array<string, string> $post
+     * @return array{int, string, string} status, where it is sent on to, body
+     */
+    private function browse(string $page, array $post = []): array
+    {
+        $id = 'swfserved' . self::USER;
+        $file = self::$dir . '/served/sess_' . $id;
+        if (!is_file($file)) {
+            $held = ['user_id' => self::USER, 'user_own_id' => self::USER, 'user_name' => 'swf', 'user_timezone' => 'UTC', 'session_time' => time(),
+                'session_fingerprint' => hash_hmac('sha256', 'session_fingerprint|swf', $id), 'valid_key' => true, 'token' => self::TOKEN];
+            $out = '';
+            foreach ($held as $key => $value) {
+                $out .= $key . '|' . serialize($value);
+            }
+            file_put_contents($file, $out);
+        }
+        $ch = curl_init(self::$base . '/tracking202/' . $page);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_USERAGENT => 'swf', CURLOPT_COOKIE => session_name() . '=' . $id]
+            + ($post === [] ? [] : [CURLOPT_POSTFIELDS => http_build_query($post)]));
+        $body = (string) curl_exec($ch);
+
+        return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL), $body];
     }
 
     /** @return array<string, string> the hidden values of the form with id $id */
@@ -369,10 +414,15 @@ final class SplitWinnerServedIntegrationTest extends TestCase
     public function testTheRedirectorPageSendsEveryoneToTheWinner(): void
     {
         [$html] = $this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator']]);
-        foreach (['Split test: swf split', 'Send everyone to b.example', 'b.example earns the most profit per visitor so far',
-            'The weights change: a.example from 50 to 0, b.example from 50 to 100.'] as $text) {
+        self::assertStringContainsString('Split test: swf split', $html);
+        self::assertStringNotContainsString('Send everyone to', $html, 'the page does not wait for the results');
+        $html = $this->panel($html);
+        foreach (['Send everyone to b.example', 'b.example earns the most profit per visitor so far',
+            'The weights change: a.example from 50 to 0, b.example from 50 to 100.', 'the results so far do not come back with them',
+            'since its weights, destinations or criteria last changed, ' . gmdate('M j, Y', time() - 30 * 86400)] as $text) {
             self::assertStringContainsString($text, $html);
         }
+        self::assertStringContainsString(' data-p202-once ', $html);
         $post = self::form($html, 'split-' . $this->t['rule'] . '-winner');
         self::assertSame((string) $this->t['to'][self::B], $post['winner']);
         $endpoint = 'tracking202/setup/split_test_winner.php';
@@ -396,7 +446,7 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         self::assertStringContainsString('The weights were: a.example 50, b.example 50.', $flash[1]);
         self::assertSame([$this->t['to'][self::A] => '0', $this->t['to'][self::B] => '100'], self::weights($this->t['rule']));
 
-        [$html] = $this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator']]);
+        $html = $this->panel($this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator']])[0]);
         self::assertStringNotContainsString('Send everyone to b.example', $html);
         self::assertStringContainsString('Every visitor goes to b.example already.', $html);
     }
@@ -404,12 +454,168 @@ final class SplitWinnerServedIntegrationTest extends TestCase
     public function testTheRedirectorPageSaysWhatARunningTestStillNeeds(): void
     {
         self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER . ' AND MOD(click_id, 7) <> 0');
-        [$html] = $this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator']]);
+        $html = $this->panel($this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator']])[0]);
         self::assertMatchesRegularExpression('/About [0-9,]+ more visitors are needed/', $html);
         self::assertStringNotContainsString('Send everyone to', $html);
 
         [$html] = $this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator'], 'split_from' => 'soon']);
         self::assertStringContainsString('That is not a day.', $html);
+    }
+
+    /** A second click on the button, or the form sent again from the browser's history. */
+    public function testTheFormSentTwiceKeepsTheMessageWithTheOldWeights(): void
+    {
+        [$status, , $html] = $this->browse("setup/rotator.php?rotator_id={$this->t['rotator']}");
+        self::assertSame(200, $status, $this->log());
+        $post = self::form($this->panel($html), 'split-' . $this->t['rule'] . '-winner');
+        $post['token'] = self::TOKEN;
+        foreach ([1, 2] as $time) {
+            [$status, $to] = $this->browse('setup/split_test_winner.php', $post);
+            self::assertSame([303, true], [$status, str_contains($to, 'rotator.php?rotator_id=' . $this->t['rotator'])], "time $time" . $this->log());
+        }
+        [, , $html] = $this->browse("setup/rotator.php?rotator_id={$this->t['rotator']}");
+        self::assertStringContainsString('The weights were: a.example 50, b.example 50.', $html);
+        self::assertStringNotContainsString('Nothing was changed', $html);
+
+        // Shown once; sent a third time, it says what is so.
+        $this->browse('setup/split_test_winner.php', $post);
+        [, , $html] = $this->browse("setup/rotator.php?rotator_id={$this->t['rotator']}");
+        self::assertStringContainsString('goes to b.example already, so nothing needed changing. The weights are: a.example 0, b.example 100.', $html);
+    }
+
+    public function testARuleWithNoTimeSaysSoBesideItsResultsAndTheChosenDaySurvivesTheForm(): void
+    {
+        self::q("UPDATE 202_rotator_rules SET split_set_at = NULL WHERE id = {$this->t['rule']}");
+        $get = ['rotator_id' => (string) $this->t['rotator']];
+        $html = $this->panel($this->page('tracking202/setup/rotator.php', $get)[0]);
+        self::assertSame(1, substr_count($html, 'may mix visitors that were split another way'));
+        self::assertStringNotContainsString('Send everyone to', $html);
+
+        $day = gmdate('Y-m-d', time() - 20 * 86400);
+        $html = $this->panel($this->page('tracking202/setup/rotator.php', $get + ['split_from' => $day])[0]);
+        self::assertStringNotContainsString('may mix visitors', $html);
+        self::assertStringContainsString("since $day", $html);
+        $post = ['token' => self::TOKEN] + self::form($html, 'split-' . $this->t['rule'] . '-winner');
+        self::assertSame($day, $post['time_from']);
+        foreach ([['state' => str_repeat('0', strlen($post['state']))] + $post, $post] as $sent) {
+            [, $to] = $this->browse('setup/split_test_winner.php', $sent);
+            self::assertStringContainsString("&split_from=$day", $to);
+        }
+        self::assertSame('100', self::weights($this->t['rule'])[$this->t['to'][self::B]]);
+        [, $to] = $this->browse('setup/split_test_winner.php', ['time_from' => '2026-02-31'] + $post);
+        self::assertStringNotContainsString('split_from', $to);
+    }
+
+    public function testThePanelsRequestAnswersItsFailureInTheStatus(): void
+    {
+        $ask = fn (array $get, string $token = self::TOKEN): array => $this->browse('ajax/split_test.php?' . http_build_query($get), ['token' => $token]);
+        $rule = ['rotator_id' => $this->t['rotator'], 'rule_id' => $this->t['rule']];
+        [$status, , $body] = $ask($rule);
+        self::assertSame(200, $status, $this->log());
+        self::assertStringContainsString('Send everyone to b.example', $body);
+        self::assertSame([403, '', 'This page is out of date. Reload it.'], $ask($rule, 'other-token'));
+        self::assertSame(422, $ask($rule + ['split_from' => 'soon'])[0]);
+        self::assertSame(404, $ask(['rule_id' => 999999991] + $rule)[0]);
+        self::assertSame(404, $ask(['rule_id' => '12abc'] + $rule)[0]);
+
+        self::q("UPDATE 202_rotators SET user_id = user_id + 1 WHERE id = {$this->t['rotator']}");
+        try {
+            self::assertSame(404, $ask($rule)[0], 'another account\'s');
+        } finally {
+            self::q("UPDATE 202_rotators SET user_id = user_id - 1 WHERE id = {$this->t['rotator']}");
+        }
+
+        self::q('RENAME TABLE 202_dataengine TO swf_dataengine_away');
+        try {
+            [$status, , $body] = $ask($rule);
+            self::assertSame([500, 'This rule\'s results could not be read just now.'], [$status, $body]);
+            self::assertSame(200, $this->browse("setup/rotator.php?rotator_id={$this->t['rotator']}")[0], 'the page does not need them');
+        } finally {
+            self::q('RENAME TABLE swf_dataengine_away TO 202_dataengine');
+        }
+
+        $this->role('Campaign viewer');
+        [$status, , $body] = $ask($rule);
+        self::assertSame(403, $status);
+        self::assertStringNotContainsString('b.example', $body);
+    }
+
+    /** The split's results carry no money for a role that may not see it, and say so. */
+    public function testARoleWithoutCampaignFiguresReadsNotShown(): void
+    {
+        $setup = self::insert("INSERT INTO 202_roles SET role_name = 'swf setup only'");
+        try {
+            self::q("INSERT INTO 202_role_permission (role_id, permission_id) SELECT $setup, permission_id FROM 202_permissions WHERE permission_description = 'access_to_setup_section'");
+            $this->role('swf setup only');
+            // A earns more a visitor than the version that converts best.
+            self::q('UPDATE 202_dataengine SET income = income * 9, payout = payout * 9 WHERE user_id = ' . self::USER . ' AND rule_redirect_id = ' . $this->t['to'][self::A]);
+            $html = $this->panel($this->page('tracking202/setup/rotator.php', ['rotator_id' => (string) $this->t['rotator']])[0]);
+            self::assertStringContainsString('>not shown<', $html);
+            self::assertStringNotContainsString('>not known<', $html);
+            self::assertStringNotContainsString('a.example has', $html);
+            self::assertStringNotContainsString('Send everyone to', $html);
+        } finally {
+            self::q('DELETE FROM 202_user_role WHERE role_id = ' . $setup);
+            self::q('DELETE FROM 202_role_permission WHERE role_id = ' . $setup);
+            self::q('DELETE FROM 202_roles WHERE role_id = ' . $setup);
+        }
+    }
+
+    /**
+     * A click whose destination was chosen by the split before a save is not
+     * counted as the new split's, however long its own writes then take: held
+     * here at its first write until the split has been saved.
+     */
+    public function testAClickSentByTheOldSplitIsNotCountedForTheNewOne(): void
+    {
+        $other = mysqli_connect((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'), (int) getenv('P202_TEST_DB_PORT'));
+        self::assertTrue($other->query('LOCK TABLES 202_last_ips WRITE'));
+        $ch = curl_init(self::$base . '/tracking202/redirect/rtr.php?t202id=' . self::PUBLIC);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 40,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36',
+            CURLOPT_HTTPHEADER => ['X-Forwarded-For: 198.51.100.251']]);
+        $multi = curl_multi_init();
+        curl_multi_add_handle($multi, $ch);
+        $waits = false;
+        for ($i = 0; $i < 400 && !$waits; $i++) {
+            curl_multi_exec($multi, $running);
+            usleep(25000);
+            foreach (self::$db->query('SHOW FULL PROCESSLIST') as $thread) {
+                $waits = $waits || ($thread['db'] === getenv('P202_TEST_DB_NAME') && str_contains((string) $thread['Info'], '202_last_ips'));
+            }
+        }
+        self::assertTrue($waits, 'the click waits at its first write' . $this->log());
+        usleep(1_200_000);
+        (new \Api\V3\Controllers\RotatorsController(self::$db, self::USER))->updateRule($this->t['rotator'], $this->t['rule'], ['redirects' => [
+            ['id' => $this->t['to'][self::A], 'redirect_url' => 'https://new.example/', 'weight' => 50],
+            ['id' => $this->t['to'][self::B], 'redirect_url' => 'https://newer.example/', 'weight' => 50],
+        ]]);
+        usleep(1_200_000);
+        $other->query('UNLOCK TABLES');
+        $other->close();
+        do {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.1);
+        } while ($running > 0);
+        self::assertMatchesRegularExpression('~^Location:\s*https://[ab]\.example/~mi', (string) curl_multi_getcontent($ch), 'sent by the split before' . $this->log());
+
+        $setAt = (int) self::$db->query("SELECT split_set_at FROM 202_rotator_rules WHERE id = {$this->t['rule']}")->fetch_row()[0];
+        $clicked = self::$db->query('SELECT click_time FROM 202_clicks WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC);
+        self::assertCount(1, $clicked);
+        self::assertGreaterThanOrEqual((int) $clicked[0]['click_time'], $setAt, 'and it happened before that split ended');
+    }
+
+    public function testReadingALandingPagesResultNeedsReportsReadToo(): void
+    {
+        $page = $this->pageTest();
+        $offer = $this->api('GET', "/landing-pages/$page/split-test")[1]['data']['send_to_winner'];
+        self::$keys['landing-pages:write'] = bin2hex(random_bytes(32));
+        self::row('202_api_keys', ['user_id' => self::USER, 'api_key' => self::$keys['landing-pages:write'], 'created_at' => time(), 'scope' => 'landing-pages:write']);
+        [$status, $answer] = $this->api('POST', "/landing-pages/$page/split-test/winner", ['winner' => $offer['winner'], 'state' => $offer['state']], 'landing-pages:write');
+        self::assertSame(403, $status);
+        self::assertStringContainsString('reports:read', $answer['message']);
+        self::assertStringContainsString('"weight":50', self::variants($page));
     }
 
     public function testOnlyTheFirstFewTestsAreReadWithThePage(): void

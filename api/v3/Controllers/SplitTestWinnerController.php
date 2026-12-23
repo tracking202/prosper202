@@ -16,13 +16,17 @@ use Prosper202\Setup\LandingPageSplitTest;
 /**
  * Send everyone to a split test's winner: the winner's weight becomes 100
  * and every other version's 0. The versions stay, so setting the weights the
- * answer lists as `from` undoes it.
+ * answer lists as `from` brings the split back; the results count from that
+ * change on.
  *
  * The request says what its sender was shown: the winner, and the split's
  * `state` (both from the split test's send_to_winner). The result is worked
  * out again here, from the clicks as they are now, and the request is
  * refused (409) when it is no longer certain, names another winner, or the
  * split is not the one shown. The split is compared once more under its lock.
+ * A split that already sends everyone to the winner named is answered as
+ * done, whatever its `state` (`changed` false), so a request sent twice does
+ * not read as one that failed.
  */
 final class SplitTestWinnerController
 {
@@ -48,25 +52,29 @@ final class SplitTestWinnerController
         }
         $state = self::state($payload, '/landing-pages/{id}/split-test');
         $tests = new SplitTestsController($this->db, $this->userId);
-        $data = $tests->landingPage($landingPageId, [])['data'];
-        self::confirm($data, $state, strcasecmp((string) $data['send_to_winner']['winner'], $winner) === 0);
 
-        if (!$dryRun) {
-            $sent = (new LandingPageSplitTest(new Connection($this->db)))->sendAllTo(
-                $this->userId,
-                $landingPageId,
-                $winner,
-                SplitTestWinner::WINNER_WEIGHT,
-                static function (array $test, ?int $setAt) use ($landingPageId, $state): void {
-                    SplitTestWinner::ofLandingPage($landingPageId, $test, $setAt)->refuseUnless($state);
+        return self::send(
+            $state,
+            $dryRun,
+            $figures,
+            static fn (): array => $tests->landingPage($landingPageId, [])['data'],
+            static fn (): bool => $tests->landingPageWinner($landingPageId)?->sentTo() === strtolower($winner),
+            static fn (array $offer): bool => strcasecmp((string) $offer['winner'], $winner) === 0,
+            function () use ($landingPageId, $winner, $state): void {
+                $sent = (new LandingPageSplitTest(new Connection($this->db)))->sendAllTo(
+                    $this->userId,
+                    $landingPageId,
+                    $winner,
+                    SplitTestWinner::WINNER_WEIGHT,
+                    static function (array $test, ?int $setAt) use ($landingPageId, $state): void {
+                        SplitTestWinner::ofLandingPage($landingPageId, $test, $setAt)->refuseUnless($state);
+                    }
+                );
+                if (!$sent) {
+                    throw new NotFoundException('Landing page not found');
                 }
-            );
-            if (!$sent) {
-                throw new NotFoundException('Landing page not found');
             }
-        }
-
-        return self::answer($data, $dryRun, $figures);
+        );
     }
 
     /**
@@ -84,18 +92,58 @@ final class SplitTestWinnerController
             throw new ValidationException('Invalid time_from', ['time_from' => 'The time_from the split test was read with, or left out']);
         }
         $tests = new SplitTestsController($this->db, $this->userId);
-        $data = $tests->rotatorRule($rotatorId, $ruleId, $from === null ? [] : ['time_from' => (string) $from])['data'];
-        self::confirm($data, $state, $data['send_to_winner']['winner_id'] === $winner);
 
+        return self::send(
+            $state,
+            $dryRun,
+            $figures,
+            static fn (): array => $tests->rotatorRule($rotatorId, $ruleId, $from === null ? [] : ['time_from' => (string) $from])['data'],
+            static fn (): bool => $tests->rotatorRuleWinner($rotatorId, $ruleId)?->sentTo() === (string) $winner,
+            static fn (array $offer): bool => $offer['winner_id'] === $winner,
+            function () use ($rotatorId, $ruleId, $winner, $state): void {
+                (new RotatorsController($this->db, $this->userId))->sendRuleTo(
+                    $rotatorId,
+                    $ruleId,
+                    $winner,
+                    static function (array $rule, ?int $setAt) use ($rotatorId, $state): void {
+                        SplitTestWinner::ofRule($rotatorId, $rule, $setAt)->refuseUnless($state);
+                    }
+                );
+            }
+        );
+    }
+
+    /**
+     * @param callable(): array<string, mixed> $read the split test, as it is now
+     * @param callable(): bool $isSent whether every visitor goes to the winner named already
+     * @param callable(array<string, mixed>): bool $isWinner whether an offer is of the winner named
+     * @param callable(): void $write
+     * @return array{data: array<string, mixed>}
+     */
+    private static function send(
+        string $state,
+        bool $dryRun,
+        bool $figures,
+        callable $read,
+        callable $isSent,
+        callable $isWinner,
+        callable $write
+    ): array {
+        if ($isSent()) {
+            return self::answerSent($read(), $dryRun);
+        }
+        $data = $read();
+        self::confirm($data, $state, $isWinner($data['send_to_winner']), $figures);
         if (!$dryRun) {
-            (new RotatorsController($this->db, $this->userId))->sendRuleTo(
-                $rotatorId,
-                $ruleId,
-                $winner,
-                static function (array $rule) use ($rotatorId, $state): void {
-                    SplitTestWinner::ofRule($rotatorId, $rule)->refuseUnless($state);
+            try {
+                $write();
+            } catch (ConflictException $e) {
+                // The split changed after it was read: to what was asked for, when the request was sent twice.
+                if ($isSent()) {
+                    return self::answerSent($read(), false);
                 }
-            );
+                throw $e;
+            }
         }
 
         return self::answer($data, $dryRun, $figures);
@@ -118,10 +166,11 @@ final class SplitTestWinnerController
      * Refuse unless the test, read again now, still says what was shown.
      *
      * @param array<string, mixed> $data
+     * @param bool $figures whether the refusal may say what the versions earned
      */
-    private static function confirm(array $data, string $state, bool $sameWinner): void
+    private static function confirm(array $data, string $state, bool $sameWinner, bool $figures): void
     {
-        $now = $data['send_to_winner'];
+        $now = $figures ? $data['send_to_winner'] : SplitTestWinner::masked($data['send_to_winner']);
         if (!hash_equals((string) $now['state'], $state)) {
             throw SplitTestWinner::changed();
         }
@@ -141,21 +190,53 @@ final class SplitTestWinnerController
     private static function answer(array $data, bool $dryRun, bool $figures): array
     {
         $sent = $data['send_to_winner'];
-        $before = implode(', ', array_map(
-            static fn (array $w): string => $w['name'] . ' ' . $w['from'],
-            $sent['weights']
-        ));
         $seen = SplitTestsController::asSeenBy(['data' => $data], $figures)['data'];
 
         return ['data' => [
             'dry_run' => $dryRun,
+            'changed' => true,
             'test' => $data['test'],
             'winner' => $sent['winner'],
         ] + array_intersect_key($sent, ['winner_id' => 1]) + [
             'weights' => $sent['weights'],
             'result' => $seen['analysis']['verdict']['summary'],
-            'message' => ($dryRun ? 'Every visitor would go to ' : 'Every visitor now goes to ') . $sent['winner']
-                . '. The weights ' . ($dryRun ? 'are' : 'were') . ': ' . $before . '. Set them again to go back.',
+            'message' => 'Every visitor of ' . $data['test']['name'] . ($dryRun ? ' would go to ' : ' now goes to ') . $sent['winner']
+                . '. The weights ' . ($dryRun ? 'are' : 'were') . ': ' . self::weights($sent['weights']) . '.'
+                . ($dryRun ? '' : ' Set them again to go back. The results count from this change on, and again from the next.'),
         ]];
+    }
+
+    /**
+     * The answer when every visitor goes to the winner already: nothing is
+     * written, and the weights are listed as they are.
+     *
+     * @param array<string, mixed> $data the split test as it is now
+     * @return array{data: array<string, mixed>}
+     */
+    private static function answerSent(array $data, bool $dryRun): array
+    {
+        if ($data['send_to_winner']['reason_code'] !== SplitTestWinner::ALREADY) {
+            throw SplitTestWinner::changed();
+        }
+        $weights = array_map(static fn (array $w): array => $w + ['to' => $w['from']], $data['send_to_winner']['weights']);
+        $winner = array_values(array_filter($weights, static fn (array $w): bool => $w['from'] > 0))[0];
+
+        return ['data' => [
+            'dry_run' => $dryRun,
+            'changed' => false,
+            'test' => $data['test'],
+            'winner' => $winner['name'],
+        ] + (isset($winner['id']) ? ['winner_id' => $winner['id']] : []) + [
+            'weights' => $weights,
+            'result' => null,
+            'message' => 'Every visitor of ' . $data['test']['name'] . ' goes to ' . $winner['name']
+                . ' already, so nothing needed changing. The weights are: ' . self::weights($weights) . '.',
+        ]];
+    }
+
+    /** @param list<array<string, mixed>> $weights */
+    private static function weights(array $weights): string
+    {
+        return implode(', ', array_map(static fn (array $w): string => $w['name'] . ' ' . $w['from'], $weights));
     }
 }

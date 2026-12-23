@@ -11,7 +11,9 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\Rotator\RuleSplitTime;
 use Prosper202\Setup\LandingPageSplitTest;
 
 /**
@@ -52,6 +54,10 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::removeSplitTests(self::OTHER);
         self::q('DELETE FROM 202_cpa_trackers WHERE click_id BETWEEN 573000000 AND 573999999');
         self::q("DELETE FROM 202_tracking_c4 WHERE c4 IN ('swf-a', 'swf-b')");
+        foreach (['202_ppc_networks' => 'ppc_network_id', '202_ppc_network_variables' => 'ppc_variable_id',
+            '202_custom_variables' => 'custom_variable_id', '202_variable_sets2' => 'variable_set_id'] as $table => $id) {
+            self::q("DELETE FROM $table WHERE $id = 573001");
+        }
     }
 
     protected function setUp(): void
@@ -151,7 +157,11 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         $sent = self::send($t, self::shown($data));
         self::assertFalse($sent['dry_run']);
         self::assertSame($dry['weights'], $sent['weights'], 'the preview says what the write does');
-        self::assertStringContainsString('The weights were: a.example 50, b.example 50, c.example 0.', $sent['message']);
+        self::assertSame('Every visitor of swf redirector › swf split now goes to b.example. The weights were: a.example 50, b.example 50,'
+            . ' c.example 0. Set them again to go back. The results count from this change on, and again from the next.', $sent['message']);
+        self::assertSame('Every visitor of swf redirector › swf split would go to b.example. The weights are: a.example 50, b.example 50,'
+            . ' c.example 0.', $dry['message']);
+        self::assertSame([true, true], [$dry['changed'], $sent['changed']]);
         self::assertSame([$t['to'][self::A] => '0', $b => '100', $t['to'][self::C] => '0'], self::weights($t['rule']));
         foreach ($before[0]['redirects'] as $i => $d) {
             $before[0]['redirects'][$i]['weight'] = (int) $d['id'] === $b ? '100' : '0';
@@ -160,8 +170,15 @@ final class SplitTestWinnerIntegrationTest extends TestCase
 
         $after = self::read($t);
         self::assertFalse($after['send_to_winner']['available']);
-        self::assertSame('Every visitor goes to b.example already.', $after['send_to_winner']['reason']);
-        self::assertSame('split_changed', $this->refused($t, self::shown($data)), 'the same request again is of a split that is gone');
+        self::assertSame(['Every visitor goes to b.example already.', 'already'], [$after['send_to_winner']['reason'], $after['send_to_winner']['reason_code']]);
+        $setAt = RuleSplitTime::of(new Connection(self::$db), $t['rotator'], $t['rule']);
+        self::q("UPDATE 202_rotator_rules SET split_set_at = split_set_at - 500 WHERE id = {$t['rule']}");
+        $again = self::send($t, self::shown($data));
+        self::assertSame([false, 'b.example', $b, null], [$again['changed'], $again['winner'], $again['winner_id'], $again['result']]);
+        self::assertSame([[0, 0], [100, 100], [0, 0]], array_map(static fn (array $w): array => [$w['from'], $w['to']], $again['weights']));
+        self::assertStringContainsString('goes to b.example already, so nothing needed changing. The weights are: a.example 0, b.example 100, c.example 0.', $again['message']);
+        self::assertSame($setAt - 500, RuleSplitTime::of(new Connection(self::$db), $t['rotator'], $t['rule']), 'sent twice, set once');
+        self::assertSame('split_changed', $this->refused($t, ['winner' => $t['to'][self::A]] + self::shown($data)), 'another version than the one it went to');
     }
 
     public function testTheControlCanWinToo(): void
@@ -226,10 +243,11 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         $t = self::wonByB();
         $seen = null;
         (new RotatorsController(self::$db, self::USER))->sendRuleTo($t['rotator'], $t['rule'], $t['to'][self::B],
-            static function (array $rule) use (&$seen): void {
-                $seen = $rule;
+            static function (array $rule, ?int $setAt) use (&$seen): void {
+                $seen = $rule + ['set_at' => $setAt];
             });
         self::assertSame('50', (string) $seen['redirects'][0]['weight'], 'the check is handed the rule before the write');
+        self::assertEqualsWithDelta(time() - 30 * 86400, $seen['set_at'], 60);
         try {
             (new RotatorsController(self::$db, self::USER))->sendRuleTo($t['rotator'], $t['rule'], $t['to'][self::A],
                 static fn (array $rule) => throw new ConflictException('changed'));
@@ -237,6 +255,31 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         } catch (ConflictException) {
             self::assertSame('0', self::weights($t['rule'])[$t['to'][self::A]]);
         }
+    }
+
+    /** Changed and set back: the weights are those shown, the visitors counted are not. */
+    public function testASplitChangedAndSetBackIsNotTheOneShown(): void
+    {
+        $t = self::wonByB();
+        $shown = self::shown(self::read($t));
+        self::q('UPDATE 202_rotator_rules SET split_set_at = split_set_at + 86400 WHERE id = ' . $t['rule']);
+        self::assertSame($shown['winner'], self::shown(self::read($t))['winner'], 'the same winner, as certain as before');
+        self::assertSame('split_changed', $this->refused($t, $shown));
+    }
+
+    /** Setup stores a link as the name of a destination that is a URL. */
+    public function testADestinationSavedOnThePageIsNamedByItsUrl(): void
+    {
+        $t = self::wonByB();
+        self::q("UPDATE 202_rotator_rules_redirects SET name = CONCAT('URL: <a href=', redirect_url, '>link</a>') WHERE rule_id = " . $t['rule']);
+        $data = self::read($t);
+        self::assertSame([self::A, self::B], array_slice(array_column($data['versions'], 'name'), 0, 2));
+        self::assertSame(self::B, $data['send_to_winner']['winner']);
+        $long = 'https://b.example/' . str_repeat('x', 300);
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = '$long', name = LEFT('URL: <a href=$long>link</a>', 255) WHERE id = " . $t['to'][self::B]);
+        self::assertSame(substr($long, 0, 80), self::read($t)['send_to_winner']['winner'], 'stored cut at 255');
+        self::q("UPDATE 202_rotator_rules_redirects SET name = 'Offer <b>' WHERE id = " . $t['to'][self::B]);
+        self::assertSame('Offer <b>', self::read($t)['send_to_winner']['winner'], 'a name someone gave it is kept');
     }
 
     public function testAnotherAccountsRotatorIsNotFound(): void
@@ -317,7 +360,7 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::assertSame([null, 0.8], array_slice(array_column($data['versions'], 'profit_per_visitor'), 0, 2));
         self::assertNull($data['versions'][0]['cost'], 'an unrecorded cost is not 0');
         self::assertNull($data['profit']['leader']);
-        self::assertStringContainsString('some visitors of a.example have no cost recorded', $data['profit']['note']);
+        self::assertStringContainsString('2,000 of 2,000 visitors of a.example have no cost recorded', $data['profit']['note']);
         self::assertTrue($data['send_to_winner']['available'], 'the conversion rate is certain all the same');
     }
 
@@ -388,7 +431,178 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::q('UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, redirect_campaign = 999999991 WHERE id = ' . $t['to'][self::B]);
         $offer = self::read($t)['send_to_winner'];
         self::assertFalse($offer['available']);
-        self::assertStringContainsString('is gone', $offer['reason']);
+        self::assertSame('destination_gone', $offer['reason_code']);
+        self::assertStringContainsString('no campaign, landing page or URL of this account', $offer['reason']);
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function removals(): iterable
+    {
+        yield 'a campaign' => ['redirect_campaign', "INSERT INTO 202_aff_campaigns SET user_id = " . self::USER . ", aff_campaign_name = 'gone', aff_campaign_url = 'https://o.example/',"
+            . ' aff_campaign_payout = 1, aff_campaign_foreign_payout = 1, aff_network_id = 0, aff_campaign_time = 0, aff_campaign_deleted = %d', 'its campaign was removed in Setup'];
+        yield 'a landing page' => ['redirect_lp', "INSERT INTO 202_landing_pages SET user_id = " . self::USER . ", aff_campaign_id = 0, landing_page_nickname = 'gone',"
+            . " landing_page_url = 'https://lp.example/', landing_page_time = 0, landing_page_deleted = %d", 'its landing page was removed in Setup'];
+    }
+
+    /**
+     * The redirect goes on sending visitors there, so a running split does not stop; everyone is not sent there.
+     *
+     * @dataProvider removals
+     */
+    public function testAWinnerRemovedInSetupIsNotOffered(string $column, string $sql, string $said): void
+    {
+        foreach ([0, 1] as $deleted) {
+            $t = self::wonByB();
+            self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = NULL, $column = " . self::insert(sprintf($sql, $deleted)) . ' WHERE id = ' . $t['to'][self::B]);
+            $offer = self::read($t)['send_to_winner'];
+            self::assertSame($deleted === 0, $offer['available'], (string) json_encode($offer));
+            if ($deleted === 1) {
+                self::assertSame('destination_gone', $offer['reason_code']);
+                self::assertStringContainsString($said, $offer['reason']);
+                self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $offer['state']]));
+            }
+        }
+    }
+
+    /** What the versions earned cannot be compared: that is not "nobody is ahead". */
+    public function testNothingIsOfferedWhenNeitherProfitNorRevenueCanBeCompared(): void
+    {
+        $t = self::wonByB(payoutA: 200.0, currencyB: 'EUR');
+        $data = self::read($t);
+        self::assertSame(['winner', null, null], [$data['analysis']['verdict']['kind'], $data['currency'], $data['profit']['leader']]);
+        $offer = $data['send_to_winner'];
+        self::assertSame([false, null, 'earnings'], [$offer['available'], $offer['winner_id'], $offer['reason_code']]);
+        self::assertStringContainsString('neither profit nor revenue per visitor can be compared', $offer['reason']);
+        self::assertStringContainsString($data['revenue_note'], $offer['reason']);
+        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $offer['state']]));
+    }
+
+    public function testNoCertaintyWhereTheTestDoesNotGiveIt(): void
+    {
+        // Visitors did not split as the weights say.
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+        self::clicks($t, self::A, 1400, 70, 10.0, 0.2);
+        self::clicks($t, self::B, 2600, 260, 10.0, 0.2);
+        $data = self::read($t);
+        self::assertSame('srm', $data['analysis']['verdict']['kind']);
+        self::assertSame([false, 'not_certain'], [$data['send_to_winner']['available'], $data['send_to_winner']['reason_code']]);
+        self::assertStringContainsString('did not split as the weights say', $data['send_to_winner']['reason']);
+
+        // Two versions beat the first and nothing says which of them is best.
+        $t = self::splitRule(self::USER, [self::A => 34, self::B => 33, self::C => 33]);
+        self::clicks($t, self::A, 2040, 100, 10.0, 0.2);
+        self::clicks($t, self::B, 1980, 200, 10.0, 0.2);
+        self::clicks($t, self::C, 1980, 198, 10.0, 0.2);
+        $data = self::read($t);
+        self::assertSame('beats_control', $data['analysis']['verdict']['kind']);
+        self::assertSame([false, 'not_certain'], [$data['send_to_winner']['available'], $data['send_to_winner']['reason_code']]);
+        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $data['send_to_winner']['state']]));
+    }
+
+    public function testARuleSwitchedOffOffersNothing(): void
+    {
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50], 0);
+        self::clicks($t, self::A, 2000, 100, 10.0, 0.2);
+        self::clicks($t, self::B, 2000, 200, 10.0, 0.2);
+        $data = self::read($t);
+        self::assertSame('winner', $data['analysis']['verdict']['kind']);
+        self::assertSame([false, 'switched_off'], [$data['send_to_winner']['available'], $data['send_to_winner']['reason_code']]);
+        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => $data['send_to_winner']['state']]));
+
+        // Off with one version left: nobody goes there, so it is not "already".
+        self::q("UPDATE 202_rotator_rules_redirects SET weight = '0' WHERE id = " . $t['to'][self::A]);
+        self::assertSame('not_certain', $this->refused($t, ['winner' => $t['to'][self::B], 'state' => self::read($t)['send_to_winner']['state']]));
+    }
+
+    /** The split read for the state and the one its clicks were counted by are two reads. */
+    public function testAnEditBetweenTheTwoReadsOffersNothing(): void
+    {
+        $t = self::wonByB();
+        $tests = new SplitTestsController(self::$db, self::USER);
+        $data = self::read($t);
+        $versions = $tests->rotatorRuleVersions($t['rotator'], $t['rule'], [])['versions'];
+        $winner = $tests->rotatorRuleWinner($t['rotator'], $t['rule']);
+        self::assertTrue($winner->offer($data, $versions, [], [])['available']);
+        $reweighed = $versions;
+        $reweighed[0]['weight'] = 49;
+        foreach ([[$data, $reweighed], [['split_set_at' => $data['split_set_at'] + 1] + $data, $versions]] as [$answer, $read]) {
+            $offer = $winner->offer($answer, $read, [], []);
+            self::assertSame([false, 'changed'], [$offer['available'], $offer['reason_code']]);
+        }
+    }
+
+    private static function spend(string $ad, int $at, string $spend, string $currency): void
+    {
+        self::row('202_spend_ledger', ['user_id' => self::USER, 'platform' => 'other_ads', 'account_ref' => 'swf', 'ad_ref' => $ad,
+            'hour_start' => intdiv($at, 3600) * 3600, 'spend' => $spend, 'currency' => $currency, 'created_at' => 0, 'updated_at' => 0]);
+    }
+
+    /** A click whose own CPC is 0 has a cost where the spend ledger has its ad and hour. */
+    public function testACostTheSpendLedgerHasIsRecorded(): void
+    {
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+        self::clicks($t, self::A, 10, 1, 10.0, 0.0);
+        self::clicks($t, self::B, 10, 2, 10.0, 0.0);
+        self::assertSame([null, null], array_column(self::read($t)['versions'], 'cost'));
+        $at = intdiv(time() - 5 * 86400, 3600) * 3600;
+        self::row('202_ppc_networks', ['ppc_network_id' => 573001, 'user_id' => self::USER, 'ppc_network_name' => 'swf', 'ppc_network_time' => 0]);
+        self::row('202_ppc_network_variables', ['ppc_variable_id' => 573001, 'ppc_network_id' => 573001, 'name' => 'ad_id', 'parameter' => 'ad_id', 'placeholder' => '{ad}']);
+        self::row('202_custom_variables', ['custom_variable_id' => 573001, 'ppc_variable_id' => 573001, 'variable' => 'ad_x']);
+        self::row('202_variable_sets2', ['variable_set_id' => 573001, 'variables' => '573001']);
+        self::q("UPDATE 202_dataengine SET click_time = $at + 60, ppc_network_id = 573001, variable_set_id = '573001' WHERE user_id = " . self::USER);
+        self::spend('ad_x', $at, '5.00', 'USD');
+        $data = self::read($t);
+        self::assertEqualsWithDelta([2.5, 2.5], array_column($data['versions'], 'cost'), 0.0001, 'the hour\'s 5.00 over its 20 clicks');
+        self::assertSame(['b.example', null], [$data['profit']['leader'], $data['profit']['note']]);
+    }
+
+    public function testSpendInAnotherCurrencyHasNoProfit(): void
+    {
+        $t = self::wonByB();
+        self::spend('ad_x', time() - 5 * 86400, '1.00', 'USD');
+        self::assertSame('b.example', self::read($t)['profit']['leader']);
+        self::spend('ad_y', time() - 5 * 86400, '1.00', 'EUR');
+        $data = self::read($t);
+        self::assertSame([null, null, null], array_column($data['versions'], 'cost'));
+        self::assertStringContainsString('some ad spend in this time is recorded in another currency than USD', $data['profit']['note']);
+    }
+
+    public function testAnAccountWithNoCurrencyHasNoProfit(): void
+    {
+        $t = self::wonByB();
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
+        $data = self::read($t);
+        self::assertSame([null, null, null], array_column($data['versions'], 'profit_per_visitor'));
+        self::assertStringContainsString('this account has no currency recorded', $data['profit']['note']);
+    }
+
+    /** RowCurrency::inForceAt(): before the history begins the currency is a guess until the owner says it. */
+    public function testCostsFromBeforeTheCurrencyHistoryAreNotKnownUntilTheOwnerSaysIt(): void
+    {
+        $t = self::wonByB();
+        $at = time() - 5 * 86400;
+        self::row('202_currency_changes', ['user_id' => self::USER, 'changed_at' => $at, 'from_currency' => 'USD', 'to_currency' => 'USD', 'kind' => 'upgrade']);
+        $data = self::read($t);
+        self::assertSame([null, null, null], array_column($data['versions'], 'cost'));
+        self::assertStringContainsString('currency was not recorded when this test\'s first visitors came', $data['profit']['note']);
+
+        RowCurrency::recordBefore(new Connection(self::$db), self::USER, 'USD', $at + 100);
+        self::assertSame('b.example', self::read($t)['profit']['leader'], 'the owner said it was USD');
+        RowCurrency::recordBefore(new Connection(self::$db), self::USER, 'EUR', $at + 100);
+        self::assertStringContainsString('currency changed while this test ran', self::read($t)['profit']['note']);
+    }
+
+    /** A version at weight 0 can have visitors from before the test's first, whose cost is in another currency. */
+    public function testAnOldVersionsCostFromBeforeACurrencyChangeIsNotKnown(): void
+    {
+        $t = self::wonByB();
+        self::clicks($t, self::C, 40, 2, 10.0, 0.2);
+        self::q('UPDATE 202_dataengine SET click_time = click_time - 8 * 86400 WHERE rule_redirect_id = ' . $t['to'][self::C]);
+        self::assertSame(0.3, self::read($t)['versions'][2]['profit_per_visitor']);
+        self::row('202_currency_changes', ['user_id' => self::USER, 'changed_at' => time() - 25 * 86400, 'from_currency' => 'EUR', 'to_currency' => 'USD', 'kind' => 'change']);
+        $data = self::read($t);
+        self::assertSame([null, null], [$data['versions'][2]['cost'], $data['versions'][2]['profit_per_visitor']]);
+        self::assertSame('b.example', $data['profit']['leader'], 'the versions under test came after the change');
     }
 
     public function testARoleWithoutCampaignDataSeesNoCostOrProfit(): void
@@ -399,6 +613,26 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         self::assertSame([null, null, null], array_column($seen['versions'], 'profit_per_visitor'));
         self::assertSame([null, null, null], [$seen['profit']['currency'], $seen['profit']['leader'], $seen['profit']['ahead_by']]);
         self::assertTrue($seen['send_to_winner']['available']);
+
+        // A refusal over what the versions earned names no version that earned more, in the answer or in the write's refusal.
+        $behind = self::wonByB(payoutA: 40.0);
+        $mixed = self::wonByB(currencyB: 'EUR');
+        $said = [];
+        foreach ([$behind, $mixed] as $t) {
+            $data = self::read($t);
+            $said[] = $masked = SplitTestsController::asSeenBy(['data' => $data], false)['data']['send_to_winner'];
+            self::assertSame('earnings', $masked['reason_code']);
+            self::assertStringNotContainsString('a.example', $masked['reason']);
+            self::assertNotSame($data['send_to_winner']['reason'], $masked['reason']);
+            try {
+                (new SplitTestWinnerController(self::$db, self::USER))->rotatorRule($t['rotator'], $t['rule'],
+                    ['winner' => $t['to'][self::B], 'state' => $masked['state']], false, false);
+                self::fail('sent to a version that is not offered');
+            } catch (ConflictException $e) {
+                self::assertSame('Nothing was changed. ' . $masked['reason'], $e->getMessage());
+            }
+        }
+        self::assertSame($said[0]['reason'], $said[1]['reason'], 'behind and not known read alike');
     }
 
     /** @return int the page's id */
@@ -445,6 +679,13 @@ final class SplitTestWinnerIntegrationTest extends TestCase
 
         $sent = $act->landingPage($page, $body, false, true)['data'];
         self::assertSame([['name' => 'swf-A', 'from' => 5, 'to' => 0], ['name' => 'swf-b', 'from' => 5, 'to' => 100]], $sent['weights']);
+        self::assertStringContainsString('Every visitor of swf page now goes to swf-b.', $sent['message']);
+        $setAt = $store->variantsSetAt(self::USER, $page);
+        self::assertEqualsWithDelta(time(), $setAt, 60, 'the results count from here');
+        $again = $act->landingPage($page, ['winner' => 'SWF-B'] + $body, false, true)['data'];
+        self::assertSame([false, 'swf-b', null], [$again['changed'], $again['winner'], $again['result']]);
+        self::assertArrayNotHasKey('winner_id', $again);
+        self::assertSame($setAt, $store->variantsSetAt(self::USER, $page));
         $after = $store->load(self::USER, $page);
         self::assertSame(['status' => 1, 'overwrite_c4' => 1, 'variants' => [['name' => 'swf-A', 'weight' => 0], ['name' => 'swf-b', 'weight' => 100]]], $after);
         self::assertSame([['name' => 'swf-b', 'weight' => 100]], LandingPageSplitTest::forScript($after)['variants'], 'the page shows one variant');

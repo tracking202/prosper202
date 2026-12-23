@@ -88,6 +88,16 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         'sendRuleTo' => 'sets the weights of a stored rule\'s own destinations, 100 for one and 0 for the rest, and no other column',
     ];
 
+    /**
+     * What records that a rule's split was set now, and its one statement.
+     * Every public method that writes a rule and does not remove it reaches
+     * it; that each does so when the split changed and only then is
+     * RuleSplitTimeIntegrationTest's.
+     */
+    private const MARK = 'markSplitSet';
+    private const MARK_SQL = 'UPDATE 202_rotator_rules SET split_set_at = ? WHERE id = ? AND rotator_id = ?';
+    private const REMOVES = ['delete', 'deleteRule'];
+
     public function testEveryFileThatWritesARuleIsListed(): void
     {
         $found = [];
@@ -122,6 +132,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             {
                 return $this->transaction(function () use ($payload): array {
                     %CREATE%
+                    $this->markSplitSet(1, 1);
                     return [];
                 });
             }
@@ -164,6 +175,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             public function sendRuleTo(): void
             {
                 $this->db->query('UPDATE 202_rotator_rules_redirects SET weight = 0 WHERE rule_id = 1');
+                $this->markSplitSet(1, 1);
             }
             private function plan(): array
             {
@@ -172,6 +184,11 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             private function insert(array $rule): void
             {
                 $this->db->query('INSERT INTO ' . '202_rotator_rules SET x = 1');
+                $this->markSplitSet(1, 1);
+            }
+            private function markSplitSet(int $rotatorId, int $ruleId): void
+            {
+                $stmt = $this->prepare('UPDATE 202_rotator_rules SET split_set_at = ? WHERE id = ? AND rotator_id = ?');
             }
             private function planRule(): array
             {
@@ -193,6 +210,28 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
 
         yield 'the check above the write' => [$body("$check\n$write"), ''];
         yield 'no check' => [$body($write), $before];
+        $whole = $body("$check\n$write");
+        $mark = '$this->markSplitSet(1, 1);';
+        yield 'a write that does not record when the split was set' => [
+            (string) preg_replace('/(rule_id = 1\'\);\s*)' . preg_quote($mark, '/') . '/', '$1', $whole),
+            'sendRuleTo writes a rule and never reaches markSplitSet()',
+        ];
+        yield 'one that writes through the class' => [
+            (string) preg_replace('/(SET x = 1\'\);\s*)' . preg_quote($mark, '/') . '/', '$1', $whole),
+            'setDefaultAndRules writes a rule and never reaches markSplitSet()',
+        ];
+        yield 'the record writes another column' => [
+            str_replace('SET split_set_at = ?', 'SET split_set_at = ?, status = 1', $whole),
+            'markSplitSet() writes more or less than',
+        ];
+        yield 'the comparison of the split reads the plan' => [
+            $body("$check\n\$new = RuleSplitTime::changed(\$rule, []);\n$write"),
+            '',
+        ];
+        yield 'another method of that class handed the plan' => [
+            $body("$check\nRuleSplitTime::other(\$rule);\n$write"),
+            'createRule changes $rule after planRule() returned it',
+        ];
         yield 'the check below the write' => [$body("$write\n$check"), $before];
         yield 'the check in an if' => [$body("if (\$payload !== []) {\n$check\n}\n$write"), $before];
         yield 'conditional jump past planning' => [
@@ -446,6 +485,13 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         ];
     }
 
+    public function testTheSplitsComparisonTakesTheRulesByValue(): void
+    {
+        foreach ((new \ReflectionMethod(\Prosper202\Rotator\RuleSplitTime::class, 'changed'))->getParameters() as $parameter) {
+            self::assertFalse($parameter->isPassedByReference(), $parameter->getName());
+        }
+    }
+
     /** @dataProvider plantedControllers */
     public function testTheControllerScanCatchesEachPlant(string $source, string $problem): void
     {
@@ -583,6 +629,12 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $ownWrites[$name] = array_values(array_filter(array_keys($writes), $inside));
             $calls[$name] = array_keys(self::callsIn($tokens, $m['open'], $m['close'], $methods));
         }
+        // The time of the split is not a value of the rule: held to its one statement here, and left out of the plan checks.
+        $problems = [];
+        if (array_map(static fn (int $at): string => $writes[$at], $ownWrites[self::MARK] ?? []) !== [self::MARK_SQL]) {
+            $problems[] = self::MARK . '() writes more or less than "' . self::MARK_SQL . '"';
+        }
+        $ownWrites[self::MARK] = [];
         $reaches = static function (string $from, callable $is) use ($calls): bool {
             $seen = [];
             $queue = [$from];
@@ -636,7 +688,6 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             return $out;
         };
 
-        $problems = [];
         foreach ($methods as $name => $m) {
             if (!$m['public']) {
                 continue;
@@ -652,6 +703,9 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                 $problems[] = "$name writes a rule and is not listed: "
                     . 'give it planRule() as createRule() has it, and list it';
                 continue;
+            }
+            if (!in_array($name, self::REMOVES, true) && !$reaches($name, static fn (string $n): bool => $n === self::MARK)) {
+                $problems[] = "$name writes a rule and never reaches " . self::MARK . '()';
             }
             if ($listed !== 'checked') {
                 continue;
@@ -1123,8 +1177,13 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             // a function's may (sort(), array_push()), and foreach, catch, list or use are not calls.
             $operator = $tokens[$k - 2] ?? null;
             $receiver = $tokens[$k - 3] ?? null;
+            // RuleSplitTime::changed() takes its two rules by value (testTheSplitsComparisonTakesTheRulesByValue()).
+            if (is_array($prior) && $prior[1] === 'changed' && is_array($operator) && $operator[0] === T_DOUBLE_COLON
+                && is_array($receiver) && $receiver[1] === 'RuleSplitTime') {
+                return 'read';
+            }
             // A plain strlen() reads its argument. Do not extend this
-            // exception to user methods or functions with a different name.
+            // exception to other user methods or functions with a different name.
             if (is_array($prior) && in_array($prior[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true)
                 && in_array(strtolower($prior[1]), ['strlen', '\strlen'], true)
                 && !(is_array($operator) && in_array($operator[0], [

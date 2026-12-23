@@ -11136,7 +11136,9 @@ paths:
         Sets the winning destination's weight to 100 and the rule's others to 0,
         once the rule's split test is certain (`send_to_winner.available`).
         Nothing is removed: the answer lists each weight as it was (`from`),
-        and setting those again undoes it. The body says what its sender
+        and setting those again brings the weights back; the results count
+        from each change on. When every visitor goes to that winner already,
+        nothing is written and the answer says `changed: false`. The body says what its sender
         was shown (`send_to_winner` of the GET). The test is worked out again
         from the clicks as they are now, and a `409` changes nothing and
         says why in its message (`details.reason`): `split_changed` (the
@@ -22944,7 +22946,9 @@ paths:
         Sets the winning variant's weight to 100 and the page's others to 0,
         once the page's split test is certain (`send_to_winner.available`).
         Nothing is removed: the answer lists each weight as it was (`from`),
-        and setting those again undoes it. The body says what its sender
+        and setting those again brings the weights back; the results count
+        from each change on. When every visitor goes to that winner already,
+        nothing is written and the answer says `changed: false`. The body says what its sender
         was shown (`send_to_winner` of the GET). The test is worked out again
         from the clicks as they are now, and a `409` changes nothing and
         says why in its message (`details.reason`): `split_changed` (the
@@ -30792,6 +30796,7 @@ components:
       type: object
       properties:
         dry_run: {type: boolean}
+        changed: {type: boolean, description: "False when every visitor went to this winner already, so nothing was written"}
         test: {type: object, description: As SplitTestResult.test}
         winner: {type: string}
         winner_id: {type: integer, description: "The winning destination's id (rotator rules)"}
@@ -30805,7 +30810,7 @@ components:
               name: {type: string}
               from: {type: integer}
               to: {type: integer}
-        result: {type: string, description: The verdict the change rests on}
+        result: {type: string, nullable: true, description: The verdict the change rests on; null when nothing was changed}
         message: {type: string, description: "What was done, with the weights as they were"}
 
     SplitTestResult:
@@ -30882,13 +30887,23 @@ components:
             confidence, mde, control or another window (a rotator rule may be
             read from a later time_from). Not offered when another version
             leads by profit per visitor, or by revenue per visitor where
-            profit is not known.
+            profit is not known; when neither can be compared; when the
+            winner's campaign or landing page was removed; or when a rule's
+            split_set_at is null and no time_from was sent.
           properties:
             available: {type: boolean}
             winner: {type: string, nullable: true}
             winner_id: {type: integer, nullable: true, description: "The winning destination's id (rotator rules)"}
             state: {type: string, description: "Which split this is; send it back with the winner"}
             reason: {type: string, nullable: true, description: Why it is not offered}
+            reason_code:
+              type: string
+              nullable: true
+              enum: [filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, destination_gone, earnings, null]
+              description: >-
+                The reason, for a program. earnings covers another version
+                earning more and earnings that cannot be compared: a role
+                without campaign data is not told which
             weights:
               type: array
               description: Every version, with its weight now, and what sending everyone to the winner would make it (to; absent when it is not offered)
@@ -30904,13 +30919,21 @@ components:
           type: integer
           nullable: true
           description: >-
-            A landing page's test: when its variants or their weights were
-            last set (unix time), when the window asked for starts before
-            that. Clicks before it are not counted, so a change of weights
-            does not read as uneven traffic. Null when the window is read as
-            asked, and always for a redirector rule, whose weight changes are
-            not recorded (its sample ratio summary says to read only the days
-            since a change).
+            Where the count starts, when the window asked for starts before
+            it (unix time): when a landing page's variants or their weights
+            were last set, or the second after a redirector rule's split was.
+            Clicks before it are not counted: they were split another way, or
+            sent somewhere else. Null when the window is read as asked.
+        split_set_at:
+          type: integer
+          nullable: true
+          description: >-
+            When the split was last set (unix time): a landing page's
+            variants or weights; a redirector rule's weights, destinations,
+            criteria or on/off state. Null for a rule last changed before
+            1.9.82: its results may mix visitors split another way, and no
+            version is offered as the winner until time_from says from when
+            to count.
         currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
         revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
@@ -31055,7 +31078,7 @@ components:
                   type: boolean
                   description: >-
                     Whether the window starts at the test's last change of
-                    weights (a landing page's test); when false, the sample
+                    weights; when false, the sample
                     ratio summary says to read only the days since a change
             warnings:
               type: array
@@ -31104,10 +31127,10 @@ components:
           type: integer
           nullable: true
           description: >-
-            A landing page's test: when its variants or their weights were
-            last set (unix time), when the window asked for starts before
-            that; clicks before it are not counted. Null when the window is
-            read as asked, and always for a redirector rule.
+            When a landing page's variants or their weights were last set, or
+            the second after a redirector rule's split was (unix time), when
+            the window asked for starts before that; clicks before it are not
+            counted. Null when the window is read as asked.
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.

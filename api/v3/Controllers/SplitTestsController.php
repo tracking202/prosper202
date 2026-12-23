@@ -16,6 +16,7 @@ use Api\V3\Support\StatementHelpers;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\Rotator\RuleSplitTime;
 use Prosper202\Setup\LandingPageSplitTest;
 use Prosper202\Stats\SplitTestAnalysis;
 
@@ -40,12 +41,12 @@ use Prosper202\Stats\SplitTestAnalysis;
  * the offer; its revenue is what those clicks earned net of refunds, and
  * its cost what the reports say they cost (SplitTestProfit has what is left
  * per visitor). `send_to_winner` says whether every visitor can be sent to
- * the version that won (SplitTestWinner). A
- * landing page's test counts from when its variants or weights were last set
- * (`counted_from`): clicks made under other weights are no sample of these
- * ones. A redirector rule keeps no such time, so its window is the one
- * asked for, and a split that does not follow the weights says the weights
- * may have changed in it. Only
+ * the version that won (SplitTestWinner). A test counts from when its split
+ * was last set (`counted_from`; SplitTestVersions): clicks made under other
+ * weights, or sent to a destination that has since been edited, are no sample
+ * of this one. For a rule whose split was last set before that was recorded
+ * (`split_set_at` null) the window is the one asked for, and a split that
+ * does not follow the weights says the weights may have changed in it. Only
  * versions the test sends visitors to (weight above 0) are compared; the
  * rest are listed with their clicks. The window and filters are the
  * reports' (ReportFilter); `show` is `real` unless asked, since a filtered
@@ -102,6 +103,9 @@ final class SplitTestsController
             $answer['data']['profit'] = ['currency' => null, 'leader' => null, 'ahead_by' => null,
                 'note' => self::PROFIT_MASKED, 'summary' => self::PROFIT_MASKED];
         }
+        if (is_array($answer['data']['send_to_winner'] ?? null)) {
+            $answer['data']['send_to_winner'] = SplitTestWinner::masked($answer['data']['send_to_winner']);
+        }
         /** @var array{data: array<string, mixed>} */
         return CampaignFigures::mask($answer, [...CampaignFigures::SPLIT_TEST, 'revenue_note']);
     }
@@ -141,6 +145,7 @@ final class SplitTestsController
         $data = [
             'test' => $read['test'],
             'counted_from' => $read['counted_from'],
+            'split_set_at' => $read['split_set_at'],
             'clicks_outside_test' => $read['outside'],
         ] + $this->analysis(
             $read['versions'],
@@ -171,7 +176,7 @@ final class SplitTestsController
     {
         foreach ((new RotatorsController($this->db, $this->userId))->get($rotatorId)['data']['rules'] as $rule) {
             if ((int) $rule['id'] === $ruleId) {
-                return SplitTestWinner::ofRule($rotatorId, $rule);
+                return SplitTestWinner::ofRule($rotatorId, $rule, RuleSplitTime::of(new Connection($this->db), $rotatorId, $ruleId));
             }
         }
 
@@ -190,7 +195,7 @@ final class SplitTestsController
      * $costed, each version has its cost and `cost` says how to read it.
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, counted_from: ?int, weights_known: bool, clicks_of: callable, cost: ?SplitTestCost}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, counted_from: ?int, split_set_at: ?int, weights_known: bool, clicks_of: callable, cost: ?SplitTestCost}
      */
     public function landingPageVersions(int $landingPageId, array $params, string $metric, bool $costed = false): array
     {
@@ -230,6 +235,7 @@ final class SplitTestsController
             'versions' => $versions,
             'outside' => $outside,
             'counted_from' => $countedFrom,
+            'split_set_at' => $t['split_set_at'],
             'cost' => $cost,
             'weights_known' => $t['weights_known'],
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
@@ -251,28 +257,27 @@ final class SplitTestsController
         $settings = self::settings($params);
         $winner = $this->rotatorRuleWinner($rotatorId, $ruleId);
         $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params, true);
-        $data = ['test' => $read['test'], 'counted_from' => null] + $this->analysis(
+        $data = ['test' => $read['test'], 'counted_from' => $read['counted_from'], 'split_set_at' => $read['split_set_at']] + $this->analysis(
             $read['versions'],
             $params,
             $settings,
-            null,
+            $read['counted_from'],
             $read['weights_known'],
             $read['clicks_of'],
             $read['cost']
         );
 
-        // A rule keeps no time its weights were set, so a reader may say it: visitors
-        // split another way before it would read as a split gone wrong.
+        // A reader may say the day a rule's split was set, for one that has none recorded.
         return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, ['time_from'])]];
     }
 
     /**
      * Read the rule's destinations and provide the query scope for their
-     * clicks. A rule keeps no time its weights were set, so its window is the
-     * one asked for (counted_from null). $costed as landingPageVersions() takes it.
+     * clicks, from when its split was last set (counted_from), where that is
+     * known. $costed as landingPageVersions() takes it.
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, counted_from: null, weights_known: bool, clicks_of: callable, cost: ?SplitTestCost}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, counted_from: ?int, split_set_at: ?int, weights_known: bool, clicks_of: callable, cost: ?SplitTestCost}
      */
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params, bool $costed = false): array
     {
@@ -281,20 +286,27 @@ final class SplitTestsController
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
-        $cost = $costed ? $this->versions()->cost($params, null) : null;
+        $countedFrom = $this->versions()->countedFrom($t, $params);
+        if ($countedFrom !== null) {
+            $where[] = 'de.click_time >= ?';
+            $binds[] = $countedFrom;
+            $types .= 'i';
+        }
+        $cost = $costed ? $this->versions()->cost($params, $countedFrom) : null;
         $rows = $this->versionRows($t['group'], $t['from'], $where, $binds, $types, SplitTestVersions::keptSale(), $cost);
 
         $versions = [];
         foreach ($t['versions'] as $d) {
             $versions[] = [...array_intersect_key($d, ['id' => 1]), 'name' => $d['name'], 'weight' => $d['weight'], 'key' => $d['key'],
-                'usable' => $d['usable'] ?? true]
+                'gone' => $d['gone'] ?? null]
                 + ($rows[$d['key']] ?? self::noClicks());
         }
 
         return [
             'test' => $t['test'] + ['metric' => 'conversions'],
             'versions' => $versions,
-            'counted_from' => null,
+            'counted_from' => $countedFrom,
+            'split_set_at' => $t['split_set_at'],
             'cost' => $cost,
             'weights_known' => $t['weights_known'],
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(

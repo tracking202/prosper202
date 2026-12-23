@@ -59,11 +59,11 @@ final class SplitTestProfit
             } elseif ($v['visitors'] === 0) {
                 $unvisited[] = $v['name'];
             } elseif ($v['cost_missing'] > 0) {
-                $missing[] = $v['name'];
+                $missing[] = number_format($v['cost_missing']) . ' of ' . number_format($v['visitors']) . ' visitors of ' . $v['name'];
             }
         }
         if ($note === null && $missing !== []) {
-            $note = 'Profit per visitor is not known: some visitors of ' . self::list($missing) . ' have no cost recorded.';
+            $note = 'Profit per visitor is not known: ' . self::list($missing) . ' have no cost recorded.';
         } elseif ($note === null && $unvisited !== []) {
             $note = self::list($unvisited) . (count($unvisited) === 1 ? ' has' : ' have') . ' no visitors yet.';
         }

@@ -50,15 +50,18 @@ trait SeedsSplitTests
 
     /**
      * A redirector with one rule that every visitor matches, sent to URLs by weight.
+     * Its split was set 30 days ago, before arm()'s clicks; null for a rule
+     * from before that was recorded.
      *
      * @param array<string, int|string> $weights weight by URL
      * @return array{rotator: int, rule: int, to: array<string, int>} the destinations' ids by URL
      */
-    private static function splitRule(int $user, array $weights, int $status = 1): array
+    private static function splitRule(int $user, array $weights, int $status = 1, ?int $setDaysAgo = 30): array
     {
         $rotator = self::insert("INSERT INTO 202_rotators SET public_id = 0, user_id = $user, name = 'swf redirector', default_url = 'https://default.example/'");
         self::q("UPDATE 202_rotators SET public_id = 700000 + id WHERE id = $rotator");
-        $rule = self::insert("INSERT INTO 202_rotator_rules SET rotator_id = $rotator, rule_name = 'swf split', status = $status, splittest = 1, position = 1");
+        $rule = self::insert("INSERT INTO 202_rotator_rules SET rotator_id = $rotator, rule_name = 'swf split', status = $status, splittest = 1, position = 1, split_set_at = "
+            . ($setDaysAgo === null ? 'NULL' : (string) (time() - $setDaysAgo * 86400)));
         self::row('202_rotator_rules_criteria', ['rotator_id' => $rotator, 'rule_id' => $rule, 'type' => 'country', 'statement' => 'is', 'value' => 'ALL']);
         $to = [];
         foreach ($weights as $url => $weight) {

@@ -85,9 +85,15 @@ What it counts:
 - A landing page's test counts from when its variants or their weights were
   last set (`counted_from`), when the window starts before that: the old
   traffic split at the old weights, and would read as uneven. Turning the
-  test off and on, or the C4 setting, does not move it. A rotator rule's
-  weight changes are not recorded, so its window is read as asked, and the
-  sample ratio sentence says to read only the days since a change.
+  test off and on, or the C4 setting, does not move it.
+- A rotator rule's test counts from when its split was last set
+  (`split_set_at`): a change to a weight, a destination, a criterion or
+  whether the rule is on. Saving the rule with none of these changed, renaming
+  it or moving it does not move it. Clicks of the second it was saved in are
+  left out, since the split before may have sent them. A rule last changed
+  before 1.9.82 has no such time (`split_set_at` is null): its window is read
+  as asked, and the results may mix visitors that were split another way or
+  sent to another address.
 - A conversion is a click that converted and kept a sale: one refunded in
   full does not count. With `metric=click_throughs` a landing page's test
   counts the clicks that went on to the offer instead.
@@ -184,32 +190,53 @@ seen so far.
 
 ## Send everyone to the winner
 
-When the result is certain (the verdict is `winner` or `control`, at 95%
-however often you looked), **Setup › Landing Pages** and **Setup ›
-Redirector** show a button, **Send everyone to** the winner, with the weights
-it changes. It sets the winner's weight to 100 and the others' to 0, for the
-very next visitor. Nothing is removed. The message afterwards lists the
-weights as they were; set them again to go back.
+When the result is certain (the verdict is `winner` or `control` at 95%),
+**Setup › Landing Pages** and **Setup › Redirector** show a button, **Send
+everyone to** the winner, with the weights it changes. It sets the winner's
+weight to 100 and the others' to 0, for the very next visitor. Nothing is
+removed. The message afterwards lists the weights as they were; set them
+again to go back. That brings back the weights, not the results so far: the
+count starts again at each change of the weights, so a test you resume starts
+from its first visitor.
 
-The button is not offered while another version earns more per visitor (by
-revenue, where profit is not known): which matters more is yours to say, and
-you can set the weights yourself.
+What the certainty covers: that the winner converts better than the first
+version is the sequential test, and holds however often you look. With three
+versions or more, that it is also the best of the others rests on the model's
+chance (95% or more), which has no such guarantee. In simulated tests with two
+challengers that both beat the first version and converted the same, one of
+them was called the winner in 11% of tests (22 of 200). When two challengers
+are close, let the test run on.
+
+The button is not offered, and the page says why, when:
+
+- another version earns more per visitor (by revenue, where profit is not
+  known): which matters more is yours to say, and you can set the weights
+  yourself;
+- neither profit nor revenue per visitor can be compared, for example when
+  the versions earned in different currencies;
+- the winner's campaign or landing page was removed in Setup, or the rule is
+  switched off;
+- a redirector rule's split has no time recorded (it was last changed before
+  1.9.82). Open **Advanced** and count from the day after its last change.
+  Pick that day by when the rule changed, never by which day makes a result
+  look better.
 
 The result is worked out again when you press it. If it is no longer
 certain, or the weights, the destinations or the rule were changed since the
 page was opened, nothing is changed and the page says so.
 
-A redirector rule's weight changes are not recorded, so its results count
-every visitor the rule ever had. If its weights changed, open **Advanced**
-and count from the day after. Pick that day by when the weights changed,
-never by which day makes a result look better.
+One change is not seen: editing the URL of a campaign or landing page that a
+rule sends to. The rule itself did not change, so its results go on counting
+visitors who were sent to the old address. After such an edit, count from the
+day after it under **Advanced**.
 
 The same is `POST /landing-pages/{id}/split-test/winner` and
 `POST /rotators/{id}/rules/{ruleId}/split-test/winner` (with `dry_run` and
 `staged`), `p202 landing-page send-to-winner` and `p202 rotator
 send-to-winner`, and the MCP tools `landing_page_send_to_winner` and
 `rotator_send_to_winner`. A request carries the `state` of the split its
-sender was shown, from `send_to_winner` in the split test's answer.
+sender was shown, from `send_to_winner` in the split test's answer. Sent
+twice, it changes nothing the second time and answers `changed: false`.
 
 ## Planning a test
 
@@ -232,6 +259,7 @@ unless `show` says otherwise):
 - the rate is that of all its versions' clicks together, and the traffic its
   clicks of the last 7 days of the window (the average since its first click
   when it has run less than a week);
+- a rule's clicks count from when its split was last set, as for its results;
 - the versions and weights are its own: a version with weight 0 is not
   tested, and the version with the smallest share sets the pace;
 - it started on its first click, and its progress is the version furthest
@@ -380,6 +408,6 @@ to confirm that measurements are settled and from the current setup
 - Sales that have not arrived yet are not waited for: a click from the last
   few days whose conversion comes later counts as not converted for now.
   Read a test over a window that ends a few days ago when sales come late.
-- A rotator rule's sample ratio check compares the window's traffic with the
-  weights the rule has now, and the change is not recorded. After a weight
-  change, read the rule over a window that starts at the change.
+- For a rotator rule last changed before 1.9.82, the sample ratio check
+  compares the window's traffic with the weights the rule has now. Read such
+  a rule over a window that starts after its last change.

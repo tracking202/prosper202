@@ -290,18 +290,14 @@ foreach ($rotators as $rotator) {
 	}
 }
 
-// The chosen redirector's split tests, read from their real clicks (GET
-// /rotators/{id}/rules/{ruleId}/split-test's answer). Each reads the rule's
-// clicks, so only the first few are read with the page and the rest on request.
+// The chosen redirector's split tests: each reads the rule's clicks, so the
+// page draws first and asks for them (ajax/split_test.php), only the first few
+// unless one is asked for by name.
 $splitMost = 3;
 $splitRules = [];
 $splitRest = [];
-$splitFrom = is_string($_GET['split_from'] ?? null) ? trim($_GET['split_from']) : '';
-$splitFromError = $splitFrom === '' || preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $splitFrom) === 1
-	? null : 'That is not a day. Choose one, or leave it empty to count every visitor.';
-$splitFigures = $userObj->hasPermission('access_to_campaign_data');
-if ($selected !== null && $splitFromError === null) {
-	AUTH::set_timezone($_SESSION['user_timezone'] ?? date_default_timezone_get());
+[$splitFrom, $splitFromError] = p202_split_day($_GET['split_from'] ?? null);
+if ($selected !== null) {
 	$splitAsked = \Prosper202\Http\PostedId::read($_GET['split_rule'] ?? null);
 	$splitIn = array_values(array_filter(
 		$rulesByRotator[$selectedId] ?? [],
@@ -309,26 +305,8 @@ if ($selected !== null && $splitFromError === null) {
 	));
 	// Sorting is stable: the rule asked for comes first, the others keep their order.
 	usort($splitIn, static fn (array $a, array $b): int => ((int) $b['id'] === $splitAsked) <=> ((int) $a['id'] === $splitAsked));
-	$splitTests = new \Api\V3\Controllers\SplitTestsController($db, $uid);
-	foreach ($splitIn as $splitRule) {
-		if (count($splitRules) >= $splitMost) {
-			$splitRest[] = $splitRule;
-			continue;
-		}
-		$splitData = null;
-		try {
-			$splitData = \Api\V3\Controllers\SplitTestsController::asSeenBy(
-				$splitTests->rotatorRule($selectedId, (int) $splitRule['id'], $splitFrom === '' ? [] : ['time_from' => $splitFrom]),
-				$splitFigures
-			)['data'];
-		} catch (\Api\V3\Exception\ValidationException) {
-			$splitFromError = 'That is not a day. Choose one, or leave it empty to count every visitor.';
-			break;
-		} catch (\Throwable $splitFailure) {
-			error_log('rotator.php: the split test of rule ' . (int) $splitRule['id'] . ' could not be read: ' . $splitFailure->getMessage());
-		}
-		$splitRules[] = ['rule' => $splitRule, 'data' => $splitData];
-	}
+	$splitRules = array_slice($splitIn, 0, $splitMost);
+	$splitRest = array_slice($splitIn, $splitMost);
 }
 
 // ── The editor's parts, rendered for saved rules and as <template>s ──────
@@ -563,47 +541,15 @@ if ($error) {
 	<?php } else {
 		$rules = $rulesByRotator[(int) $selected['id']] ?? [];
 		$defaultType = !empty($selected['default_lp']) ? 'lp' : (!empty($selected['default_url']) ? 'url' : 'campaign');
-		foreach ($splitRules as ['rule' => $splitRule, 'data' => $splitData]) {
-			$splitId = 'split-' . (int) $splitRule['id'] . '-results';
-			$splitForm = 'split-' . (int) $splitRule['id'] . '-winner'; ?>
+		foreach ($splitRules as $splitRule) {
+			$splitUrl = $base . 'tracking202/ajax/split_test.php?' . http_build_query(
+				['rotator_id' => $selectedId, 'rule_id' => (int) $splitRule['id']] + ($splitFrom === '' ? [] : ['split_from' => $splitFrom])
+			); ?>
 			<section class="p202-panel mb-3">
 				<div class="p202-panel__head">
-					<h3 class="p202-panel__title" id="<?php echo $splitId; ?>">Split test: <?php echo p202_setup_e($splitRule['rule_name']); ?></h3>
+					<h3 class="p202-panel__title" id="split-<?php echo (int) $splitRule['id']; ?>-results">Split test: <?php echo p202_setup_e($splitRule['rule_name']); ?></h3>
 				</div>
-				<div class="p202-panel__body">
-					<?php if ($splitData === null) { ?>
-						<p class="mb-0">This test's results could not be read just now.</p>
-					<?php } else {
-						$splitRates = array_column($splitData['analysis']['versions'] ?? [], null, 'name');
-						$splitHeld = ($splitData['analysis']['verdict']['held'] ?? null) !== null;
-						$splitCount = static fn (?int $n): string => $n === null ? '?' : number_format($n);
-						echo p202_split_lines($splitData), p202_split_winner_button($splitData, $splitForm);
-						echo p202_split_winner_form($splitData, $splitForm, $base . 'tracking202/setup/split_test_winner.php', $token,
-							['rotator_id' => $selectedId, 'rule_id' => (int) $splitRule['id']] + ($splitFrom === '' ? [] : ['time_from' => $splitFrom])); ?>
-						<div class="p202-table-wrap">
-							<table class="table p202-table" aria-describedby="<?php echo $splitId; ?>">
-								<thead><tr><th>Destination</th><th class="num">Profit per visitor</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th></tr></thead>
-								<tbody>
-									<?php foreach ($splitData['versions'] as $splitVersion) {
-										$splitRow = $splitRates[$splitVersion['name']] ?? null;
-										$splitRate = \Api\V3\Controllers\SplitTestsController::shownRate($splitVersion, $splitRow);
-										$splitChance = $splitHeld ? null : ($splitRow['chance_best'] ?? null); ?>
-										<tr>
-											<td><?php echo p202_setup_e($splitVersion['name']); ?></td>
-											<td class="num"><?php echo p202_split_profit($splitVersion, $splitData['profit']['currency']); ?></td>
-											<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
-											<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
-											<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
-											<td class="num"><?php echo $splitRate === null ? '–' : number_format($splitRate * 100, 2) . '%'; ?></td>
-											<td class="num"><?php echo $splitChance === null ? '–' : ($splitChance > 0.999 ? '&gt;99.9%' : number_format($splitChance * 100, 1) . '%'); ?></td>
-										</tr>
-									<?php } ?>
-								</tbody>
-							</table>
-						</div>
-						<div class="form-text">From this rule's real clicks<?php echo $splitFrom === '' ? ', all time' : ' since ' . p202_setup_e($splitFrom); ?>. Profit is what the clicks earned less what they cost, as your reports show both. A destination with weight 0 is listed but not compared.</div>
-					<?php } ?>
-				</div>
+				<div class="p202-panel__body" data-p202-split-results="<?php echo p202_setup_e($splitUrl); ?>" data-p202-split-token="<?php echo p202_setup_e($token); ?>" aria-busy="true"><p class="text-body-secondary mb-0">Reading this rule's results…</p></div>
 			</section>
 		<?php }
 		if ($splitFromError !== null) {
@@ -615,7 +561,7 @@ if ($error) {
 					echo ($splitPlace > 0 ? ', ' : '') . '<a href="' . p202_setup_e($self . '?rotator_id=' . $selectedId . '&split_rule=' . (int) $splitRule['id'] . ($splitFrom === '' ? '' : '&split_from=' . rawurlencode($splitFrom)) . '#rules') . '">' . p202_setup_e($splitRule['rule_name']) . '</a>';
 				} ?>.</p>
 		<?php }
-		if ($splitRules !== [] || $splitFromError !== null) { ?>
+		if ($splitRules !== []) { ?>
 			<details class="p202-disclosure mb-3"<?php echo $splitFrom !== '' ? ' open' : ''; ?>>
 				<summary>Advanced <span class="p202-disclosure__hint">count visitors from a later day</span></summary>
 				<div class="p202-disclosure__body">
@@ -625,7 +571,7 @@ if ($error) {
 						<input type="date" class="form-control w-auto" id="split_from" name="split_from" value="<?php echo p202_setup_e($splitFrom); ?>">
 						<button type="submit" class="btn btn-secondary">Read again</button>
 					</form>
-					<div class="form-text">Choose the day after a rule's weights last changed. Visitors from before then were split another way, and their numbers do not test these weights. Do not choose a day because its result looks better: that makes a lucky result look certain.</div>
+					<div class="form-text">A rule's results count from its last change to a weight, a destination, a criterion or its switch. A rule last changed before Prosper202 1.9.82 has no such day recorded: choose the day after its last change. Do the same when you edited the URL of a campaign or landing page it sends to. Do not choose a day because its result looks better: that makes a lucky result look certain.</div>
 				</div>
 			</details>
 		<?php } ?>

@@ -50,6 +50,9 @@ final class RotatorTables
      * A redirector's rules are tried in `position` order, then by id (the
      * order they had before 1.9.79, when every rule held 0): the first whose
      * criteria all match sends the visitor (Prosper202\Rotator\RuleOrder).
+     *
+     * split_set_at: when the rule's split last changed (RuleSplitTime); NULL
+     * is not known, as for every rule from before 1.9.82.
      */
     public static function rotatorRules(): SchemaDefinition
     {
@@ -62,6 +65,7 @@ final class RotatorTables
                 `splittest` tinyint(1) NOT NULL DEFAULT '0',
                 `status` int(11) DEFAULT NULL,
                 `position` int(11) unsigned NOT NULL DEFAULT '0',
+                `split_set_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -96,7 +100,8 @@ final class RotatorTables
                 `auto_monetizer` char(4) DEFAULT NULL,
                 `weight` char(3) DEFAULT '0',
                 `name` text NOT NULL,
-                PRIMARY KEY (`id`)
+                PRIMARY KEY (`id`),
+                KEY `rule_id` (`rule_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

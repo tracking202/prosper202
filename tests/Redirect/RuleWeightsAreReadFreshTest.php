@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * The redirects read a rule's destinations and their weights uncached, so
  * weights that change (an edit, "send everyone to the winner") take the very
- * next visitor. A cached list lasts three minutes under its SQL. Read as
+ * next visitor. A cached list lasts one minute under its SQL. Read as
  * text: each fetch of $rule_redirects_sql, the variable both scripts build
  * that list's SQL in, passes 0.
  */

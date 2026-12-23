@@ -14,10 +14,12 @@ use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\SplitTestWinner;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\QueryInt;
+use Prosper202\Database\Connection;
 use Prosper202\Rotator\Criterion;
 use Prosper202\Rotator\IpCriterion;
 use Prosper202\Rotator\NeverMatches;
 use Prosper202\Rotator\RuleOrder;
+use Prosper202\Rotator\RuleSplitTime;
 
 class RotatorsController
 {
@@ -1686,15 +1688,10 @@ class RotatorsController
             $stmt->close();
         }
 
+        $split = [];
         foreach ($plan['rules'] as $rule) {
             if ($rule['id'] === null) {
-                $stmt = $this->prepare('INSERT INTO 202_rotator_rules (rotator_id, rule_name, splittest, status, position) VALUES (?, ?, ?, ?, ?)');
-                $this->bind($stmt, 'isiii', $rotatorId, $rule['rule_name'], $rule['splittest'], $rule['status'], $rule['position']);
-                $this->execute($stmt, 'Failed to create rule');
-                $ruleId = (int) $stmt->insert_id;
-                $stmt->close();
-                $this->insertCriteria($rotatorId, $ruleId, $rule['criteria']);
-                $this->insertRedirects($ruleId, $rule['redirects']);
+                $split[] = $this->insertRule($rotatorId, $rule);
                 continue;
             }
             // Every kept rule takes its place, whatever else changed: a rule
@@ -1704,7 +1701,52 @@ class RotatorsController
             $this->execute($stmt, 'Failed to update rule');
             $stmt->close();
             $this->writeKeptEntries($rotatorId, $rule);
+            if (RuleSplitTime::changed($rule, $rule['held'])) {
+                $split[] = (int) $rule['id'];
+            }
         }
+        foreach ($split as $ruleId) {
+            $this->markSplitSet($rotatorId, $ruleId);
+        }
+    }
+
+    /**
+     * Record that a rule's split is set now (RuleSplitTime). The last write of
+     * the transaction, so what is left between the time and the commit is the
+     * commit itself.
+     */
+    private function markSplitSet(int $rotatorId, int $ruleId): void
+    {
+        $conn = new Connection($this->db);
+        try {
+            $stmt = $conn->prepareWrite('UPDATE 202_rotator_rules SET split_set_at = ? WHERE id = ? AND rotator_id = ?');
+        } catch (\RuntimeException $e) {
+            if (RuleSplitTime::notAddedYet($e)) {
+                return;
+            }
+            throw $e;
+        }
+        $conn->bind($stmt, 'iii', [time(), $ruleId, $rotatorId]);
+        $conn->executeUpdate($stmt);
+    }
+
+    /**
+     * A new rule with its criteria and destinations; its caller records when
+     * its split was set (markSplitSet()).
+     *
+     * @param array<string, mixed> $rule a rule planRule() planned
+     */
+    private function insertRule(int $rotatorId, array $rule): int
+    {
+        $stmt = $this->prepare('INSERT INTO 202_rotator_rules (rotator_id, rule_name, splittest, status, position) VALUES (?, ?, ?, ?, ?)');
+        $this->bind($stmt, 'isiii', $rotatorId, $rule['rule_name'], $rule['splittest'], $rule['status'], $rule['position']);
+        $this->execute($stmt, 'Failed to create rule');
+        $ruleId = (int) $stmt->insert_id;
+        $stmt->close();
+        $this->insertCriteria($rotatorId, $ruleId, $rule['criteria']);
+        $this->insertRedirects($ruleId, $rule['redirects']);
+
+        return $ruleId;
     }
 
     /**
@@ -1815,15 +1857,8 @@ class RotatorsController
             $position = (int) ($this->resultOf($stmt, 'Rule position lookup failed')->fetch_assoc()['next'] ?? 1);
             $stmt->close();
             $rule = $this->planRule($rotatorId, $payload, null, $position);
-
-            $stmt = $this->prepare('INSERT INTO 202_rotator_rules (rotator_id, rule_name, splittest, status, position) VALUES (?, ?, ?, ?, ?)');
-            $this->bind($stmt, 'isiii', $rotatorId, $rule['rule_name'], $rule['splittest'], $rule['status'], $position);
-            $this->execute($stmt, 'Failed to create rule');
-            $ruleId = $stmt->insert_id;
-            $stmt->close();
-
-            $this->insertCriteria($rotatorId, $ruleId, $rule['criteria']);
-            $this->insertRedirects($ruleId, $rule['redirects']);
+            $ruleId = $this->insertRule($rotatorId, $rule);
+            $this->markSplitSet($rotatorId, $ruleId);
             $this->placeRewritten(count($this->get($rotatorId)['data']['rules']) - 1);
 
             // Read back under the lock, as setRules() does.
@@ -1904,6 +1939,9 @@ class RotatorsController
             // As a set writes a rule it keeps: an entry sent with its id keeps
             // the id, which its clicks and their report rows name.
             $this->writeKeptEntries($rotatorId, $planned);
+            if (RuleSplitTime::changed($planned, $rule)) {
+                $this->markSplitSet($rotatorId, $ruleId);
+            }
 
             // Read back under the locks, as setRules() does.
             return $this->get($rotatorId);
@@ -1916,9 +1954,11 @@ class RotatorsController
      * Send every visitor of a rule to one of its destinations: its weight
      * becomes SplitTestWinner::WINNER_WEIGHT and the others' 0. Nothing is
      * removed, so setting the weights again undoes it. $check is handed the
-     * rule as the locks found it, and throws to refuse.
+     * rule as the locks found it and when its split was set, and throws to
+     * refuse. Each row is written by its primary key, so no other rule's is
+     * locked.
      *
-     * @param callable(array<string, mixed>): void $check
+     * @param callable(array<string, mixed>, ?int): void $check
      */
     public function sendRuleTo(int $rotatorId, int $ruleId, int $destinationId, callable $check): void
     {
@@ -1929,20 +1969,18 @@ class RotatorsController
                 if ((int) $rule['id'] !== $ruleId) {
                     continue;
                 }
-                $check($rule);
-                if (!in_array($destinationId, array_map('intval', array_column($rule['redirects'], 'id')), true)) {
+                $check($rule, RuleSplitTime::of(new Connection($this->db), $rotatorId, $ruleId));
+                $ids = array_map('intval', array_column($rule['redirects'], 'id'));
+                if (!in_array($destinationId, $ids, true)) {
                     throw new NotFoundException('Destination not found for rule');
                 }
-                $stmt = $this->prepare(
-                    'UPDATE 202_rotator_rules_redirects AS rr
-                       JOIN 202_rotator_rules AS ru ON ru.id = rr.rule_id
-                       JOIN 202_rotators AS ro ON ro.id = ru.rotator_id
-                        SET rr.weight = IF(rr.id = ?, ?, 0)
-                      WHERE rr.rule_id = ? AND ro.id = ? AND ro.user_id = ?'
-                );
-                $this->bind($stmt, 'iiiii', $destinationId, SplitTestWinner::WINNER_WEIGHT, $ruleId, $rotatorId, $this->userId);
-                $this->execute($stmt, 'Failed to update the rule\'s weights');
+                $stmt = $this->prepare('UPDATE 202_rotator_rules_redirects SET weight = ? WHERE id = ? AND rule_id = ?');
+                foreach ($ids as $id) {
+                    $this->bind($stmt, 'iii', $id === $destinationId ? SplitTestWinner::WINNER_WEIGHT : 0, $id, $ruleId);
+                    $this->execute($stmt, 'Failed to update the rule\'s weights');
+                }
                 $stmt->close();
+                $this->markSplitSet($rotatorId, $ruleId);
 
                 return;
             }

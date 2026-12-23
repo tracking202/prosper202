@@ -171,6 +171,9 @@ foreach ($rule_row as $rule) {
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
                     AND lp.user_id = '" . $user_id . "'
 				WHERE rule_id='".$mysql['rule_id']."'"; 
+		// The click's time is from before its split is read (RuleSplitTime): one
+		// timed after a change to the split was split by it.
+		$rtrSplitReadAt = time();
 		// Uncached, as in offrtr.php: new weights take the next visitor.
 		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql, 0);
 		$redirects = [];
@@ -204,6 +207,7 @@ foreach ($rule_row as $rule) {
         // not match does: to a later rule, or to the rotator's default.
         $default = $redirect_array === null;
 		if ($redirect_array !== null) {
+			$redirect_array['click_time'] = $rtrSplitReadAt;
 			$redirect = redirect_process($db, $redirect_array, $rotator_row['ppc_account_id'], $rotator_row['click_cpc'], $rotator_row['rotator_id'], $GeoData, $ip_address, $user_id, $IspData, $user_keyword_searched_or_bidded, $rtrClassify());
 			p202NoStore();
 			header('location: '.$redirect);
@@ -314,7 +318,8 @@ $ruleDefaults = [
 	'redirect_id' => 0,
 	'auto_monetizer' => null,
 	'type' => 'url',
-	'monetizer_url' => 'http://prosper202.com'
+	'monetizer_url' => 'http://prosper202.com',
+	'click_time' => null
 ];
 
 $rule = array_merge($ruleDefaults, is_array($rule) ? $rule : []);
@@ -324,7 +329,7 @@ $escape = static fn($value) => $db->real_escape_string((string)($value ?? ''));
 $device_id = $clickClass['device_id'];
 $mysql = $clickClass['mysql'];
 
-$mysql['click_time'] = time();
+$mysql['click_time'] = $rule['click_time'] ?? time();
 $mysql['aff_campaign_id'] = $escape($rule['aff_campaign_id']);
 $mysql['click_cpc'] = $escape($cpc);
 $mysql['click_payout'] = $escape($rule['aff_campaign_payout']);

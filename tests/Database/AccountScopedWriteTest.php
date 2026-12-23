@@ -169,6 +169,8 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_rotator_rules_criteria | rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
             'owned through its parent | 202_rotator_rules_redirects | rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
             'owned through its parent | 202_rotator_rules | id = ? AND rotator_id = ? #3' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
+            'owned through its parent | 202_rotator_rules | id = ? AND rotator_id = ? #4' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
+            'owned through its parent | 202_rotator_rules_redirects | id = ? AND rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
         ],
     ];
 

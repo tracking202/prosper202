@@ -6,6 +6,7 @@ namespace Api\V3\Support;
 
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
+use Prosper202\Rotator\RuleSplitTime;
 
 /**
  * Whether a split test's visitors can all be sent to its winner, and which
@@ -18,7 +19,10 @@ use Api\V3\Exception\DatabaseException;
  * first version as the control, conversions, real clicks, no filter. A
  * reader who could choose those could choose the winner. The call is about
  * the conversion rate, so it is not offered when another version has earned
- * more per visitor.
+ * more per visitor, or when what they earned cannot be compared. A rule whose
+ * split was last set before that was recorded offers none until the reader
+ * names the day to count from: its clicks may be of several splits, and two
+ * of them put together can call a winner that no split had.
  *
  * `state` names what the person was shown: the split as stored, with its
  * weights, criteria and switches. The write carries it back and is refused
@@ -27,26 +31,38 @@ use Api\V3\Exception\DatabaseException;
 final class SplitTestWinner
 {
     public const WINNER_WEIGHT = 100;
+    /** Said of a rule with no split_set_at, wherever its results over all time are shown. */
+    public const SPLIT_TIME_UNKNOWN = 'Prosper202 has no record of when this rule\'s weights or destinations last changed, so'
+        . ' these results may mix visitors that were split another way.';
     /** The calls that name a version every visitor can be sent to. */
     private const CERTAIN = ['winner', 'control'];
+
+    /** The refusal of a split that sends every visitor to one version. */
+    public const ALREADY = 'already';
+    /** The refusal that says what the versions earned, which a role without campaign figures reads as masked() has it. */
+    private const EARNINGS = 'earnings';
 
     /** @param array<array-key, int> $weights by version key */
     private function __construct(
         private readonly string $state,
         private readonly array $weights,
-        private readonly bool $on
+        private readonly bool $on,
+        private readonly ?int $setAt
     ) {
     }
 
-    /** @param array<string, mixed> $rule a rule of RotatorsController::get()'s answer */
-    public static function ofRule(int $rotatorId, array $rule): self
+    /**
+     * @param array<string, mixed> $rule a rule of RotatorsController::get()'s answer
+     * @param int|null $setAt RuleSplitTime::of()
+     */
+    public static function ofRule(int $rotatorId, array $rule, ?int $setAt): self
     {
         $weights = [];
         foreach ((array) $rule['redirects'] as $d) {
-            $weights[(string) $d['id']] = max(0, is_numeric($d['weight']) ? (int) $d['weight'] : 0);
+            $weights[(string) $d['id']] = RuleSplitTime::weight($d['weight']);
         }
 
-        return new self(self::fingerprint(['rotator_rule', $rotatorId, $rule]), $weights, (int) $rule['status'] === 1);
+        return new self(self::fingerprint(['rotator_rule', $rotatorId, $rule, $setAt]), $weights, (int) $rule['status'] === 1, $setAt);
     }
 
     /** @param array{status: int, overwrite_c4: int, variants: list<array{name: string, weight: int}>} $test LandingPageSplitTest::load()'s answer */
@@ -57,7 +73,7 @@ final class SplitTestWinner
             $weights[strtolower($v['name'])] = $v['weight'];
         }
 
-        return new self(self::fingerprint(['landing_page', $landingPageId, $test, $setAt]), $weights, $test['status'] === 1);
+        return new self(self::fingerprint(['landing_page', $landingPageId, $test, $setAt]), $weights, $test['status'] === 1, $setAt);
     }
 
     /** @param list<mixed> $parts */
@@ -78,15 +94,15 @@ final class SplitTestWinner
      * The answer's send_to_winner.
      *
      * @param array<string, mixed> $data the split test's answer (SplitTestsController), its figures not masked
-     * @param list<array<string, mixed>> $versions the versions as read, with their `key`, and `usable` for a destination
+     * @param list<array<string, mixed>> $versions the versions as read, with their `key`, and `gone` for a destination
      * @param array<string, mixed> $params the request's own parameters
      * @param list<string> $mayNarrow the parameters that may be set all the same
-     * @return array{available: bool, winner: ?string, winner_id?: ?int, state: string, reason: ?string, weights: list<array<string, mixed>>}
+     * @return array{available: bool, winner: ?string, winner_id?: ?int, state: string, reason: ?string, reason_code: ?string, weights: list<array<string, mixed>>}
      */
     public function offer(array $data, array $versions, array $params, array $mayNarrow): array
     {
         $winner = null;
-        $refuse = $this->refusal($data, $versions, $params, $mayNarrow, $winner);
+        [$code, $refuse] = $this->refusal($data, $versions, $params, $mayNarrow, $winner) ?? [null, null];
         $weights = [];
         foreach ($versions as $v) {
             $weights[] = array_intersect_key($v, ['id' => 1]) + ['name' => $v['name'], 'from' => $v['weight']]
@@ -95,48 +111,71 @@ final class SplitTestWinner
 
         return ['available' => $refuse === null, 'winner' => $refuse === null ? $winner['name'] : null]
             + (isset($versions[0]['id']) ? ['winner_id' => $refuse === null ? $winner['id'] : null] : [])
-            + ['state' => $this->state, 'reason' => $refuse, 'weights' => $weights];
+            + ['state' => $this->state, 'reason' => $refuse, 'reason_code' => $code, 'weights' => $weights];
     }
 
     /**
-     * Why the visitors cannot be sent to a winner, null when they can.
+     * The offer as a role without campaign figures reads it: one refused over
+     * what the versions earned says that, and not which earned more.
+     *
+     * @param array<string, mixed> $offer
+     * @return array<string, mixed>
+     */
+    public static function masked(array $offer): array
+    {
+        return ($offer['reason_code'] ?? null) !== self::EARNINGS ? $offer : array_replace($offer, ['reason' => 'What each'
+            . ' version earned also decides this, and your role does not see that. Someone whose role does can send everyone to'
+            . ' the winner, or you can set the weights yourself.']);
+    }
+
+    /** The key of the one version that every visitor goes to already, null when there is none. */
+    public function sentTo(): ?string
+    {
+        $live = array_keys(array_filter($this->weights, static fn (int $weight): bool => $weight > 0));
+
+        return $this->on && count($live) === 1 ? (string) $live[0] : null;
+    }
+
+    /**
+     * Why the visitors cannot be sent to a winner, as a code and a sentence, null when they can.
      *
      * @param array<string, mixed> $data
      * @param list<array<string, mixed>> $versions
      * @param array<string, mixed> $params
      * @param list<string> $mayNarrow
      * @param array<string, mixed>|null $winner the version that won, set when null is answered
+     * @return array{0: string, 1: string}|null
      */
-    private function refusal(array $data, array $versions, array $params, array $mayNarrow, ?array &$winner): ?string
+    private function refusal(array $data, array $versions, array $params, array $mayNarrow, ?array &$winner): ?array
     {
         $narrowed = array_keys(array_diff_key(
             array_filter($params, static fn (mixed $v): bool => $v !== '' && $v !== null),
             array_flip($mayNarrow)
         ));
         if ($narrowed !== []) {
-            return 'Read the test without ' . implode(', ', $narrowed) . ' to send everyone to its winner.';
+            return ['filtered', 'Read the test without ' . implode(', ', $narrowed) . ' to send everyone to its winner.'];
         }
-        if (array_column($versions, 'weight', 'key') != $this->weights) {
-            return 'The split was changed while it was read. Read it again.';
+        if (array_column($versions, 'weight', 'key') != $this->weights || $data['split_set_at'] !== $this->setAt) {
+            return ['changed', 'The split was changed while it was read. Read it again.'];
         }
         if (!$this->on) {
-            return 'This split is switched off, so it sends no visitors.';
+            return ['switched_off', 'This split is switched off, so it sends no visitors.'];
         }
         $tested = array_filter($versions, static fn (array $v): bool => $v['weight'] > 0);
         if (count($tested) === 1) {
-            return 'Every visitor goes to ' . reset($tested)['name'] . ' already.';
+            return [self::ALREADY, 'Every visitor goes to ' . reset($tested)['name'] . ' already.'];
         }
         if ($data['analysis'] === null) {
-            return implode(' ', $data['problems']);
+            return ['not_comparable', implode(' ', $data['problems'])];
         }
         $verdict = $data['analysis']['verdict'];
         if (!in_array($verdict['kind'], self::CERTAIN, true)) {
-            return match ($verdict['kind']) {
+            return ['not_certain', match ($verdict['kind']) {
                 'srm' => 'The visitors did not split as the weights say, so no version can be called the winner.',
                 'flat' => 'The versions convert alike, so there is no winner to send everyone to.',
                 'beats_control' => 'It is not certain yet which version is best.',
                 default => 'It is not certain yet that a version wins.',
-            };
+            }];
         }
         foreach ($tested as $v) {
             if ($v['name'] === $verdict['best']) {
@@ -146,43 +185,46 @@ final class SplitTestWinner
         if ($winner === null) {
             throw new \LogicException('The split test called a version it was not given');
         }
-        $ahead = self::earnsMost($data);
-        if ($ahead !== null && $ahead[0] !== $winner['name']) {
-            return $winner['name'] . ' certainly converts best, but ' . $ahead[0] . ' has ' . $ahead[1]
-                . ' per visitor so far. Choose between them yourself, by their weights.';
+        if ($this->setAt === null && ($params['time_from'] ?? '') === '') {
+            return ['split_time_unknown', self::SPLIT_TIME_UNKNOWN . ' Name the day to count from, the day after the last'
+                . ' change, before everyone is sent to one version.'];
         }
-        if (($winner['usable'] ?? true) !== true) {
-            return $winner['name'] . ' wins, but the campaign or landing page it sends to is gone. Give it a destination first.';
+        if (($winner['gone'] ?? null) !== null) {
+            return ['destination_gone', $winner['name'] . ' wins, but ' . $winner['gone'] . '. Give it a destination first.'];
         }
+        $earnings = self::earnings($data, $winner['name']);
 
-        return null;
+        return $earnings === null ? null : [self::EARNINGS, $winner['name'] . ' certainly converts best, but ' . $earnings
+            . ' Choose between them yourself, by their weights.'];
     }
 
     /**
-     * The tested version that has earned the most per visitor and by what:
-     * profit where it is known, else revenue where that is; null when no
-     * version is ahead or neither is known.
+     * Why what the versions earned per visitor does not let $winner take
+     * everyone: another is ahead, by profit where it is known, else by
+     * revenue, or neither can be compared. null when no other is ahead.
      *
      * @param array<string, mixed> $data
-     * @return array{0: string, 1: string}|null
      */
-    private static function earnsMost(array $data): ?array
+    private static function earnings(array $data, string $winner): ?string
     {
-        if ($data['profit']['note'] === null) {
-            return $data['profit']['leader'] === null ? null : [$data['profit']['leader'], 'the better profit'];
-        }
-        $revenue = [];
-        foreach ($data['versions'] as $v) {
-            if ($v['tested']) {
-                if ($v['revenue'] === null || $v['visitors'] < 1) {
-                    return null;
+        $by = 'the better profit';
+        $leader = $data['profit']['leader'];
+        if ($data['profit']['note'] !== null) {
+            $revenue = [];
+            foreach ($data['versions'] as $v) {
+                if ($v['tested']) {
+                    if ($v['revenue'] === null || $v['visitors'] < 1) {
+                        return 'neither profit nor revenue per visitor can be compared, so another may earn more. '
+                            . ($data['revenue_note'] ?? $data['profit']['note']);
+                    }
+                    $revenue[$v['name']] = $v['revenue'] / $v['visitors'];
                 }
-                $revenue[$v['name']] = $v['revenue'] / $v['visitors'];
             }
+            $by = 'earned more revenue';
+            [$leader] = SplitTestProfit::ahead($revenue);
         }
-        [$leader] = SplitTestProfit::ahead($revenue);
 
-        return $leader === null ? null : [$leader, 'earned more revenue'];
+        return $leader === null || $leader === $winner ? null : $leader . ' has ' . $by . ' per visitor so far.';
     }
 
     /** Refuse a write shown another split than this one. */

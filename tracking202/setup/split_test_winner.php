@@ -28,6 +28,7 @@ $rotatorId = PostedId::read($_POST['rotator_id'] ?? null);
 $ruleId = PostedId::read($_POST['rule_id'] ?? null);
 $from = $_POST['time_from'] ?? null;
 $back = get_absolute_url() . 'tracking202/setup/';
+$about = $pageId !== null ? 'page ' . $pageId : 'rule ' . $rotatorId . ' ' . $ruleId;
 $flash = ['bad', 'That form has expired. Read the split test again; nothing was changed.'];
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && AUTH::check_csrf_token()) {
     $tests = new SplitTestWinnerController($db, (int) $_SESSION['user_id']);
@@ -41,7 +42,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && AUTH::check_csrf_token()) {
         } else {
             throw new NotFoundException('Split test not found');
         }
-        $flash = ['ok', $answer['data']['message']];
+        // The form sent twice: the first answer lists the weights as they were, and is the one to show.
+        $first = $_SESSION['p202_split_winner_flash'] ?? null;
+        $flash = $answer['data']['changed'] === false && is_array($first) && [$first[0] ?? null, $first[2] ?? null] === ['ok', $about]
+            ? $first
+            : ['ok', $answer['data']['message'], $about];
     } catch (ConflictException $e) {
         $flash = ['warn', $e->getMessage()];
     } catch (NotFoundException | ValidationException) {
@@ -54,6 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && AUTH::check_csrf_token()) {
 $_SESSION['p202_split_winner_flash'] = $flash;
 $query = $pageId !== null
     ? 'landing_pages.php?edit_landing_page_id=' . $pageId
-    : 'rotator.php' . ($rotatorId === null ? '' : '?rotator_id=' . $rotatorId . ($ruleId === null ? '' : '&split_rule=' . $ruleId));
+    : 'rotator.php' . ($rotatorId === null ? '' : '?' . http_build_query(['rotator_id' => $rotatorId]
+        + ($ruleId === null ? [] : ['split_rule' => $ruleId])
+        + (is_string($from) && p202_split_day($from) === [$from, null] && $from !== '' ? ['split_from' => $from] : [])));
 header('location: ' . $back . $query, true, 303);
 exit;
