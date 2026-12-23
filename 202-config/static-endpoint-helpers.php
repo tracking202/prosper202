@@ -1239,7 +1239,10 @@ if (!function_exists('p202SameIpFallbackClick')) {
      * when the account has the fallback off, and when the visitor may not
      * be recognised (p202MayRecogniseVisitor(), the decision that withholds
      * the p202vid cookie: held back by the privacy setting, consent
-     * withheld, the campaign's identity capture off).
+     * withheld, the campaign's identity capture off), and when a visitor of
+     * the account's from this address refused in those 30 days: the refusal
+     * took their click cookie, so this pixel may be theirs
+     * (LastClickFromAddress).
      *
      * Puts the account's privacy setting in force first: the address is
      * looked up as its clicks were stored.

@@ -31866,7 +31866,7 @@ components:
             made from 1.9.79 on starts at 0, one from before the upgrade at 1.
             Never made for a visitor given no p202vid cookie (the privacy
             setting, a p202_consent other than 1, a campaign's identity_signals 0),
-            nor at an address one of those clicks was refused from.
+            nor at an address one of the account's clicks was refused from in that time.
         user_pref_click_id_params:
           type: string
           maxLength: 255

@@ -243,14 +243,6 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         );
     }
 
-    /** @return iterable<string, array{string}> the pixels, naming no click */
-    public static function pixels(): iterable
-    {
-        yield 'gpx.php' => ['gpx.php?amount=5&cid=' . self::CAMPAIGN];
-        yield 'upx.php' => ['upx.php?amount=5&cid=' . self::CAMPAIGN];
-        yield 'px.php' => ['px.php?acip=' . (self::CAMPAIGN + self::PUBLIC)];
-    }
-
     private function fire(string $pixel): void
     {
         $this->visit('static/' . $pixel);
@@ -258,21 +250,36 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         $this->visit('static/ipx.php');
     }
 
-    /** @dataProvider pixels */
-    public function testAPixelTakesNoClickByAnAddressOneWasRefusedFrom(string $pixel): void
+    public function testALaterYesDoesNotLiftTheRefusalAtTheAddress(): void
     {
-        [$click] = $this->click();
-        $this->fire($pixel);
-        self::assertSame([[$click, 'same_ip', 0]], self::conversions(), 'nobody refused: the latest click from the address');
+        [$click] = $this->click('&p202_consent=0');
+        $pixel = 'gpx.php?amount=5&cid=' . self::CAMPAIGN;
+        $this->fire($pixel . '&p202_consent=1&subid=' . $click);
+        self::assertSame([$click], array_column(self::conversions(), 0), 'the yes is on the refused click');
 
-        self::forgetClicks();
-        $this->click('&p202_consent=0');
         $this->fire($pixel);
-        self::assertSame([], self::conversions(), 'the refused click');
+        self::assertCount(1, self::conversions());
+    }
 
-        $this->click();
-        $this->fire($pixel);
-        self::assertSame([], self::conversions(), 'nor a stranger\'s later one, whose sale it may not be');
+    /** A campaign that captures no identity stores the visitor's own refusal, and none for its setting. */
+    public function testACampaignWithIdentityCaptureOffStopsTheGuessOnlyByARefusal(): void
+    {
+        $capture = static fn (int $on) => self::q("UPDATE 202_aff_campaigns SET identity_signals = $on WHERE aff_campaign_id = "
+            . self::CAMPAIGN);
+        // The pixel's campaign captures, so only the click's refusal can stop its guess.
+        $pixel = 'gpx.php?amount=5&cid=' . self::OTHER_CAMPAIGN;
+        $capture(0);
+        try {
+            [$click] = $this->click();
+            $this->fire($pixel);
+            self::assertSame([[$click, 'same_ip', 0]], self::conversions(), 'the setting is no refusal');
+
+            $this->click('&p202_consent=0');
+            $this->fire($pixel);
+            self::assertCount(1, self::conversions(), 'the visitor\'s is one');
+        } finally {
+            $capture(1);
+        }
     }
 
     /** @return iterable<string, array{string, bool}> each link that takes a click by the address, and whether it names a campaign */

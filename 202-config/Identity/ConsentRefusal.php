@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Identity;
 
+use Prosper202\Click\StoredAddressIds;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -20,8 +21,8 @@ use Prosper202\Database\Schema\TableRegistry;
  * click starts fresh. A campaign's identity capture switched off is no
  * refusal and stores none.
  *
- * refused_at, the latest time a request refused at, is kept for the record;
- * no reader decides by it.
+ * refused_at, the latest time a request refused at, decides one thing: how
+ * long the click's address is guessed no click for (standsAtAddress()).
  *
  * The row is written with the request that withheld, in its transaction
  * where there is one, and only for such a request: a consenting click costs
@@ -165,8 +166,50 @@ final class ConsentRefusal
         return $row === null || (int) $row['refused'] !== 0;
     }
 
+    /**
+     * Whether a click of $userId's from $address refused since $since, by the
+     * click's own time or the refusal's. Any of them, not the latest: a pixel
+     * or link that names no click cannot say which visitor there it is, so
+     * it may be the one who refused, and a guess would credit them or give
+     * their sale to a neighbour. A read that fails is one, logged; none
+     * refused before the upgrade that makes the table.
+     *
+     * @param string $address as the click path stores it (p202StoredVisitorIp())
+     */
+    public static function standsAtAddress(Connection $conn, string $address, int $userId, int $since): bool
+    {
+        try {
+            $ipIds = StoredAddressIds::of($conn, $address);
+            if ($ipIds === []) {
+                return false;
+            }
+            // On the write handle, as stands(). STRAIGHT_JOIN: MariaDB otherwise
+            // reads every refusal of the install for a busy address.
+            $stmt = $conn->prepareWrite(
+                'SELECT EXISTS (SELECT 1 FROM 202_clicks_advance AS a'
+                . ' STRAIGHT_JOIN 202_click_consent_refusals AS cr ON (cr.click_id = a.click_id)'
+                . ' STRAIGHT_JOIN 202_clicks AS c ON (c.click_id = a.click_id)'
+                . ' WHERE a.ip_id IN (' . implode(',', array_fill(0, count($ipIds), '?')) . ') AND c.user_id = ?'
+                . ' AND (c.click_time >= ? OR cr.refused_at >= ?)) AS refused'
+            );
+            $conn->bind($stmt, str_repeat('i', count($ipIds)) . 'iii', [...$ipIds, $userId, $since, $since]);
+
+            $row = $conn->fetchOne($stmt);
+
+            return $row === null || (int) $row['refused'] !== 0;
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e)) {
+                return false;
+            }
+            error_log('p202 consent: whether a click of user ' . $userId . '\'s from the visitor\'s address refused'
+                . ' could not be read (' . $e->getMessage() . '); no click is guessed from the address');
+
+            return true;
+        }
+    }
+
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */
-    public static function tableMissing(\Throwable $e): bool
+    private static function tableMissing(\Throwable $e): bool
     {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             if (

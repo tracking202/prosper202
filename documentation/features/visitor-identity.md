@@ -108,13 +108,16 @@ a click-out that sent none is not credited with its sale: every one above, and a
 simple landing page's redirect link (`go.php?lpip=`) in a browser that keeps no
 cookie of your tracker from the page (Safari, Firefox).
 
-One refusal also stops the guess by IP address for everyone at that address, as
-the sale could be the refuser's. While any of your clicks from it in the lookback
-was refused, a conversion pixel that names no click credits none (30 days, the
+One refusal also stops the guess by IP address for everyone at that address, on
+your account: the refused visitor's pixel arrives with no click cookie and does
+not say they refused, so a guess could give their sale to someone else there.
+While a click from the address was refused in the lookback, or made in it and
+refused, a conversion pixel that names no click credits none (30 days, the
 [same-IP fallback](../api/14-users.md#same-ip-fallback-user_pref_same_ip_fallback)),
 a `?lpr=` link records a new click (30 days), and an advanced page's link that
 names no click sends the offer no `subid` (24 hours). At an office, or on a mobile
-network, one visitor's refusal does this to all of them; under a privacy setting
+network, one visitor's refusal does this to all of them, and their conversions
+need the `subid` or the click cookie; under a privacy setting
 that masks addresses, to a whole block of them.
 
 A known customer who refuses has no further page events recorded; a conversion
@@ -171,9 +174,11 @@ pixel that names no click guesses none for them, whatever the account's
   carries none does. A link that carries no refusal is still taken for the
   refused click its URL or the browser's cookie names, sends the offer its
   `subid`, and then removes the click cookies. A pageview that takes a click
-  which another request refused can still be given a `p202vid`. While the
-  tracker's database cannot be reached, only the request's own refusal removes
-  the click cookies: one stored earlier cannot be read.
+  which another request refused can still be given a `p202vid`. A refusal that
+  only a link out of a landing page carries is not stored with the page's click,
+  so it does not stop the guess by IP address. While the tracker's database
+  cannot be reached, only the request's own refusal removes the click cookies:
+  one stored earlier cannot be read.
 - **Browsers clear redirect-domain cookies.** Safari and Chrome's bounce
   tracking protections reset state for domains a visitor only passes
   through. Journeys undercount there. The landing-page id helps, and Safari
