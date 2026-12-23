@@ -76,6 +76,60 @@ final class HostSurveyIntegrationTest extends TestCase
         file_put_contents(self::$log, '');
     }
 
+    /**
+     * @dataProvider damage
+     */
+    public function testAnInstallAlreadyOn1982GetsTheTable(string $damage): void
+    {
+        $db = self::requireScratch();
+        $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
+        $shape = static fn (): string => (string) $db->query('SHOW CREATE TABLE 202_host_survey')->fetch_row()[1];
+        $fresh = $shape();
+        try {
+            self::q($damage);
+            self::q('DELETE FROM 202_version');
+            self::row('202_version', ['version' => '1.9.82']);
+
+            self::assertStringContainsString('RETURNED true', self::ladder('--needed'), 'the upgrade is offered');
+            self::assertStringContainsString('RETURNED true', self::ladder());
+            self::assertStringContainsString('RETURNED false', self::ladder('--needed'));
+            self::assertSame($fresh, $shape());
+        } finally {
+            self::q(\Prosper202\Database\Tables\SecretTables::hostSurvey()->createStatement);
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $row) {
+                self::row('202_version', $row);
+            }
+        }
+    }
+
+    /** @return array<string, array{string}> */
+    public static function damage(): array
+    {
+        return [
+            'no table' => ['DROP TABLE 202_host_survey'],
+            'a column missing' => ['ALTER TABLE 202_host_survey DROP COLUMN sent_at'],
+        ];
+    }
+
+    private static function ladder(string ...$args): string
+    {
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=',
+                dirname(__DIR__) . '/Upgrade/fixtures/ladder-runner.php', ...$args],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($process);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($process), "$out $err");
+
+        return $out;
+    }
+
     public function testNothingIsSentWithoutAYes(): void
     {
         $survey = $this->survey();
