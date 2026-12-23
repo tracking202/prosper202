@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"p202/internal/api"
 	configpkg "p202/internal/config"
 )
 
@@ -100,7 +101,7 @@ func TestEnvironmentURLNeverGetsTheSavedKey(t *testing.T) {
 		t.Setenv(configpkg.URLEnv, u)
 		for _, args := range [][]string{{"campaign", "list"}, {"whoami"}, {"report", "summary"}, {"config", "test"}} {
 			_, _, err := executeCommand(args...)
-			if !errors.Is(err, configpkg.ErrKeyWithheld) || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), configpkg.APIKeyEnv) {
+			if !errors.Is(err, configpkg.ErrKeyWithheld) || exitCodeForError(err) != ExitValidation || api.ErrorCategory(err) != "validation" || !strings.Contains(hintFor(err), configpkg.APIKeyEnv) {
 				t.Errorf("%s %v: %v (hint %q)", u, args, err, hintFor(err))
 			}
 			if err != nil && strings.Contains(err.Error()+hintFor(err), savedKey) {

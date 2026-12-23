@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -18,13 +17,21 @@ const (
 
 // ErrKeyWithheld marks a run whose URL came from P202_URL and whose only key
 // is the one saved for another address.
-var ErrKeyWithheld = errors.New("the saved API key is not sent to another address")
+var ErrKeyWithheld error = withheld{}
+
+type withheld struct{}
+
+func (withheld) Error() string        { return "the saved API key is not sent to another address" }
+func (withheld) CategoryName() string { return "validation" }
 
 // EnvError is an override that cannot be read. It names the variable and
 // never quotes the value: a key pasted into the wrong one would be printed.
 type EnvError struct{ Name, Problem string }
 
 func (e *EnvError) Error() string { return e.Name + " " + e.Problem }
+
+// CategoryName is the category api.ErrorCategory prints.
+func (e *EnvError) CategoryName() string { return "validation" }
 
 func envValue(name string) string { return strings.TrimSpace(os.Getenv(name)) }
 
