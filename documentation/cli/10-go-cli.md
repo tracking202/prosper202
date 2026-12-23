@@ -38,6 +38,11 @@ and `darwin-arm64`, and `go-cli/dist/windows-<arch>/p202.exe`.
 one for the machine it runs on. The zip carries no Go source, so the build
 below is for a checkout of the repository.
 
+**On its own, from 1.9.83:** each release also attaches the CLI alone as
+`p202_<version>_<os>_<arch>.tar.gz` (`.zip` for Windows) with a `checksums.txt`
+over all six. [docs/cli.md](../../docs/cli.md#on-its-own-from-1983) has the commands that
+download and check one. Earlier releases have only the server zip.
+
 **From a checkout**, build for the current platform (requires Go):
 
 ```bash
@@ -48,17 +53,39 @@ make all          # Cross-compile for all platforms
 
 The binary is output as `p202` (or `p202.exe` on Windows).
 
+`go install` does not work, on purpose: the module is named `p202`, not by its
+address (`go-cli/go.mod`). Renaming it was decided against for 1.9.83, since the
+archives install the same binary without a Go toolchain.
+
 Note that this Go binary is distinct from the legacy PHP/Symfony Console CLI entrypoint at `bin/p202`, which covers a subset of these commands with `noun:verb` names (`report:breakdown` where this one has `report breakdown`). Because both share the name `p202`, they can collide on your `PATH`; `p202 --version` tells them apart (the PHP one prints `p202 legacy PHP CLI (bin/p202)` and points back here). To avoid ambiguity, invoke each by its full path (e.g. `./go-cli/p202 ...` for the Go CLI vs `./bin/p202 ...` for the PHP CLI), or rename the Go binary. Both read `~/.p202/config.json`: the PHP CLI uses this CLI's active profile, so `p202 config set-url`/`set-key` here configure both.
 
 ## Configuration
 
 ```bash
 p202 config set-url https://your-domain.com
-p202 config set-key YOUR_API_KEY
+echo "$KEY" | p202 config set-key    # or run it alone and type the key at the hidden prompt
 p202 config test        # the instance answers AND accepts the key
 p202 whoami             # which user the key acts as, its roles and scopes
 p202 config show
 ```
+
+For one run without saving anything, set `P202_URL` and `P202_API_KEY`:
+
+```bash
+P202_URL=https://staging.example.com P202_API_KEY="$STAGING_KEY" p202 campaign list
+```
+
+- They override the active profile. A profile you name (`--profile`, `--group`,
+  a shell `use`, `exec --profiles`) ranks above both.
+- They are never written to the config file. `config show` and `whoami` say
+  which are in use (`url_source`, `key_source`), and never print the key.
+- A saved key is only sent to the address it was saved for. `P202_URL` naming
+  another address without `P202_API_KEY` is refused (exit 1) before any request.
+  A different scheme, host, port or path is another address.
+- A value that cannot be read (not an http(s) URL, a key with a space) stops the
+  run; it does not fall back to the profile. An empty variable is not set.
+- `p202 mcp` and `p202 mcp install` run on a saved profile: with either variable
+  set they need `--profile`.
 
 ## Output Modes
 
@@ -91,8 +118,8 @@ page decide, as before).
 `p202 commands --brief` is the catalog to read when choosing a command: every
 command an agent can run on one line (its path, its summary, and the web UI pages
 it does with each page's command line), then the pages no command does and where
-they are done instead. It is about 6,000 tokens (`commands --json` is about
-120,000), prints as text even for an agent that gets JSON by default, and gives
+they are done instead. It is about 10,000 tokens (`commands --json` is about
+1 MB), prints as text even for an agent that gets JSON by default, and gives
 `{commands[{command, summary, ui[{page, run}]}], not_in_cli[{page, instead,
 hint}]}` with `--json`. On 30 task phrasings written before search was tuned, a
 model given only this catalog chose the right command first for all 30; search put
@@ -162,7 +189,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
 | `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
 | `p202 aff-network list` | List categories (alias: `category`) |
-| `p202 ppc-network list` | List PPC/traffic networks (alias: `traffic-network`) |
+| `p202 ppc-network list` | List traffic sources, the UI's name for a ppc network (alias: `traffic-network`) |
 | `p202 ppc-network add-chatgpt-ads` | Setup > Traffic Sources' Add ChatGPT Ads: the source, an account and the `campaign_id`/`ad_id` variables; run again, it adds only what is missing. `tracker get-url` then answers `chatgpt_ads` (destination URL and tracking template) for a tracker on it |
 | `p202 tracker list` | List trackers |
 | `p202 tracker create-with-url --items <json>` / `p202 tracker update --items <json>` | Several trackers in one call: a JSON list of up to 50 objects keyed by field name (`aff_campaign_id`, `ppc_account_id`, `text_ad_id`, …; on update each with its `id`), every item checked before anything is sent. Each item is sent as its own create or update and answered on its own in `data` (`index`, `status`: `created`/`updated`, `staged`, `error`, `unconfirmed`, `not_attempted`), with a `summary`. A refused item does not stop the others; a failure that leaves the write unknown (no answer, a 5xx) or that would meet the rest (auth, licence, rate limit) stops the items after it. Any item not done ends the command as a partial failure (exit 5) whose message names the items done, so they are not sent again. With `--idempotency-key K`, item *i* is created under `K-i`, so the same call sent again replays each create. The link flags apply to every link. MCP: `items` on `tracker_create_with_url` and `tracker_update` |
@@ -235,6 +262,8 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 autopilot suggest` | Next week's moves per traffic source account, for any ad network, from the reports, the spend ledger and the conversion ledger; it changes nothing and calls no AI (see [Autopilot](#autopilot-suggest-next-weeks-moves)) |
 | `p202 report breakeven\|losers\|winners` | Each breakdown row priced against a break-even CPC: `--max-cpc`, or a payout × the row's conversions per click, the payout being `--payout` (losers and winners) or that of the campaign `--aff-campaign-id` names, read from `GET /reports/payout` where the server lists `features.report_payout` (1.9.81 and later), so a Campaign optimizer, which has campaign data but not Setup, runs these and `campaign optimize`; an older server answers it only from the Setup record (`GET /campaigns/{id}`), and the refusal's hint names the upgrade and `--payout`. A campaign payout that cannot be read (a 5xx, a refused key or role, no such campaign, an unreachable server, an answer without `aff_campaign_payout`) fails the command with its category, exit code and hint before any row is read; it never reads as 0. Rows JSON cannot carry (a figure too large to compute with) fail the command, exit 4, with nothing printed |
 | `p202 attribution model list` | List attribution models |
+| `p202 attribution breakdown` | Attributed conversions, revenue, cost and ROI by a dimension. `--model` and `--compare-model` take an id or a type (`first_touch`); `--ppc-network-id`/`--ppc-account-id` count one traffic source's clicks only; `--sort` orders the rows before `--limit` and says when the report had more than the 1,000 it sorted |
+| `p202 attribution journeys list` | The conversions a traffic source was part of, newest first: `--touched-by ppc_account:<id>` or `ppc_network:<id>`, `--limit 5` |
 | `p202 attribution export create` | Queue a multi-touch export: every group of a breakdown as CSV, now or at `--run-at`, optionally POSTed to an https `--webhook-url` (signed; public addresses only, pinned, no redirects). `export list`, `get`, `download <id> --output file`, `retry`, `delete` |
 | `p202 app postbacks list` | List received SKAdNetwork and AdAttributionKit postbacks (`--registration-id`, `--protocol skan\|aak`, `--conversion-type`, `--ad-interaction-type`, `--signature valid\|invalid\|unverifiable\|development`; `app postbacks get <id>` for one). `--redownload` and `--fidelity-type` are SKAdNetwork's spellings of the same two filters and match both protocols — `--redownload 1\|0` selects `conversion_type` `redownload`\|`download`, `--fidelity-type 1\|0` selects `ad_interaction_type` `click`\|`view` — but only `--conversion-type` can name `re-engagement`, so prefer the neutral pair |
 | `p202 app report` | The app report: Apple's postbacks with SKAN decoding by default (as before Android), Android installs with `--platform android`, both with `--platform all` (totals in `meta.totals`: `{ios, android, combined}`). Any platform groups by `day\|registration\|platform`; iOS also by `ad-network\|source\|country\|version\|protocol\|conversion-type`, counting unique trusted postbacks and every trust class beside them; Android also by `campaign\|match-state\|integrity-state\|ctit-flag\|goal` (the funnel), with `--match-state`, `--integrity-state`, `--trusted`, `--test`, `--aff-campaign-id`, `--ctit-flag short\|ok\|long\|unmeasured`, `--fast-goals 0\|1` (rows carry `ctit_measured`, `ctit_short`, `ctit_long`, `fast_goals`). A grouping or filter one platform lacks is refused before any request, naming the `--platform` to use. A day report with no `--time-from` covers the whole retained history: it returns the newest `--limit` populated days however far back they sit, and sets `meta.groups_truncated` when older ones were cut |
@@ -280,7 +309,7 @@ All entities support standard CRUD operations (`list`, `get`, `create`, `update`
 - `p202 user apikey create|rotate` refuse an *explicitly empty* `--scope` (`--scope "$SCOPE"` with the variable unset): omitting the flag means full access by design, but a blank value is malformed input and must not silently mint a full-access credential;
 - the global `--staged` flag turns any write into a recorded proposal with a server-issued change id instead of executing it; `p202 change list|show|apply|discard` reviews and resolves the queue, with the write re-validated at apply time (`features.staged_writes`);
 - `user apikey create` takes `--scope` to mint least-privilege keys (`*`, `read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage` tokens — `read,stage` is the propose-only agent shape), and `user apikey rotate` replaces a key as My Account does: the new key carries the old key's scope and label, and the old key works for 24 hours more before it is refused as replaced (`user apikey delete` ends it at once) (`features.api_key_scopes`).
-- `user identity-key get` shows the key your own server signs customer ids with (`cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>"))`); `user identity-key rotate` replaces it after a confirmation (`--force` skips it, `--staged` proposes it instead).
+- `user identity-key get` shows the key your own server signs customer ids with (`cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>"))`); `user identity-key sign --cust <id>` prints the signature for one id, made on this computer without sending the id; `user identity-key rotate` replaces it after a confirmation (`--force` skips it, `--staged` proposes it instead).
 
 For teams shipping an AI agent on top of the CLI, `p202 eval run` executes behavioral snapshot evals: it hands each case's ask to a pluggable agent command, captures every `p202` invocation the agent makes via a PATH shim, re-reads instance state, and grades expectations (commands run, state unchanged/changed, reply contents, optional judged rubric). The shim records each command's exit status: `runs_one_of` credits only a matching command that exited 0 (or the case's `runs_one_of_exit`, for an error-path case whose point is the refusal) and names the status of one that failed, `never_runs` counts every attempt, and each result's `commands_failed` counts what did not exit 0. Cases follow the shape in `.claude/skills/p202-agent-evals/SKILL.md`; a starter suite ships in `tests/fixtures/agent-eval/cases/`. Exit code 0 when clean, 5 (`partial_failure`) when cases fail — results stay on stdout.
 
@@ -414,6 +443,8 @@ p202 analytics --group-by country --period last30 --sort conversions --limit 10
 ```
 
 `--group-by` takes the report breakdown dimensions: campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer, referer_url, device_type, c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, publisher, publisher_link. Aliases: `--group-by lp` -> `landing_page` (also `source`, `network`, `offer`, `geo`, `referrer`, `referrer_url`, `rule`), `--sort conversions` -> `total_leads`, `--sort revenue` -> `total_income`. A dimension missing from this list is sent when the server advertises it in `/capabilities` (`features.report_breakdowns`); otherwise it is refused with the list.
+
+`--min-clicks`, `--min-cost`, `--zero-leads` and `--having 'roi<0'` keep only the rows that match, as in `report breakdown`; they are refused with `--split-at`.
 
 `--split-at YYYY-MM-DD|unix` compares the two sides of a date (00:00 UTC) inside the window
 (`--days N`, or `--time-from`/`--time-to` in unix seconds; default `--days 90`; every `--period` is refused, its bounds being the account's midnight, lastN included, or none): one row per

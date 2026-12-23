@@ -48,6 +48,12 @@ sig = hmac.new(bytes.fromhex(linking_key), f"custom:{account_id}".encode(), hash
 ```
 
 Then add `cust=<id>&cust_type=<type>&cust_sig=<sig>` to the link or postback.
+
+To check your code, compare it with `p202 user identity-key sign --cust <id>`,
+which signs an id with your account's key and prints the text it signed. Its
+`--help` carries a test vector, held to
+`tests/fixtures/app-sdk-contract/customer-id.json`.
+
 An id without a valid signature is still recorded for lifetime value, and
 links nothing.
 
