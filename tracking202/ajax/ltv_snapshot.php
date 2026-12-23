@@ -17,7 +17,6 @@ AUTH::set_timezone($_SESSION['user_timezone']);
 
 $userId = (int) $_SESSION['user_id'];
 require_once __DIR__ . '/ltv_helpers.php';
-$money = p202_ltv_money(...);
 
 try {
     $conn = new \Prosper202\Database\Connection($db);
@@ -35,10 +34,10 @@ if ((int) ($summary['customers'] ?? 0) === 0) {
 }
 $tiles = [
     ['Customers', number_format((int) ($summary['customers'] ?? 0)), 'all time'],
-    ['Revenue', '$' . $money($summary['total_revenue'] ?? 0), 'all time'],
-    ['Avg LTV', '$' . $money($summary['avg_ltv'] ?? 0), 'per customer'],
+    ['Revenue', p202_ltv_amount($summary['total_revenue'] ?? 0, $summary['currency']), 'all time', p202_ltv_others($summary, 'total_revenue')],
+    ['Avg LTV', p202_ltv_amount($summary['avg_ltv'], $summary['currency']), 'per customer'],
     ['Repeat rate', number_format(((float) ($summary['repeat_rate'] ?? 0)) * 100, 1) . '%', 'bought more than once'],
-    ['MRR', '$' . $money($mrr['mrr'] ?? 0), 'monthly recurring'],
+    ['MRR', p202_ltv_amount($mrr['mrr'] ?? 0, $mrr['currency']), 'monthly recurring', p202_ltv_others($mrr, 'mrr')],
     ['Monthly churn', number_format(((float) ($mrr['monthly_churn_rate'] ?? 0)) * 100, 2) . '%', 'of subscribers'],
 ];
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
@@ -51,8 +50,9 @@ $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
     </div>
     <div class="p202-panel__body">
         <div class="p202-tiles mb-0">
-            <?php foreach ($tiles as [$label, $value, $sub]) { ?>
-                <div class="p202-tile"><div class="p202-tile__label"><?php echo $e($label); ?></div><div class="p202-tile__value"><?php echo $e($value); ?></div><div class="p202-tile__sub"><?php echo $e($sub); ?></div></div>
+            <?php foreach ($tiles as $tile) {
+                [$label, $value, $sub] = $tile; ?>
+                <div class="p202-tile"><div class="p202-tile__label"><?php echo $e($label); ?></div><div class="p202-tile__value"><?php echo $e($value) . ($tile[3] ?? ''); ?></div><div class="p202-tile__sub"><?php echo $e($sub); ?></div></div>
             <?php } ?>
         </div>
     </div>

@@ -1,0 +1,168 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Ltv;
+
+use PHPUnit\Framework\TestCase;
+use Tests\Support\ScratchDir;
+
+/**
+ * The Customer LTV pages of a EUR account with a customer paid in EUR and
+ * USD: every amount has its currency's symbol, the dollars are on a line of
+ * their own, and no page prints the two added (130, or 25 of MRR). Each page
+ * runs as the account in a process of its own.
+ *
+ * Needs a 202-config.php (connect.php exits without one) and P202_TEST_DB_*.
+ *
+ * @group integration
+ */
+final class LtvPagesCurrenciesIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+    use GrantsLtvRole;
+
+    private const USER = 990971;
+    private const ANN = 97101;
+    private const COMPANY = 97102;
+    private const PRODUCT = 97103;
+    private const TABLES = ['202_revenue_line_items', '202_revenue_events', '202_subscriptions', '202_customers', '202_companies', '202_products'];
+
+    private static string $sessions = '';
+
+    /** @var list<string>|null 202_version as this class found it, put back after */
+    private static ?array $versions = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        $root = dirname(__DIR__, 2);
+        if (!is_file($root . '/202-config.php')) {
+            self::markTestSkipped('No 202-config.php: connect.php would exit before any page ran.');
+        }
+        if (!self::connectScratch()) {
+            return;
+        }
+        require_once $root . '/202-config/version.php';
+        self::$versions = array_column(self::$db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC), 'version');
+        self::q('DELETE FROM 202_version');
+        self::row('202_version', ['version' => PROSPER202_VERSION]);
+        self::cleanUp();
+        self::user(self::USER);
+        self::row('202_users_pref', ['user_id' => self::USER, 'user_account_currency' => 'EUR']);
+        self::grantLtvRole(self::USER, self::USER);
+        self::q("UPDATE 202_users SET p202_customer_api_key = 'page-runner' WHERE user_id = " . self::USER);
+        self::$sessions = sys_get_temp_dir() . '/p202-ltv-currencies-' . getmypid();
+        if (!is_dir(self::$sessions) && !mkdir(self::$sessions, 0700)) {
+            throw new \RuntimeException('could not create ' . self::$sessions);
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::q('DELETE FROM 202_version');
+            foreach (self::$versions ?? [] as $version) {
+                self::row('202_version', ['version' => $version]);
+            }
+        }
+        ScratchDir::remove(self::$sessions);
+    }
+
+    private static function cleanUp(): void
+    {
+        self::revokeLtvRole(self::USER, self::USER);
+        foreach ([...self::TABLES, '202_users_pref', '202_users'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+        }
+    }
+
+    /** Ann paid EUR 100 and 30 more, and has a EUR 20 subscription and one of 5; the second of each in $other. */
+    private static function seed(string $other): void
+    {
+        self::requireScratch();
+        $t = time();
+        $own = ['user_id' => self::USER, 'created_at' => $t];
+        foreach (self::TABLES as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+        }
+        self::row('202_companies', $own + ['company_id' => self::COMPANY, 'name' => 'Acme', 'normalized_name' => 'acme', 'updated_at' => $t]);
+        self::row('202_products', $own + ['product_id' => self::PRODUCT, 'external_product_id' => 'sku', 'name' => 'Book', 'price' => 7, 'currency' => $other, 'updated_at' => $t]);
+        self::row('202_customers', $own + ['customer_id' => self::ANN, 'primary_ref' => 'ann-1', 'first_name' => 'Ann', 'company' => 'Acme',
+            'company_id' => self::COMPANY, 'first_seen_time' => $t, 'last_activity_time' => $t, 'order_count' => 2, 'total_revenue' => 130,
+            'mrr' => 25, 'active_subscription_count' => 2, 'updated_at' => $t]);
+        foreach ([[100, 20, 'EUR'], [30, 5, $other]] as $i => [$amount, $mrr, $currency]) {
+            self::row('202_revenue_events', $own + ['event_id' => 971100 + $i, 'customer_id' => self::ANN, 'event_type' => 'purchase',
+                'amount' => $amount, 'currency' => $currency, 'occurred_at' => $t, 'source' => 'api']);
+            self::row('202_revenue_line_items', $own + ['event_id' => 971100 + $i, 'product_id' => self::PRODUCT, 'quantity' => 1, 'amount' => $amount]);
+            self::row('202_subscriptions', $own + ['customer_id' => self::ANN, 'external_sub_id' => "sub-$i", 'plan_name' => "Plan $i", 'amount' => $mrr, 'mrr' => $mrr,
+                'currency' => $currency, 'status' => 'active', 'started_at' => $t, 'current_period_start' => $t, 'current_period_end' => $t + 86400, 'updated_at' => $t]);
+        }
+    }
+
+    /** @return iterable<string, array{string, array<string, string>, list<string>}> page, query, what a mixed account's page says */
+    public static function pages(): iterable
+    {
+        $customer = ['customer_id' => (string) self::ANN];
+        yield 'the report' => ['tracking202/ajax/sort_ltv.php', [], ['Revenue €100.00 USD 30.00', 'Avg LTV –', 'MRR €20.00 USD 5.00', 'Part of this revenue was recorded in other currencies']];
+        yield 'the overview tiles' => ['tracking202/ajax/ltv_snapshot.php', [], ['€100.00 USD 30.00', '–', '€20.00 USD 5.00']];
+        yield 'a customer' => ['tracking202/ajax/ltv_customer.php', $customer, ['Lifetime Revenue €100.00 USD 30.00', 'Avg Order –', 'MRR €20.00 USD 5.00', '$30.00', '$5.00']];
+        yield 'companies' => ['tracking202/ajax/ltv_companies.php', [], ['€100.00 USD 30.00', '€20.00 USD 5.00']];
+        yield 'a company' => ['tracking202/ajax/ltv_company.php', ['company' => 'Acme'], ['€100.00 USD 30.00', '€20.00 USD 5.00']];
+        yield 'products' => ['tracking202/ajax/ltv_products.php', [], ['€100.00 USD 30.00', '$7.00']];
+        yield 'subscriptions' => ['tracking202/ajax/ltv_subscriptions.php', [], ['MRR €20.00 USD 5.00', 'ARR €240.00', '€100.00 USD 30.00', '$5.00']];
+        yield 'the download' => ['tracking202/analyze/ltv_download.php', [], ['100.00 0.00 2 20.00 EUR', '30.00 0.00 5.00 USD']];
+    }
+
+    /**
+     * @dataProvider pages
+     * @param array<string, string> $query
+     * @param list<string> $says
+     */
+    public function testAPageShowsEachCurrencyApart(string $page, array $query, array $says): void
+    {
+        self::seed('USD');
+        $text = self::readPage($page, $query);
+        foreach ($says as $said) {
+            self::assertStringContainsString($said, $text);
+        }
+        self::assertDoesNotMatchRegularExpression('/(?<!\d)(130\.00|25\.00|65\.00)/', $text, 'EUR and USD added');
+    }
+
+    /**
+     * @dataProvider pages
+     * @param array<string, string> $query
+     */
+    public function testAnAccountWithOneCurrencySeesOneFigureInIt(string $page, array $query): void
+    {
+        self::seed('EUR');
+        $text = self::readPage($page, $query);
+        self::assertMatchesRegularExpression('/130\.00/', $text);
+        self::assertStringNotContainsString('USD', $text);
+        self::assertStringNotContainsString('other currencies', $text);
+        self::assertStringNotContainsString('$', $text);
+    }
+
+    /** The page's text, tags as spaces. @param array<string, string> $query */
+    private static function readPage(string $page, array $query): string
+    {
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=E_ALL & ~E_DEPRECATED', dirname(__DIR__) . '/Setup/fixtures/page-runner.php', $page],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            ['P202_TEST_REPORT_USER' => (string) self::USER, 'P202_TEST_SESSION_DIR' => self::$sessions, 'P202_TEST_GET' => (string) json_encode((object) $query),
+                'P202_TEST_POST' => (string) json_encode((object) ($page === 'tracking202/ajax/ltv_company.php' ? $query + ['token' => 'SESSION'] : [])), 'P202_TEST_AJAX' => '1'] + getenv()
+        );
+        self::assertIsResource($proc);
+        $html = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($proc), "$page: $err");
+        self::assertStringNotContainsString('PHP Warning', $err, $page);
+        $html = (string) preg_replace('#<script\b.*?</script>#s', ' ', $html);
+
+        return trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) preg_replace('/<[^>]+>/', ' ', $html), ENT_QUOTES | ENT_HTML5)));
+    }
+}

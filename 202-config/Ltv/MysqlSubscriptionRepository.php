@@ -624,11 +624,24 @@ final class MysqlSubscriptionRepository
         } else {
             $this->conn->bind($stmt, 'iii', [$userId, max(1, $limit), max(0, $offset)]);
         }
+        $rows = $this->conn->fetchAll($stmt);
+        $cur = LtvCurrencies::of($this->conn, $userId);
+        $others = $cur->byCustomer(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['customer_id'], $rows))));
         // customer_ltv is null for a subscription whose customer row is gone.
-        $rows = array_map(
-            static fn (array $row): array => LtvNumbers::decimals($row, ['amount', 'mrr', 'customer_ltv']),
-            $this->conn->fetchAll($stmt)
-        );
+        // It is in the account's currency, the subscription's own amounts in `currency`.
+        $rows = array_map(static function (array $row) use ($cur, $others): array {
+            $row = LtvNumbers::decimals($row, ['amount', 'mrr', 'customer_ltv']) + ['customer_ltv_currency' => $cur->currency];
+            $paid = array_values(array_filter(
+                array_map(static fn (array $o): array => ['currency' => $o['currency'], 'total_revenue' => $o['total_revenue']], $others[(string) $row['customer_id']] ?? []),
+                static fn (array $o): bool => $o['total_revenue'] !== 0.0
+            ));
+            if ($paid !== [] && $row['customer_ltv'] !== null) {
+                $row['customer_ltv'] = round($row['customer_ltv'] - array_sum(array_column($paid, 'total_revenue')), 5);
+                $row['customer_ltv_other_currencies'] = $paid;
+            }
+
+            return $row;
+        }, $rows);
 
         $countSql = 'SELECT COUNT(*) AS total FROM 202_subscriptions s WHERE s.user_id = ?' . $statusWhere;
         $countStmt = $this->conn->prepareRead($countSql);

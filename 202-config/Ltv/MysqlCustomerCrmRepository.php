@@ -79,6 +79,8 @@ final class MysqlCustomerCrmRepository
             return null;
         }
         $customer = LtvNumbers::decimals($customer, ['total_revenue', 'refunded_amount', 'mrr']);
+        $cur = LtvCurrencies::of($this->conn, $userId);
+        $customer = $cur->split($customer, $cur->byCustomer([$customerId])[(string) $customerId] ?? []);
 
         $stmt = $this->conn->prepareRead(
             'SELECT alias_id, alias_type, alias_value, created_at FROM 202_customer_aliases

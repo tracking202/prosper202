@@ -62,6 +62,10 @@ the period is in it.
   revenue the same way: each currency on its own line with its own total, ROI
   a dash where a row earned in two, and a conversion's journey in the
   currency the conversion recorded.
+- **Customer LTV** (Analyze › Customer LTV, its API and its download) keeps a
+  customer's revenue, refunds and MRR in each currency on their own lines.
+  Average LTV, AOV, LTV:CAC and the projection show a dash where revenue is
+  in two.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
   every report answer lists `other_currencies` beside the account's

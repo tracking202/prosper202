@@ -83,6 +83,7 @@ final class LtvGuardsTest extends TestCase
         // The account-wide MRR is DOUBLE the scoped summary's — the pool
         // projection must use the scoped figure, only churn comes from here.
         $read->whenQueryContainsReturnRows('FROM 202_subscriptions', [[
+            'currency' => 'USD',
             'mrr' => 1000.0,
             'active' => 40,
             'trialing' => 0,

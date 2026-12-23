@@ -6178,8 +6178,10 @@ class UPGRADE
                 // The company-linking probe's index (user_company_string), so an
                 // account with nothing to link does not read every customer.
                 \Prosper202\Database\Tables\LtvTables::customers(),
-                // Ledger lookup and reconciliation receipts.
+                // Ledger lookup and reconciliation receipts, and the keys
+                // that tell an account with one currency from one with more.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),

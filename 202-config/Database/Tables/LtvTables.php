@@ -494,6 +494,7 @@ final class LtvTables
                 KEY `user_transaction` (`user_id`,`transaction_id`(80)),
                 KEY `user_customer_event` (`user_id`,`customer_id`,`event_id`),
                 KEY `user_time` (`user_id`,`occurred_at`),
+                KEY `user_currency` (`user_id`,`currency`,`customer_id`),
                 KEY `subscription_lookup` (`subscription_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -604,7 +605,8 @@ final class LtvTables
                 UNIQUE KEY `uniq_user_external_sub` (`user_id`,`external_sub_id`),
                 KEY `user_status` (`user_id`,`status`),
                 KEY `customer_lookup` (`customer_id`),
-                KEY `period_end_sweep` (`status`,`current_period_end`)
+                KEY `period_end_sweep` (`status`,`current_period_end`),
+                KEY `user_currency` (`user_id`,`currency`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

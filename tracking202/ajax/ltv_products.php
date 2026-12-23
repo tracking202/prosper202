@@ -31,7 +31,6 @@ if (!is_string($action)) {
 $limit = 50;
 
 require_once __DIR__ . '/ltv_ui.php';
-$money = p202_ltv_money(...);
 $esc = p202_ltv_esc(...);
 $when = p202_ltv_when(...);
 
@@ -146,6 +145,7 @@ try {
         $offset = $totalProducts > 0 ? (int) (floor(($totalProducts - 1) / $limit) * $limit) : 0;
     }
 
+    $cur = \Prosper202\Ltv\LtvCurrencies::of($conn, $userId);
     $stmt = $conn->prepareRead(
         'SELECT p.product_id, p.external_product_id, p.sku, p.name, p.price, p.currency,
                 p.created_at, p.updated_at,
@@ -154,7 +154,7 @@ try {
                 COALESCE(li.units, 0) AS units
          FROM 202_products p
          LEFT JOIN (
-            SELECT li.product_id, SUM(li.amount) AS revenue,
+            SELECT li.product_id, SUM(' . $cur->own('li.amount', 're') . ') AS revenue,
                    COUNT(DISTINCT CASE WHEN re.event_type IN (\'purchase\',\'renewal\',\'one_time\')
                                        THEN li.event_id END) AS orders,
                    SUM(li.quantity) AS units
@@ -169,6 +169,15 @@ try {
     );
     $conn->bind($stmt, 'iiii', [$userId, $userId, $limit, $offset]);
     $products = $conn->fetchAll($stmt);
+    $others = !$cur->mixed() ? [] : $cur->others(
+        'SELECT li.product_id AS k, re.currency, SUM(li.amount) AS total_revenue
+         FROM 202_revenue_line_items li
+         INNER JOIN 202_revenue_events re ON re.event_id = li.event_id AND re.user_id = li.user_id
+         WHERE li.user_id = ? AND li.product_id IS NOT NULL
+         GROUP BY li.product_id, re.currency',
+        'i',
+        [$userId]
+    );
 } catch (\Throwable $e) {
     error_log('ltv_products: ' . $e->getMessage());
     echo '<div class="alert alert-warning">Product data is unavailable. Run the LTV migration if you have not yet.</div>';
@@ -218,6 +227,7 @@ if ($error !== null && $action === 'save_product') {
                 <?php } ?>
                 <?php foreach ($products as $product) {
                     $productId = (int) $product['product_id'];
+                    $earned = ['total_revenue' => $product['revenue'], 'currency' => $cur->currency, 'other_currencies' => $others[(string) $productId] ?? []];
                     if ($productId === $editId) {
                 ?>
                     <tr id="ltv-product-row-<?php echo $productId; ?>">
@@ -235,7 +245,7 @@ if ($error !== null && $action === 'save_product') {
                                 value="<?php echo ($product['price'] ?? null) !== null ? $esc($product['price']) : ''; ?>"></td>
                         <td class="num"><?php echo number_format((int) ($product['orders'] ?? 0)); ?></td>
                         <td class="num"><?php echo number_format((float) ($product['units'] ?? 0)); ?></td>
-                        <td class="num">$<?php echo $money($product['revenue'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($earned, 'total_revenue'); ?>
                         <td><?php echo $when($product['created_at'] ?? 0); ?></td>
                         <td class="num" style="white-space: nowrap;">
                             <button type="button" class="btn btn-sm btn-primary" onclick="ltvProductSave(<?php echo $productId; ?>);">Save</button>
@@ -247,10 +257,10 @@ if ($error !== null && $action === 'save_product') {
                         <td class="fw-bold"><?php echo $esc($product['name'] ?? ''); ?></td>
                         <td><?php echo $esc($product['sku'] ?? '') ?: '<span class="text-secondary">—</span>'; ?></td>
                         <td><?php echo $esc($product['external_product_id'] ?? '') ?: '<span class="text-secondary">—</span>'; ?></td>
-                        <td class="num"><?php echo ($product['price'] ?? null) !== null ? '$' . $money($product['price']) : '<span class="text-secondary">—</span>'; ?></td>
+                        <td class="num"><?php echo ($product['price'] ?? null) !== null ? $esc(p202_ltv_amount($product['price'], $product['currency'])) : '<span class="text-secondary">—</span>'; ?></td>
                         <td class="num"><?php echo number_format((int) ($product['orders'] ?? 0)); ?></td>
                         <td class="num"><?php echo number_format((float) ($product['units'] ?? 0)); ?></td>
-                        <td class="num fw-bold">$<?php echo $money($product['revenue'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($earned, 'total_revenue', 'num fw-bold'); ?>
                         <td><?php echo $when($product['created_at'] ?? 0); ?></td>
                         <td class="num" style="white-space: nowrap;">
                             <button type="button" class="btn btn-secondary btn-sm" onclick="ltvProductEdit(<?php echo $productId; ?>);"><i class="bi bi-pencil"></i> Edit</button>

@@ -26,7 +26,6 @@ $statuses = ['' => 'All', 'trialing' => 'Trialing', 'active' => 'Active',
     'past_due' => 'Past Due', 'paused' => 'Paused', 'canceled' => 'Canceled'];
 
 require_once __DIR__ . '/ltv_ui.php';
-$money = p202_ltv_money(...);
 $esc = p202_ltv_esc(...);
 $when = p202_ltv_when(...);
 
@@ -66,8 +65,8 @@ try {
 
 <!-- Recurring revenue summary -->
 <div class="p202-tiles">
-    <?php echo p202_ltv_stat('MRR', '$' . $money($mrr['mrr'] ?? 0)); ?>
-    <?php echo p202_ltv_stat('ARR', '$' . $money(((float) ($mrr['mrr'] ?? 0)) * 12)); ?>
+    <?php echo p202_ltv_stat('MRR', p202_ltv_amount($mrr['mrr'] ?? 0, $mrr['currency']), '', '', p202_ltv_others($mrr, 'mrr')); ?>
+    <?php echo p202_ltv_stat('ARR', p202_ltv_amount(((float) ($mrr['mrr'] ?? 0)) * 12, $mrr['currency'])); ?>
     <?php echo p202_ltv_stat('Active', number_format((int) ($mrr['active_subscriptions'] ?? 0))); ?>
     <?php echo p202_ltv_stat('Trialing', number_format((int) ($mrr['trialing'] ?? 0))); ?>
     <?php echo p202_ltv_stat('Past Due', number_format((int) ($mrr['past_due'] ?? 0)),
@@ -123,11 +122,12 @@ try {
                                 <span class="text-secondary" style="font-size: 12px;">(<?php echo $esc($sub['company']); ?>)</span>
                             <?php } ?>
                         </td>
-                        <td class="num fw-bold">$<?php echo $money($sub['customer_ltv'] ?? 0); ?></td>
+                        <td class="num fw-bold"><?php echo $esc(p202_ltv_amount($sub['customer_ltv'] ?? 0, $sub['customer_ltv_currency']))
+                            . p202_ltv_others(['other_currencies' => $sub['customer_ltv_other_currencies'] ?? []], 'total_revenue'); ?></td>
                         <td><?php echo p202_ltv_status_pill($subStatus); ?></td>
-                        <td class="num">$<?php echo $money($sub['amount'] ?? 0); ?> <span class="text-secondary">/
+                        <td class="num"><?php echo $esc(p202_ltv_amount($sub['amount'] ?? 0, $sub['currency'])); ?> <span class="text-secondary">/
                             <?php echo ((int) ($sub['billing_interval_count'] ?? 1)) > 1 ? (int) $sub['billing_interval_count'] . ' ' : ''; ?><?php echo $esc($sub['billing_interval'] ?? 'month'); ?></span></td>
-                        <td class="num">$<?php echo $money($sub['mrr'] ?? 0); ?></td>
+                        <td class="num"><?php echo $esc(p202_ltv_amount($sub['mrr'] ?? 0, $sub['currency'])); ?></td>
                         <td><?php echo $when($sub['started_at'] ?? 0); ?></td>
                         <td><?php echo $when($sub['current_period_end'] ?? 0); ?></td>
                         <td><?php echo !empty($sub['canceled_at']) ? $when($sub['canceled_at']) : '<span class="text-secondary">—</span>'; ?></td>

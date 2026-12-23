@@ -323,6 +323,9 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_revenue_events | customer_id = ?' => self::CUSTOMER_ROWS,
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
         ],
+        '202-config/Ltv/MysqlCompanyRepository.php' => [
+            'table built at runtime | $cur->customers(\'cu\') | co LEFT JOIN {$cur->customers(\'cu\')} ON cu.company_id = co.company_id AND cu' => 'LtvCurrencies::customers() answers 202_customers, whole or as a subquery of the account\'s rows, and the ON goes on to cu.user_id = co.user_id; testRuntimeBuiltSqlIsTied() scans both forms',
+        ],
         '202-config/Ltv/MysqlLtvRepository.php' => [
             'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
@@ -723,6 +726,14 @@ final class AccountScopedJoinTest extends TestCase
             [$joins] = $payback->invoke($measures, $dimension);
             $sql = "SELECT 1 FROM 202_customers c $joins WHERE c.user_id = ?";
             $checked += $this->assertTied($sql, "PaybackMeasures::source('$dimension')");
+        }
+        $currencies = (new \ReflectionClass(\Prosper202\Ltv\LtvCurrencies::class));
+        foreach ([false, true] as $mixed) {
+            $cur = $currencies->newInstanceWithoutConstructor();
+            $currencies->getConstructor()->invoke($cur, new \Prosper202\Database\Connection(new \Tests\Support\FakeMysqliConnection()), 7, 'EUR', ['EUR'], $mixed);
+            $from = $cur->customers('cu');
+            self::assertStringContainsString($mixed ? 'WHERE cx.user_id = 7) cu' : '202_customers cu', $from);
+            $this->assertTied("SELECT 1 FROM 202_companies co LEFT JOIN $from ON cu.company_id = co.company_id AND cu.user_id = co.user_id WHERE co.user_id = ?", 'LtvCurrencies::customers()');
         }
         $cohorts = new \ReflectionMethod(\Prosper202\Ltv\Cohort\CohortMeasures::class, 'source');
         $measures = (new \ReflectionClass(\Prosper202\Ltv\Cohort\CohortMeasures::class))->newInstanceWithoutConstructor();

@@ -116,6 +116,18 @@ on with `offset` plus `limit` until it is `false` before summing or ranking.
 `breakdown`, `abm` and `products`, which have no `pagination`, also answer the
 `limit` and `offset` of the page.
 
+**Currencies.** Revenue, refunds and MRR are in the row's `currency`, the
+account's. An event or subscription recorded in another is never added to
+them: the row (and `summary`, `mrr` and each cohort) lists it in
+`other_currencies` (`currency`, `total_revenue`, `refunded_amount`, `mrr`),
+which a row in one currency does not have. Counts are of everything.
+`avg_ltv`, `aov`, `ltv_cac`, `avg_revenue_per_customer`, `ltv_per_customer`
+and the projection are `null` where revenue in another currency would be part
+of them (the projection then says `not_projected_across_currencies` in
+`caps_applied`), and customers sort by the revenue in the account's currency.
+In `GET /ltv/subscriptions`, `currency` is the subscription's own and
+`customer_ltv` is in `customer_ltv_currency`.
+
 **Numbers.** Every `/ltv` read answers money, averages and rates as a JSON
 number and a count or a unix time as an integer: a customer's
 `total_revenue`, `refunded_amount` and `mrr`; in the detail each

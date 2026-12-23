@@ -83,8 +83,16 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
     private const REPEAT_RATE_CAP = 0.95;
     private const MIN_COHORT_SIZE = 20;
 
+    /** @var array<int, LtvCurrencies> by account */
+    private array $currencies = [];
+
     public function __construct(private Connection $conn)
     {
+    }
+
+    private function currencies(int $userId): LtvCurrencies
+    {
+        return $this->currencies[$userId] ??= LtvCurrencies::of($this->conn, $userId);
     }
 
     /** The segments customers() filters by. @return list<string> */
@@ -105,6 +113,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
     public function summary(LtvQuery $query): array
     {
         [$joins, $where, $types, $binds] = $this->buildCustomerScope($query);
+        $cur = $this->currencies($query->userId);
 
         $sql = "SELECT
                 COUNT(*) AS customers,
@@ -120,7 +129,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                      ELSE 0 END AS repeat_rate,
                 COALESCE(SUM(c.mrr), 0) AS mrr,
                 COALESCE(SUM(c.active_subscription_count), 0) AS active_subscriptions
-            FROM 202_customers c
+            FROM {$cur->customers('c')}
             {$joins}
             {$where}";
 
@@ -139,8 +148,9 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         foreach (['total_revenue', 'refunded_amount', 'avg_ltv', 'aov', 'repeat_rate', 'mrr'] as $amount) {
             $row[$amount] = (float) $row[$amount];
         }
+        $others = $cur->byKey("''", "202_customers c {$joins}", $where, $types, $binds)[''] ?? [];
 
-        return $row;
+        return $cur->stated($row, $others, ['avg_ltv', 'aov']);
     }
 
     public function customers(
@@ -198,6 +208,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             $binds[] = $updatedSince;
         }
 
+        $cur = $this->currencies($query->userId);
         $countStmt = $this->conn->prepareRead("SELECT COUNT(*) AS total FROM 202_customers c {$joins} {$where}");
         $this->conn->bind($countStmt, $types, $binds);
         $total = (int) ($this->conn->fetchOne($countStmt)['total'] ?? 0);
@@ -208,7 +219,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 c.first_seen_time, c.last_activity_time, c.first_click_id,
                 c.order_count, c.total_revenue, c.refunded_amount,
                 c.active_subscription_count, c.mrr
-            FROM 202_customers c
+            FROM {$cur->customers('c')}
             {$joins}
             {$where}
             ORDER BY c.{$sortBy} {$sortDir}, c.customer_id DESC
@@ -224,10 +235,12 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
         // Numbers, as summary() answers them: mysqli hands DECIMAL back as a
         // string ("54.12500").
+        $others = $cur->byCustomer(array_map(static fn (array $r): int => (int) $r['customer_id'], $rows));
         foreach ($rows as &$row) {
             foreach (['total_revenue', 'refunded_amount', 'mrr'] as $amount) {
                 $row[$amount] = (float) $row[$amount];
             }
+            $row = $cur->stated($row, $others[(string) $row['customer_id']] ?? []);
         }
         unset($row);
 
@@ -275,6 +288,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 WHERE {$spendWhere}
                 GROUP BY sc.{$bd['spend_col']}
             ) sp ON sp.dim_id = {$bd['id']}";
+        $cur = $this->currencies($query->userId);
+        $others = $cur->byKey($bd['id'], "202_customers c {$bd['join']} {$joins}", "{$where} AND {$latest}", $types, $binds);
 
         $sql = "SELECT
                 {$bd['id']} AS id,
@@ -291,7 +306,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 COALESCE(sp.spend, 0) AS spend,
                 CASE WHEN COUNT(*) > 0 THEN COALESCE(sp.spend, 0) / COUNT(*) ELSE 0 END AS cac,
                 CASE WHEN COALESCE(sp.spend, 0) > 0 THEN SUM(c.total_revenue) / sp.spend ELSE 0 END AS ltv_cac
-            FROM 202_customers c
+            FROM {$cur->customers('c')}
             {$bd['join']}
             {$spendJoin}
             {$joins}
@@ -306,10 +321,10 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         $stmt = $this->conn->prepareRead($sql);
         $this->conn->bind($stmt, $types, $binds);
 
-        return array_map(static fn (array $row): array => LtvNumbers::integers(
+        return array_map(static fn (array $row): array => $cur->stated(LtvNumbers::integers(
             LtvNumbers::decimals($row, ['total_revenue', 'avg_ltv', 'aov', 'repeat_rate', 'mrr', 'spend', 'cac', 'ltv_cac']),
             ['customers', 'total_orders']
-        ), $this->conn->fetchAll($stmt));
+        ), $others[(string) $row['id']] ?? [], ['avg_ltv', 'aov', 'ltv_cac']), $this->conn->fetchAll($stmt));
     }
 
     /**
@@ -347,6 +362,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         // zero-revenue cohorts visible.
         $firstSeen = LocalTime::datetimeSql('c.first_seen_time', $timezone, $now);
         $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
+        $cur = $this->currencies($userId);
         $stmt = $this->conn->prepareRead(
             "SELECT DATE_FORMAT(t.first_seen_local, '%Y-%m') AS cohort_month,
                     COUNT(DISTINCT t.customer_id) AS customers,
@@ -358,7 +374,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                     COALESCE(SUM(CASE WHEN t.bucket >= 5 THEN t.amount END), 0) AS m5_plus,
                     COALESCE(SUM(t.amount), 0) AS total_revenue
              FROM (
-                 SELECT c.customer_id, re.amount, {$firstSeen} AS first_seen_local,
+                 SELECT c.customer_id, {$cur->own('re.amount', 're')} AS amount, {$firstSeen} AS first_seen_local,
                         GREATEST(TIMESTAMPDIFF(MONTH, {$firstSeen}, {$occurred}), 0) AS bucket
                  FROM 202_customers c
                  LEFT JOIN 202_revenue_events re
@@ -370,6 +386,16 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
              ORDER BY cohort_month DESC"
         );
         $this->conn->bind($stmt, 'ii', [$userId, (int) $windowStart]);
+        $others = !$cur->mixed() ? [] : $cur->others(
+            "SELECT DATE_FORMAT({$firstSeen}, '%Y-%m') AS k, re.currency, SUM(re.amount) AS total_revenue
+             FROM 202_customers c
+             INNER JOIN 202_revenue_events re ON re.customer_id = c.customer_id AND re.user_id = c.user_id
+             WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL
+               AND c.first_seen_time >= ?
+             GROUP BY k, re.currency",
+            'ii',
+            [$userId, (int) $windowStart]
+        );
 
         $rows = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
@@ -383,7 +409,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             $row['ltv_per_customer'] = $customers > 0
                 ? round($row['total_revenue'] / $customers, 5)
                 : 0.0;
-            $rows[] = $row;
+            $rows[] = $cur->stated($row, $others[(string) $row['cohort_month']] ?? [], ['ltv_per_customer']);
         }
 
         return $rows;
@@ -391,16 +417,17 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
     public function mrr(int $userId): array
     {
+        $cur = $this->currencies($userId);
         $stmt = $this->conn->prepareRead(
             "SELECT
-                COALESCE(SUM(CASE WHEN status = 'active' THEN mrr ELSE 0 END), 0) AS mrr,
+                COALESCE(SUM(CASE WHEN status = 'active' THEN {$cur->own('s.mrr', 's')} ELSE 0 END), 0) AS mrr,
                 SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
                 SUM(CASE WHEN status = 'trialing' THEN 1 ELSE 0 END) AS trialing,
                 SUM(CASE WHEN status = 'past_due' THEN 1 ELSE 0 END) AS past_due,
                 SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) AS paused,
                 SUM(CASE WHEN status = 'canceled' THEN 1 ELSE 0 END) AS canceled_total,
                 SUM(CASE WHEN status = 'canceled' AND canceled_at >= ? THEN 1 ELSE 0 END) AS canceled_90d
-             FROM 202_subscriptions
+             FROM 202_subscriptions s
              WHERE user_id = ?"
         );
         $windowStart = time() - 90 * 86400;
@@ -417,7 +444,14 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         $atRisk = $active + $canceled90;
         $monthlyChurn = $atRisk > 0 ? ($canceled90 / 3) / $atRisk : 0.0;
 
-        return [
+        $others = !$cur->mixed() ? [] : $cur->others(
+            "SELECT '' AS k, s.currency, SUM(s.mrr) AS mrr FROM 202_subscriptions s
+             WHERE s.user_id = ? AND s.status = 'active' GROUP BY s.currency",
+            'i',
+            [$userId]
+        );
+
+        return $cur->stated([
             'mrr' => $mrr,
             'arr' => $mrr * 12,
             'active_subscriptions' => $active,
@@ -431,7 +465,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 'canceled_in_window' => $canceled90,
                 'at_risk_population' => $atRisk,
             ],
-        ];
+        ], $others[''] ?? []);
     }
 
     /**
@@ -531,6 +565,13 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         $churn = (float) ($mrrData['monthly_churn_rate'] ?? 0);
 
         $caps = [];
+        // What part of the revenue or MRR in another currency would have added is not known.
+        $others = $aggregates['other_currencies'] ?? [];
+        $knownOrders = !LtvCurrencies::hold($others, 'total_revenue');
+        $knownMrr = !LtvCurrencies::hold($others, 'mrr');
+        if (!$knownOrders || !$knownMrr) {
+            $caps[] = 'not_projected_across_currencies';
+        }
 
         $cappedRepeat = min($repeatRate, self::REPEAT_RATE_CAP);
         if ($repeatRate > self::REPEAT_RATE_CAP) {
@@ -556,11 +597,11 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
         return [
             'basis' => $basis,
-            'predicted_ltv_per_customer' => round($nonSubscriberLtv, 5),
-            'predicted_subscriber_pool_value' => round($subscriberLtv, 5),
+            'predicted_ltv_per_customer' => $knownOrders ? round($nonSubscriberLtv, 5) : null,
+            'predicted_subscriber_pool_value' => $knownMrr ? round($subscriberLtv, 5) : null,
             'inputs' => [
                 'customers' => $customers,
-                'aov' => round($aov, 5),
+                'aov' => $knownOrders ? round($aov, 5) : null,
                 'repeat_rate' => round($repeatRate, 6),
                 'mrr' => round($mrr, 5),
                 'monthly_churn_rate' => round($churn, 6),
@@ -597,6 +638,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             $pcBinds[] = $query->timeTo;
         }
         $pcWhereClause = 'WHERE ' . implode(' AND ', $pcWhere);
+        $cur = $this->currencies($query->userId);
 
         // Per-product subscriber MRR. Subscriptions carry no product_id, so a
         // subscription's MRR is attributed to the product(s) it bills for (the
@@ -608,9 +650,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         // omitted). Active subscriptions only, current-state (no report-window
         // filter), matching mrr() and the acquisition breakdown's SUM(c.mrr).
         // One placeholder: user_id.
-        $mrrSubquery = "LEFT JOIN (
-                    WITH sub_prod AS (
-                        SELECT DISTINCT s.subscription_id, s.mrr, li_s.product_id
+        $productMrr = static fn (string $mrr, string $by): string => "WITH sub_prod AS (
+                        SELECT DISTINCT s.subscription_id, {$mrr} AS mrr, li_s.product_id, s.currency
                         FROM 202_subscriptions s
                         INNER JOIN 202_revenue_events re_s
                             ON re_s.subscription_id = s.subscription_id AND re_s.user_id = s.user_id
@@ -618,13 +659,27 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                             ON li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL
                         WHERE s.user_id = ? AND s.status = 'active'
                     )
-                    SELECT sp.product_id, SUM(sp.mrr / cnt.n) AS mrr
+                    SELECT sp.product_id{$by}, SUM(sp.mrr / cnt.n) AS mrr
                     FROM sub_prod sp
                     INNER JOIN (
                         SELECT subscription_id, COUNT(*) AS n FROM sub_prod GROUP BY subscription_id
                     ) cnt ON cnt.subscription_id = sp.subscription_id
-                    GROUP BY sp.product_id
+                    GROUP BY sp.product_id{$by}";
+        $mrrSubquery = "LEFT JOIN (
+                    {$productMrr($cur->own('s.mrr', 's'), '')}
                 ) pm ON pm.product_id = pc.product_id";
+        $others = !$cur->mixed() ? [] : $cur->others(
+            "SELECT li.product_id AS k, re.currency, SUM(li.amount) AS total_revenue, 0 AS mrr
+             FROM 202_revenue_line_items li
+             INNER JOIN 202_revenue_events re ON re.event_id = li.event_id AND re.user_id = li.user_id{$customerJoin}
+             {$pcWhereClause}
+             GROUP BY li.product_id, re.currency",
+            $pcTypes,
+            $pcBinds,
+            ["SELECT m.product_id AS k, m.currency, 0 AS total_revenue, m.mrr FROM (
+                {$productMrr('s.mrr', ', sp.currency')}
+             ) m", 'i', [$query->userId]]
+        );
 
         // pc is one row per (product, customer): grouping the events by
         // re.customer_id yields the per-customer distinct-order count that
@@ -652,7 +707,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                     COUNT(DISTINCT CASE WHEN re.event_type IN ('purchase','renewal','one_time')
                                         THEN re.event_id END) AS cust_orders,
                     SUM(li.quantity) AS cust_units,
-                    SUM(li.amount) AS cust_revenue
+                    SUM({$cur->own('li.amount', 're')}) AS cust_revenue
                 FROM 202_revenue_line_items li
                 INNER JOIN 202_revenue_events re ON re.event_id = li.event_id{$customerJoin}
                 {$pcWhereClause}
@@ -673,10 +728,10 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         $this->conn->bind($stmt, $types, $binds);
 
         // units is a sum of DECIMAL(12,3) quantities: a measure, 1.5 as well as 2.
-        return array_map(static fn (array $row): array => LtvNumbers::integers(
+        return array_map(static fn (array $row): array => $cur->stated(LtvNumbers::integers(
             LtvNumbers::decimals($row, ['units', 'total_revenue', 'avg_revenue_per_customer', 'aov', 'repeat_rate', 'mrr']),
             ['customers', 'orders']
-        ), $this->conn->fetchAll($stmt));
+        ), $others[(string) $row['id']] ?? [], ['avg_revenue_per_customer', 'aov']), $this->conn->fetchAll($stmt));
     }
 
     /**

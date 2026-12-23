@@ -40,7 +40,7 @@ try {
 echo '<table border="1"><tr>'
     . '<th>Customer Ref</th><th>First Name</th><th>Last Name</th><th>Email</th><th>Company</th>'
     . '<th>Country</th><th>First Seen</th><th>Last Activity</th>'
-    . '<th>Orders</th><th>Revenue</th><th>Refunded</th><th>Active Subscriptions</th><th>MRR</th>'
+    . '<th>Orders</th><th>Revenue</th><th>Refunded</th><th>Active Subscriptions</th><th>MRR</th><th>Currency</th>'
     . '</tr>';
 
 foreach ($customers['rows'] as $c) {
@@ -58,7 +58,24 @@ foreach ($customers['rows'] as $c) {
         . '<td>' . number_format((float) ($c['refunded_amount'] ?? 0), 2, '.', '') . '</td>'
         . '<td>' . (int) ($c['active_subscription_count'] ?? 0) . '</td>'
         . '<td>' . number_format((float) ($c['mrr'] ?? 0), 2, '.', '') . '</td>'
+        . '<td>' . $esc($c['currency']) . '</td>'
         . '</tr>';
+    // Under a customer, a line for each other currency: who, and the amounts in it.
+    foreach ($c['other_currencies'] ?? [] as $other) {
+        echo '<tr>'
+            . '<td>' . $esc($c['primary_ref'] ?? '') . '</td>'
+            . '<td>' . $esc($c['first_name'] ?? '') . '</td>'
+            . '<td>' . $esc($c['last_name'] ?? '') . '</td>'
+            . '<td>' . $esc($c['email'] ?? '') . '</td>'
+            . '<td>' . $esc($c['company'] ?? '') . '</td>'
+            . str_repeat('<td></td>', 4)
+            . '<td>' . number_format((float) $other['total_revenue'], 2, '.', '') . '</td>'
+            . '<td>' . number_format((float) $other['refunded_amount'], 2, '.', '') . '</td>'
+            . '<td></td>'
+            . '<td>' . number_format((float) $other['mrr'], 2, '.', '') . '</td>'
+            . '<td>' . $esc($other['currency'] ?? 'not recorded') . '</td>'
+            . '</tr>';
+    }
 }
 
 echo '</table>';
