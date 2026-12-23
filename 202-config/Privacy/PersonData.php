@@ -6,6 +6,7 @@ namespace Prosper202\Privacy;
 
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PostbackQueue\PostbackWorker;
@@ -230,8 +231,8 @@ final class PersonData
     {
         $signals = array_fill_keys(array_map(static fn (string $hash): string => 'vid:' . $hash, $this->visitorHashes($userId, $visitorId)), true);
 
-        return $this->count('SELECT COUNT(DISTINCT o.click_id) AS n FROM 202_identity_observations AS o JOIN 202_clicks AS c ON c.click_id = o.click_id'
-            . " WHERE c.user_id = ? AND o.signal_type = 'vid' AND o.signal_hash IN (" . $this->hashList('vid', $signals) . ')', $userId);
+        return $this->count('SELECT COUNT(DISTINCT o.click_id) AS n FROM 202_identity_observations AS o JOIN 202_clicks AS c ON c.click_id = o.click_id AND c.user_id = ?'
+            . " WHERE o.signal_type = 'vid' AND o.signal_hash IN (" . $this->hashList('vid', $signals) . ') AND ' . LatestVisit::isLatest('c'), $userId);
     }
 
     /** @return list<string> the hashes this p202vid is stored under; none for an account that never made a key */

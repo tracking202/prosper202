@@ -1355,7 +1355,7 @@ if (!function_exists('p202VisitorCookieClick')) {
             return null;
         }
         p202ApplyOwnerPrivacy($account['user_id']);
-        if (!p202MayRecogniseVisitor($get, $account['campaign_allows'])) {
+        if (!p202MayRecogniseVisitor(p202WithConsentCookies($get), $account['campaign_allows'])) {
             return null;
         }
         try {
@@ -1399,7 +1399,7 @@ if (!function_exists('p202SameIpFallbackClick')) {
             return null;
         }
         p202ApplyOwnerPrivacy($account['user_id']);
-        if (!p202MayRecogniseVisitor($get, $account['campaign_allows'])) {
+        if (!p202MayRecogniseVisitor(p202WithConsentCookies($get), $account['campaign_allows'])) {
             return null;
         }
         $conn = new \Prosper202\Database\Connection($db);

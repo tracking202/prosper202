@@ -158,7 +158,7 @@ final class PrivacyController
             ? ['request_ids' => 'must be a list of 1 to ' . PrivacyRequests::MAX_WAITING . ' request ids, from GET /privacy/requests?state=received'] : [];
         $asked = [];
         foreach ($errors === [] ? $ids : [] as $i => $id) {
-            $asked[] = ClickId::parse($id) ?? $errors["request_ids[$i]"] = 'must be a positive whole number';
+            $asked[] = ClickId::parse($id) ?? $errors['request_ids.' . $i] = 'must be a positive whole number';
         }
         if ($errors !== []) {
             throw new ValidationException('Invalid dismissal', $errors);

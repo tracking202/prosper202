@@ -120,6 +120,8 @@ $source_row = p202FetchRow($source_result, $source_sql);
 // install's and this click's account's (p202ApplyOwnerPrivacy()), before
 // the address is stored or a cookie set.
 p202ApplyOwnerPrivacy($cvar_sql_row['user_id'] ?? null);
+// The copy above was taken before the consent cookies were read, which a gpb fired by a browser brings.
+$request = p202WithConsentCookies($request);
 \Prosper202\InboundLog\RequestLog::current()?->account($cvar_sql_row['user_id'] ?? null);
 $mysql['payout'] = (string) ($cvar_sql_row['click_payout'] ?? '');
 $mysql['cpc'] = (string) ($source_row['click_cpc'] ?? '');

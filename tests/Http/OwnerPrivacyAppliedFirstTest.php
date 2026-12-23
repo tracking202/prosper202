@@ -150,6 +150,32 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
             . implode("\n  ", $problems));
     }
 
+    /**
+     * p202ApplyOwnerPrivacy() reads the consent cookies' answer into $_GET. A
+     * copy taken before it has none until p202WithConsentCookies() reads it in.
+     */
+    public function testACopyOfTheQueryIsGivenTheConsentCookiesAnswer(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $copies = 0;
+        foreach ([...(glob($root . '/tracking202/static/*.php') ?: []), ...(glob($root . '/tracking202/redirect/*.php') ?: [])] as $path) {
+            $source = php_strip_whitespace($path);
+            preg_match_all('/\b(?:(?:consentGiven|p202MayRecogniseVisitor|p202CookiesAllowed|p202ClickIdentity|mayName)\(|p202ConversionMayTrack\([^;]*?,(?=\s*\$\w+\)))'
+                . '\s*(\$(?!_GET\b)\w+)\s*[,)]/', $source, $m, PREG_OFFSET_CAPTURE);
+            foreach ($m[1] as [$name, $at]) {
+                if ($name === '$lpConsent') {
+                    continue; // only whether lp.php's hop carries the page's id; lpc.php asks again under the rules
+                }
+                $applied = strrpos(substr($source, 0, $at), 'p202ApplyOwnerPrivacy(');
+                $read = strpos($source, $name . ' = p202WithConsentCookies(' . $name . ');');
+                self::assertTrue($applied !== false && $read !== false && $applied < $read && $read < $at, basename($path) . ' asks consent of ' . $name
+                    . ' without p202WithConsentCookies() after p202ApplyOwnerPrivacy()');
+                $copies++;
+            }
+        }
+        self::assertSame(4, $copies, 'gpb.php three times, lp.php once');
+    }
+
     /** @return iterable<string, array{string, int}> source, problems */
     public static function shapes(): iterable
     {

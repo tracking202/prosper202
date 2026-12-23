@@ -862,6 +862,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             'customer-aliases' => ['delete', 2],
             'personalization-tokens' => ['delete', 1],
             'customer-field-values' => ['delete', 1],
+            'engagement-events' => ['delete', 0],
             'revenue-events' => ['kept', 1],
             'subscriptions' => ['kept', 0],
         ], $preview);
