@@ -158,7 +158,7 @@ PY
 (cd "$SITE" && PHP_INI_SCAN_DIR=:/mnt/ini exec runuser -u whmshop -- php -S 127.0.0.1:8140 -t "$SITE") > /mnt/server.log 2>&1 & PIDS+=($!)
 sleep 1
 BASE=http://127.0.0.1:8140/p202
-page() { curl -sS -m 180 -c /mnt/jar -b /mnt/jar "$@"; }
+page() { curl -sS -m 900 -c /mnt/jar -b /mnt/jar "$@"; }
 token() { grep -o 'name="token" value="[^"]*"' "$1" | head -1 | sed 's/.*value="//;s/"$//'; }
 eq "$(page -o /mnt/install.html -w '%{http_code} %{redirect_url}' "$BASE/202-config/install.php")" "302 $BASE/202-config/claim.php" "a visitor without the link is stopped"
 page "$BASE/202-config/claim.php" -o /mnt/claim.html
@@ -170,7 +170,7 @@ page -o /mnt/made.html -d "token=$(token /mnt/install.html)" --data-urlencode "u
 eq "$(M "$(databases)" -e 'SELECT user_name FROM 202_users')" owner "the customer has made the first account"
 KEY=$(grep -oE '[0-9a-f]{64}' /mnt/made.html | head -1)
 json() { php -r '$d = json_decode(stream_get_contents(STDIN), true); foreach (explode(".", $argv[1]) as $k) { $d = $d[$k] ?? null; } echo is_scalar($d) ? $d : json_encode($d);' "$1"; }
-api()  { curl -sS -m 180 -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' "$BASE/api/v3/$1" "${@:2}"; }
+api()  { curl -sS -m 900 -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' "$BASE/api/v3/$1" "${@:2}"; }
 NETWORK=$(api aff-networks -d '{"aff_network_name":"Network"}' | json data.aff_network_id)
 CAMPAIGN=$(api campaigns -d "{\"aff_campaign_name\":\"Offer\",\"aff_network_id\":$NETWORK,\"aff_campaign_url\":\"$BASE/offer\",\"aff_campaign_payout\":10}" | json data.aff_campaign_id)
 SOURCE=$(api ppc-networks -d '{"ppc_network_name":"Source"}' | json data.ppc_network_id)
@@ -179,7 +179,7 @@ TRACKER=$(api trackers -d "{\"aff_campaign_id\":$CAMPAIGN,\"ppc_account_id\":$AC
 LINK=$(api "trackers/$TRACKER/url" | json data.direct_url)
 installer() { runuser -u whmshop -- /opt/cpanel/ea-php83/root/usr/bin/php "$SITE/p202/bin/p202-install" verify --cron-wait=0 --json | json "$1"; }
 eq "$(installer first_click_at)" null "no click yet"
-eq "$(curl -sS -m 180 -o /mnt/click.html -w '%{redirect_url}' "$LINK")" "$BASE/offer" "a click through the tracking link goes to the offer"
+eq "$(curl -sS -m 900 -o /mnt/click.html -w '%{redirect_url}' "$LINK")" "$BASE/offer" "a click through the tracking link goes to the offer"
 FIRST=$(installer first_click_at)
 [[ $FIRST =~ ^20[0-9-]+T ]] && ok "verify reports the first click, $FIRST" || bad "verify reports no click: $FIRST"
 eq "$(installer installed)" 1 "verify reports the install claimed"

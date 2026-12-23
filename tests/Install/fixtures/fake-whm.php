@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * Stands in for cPanel's whmapi1 and uapi commands in tests/live/whm-provision.sh:
  * the answers its API reference documents, with real system users, databases
@@ -9,6 +7,8 @@ declare(strict_types=1);
  *
  *   php fake-whm.php whmapi1|uapi <the command's own arguments>
  */
+
+declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -89,7 +89,8 @@ $owners = array_column($accounts, 'user', 'domain');
 
 switch ($function) {
     case 'listaccts':
-        $answer(['acct' => array_values(array_filter($accounts, static fn (array $a): bool => $a['user'] === $given['search']))]);
+        $found = $account($given['search']);
+        $answer(['acct' => $found === null ? [] : [$found]]);
         // no break
     case 'getdomainowner':
         $answer(['user' => $owners[$given['domain']] ?? null]);
@@ -110,7 +111,8 @@ switch ($function) {
         // no break
     case 'removeacct':
         $user = $account($given['username'])['user'] ?? $answer([], 0, 'No such account.');
-        foreach (['DATABASE' => 'SHOW DATABASES', 'USER' => 'SELECT DISTINCT user FROM mysql.user'] as $kind => $query) {
+        $queries = ['DATABASE' => 'SHOW DATABASES', 'USER' => 'SELECT DISTINCT user FROM mysql.user'];
+        foreach ($queries as $kind => $query) {
             foreach ($server->query($query)->fetch_all() as [$name]) {
                 if (str_starts_with($name, $prefix($user))) {
                     $server->query("DROP {$kind} " . ($kind === 'USER' ? "'{$name}'@'%'" : "`{$name}`"));
