@@ -62,7 +62,7 @@ updates:
           - minor
           - patch
 
-  # The Go CLI (go-cli/, the only Go module in the tree). Its binaries ship
+  # The Go CLI (go-cli/; agent/, the other Go module, has no dependencies). Its binaries ship
   # in the release zip, so the same grouping and the same rule for majors
   # apply. These are module bumps, not toolchain releases: a Go release is
   # bumped by hand (the `go` line in go.mod and every workflow's go-version),

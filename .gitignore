@@ -68,6 +68,7 @@ CLAUDE.md
 go-cli/prosper202-cli
 go-cli/*.exe
 go-cli/p202
+agent/p202-agent
 
 # Swift package build artifacts (P202Attribution)
 sdk/ios-attribution/.build/
