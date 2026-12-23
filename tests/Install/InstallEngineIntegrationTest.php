@@ -107,6 +107,37 @@ final class InstallEngineIntegrationTest extends TestCase
         $own->close();
     }
 
+    /**
+     * MariaDB answers for a user that does not exist as one of its accounts,
+     * picked by the name: 1045 for most, 1698 where that account signs in
+     * over the socket, as root does on Debian and Ubuntu.
+     */
+    public function testAUserIsMadeWhicheverWayTheServerSaysItIsNotThere(): void
+    {
+        $this->requireGrantOption();
+        $admin = $this->admin;
+        self::assertNotNull($admin);
+        $errnos = [];
+        for ($i = 0; $i < 60; $i++) {
+            $name = $this->user . $i;
+            try {
+                DatabaseLogin::open('test', $this->host, $name, 'Pw-1_aaaaaaaaaaaa');
+                self::fail("{$name} exists");
+            } catch (InstallProblem $e) {
+                $errnos[$e->errno] ??= $name;
+            }
+        }
+        foreach ($errnos as $errno => $name) {
+            $target = new DatabaseTarget($this->host, $this->name, $name, 'Pw-1_aaaaaaaaaaaa');
+            try {
+                self::assertTrue((new AdminProvisioner($admin, '%'))->apply($target), "refused with {$errno}");
+                DatabaseLogin::open('test', $this->host, $name, $target->pass, $this->name)->close();
+            } finally {
+                $admin->query("DROP USER IF EXISTS '{$name}'@'%'");
+            }
+        }
+    }
+
     public function testAUserThatExistsIsNotGivenAnotherPasswordAndNothingIsMade(): void
     {
         $this->requireGrantOption();

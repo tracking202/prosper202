@@ -92,7 +92,7 @@ final class ContainerInstall
             $admin = $this->connectAsRoot($target->host, $rootPassword);
         } catch (InstallProblem $e) {
             ($this->say)('WARNING: the database could not be reached as root, so its user was not made: '
-                . $e->getMessage() . '. ' . ($e->errno === DatabaseLogin::ACCESS_DENIED
+                . $e->getMessage() . '. ' . (DatabaseLogin::isSignInRefusal($e->errno)
                     ? 'Correct MYSQL_ROOT_PASSWORD and recreate this container.'
                     : 'Start this container again once the database is up.'));
 
@@ -120,11 +120,7 @@ final class ContainerInstall
         try {
             DatabaseLogin::open('database', $target->host, $target->user, $target->pass, $target->name)->close();
         } catch (InstallProblem $e) {
-            return in_array(
-                $e->errno,
-                [DatabaseLogin::ACCESS_DENIED, DatabaseLogin::DATABASE_DENIED, DatabaseLogin::NO_DATABASE],
-                true
-            );
+            return DatabaseLogin::isRefusal($e->errno);
         }
 
         return false;
@@ -139,7 +135,7 @@ final class ContainerInstall
                 return DatabaseLogin::open('database', $host, 'root', $password);
             } catch (InstallProblem $e) {
                 // A refusal will not change by waiting; a server that is not up yet will.
-                if ($e->errno === DatabaseLogin::ACCESS_DENIED || time() >= $deadline) {
+                if (DatabaseLogin::isSignInRefusal($e->errno) || time() >= $deadline) {
                     throw $e;
                 }
                 sleep(1);

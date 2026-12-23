@@ -159,8 +159,7 @@ final class AdminProvisioner implements DatabaseProvisioner
 
             return true;
         } catch (InstallProblem $e) {
-            $refusals = [DatabaseLogin::ACCESS_DENIED, DatabaseLogin::DATABASE_DENIED, DatabaseLogin::NO_DATABASE];
-            if (in_array($e->errno, $refusals, true)) {
+            if (DatabaseLogin::isRefusal($e->errno)) {
                 return false;
             }
             throw $e;
