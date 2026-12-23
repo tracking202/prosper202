@@ -49,8 +49,14 @@ final class LedgerClicks
      * when 202_dataengine itself does. A page reading every account's clicks
      * ($userId null, DataScope) reads it as it is: a spend ledger and a
      * currency are an account's.
+     *
+     * Read at the moment of the figures (Connection::atOneMoment()): a sale
+     * in a currency this did not see would be added as the account's money.
+     *
+     * @param ?self $earlier what an earlier moment of the request read over
+     *        the same window, whose costs are kept
      */
-    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to): ?self
+    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ?self $earlier = null): ?self
     {
         if ($userId === null || $userId <= 0) {
             return null;
@@ -61,7 +67,7 @@ final class LedgerClicks
         $row = $conn->fetchOne($stmt);
         $currency = \Api\V3\Controllers\UsersController::normalizeCurrency($row['user_account_currency'] ?? null);
 
-        $ledger = LedgerCost::forReport($conn, $userId, $from, $to, $currency, 'de');
+        $ledger = $earlier?->ledger ?? LedgerCost::forReport($conn, $userId, $from, $to, $currency, 'de');
         $currencies = ClickCurrencies::forReport($conn, $userId, $currency, $from, $to, 'de');
         if ($ledger === null && $currencies === null) {
             return null;

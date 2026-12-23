@@ -47,6 +47,11 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
     public static function setUpBeforeClass(): void
     {
+        // Before connectScratch(), whose stand-in for _mysqli_query() it would meet.
+        if (!function_exists('_mysqli_query')) {
+            require_once dirname(__DIR__, 2) . '/202-config/functions.php';
+            require_once dirname(__DIR__, 2) . '/202-config/functions-tracking202.php';
+        }
         if (self::connectScratch()) {
             self::seedCurrencies();
         }
@@ -347,12 +352,28 @@ final class ReportCurrenciesIntegrationTest extends TestCase
      *           ["pixel value"]
      *           ["rotators"]
      *           ["legacy report"]
+     *           ["report page"]
+     *           ["account overview"]
+     *           ["chart"]
+     *           ["group overview"]
      */
     public function testASaleRecordedMeanwhileIsInNoFigureReadOutsideTheApi(string $reader): void
     {
         require_once dirname(__DIR__, 2) . '/api/legacy/functions.php';
         require_once dirname(__DIR__, 2) . '/202-config/Messaging/OfferProfile.class.php';
+        require_once dirname(__DIR__, 2) . '/202-config/class-dataengine.php';
+        require_once dirname(__DIR__, 2) . '/202-config/ReportSummaryForm.class.php';
+        if (!class_exists('DB', false)) {
+            eval('class DB { public static $conn; public static function getInstance() { return new self(); } public function getConnection() { return self::$conn; } }');
+        }
         $user = self::PLAIN;
+        $_SESSION = ['user_own_id' => $user, 'user_id' => $user, 'publisher' => true];
+        $page = static fn (\Closure $read): \Closure => static function (\mysqli $db) use ($read): array {
+            $db->query("SET SESSION sql_mode = ''");
+            \DB::$conn = $GLOBALS['db'] = $db;
+
+            return $read($db);
+        };
         self::row('202_rotators', ['id' => $user, 'user_id' => $user, 'name' => 'R', 'public_id' => $user, 'default_url' => 'https://x.example']);
         foreach ([20, 21] as $n) {
             self::row('202_clicks_rotator', ['click_id' => self::FIRST + $n, 'rotator_id' => $user, 'rule_id' => 0, 'rule_redirect_id' => 0]);
@@ -368,12 +389,32 @@ final class ReportCurrenciesIntegrationTest extends TestCase
                 'pixel value' => static fn (\mysqli $db): array => (new \ReflectionMethod(\Prosper202\Click\FacebookPixelAssistantScript::class, 'dynamicEpv'))
                     ->invoke(null, new Connection($db), $user, 0, null, self::TO),
                 'rotators' => static fn (\mysqli $db): array => (new \Tracking202\Report\RotatorBreakdown($db))->rotators($user, self::FROM, self::TO, 'all'),
-                'legacy report' => static function (\mysqli $db) use ($user): array {
-                    $db->query("SET SESSION sql_mode = ''");
+                'legacy report' => $page(static fn (\mysqli $db): array => legacy_api_report($db, 'landing_pages', 'landing_page_id', 'landing_page', $user, self::FROM, self::TO)),
+                'report page' => $page(static fn (): array => (new \DataEngine())->getReportData('breakdown', self::FROM, self::TO, false)),
+                'account overview' => $page(static function (): array {
+                    $engine = new \DataEngine();
+                    $engine->prepareAccountOverview(self::FROM, self::TO);
 
-                    return legacy_api_report($db, 'landing_pages', 'landing_page_id', 'landing_page', $user, self::FROM, self::TO);
-                },
-            }, $reader === 'pixel value' ? 2 : 1); // The pixel reads the account's currency code first, on its own.
+                    return $engine->getReportData('campaignOverview', self::FROM, self::TO, false);
+                }),
+                'chart' => $page(static fn (): array => (new \DataEngine())->getChart(self::FROM, self::TO, [
+                    ['campaign_id' => '0', 'value_type' => 'income'], ['campaign_id' => '0', 'value_type' => 'net'],
+                ], 'days', 'M d', returnRanges(new \DateTime('@' . self::FROM), new \DateTime('@' . self::TO), 'days'))),
+                'group overview' => $page(static function () use ($user): array {
+                    $form = new \ReportSummaryForm();
+                    $form->setDetails([\ReportBasicForm::DETAIL_LEVEL_CAMPAIGN]);
+                    $form->setStartTime(self::FROM);
+                    $form->setEndTime(self::TO);
+
+                    $none = array_fill_keys(['user_pref_ppc_network_id', 'user_pref_ppc_account_id', 'user_pref_aff_network_id', 'user_pref_aff_campaign_id',
+                        'user_pref_text_ad_id', 'user_pref_method_of_promotion', 'user_pref_landing_page_id', 'user_pref_country_id', 'user_pref_region_id',
+                        'user_pref_isp_id', 'user_pref_device_id', 'user_pref_browser_id', 'user_pref_platform_id', 'user_pref_publisher_id', 'user_pref_referer',
+                        'user_pref_keyword', 'user_pref_ip', 'user_pref_subid'], '');
+
+                    return $form->runQuery($user, ['user_pref_show' => 'all'] + $none)->fetch_all(MYSQLI_ASSOC);
+                }),
+            }, $reader === 'pixel value' ? 2 : 1, // The pixel reads the account's currency code first, on its own.
+                $reader === 'account overview');
         } finally {
             self::q("DELETE FROM 202_rotators WHERE id = $user");
             self::q("DELETE FROM 202_clicks_rotator WHERE rotator_id = $user");
@@ -383,8 +424,9 @@ final class ReportCurrenciesIntegrationTest extends TestCase
     /**
      * @param \Closure(\mysqli): array<mixed> $read
      * @param int $first the statement the snapshot is taken at: a sale before it is in the answer
+     * @param bool $orWhole the reader's own table takes rows as they are: the sale is in none of it or in all of it, as its own currency
      */
-    private static function assertASaleMeanwhileIsNoPartOf(int $user, string $currency, \Closure $read, int $first = 1): void
+    private static function assertASaleMeanwhileIsNoPartOf(int $user, string $currency, \Closure $read, int $first = 1, bool $orWhole = false): void
     {
         $click = self::FIRST + ($currency === 'EUR' ? 21 : 4);
         $before = $read(self::$db);
@@ -412,7 +454,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
                 public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): \mysqli_result|bool
                 {
-                    if (stripos(ltrim($query), 'SELECT') === 0) {
+                    if (preg_match('/^\s*(SELECT|CREATE)\b/i', $query) === 1) {
                         $this->reads();
                     }
 
@@ -428,6 +470,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
             };
             try {
                 $answer = $read($db);
+                $after = $orWhole && $sold ? $read(self::$db) : $before;
             } finally {
                 $db->close();
                 if ($sold) {
@@ -437,7 +480,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
                 }
             }
             if ($n > $first) {
-                self::assertSame($before, $answer, "$currency sale before statement $n");
+                self::assertSame($answer === $after ? $after : $before, $answer, "$currency sale before statement $n");
             }
         }
         self::assertGreaterThan(4, $n, 'the report was read in several statements');

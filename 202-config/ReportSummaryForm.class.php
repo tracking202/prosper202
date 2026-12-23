@@ -596,6 +596,29 @@ class ReportSummaryForm extends ReportBasicForm
     }
 
 	/**
+	 * getQuery()'s rows, read at the moment getQuery() read which currencies
+	 * the clicks hold: income in one it did not see would be added as the
+	 * account's money. A failed query ends the request on the error page.
+	 *
+	 * @param int|string $user_id
+	 * @param array<string, mixed> $user_row
+	 */
+	public function runQuery($user_id, $user_row): mysqli_result
+	{
+		$db = DB::getInstance()->getConnection();
+
+		return (new \Prosper202\Database\Connection($db))->atOneMoment(function () use ($db, $user_id, $user_row): mysqli_result {
+			$sql = $this->getQuery($user_id, $user_row);
+			$result = $db->query($sql);
+			if (!$result instanceof mysqli_result) {
+				record_mysql_error($sql);
+			}
+
+			return $result;
+		});
+	}
+
+	/**
 	 * Returns query in a string
 	 * @return String
 	 */
