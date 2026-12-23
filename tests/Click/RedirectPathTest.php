@@ -128,7 +128,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Http/EgressProxy.php::configured' => [1, self::OWN],
         'calls a value 202-config/Http/FixedHostRoute.php::target' => [1, self::OWN],
         'calls a value 202-config/Http/PrivacyMode.php::tracksInFull' => [1, self::OWN],
-        'calls a value 202-config/Identity/ClickIdentity.php::onALockErrorAgain' => [1, self::OWN],
+        'calls a value 202-config/Identity/ClickIdentity.php::writeOwnedClickAgain' => [1, self::OWN],
         'calls a value 202-config/Identity/ConsentRefusal.php::whileLocked' => [2, self::OWN],
         'calls a value 202-config/Repository/Cache/CachedIds.php::remember' => [1, self::OWN],
         'calls a value 202-config/Repository/Cache/MemcacheIdCache.php::get' => [1, self::OWN],
