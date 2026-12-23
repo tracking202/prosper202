@@ -465,6 +465,10 @@ try {
         'forecast-events'   => \Api\V3\Controllers\ForecastEventsController::class,
     ];
 
+    // The audit log's line for a write kept in a file, which no statement shows it.
+    $auditLine = static fn(\Prosper202\Audit\AuditRecord $line) => (new \Prosper202\Audit\AuditLog(new \Prosper202\Database\Connection($db)))
+        ->record(RequestContext::audit(), $line);
+
     // ── Route definitions ────────────────────────────────────────────
     // Routes are built as a pure function of the request context: the
     // payload, the query string, and the user the write is performed as.
@@ -478,7 +482,7 @@ try {
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
     $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession): array {
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $auditLine): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -1440,13 +1444,13 @@ try {
         ]);
 
         // ── Server-side sync orchestration (admin + write scope) ───────
-        $router->group('/sync', function (Router $r) use ($crud, $payload) {
-            $cls = \Api\V3\Controllers\SyncController::class;
-            $r->post('/jobs', fn() => ['_status' => 202] + $crud($cls)->createJob($payload));
-            $r->post('/worker/run', fn() => $crud($cls)->runWorker($payload));
-            $r->post('/jobs/{id}/run', fn($ctx) => $crud($cls)->runJob((string)$ctx['id']));
-            $r->post('/jobs/{id}/cancel', fn($ctx) => $crud($cls)->cancelJob((string)$ctx['id']));
-            $r->post('/re-sync', fn() => ['_status' => 202] + $crud($cls)->reSync($payload));
+        $router->group('/sync', function (Router $r) use ($db, $actorUserId, $auditLine, $payload) {
+            $sync = fn() => (new \Api\V3\Controllers\SyncController($db, $actorUserId))->auditedBy($auditLine);
+            $r->post('/jobs', fn() => ['_status' => 202] + $sync()->createJob($payload));
+            $r->post('/worker/run', fn() => $sync()->runWorker($payload));
+            $r->post('/jobs/{id}/run', fn($ctx) => $sync()->runJob((string)$ctx['id']));
+            $r->post('/jobs/{id}/cancel', fn($ctx) => $sync()->cancelJob((string)$ctx['id']));
+            $r->post('/re-sync', fn() => ['_status' => 202] + $sync()->reSync($payload));
         }, [
             static function () use ($auth): void {
                 $auth->requireAdmin();
@@ -2451,7 +2455,7 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
+    $stagedChanges = fn() => (new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth))->auditedBy($auditLine);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a

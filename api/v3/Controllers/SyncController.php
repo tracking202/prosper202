@@ -19,9 +19,12 @@ use Api\V3\Support\SyncFailure;
 use Api\V3\Support\SyncProfileKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
+use Prosper202\Audit\AuditRecord;
 
 class SyncController
 {
+    use \Api\V3\Support\AuditsFileWrites;
+
     private readonly SyncEngine $engine;
     private readonly ServerStateStore $store;
 
@@ -163,7 +166,8 @@ class SyncController
         // (SyncProfileKeys); the fingerprint above is of the request as sent.
         $jobPayload['source'] = $this->keys()->seal($source, 'source');
         $jobPayload['target'] = $this->keys()->seal($target, 'target');
-        $job = $this->store->createJob($jobPayload, $this->userId);
+        $jobId = bin2hex(random_bytes(16));
+        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, fn (): array => $this->store->createJob($jobPayload, $this->userId, $jobId));
         $job['attempts'] = 0;
         $job['max_attempts'] = $maxAttempts;
         $job['next_run_at'] = time();
@@ -171,7 +175,6 @@ class SyncController
         $this->store->saveJob($job);
         $this->store->incrementMetric('jobs_started', 1);
 
-        $jobId = (string)$job['job_id'];
         $this->store->appendJobEvent($jobId, 'info', 'Job queued', ['entity' => $entity]);
 
         $response = ['data' => $this->sanitizeJobForResponse($job)];
@@ -203,6 +206,7 @@ class SyncController
             return ['data' => $this->sanitizeJobForResponse($job)];
         }
 
+        $this->auditLine('sync-jobs', $jobId, 'cancel');
         $job['cancel_requested'] = true;
         if ((string)($job['status'] ?? '') === 'queued') {
             $job['status'] = 'cancelled';
@@ -464,6 +468,7 @@ class SyncController
                 $this->appendAuditForJob($job);
                 return $job;
             }
+            $this->auditLine('sync-jobs', $jobId, 'run');
 
             $request = is_array($job['request'] ?? null) ? $job['request'] : [];
             $source = is_array($request['source'] ?? null) ? $request['source'] : [];

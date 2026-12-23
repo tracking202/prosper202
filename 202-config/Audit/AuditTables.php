@@ -73,6 +73,7 @@ final class AuditTables
         '202_identity_keys' => ['identity-keys', 'user_id', self::SETUP],
         '202_destinations' => ['destinations', 'destination_id', self::SETUP],
         '202_ad_connections' => ['ad-connections', 'connection_id', self::SETUP],
+        '202_ad_spend_sync' => ['spend-sync', 'connection_id', self::SETUP],
         '202_offline_conversion_feeds' => ['offline-conversion-feeds', 'feed_id', self::SETUP],
         '202_offline_conversion_names' => ['offline-conversion-names', 'aff_campaign_id', self::SETUP],
         '202_agent_guard' => ['agent-guard', 'user_id', self::SETUP],
@@ -188,7 +189,6 @@ final class AuditTables
         '202_shopify_refund_transactions' => self::QUEUE,
         '202_benchmark_sends' => self::QUEUE,
         '202_benchmark_reads' => self::QUEUE,
-        '202_ad_spend_sync' => self::QUEUE,
         '202_geoip_refresh' => self::QUEUE,
         '202_licence_answers' => self::QUEUE,
         '202_review_plan_checks' => self::QUEUE,
@@ -320,6 +320,11 @@ final class AuditTables
             'recompute_error', 'recompute_retry_at', 'updated_at',
         ],
         '202_ad_connections' => ['status', 'last_error', 'checked_at', 'updated_at'],
+        '202_ad_spend_sync' => [
+            'enabled', 'last_run_at', 'last_complete', 'last_rows', 'last_error', 'last_note', 'left_out', 'left_out_hours',
+            'pending_from', 'read_to', 'conversions_from', 'rate_limited', 'key_refusals', 'retry_after', 'backfilled_at',
+            'last_success_at', 'updated_at',
+        ],
         '202_offline_conversion_feeds' => ['last_fetched_at', 'last_fetch_rows'],
         '202_postback_auth' => ['switch_checked_at', 'switch_evidence_from', 'updated_at'],
     ];
