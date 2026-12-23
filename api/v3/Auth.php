@@ -255,6 +255,7 @@ final readonly class Auth
         'goals',
         'events',
         'destinations',
+        'deliveries',
         'ad-connections',
         'maxx',
         'learning',

@@ -46,6 +46,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Offline Conversions', 'tracking202/setup/offline_conversions.php', ['offline_conversions.php']],
         ['Destinations', 'tracking202/setup/destinations.php', ['destinations.php']],
         ['Inbound Log', 'tracking202/setup/inbound_log.php', ['inbound_log.php']],
+        ['Outbound Log', 'tracking202/setup/outbound_log.php', ['outbound_log.php']],
     ];
 } elseif (($p202Nav1 === 'account' && $p202Nav2 === '') || $p202Nav2 === 'overview') {
     $p202StripLabel = 'Overview reports';

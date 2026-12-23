@@ -5,10 +5,16 @@ declare(strict_types=1);
 namespace Prosper202\Delivery;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\Database\SchemaReconciler;
+use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\Database\Tables\MiscTables;
 
-/** The delivery queue's table, for the 1.9.82 step and for installs stamped 1.9.82 before it was added. */
+/**
+ * The delivery queue's table and the indexes DeliveryLog reads the other two
+ * queues by, for the 1.9.82 step and for installs stamped 1.9.82 before they
+ * were added.
+ */
 final class OutboxSchema
 {
     /**
@@ -18,11 +24,44 @@ final class OutboxSchema
      */
     private const ID_HEADROOM = 1000000;
 
+    /** The indexes of the older queues, by table. */
+    private const LOG_INDEXES = [
+        TableRegistry::DESTINATION_DELIVERIES => ['user_log', 'user_status'],
+        TableRegistry::NOTIFICATION_PENDING => ['user_status'],
+    ];
+
     /** Read-only probe for the upgrade page and the locked repair. */
     public static function needsRepair(\mysqli $db): bool
     {
+        $conn = new Connection($db);
+
+        return self::queueNeedsRepair($conn) || self::logNeedsRepair($conn);
+    }
+
+    private static function logNeedsRepair(Connection $conn): bool
+    {
+        foreach (self::LOG_INDEXES as $table => $indexes) {
+            try {
+                $held = array_column($conn->fetchAll($conn->prepareWrite('SHOW INDEX FROM `' . $table . '`')), 'Key_name');
+            } catch (\Throwable $error) {
+                // Not this repair's table: its reader names it, and the pages that do without it still answer.
+                if (Connection::isMysqlError($error, 1146, '')) {
+                    continue;
+                }
+                throw $error;
+            }
+            if (array_diff($indexes, $held) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function queueNeedsRepair(Connection $conn): bool
+    {
         try {
-            (new Connection($db))->prepareWrite(
+            $conn->prepareWrite(
                 'SELECT delivery_id, channel, endpoint_id, user_id, event_name, message_id, payload, status, attempts,
                     next_attempt_at, lease_until, replayed_at, last_status_code, last_response_body, created_at, updated_at
                  FROM 202_outbox LIMIT 0'
@@ -37,23 +76,30 @@ final class OutboxSchema
         return false;
     }
 
-    /** Add the missing table or columns while the caller holds the upgrade lock. */
+    /** Add the missing table, columns or indexes while the caller holds the upgrade lock. */
     public static function repair(\mysqli $db): bool
     {
-        $definition = MiscTables::outbox();
         try {
-            if (!self::needsRepair($db)) {
-                return true;
-            }
+            $conn = new Connection($db);
             $reconciler = new SchemaReconciler(static fn (string $sql) => \_upgrade_query($sql));
-            $done = \_upgrade_query($definition->createStatement . ' AUTO_INCREMENT=' . self::firstId($db)) !== false
-                && $reconciler->reconcile($definition) && !self::needsRepair($db);
+            $done = true;
+            if (self::queueNeedsRepair($conn)) {
+                $queue = MiscTables::outbox();
+                $done = \_upgrade_query($queue->createStatement . ' AUTO_INCREMENT=' . self::firstId($db)) !== false
+                    && $reconciler->reconcile($queue);
+            }
+            if (self::logNeedsRepair($conn)) {
+                foreach ([ConversionTables::destinationDeliveries(), ConversionTables::notificationPending()] as $definition) {
+                    $done = \_upgrade_query($definition->createStatement) !== false && $reconciler->reconcile($definition) && $done;
+                }
+            }
+            $done = $done && !self::needsRepair($db);
         } catch (\Throwable $error) {
             \_upgrade_note('the delivery queue: ' . $error->getMessage());
             $done = false;
         }
         if (!$done) {
-            \_upgrade_note('Could not repair the delivery queue ' . $definition->tableName);
+            \_upgrade_note('Could not repair the delivery queue ' . TableRegistry::OUTBOX . ' or the indexes its log is read by');
         }
 
         return $done;

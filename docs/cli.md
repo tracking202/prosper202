@@ -856,6 +856,22 @@ default) or the signing secret; the old one keeps working for
 `--grace-hours` (0 stops it at once). `conversion simulate` sends the token
 with its postback, or signs it when the account accepts only signed ones.
 
+### Delivery log: what was sent to webhooks, traffic sources and destinations
+
+```bash
+p202 delivery list --status failed
+p202 delivery list --channel postback --limit 20 --json
+p202 delivery replay postback 4812
+```
+
+One log over the three channels (`webhook`, `postback`, `destination`), newest
+first: where each went, its event, status, tries, the receiver's last answer
+and when the next try is. A delivery that fails is tried up to 21 times over
+about three days, no sooner than the receiver's `Retry-After` asks; one that
+still fails stays `failed`, and `delivery replay <channel> <delivery_id>` sends
+it again under the same id (rows with `can_replay`). A stopped webhook is
+revived first (`p202 ltv webhooks revive`). Same as Setup › Outbound Log.
+
 ### Inbound log: postbacks, pixels and payment notifications received
 
 ```bash

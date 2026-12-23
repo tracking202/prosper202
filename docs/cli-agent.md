@@ -1010,6 +1010,11 @@ p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint p
 p202 conversion inbound-log record <inbound_id> [--json]
                        # record a refused postback's or pixel's conversion or event from the log (rows with can_record);
                        # run twice, it records once
+p202 delivery list [--channel webhook|postback|destination] [--status pending|delivered|failed|withheld|cancelled]
+                       [--limit 1-500] [--before CURSOR] [--json]
+                       # Setup › Outbound Log: what was sent to webhooks, traffic sources and destinations, newest first
+p202 delivery replay <channel> <delivery_id> [--json]
+                       # send a failed one again under the same id (rows with can_replay); a second run is refused, it is queued
 p202 conversion shopify-refunds list [--json]
                        # Shopify refunds still counted in a sale: waiting to settle or refused (Setup › Inbound Log);
                        # Setup or Account › API Integrations lists them; Setup+Update or API Integrations records and closes

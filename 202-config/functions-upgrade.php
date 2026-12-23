@@ -6191,8 +6191,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
-                // The delivery queue.
+                // The delivery queue, and the indexes its log reads the older queues by.
                 \Prosper202\Database\Tables\MiscTables::outbox(),
+                \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
             ]) && $outbox_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

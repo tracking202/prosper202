@@ -284,6 +284,8 @@ tags:
     description: Server-side sync between Prosper202 instances — plans, jobs, the change feed and the audit trail (admin, scopes `sync:read` / `sync:write`)
   - name: Destinations
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
+  - name: Deliveries
+    description: What was sent to webhooks, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
   - name: Ad Connections
     description: Ad platform accounts (ChatGPT Ads) reached through their own API with the operator's key, checked and set up from here (scopes ad-connections:read / ad-connections:write; role permission access_to_setup_section)
   - name: Maxx
@@ -14772,6 +14774,91 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ─── Deliveries ──────────────────────────────────────────────────────
+
+  /deliveries:
+    get:
+      tags: [Deliveries]
+      summary: What was sent out, on every channel
+      description: |
+        Newest first: LTV webhooks (`webhook`), postbacks to traffic sources
+        (`postback`) and conversions sent to ad platforms (`destination`). A
+        failed delivery is tried again up to 21 times over about three days,
+        waiting from 1 minute to 6 hours between tries, or for as long as the
+        receiver's `Retry-After` asks (6 hours at most); a 410 ends it at
+        once. The answer holds the channels the key's role may see
+        (`channels`): webhooks need `access_to_api_integrations`, the others
+        `access_to_setup_section` and `access_to_campaign_data`. A URL is
+        shown as its host only, and a payload never.
+      operationId: listDeliveries
+      parameters:
+        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination]}}
+        - {name: status, in: query, schema: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}}
+        - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 500}}
+        - {name: before, in: query, schema: {type: string}, description: "The `next_before` of the previous page, as it was answered"}
+      responses:
+        "200":
+          description: Deliveries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Delivery"
+                  next_before: {type: string, nullable: true, description: "Pass as `before` for the next page; null on the last"}
+                  channels:
+                    type: array
+                    items: {type: string, enum: [webhook, postback, destination]}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /deliveries/{channel}/{id}/replay:
+    post:
+      tags: [Deliveries]
+      summary: Send a failed delivery again
+      description: |
+        Puts the delivery back in its queue with all its tries, under the
+        same idempotency key, so a receiver that already took it knows it as
+        a repeat. The worker sends it within a minute or two. Only a `failed`
+        delivery is queued: a second call answers 409. So does one whose
+        webhook was stopped (revive it first), or whose conversion was
+        deleted or corrected since.
+      operationId: replayDelivery
+      parameters:
+        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination]}}
+        - {name: id, in: path, required: true, schema: {type: integer}, description: "The delivery's `delivery_id`, which is its channel's own"}
+      responses:
+        "200":
+          description: Queued again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      channel: {type: string}
+                      delivery_id: {type: integer}
+                      status: {type: string, enum: [pending]}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Not queued; the message says why
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -34289,6 +34376,24 @@ components:
           description: >-
             Meta, TikTok or LinkedIn access token for its conversions API (Meta: a system user token from Events Manager;
             TikTok: the Events API token; LinkedIn: an OAuth token with the rw_conversions scope).
+    Delivery:
+      type: object
+      properties:
+        channel: {type: string, enum: [webhook, postback, destination]}
+        delivery_id: {type: integer, description: "Unique within its channel"}
+        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to"}
+        endpoint: {type: string, nullable: true, description: "The host of a webhook or postback, or the destination's name; null when it was deleted"}
+        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination"}
+        conversion_id: {type: integer, nullable: true}
+        status: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}
+        attempts: {type: integer}
+        max_attempts: {type: integer}
+        next_attempt_at: {type: integer, nullable: true, description: "Unix time, while it is pending"}
+        last_status_code: {type: integer, nullable: true}
+        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed"}
+        created_at: {type: integer}
+        settled_at: {type: integer, nullable: true}
+        can_replay: {type: boolean, description: "Whether it failed and can be sent again"}
     DestinationDelivery:
       type: object
       properties:

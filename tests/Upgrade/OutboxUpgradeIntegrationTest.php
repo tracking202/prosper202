@@ -70,6 +70,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
         return [
             '1.9.81 without the table' => ['1.9.81', 'DROP TABLE 202_outbox'],
             '1.9.82 without the table' => ['1.9.82', 'DROP TABLE 202_outbox'],
+            '1.9.82 without an index of the log' => ['1.9.82', 'ALTER TABLE 202_destination_deliveries DROP INDEX user_status'],
             '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN replayed_at'],
         ];
     }

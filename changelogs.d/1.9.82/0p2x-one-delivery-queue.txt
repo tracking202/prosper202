@@ -1,0 +1,7 @@
+-- Changed: LTV webhooks, traffic source postbacks and destinations are retried by one set of rules (Prosper202\Delivery\RetryPolicy): 21 tries over about three days, 1 minute doubling to 6 hours, each wait shortened at random by up to 20 %, and a receiver's Retry-After honoured up to 6 hours. Postbacks and destinations had 8 tries over a day, and a webhook was stopped after 6 over 2 hours. A 410 disables a webhook at once and fails a postback with no more tries.
+app: Changed: Webhooks, postbacks and destinations are retried for about three days before they are given up on.
+-- New: Setup › Outbound Log, p202 delivery list and GET /deliveries show what was sent to webhooks, traffic sources and destinations in one log, and Send again, p202 delivery replay and POST /deliveries/{channel}/{id}/replay send a failed one again under the same idempotency key.
+app: New: Setup › Outbound Log shows everything Prosper202 sends out, and sends a failed delivery again.
+-- Fixed: customer.updated, subscription.changed, revenue.recorded, engagement.recorded and conversion.recorded events are queued in the transaction of the write they are about. They were queued after it committed, so a process stopped in between lost the event.
+app: Fixed: A webhook event is no longer lost when the server stops right after a sale or a customer is saved.
+-- Changed: LTV webhook deliveries are kept in 202_outbox, claimed with a lease. Deliveries already waiting in 202_ltv_webhook_deliveries are moved with their numbers and message ids and sent once.
