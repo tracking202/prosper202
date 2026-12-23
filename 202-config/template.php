@@ -336,6 +336,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	$menu[] = ['id' => 'BenchmarksPage', 'href' => '202-account/benchmarks.php', 'label' => 'Shared Benchmarks', 'active' => $nav2 === 'benchmarks.php'];
 	if ($can('access_to_campaign_data')) {
 		$menu[] = ['id' => 'LearningPage', 'href' => '202-account/learning.php', 'label' => 'What Prosper202 Learned', 'active' => $nav2 === 'learning.php'];
+		$menu[] = ['id' => 'ReferralPage', 'href' => '202-account/referral.php', 'label' => 'Referral tokens', 'active' => $nav2 === 'referral.php'];
 	}
 	if ($can('access_to_api_integrations')) {
 		$menu[] = ['id' => 'ExtensionsPage', 'href' => '202-account/extensions.php', 'label' => 'Extensions', 'active' => $nav2 === 'extensions.php'];

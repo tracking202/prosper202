@@ -164,6 +164,7 @@ final class AccountRetention
             foreach ([
                 "DELETE FROM 202_destination_deliveries WHERE user_id = ? AND conv_id IN ($in)",
                 "DELETE FROM 202_notification_pending WHERE user_id = ? AND conv_id IN ($in)",
+                "DELETE FROM 202_ledger_records WHERE user_id = ? AND conv_id IN ($in)",
                 "DELETE p FROM 202_attribution_pending AS p JOIN 202_conversion_logs AS cl ON cl.conv_id = p.conv_id"
                     . " WHERE cl.user_id = ? AND cl.conv_id IN ($in)",
             ] as $sql) {

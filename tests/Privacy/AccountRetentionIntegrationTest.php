@@ -44,7 +44,7 @@ final class AccountRetentionIntegrationTest extends TestCase
         foreach (['202_clicks', '202_clicks_advance', '202_clicks_spy', '202_clicks_record', '202_clicks_site', '202_clicks_tracking', '202_dataengine',
             '202_click_latest_visits', '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_observations',
             '202_identity_merges', '202_clicks_visitor', '202_ip_retention', '202_ltv_webhook_deliveries', '202_goal_outcomes', '202_goal_events',
-            '202_goal_subjects', '202_attribution_pending', '202_users_pref'] as $table) {
+            '202_goal_subjects', '202_attribution_pending', '202_ledger_records', '202_users_pref'] as $table) {
             self::q("TRUNCATE TABLE $table");
         }
         foreach ([1, self::USER, self::OTHER] as $user) {
@@ -167,6 +167,23 @@ final class AccountRetentionIntegrationTest extends TestCase
         self::assertSame([], self::column('SELECT subject_id FROM 202_goal_subjects'));
         self::assertSame([], self::column('SELECT click_id FROM 202_clicks WHERE user_id = ' . self::USER), 'the window is the clicks\' too');
         self::assertNotContains((string) $conv, self::column('SELECT conv_id FROM 202_attribution_pending'));
+    }
+
+    /** The cron job can record a conversion after its click was deleted, so the click's deletion does not reach that record. */
+    public function testAConversionsLedgerRecordGoesWithItWhenItsClickIsAlreadyGone(): void
+    {
+        $convs = [];
+        foreach ([[self::USER, 59], [self::USER, 5], [self::OTHER, 59]] as [$user, $daysAgo]) {
+            $click = self::click($user, 60, '203.0.113.7', 'a');
+            $convs[] = $conv = self::convert($user, $click, $daysAgo, '203.0.113.7');
+            self::q("DELETE FROM 202_clicks WHERE click_id = $click");
+            self::q("INSERT INTO 202_ledger_records SET user_id = $user, click_id = $click, conv_id = $conv, nonce = UNHEX(MD5('$conv')),"
+                . " record = '{}', commitment = UNHEX(SHA2('$conv', 256)), recorded_at = 1");
+        }
+        self::set(self::USER, Windows::CONVERSIONS, 30);
+
+        self::assertSame(1, self::sweep()['done'][Windows::CONVERSIONS]);
+        self::assertSame([(string) $convs[1], (string) $convs[2]], self::column('SELECT conv_id FROM 202_ledger_records ORDER BY conv_id'));
     }
 
     public function testOldAddressesAreShortenedOnTheClickItsReportCopyAndTheConversion(): void

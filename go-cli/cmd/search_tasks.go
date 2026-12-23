@@ -497,6 +497,10 @@ var searchTasks = []searchTask{
 		Phrases: []string{"connect codex", "add prosper202 to codex", "use prosper202 from codex"}},
 
 	// Account menu
+	{Run: "p202 referral settings", Pages: []string{"Referral tokens"},
+		Phrases: []string{"send a signed token as the subid", "is the event ledger on", "referral token settings"}},
+	{Run: "p202 referral settings set --emit-token",
+		Phrases: []string{"turn referral tokens on", "put the token on my links"}},
 	{Run: "p202 agent-guard show", Pages: []string{"AI agent limits"},
 		Phrases: []string{"ai agent limits", "agent spend cap", "spend caps for agents", "kill switch", "budget guardrails",
 			"limit what the agent may spend", "agent decision log"}},

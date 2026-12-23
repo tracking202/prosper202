@@ -61,6 +61,8 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_click_openai_refs' => "obref = 'o{id}', recorded_at = {t}",
         '202_click_request_flags' => 'entry = 1, recorded_at = {t}',
         '202_click_latest_visits' => 'click_time = {t}',
+        '202_ledger_records' => "user_id = {u}, nonce = UNHEX(LEFT(SHA2('n{id}', 256), 32)), record = '{}',"
+            . " commitment = UNHEX(SHA2('c{id}', 256)), recorded_at = {t}",
     ];
 
     /** Rows in tables ClickRetention keeps, naming a click it deletes. */
@@ -457,9 +459,9 @@ final class ClickRetentionIntegrationTest extends TestCase
         $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
         self::click(1, $cutoff - 10);
         self::q('UPDATE 202_users_pref SET user_auto_database_optimization_days = ' . self::DAYS . ' WHERE user_id = 1');
-        // The next-to-last table the batch deletes from is missing: what the
+        // One of the last tables the batch deletes from is missing: what the
         // batch deleted before it must come back.
-        $missing = ClickRetention::TABLES[count(ClickRetention::TABLES) - 2];
+        $missing = ClickRetention::TABLES[count(ClickRetention::TABLES) - 3];
         self::assertSame('202_click_latest_visits', $missing);
         self::q("RENAME TABLE $missing TO p202_retention_hidden");
         try {
@@ -473,6 +475,6 @@ final class ClickRetentionIntegrationTest extends TestCase
         } finally {
             self::q("RENAME TABLE p202_retention_hidden TO $missing");
         }
-        self::assertEveryTableHolds([1], 'after a batch that failed on its next-to-last table');
+        self::assertEveryTableHolds([1], 'after a batch that failed on one of its last tables');
     }
 }

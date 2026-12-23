@@ -30,7 +30,7 @@ It is at most 40 characters of `0-9`, `a-f` and `-`. Two ways to send it:
 - set `emit_token` to true. `[[subid]]` then fills in the token in place of the
   bare click id, in every one of the account's links.
 
-`emit_token` is off until you set it. Networks return whatever they were sent, so
+`emit_token` is off until you set it, here or on Account › Referral tokens. Networks return whatever they were sent, so
 turn it on once you know your network's subid field takes 40 characters and
 hyphens. Everything in Prosper202 that reads a returned subid (postbacks,
 pixels, payment notifications, revenue uploads, imports, the API and the CLI)

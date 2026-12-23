@@ -41,6 +41,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
     private const PERMISSIONS = [
         'access_to_api_integrations', 'access_to_personal_settings', 'access_to_settings', 'access_to_clickservers',
         'view_attribution_reports', 'manage_attribution_models', 'add_users',
+        'access_to_campaign_data', 'access_to_setup_section',
     ];
 
     /** Forms posted only without their version: posted as rendered, each saves through a hosted service. */
@@ -376,6 +377,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             ['202-account/user-management.php', ['edit_user_id' => (string) self::EDITED]],
             ['202-account/agent-limits.php', []],
             ['202-account/extensions.php', ['extension' => ManifestFixture::ID]],
+            ['202-account/referral.php', []],
         ];
         $problems = [];
         $posted = [];
