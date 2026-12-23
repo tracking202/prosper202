@@ -332,10 +332,11 @@ and an unrecognized `dry_run` value (anything other than `1/true/yes` or
 A `POST`, `PUT` or `PATCH` previews with `?dry_run=1` only where the route
 has a preview: the Update routes (`/clicks/cpc`, `/conversions/subids`,
 `…/subids/delete`, `…/subids/reset`, `/conversions/uploads`, see
-[Update](26-update.md)) and `POST /system/retention/delete-before`. Every
-other write refuses it — `422`, `field_errors.dry_run`: `This route has no
-preview; remove dry_run to perform the write.` — and writes nothing, as a
-DELETE without a preview does; `dry_run` with `staged` is a `422` on any
+[Update](26-update.md)), `POST /campaigns/{id}/clone` and
+`POST /campaigns/setup` (see [Campaigns](02-campaigns.md)), and
+`POST /system/retention/delete-before`. Every other write refuses it —
+`422`, `field_errors.dry_run`: `This route has no preview; remove dry_run to
+perform the write.` — and writes nothing, as a DELETE without a preview does; `dry_run` with `staged` is a `422` on any
 write. The parameter used to be read on a DELETE alone, so on any other
 write it was ignored and the write ran: `PUT /system/retention?dry_run=1`
 changed the setting it was meant to preview.
@@ -364,7 +365,9 @@ of executing it, returning `202`:
 }
 ```
 
-Staged DELETEs embed their dry-run preview when one is available. Staging
+Staged DELETEs, campaign clones and campaign setups embed their dry-run
+preview when one is available: a key that may not read the record stages
+with `"preview": null`. Staging
 runs the route's role checks first, exactly as the write and a dry run do:
 a key whose role the route refuses (an attribution route without
 `view_attribution_reports`, for instance) gets that route's `403` and

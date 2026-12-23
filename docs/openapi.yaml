@@ -2110,8 +2110,11 @@ paths:
         was removed is a `422` on `aff_network_id`, as creating one in it is.
 
         `?dry_run=1` answers the copy as it would be stored and writes
-        nothing; an `Idempotency-Key` sent with it is not spent. Stageable
-        (`?staged=1`); the proposal's `preview` is the dry run's answer. Role
+        nothing; an `Idempotency-Key` sent with it is not spent. Send its
+        `source_version` with the clone to get that copy or a `409`.
+        Stageable (`?staged=1`); the proposal's `preview` is the dry run's
+        answer, and the proposal keeps the `source_version`: once the
+        campaign has changed, applying it is a `409` and nothing is made. Role
         permission `access_to_setup_section`. Advertised as
         `features.campaign_clone`.
       operationId: cloneCampaign
@@ -2129,6 +2132,10 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 50
+                source_version:
+                  type: string
+                  pattern: "^[0-9a-f]{40}$"
+                  description: The campaign's `version` the copy is made from, as the dry run or GET answers it.
       responses:
         "200":
           description: The preview (`dry_run=1`); nothing was written.
@@ -2148,6 +2155,7 @@ paths:
                         type: string
                         enum: [campaigns]
                       source_id: {type: integer}
+                      source_version: {type: string}
                       record:
                         allOf:
                           - $ref: "#/components/schemas/CampaignCreate"
@@ -2162,6 +2170,11 @@ paths:
           description: Staged (`?staged=1`); nothing was written.
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            The campaign is no longer at the `source_version` sent (code
+            `version_conflict`; `details.current_version` is the one it has).
+            Nothing was created.
         "422":
           $ref: "#/components/responses/ValidationError"
 

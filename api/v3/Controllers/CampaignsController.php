@@ -153,27 +153,34 @@ class CampaignsController extends Controller
     /** What a clone's name ends with when the request gives none. */
     private const string CLONE_SUFFIX = ' (Clone)';
 
+    private const array CLONE_KEYS = ['aff_campaign_name', 'source_version'];
+
     /**
      * POST /campaigns/{id}/clone: a new campaign with every setting of
      * this one that a create can write, under the name in the body or the
      * source's name with " (Clone)" after it, cut to fit the name's limit.
      * The clicks, trackers, landing pages, goals and unit economics stay
      * with the source. The source is read and the clone written in one
-     * transaction.
+     * transaction. A body with the source_version of a preview is a clone of
+     * that version, and a 409 once the source has another.
      *
      * @param array<array-key, mixed> $payload
      * @return array<string, mixed>
      */
     public function cloneCampaign(int $id, array $payload, bool $dryRun): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['aff_campaign_name'], 'a campaign clone');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::CLONE_KEYS, 'a campaign clone');
+        self::refuseUnreadableVersion($payload);
         if ($dryRun) {
+            $source = $this->cloneSource($id);
+
             return ['data' => [
                 'dry_run' => true,
                 'action' => 'clone',
                 'resource' => 'campaigns',
                 'source_id' => $id,
-                'record' => $this->createPreview($this->clonePayload($id, $payload)),
+                'source_version' => $source['version'],
+                'record' => $this->createPreview($this->clonePayload($source, $payload)),
             ]];
         }
 
@@ -181,25 +188,77 @@ class CampaignsController extends Controller
         // transaction it would wait on, and deadlock with, another clone's row.
         $this->publicIdsRepaired = true;
         try {
-            return $this->allOrNothing(fn (): array => $this->create($this->clonePayload($id, $payload)));
+            return $this->allOrNothing(fn (): array => $this->create($this->clonePayload($this->cloneSource($id), $payload)));
         } finally {
             $this->publicIdsRepaired = false;
         }
     }
 
     /**
-     * The create body of campaign $id's clone.
+     * A clone's body as a proposal keeps it: naming the version of the
+     * source it was made from, so that applying it later copies what was
+     * proposed or nothing. A version the body already names is kept.
      *
-     * @param array<array-key, mixed> $payload the request's body
+     * @param array<array-key, mixed> $payload
+     * @return array<array-key, mixed>
+     */
+    public function pinnedClone(int $id, array $payload): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::CLONE_KEYS, 'a campaign clone');
+        self::refuseUnreadableVersion($payload);
+
+        return $payload + ['source_version' => $this->cloneSource($id)['version']];
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private static function refuseUnreadableVersion(array $payload): void
+    {
+        if (
+            array_key_exists('source_version', $payload)
+            && (!is_string($payload['source_version']) || preg_match('/^[0-9a-f]{40}$/D', $payload['source_version']) !== 1)
+        ) {
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [
+                'source_version' => "Field 'source_version' must be the campaign's version as GET /campaigns/{id} or the dry run answers it;"
+                    . ' omit it to copy the campaign as it is now',
+            ]);
+        }
+    }
+
+    /**
+     * The campaign a clone is made from, with its version. Read as GET reads
+     * it: a public id given by a later GET would change the version.
+     *
      * @return array<string, mixed>
      */
-    private function clonePayload(int $id, array $payload): array
+    private function cloneSource(int $id): array
     {
         try {
-            $source = (array) parent::get($id)['data'];
+            return (array) $this->get($id)['data'];
         } catch (\Api\V3\Exception\NotFoundException) {
             // Named, so a client can tell it from a server without this route.
             throw new \Api\V3\Exception\NotFoundException("Campaign $id not found");
+        }
+    }
+
+    /**
+     * The create body of $source's clone.
+     *
+     * @param array<string, mixed> $source
+     * @param array<array-key, mixed> $payload the request's body
+     * @return array<string, mixed>
+     */
+    private function clonePayload(array $source, array $payload): array
+    {
+        if (array_key_exists('source_version', $payload) && $payload['source_version'] !== $source['version']) {
+            throw (new \Api\V3\Exception\ConflictException(
+                "Campaign {$source['aff_campaign_id']} changed after this clone was previewed; nothing was created",
+                [
+                    'campaign_id' => (int) $source['aff_campaign_id'],
+                    'source_version' => $payload['source_version'],
+                    'current_version' => $source['version'],
+                    'diff_hint' => 'Preview the clone again (dry_run=1) and send that source_version, or stage it again.',
+                ]
+            ))->coded(\Api\V3\ErrorCode::VERSION_CONFLICT);
         }
         $copied = [...array_keys($this->fields()), ...$this->handledKeys()];
         $body = array_intersect_key($source, array_flip(array_diff($copied, array_diff($this->readOnlyKeys(), $this->handledKeys()))));
