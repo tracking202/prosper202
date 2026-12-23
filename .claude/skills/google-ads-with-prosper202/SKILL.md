@@ -124,7 +124,8 @@ there is nothing to join and no Google quota is spent.
   `segments.date BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'`,
   `metrics.cost_micros > 0`.
 - Join `c1` = `campaign.id`. ROAS is Prosper202's income over Google's cost;
-  profit is the difference. A Google campaign with cost and no Prosper202
+  profit is the difference. A row with `other_currencies` has neither: its
+  `total_income` leaves those sales out (section 5). A Google campaign with cost and no Prosper202
   row sent no tracked clicks: list it, do not read it as zero revenue.
 - Without `c1`: the per-click join (below) over a few days, or say that
   setting `c1={campaignid}` is what makes this one query.
@@ -244,6 +245,11 @@ so show what it would record and wait for their yes.
   a string: divide by 1,000,000. Prosper202 answers money as numbers in the
   account's currency (`report_summary` names it). If the two currencies
   differ, say so and do not add or divide across them.
+- **Sales in several currencies:** `total_income` is only the money in the
+  row's `currency`. `other_currencies`, when it is not empty, lists what was
+  earned in others, not converted, and `total_net`, `roi` and `epc` are then
+  null: unknown, not a loss. Give each amount apart, work out no ROAS or
+  profit for that row, and never list it as spending without return.
 - **Days:** Google's `segments.date` is the customer's time zone;
   Prosper202's periods and timeseries are the account's (`timezone` on a
   timeseries answer). When they differ, a day is not the same day on both

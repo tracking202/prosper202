@@ -462,12 +462,13 @@ final class Connection
      * @template T
      * @param callable(): T $fn
      * @param bool $consistentRead Use a read-only repeatable snapshot for this transaction.
+     * @param bool $ownTables With $consistentRead: not read-only, for reads that write to temporary tables of their own.
      * @return T
      * @throws LogicException inside another transaction on this connection
      * @throws Throwable re-throws whatever the callback threw after rollback
      * @throws QueryException when the rollback itself fails
      */
-    public function transaction(callable $fn, bool $consistentRead = false): mixed
+    public function transaction(callable $fn, bool $consistentRead = false, bool $ownTables = false): mixed
     {
         $this->refuseAfterFailedRollback();
         if ($this->inTransaction()) {
@@ -478,7 +479,7 @@ final class Connection
             );
         }
         if ($consistentRead) {
-            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ' . ($ownTables ? '' : ', READ ONLY'));
             if ($configured === false) {
                 throw $this->boundaryFailed('Unable to configure a consistent read transaction');
             }
@@ -523,6 +524,22 @@ final class Connection
                 }
             }
         }
+    }
+
+    /**
+     * Run $fn's reads against one snapshot, so what one statement read still
+     * holds for the next: in the transaction the caller holds here, or in
+     * one of its own. $fn writes nothing but temporary tables: a report on
+     * the spend ledger makes some (LedgerCost::stage()), which the server
+     * refuses in a read-only transaction.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public function atOneMoment(callable $fn): mixed
+    {
+        return $this->inTransaction() ? $fn() : $this->transaction($fn, consistentRead: true, ownTables: true);
     }
 
     /**

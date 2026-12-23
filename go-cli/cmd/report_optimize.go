@@ -376,6 +376,15 @@ var reportBreakevenCmd = &cobra.Command{
 		if resp.Offset != nil {
 			page["offset"] = *resp.Offset
 		}
+		var money map[string]interface{}
+		if err := json.Unmarshal(data, &money); err != nil {
+			return fmt.Errorf("parsing the breakdown: %w", err)
+		}
+		for _, f := range []string{summaryCurrencyField, summaryOtherCurrenciesField} {
+			if v, ok := money[f]; ok {
+				page[f] = v
+			}
+		}
 		out, err := pageJSON(rows, page)
 		if err != nil {
 			return withHint(err, "%s", breakdownFiguresHint)
@@ -1023,7 +1032,9 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					}
 				}
 				var check *starterCheck
-				check, notes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				var checkNotes []string
+				check, checkNotes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				notes = append(notes, checkNotes...)
 				if check != nil {
 					check.payout = payoutFlag
 					if check.salesModel != "" {
@@ -1247,8 +1258,8 @@ func init() {
 		"A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off: the\n" +
 		"attribution report is account-wide.\n" +
 		"On a server that can't page the attribution report, rows past the first page are marked attribution_checked:\n" +
-		"false, and so are rows whose first-touch revenue is partly in another currency: nothing converts it, so their ROI\n" +
-		"is not known (--payout judges them). --no-attribution-check turns it off.\n\n" +
+		"false, and so are rows whose credited revenue is not all in one money (dollars and euros, say): nothing converts\n" +
+		"it, so the first-touch ROI is not known (--payout judges them). --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +

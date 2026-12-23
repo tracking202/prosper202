@@ -48,7 +48,7 @@ This file captures the API paths and payload/query expectations used by upcoming
 - `campaign list --with-stats [--period p | --days n] [--min-clicks n]`
   - the usual `GET /api/v3/campaigns` (one page, or every page with `--all`/`--url-contains`/`--min-clicks`)
   - then `GET /api/v3/reports/breakdown?breakdown=campaign` with `period` (default `last30`) or `time_from`/`time_to`, as `analytics` sends them; `limit=500` and increasing `offset` until a short page (the server caps at 500 and returns no pagination block); never filtered by network
-  - rows merged by `aff_campaign_id` = breakdown `id`: `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net`, `0` when absent
+  - rows merged by `aff_campaign_id` = breakdown `id`: `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net`, `0` when absent; `total_net` stays null, with `other_currencies`, for a campaign that also earned in another currency
   - a 403 on the breakdown is hinted with the `reports:read` scope
 - `campaign replace-url`
   - paginated `GET /api/v3/campaigns` (with `filter[aff_network_id]` when `--aff-network-id` is set)
@@ -111,7 +111,7 @@ This file captures the API paths and payload/query expectations used by upcoming
 - `analytics --split-at <YYYY-MM-DD|unix>`
   - the window resolved client-side to inclusive unix bounds: `--days N` (now minus N×24 hours), `--time-from`/`--time-to` (end defaults to now); default `--days 90`; every `--period` refused: each starts at the account's midnight (`lastN` included: today and the N whole days before it), which the CLI cannot see, and `alltime` has no start
   - two paged `GET /api/v3/reports/breakdown` reads, `time_from=start&time_to=split-1` then `time_from=split&time_to=end` (never `period`, `sort` or the caller's `limit`/`offset`), each with `limit=500` and increasing `offset` until a short page, plus the report filters
-  - rows merged by breakdown `id`; sort, `--limit` and `--offset` applied client-side to the merged rows
+  - rows merged by breakdown `id`; sort, `--limit` and `--offset` applied client-side to the merged rows; a row with `other_currencies` on a side has null revenue changes and sorts after the others by revenue
   - no request when the split, window or sort flags are invalid
 - `search <words...>` and `commands [command...]`
   - no requests: both read the CLI's own command tree

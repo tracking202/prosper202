@@ -240,7 +240,7 @@ final class FacebookPixelAssistantScript
         }
 
         $since = (intdiv($now, 3600) - self::EPV_DAYS * 24) * 3600;
-        $read = static function () use ($conn, $userId, $ppcAccountId, $since, $currency): string {
+        $read = static fn (): string => $conn->atOneMoment(static function () use ($conn, $userId, $ppcAccountId, $since, $currency): string {
             $others = ClickCurrencies::forReport($conn, $userId, $currency, $since, null);
             $stmt = $conn->prepareRead(
                 'SELECT SUM(de.income) AS income, SUM(de.click_out) AS click_out' . $others?->columns() . '
@@ -256,7 +256,7 @@ final class FacebookPixelAssistantScript
             $income = is_numeric($row['income'] ?? null) ? (float) $row['income'] : 0.0;
 
             return $out > 0 ? number_format($income / $out, 2, '.', '') : '0.00';
-        };
+        });
         $epv = $cache === null ? $read() : $cache('p202-fbpa-epv-' . $userId . '-' . $ppcAccountId . '-' . $since . '-' . $currency, $read);
         if (!is_string($epv) || !is_numeric($epv) || (float) $epv <= 0) {
             return [];

@@ -92,6 +92,20 @@ final class OfferProfile
     public static function compute(mysqli $db, int $userId, int $now): array
     {
         self::$readFailed = null;
+        try {
+            // One snapshot: a sale in a new currency between two reads would be added as the account's money.
+            return (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => self::read($db, $userId, $now));
+        } catch (\Throwable $e) {
+            $out = self::read($db, $userId, $now);
+            self::$readFailed ??= $e->getMessage();
+
+            return $out;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private static function read(mysqli $db, int $userId, int $now): array
+    {
         $since = $now - 30 * 86400;
         $out = [
             'clicks_30d'=>0,'conversions_30d'=>0,'income_30d'=>0.0,'cost_30d'=>0.0,'net_30d'=>0.0,
