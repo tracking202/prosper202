@@ -66,11 +66,11 @@ final class CarriedValues
             // Read by user_currency_click_time, as ClickCurrencies reads the counted rows.
             $code = self::nameOf('p.currency', $others);
             $in = implode(', ', array_fill(0, count($others), '?'));
-            $newest = "p.superseded_reason = 'pre_ledger' AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs n"
-                . ' WHERE n.user_id = p.user_id AND n.click_id = p.click_id'
-                . " AND (n.superseded_reason IS NULL OR n.superseded_reason <> 'pre_ledger' OR n.conv_id > p.conv_id))";
+            // An outer join, not NOT EXISTS: MariaDB answers that by reading every account's ledger once.
+            $newer = ' LEFT JOIN 202_conversion_logs n ON n.click_id = p.click_id AND n.user_id = p.user_id'
+                . " AND (n.superseded_reason IS NULL OR n.superseded_reason <> 'pre_ledger' OR n.conv_id > p.conv_id)";
             $part = "SELECT p.click_id, $code[0] AS carried FROM 202_conversion_logs p";
-            $where = " WHERE p.user_id = ? AND p.currency IN ($in) AND $newest";
+            $where = "$newer WHERE p.user_id = ? AND p.currency IN ($in) AND p.superseded_reason = 'pre_ledger' AND n.conv_id IS NULL";
             $upTo = $to === null ? '' : ' AND p.click_time <= ?';
             $parts[] = $part . $where . $upTo . ($from === null ? '' : ' AND p.click_time >= ?');
             array_push($binds, ...$code[1], ...[$userId, ...$others], ...($to === null ? [] : [$to]), ...($from === null ? [] : [$from]));
@@ -95,7 +95,7 @@ final class CarriedValues
             if (in_array($span['currency'], $own, true)) {
                 continue;
             }
-            $at = ['1 = 1'];
+            $at = [];
             $times = [];
             foreach (['>=' => $span['from'], '<=' => $span['to']] as $sign => $time) {
                 if ($time !== null) {
@@ -103,7 +103,7 @@ final class CarriedValues
                     $times[] = $time;
                 }
             }
-            $at = implode(' AND ', $at);
+            $at = $at === [] ? '1 = 1' : implode(' AND ', $at);
             $case .= ' WHEN ' . str_replace('%s', 'MAX(d.click_time)', $at) . " THEN '" . self::name($span['currency']) . "'";
             $range[] = '(' . str_replace('%s', 'd.click_time', $at) . ')';
             array_push($caseBinds, ...$times);
@@ -111,8 +111,8 @@ final class CarriedValues
         }
         if ($range !== []) {
             $parts[] = "SELECT d.click_id, CASE$case END AS carried FROM 202_dataengine d"
-                . ' WHERE d.user_id = ? AND d.leads > 0 AND (' . implode(' OR ', $range) . ')'
-                . ' AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs m WHERE m.user_id = d.user_id AND m.click_id = d.click_id)'
+                . ' LEFT JOIN 202_conversion_logs m ON m.click_id = d.click_id AND m.user_id = d.user_id'
+                . ' WHERE d.user_id = ? AND d.leads > 0 AND (' . implode(' OR ', $range) . ') AND m.conv_id IS NULL'
                 . ' GROUP BY d.click_id';
             array_push($binds, ...$caseBinds, ...[$userId], ...$rangeBinds);
             $types .= str_repeat('i', count($caseBinds) + 1 + count($rangeBinds));

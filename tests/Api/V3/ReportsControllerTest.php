@@ -1104,6 +1104,7 @@ final class ReportsControllerTest extends TestCase
     {
         return str_starts_with($sql, 'SELECT user_account_currency FROM 202_users_pref')
             || str_starts_with($sql, 'SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY')
+            || str_starts_with($sql, 'SELECT changed_at, from_currency FROM 202_currency_changes')
             || str_starts_with($sql, 'SELECT cl.currency, SUM(');
     }
 

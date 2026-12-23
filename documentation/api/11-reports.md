@@ -1993,6 +1993,10 @@ From 1.9.82 amounts in different currencies are never added together:
 - Clicks, click-throughs, leads and cost are counted once, in the row itself.
   `total_leads` includes the clicks whose sale was in another currency, so do
   not add `conversions` to it.
+- Income from before the conversion ledger is under the currency its
+  conversion's row records, or, where no row was left, the one the account
+  counted in at the click (`null` while the account holds conversions that
+  recorded none).
 - The list covers the clicks the report's filters select. Before 1.9.82 it was
   the account's for the period, and the totals added the amounts as recorded.
 

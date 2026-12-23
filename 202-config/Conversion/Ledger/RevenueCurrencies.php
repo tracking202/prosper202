@@ -70,7 +70,7 @@ final class RevenueCurrencies
                     $values[] = $time;
                 }
             }
-            $rows = self::carriedRows($conn, $carried, $in, $values, str_repeat('i', count($values)));
+            $rows = self::carriedRows($conn, $userId, $carried, $in, $values, str_repeat('i', count($values)));
         }
         if ($currencies === []) {
             return self::fromRows($rows);
@@ -122,7 +122,7 @@ final class RevenueCurrencies
             throw new \InvalidArgumentException('A report\'s rows are selected by its account at least');
         }
         [$currencies, $carried] = self::otherThan($conn, $userId, $accountCurrency, null, null);
-        $rows = $carried === null ? [] : self::carriedRows($conn, $carried, $where, $binds, $types);
+        $rows = $carried === null ? [] : self::carriedRows($conn, $userId, $carried, $where, $binds, $types);
         if ($currencies === []) {
             return self::fromRows($rows);
         }
@@ -163,14 +163,14 @@ final class RevenueCurrencies
      * @param list<int|string> $binds
      * @return list<array<string, mixed>> currency, conversions, amount
      */
-    private static function carriedRows(Connection $conn, CarriedValues $carried, array $where, array $binds, string $types): array
+    private static function carriedRows(Connection $conn, int $userId, CarriedValues $carried, array $where, array $binds, string $types): array
     {
         $stmt = $conn->prepareRead(
             'SELECT cv.carried AS currency, SUM(de.leads) AS conversions, SUM(de.income) AS amount'
-            . " FROM ({$carried->sql}) cv INNER JOIN 202_dataengine de ON de.click_id = cv.click_id"
+            . " FROM ({$carried->sql}) cv INNER JOIN 202_dataengine de ON de.click_id = cv.click_id AND de.user_id = ?"
             . ' WHERE de.leads > 0 AND ' . implode(' AND ', $where) . ' GROUP BY cv.carried'
         );
-        $conn->bind($stmt, $carried->types . $types, [...$carried->binds, ...$binds]);
+        $conn->bind($stmt, $carried->types . 'i' . $types, [...$carried->binds, $userId, ...$binds]);
 
         return $conn->fetchAll($stmt);
     }
