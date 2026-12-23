@@ -76,6 +76,8 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
             'a price test verifies the unit and reconciles each click to its counted ledger rows'
                 . ' before publishing amounts or modeling refunds',
         ],
+        '202-config/Referral/EventLedger.php' => [self::ROW, 'the event ledger\'s record holds the amount with the row\'s currency'],
+        'api/v3/Controllers/ReferralController.php' => [self::ROW, 'a click\'s conversions are answered with their currency'],
         '202-config/Attribution/AttributionReports.php' => [self::TOTALS, 'multi-touch credit adds conversions\' amounts across clicks, in the account\'s currency as its reports label them'],
         '202-config/Attribution/AttributionWorker.php' => [self::TOTALS, 'splits one conversion\'s amount into credits, which the attribution reports add'],
         '202-config/Ltv/MysqlRecommendationRepository.php' => [self::TOTALS, 'reads whether a customer bought (an amount of 0 or more), not how much'],

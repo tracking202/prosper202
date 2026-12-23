@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion\PostbackAuth;
 
 use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRef;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
@@ -93,7 +94,7 @@ final class PostbackAuthReadiness
                 'conversion_id' => $row['conversion_id'] === null ? null : (int) $row['conversion_id'],
                 'acip' => in_array($row['endpoint'], ['pb', 'px'], true) ? ClickId::parse($fields['acip'] ?? null) : null,
                 'click_id' => $row['click_id'] !== null ? (int) $row['click_id']
-                    : (ClickId::parse($fields['subid'] ?? null) ?? ClickId::parse($fields['sid'] ?? null)),
+                    : (ClickRef::plain($fields['subid'] ?? null) ?? ClickRef::plain($fields['sid'] ?? null)),
                 // A blank subid (an unfilled macro) names nothing to go by.
                 'subid' => is_string($fields['subid'] ?? null) && trim($fields['subid']) !== '' && $fields['subid'] !== Redactor::REDACTED
                     ? $fields['subid'] : null,

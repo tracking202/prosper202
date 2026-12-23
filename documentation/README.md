@@ -51,6 +51,8 @@
 - [Review plans: scheduled report checks with action points](api/32-review-plans.md)
 - [Learning: values learned from the account's own data, and the expert defaults they replaced](api/33-learning.md)
 - [Extensions: install, run and remove other publishers' services](api/34-extensions.md)
+- [Agent journal: what agents proposed, changed and tried](api/37-agent-journal.md)
+- [Referral: signed tokens, claims, merchants' receipts and the event ledger](api/36-referral.md)
 - [Rotators](api/12-rotators.md)
 - [Attribution](api/13-attribution.md)
 - [LTV: customers, revenue, subscriptions, products, custom fields, companies, webhooks](api/20-ltv.md)
@@ -121,6 +123,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Offline conversions for Google Ads and Microsoft Advertising](features/offline-conversions.md) — the import files, which conversions they send, and fetch URLs the platforms read on a schedule
 - [Destinations: conversions to your ad platforms, from your server](features/destinations.md) — GA4 Measurement Protocol and Google Ads click conversions (developer token and OAuth client setup), the delivery log, privacy and hashed data, test fires
 - [ChatGPT Ads: from your first ad to conversions and real cost](features/chatgpt-ads.md) — the ChatGPT Ads traffic source and tracking template, connecting the ad account, sending conversions to OpenAI, pulling what OpenAI billed into your reports, and pausing campaigns
+- [Referral tokens, claims and receipts: specification v1](features/referral-spec-v1.md) — the formats, the signing input and the test vectors, for anyone who checks a token or signs a receipt
 - [Shared benchmarks](features/shared-benchmarks.md) — opting in per tool, exactly what is sent and when, the privacy settings, the sent log, and deleting what was shared
 - [Measurement rewrite plan](features/measurement-rewrite-plan.md) — app measurement (iOS and Android), goals, the conversion ledger and multi-touch attribution: the design, what was built, and the release gate
 

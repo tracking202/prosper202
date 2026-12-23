@@ -965,6 +965,8 @@ function p202ClickUrlTokens(string $clickId, array $click): array
 
     return [
         'subid' => $clickId,
+        // The referral token is placed before this (LinkTokens); a click with none sends its bare id.
+        't202ref' => $clickId,
         't202kw' => $text('keyword'),
         't202pubid' => $text('t202pubid'),
         'c1' => $text('c1'),
@@ -1010,6 +1012,19 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
     return replaceTokens($url, p202ClickUrlTokens($clickId, $click), 1);
 }
 
+/** The URL with the click's referral token wherever the account's links carry one (LinkTokens). */
+function p202FillReferralToken(mysqli $db, string $url, string $clickId, int $ownerId): string
+{
+    $id = \Prosper202\Click\ClickId::parse($clickId);
+
+    return $id === null ? $url : \Prosper202\Referral\LinkTokens::forStoredClick(
+        \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+        $url,
+        $ownerId,
+        $id
+    );
+}
+
 /**
  * Fill a URL's [[tokens]] from the click's rows, read back by its id: for an
  * endpoint that has written them (rtr.php inside its writer, a landing page's
@@ -1023,11 +1038,12 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
  */
 function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 {
+    $url = p202FillReferralToken($db, (string) $url, (string) $click_id, $ownerId);
     // The tokens no click row is needed for first, so a URL that asks for
     // nothing else (the common [[subid]]) is filled without the read below.
     $url = replaceTokens($url, array_intersect_key(
         p202ClickUrlTokens((string) $click_id, []),
-        array_flip(['subid', 'timestamp', 'random', 'referer'])
+        array_flip(['subid', 't202ref', 'timestamp', 'random', 'referer'])
     ));
     if (!preg_match('/\[\[(.*)\]\]/', (string) $url)) {
         return $url;

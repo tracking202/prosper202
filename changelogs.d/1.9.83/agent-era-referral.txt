@@ -1,0 +1,9 @@
+-- New: Referral tokens. Put `[[t202ref]]` in a campaign URL, or set `emit_token` (`p202 referral settings set --emit-token=true`) to have `[[subid]]` fill it in: the install's id, the click id and the start of a hash of the click's record, at most 40 characters. Off until an account turns it on; a bare click id works everywhere it did, and postbacks, pixels, payment notifications, uploads, imports and the API take either.
+app: New: `[[t202ref]]` puts a referral token on your links: the click id with proof of what the click was. Off until you use it.
+-- New: The event ledger. The cron job chains a hash of every click's and conversion's record (campaign, source, cost, payout, bot verdict; no visitor data) and signs the head every few minutes. `p202 referral ledger verify` names any entry changed, removed or put in. Heads can be sent to a witness, which is a setting with no default. On by default; `ledger_enabled` turns it off.
+app: New: An event ledger that shows if a recorded click or conversion was changed afterwards.
+-- New: Referral claims (`POST /referral/claims`), a signed list of the clicks sent to one merchant in a period, and a public endpoint (`/tracking202/static/receipt.php`) where a merchant files its signed receipt or acknowledgement against a click. Neither records a conversion.
+app: New: Sign a claim of the clicks you sent a merchant, and take signed receipts back.
+-- New: A key registry that answers a referrer's domain and keys by its id. An install can serve one (`registry_open`) or ask one (`registry_url`); both are off by default.
+-- New: The agent journal (`/reports/journal`, `p202 journal`, MCP `journal_*`): what an agent proposed, changed and is trying, with status, date, tags and revenue that stays provisional for 30 days, found by word or field and exportable.
+app: New: A journal where your AI agent keeps what it proposed, changed and tried.

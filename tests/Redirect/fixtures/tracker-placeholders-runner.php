@@ -54,6 +54,12 @@ $db = eval(<<<'PHP'
         exit;
     }
 
+    // The account's links carry no referral token (ReferralFlowIntegrationTest has one that does).
+    function p202FillReferralToken($db, string $url, string $clickId, int $ownerId): string
+    {
+        return $url;
+    }
+
     function p202ProvenInstallToken($clickId): string
     {
         return 'token-' . $clickId;

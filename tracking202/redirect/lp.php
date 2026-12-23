@@ -32,7 +32,7 @@ if ($usedCachedRedirect==true) {
 			$getUrl = $memcache->get(md5('lp_'.$lpip.systemHash()));
 			if ($getUrl) {
 
-				$new_url = str_replace("[[subid]]", "p202", $getUrl);
+				$new_url = str_replace(["[[subid]]", "[[t202ref]]"], "p202", $getUrl);
 				// No click is recorded: the install token expands empty (plan §5.1).
 				$new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
 

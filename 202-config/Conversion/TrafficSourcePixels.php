@@ -67,7 +67,7 @@ final class TrafficSourcePixels
         'ttclid' => ['ttclid'], 'msclkid' => ['msclkid'], 'fbclid' => ['fbclid'], 'oppref' => ['oppref'],
         'utm_source' => ['utm_source'], 'utm_medium' => ['utm_medium'], 'utm_campaign' => ['utm_campaign'],
         'utm_term' => ['utm_term'], 'utm_content' => ['utm_content'],
-        'subid' => ['subid'], 't202kw' => ['t202kw'], 'payout' => ['payout'], 'random' => ['random'],
+        'subid' => ['subid'], 't202ref' => ['t202ref'], 't202kw' => ['t202kw'], 'payout' => ['payout'], 'random' => ['random'],
         'cpc' => ['cpc'], 'cpc2' => ['cpc2'], 'cpa' => ['cpa'], 'timestamp' => ['timestamp'],
         'country' => ['country'], 'country_code' => ['country_code'], 'region' => ['region'], 'city' => ['city'],
         'referer' => ['referer', 'referrer'], 'sourceid' => ['sourceid'],

@@ -118,6 +118,14 @@ final class AuditTables
         '202_subscriptions' => ['ltv-subscriptions', 'subscription_id', self::DATA],
         '202_engagement_events' => ['ltv-engagement', 'engagement_id', self::DATA],
         '202_privacy_requests' => ['data-subject-requests', 'request_id', self::DATA],
+        '202_agent_journal' => ['agent-journal', 'entry_id', self::DATA],
+        '202_referral_settings' => ['referral-settings', 'user_id', self::SETUP],
+        '202_referral_install' => ['referral-install', null, self::SETUP],
+        '202_referral_keys' => ['referral-keys', 'key_no', self::DATA],
+        '202_referral_claims' => ['referral-claims', 'claim_id', self::DATA],
+        '202_referral_documents' => ['referral-documents', 'document_id', self::DATA],
+        '202_referral_registry' => ['referral-registry', 'referrer_id', self::DATA],
+        '202_ledger_state' => ['event-ledger', null, self::DATA],
     ];
 
     /** Tables whose AUTO_INCREMENT is not the id ENTITIES names, which is their parent's. */
@@ -164,6 +172,10 @@ final class AuditTables
         '202_review_plan_runs' => self::RECORDS_OF_IT,
         '202_consent_records' => self::RECORDS_OF_IT,
         '202_consent_notices' => self::RECORDS_OF_IT,
+
+        '202_ledger_records' => self::RECORDS_OF_IT,
+        '202_ledger_entries' => self::RECORDS_OF_IT,
+        '202_ledger_checkpoints' => self::RECORDS_OF_IT,
 
         '202_cronjobs' => self::QUEUE,
         '202_ip_retention' => self::QUEUE,
@@ -289,6 +301,7 @@ final class AuditTables
         '202_site_domains' => self::LOOKUP,
         '202_site_urls' => self::LOOKUP,
         '202_permissions' => self::LOOKUP,
+        '202_referral_merchant_keys' => self::LOOKUP,
         '202_bot202_facebook_pixel_content_type' => self::LOOKUP,
         '202_bot202_facebook_pixel_click_events' => self::LOOKUP,
 

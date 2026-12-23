@@ -317,6 +317,12 @@ class CapabilitiesController
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
+                    // /reports/journal: proposals, applied changes and
+                    // experiments agents write and look up.
+                    'agent_journal' => true,
+                    // /referral: signed tokens on links, claims, merchants'
+                    // receipts and the hash-chained event ledger.
+                    'referral' => true,
                     // /learning: values learned from the account's own data in
                     // place of expert defaults; refresh, hold and release.
                     'learning' => true,

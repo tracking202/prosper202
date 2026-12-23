@@ -101,7 +101,7 @@ final class LinkAssistant
 
     /**
      * What the assistant suggests for $url, or null: an unknown link, or one
-     * that already carries [[subid]] (the user placed it).
+     * that already carries [[subid]] or [[t202ref]] (the user placed it).
      *
      * action is add (the parameter is missing), fill (it is there, empty) or
      * replace (it holds `previous`, which the suggestion would overwrite).
@@ -111,7 +111,7 @@ final class LinkAssistant
     public static function suggest(string $url): ?array
     {
         $url = trim($url);
-        if ($url === '' || stripos($url, self::TOKEN) !== false) {
+        if ($url === '' || stripos($url, self::TOKEN) !== false || stripos($url, '[[t202ref]]') !== false) {
             return null;
         }
         foreach (self::NETWORKS as $network) {

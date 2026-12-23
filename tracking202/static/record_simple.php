@@ -394,7 +394,26 @@ if ($cloaking_on === true) {
 $redirect_site_url = $rsParallelClick === null ? rotateTrackerUrl($db, $tracker_row) : '';
 // The click's rows are written below, so its URL's tokens come from the values
 // in hand: read back, they are not there yet.
-$redirect_site_url = replaceClickPlaceholders($redirect_site_url, (string) $click_id, [
+// The referral token, committed to the values the click is recorded with.
+$rsReferral = \Prosper202\Referral\LinkTokens::forNewClick(
+    $conn,
+    (string) $redirect_site_url,
+    (int) $mysql['user_id'],
+    (int) $click_id,
+    static fn (): \Prosper202\Referral\ClickCommitment => \Prosper202\Referral\ClickCommitment::click(
+        (int) $click_id,
+        (int) $mysql['user_id'],
+        (int) $mysql['click_time'],
+        (int) $mysql['aff_campaign_id'],
+        (int) $mysql['ppc_account_id'],
+        (int) $mysql['landing_page_id'],
+        number_format((float) $mysql['click_cpc'], 5, '.', ''),
+        number_format((float) $mysql['click_payout'], 5, '.', ''),
+        $clickIsBot,
+        $mysql['click_filtered'] === '1'
+    )
+);
+$redirect_site_url = replaceClickPlaceholders($rsReferral['url'], (string) $click_id, [
     'keyword' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedKeyword($keyword),
     't202pubid' => $rsPublisher['public_id'] ?? $user_row['user_public_publisher_id'] ?? '',
     // As stored: a value past the columns' 350 bytes is sent as cut.
@@ -469,6 +488,7 @@ if ($rsParallelClick !== null) {
     } catch (\Throwable $rsWriteError) {
         record_mysql_error($db, 'recording click ' . $click_id, $rsWriteError->getMessage());
     }
+    \Prosper202\Referral\LinkTokens::store($conn, (int) $mysql['user_id'], (int) $click_id, $rsReferral['made']);
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $rsParallelLock);
 

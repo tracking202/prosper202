@@ -111,6 +111,8 @@ final class ClickRetention
         '202_click_openai_refs',
         '202_click_request_flags',
         '202_click_latest_visits',
+        // The records behind the event ledger's commitments; the chain itself names no click.
+        '202_ledger_records',
         '202_clicks',
     ];
 
@@ -142,6 +144,7 @@ final class ClickRetention
         '202_inbound_log' => 'the inbound log names the click a request asked for, which may never have existed; it is pruned to its own bound',
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
         '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
+        '202_referral_documents' => 'merchant-signed receipts: evidence of a sale, kept as its conversion is; no buyer data',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
 

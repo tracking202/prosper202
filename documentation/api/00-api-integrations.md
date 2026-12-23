@@ -740,6 +740,8 @@ checked: put it where only the server's user can write.
 | Review Plans | Saved report checks with action points, run on a schedule and on request (delete with `?dry_run=1`) | [Review Plans](32-review-plans.md) |
 | Learning | Settings learned from the account's own data, used only where they beat the expert default on past results: list, refresh, hold, release | [Learning](33-learning.md) |
 | Extensions | Other publishers' services on the account: check, install, activate, configure, upgrade, roll back, uninstall (with `?dry_run=1`) | [Extensions](34-extensions.md) |
+| Agent Journal | What agents proposed, changed and tried: write, find by status, date or word, export (delete with `?dry_run=1`) | [Agent Journal](37-agent-journal.md) |
+| Referral | Signed tokens on links, claims, merchants' receipts, the hash-chained event ledger and the key registry | [Referral](36-referral.md) |
 | Spend Ledger | What each ad platform billed per ad per hour: write (with `?dry_run=1`) and read | [Spend Ledger](29-spend-ledger.md) |
 | Maxx | The landing page optimizer's sites and experiments: create, edit, publish, pause, read stats (with `?dry_run=1`) | [Maxx](31-maxx.md) |
 | Rotators | CRUD + nested rules, criteria, redirects | [Rotators](12-rotators.md) |

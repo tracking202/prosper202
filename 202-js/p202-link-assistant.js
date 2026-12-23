@@ -73,7 +73,7 @@
     function suggest(url, networks) {
         // PHP's trim() set, so both sides read the same link.
         url = String(url).replace(/^[ \n\r\t\v\0]+|[ \n\r\t\v\0]+$/g, '');
-        if (url === '' || url.toLowerCase().indexOf(TOKEN) !== -1) {
+        if (url === '' || /\[\[(?:subid|t202ref)\]\]/i.test(url)) {
             return null;
         }
         for (var i = 0; i < networks.length; i++) {

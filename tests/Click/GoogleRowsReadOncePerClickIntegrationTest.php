@@ -334,7 +334,7 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
     {
         require_once __DIR__ . '/../Config/fixtures/lift-function.php';
         $connect2 = __DIR__ . '/../../202-config/connect2.php';
-        foreach (['replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
+        foreach (['p202FillReferralToken', 'replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
             if (!function_exists($name)) {
                 eval(lift_function($connect2, $name));
             }

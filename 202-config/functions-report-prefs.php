@@ -262,6 +262,8 @@ function p202_report_prefs_from_query(array $query, array $names, array $groups 
                     $columns[$field['column']] = !empty($field['null_when_empty']) ? null : '';
                     break;
                 }
+                // A subid copied from a network's report may be this install's referral token.
+                $value = $name === 'subid' ? (string) (\Prosper202\Click\ClickRef::plain($value) ?? $value) : $value;
                 if (preg_match('/^[1-9]\d{0,18}$/', $value) !== 1 || (strlen($value) === 19 && strcmp($value, (string) PHP_INT_MAX) > 0) || (int) $value > $field['max']) {
                     $errors[$name] = $field['label'] . " '" . $value . "' is not one this report can filter by.";
                     break;

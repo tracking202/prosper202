@@ -327,6 +327,10 @@ function RunHourlyCronJob()
         // report and records the rows past its action points.
         RunReviewPlans();
 
+        // The key registry, when this install serves one: entries a day old
+        // are read again from their domains.
+        RefreshReferralRegistry();
+
         // Shared benchmarks: deletes the service could not be reached for,
         // asked again until it confirms them.
         RetrySharedBenchmarkDeletes();
@@ -523,6 +527,35 @@ function RunLearnedSettings(): void
         }
     } catch (\Throwable $e) {
         error_log('Learned settings failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The event ledger (Prosper202\Referral\EventLedger): records new clicks
+ * and conversions, chains them, and has the witness, when one is set, date
+ * the head. What a run leaves is the next minute's.
+ */
+function RunReferralLedger(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $keys = new \Prosper202\Referral\ReferralKeys($conn);
+        (new \Prosper202\Referral\EventLedger($conn, $keys))->run(time() + 20);
+        (new \Prosper202\Referral\Witness($conn))->submit(time());
+    } catch (\Throwable $e) {
+        error_log('Event ledger run failed, the next minute tries again: ' . $e->getMessage());
+    }
+}
+
+function RefreshReferralRegistry(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        if ((new \Prosper202\Referral\ReferralSettings($conn))->install()['registry_open']) {
+            (new \Prosper202\Referral\Registry($conn))->refresh(time(), time() + 60);
+        }
+    } catch (\Throwable $e) {
+        error_log('Key registry refresh failed: ' . $e->getMessage());
     }
 }
 
@@ -1149,6 +1182,8 @@ function RunSecondsCronjob()
         }
 
         SealAuditLog();
+
+        RunReferralLedger();
 
         // Process DataEngine tasks: two jobs, so the one that fails does not
         // keep the other from running.

@@ -6286,6 +6286,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
                 // Requests to export or delete one person's data (PrivacyRequests).
                 \Prosper202\Database\Tables\IdentityTables::privacyRequests(),
+                // Referral signing keys and the signed event ledger (Prosper202\Referral).
+                ...\Prosper202\Database\Tables\ReferralTables::getDefinitions(),
+                \Prosper202\Database\Tables\MiscTables::agentJournal(),
             ]) && $switches_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {

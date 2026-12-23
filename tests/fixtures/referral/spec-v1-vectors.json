@@ -1,0 +1,233 @@
+{
+  "about": "Test vectors for the referral token, claim and receipt formats, version 1. Private keys are Ed25519 seeds, for tests only.",
+  "seeds": {
+    "referrer_1": "c42eb387ea3d7bf2d9928d1e80bc618a1ce37db21c03d82783dedc8974b65e58",
+    "referrer_2": "a3da75299e2e4e9fb6f0890617f60fd141dc09a407eac27263b7a1f65e4844e1",
+    "merchant": "4ed34979183d48bd83ee7f0cda56b87aeb7d54f2abfa423b8b140dd0793af45a",
+    "witness": "eadfad599829e820d4da8867448d6cc82197274b64668e9b9a3a572ed38ba482",
+    "stranger": "81993b53ecfff0729c782776de2e2f1c7eba08d26a236fa31ed245c47f9db5e8"
+  },
+  "key_ids": {
+    "referrer_1": "904d406f3ca30fb8",
+    "referrer_2": "0f93d819319fec7a",
+    "merchant": "bc7deb5d1fe2d61a",
+    "witness": "03fa3d9a86339e7c"
+  },
+  "referrer_id": "0107c9304489",
+  "click": {
+    "record": "{\"v\":1,\"type\":\"click\",\"click\":940418,\"account\":1,\"at\":1792570000,\"campaign\":7,\"source\":3,\"landing_page\":0,\"cost\":\"0.25000\",\"payout\":\"40.00000\",\"bot\":false,\"filtered\":false}",
+    "nonce": "000102030405060708090a0b0c0d0e0f",
+    "commitment": "f9d7d6c2516d3cdf68cc24459af95b2c21e0d39b8eddba19ad0003fc594d7c8a",
+    "token": "0107c9304489-940418-f9d7d6c2516d3cd"
+  },
+  "conversion": {
+    "record": "{\"v\":1,\"type\":\"conversion\",\"conversion\":5012,\"click\":940418,\"account\":1,\"at\":1792573320,\"campaign\":7,\"amount\":\"40.00000\",\"currency\":\"USD\",\"payable\":true,\"source\":\"postback\",\"reverses\":null}",
+    "nonce": "101112131415161718191a1b1c1d1e1f",
+    "commitment": "bef538bcd46a79c294c0f14479d10b3b7dcc0d96a6d9ef1b6be2b802fe23ebb7"
+  },
+  "order": {
+    "merchant": "shop.example",
+    "number": "1001",
+    "hash": "b6bd54463253c4b3a66872ea4b5d0b35b4d9f8137d783cc8df6ba7cdecd3812a"
+  },
+  "ledger": [
+    {
+      "seq": 1,
+      "kind": "click",
+      "sealed_at": 1792570301,
+      "commitment": "f9d7d6c2516d3cdf68cc24459af95b2c21e0d39b8eddba19ad0003fc594d7c8a",
+      "entry_hash": "a0ec45a956116661899bc75a7e0e7b646490c61b3a4f312c1ab714538de8bcc5"
+    },
+    {
+      "seq": 2,
+      "kind": "conversion",
+      "sealed_at": 1792573381,
+      "commitment": "bef538bcd46a79c294c0f14479d10b3b7dcc0d96a6d9ef1b6be2b802fe23ebb7",
+      "entry_hash": "4e6fb742092182cd62e1af2ca3455a4c87cb867b27c873151faf39b6d0000932"
+    }
+  ],
+  "referrer_keys": {
+    "v": 1,
+    "referrer": "0107c9304489",
+    "receipt_endpoint": "https://track.example/tracking202/static/receipt.php",
+    "keys": [
+      {
+        "id": "904d406f3ca30fb8",
+        "alg": "Ed25519",
+        "public": "ZGrE05vJKz0ptjb088fc8/KXu/bR/LBU2vIL5zCP8i0=",
+        "from": 1792000000,
+        "until": 1792600000,
+        "revoked": false,
+        "handover": null
+      },
+      {
+        "id": "0f93d819319fec7a",
+        "alg": "Ed25519",
+        "public": "rZF3QpvrlHM3hxAX2nZQ4zHQMN87PWveYg9lcxfTnF4=",
+        "from": 1792600000,
+        "until": null,
+        "revoked": false,
+        "handover": {
+          "payloadType": "application/vnd.prosper202.key-handover.v1+json",
+          "payload": "eyJ2IjoxLCJpZCI6IjBmOTNkODE5MzE5ZmVjN2EiLCJwdWJsaWMiOiJyWkYzUXB2cmxITTNoeEFYMm5aUTR6SFFNTjg3UFd2ZVlnOWxjeGZUbkY0PSIsImZyb20iOjE3OTI2MDAwMDB9",
+          "signatures": [
+            {
+              "keyid": "904d406f3ca30fb8",
+              "sig": "/0lHN2wiZgRNCG+aUGKgM1R8pKuzSP+fdvt309zKR1Li705A4eXUW94a6CCiyAolSpWSe+K3aeVSzs0Ac1LdDA=="
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "referrer_keys_first_revoked": {
+    "v": 1,
+    "referrer": "0107c9304489",
+    "receipt_endpoint": "https://track.example/tracking202/static/receipt.php",
+    "keys": [
+      {
+        "id": "904d406f3ca30fb8",
+        "alg": "Ed25519",
+        "public": "ZGrE05vJKz0ptjb088fc8/KXu/bR/LBU2vIL5zCP8i0=",
+        "from": 1792000000,
+        "until": 1792600000,
+        "revoked": true,
+        "handover": null
+      },
+      {
+        "id": "0f93d819319fec7a",
+        "alg": "Ed25519",
+        "public": "rZF3QpvrlHM3hxAX2nZQ4zHQMN87PWveYg9lcxfTnF4=",
+        "from": 1792600000,
+        "until": null,
+        "revoked": false,
+        "handover": {
+          "payloadType": "application/vnd.prosper202.key-handover.v1+json",
+          "payload": "eyJ2IjoxLCJpZCI6IjBmOTNkODE5MzE5ZmVjN2EiLCJwdWJsaWMiOiJyWkYzUXB2cmxITTNoeEFYMm5aUTR6SFFNTjg3UFd2ZVlnOWxjeGZUbkY0PSIsImZyb20iOjE3OTI2MDAwMDB9",
+          "signatures": [
+            {
+              "keyid": "904d406f3ca30fb8",
+              "sig": "/0lHN2wiZgRNCG+aUGKgM1R8pKuzSP+fdvt309zKR1Li705A4eXUW94a6CCiyAolSpWSe+K3aeVSzs0Ac1LdDA=="
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "merchant_keys": {
+    "v": 1,
+    "merchant": "shop.example",
+    "keys": [
+      {
+        "id": "bc7deb5d1fe2d61a",
+        "alg": "Ed25519",
+        "public": "EdODs9fWSKiUnlahMwvJxzVOKDMdNyKJHi8f9qkZGyI=",
+        "from": 1792000000,
+        "until": null,
+        "revoked": false,
+        "handover": null
+      }
+    ]
+  },
+  "claim": {
+    "payloadType": "application/vnd.prosper202.claim.v1+json",
+    "payload": "eyJ2IjoxLCJyZWZlcnJlciI6IjAxMDdjOTMwNDQ4OSIsIm1lcmNoYW50Ijoic2hvcC5leGFtcGxlIiwiZnJvbSI6MTc5MjU0MDgwMCwidG8iOjE3OTI2MjcxOTksImlzc3VlZF9hdCI6MTc5MjYzMDAwMCwiY2xpY2tzIjpbeyJjbGljayI6OTQwNDE4LCJhdCI6MTc5MjU3MDAwMCwiY29tbWl0bWVudCI6ImY5ZDdkNmMyNTE2ZDNjZGY2OGNjMjQ0NTlhZjk1YjJjMjFlMGQzOWI4ZWRkYmExOWFkMDAwM2ZjNTk0ZDdjOGEiLCJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIn1dfQ==",
+    "signatures": [
+      {
+        "keyid": "0f93d819319fec7a",
+        "sig": "TfqmtNpVg0MnR/SkpWaKuq3qheOKrD7EHoKy+qhJYQ7Kms4+JFxtKwG2HJl28flgMEVW9/cE4Q+4mDuYq8KbAg=="
+      }
+    ]
+  },
+  "claim_by_first_key": {
+    "payloadType": "application/vnd.prosper202.claim.v1+json",
+    "payload": "eyJ2IjoxLCJyZWZlcnJlciI6IjAxMDdjOTMwNDQ4OSIsIm1lcmNoYW50Ijoic2hvcC5leGFtcGxlIiwiZnJvbSI6MTc5MjU0MDgwMCwidG8iOjE3OTI2MjcxOTksImlzc3VlZF9hdCI6MTc5MjYzMDAwMCwiY2xpY2tzIjpbeyJjbGljayI6OTQwNDE4LCJhdCI6MTc5MjU3MDAwMCwiY29tbWl0bWVudCI6ImY5ZDdkNmMyNTE2ZDNjZGY2OGNjMjQ0NTlhZjk1YjJjMjFlMGQzOWI4ZWRkYmExOWFkMDAwM2ZjNTk0ZDdjOGEiLCJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIn1dfQ==",
+    "signatures": [
+      {
+        "keyid": "904d406f3ca30fb8",
+        "sig": "60kLUFV7dpS+M6pwBrwCGHCFdS8YE/9OCZhY2d6yDRczMU+5ytesvl+ziWpOdeTg2VGXZJmUGzxklxtRLmOrCw=="
+      }
+    ]
+  },
+  "ack": {
+    "payloadType": "application/vnd.prosper202.ack.v1+json",
+    "payload": "eyJ2IjoxLCJtZXJjaGFudCI6InNob3AuZXhhbXBsZSIsInRva2VuIjoiMDEwN2M5MzA0NDg5LTk0MDQxOC1mOWQ3ZDZjMjUxNmQzY2QiLCJzZWVuX2F0IjoxNzkyNTcwMDAzfQ==",
+    "signatures": [
+      {
+        "keyid": "bc7deb5d1fe2d61a",
+        "sig": "ygEi5NV67QS497CnIwKNVaohJUsDP1IIsnGYigaXI2gtFsKmWuBEWgHeppTizV0YJKju4Tys8wOj6E02LKlOCA=="
+      }
+    ]
+  },
+  "receipt": {
+    "payloadType": "application/vnd.prosper202.receipt.v1+json",
+    "payload": "eyJ2IjoxLCJtZXJjaGFudCI6InNob3AuZXhhbXBsZSIsIm9yZGVyIjoiYjZiZDU0NDYzMjUzYzRiM2E2Njg3MmVhNGI1ZDBiMzViNGQ5ZjgxMzdkNzgzY2M4ZGY2YmE3Y2RlY2QzODEyYSIsImFtb3VudCI6IjEyMC4wMCIsImN1cnJlbmN5IjoiVVNEIiwiY29tcGxldGVkX2F0IjoxNzkyNTczMzIwLCJjcmVkaXRlZCI6eyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwicnVsZSI6Imxhc3QtbGluayJ9LCJ0b3VjaGVzIjpbeyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwiYXQiOjE3OTI1NzAwMDN9LHsiYWdlbnQiOiJleGFtcGxlLWFnZW50IiwiYXQiOjE3OTI1NzAxMDB9XSwiYWdlbnQiOnsiZGVjbGFyZWQiOiJleGFtcGxlLWFnZW50IiwidmVyZGljdCI6Imh1bWFuLWRpcmVjdGVkLWFnZW50In0sIm5ldHdvcmtfY2xpY2tfaWQiOm51bGx9",
+    "signatures": [
+      {
+        "keyid": "bc7deb5d1fe2d61a",
+        "sig": "2c/J8yjEigMjkJd+Z8IelZXqbqyr87VOMeTNKlfycCznSY2wgBTtWuwcomCaiQ3PCXprAS7JJglWlHj+EOTLBA=="
+      }
+    ]
+  },
+  "checkpoint_text": "{\"payloadType\":\"application/vnd.prosper202.checkpoint.v1+json\",\"payload\":\"eyJ2IjoxLCJyZWZlcnJlciI6IjAxMDdjOTMwNDQ4OSIsInNlcSI6MiwiaGVhZCI6IjRlNmZiNzQyMDkyMTgyY2Q2MmUxYWYyY2EzNDU1YTRjODdjYjg2N2IyN2M4NzMxNTFmYWYzOWI2ZDAwMDA5MzIiLCJhdCI6MTc5MjU3MzQwMH0=\",\"signatures\":[{\"keyid\":\"0f93d819319fec7a\",\"sig\":\"JXKewNWS4iK7qc/Q3sxQR5aSL9qg1S+2t0Gp6fIK+5a3MM76H+NJ57GxaVHXqgkMuJyLbwlTCwmSL8oFVOj8Dg==\"}]}",
+  "witness_statement": {
+    "payloadType": "application/vnd.prosper202.witness.v1+json",
+    "payload": "eyJ2IjoxLCJjaGVja3BvaW50IjoiZGNhZjRiZGFjMjI0ZmVkOWMwMDE1ZDFkMzVkZTM2MDFlOWY3MGZhNDRhMWIwNmM3NTcwZjNhMzEzMDc1YzIwZCIsImF0IjoxNzkyNTczNDAxfQ==",
+    "signatures": [
+      {
+        "keyid": "03fa3d9a86339e7c",
+        "sig": "ecNeCYBCG6S/eIY6La3RItPg6/Y7+Jydo2pdHL/OI1vLCp+1V4jb9WWRbEA0GbAEOSHbJe9mB7IJXh9Njt7hCA=="
+      }
+    ]
+  },
+  "refused": {
+    "receipt_with_a_changed_amount": {
+      "payloadType": "application/vnd.prosper202.receipt.v1+json",
+      "payload": "eyJ2IjoxLCJtZXJjaGFudCI6InNob3AuZXhhbXBsZSIsIm9yZGVyIjoiYjZiZDU0NDYzMjUzYzRiM2E2Njg3MmVhNGI1ZDBiMzViNGQ5ZjgxMzdkNzgzY2M4ZGY2YmE3Y2RlY2QzODEyYSIsImFtb3VudCI6IjkyMC4wMCIsImN1cnJlbmN5IjoiVVNEIiwiY29tcGxldGVkX2F0IjoxNzkyNTczMzIwLCJjcmVkaXRlZCI6eyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwicnVsZSI6Imxhc3QtbGluayJ9LCJ0b3VjaGVzIjpbeyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwiYXQiOjE3OTI1NzAwMDN9LHsiYWdlbnQiOiJleGFtcGxlLWFnZW50IiwiYXQiOjE3OTI1NzAxMDB9XSwiYWdlbnQiOnsiZGVjbGFyZWQiOiJleGFtcGxlLWFnZW50IiwidmVyZGljdCI6Imh1bWFuLWRpcmVjdGVkLWFnZW50In0sIm5ldHdvcmtfY2xpY2tfaWQiOm51bGx9",
+      "signatures": [
+        {
+          "keyid": "bc7deb5d1fe2d61a",
+          "sig": "2c/J8yjEigMjkJd+Z8IelZXqbqyr87VOMeTNKlfycCznSY2wgBTtWuwcomCaiQ3PCXprAS7JJglWlHj+EOTLBA=="
+        }
+      ]
+    },
+    "ack_relabelled_as_a_receipt": {
+      "payloadType": "application/vnd.prosper202.receipt.v1+json",
+      "payload": "eyJ2IjoxLCJtZXJjaGFudCI6InNob3AuZXhhbXBsZSIsInRva2VuIjoiMDEwN2M5MzA0NDg5LTk0MDQxOC1mOWQ3ZDZjMjUxNmQzY2QiLCJzZWVuX2F0IjoxNzkyNTcwMDAzfQ==",
+      "signatures": [
+        {
+          "keyid": "bc7deb5d1fe2d61a",
+          "sig": "ygEi5NV67QS497CnIwKNVaohJUsDP1IIsnGYigaXI2gtFsKmWuBEWgHeppTizV0YJKju4Tys8wOj6E02LKlOCA=="
+        }
+      ]
+    },
+    "receipt_signed_by_a_stranger": {
+      "payloadType": "application/vnd.prosper202.receipt.v1+json",
+      "payload": "eyJ2IjoxLCJtZXJjaGFudCI6InNob3AuZXhhbXBsZSIsIm9yZGVyIjoiYjZiZDU0NDYzMjUzYzRiM2E2Njg3MmVhNGI1ZDBiMzViNGQ5ZjgxMzdkNzgzY2M4ZGY2YmE3Y2RlY2QzODEyYSIsImFtb3VudCI6IjEyMC4wMCIsImN1cnJlbmN5IjoiVVNEIiwiY29tcGxldGVkX2F0IjoxNzkyNTczMzIwLCJjcmVkaXRlZCI6eyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwicnVsZSI6Imxhc3QtbGluayJ9LCJ0b3VjaGVzIjpbeyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwiYXQiOjE3OTI1NzAwMDN9LHsiYWdlbnQiOiJleGFtcGxlLWFnZW50IiwiYXQiOjE3OTI1NzAxMDB9XSwiYWdlbnQiOnsiZGVjbGFyZWQiOiJleGFtcGxlLWFnZW50IiwidmVyZGljdCI6Imh1bWFuLWRpcmVjdGVkLWFnZW50In0sIm5ldHdvcmtfY2xpY2tfaWQiOm51bGx9",
+      "signatures": [
+        {
+          "keyid": "80b9b0cf0d6044e3",
+          "sig": "VnyqjG8YM9vUieGAXBiVfeYgTlCrf4lxA2TltTNFu9FbtVORQiyGBwDjq2LmYVcNhT+8miDc4WwdFz1FWUL0DQ=="
+        }
+      ]
+    },
+    "receipt_naming_the_buyer": {
+      "payloadType": "application/vnd.prosper202.receipt.v1+json",
+      "payload": "eyJ2IjoxLCJtZXJjaGFudCI6InNob3AuZXhhbXBsZSIsIm9yZGVyIjoiYjZiZDU0NDYzMjUzYzRiM2E2Njg3MmVhNGI1ZDBiMzViNGQ5ZjgxMzdkNzgzY2M4ZGY2YmE3Y2RlY2QzODEyYSIsImFtb3VudCI6IjEyMC4wMCIsImN1cnJlbmN5IjoiVVNEIiwiY29tcGxldGVkX2F0IjoxNzkyNTczMzIwLCJjcmVkaXRlZCI6eyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwicnVsZSI6Imxhc3QtbGluayJ9LCJ0b3VjaGVzIjpbeyJ0b2tlbiI6IjAxMDdjOTMwNDQ4OS05NDA0MTgtZjlkN2Q2YzI1MTZkM2NkIiwiYXQiOjE3OTI1NzAwMDN9LHsiYWdlbnQiOiJleGFtcGxlLWFnZW50IiwiYXQiOjE3OTI1NzAxMDB9XSwiYWdlbnQiOnsiZGVjbGFyZWQiOiJleGFtcGxlLWFnZW50IiwidmVyZGljdCI6Imh1bWFuLWRpcmVjdGVkLWFnZW50In0sIm5ldHdvcmtfY2xpY2tfaWQiOm51bGwsImVtYWlsIjoiYnV5ZXJAbWFpbC5leGFtcGxlIn0=",
+      "signatures": [
+        {
+          "keyid": "bc7deb5d1fe2d61a",
+          "sig": "jI62Znn4QMW49eXcIVowNRe0sVfOqfRCjOM2IrMgweWKURtKMzNkyNJog2cRYA6QOIb/L6225hHaiuxfpC2PCg=="
+        }
+      ]
+    },
+    "tokens": [
+      "0107c9304489-940418-f9d7d6c2516d3c",
+      "0107c9304489-940418-f9d7d6c2516d3cd0",
+      "0107c9304489-0940418-f9d7d6c2516d3cd",
+      "0107c9304489-0-f9d7d6c2516d3cd",
+      "940418",
+      "0107c9304489-940418-f9d7d6c2516d3cd\n"
+    ]
+  }
+}

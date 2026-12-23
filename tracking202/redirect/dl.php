@@ -118,7 +118,7 @@ if ($usedCachedRedirect == true) {
 		$getUrl = $memcache->get(md5('url_' . $t202id . systemHash()));
 		if ($getUrl) {
 
-			$new_url = str_replace("[[subid]]", "p202", $getUrl);
+			$new_url = str_replace(["[[subid]]", "[[t202ref]]"], "p202", $getUrl);
 			// No click is recorded while MySQL is down: nothing to sign, so
 			// the install token expands empty (plan §5.1).
 			$new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
@@ -404,7 +404,26 @@ $redirect_site_url = rotateTrackerUrl($db, $tracker_row);
 $earlyGeoData = preg_match('/\[\[(country|country_code|region|city)\]\]/i', (string) $redirect_site_url)
     ? getGeoData($ip_address)
     : null;
-$redirect_site_url = replaceClickPlaceholders($redirect_site_url, (string) $click_id, [
+// The referral token, committed to the values the click is recorded with.
+$dlReferral = \Prosper202\Referral\LinkTokens::forNewClick(
+    $conn,
+    (string) $redirect_site_url,
+    (int) $tracker_row['user_id'],
+    (int) $click_id,
+    static fn (): \Prosper202\Referral\ClickCommitment => \Prosper202\Referral\ClickCommitment::click(
+        (int) $click_id,
+        (int) $tracker_row['user_id'],
+        (int) $mysql['click_time'],
+        (int) $mysql['aff_campaign_id'],
+        (int) $mysql['ppc_account_id'],
+        0,
+        number_format((float) $mysql['click_cpc'], 5, '.', ''),
+        number_format((float) $mysql['click_payout'], 5, '.', ''),
+        $clickIsBot,
+        $mysql['click_filtered'] === '1'
+    )
+);
+$redirect_site_url = replaceClickPlaceholders($dlReferral['url'], (string) $click_id, [
     'keyword' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedKeyword($keyword),
     't202pubid' => $dlPublisher['public_id'] ?? $tracker_row['user_public_publisher_id'] ?? '',
     'c1' => $clickCustom['c1'],
@@ -446,7 +465,7 @@ $clickIdentity = p202ClickIdentity(
 );
 
 // Helper: compute remaining click data and record
-$computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip_address, $clickIdentity, $earlyGeoData): void {
+$computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip_address, $clickIdentity, $earlyGeoData, $conn, $dlReferral): void {
 	// GEO lookup (deferred here so MaxMind reads stay off the redirect hot path)
     $GeoData = $earlyGeoData ?? getGeoData($ip_address);
 	$country_id = $locationRepo->findOrCreateCountry($GeoData['country'] ?? '', $GeoData['country_code'] ?? '');
@@ -523,6 +542,7 @@ $computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $tracki
     } catch (\Throwable $dlWriteError) {
         record_mysql_error($db, 'recording click ' . $click_id, $dlWriteError->getMessage());
     }
+    \Prosper202\Referral\LinkTokens::store($conn, (int) $tracker_row['user_id'], (int) $click_id, $dlReferral['made']);
 };
 
 $urlvars = getPrePopVars($_GET);

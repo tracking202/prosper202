@@ -223,11 +223,12 @@ final class AttributedInstallHasConversionTest extends TestCase
         $sites = 0;
         foreach (SqlLiteralText::phpFiles($root) as $path) {
             $source = (string) file_get_contents($path);
-            if (preg_match_all('/str_replace\(\s*([\'"])\[\[subid\]\]\1\s*,\s*([\'"])p202\2/', $source, $m, PREG_OFFSET_CAPTURE) === 0) {
+            if (preg_match_all('/str_replace\(\s*\[?\s*([\'"])\[\[subid\]\]\1[^()]*,\s*([\'"])p202\2/', $source, $m, PREG_OFFSET_CAPTURE) === 0) {
                 continue;
             }
             foreach ($m[0] as [$call, $at]) {
                 $sites++;
+                self::assertStringContainsString('[[t202ref]]', $call, substr($path, strlen($root) + 1) . ': no click, so no referral token either');
                 // The emptying sits within the same few lines as the
                 // substitution it accompanies.
                 $window = substr($source, max(0, $at - 400), 800);

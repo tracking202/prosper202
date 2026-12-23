@@ -328,6 +328,22 @@ final class TableRegistry
     public const string AGENT_GUARD = '202_agent_guard';
     public const string AGENT_GUARD_LOG = '202_agent_guard_log';
 
+    // Referral signing keys and the signed event ledger (ReferralTables)
+    public const string REFERRAL_KEYS = '202_referral_keys';
+    public const string LEDGER_STATE = '202_ledger_state';
+    public const string LEDGER_RECORDS = '202_ledger_records';
+    public const string LEDGER_ENTRIES = '202_ledger_entries';
+    public const string LEDGER_CHECKPOINTS = '202_ledger_checkpoints';
+    public const string REFERRAL_SETTINGS = '202_referral_settings';
+    public const string REFERRAL_INSTALL = '202_referral_install';
+    public const string REFERRAL_CLAIMS = '202_referral_claims';
+    public const string REFERRAL_DOCUMENTS = '202_referral_documents';
+    public const string REFERRAL_MERCHANT_KEYS = '202_referral_merchant_keys';
+    public const string REFERRAL_REGISTRY = '202_referral_registry';
+
+    // What an AI agent proposed, changed and tried on an account (Prosper202\Agent\Journal)
+    public const string AGENT_JOURNAL = '202_agent_journal';
+
     /**
      * Get all table names as an array.
      *

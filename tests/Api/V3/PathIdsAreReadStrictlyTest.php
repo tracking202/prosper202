@@ -40,6 +40,8 @@ final class PathIdsAreReadStrictlyTest extends TestCase
         ['#^/reports/skills/\{id\}$#', 'id', "a skill's name (ad-account-audit), looked up in SkillBundle's own list; anything else is a 404"],
         ['#^/extensions/\{key\}(/|$)#', 'key', "an extension's reverse-DNS id, held to Manifest::isId() by ExtensionStore before it reaches a statement"],
         ['#^/maxx/experiments/\{key\}(/|$)#', 'key', "a Maxx experiment's own key (exp_…), checked against MaxxController::EXPERIMENT_KEY before it reaches a request"],
+        ['#^/referral/clicks/\{click\}$#', 'click', "a click id or a referral token, read by ClickRef::plain(), which refuses anything else"],
+        ['#^/referral/resolve/\{referrer\}$#', 'referrer', "a referrer's 12 hex characters, checked by ReferralController::resolve() before any lookup"],
     ];
 
     /**

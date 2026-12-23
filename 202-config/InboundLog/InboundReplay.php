@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\InboundLog;
 
 use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRef;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\TrafficSourcePixels;
@@ -437,8 +438,8 @@ final class InboundReplay
             return null;
         }
 
-        return ClickId::parse($request['subid'] ?? null)
-            ?? ($row['endpoint'] === 'gpb' ? ClickId::parse($request['sid'] ?? null) : null);
+        return ClickRef::plain($request['subid'] ?? null)
+            ?? ($row['endpoint'] === 'gpb' ? ClickRef::plain($request['sid'] ?? null) : null);
     }
 
     /**
