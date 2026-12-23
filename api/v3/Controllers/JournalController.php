@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
@@ -77,9 +78,9 @@ final class JournalController
         }
         $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'entries, the latest first');
         $offset = QueryInt::param($params, 'offset', 0, 0, 1000000, 'entries to pass over');
-        $found = $this->journal->search($this->userId, $filter, $limit + 1, $offset);
+        [$page, $truncated] = PageRows::cut($this->journal->search($this->userId, $filter, PageRows::fetchLimit($limit), $offset), $limit);
 
-        return ['data' => array_slice($found, 0, $limit), 'truncated' => count($found) > $limit, 'pagination' => ['limit' => $limit, 'offset' => $offset]];
+        return ['data' => $page, 'truncated' => $truncated, 'pagination' => ['limit' => $limit, 'offset' => $offset]];
     }
 
     /** @return array<string, mixed> */
@@ -215,8 +216,10 @@ final class JournalController
             }
         }
         $errors += $this->revenueErrors($payload, $current, $now);
-        if (isset($payload['related_id']) && !isset($errors['related_id'])
-            && ($payload['related_id'] === ($current['id'] ?? null) || $this->journal->find($this->userId, $payload['related_id']) === null)) {
+        if (
+            isset($payload['related_id']) && !isset($errors['related_id'])
+            && ($payload['related_id'] === ($current['id'] ?? null) || $this->journal->find($this->userId, $payload['related_id']) === null)
+        ) {
             $errors['related_id'] = 'must be another entry of this account\'s journal';
         }
         PayloadKeys::refuse($errors);
@@ -262,8 +265,10 @@ final class JournalController
         }
         // What the entry will hold: a date moved later is held to the same wait.
         $state = $payload['revenue_state'] ?? (array_key_exists('revenue', $payload) ? Journal::PROVISIONAL : $current['revenue_state'] ?? null);
-        if ((array_key_exists('revenue_state', $payload) && $payload['revenue_state'] === null)
-            || !in_array($state, [Journal::PROVISIONAL, Journal::CONFIRMED], true)) {
+        if (
+            (array_key_exists('revenue_state', $payload) && $payload['revenue_state'] === null)
+            || !in_array($state, [Journal::PROVISIONAL, Journal::CONFIRMED], true)
+        ) {
             $errors['revenue_state'] = 'must be provisional or confirmed while the entry has revenue';
         } elseif ($state === Journal::CONFIRMED) {
             $at = is_int($payload['occurred_at'] ?? null) ? $payload['occurred_at'] : (int) ($current['occurred_at'] ?? $now);

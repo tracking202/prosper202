@@ -22,7 +22,7 @@ final class GpbHandsShopifyWebhooksOnTest extends TestCase
 
         self::assertNotFalse($dispatch, 'gpb.php checks for Shopify\'s signature header');
         self::assertNotFalse($handOff, 'and hands the request to shopify.php');
-        foreach (['include_once', 'header(', '$_GET', 'p202ParseClickId'] as $later) {
+        foreach (['include_once', 'header(', '$_GET', 'p202ParseSubid'] as $later) {
             $at = strpos($source, $later);
             self::assertNotFalse($at);
             self::assertGreaterThan($handOff, $at, $later . ' runs only for requests that are not Shopify\'s');

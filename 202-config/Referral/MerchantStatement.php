@@ -114,7 +114,7 @@ final readonly class MerchantStatement
             throw new InvalidDocument('touches', 'must be a list of at most ' . self::MAX_TOUCHES);
         }
         foreach ($touches as $index => $touch) {
-            $field = 'touches[' . $index . ']';
+            $field = 'touches.' . $index;
             if (!is_array($touch)) {
                 throw new InvalidDocument($field, 'must be an object');
             }

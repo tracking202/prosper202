@@ -148,8 +148,10 @@ final class ReferralKeys
     {
         $secret = $this->secrets->open(self::INSTALL, self::SECRET, $now)?->current;
         $raw = $secret === null ? false : base64_decode($secret, true);
-        if ($raw === false || strlen($raw) !== SODIUM_CRYPTO_SIGN_SECRETKEYBYTES
-            || ReferralHash::keyId(sodium_crypto_sign_publickey_from_secretkey($raw)) !== $key['key_id']) {
+        if (
+            $raw === false || strlen($raw) !== SODIUM_CRYPTO_SIGN_SECRETKEYBYTES
+            || ReferralHash::keyId(sodium_crypto_sign_publickey_from_secretkey($raw)) !== $key['key_id']
+        ) {
             throw new \RuntimeException('The secret half of signing key ' . $key['key_id'] . ' is missing or is another key\'s');
         }
 

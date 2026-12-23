@@ -257,7 +257,13 @@ final class ReferralController
         $claims = new Claims($this->conn, $this->keys);
         try {
             $made = $claims->issue(
-                $this->userId, $merchant, $from, $to, $campaigns, $payload['include_excluded'] ?? false, $now
+                $this->userId,
+                $merchant,
+                $from,
+                $to,
+                $campaigns,
+                $payload['include_excluded'] ?? false,
+                $now
             );
         } catch (InvalidDocument $e) {
             throw new ValidationException('The claim was not signed', [$e->field => $e->problem], $e);

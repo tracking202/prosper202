@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-/** This install's public referral keys (Api\V3\Support\PublicReferral::keys()). */
+// This install's public referral keys (Api\V3\Support\PublicReferral::keys()).
 
 header('X-Content-Type-Options: nosniff');
 $p202ReferralRoot = dirname(__DIR__, 2);

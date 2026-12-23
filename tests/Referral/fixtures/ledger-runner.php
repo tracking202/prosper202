@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-/** One process beside others at the same ledger: `seal` runs it, `click` writes clicks and their tokens' records. */
+// One process beside others at the same ledger: `seal` runs it, `click` writes clicks and their tokens' records.
 
 use Prosper202\Database\Connection;
 use Prosper202\Referral\EventLedger;

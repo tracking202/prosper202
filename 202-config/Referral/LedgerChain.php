@@ -53,10 +53,12 @@ final class LedgerChain
                 $problem = 'entry ' . ($seq + 1) . ' is missing: entry ' . $entry['seq'] . ' comes after entry ' . $seq;
             } elseif (!in_array($entry['kind'], self::KINDS, true) || strlen($entry['commitment']) !== 32) {
                 $problem = 'entry ' . $entry['seq'] . ' is not a ledger entry';
-            } elseif (!hash_equals(
-                self::entryHash($entry['seq'], $entry['kind'], $entry['sealed_at'], $entry['commitment'], $head),
-                $entry['entry_hash']
-            )) {
+            } elseif (
+                !hash_equals(
+                    self::entryHash($entry['seq'], $entry['kind'], $entry['sealed_at'], $entry['commitment'], $head),
+                    $entry['entry_hash']
+                )
+            ) {
                 $problem = 'entry ' . $entry['seq'] . ' was changed after it was sealed, or the entry before it was';
             }
             if ($problem !== null) {

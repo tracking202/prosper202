@@ -107,7 +107,7 @@ final class ReferralDocumentsTest extends TestCase
             sodium_crypto_sign_secretkey($stranger)
         );
         $this->expectException(InvalidDocument::class);
-        $this->expectExceptionMessage('keys[1].handover is not signed by the key before it');
+        $this->expectExceptionMessage('keys.1.handover is not signed by the key before it');
         KeyDocument::parse($document);
     }
 
@@ -120,7 +120,7 @@ final class ReferralDocumentsTest extends TestCase
         self::assertNull(KeyDocument::parse($document)->open($signed, Envelope::CLAIM));
 
         $document['keys'][0]['revoked'] = 'yes';
-        $this->expectExceptionMessage('keys[0].revoked must be true or false');
+        $this->expectExceptionMessage('keys.0.revoked must be true or false');
         KeyDocument::parse($document);
     }
 
@@ -166,7 +166,7 @@ final class ReferralDocumentsTest extends TestCase
     {
         return [
             'buyer data' => [['email' => 'buyer@example.com'], 'email'],
-            'buyer data further in' => [['touches' => [['token' => self::TOKEN, 'at' => 1, 'ip' => '192.0.2.1']]], 'touches[0].ip'],
+            'buyer data further in' => [['touches' => [['token' => self::TOKEN, 'at' => 1, 'ip' => '192.0.2.1']]], 'touches.0.ip'],
             'a plain order number' => [['order' => '1001'], 'order'],
             'a number for an amount' => [['amount' => 120.0], 'amount'],
             'a negative amount' => [['amount' => '-5.00'], 'amount'],
@@ -176,7 +176,7 @@ final class ReferralDocumentsTest extends TestCase
             'a time as text' => [['completed_at' => '1792573320'], 'completed_at'],
             'an address for a merchant' => [['merchant' => '127.0.0.1'], 'merchant'],
             'a URL for a merchant' => [['merchant' => 'https://shop.example'], 'merchant'],
-            'a touch naming both' => [['touches' => [['token' => self::TOKEN, 'agent' => 'a', 'at' => 1]]], 'touches[0]'],
+            'a touch naming both' => [['touches' => [['token' => self::TOKEN, 'agent' => 'a', 'at' => 1]]], 'touches.0'],
         ];
     }
 

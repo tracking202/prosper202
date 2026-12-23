@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-/** Where a merchant POSTs a signed receipt or arrival acknowledgement (Api\V3\Support\PublicReferral::receipt()). */
+// Where a merchant POSTs a signed receipt or arrival acknowledgement (Api\V3\Support\PublicReferral::receipt()).
 
 header('X-Content-Type-Options: nosniff');
 $p202ReferralRoot = dirname(__DIR__, 2);

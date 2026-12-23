@@ -434,7 +434,7 @@ var searchTasks = []searchTask{
 			"subscription churn and price", "repeat purchase rate", "profit to keep per customer",
 			"save campaign economics", "save economics", "customer economics", "store margin and churn for a campaign"}},
 	{Run: "p202 journal list",
-		Phrases: []string{"agent journal", "what did the agent propose", "past proposals", "agent memory", "running experiments journal",
+		Phrases: []string{"agent journal", "what did the agent propose", "past proposals", "was this proposed before", "agent memory", "running experiments journal",
 			"provisional revenue to confirm"}},
 	{Run: "p202 referral click",
 		Phrases: []string{"referral token of a click", "evidence that a click was sent", "merchant receipt for a click"}},

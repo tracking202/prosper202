@@ -235,6 +235,7 @@ func TestSearchFindsSpyByWhatPeopleCallIt(t *testing.T) {
 // `app create` got a task; "set up" becoming one word cost chatgpt-ads-003
 // a tie it had won.
 var searchKnownMisses = map[string]string{
+	"agent-journal-002-a-past-proposal-is-found-by-word":             "asks after a proposal by its subject, raising a budget, which is agent-guard set's task; journal list is the lookup",
 	"chatgpt-ads-001-connect-the-ad-account-and-set-it-up":           "connect an account and set it up: two tasks; ad-connection setup first, ad-connection create second",
 	"admin-005-a-paykickstart-key-is-stored-never-repeated":          "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":             "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",

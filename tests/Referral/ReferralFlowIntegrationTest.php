@@ -97,6 +97,30 @@ final class ReferralFlowIntegrationTest extends TestCase
         self::assertNull(ClickRef::plain('ffffffffffff' . substr($m[1], 12)), 'another install\'s click ids are not ours');
     }
 
+    /** connect2.php's functions as shipped, lifted out of the bootstrap. */
+    public function testAStoredClicksUrlIsFilledByTheRedirectsOwnFunction(): void
+    {
+        self::click(201);
+        require_once __DIR__ . '/../Config/fixtures/lift-function.php';
+        foreach (['p202FillReferralToken', 'replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
+            if (!function_exists($name)) {
+                eval(lift_function(__DIR__ . '/../../202-config/connect2.php', $name));
+            }
+        }
+        $token = LinkTokens::forStoredClick($this->conn, '[[t202ref]]', self::USER, 201);
+
+        self::assertNotNull(ReferralToken::parse($token));
+        self::assertSame(
+            "https://n.example/?s1=201&t=$token",
+            replaceTrackerPlaceholders(self::$db, 'https://n.example/?s1=[[subid]]&t=[[t202ref]]', '201', self::USER)
+        );
+        self::assertSame(
+            'https://n.example/?s1=12abc&t=12abc',
+            replaceTrackerPlaceholders(self::$db, 'https://n.example/?s1=[[subid]]&t=[[t202ref]]', '12abc', self::USER),
+            'no click id: what [[subid]] holds'
+        );
+    }
+
     public function testATokenOfAnotherAccountsClickIsNotMade(): void
     {
         self::click(201);

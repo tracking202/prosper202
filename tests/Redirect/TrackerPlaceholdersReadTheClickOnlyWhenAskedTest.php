@@ -12,7 +12,8 @@ use PHPUnit\Framework\TestCase;
  * [[random]] or [[referer]] alone, as most offer URLs do, is filled from the
  * click id and the request: off.php, lp.php, lpc.php, offrtr.php and rtr.php
  * call it on every redirect, and a read on each would be a query per click
- * for nothing. Run in a child process: the function's file is the click
+ * for nothing. (Whether the account's links carry a referral token is a read of
+ * one row by its key, in p202FillReferralToken(), which is stood in for here.) Run in a child process: the function's file is the click
  * path's bootstrap, so its body is lifted out and run beside stand-ins.
  */
 final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase

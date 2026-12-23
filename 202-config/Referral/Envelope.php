@@ -54,8 +54,10 @@ final class Envelope
     public static function open(mixed $envelope, string $type, string $publicKey): ?string
     {
         $parts = self::parts($envelope);
-        if ($parts === null || $parts['type'] !== $type || strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
-            || !hash_equals(ReferralHash::keyId($publicKey), $parts['key_id'])) {
+        if (
+            $parts === null || $parts['type'] !== $type || strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
+            || !hash_equals(ReferralHash::keyId($publicKey), $parts['key_id'])
+        ) {
             return null;
         }
 

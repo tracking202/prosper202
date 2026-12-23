@@ -65,8 +65,10 @@ final class MerchantDocuments
             return ['status' => 503, 'message' => 'The keys of ' . $said->merchant . ' could not be read from '
                 . MerchantDomain::keysUrl($said->merchant) . '; send the document again later'];
         }
-        if (($merchant->merchant !== null && $merchant->merchant !== $said->merchant)
-            || $merchant->open($envelope, $claims['type']) === null) {
+        if (
+            ($merchant->merchant !== null && $merchant->merchant !== $said->merchant)
+            || $merchant->open($envelope, $claims['type']) === null
+        ) {
             return ['status' => 403, 'message' => 'The document is not signed by a key ' . $said->merchant . ' publishes'];
         }
         // From here only the merchant that signed is answered: its order is not anyone else's to learn of.

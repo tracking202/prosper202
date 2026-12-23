@@ -61,7 +61,12 @@ final class EventLedger
     public function setEnabled(bool $enabled, int $now): void
     {
         $this->state($now);
-        $this->saveState('enabled = ?', 'i', [$enabled ? 1 : 0]);
+        $this->saveState(
+            'INSERT INTO 202_ledger_state (state_id, head, started_at, clicks_through, swept_at) VALUES (?, ?, 0, 0, 0)'
+            . ' ON DUPLICATE KEY UPDATE enabled = ?',
+            'i',
+            [$enabled ? 1 : 0]
+        );
     }
 
     /**
@@ -168,12 +173,9 @@ final class EventLedger
      *
      * @param list<int|string> $values
      */
-    private function saveState(string $set, string $types, array $values): void
+    private function saveState(string $sql, string $types, array $values): void
     {
-        $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_ledger_state (state_id, head, started_at, clicks_through, swept_at) VALUES (?, ?, 0, 0, 0)'
-            . ' ON DUPLICATE KEY UPDATE ' . $set
-        );
+        $stmt = $this->conn->prepareWrite($sql);
         $this->conn->bind($stmt, 'is' . $types, [self::STATE, LedgerChain::GENESIS, ...$values]);
         $this->conn->executeUpdate($stmt);
     }
@@ -217,16 +219,24 @@ final class EventLedger
                 $this->store(array_map(static fn (array $c): array => [
                     (int) $c['user_id'], (int) $c['click_id'], 0,
                     ClickCommitment::click(
-                        (int) $c['click_id'], (int) $c['user_id'], (int) $c['click_time'], (int) $c['aff_campaign_id'],
-                        (int) $c['ppc_account_id'], (int) $c['landing_page_id'], (string) $c['click_cpc'],
-                        (string) $c['click_payout'], (int) $c['click_bot'] === 1, (int) $c['click_filtered'] === 1
+                        (int) $c['click_id'],
+                        (int) $c['user_id'],
+                        (int) $c['click_time'],
+                        (int) $c['aff_campaign_id'],
+                        (int) $c['ppc_account_id'],
+                        (int) $c['landing_page_id'],
+                        (string) $c['click_cpc'],
+                        (string) $c['click_payout'],
+                        (int) $c['click_bot'] === 1,
+                        (int) $c['click_filtered'] === 1
                     ),
                 ], $rows), $now);
                 $recorded += count($rows);
             } while (count($rows) === self::BATCH);
         }
         $this->saveState(
-            'clicks_through = GREATEST(clicks_through, ?), swept_at = GREATEST(swept_at, ?)',
+            'INSERT INTO 202_ledger_state (state_id, head, started_at, clicks_through, swept_at) VALUES (?, ?, 0, 0, 0)'
+            . ' ON DUPLICATE KEY UPDATE clicks_through = GREATEST(clicks_through, ?), swept_at = GREATEST(swept_at, ?)',
             'ii',
             [$through, $sweep ? $now : 0]
         );
@@ -267,14 +277,26 @@ final class EventLedger
             $this->store(array_map(static fn (array $l): array => [
                 (int) $l['user_id'], (int) $l['click_id'], (int) $l['conv_id'],
                 ClickCommitment::conversion(
-                    (int) $l['conv_id'], (int) $l['click_id'], (int) $l['user_id'], (int) $l['conv_time'], (int) $l['campaign_id'],
-                    (string) $l['click_payout'], (string) $l['currency'], (int) $l['payable'] === 1, (string) $l['source'],
+                    (int) $l['conv_id'],
+                    (int) $l['click_id'],
+                    (int) $l['user_id'],
+                    (int) $l['conv_time'],
+                    (int) $l['campaign_id'],
+                    (string) $l['click_payout'],
+                    (string) $l['currency'],
+                    (int) $l['payable'] === 1,
+                    (string) $l['source'],
                     $l['reverses_conv_id'] === null ? null : (int) $l['reverses_conv_id']
                 ),
             ], $rows), $now);
             $recorded += count($rows);
         } while (count($rows) === self::BATCH);
-        $this->saveState('conversions_through = GREATEST(conversions_through, ?)', 'i', [$settled]);
+        $this->saveState(
+            'INSERT INTO 202_ledger_state (state_id, head, started_at, clicks_through, swept_at) VALUES (?, ?, 0, 0, 0)'
+            . ' ON DUPLICATE KEY UPDATE conversions_through = GREATEST(conversions_through, ?)',
+            'i',
+            [$settled]
+        );
 
         return true;
     }
@@ -345,7 +367,12 @@ final class EventLedger
                 $this->conn->bind($stmt, str_repeat('i', 3 * count($sealed) + 1), [...$cases, $userId, ...array_keys($sealed)]);
                 $this->conn->executeUpdate($stmt);
             }
-            $this->saveState('seq = ?, head = ?', 'is', [$seq, $head]);
+            $this->saveState(
+                'INSERT INTO 202_ledger_state (state_id, head, started_at, clicks_through, swept_at) VALUES (?, ?, 0, 0, 0)'
+                . ' ON DUPLICATE KEY UPDATE seq = ?, head = ?',
+                'is',
+                [$seq, $head]
+            );
 
             return $n;
         });
@@ -457,8 +484,10 @@ final class EventLedger
             foreach ($rows as $row) {
                 $after = (int) $row['record_id'];
                 $checked++;
-                if ($row['commitment'] === null
-                    || !ClickCommitment::opens((string) $row['record'], (string) $row['nonce'], (string) $row['commitment'])) {
+                if (
+                    $row['commitment'] === null
+                    || !ClickCommitment::opens((string) $row['record'], (string) $row['nonce'], (string) $row['commitment'])
+                ) {
                     $problems[] = ((int) $row['conv_id'] === 0 ? 'click ' . $row['click_id'] : 'conversion ' . $row['conv_id'])
                         . '\'s record is not the one entry ' . $row['sealed_seq'] . ' commits to';
                     if (count($problems) >= 100) {

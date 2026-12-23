@@ -52,16 +52,18 @@ final readonly class KeyDocument
         $referrerId = '';
         $before = null;
         foreach ($listed as $index => $entry) {
-            $key = self::key($entry, 'keys[' . $index . ']');
+            $key = self::key($entry, 'keys.' . $index);
             $id = ReferralHash::keyId($key['public']);
             if (isset($keys[$id])) {
-                throw new InvalidDocument('keys[' . $index . ']', 'repeats a key');
+                throw new InvalidDocument('keys.' . $index, 'repeats a key');
             }
             if ($before === null) {
                 $referrerId = ReferralHash::referrerId($key['public']);
-            } elseif (Envelope::open($entry['handover'] ?? null, Envelope::HANDOVER, $before)
-                !== self::handoverPayload($key['public'], $key['from'])) {
-                throw new InvalidDocument('keys[' . $index . '].handover', 'is not signed by the key before it');
+            } elseif (
+                Envelope::open($entry['handover'] ?? null, Envelope::HANDOVER, $before)
+                !== self::handoverPayload($key['public'], $key['from'])
+            ) {
+                throw new InvalidDocument('keys.' . $index . '.handover', 'is not signed by the key before it');
             }
             $keys[$id] = $key;
             $before = $key['public'];

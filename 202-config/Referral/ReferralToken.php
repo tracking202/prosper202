@@ -51,8 +51,10 @@ final readonly class ReferralToken
     /** The token's parts; null for a value of any other shape. Whose token it is, is the caller's to check. */
     public static function parse(mixed $value): ?self
     {
-        if (!is_string($value) || strlen($value) > self::MAX_CHARS
-            || preg_match(self::SHAPE, strtolower($value), $parts) !== 1) {
+        if (
+            !is_string($value) || strlen($value) > self::MAX_CHARS
+            || preg_match(self::SHAPE, strtolower($value), $parts) !== 1
+        ) {
             return null;
         }
         $clickId = ClickId::parse($parts[2]);
