@@ -54,7 +54,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         foreach ([self::USER, self::OTHER] as $u) {
             self::$db->query("DELETE fb FROM 202_bot202_facebook_pixel_assistant fb JOIN 202_landing_pages lp ON lp.landing_page_id = fb.landing_page_id WHERE lp.user_id = $u");
             self::$db->query("DELETE p FROM 202_ppc_account_pixels p JOIN 202_ppc_accounts a ON a.ppc_account_id = p.ppc_account_id WHERE a.user_id = $u");
-            foreach (['202_clicks', '202_dataengine', '202_landing_pages', '202_aff_campaigns', '202_ppc_accounts', '202_ppc_networks', '202_users_pref'] as $table) {
+            foreach (['202_clicks', '202_dataengine', '202_conversion_logs', '202_landing_pages', '202_aff_campaigns', '202_ppc_accounts', '202_ppc_networks', '202_users_pref'] as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
             }
         }
@@ -141,6 +141,19 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
             'pixelId' => '123456789012345', 'eventId' => 'p202-4242', 'contentName' => 'Spring sale', 'contentType' => 'product',
             'contentId' => 't202id' . $this->ids['offer mine'], 'clickEvent' => 'AddToCart', 'value' => 5.0, 'currency' => 'EUR',
         ], json_decode($m[1], true));
+
+        // One of those clicks earned in dollars: no one amount, so no value.
+        self::exec('INSERT INTO 202_conversion_logs SET user_id = ' . self::USER . ", click_id = 990001, campaign_id = 0, click_payout = 10, click_time = $now,"
+            . " conv_time = $now, time_difference = '', pixel_type = 0, user_agent = '', source = 'postback', payable = 1, currency = 'USD', dedupe_key = 'fbpa'");
+        $answer = FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true);
+        self::assertSame(1, preg_match('/p202FbPixelAssistant\((\{.*\})\)/', $answer, $m), $answer);
+        self::assertSame(['AddToCart', false, false], [json_decode($m[1], true)['clickEvent'], str_contains($m[1], '"value"'), str_contains($m[1], '"currency"')]);
+        // All of it in dollars is not a value in euros either.
+        self::exec('DELETE FROM 202_dataengine WHERE click_id = 990000');
+        self::assertStringNotContainsString('"value"', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true));
+        // In the account's own currency it is.
+        self::exec("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = " . self::USER);
+        self::assertStringContainsString('"value":2.5,"currency":"EUR"', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true));
 
         // Another account's traffic source: its pixel is not this page's.
         $other = $this->ids['account theirs'];

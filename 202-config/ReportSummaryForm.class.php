@@ -1681,12 +1681,12 @@ class ReportSummaryForm extends ReportBasicForm
 	 */
 	function getExportRowHtml($row, ?array $other = null)
 	{
-		// The account's own symbol where the file holds several currencies.
+		// The account's own symbol; a file in dollars alone keeps the form it always had.
 		$split = $this->spendLedger?->currencies !== null;
-		$currency = $this->spendLedger?->currency;
+		$currency = $this->currency;
 		$money = static fn (mixed $v): string => match (true) {
 			$split && $v === null => '',
-			$split => (string) dollar_format((float) $v, $currency),
+			$split || $currency !== 'USD' => (string) dollar_format((float) $v, $currency),
 			default => '$' . number_format((float) $v, 2),
 		};
 
