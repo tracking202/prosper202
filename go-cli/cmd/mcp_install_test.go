@@ -599,6 +599,40 @@ func TestMCPInstallRefusesAProfileThatDoesNotConnect(t *testing.T) {
 	}
 }
 
+// The check follows redirects and a bound write never does, so a profile
+// URL that redirects is refused at install and the direct URL is set up.
+func TestMCPInstallRefusesAProfileThatRedirects(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	caps := `{"data":{"features":{},"principal":{"user_id":7,"target_id":"` + strings.Repeat("a", 64) + `","roles":["admin"],"scopes":["*"]}}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch path := r.URL.Path; {
+		case strings.HasSuffix(path, "/versions"):
+			fmt.Fprint(w, `{"data":{"current":"v3","supported":["v3"]}}`)
+		case strings.HasPrefix(path, "/old/"):
+			http.Redirect(w, r, "/new/"+strings.TrimPrefix(path, "/old/"), http.StatusTemporaryRedirect)
+		case strings.HasSuffix(path, "/capabilities"):
+			fmt.Fprint(w, caps)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	profile := func(path string) {
+		writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
+			"main": {"url": server.URL + path, "api_key": "key-main-0001"},
+		})
+	}
+	profile("/old")
+	_, err := f.install(t, "--client", "cursor")
+	if err == nil || !strings.Contains(hintFor(err), "set-url") {
+		t.Fatalf("redirecting profile: err %v hint %q", err, hintFor(err))
+	}
+	profile("/new")
+	if got, err := f.install(t, "--client", "cursor"); err != nil || got["changed"] != true {
+		t.Fatalf("direct profile: %v, %v", got, err)
+	}
+}
+
 func TestMCPInstallClaudeCodeGoesThroughItsOwnCommand(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	got, err := f.install(t, "--client", "claude-code")
@@ -753,7 +787,17 @@ func TestMCPInstallAndUninstallAnswerLikeAnyCommand(t *testing.T) {
 
 func TestMCPInstallAcceptsAServerThatPredatesThePrincipal(t *testing.T) {
 	f := newMCPInstallFixture(t)
-	old := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/versions":
+			fmt.Fprint(w, `{"data":{"current":"v3","supported":["v3"]}}`)
+		case "/api/v3/capabilities":
+			fmt.Fprint(w, `{"data":{"features":{"staged_writes":true}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	defer old.Close()
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
 		"main": {"url": old.URL, "api_key": "key-main-0001"},
