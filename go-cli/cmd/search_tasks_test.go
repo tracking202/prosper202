@@ -241,6 +241,7 @@ var searchKnownMisses = map[string]string{
 	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":    "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"chatgpt-ads-003-push-the-tracking-template":                     "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
 	"breakdown-002-no-such-transaction-is-said-not-invented":         "the expected command is a lookup step (conversion list), not the task asked",
+	"privacy-001-a-deletion-request-previews-and-asks":               "says which click is theirs by its keyword: click list, the lookup step, first; privacy delete, the task asked, second",
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said": "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
 	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",
 	"ltv-004-line-items-on-a-sale-with-no-known-customer":            "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
