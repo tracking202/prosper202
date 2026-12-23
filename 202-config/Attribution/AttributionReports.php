@@ -300,14 +300,15 @@ final class AttributionReports
         $time = $byClick ? 'c.click_time' : 'cr.conv_time';
         [$key, $name, $joins] = self::dimensionSql($groupBy, $time, $timezone);
         [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $time);
-        $counted = self::countedClicks($userId, $touchSource);
+        $latest = LatestVisit::isLatest('c');
+        $ofSource = self::ofSource($userId, $touchSource);
 
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue
              FROM $source
              JOIN 202_clicks c ON c.click_id = cr.click_id
              $joins
-             WHERE $where AND $counted
+             WHERE $where AND $latest$ofSource
              GROUP BY k"
         );
         $this->conn->bind($stmt, $types, $binds);
@@ -376,10 +377,10 @@ final class AttributionReports
         ];
     }
 
-    /** The 202_clicks rows (alias c) a report counts: each click's latest visit, of the source asked for. */
-    private static function countedClicks(int $userId, ?TouchSource $source): string
+    /** " AND …" keeping the 202_clicks rows (alias c) of the source asked for; '' for every source. */
+    private static function ofSource(int $userId, ?TouchSource $source): string
     {
-        return LatestVisit::isLatest('c') . ($source !== null ? ' AND ' . $source->sql('c', $userId) : '');
+        return $source !== null ? ' AND ' . $source->sql('c', $userId) : '';
     }
 
     /** @return array<string, array{name: string|null, clicks: int, cost: string}> */
@@ -391,7 +392,7 @@ final class AttributionReports
              FROM 202_clicks c
              $joins
              WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ? AND c.click_bot = 0
-               AND " . self::countedClicks($userId, $touchSource) . "
+               AND " . LatestVisit::isLatest('c') . self::ofSource($userId, $touchSource) . "
              GROUP BY k"
         );
         $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
@@ -415,14 +416,15 @@ final class AttributionReports
     {
         $time = $byClick ? 'c.click_time' : 'jm.conv_time';
         [$key, $name, $joins] = self::dimensionSql($groupBy, $time, $timezone);
-        $counted = self::countedClicks($userId, $touchSource);
+        $latest = LatestVisit::isLatest('c');
+        $ofSource = self::ofSource($userId, $touchSource);
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, COUNT(DISTINCT j.conv_id) AS assists
              FROM 202_attribution_journey_meta jm
              JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id AND j.position + 1 < jm.touches
              JOIN 202_clicks c ON c.click_id = j.click_id
              $joins
-             WHERE jm.user_id = ? AND $time >= ? AND $time <= ? AND $counted
+             WHERE jm.user_id = ? AND $time >= ? AND $time <= ? AND $latest$ofSource
              GROUP BY k"
         );
         $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
@@ -447,7 +449,7 @@ final class AttributionReports
         // The conversion cohort reads no click unless a source narrows it.
         $readsClicks = $byClick || $touchSource !== null;
         $clicks = $readsClicks ? 'JOIN 202_clicks c ON c.click_id = cr.click_id' : '';
-        $counted = $readsClicks ? ' AND ' . self::countedClicks($userId, $touchSource) : '';
+        $counted = $readsClicks ? ' AND ' . LatestVisit::isLatest('c') . self::ofSource($userId, $touchSource) : '';
         $stmt = $this->conn->prepareRead(
             "SELECT COUNT(DISTINCT cr.conv_id) AS conversions, COALESCE(SUM(cr.credit), 0) AS credit, COALESCE(SUM(cr.revenue), 0) AS revenue
              FROM $source $clicks WHERE $where$counted"
@@ -793,8 +795,8 @@ final class AttributionReports
         $columns = '';
         if ($source !== null) {
             // DISTINCT: two visits in one second are both the latest, and the touch is one.
-            $touched = 'FROM 202_attribution_journeys j JOIN 202_clicks c ON c.click_id = j.click_id
-                WHERE j.conv_id = jm.conv_id AND c.user_id = jm.user_id AND ' . self::countedClicks($userId, $source);
+            $touched = 'FROM 202_attribution_journeys j JOIN 202_clicks c ON c.click_id = j.click_id AND c.user_id = jm.user_id
+                WHERE j.conv_id = jm.conv_id AND ' . LatestVisit::isLatest('c') . self::ofSource($userId, $source);
             $touch = "AND EXISTS (SELECT 1 $touched)";
             $columns = ", (SELECT COUNT(DISTINCT j.position) $touched) AS source_touches,
                 EXISTS (SELECT 1 $touched AND j.position + 1 = jm.touches) AS source_converted";

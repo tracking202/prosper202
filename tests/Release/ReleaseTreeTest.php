@@ -6,6 +6,7 @@ namespace Tests\Release;
 
 use P202Build\ReleaseTree;
 use Tests\Support\ScratchDir;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -716,7 +717,7 @@ final class ReleaseTreeTest extends TestCase
     {
         $code = [];
         foreach (['202-account', '202-config', '202-cronjobs', 'api', 'cli', 'tracking202'] as $dir) {
-            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(self::REPO . '/' . $dir, \FilesystemIterator::SKIP_DOTS));
+            $files = new \RecursiveIteratorIterator(SourceScan::tree(self::REPO . '/' . $dir));
             foreach ($files as $file) {
                 if ($file->getExtension() === 'php') {
                     $code[substr($file->getPathname(), strlen(self::REPO) + 1)] = (string) file_get_contents($file->getPathname());
