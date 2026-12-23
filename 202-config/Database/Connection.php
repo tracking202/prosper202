@@ -203,7 +203,9 @@ final class Connection
     /**
      * True when the throwable (or anything in its previous-chain) is a MySQL
      * deadlock (1213) or lock-wait timeout (1205) — the retryable lock
-     * errors. Works across both mysqli reporting modes this codebase runs
+     * errors — or itself a RetryTransactionException, which a writer that
+     * joined the transaction throws for its owner to run it again. Works
+     * across both mysqli reporting modes this codebase runs
      * under: STRICT|ERROR paths surface mysqli_sql_exception with the errno
      * as its code; STRICT-only paths surface this class's QueryException,
      * detected via the [errno N] tag with an English-message fallback for
@@ -211,7 +213,8 @@ final class Connection
      */
     public static function isRetryableLockError(Throwable $e): bool
     {
-        return self::isMysqlError($e, 1213, 'Deadlock found')
+        return $e instanceof RetryTransactionException
+            || self::isMysqlError($e, 1213, 'Deadlock found')
             || self::isMysqlError($e, 1205, 'Lock wait timeout');
     }
 

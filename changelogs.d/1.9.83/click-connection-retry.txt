@@ -1,0 +1,1 @@
+-- Fixed: On a server at its connection limit, a click could still be answered 503 on an install whose 202-config.php predates 1.9.80, because the connection given up a moment before was still counted. The click path now looks again, for up to 0.15 seconds.

@@ -23,7 +23,7 @@ final class VisitorAddressTest extends TestCase
 
     public function testOnlyAPublicUnmaskedAddressIsTheVisitors(): void
     {
-        foreach (['198.51.100.7', '203.0.113.9', '2001:db8::7', '100.63.255.9', '100.128.0.9', '198.17.255.9', '198.20.0.9', '223.255.255.9', '192.0.1.9'] as $kept) {
+        foreach (['198.51.100.7', '203.0.113.9', '2600::7', '100.63.255.9', '100.128.0.9', '198.17.255.9', '198.20.0.9', '223.255.255.9', '192.0.1.9'] as $kept) {
             self::assertSame($kept, self::address($kept), $kept . ' is a visitor\'s address (the positive controls, the ranges\' neighbours included)');
         }
         $refused = [

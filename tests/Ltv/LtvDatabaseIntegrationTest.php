@@ -4239,6 +4239,62 @@ CHILD;
         self::assertSame([2, 'ORD-1'], [$tries, $found['transaction_id'] ?? null]);
     }
 
+    /** The key's collation pads: an import's id with a space after it is found by the key, and is not the import's. */
+    public function testAPaymentWhoseIdOnlyCollatesAsAnImportsIsRecorded(): void
+    {
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $customer = $customers->resolveOrCreateByAlias(1, 'custom', 'buyer', [], null, 1700000000);
+        $customers->insertRevenueEvent(1, $customer, ['event_type' => 'purchase', 'amount' => 5, 'currency' => 'USD',
+            'occurred_at' => 1700000000, 'source' => 'import', 'transaction_id' => 'ORD-1', 'idempotency_key' => 'ORD-1'], 1700000000);
+        $answer = (new \Api\V3\Controllers\LtvController(self::$db, 1))->recordRevenue([
+            'customer_id' => $customer, 'transaction_id' => 'ORD-1 ', 'amount' => 5, 'occurred_at' => 1700000000,
+        ]);
+        self::assertSame([201, false], [$answer['_status'], $answer['data']['duplicate']]);
+    }
+
+    /** Two sales of a customer first seen now: the one that lost the race for the customer was not recorded. */
+    public function testASaleThatLosesTheRaceForANewCustomerIsRecordedForTheWinners(): void
+    {
+        $this->insertClick(2000);
+        $this->whileAnotherProcessHoldsLock(
+            "INSERT INTO 202_customers SET customer_id = 900, user_id = 1, primary_ref = 'new-buyer', created_at = 1, updated_at = 1;"
+            . "INSERT INTO 202_customer_aliases SET user_id = 1, customer_id = 900, alias_type = 'custom', alias_value = 'new-buyer',"
+            . " alias_hash = UNHEX(SHA2('new-buyer', 256)), created_at = 1",
+            fn (): array => p202RecordConversion(self::$db, $this->log(2000), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+                '', true, '10.0', 'ORD-1', ['customer_ref' => 'new-buyer', 'customer_ref_type' => 'custom'], [])
+        );
+        self::assertSame(['900'], array_column(self::$db->query('SELECT customer_id FROM 202_conversion_logs')->fetch_all(MYSQLI_ASSOC), 'customer_id'));
+        self::assertSame([['900', '1']], self::$db->query('SELECT customer_id, order_count FROM 202_customers')->fetch_all());
+    }
+
+    /** A deadlock on the click's 202_clicks_spy row undid the sale, was logged, and the sale was answered as recorded. */
+    public function testASaleThatDeadlocksOnTheSpyRowIsRecorded(): void
+    {
+        $this->insertClick(2000);
+        $db = new class extends \mysqli {
+            public int $deadlocks = 0;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (str_starts_with($query, 'UPDATE 202_clicks_spy SET click_filtered') && $this->deadlocks++ === 0) {
+                    parent::query('ROLLBACK'); // as the server does
+                    throw new \Prosper202\Database\Exceptions\QueryException('Deadlock found [errno 1213]');
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        $db->real_connect((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''), (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        $db->query("SET SESSION sql_mode=''");
+        $answer = p202RecordConversion($db, $this->log(2000), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, '', true, '10.0', 'ORD-1', [], []);
+        $db->close();
+        self::assertSame([[(string) $answer['conv_id'], 'ORD-1']],
+            self::$db->query('SELECT conv_id, transaction_id FROM 202_conversion_logs')->fetch_all());
+        self::assertSame('1', $this->scalar('SELECT click_lead FROM 202_clicks WHERE click_id = 2000'));
+    }
+
     public function testLedgerLooksUpAnExactUnicodeTransactionAtTheColumnLimit(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

@@ -416,7 +416,7 @@ final class PersonalizationTest extends TestCase
         ]]);
         // The recommendation resolves via the account fallback.
         $read->whenQueryContainsReturnRows('FROM 202_conversion_logs cl', [
-            ['campaign_id' => 33, 'name' => 'Top Seller', 'url' => 'https://example.com/top'],
+            ['campaign_id' => 33, 'name' => 'Top Seller', 'url' => 'https://example.com/top', 'paid_rows' => 1],
         ]);
         // The fake statement cannot report affected_rows, so the atomic seal
         // takes the concurrent-LOSER branch — exactly the path under test.

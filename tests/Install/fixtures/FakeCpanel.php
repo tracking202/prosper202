@@ -53,6 +53,10 @@ final class FakeCpanel
             case 'single_domain_data':
                 return $this->answer(1, ['domain' => $arguments['domain'], 'documentroot' => $this->documentRoot]);
             case 'php_get_vhost_versions':
+                if (isset($arguments['vhost'])) {
+                    return $this->answer(1, [['vhost' => $arguments['vhost'], 'documentroot' => $this->documentRoot, 'version' => $this->version]]);
+                }
+
                 return $this->answer(1, [
                     ['vhost' => 'shop.example.com', 'documentroot' => $this->documentRoot . '/shop', 'version' => $this->version],
                     ['vhost' => 'example.com', 'documentroot' => $this->documentRoot, 'version' => $this->version],
