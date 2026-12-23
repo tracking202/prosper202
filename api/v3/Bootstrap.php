@@ -112,13 +112,24 @@ final class Bootstrap
     /**
      * The answer to a 5xx while the database's schema is not this code's
      * version (the files deployed, the upgrade not run): the schema is the
-     * likely cause, and /system/health still answers healthy. Null otherwise.
+     * likely cause, and /system/health still answers healthy. So is a queue
+     * short of a table or a column on an install stamped this version before
+     * they were added (Delivery\OutboxSchema). Null otherwise.
      */
     public static function pendingUpgrade(\mysqli $db): ?string
     {
         require_once dirname(__DIR__, 2) . '/202-config/version.php';
 
-        return \Prosper202\Database\SchemaVersion::pendingUpgrade($db, \PROSPER202_VERSION);
+        $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, \PROSPER202_VERSION);
+        try {
+            return $pending ?? (\Prosper202\Delivery\OutboxSchema::needsRepair($db)
+                ? 'the database needs an upgrade: the delivery queue lacks a table, a column or an index that this code'
+                    . ' (version ' . \PROSPER202_VERSION . ') reads. Open 202-config/upgrade.php on the site (signed in) to upgrade it.'
+                : null);
+        } catch (\Throwable) {
+            // Asked on an error path: what cannot be read claims no cause.
+            return null;
+        }
     }
 
     /** @internal */

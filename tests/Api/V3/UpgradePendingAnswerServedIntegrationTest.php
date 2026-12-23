@@ -301,6 +301,30 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
         self::assertSame(200, $status, 'a read the schema does not decide still answers');
     }
 
+    /** An install stamped this version before the delivery queue had its last column: the upgrade page mends it, and the answer says so. */
+    public function testAQueueShortOfAColumnNamesTheUpgrade(): void
+    {
+        self::requireScratch();
+        self::q('UPDATE 202_version SET version = ' . self::str(PROSPER202_VERSION));
+        self::q("INSERT INTO 202_attribution_exports SET user_id = " . self::USER . ", model_id = 1, group_by = 'campaign', range_start = 1, range_end = 2,
+            status = 'completed', queued_at = 1, created_at = 1, updated_at = 1");
+        $export = (int) self::requireScratch()->insert_id;
+        $paths = ['/api/v3/deliveries', '/api/v3/attribution/exports', '/api/v3/attribution/exports/' . $export];
+        self::q('ALTER TABLE 202_outbox DROP COLUMN first_failed_at');
+        try {
+            $answers = array_map(self::get(...), $paths);
+        } finally {
+            self::q("ALTER TABLE 202_outbox ADD COLUMN first_failed_at int(10) unsigned NOT NULL DEFAULT '0' AFTER replayed_at");
+        }
+        foreach ($answers as $i => [$status, $body]) {
+            self::assertSame([503, 'upgrade_pending'], [$status, $body['code'] ?? null], $paths[$i]);
+            self::assertStringContainsString('the delivery queue lacks a table, a column or an index', $body['message'] ?? '');
+            self::assertStringContainsString('Open 202-config/upgrade.php', $body['message'] ?? '');
+        }
+        self::assertSame([200, 200, 200], array_column(array_map(self::get(...), $paths), 0));
+        self::q("DELETE FROM 202_attribution_exports WHERE export_id = $export");
+    }
+
     /**
      * @dataProvider failuresOutsideTheDispatcher
      * @param list<string> $headers
