@@ -28183,11 +28183,13 @@ components:
         postback or pixel with no SubID sent back and a click carries (one
         visitor's latest click on one campaign); cookie a tracking cookie
         naming it; visitor_id the landing-page script's visitor id, on the
-        click it was last seen on; same_ip the latest click from the
+        click it was last seen on; visitor_cookie the latest click of the
+        visitor the p202vid cookie belongs to when nothing named one
+        (inferred, sent to no ad platform); same_ip the latest click from the
         visitor's address when nothing named one; unknown a conversion
         recorded before 1.9.79, the value carried in from before the ledger,
         or a goal reached by an event stored before then.
-      enum: [click_id, ad_click_id, cookie, visitor_id, same_ip, unknown]
+      enum: [click_id, ad_click_id, cookie, visitor_id, visitor_cookie, same_ip, unknown]
 
     ConversionMatchMethodRow:
       type: object
@@ -28252,6 +28254,7 @@ components:
             not_counted: {type: integer}
             refused_consent: {type: integer}
             visitor_id: {type: integer}
+            visitor_cookie: {type: integer}
             same_ip: {type: integer}
             match_unknown: {type: integer}
             no_click_id: {type: integer}

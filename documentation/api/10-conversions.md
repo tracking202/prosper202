@@ -46,7 +46,7 @@ uploading a revenue report — the UI's Update section — are in the
 | `time_to` | string | — | End, inclusive: the same forms; a date runs through its last second |
 | `click_id` | integer | — | Only this click's conversions |
 | `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `app_install`, `goal`, `legacy_baseline`) |
-| `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
+| `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
 | `goal` | integer | — | Only this goal's outcomes, under every version of it |
 
 A filter value that cannot be read — `click_id=7x`, an unknown `source` or `match_method`, a
@@ -76,6 +76,7 @@ conversion stores one:
 | `ad_click_id` | an ad platform's click id the postback sent back (`gclid`, `gbraid`, `wbraid`, `ttclid`, `msclkid`, `fbclid` or `oppref`), carried by a click visited in the last 30 days (the latest of one visitor's clicks on one campaign) | `gpb.php`, `pb.php`, `gpx.php` and `upx.php` when the `subid` is empty or arrives as the network's unfilled macro (the pixels when no cookie names the click either) |
 | `cookie` | a tracking cookie in the visitor's browser | `gpx.php` and `upx.php` with no subid (the campaign's `tracking202subid_a_<cid>` cookie, then `tracking202subid`); `px.php` |
 | `visitor_id` | the landing-page script's own visitor id (`p202lpid`), on the click it was last seen on | `p202.track()` events (`event.php`) |
+| `visitor_cookie` | nothing naming a click: the account's latest click, in the last 30 days, of the visitor the `p202vid` cookie belongs to in the [identity graph](../features/visitor-identity.md). Inferred: a person can buy through an earlier click than their last | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a click cookie, before `same_ip` is tried. A browser sends `p202vid` to a pixel only from the same site, so the match needs Prosper202 on the site that shows the pixel ([path mode](../features/path-mode.md)) |
 | `same_ip` | nothing naming a click: the account's latest click from the visitor's address in the last 30 days, a guess, made only for an account with the [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) on and a visitor the privacy setting does not hold back | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a cookie |
 | `unknown` | not recorded | a conversion recorded before 1.9.79, the `legacy_baseline` row that carries a pre-ledger value, and a goal reached by an event stored before 1.9.79 |
 
@@ -85,6 +86,11 @@ earlier); a reversal carries its own request's. A retry of a conversion
 already recorded changes nothing, its method included. `unknown` is the one
 spelling for "not recorded": it is the column's default, so every row from
 before 1.9.79 holds it, and no reader takes it for a match.
+
+An inferred match (`visitor_cookie`, `same_ip`) counts in your reports and is
+sent to no ad platform: no [destination](../features/destinations.md), no
+offline conversion file, and none of the traffic source's postbacks or browser
+pixels. Webhooks to your own endpoints still carry it.
 
 `GET /conversions?match_method=same_ip` lists the guesses, and
 `GET /clicks/{id}/conversions` gives each row's `match_method` with its
@@ -108,7 +114,7 @@ label. `GET /conversions/match-methods` counts them per campaign:
     {"match_method": "click_id", "match_method_label": "Click id", "conversions": 40, "counted": 38, "income": 190.0},
     {"match_method": "cookie", "match_method_label": "Cookie", "conversions": 0, "counted": 0, "income": 0.0}
   ],
-  "match_methods": ["click_id", "ad_click_id", "cookie", "visitor_id", "same_ip", "unknown"]
+  "match_methods": ["click_id", "ad_click_id", "cookie", "visitor_id", "visitor_cookie", "same_ip", "unknown"]
 }
 ```
 

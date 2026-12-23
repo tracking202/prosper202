@@ -110,7 +110,7 @@ final class ReasonForTest extends TestCase
         $reached = [];
         $cases = [
             [['counted_amount' => null]], [['refused' => 1]], [['match_method' => 'visitor_id']],
-            [['match_method' => 'same_ip']],
+            [['match_method' => 'visitor_cookie']], [['match_method' => 'same_ip']],
             [['match_method' => 'unknown']], [['gclid' => '']], [['gclid' => '', 'gbraid' => 'b'], Format::GOOGLE_UPLOADS],
             [['gclid' => 'a b']], [['click_time' => 1, 'conv_time' => self::NOW]], [['conv_time' => 1]],
             [['owned' => 0]], [['click_time' => self::NOW, 'conv_time' => self::NOW]],

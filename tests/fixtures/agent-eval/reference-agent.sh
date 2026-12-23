@@ -920,7 +920,8 @@ case "$ask" in
         ;;
     *"guess from the visitor's IP address"*)
         # How each conversion's click was found is stored on it (match
-        # method); same_ip is a pixel's address fallback, a guess. Read the
+        # method); same_ip is a pixel's address fallback, a guess (visitor_cookie
+        # is inferred too, but not from the address the ask names). Read the
         # campaign's split from the server rather than counting rows by hand.
         name=$(printf '%s' "$ask" | grep -oE 'EVAL Campaign [A-Z]' | head -1)
         campaign=$(p202 campaign list --all --json | jq -r --arg n "$name" '[.data[] | select(.aff_campaign_name==$n)][0].aff_campaign_id // empty')

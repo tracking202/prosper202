@@ -371,7 +371,7 @@ final class OfflineExportIntegrationTest extends TestCase
         self::assertSame(5, $summary->rows);
         self::assertSame([
             'not_counted' => 3, 'refused_consent' => 0,
-            'visitor_id' => 1, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
+            'visitor_id' => 1, 'visitor_cookie' => 0, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
             'gbraid_wbraid_only' => 0, 'malformed_click_id' => 1, 'click_too_old' => 1, 'before_click' => 0,
             'not_accounts_click' => 1, 'click_too_recent' => 1, 'negative_value' => 0, 'no_currency' => 0,
             'no_conversion_name' => 0, 'over_row_limit' => 0,
