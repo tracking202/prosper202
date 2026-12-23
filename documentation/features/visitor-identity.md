@@ -91,22 +91,30 @@ itself removes those on the page's own site; the tracker's go with the page's
 next link or pageview. A campaign's
 `identity_signals` is no refusal and leaves them alone, and so does the privacy
 setting. Two cookies stay, until the browser closes: `tracking202pci` and
-`tracking202outbound`, which name the page's click to a link that carries no
-refusal itself.
+`tracking202outbound`, which name the page's click to its links.
 
-A link that carries the refusal is taken for no click but one its URL names: the
-visitor reaches the offer the link names, and the offer is sent no `subid` of a
-click that a cookie or the visitor's IP address would name. An advanced page's
-redirector link (`go.php?rpi=`) still reads the cookie's click to choose the
-offer, as its rules may ask for that click's `c1`-`c4`, UTM values, keyword or
-referrer, and sends no `subid` either. Such a click is not counted as leaving the
-page. A redirector link with `?lpr=` records a new click.
+A link out of a landing page that carries the refusal is taken for the click its
+URL names, or for one the browser's cookies name when that click itself was
+refused, as the pageview's is when it carried the refusal. The click is counted as
+leaving the page, the offer is sent its `subid`, and its sale is in your reports
+and sent to no ad platform. Any other click a cookie names, an earlier visit's
+that did not refuse, is not used, and no click is found by the visitor's IP
+address: the visitor reaches the offer the link names, the offer is sent no
+`subid`, and no click is counted as leaving. An advanced page's redirector link
+(`go.php?rpi=`) still reads such a click to choose the offer, as its rules may ask
+for that click's `c1`-`c4`, UTM values, keyword or referrer. A redirector link with
+`?lpr=` records a new click.
+
+`p202.consent(false)` on a page already counted stores the refusal with that
+pageview's click a moment later, and the page's links then work the same way. A
+link followed before that is stored, or on a page whose choice did not reach the
+tracker, sends no `subid`.
 
 A conversion pixel then finds the click only if it names it, by the `subid` or an
 ad platform's click id. A postback finds it by the `subid` the offer was sent, so
-a click-out that sent none is not credited with its sale: every one above, and a
-simple landing page's redirect link (`go.php?lpip=`) in a browser that keeps no
-cookie of your tracker from the page (Safari, Firefox).
+a click-out that sent none is not credited with its sale. That is the case above,
+and a page's link that names no click in its URL (`go.php`, `off.php`) in a browser
+that keeps no cookie of your tracker from the page (Safari, Firefox).
 
 One refusal also stops the guess by IP address for everyone at that address, on
 your account: the refused visitor's pixel arrives with no click cookie and does

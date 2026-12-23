@@ -59,11 +59,17 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // reads it, read exactly (ClickId): anything else is no click, as no cookie
 // was. The last click's cookie stands in only when that click is on the same
 // campaign: a visitor who saw two pages would hand this offer the other's.
-// Neither is read for a visitor whose request refuses.
+// A request that refuses uses no click but a refused one its cookies name.
 $lpcRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
-$lpcClickId = $lpcRefused ? null : \Prosper202\Click\ClickId::parse(
-    getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id'])
-);
+$lpcClickId = $lpcRefused
+    ? (\Prosper202\Click\RefusedVisitClick::find(
+        \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+        $_COOKIE,
+        (int) $tracker_row['user_id'],
+        (int) $tracker_row['aff_campaign_id'],
+        (string) $landingId
+    )['click_id'] ?? null)
+    : \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id']));
 if ($lpcClickId === null && !$lpcRefused) {
     $lpcLastClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
     $lpcLastClick = $lpcLastClickId === null ? null : p202ClickOwner($lpcLastClickId);

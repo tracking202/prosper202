@@ -13,9 +13,10 @@ require_once __DIR__ . '/../../202-config/Http/ClickCookie.php';
 $cookieClickId = \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202subid');
 // A visitor who refused has no click cookie: the page's click is the one its pci cookie names.
 $cookiePublicId = $cookieClickId === null ? \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202pci') : null;
-// A request that refuses is taken for no click: the one a cookie names is read
-// only for the rules, which pick the offer. It is not recorded as leaving, and
-// the offer is not told its id. With none, the rules about a click match nobody.
+// A request that refuses leaves on no click but a refused one its cookies name.
+// Any other is read only for the rules, which pick the offer: it is not
+// recorded as leaving, and the offer is not told its id. With none, the rules
+// about a click match nobody.
 require_once __DIR__ . '/../../202-config/Identity/RequestSignals.php';
 $offrtrRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
 
@@ -55,7 +56,6 @@ if ($offrtrClickId === null && !$offrtrRefused) {
     die();
 }
 $mysql['click_id'] = (string) $offrtrClickId;
-$offrtrToldClickId = $offrtrRefused ? '' : $mysql['click_id'];
 // The rotator's public id exactly: compared as text, MySQL read 12abc as 12.
 $offrtrRotatorId = \Prosper202\Click\PublicId::parse($rpi);
 if ($offrtrRotatorId === null) {
@@ -92,6 +92,21 @@ $rotator_sql = "SELECT
 				WHERE   rt.public_id=" . $offrtrRotatorId;
 $rotator_row = memcache_mysql_fetch_assoc($db, $rotator_sql);
 if (!$rotator_row) die();
+
+$offrtrUntold = $offrtrRefused;
+if ($offrtrRefused) {
+    $offrtrRefusedClick = \Prosper202\Click\RefusedVisitClick::find(
+        \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+        $_COOKIE,
+        (int) $rotator_row['user_id']
+    );
+    if ($offrtrRefusedClick !== null) {
+        $offrtrUntold = false;
+        $offrtrClickId = $offrtrRefusedClick['click_id'];
+        $mysql['click_id'] = (string) $offrtrClickId;
+    }
+}
+$offrtrToldClickId = $offrtrUntold ? '' : $mysql['click_id'];
 
 // recordExit() below refuses a click that is not the rotator's account's;
 // asked here first, such a click turns no campaign's rotation, looks up no
@@ -280,9 +295,9 @@ $offrtrRecordExit = function (
     $rotator_row,
     $offrtrClickId,
     $offrtrClicks,
-    $offrtrRefused
+    $offrtrUntold
 ): void {
-    if ($offrtrRefused) {
+    if ($offrtrUntold) {
         if ($resolveRedirect !== null) {
             $resolveRedirect();
         }
@@ -358,7 +373,7 @@ if ($default == false) {
 
                 $locationRepo = \Prosper202\Repository\LookupRepositoryFactory::location($db);
 				$outbound_site_url = \Prosper202\Click\TrackingBaseUrl::requestUrl($_SERVER);
-				$click_outbound_site_url_id = $offrtrRefused ? 0 : $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
+				$click_outbound_site_url_id = $offrtrUntold ? 0 : $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
 
 				$redirect_site_url = rotateTrackerUrl($db, $rule_redirect_row);
 				// Read back inside the write: the payout token is the offer's.
@@ -439,7 +454,7 @@ if ($default == false) {
 
                 $locationRepo = \Prosper202\Repository\LookupRepositoryFactory::location($db);
 				$outbound_site_url = \Prosper202\Click\TrackingBaseUrl::requestUrl($_SERVER);
-				$click_outbound_site_url_id = $offrtrRefused ? 0 : $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
+				$click_outbound_site_url_id = $offrtrUntold ? 0 : $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
 
 				$redirect_site_url = rotateTrackerUrl($db, $rotator_row);
 				// Read back inside the write: the payout token is the offer's.

@@ -105,6 +105,26 @@ if ($memcacheWorking) {
 	);
 }
 
+// A request that refuses ($vars) uses no click but a refused one its cookies
+// name. go.php's outbound cookie names it: pci.php has its destination.
+$lpRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $vars);
+$lpRefusedClick = !$lpRefused ? null : \Prosper202\Click\RefusedVisitClick::find(
+    \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+    $_COOKIE,
+    (int) $tracker_row['user_id'],
+    (int) $tracker_row['aff_campaign_id'],
+    (string) $lpip,
+    (int) $tracker_row['landing_page_id']
+);
+if (
+    isset($goRefusedOutbound, $lpRefusedClick['public_id'])
+    && \Prosper202\Click\RefusedVisitClick::outboundPublicId($goRefusedOutbound) === $lpRefusedClick['public_id']
+) {
+    p202NoStore();
+    header('location: ' . $goRefusedOutbound . '&p202_consent=0');
+    die();
+}
+
 //grab the GET variables from the LANDING PAGE
 // Only overwrite $_GET when the referer actually carries a query string —
 // otherwise parse_str('') would wipe every incoming parameter (losing the
@@ -185,8 +205,7 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // leaving for the offer only when it is the landing page's account's: the
 // cookie is the visitor's to set, and named any account's click. Another
 // account's click, or none, is no click here, as a missing cookie always was.
-// Nor is one of a visitor whose request refuses (its query is $vars).
-$lpClickId = \Prosper202\Identity\RequestSignals::refused($_SERVER, $vars) ? null : \Prosper202\Click\ClickId::parse(
+$lpClickId = $lpRefused ? ($lpRefusedClick['click_id'] ?? null) : \Prosper202\Click\ClickId::parse(
     getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id'])
 );
 // No cookie (a visitor the privacy setting holds back is set none, even

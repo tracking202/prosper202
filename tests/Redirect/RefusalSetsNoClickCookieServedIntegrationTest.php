@@ -584,8 +584,7 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
 
     /**
      * An advanced page's redirector link names its click by cookie alone, and a
-     * visitor who refused has no click cookie: the pci cookie names it on a
-     * link that says nothing, and a link that refuses needs none.
+     * visitor who refused has no click cookie: the pci cookie leads them on.
      */
     public function testARefusedVisitorsRedirectorLinkStillLeadsToTheOffer(): void
     {
@@ -595,13 +594,10 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         self::assertArrayHasKey('tracking202pci', $given);
         $path = 'go.php?rpi=' . (self::ROTATOR + self::PUBLIC);
 
-        $left = static fn (): array => array_map('intval', self::$db->query('SELECT c.rotator_id, c.aff_campaign_id FROM 202_clicks AS c'
-            . ' JOIN 202_clicks_record AS r USING (click_id) WHERE r.click_id_public = ' . (int) $given['tracking202pci'])->fetch_row());
-        $cookie = 'Cookie: tracking202pci=' . $given['tracking202pci'];
-        self::assertSame([], self::clickCookies($this->cookies($path, [...$refused, $cookie])));
-        self::assertSame([0, 0], $left(), 'a link that refuses is no click\'s');
-        self::assertSame([], self::clickCookies($this->cookies($path, [$cookie])));
-        self::assertSame([self::ROTATOR, self::CAMPAIGN], $left(), 'the page\'s own click left through it');
+        self::assertSame([], self::clickCookies($this->cookies($path, [...$refused, 'Cookie: tracking202pci=' . $given['tracking202pci']])));
+        $click = self::$db->query('SELECT c.rotator_id, c.aff_campaign_id FROM 202_clicks AS c JOIN 202_clicks_record AS r'
+            . ' USING (click_id) WHERE r.click_id_public = ' . (int) $given['tracking202pci'])->fetch_row();
+        self::assertSame([self::ROTATOR, self::CAMPAIGN], array_map('intval', $click), 'the page\'s own click left through it');
 
         [$head, $status] = $this->fetch('redirect/' . $path, ['Cookie: tracking202pci=9999999']);
         self::assertSame(200, $status, 'a pci that names no click goes nowhere');

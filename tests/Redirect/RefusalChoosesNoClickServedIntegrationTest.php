@@ -385,7 +385,7 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
     /** Where the answer sends them: by its Location, or by a cloaked page's own refresh. */
     private static function destination(array $answer): string
     {
-        return $answer['to'] !== '' || preg_match('~content="1; url=([^"]*)"~', $answer['body'], $m) !== 1
+        return $answer['to'] !== '' || preg_match('~content="[01]; url=([^"]*)"~', $answer['body'], $m) !== 1
             ? $answer['to'] : html_entity_decode($m[1]);
     }
 
@@ -428,6 +428,14 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         }
         // Without a click offrtr.php goes nowhere, as before.
         self::assertSame('', $this->visit('redirect/go.php?rpi=' . (self::ROTATOR + self::PUBLIC))['to']);
+    }
+
+    /** A link's own pci that names no click is not made up for by a cookie. */
+    public function testARefusingOfferLinkWhosePciNamesNoClickTakesNoCookiesClick(): void
+    {
+        $held = $this->cookiesOfTheirVisits();
+        $link = 'redirect/off.php?pci=12abc&p202_consent=0&acip=' . (self::OTHER_CAMPAIGN + self::PUBLIC);
+        self::assertSame('https://shop.example/b?s=', $this->visit($link, $held)['to']);
     }
 
     private static function clickOfPublicId(string $id): int
@@ -498,6 +506,195 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
         self::assertSame('https://shop.example/a?s=', $told);
         $this->fire('gpb.php?amount=5&subid=' . substr($told, strpos($told, '=') + 1));
         self::assertSame([], self::conversions());
+    }
+
+    /** @return iterable<string, array{string, int, string, bool}> link, the page it is on, its offer, whether cloaked */
+    public static function linksOfARefusedView(): iterable
+    {
+        foreach (self::linksThatNameNoClick() as $name => [$link, $offer]) {
+            $page = str_contains($link, 'lpip=') ? self::SIMPLE_PAGE : self::ADVANCED_PAGE;
+            yield $name => [$link, $page, $offer, false];
+            if ($page === self::SIMPLE_PAGE) {
+                yield $name . ', cloaked' => [$link, $page, $offer, true];
+            }
+        }
+    }
+
+    /** Follows the tracker's own redirects as the browser would, its cookies kept. */
+    private function follow(string $link, array &$held, array $headers): string
+    {
+        for ($hop = 0, $to = $link; $hop < 5; $hop++) {
+            $answer = $this->visit($to, $held, $headers);
+            self::assertArrayNotHasKey('p202vid', array_filter($answer['set'], 'is_string'), $to);
+            $held = array_filter($answer['set'] + $held, static fn ($value): bool => $value !== null);
+            $next = self::destination($answer);
+            if (!str_starts_with($next, self::$base . '/tracking202/')) {
+                return $next;
+            }
+            $to = substr($next, strlen(self::$base . '/tracking202/'));
+        }
+        self::fail("$link never left the tracker");
+    }
+
+    /** Whether the click left: for an offer, or by a rotator, whose URL of no campaign is no click-out. */
+    private static function left(int $click): bool
+    {
+        return self::$db->query("SELECT 1 FROM 202_clicks_record WHERE click_id = $click AND click_out = 1"
+            . " UNION SELECT 1 FROM 202_clicks_rotator WHERE click_id = $click")->num_rows === 1;
+    }
+
+    /** @return list<array{int, bool}> each conversion's click, and whether every ad platform is told nothing of it */
+    private static function sales(): array
+    {
+        return array_map(
+            static fn (array $row): array => [(int) $row[0], (string) $row[1] === '1'],
+            self::$db->query('SELECT cl.click_id, ' . \Prosper202\Conversion\Ledger\ConsentWithheld::refusedSql()
+                . ' FROM 202_conversion_logs AS cl WHERE cl.user_id = ' . self::OWNER . ' ORDER BY cl.conv_id')->fetch_all()
+        );
+    }
+
+    /**
+     * A Global Privacy Control browser that keeps the tracker's cookies: the
+     * view's own click, whose refusal is stored, leaves for the offer and is
+     * credited with the sale, withheld. An earlier click that did not refuse
+     * is not, though the click cookies still name it.
+     *
+     * @dataProvider linksOfARefusedView
+     */
+    public function testARefusedViewsSaleIsItsOwnClicksAndWithheld(string $link, int $page, string $offer, bool $cloaked): void
+    {
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_cloaking = ' . (int) $cloaked . ' WHERE aff_campaign_id = ' . self::CAMPAIGN);
+        $view = 'static/record.php?lpip=' . ($page + self::PUBLIC);
+        $gpc = ['Sec-GPC: 1'];
+        try {
+            foreach (['its first view' => false, 'after a view that did not refuse' => true] as $how => $before) {
+                self::forgetClicks();
+                $held = [];
+                $earlier = 0;
+                if ($before) {
+                    $held = array_filter($this->visit($view)['set'], 'is_string');
+                    $earlier = self::latest();
+                    $held += ['tracking202subid' => $earlier, 'tracking202subid_a_' . self::CAMPAIGN => $earlier];
+                }
+                // The earlier click's cookies stay: a refusal's answer may be lost.
+                $held = array_filter($this->visit($view, $held, $gpc)['set'], 'is_string') + $held;
+                $refused = self::latest();
+                self::assertGreaterThan($earlier, $refused, $how);
+
+                $told = $this->follow('redirect/' . $link, $held, $gpc);
+                self::assertSame("https://shop.example/$offer?s=$refused", $told, $how . file_get_contents(self::$log));
+                // lpc.php alone is a hop: lp.php records the leaving.
+                self::assertSame(!str_starts_with($link, 'lpc'), self::left($refused), "$how: it left");
+                self::assertSame([], preg_grep('~^tracking202subid~', array_keys($held)), "$how: no click cookie is kept");
+                if ($before) {
+                    self::assertFalse(self::left($earlier), $how);
+                }
+                $this->fire('gpb.php?amount=5&subid=' . $refused);
+                self::assertSame([[$refused, true]], self::sales(), $how);
+            }
+        } finally {
+            self::q('UPDATE 202_aff_campaigns SET aff_campaign_cloaking = 0 WHERE aff_campaign_id = ' . self::CAMPAIGN);
+        }
+    }
+
+    /**
+     * A refusal that cannot be read is not one stored: the click is not used.
+     *
+     * @dataProvider linksOfARefusedView
+     */
+    public function testARefusalThatCannotBeReadLeavesTheClickUnused(string $link, int $page, string $offer): void
+    {
+        $held = array_filter(
+            $this->visit('static/record.php?p202_consent=0&lpip=' . ($page + self::PUBLIC))['set'],
+            'is_string'
+        );
+        $clicks = self::clickRows();
+        self::q('ALTER TABLE 202_click_consent_refusals RENAME COLUMN click_id TO click_id_away');
+        try {
+            $told = $this->follow('redirect/' . $link . '&p202_consent=0', $held, []);
+        } finally {
+            self::q('ALTER TABLE 202_click_consent_refusals RENAME COLUMN click_id_away TO click_id');
+        }
+        self::assertSame("https://shop.example/$offer?s=", $told);
+        self::assertSame($clicks, self::clickRows());
+        self::assertStringContainsString('cookie names was refused could not be read', (string) file_get_contents(self::$log));
+    }
+
+    /** A page's link takes a refused click of the page's campaign only, whichever cookie names it. */
+    public function testARefusedClickOfAnotherCampaignIsNotTakenByAPagesLink(): void
+    {
+        $click = $this->pageview('&p202_consent=0');
+        $public = self::$db->query("SELECT click_id_public FROM 202_clicks_record WHERE click_id = $click")->fetch_row()[0];
+        $cookies = ['tracking202subid' => $click, 'tracking202subid_a_' . self::CAMPAIGN => $click, 'tracking202pci' => $public];
+        foreach ([self::OTHER_CAMPAIGN => '', self::CAMPAIGN => $click] as $campaign => $told) {
+            self::q("UPDATE 202_clicks SET aff_campaign_id = $campaign WHERE click_id = $click");
+            foreach ($cookies as $name => $value) {
+                foreach (['go', 'lp', 'lpc'] as $script) {
+                    $held = [$name => $value];
+                    self::assertSame(
+                        "https://shop.example/a?s=$told",
+                        $this->follow("redirect/$script.php?p202_consent=0&lpip=" . (self::SIMPLE_PAGE + self::PUBLIC), $held, []),
+                        "$script.php by $name"
+                    );
+                }
+            }
+        }
+    }
+
+    /** The page's campaign may change between the view and the link: its own click still leaves. */
+    public function testThePagesOwnRefusedClickLeavesWhateverItsCampaignIsNow(): void
+    {
+        $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
+        $held = array_filter($this->visit("static/record.php?p202_consent=0&$page")['set'], 'is_string');
+        $click = self::latest();
+        self::q('UPDATE 202_clicks SET aff_campaign_id = ' . self::OTHER_CAMPAIGN . " WHERE click_id = $click");
+        foreach (['go', 'lp'] as $script) {
+            $cookies = $held;
+            self::assertStringEndsWith("?s=$click", $this->follow("redirect/$script.php?$page&p202_consent=0", $cookies, []), $script);
+        }
+    }
+
+    /** Another account's click, refused, is no click of this one's links. */
+    public function testARefusedClickOfAnotherAccountIsNotTaken(): void
+    {
+        $held = $this->cookiesOfTheirVisits();
+        self::q('INSERT IGNORE INTO 202_click_consent_refusals (click_id, refused_at) SELECT click_id, 1 FROM 202_clicks WHERE user_id = ' . self::OWNER);
+        self::q('UPDATE 202_clicks SET user_id = 7752 WHERE user_id = ' . self::OWNER);
+        try {
+            foreach (self::linksThatNameNoClick() as $name => [$link, $offer]) {
+                $cookies = $held;
+                self::assertSame("https://shop.example/$offer?s=", $this->follow('redirect/' . $link . '&p202_consent=0', $cookies, []), $name);
+            }
+        } finally {
+            self::q('UPDATE 202_clicks SET user_id = ' . self::OWNER . ' WHERE user_id = 7752');
+        }
+    }
+
+    /**
+     * Seen without a refusal, then p202.consent(false) on the page, then its
+     * link: the choice stores the click's refusal, and the sale is withheld.
+     * A link that outruns the choice names no click.
+     */
+    public function testAViewRefusedAfterwardsIsCreditedOnceItsRefusalIsStored(): void
+    {
+        \Api\V3\Apps\Android\InstallTokenKey::ensure(self::$db);
+        $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
+        $view = $this->visit('static/record.php?' . $page);
+        $click = self::latest();
+        self::assertSame(1, preg_match('~p202ConsentProof\("([^"]+)"\)~', $view['body'], $proof), $view['body']);
+        $held = $first = array_filter($view['set'], 'is_string');
+
+        self::assertSame('https://shop.example/a?s=', $this->follow("redirect/go.php?$page&p202_consent=0", $first, []));
+        self::assertFalse(self::left($click));
+
+        self::assertSame(204, $this->visit('static/consent.php', [], [], http_build_query(
+            ['proof' => $proof[1], 'choice' => 'refused', 'source' => 'page']
+        ))['status']);
+        self::assertSame("https://shop.example/a?s=$click", $this->follow("redirect/go.php?$page&p202_consent=0", $held, []));
+        self::assertTrue(self::left($click));
+        $this->fire('gpb.php?amount=5&subid=' . $click);
+        self::assertSame([[$click, true]], self::sales());
+        self::q('DELETE FROM 202_consent_records WHERE user_id = ' . self::OWNER);
     }
 
     /** p202.track()'s request, whose click is found by the page's own visitor id. */

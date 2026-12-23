@@ -35,8 +35,8 @@ if (p202IsSpeculativeRequest()) {
 }
 
 
-// A request that refuses is taken for no click but one its link names (?pci=):
-// none from a cookie or by the address.
+// A request that refuses is taken for no click but one its link names (?pci=)
+// or a refused one its cookies name (below): none by the address.
 $offRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
 if ($offRefused && !isset($_GET['pci'])) {
     $pci = '';
@@ -97,6 +97,16 @@ if ($offOfferId !== null) {
     } catch (\Throwable $offReadError) {
         record_mysql_error($db, 'reading campaign ' . $offOfferId, $offReadError->getMessage());
     }
+}
+
+if ($offRefused && $pci === '' && $offOffer !== null) {
+    $offRefusedClick = \Prosper202\Click\RefusedVisitClick::find(
+        new \Prosper202\Database\Connection($db),
+        $_COOKIE,
+        (int) $offOffer['user_id']
+    );
+    $pci = (string) ($offRefusedClick['public_id'] ?? '');
+    $click_id = (string) ($offRefusedClick['click_id'] ?? '');
 }
 
 // Nothing named the click: the visitor's last click by address. Only then —
