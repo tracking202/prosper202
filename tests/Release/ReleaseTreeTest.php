@@ -729,12 +729,13 @@ final class ReleaseTreeTest extends TestCase
 
         // The spellings it refuses, and the namespace import it allows.
         $class = "<?php\nnamespace Api\\V3;\nclass HttpException {}\n";
-        foreach ([
+        $spellings = [
             "use Api\\V3\\Exception\\HttpException;" => 'Api\V3\Exception\HttpException',
             "try { f(); } catch (\\Api\\V3\\Nope \$e) {}" => 'Api\V3\Nope',
             "new \\Prosper202\\Gone();" => 'Prosper202\Gone',
             "use Api\\V3\\HttpException; use Api\\V3; use Vendor\\Thing;" => null,
-        ] as $line => $name) {
+        ];
+        foreach ($spellings as $line => $name) {
             $found = self::unresolvedOwnNames(['a.php' => $class, 'b.php' => "<?php\n$line\n"]);
             self::assertSame($name === null ? [] : [$name], array_keys($found), $line);
         }

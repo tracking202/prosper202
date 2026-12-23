@@ -1600,7 +1600,7 @@ try {
             $cls = \Api\V3\Controllers\AttributionController::class;
             $r->get('/reports/breakdown',          fn() => $crud($cls)->breakdown($queryParams));
             $r->get('/reports/journeys',           fn() => $crud($cls)->journeyMetrics($queryParams));
-            $r->get('/journeys',                   fn() => $crud($cls)->listJourneys($queryParams));
+            $r->get('/journeys', fn() => $crud($cls)->listJourneys($queryParams));
             $r->get('/conversions/{id}/journey',   fn($ctx) => $crud($cls)->journey(PathId::of($ctx)));
             $r->get('/queue',                      fn() => $crud($cls)->queue($queryParams));
             $r->post('/queue/retry', fn() => $crud($cls)->retryQueue());
