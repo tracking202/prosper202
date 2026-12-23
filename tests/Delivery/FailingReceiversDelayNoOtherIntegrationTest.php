@@ -145,6 +145,31 @@ final class FailingReceiversDelayNoOtherIntegrationTest extends TestCase
         self::assertTrue($turns->leftMore());
     }
 
+    /** A row its own send queued again waits for the next run, and one queued behind it does not. */
+    public function testARowIsGivenOnceARun(): void
+    {
+        $turns = new ReceiverTurns($this->conn, 'webhook', fn (): float => $this->time, $this->time + 10);
+        $due = [7 => 1, 8 => 1];
+        $given = [];
+        $rows = $turns->rows([1 => 1], static function (int $id, array $after, int $count) use (&$due): array {
+            $found = [];
+            foreach ($due as $turn => $at) {
+                if ([$at, $turn] > $after) {
+                    $found[] = ['turn_id' => $turn, 'next_attempt_at' => $at, 'user_id' => 1];
+                }
+            }
+            return $found;
+        });
+        foreach ($rows as $row) {
+            $given[] = $row['turn_id'];
+            if ($row['turn_id'] === 7) {
+                $due = [7 => 5, 8 => 1, 9 => 6];
+            }
+            $turns->tried(true);
+        }
+        self::assertSame([7, 8, 9], $given);
+    }
+
     /** @return array<string, array{int, int, int}> */
     public static function shortRuns(): array
     {

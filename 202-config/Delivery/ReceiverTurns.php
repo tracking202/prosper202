@@ -40,7 +40,7 @@ final class ReceiverTurns
     private readonly float $hardStop;
 
     /** @var array<int, array{standing: int, tried_at: int, failing_since: int, failures: int, used: float, due: int,
-     *      rests: bool, rows: list<array<string, mixed>>, after: array{int, int}}> */
+     *      rests: bool, rows: list<array<string, mixed>>, had: array<int, true>, after: array{int, int}}> */
     private array $line = [];
     private bool $kept = true;
     private ?int $current = null;
@@ -89,15 +89,22 @@ final class ReceiverTurns
         $known = $this->known();
         foreach ($waiting as $id => $due) {
             $this->line[$id] = ($known[$id] ?? ['standing' => self::GOOD, 'tried_at' => 0, 'failing_since' => 0, 'failures' => 0])
-                + ['used' => 0.0, 'due' => $due, 'rests' => false, 'rows' => [], 'after' => [0, 0]];
+                + ['used' => 0.0, 'due' => $due, 'rests' => false, 'rows' => [], 'had' => [], 'after' => [0, 0]];
         }
         while (($id = $this->next()) !== null) {
             $r = &$this->line[$id];
-            if ($r['rows'] === []) {
+            while ($r['rows'] === []) {
                 // Until none is found, not until few are: sending one can queue another (a sale's refund).
-                $r['rows'] = $page($id, $r['after'], self::PAGE);
-                foreach ($r['rows'] as $row) {
+                $found = $page($id, $r['after'], self::PAGE);
+                if ($found === []) {
+                    break;
+                }
+                foreach ($found as $row) {
                     $r['after'] = max($r['after'], [(int) $row['next_attempt_at'], (int) $row['turn_id']]);
+                    // A row queued again by its own send waits for the next run, whose time is a later one.
+                    if (!isset($r['had'][(int) $row['turn_id']])) {
+                        $r['rows'][] = $row;
+                    }
                 }
             }
             if ($r['rows'] === []) {
@@ -105,6 +112,7 @@ final class ReceiverTurns
                 continue;
             }
             $row = array_shift($r['rows']);
+            $r['had'][(int) $row['turn_id']] = true;
             $this->current = $id;
             $this->user = (int) $row['user_id'];
             $this->started = (float) ($this->clock)();
