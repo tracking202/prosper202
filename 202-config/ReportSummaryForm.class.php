@@ -856,7 +856,7 @@ class ReportSummaryForm extends ReportBasicForm
 			// its own (ClickCurrencies), here from the part's own currency.
 			$partBinds = [];
 			$partIncome = $currencies?->partIncomeSql('lcp', $partBinds) ?? 'lcp.amount';
-			$partOthers = $currencies?->partColumns('lcp', $partBinds) ?? '';
+			$partOthers = $currencies?->partColumns('lcp', '2c', $partBinds) ?? '';
 			if ($partBinds !== []) {
 				$inlined = \Prosper202\DataEngine\LedgerClicks::inline($db, $partIncome . "\n" . $partOthers, str_repeat('s', count($partBinds)), $partBinds);
 				[$partIncome, $partOthers] = explode("\n", $inlined, 2);
@@ -1681,12 +1681,12 @@ class ReportSummaryForm extends ReportBasicForm
 	 */
 	function getExportRowHtml($row, ?array $other = null)
 	{
-		// The account's own symbol where the file holds several currencies.
+		// The account's own symbol; a file in dollars alone keeps the form it always had.
 		$split = $this->spendLedger?->currencies !== null;
-		$currency = $this->spendLedger?->currency;
+		$currency = $this->currency;
 		$money = static fn (mixed $v): string => match (true) {
 			$split && $v === null => '',
-			$split => (string) dollar_format((float) $v, $currency),
+			$split || $currency !== 'USD' => (string) dollar_format((float) $v, $currency),
 			default => '$' . number_format((float) $v, 2),
 		};
 

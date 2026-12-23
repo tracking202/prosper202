@@ -78,7 +78,7 @@ final class LedgerClicks
         }
         $columns[] = $ledger === null || $ledger->join === '' ? 'de.cost' : $ledger->costSql() . ' AS cost';
         foreach ($currencies?->columnNames() ?? [] as $column) {
-            $columns[] = ClickCurrencies::ALIAS . '.' . $column;
+            $columns[] = $currencies->columnSql($column) . ' AS ' . $column;
         }
         $select = implode(', ', $columns);
         $joins = $ledger === null ? '' : self::inline($db, $ledger->join, $ledger->types, $ledger->binds);

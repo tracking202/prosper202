@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Conversion\FacebookPixelId;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\RequestSignals;
 use Prosper202\Setup\FacebookPixelAssistantSettings;
@@ -220,31 +221,14 @@ final class FacebookPixelAssistantScript
      * The value and currency an outbound click carries: income over outbound
      * clicks for the source since the start of the hour seven days ago (whole
      * hours, so a cached answer is shared within the hour). None when there
-     * is nothing to divide or the account's currency is not a currency code.
+     * is nothing to divide, when the account's currency is not a currency
+     * code, or when some of that income is in another: nothing converts it,
+     * and the value is one amount in one currency.
      *
      * @return array{value?: float, currency?: string}
      */
     private static function dynamicEpv(Connection $conn, int $userId, int $ppcAccountId, ?\Closure $cache, int $now): array
     {
-        $since = (intdiv($now, 3600) - self::EPV_DAYS * 24) * 3600;
-        $read = static function () use ($conn, $userId, $ppcAccountId, $since): string {
-            $stmt = $conn->prepareRead(
-                'SELECT SUM(income) AS income, SUM(click_out) AS click_out
-                   FROM 202_dataengine
-                  WHERE user_id = ? AND click_time >= ? AND ppc_account_id = ?'
-            );
-            $conn->bind($stmt, 'iii', [$userId, $since, $ppcAccountId]);
-            $row = $conn->fetchOne($stmt) ?? [];
-            $out = is_numeric($row['click_out'] ?? null) ? (float) $row['click_out'] : 0.0;
-            $income = is_numeric($row['income'] ?? null) ? (float) $row['income'] : 0.0;
-
-            return $out > 0 ? number_format($income / $out, 2, '.', '') : '0.00';
-        };
-        $epv = $cache === null ? $read() : $cache('p202-fbpa-epv-' . $userId . '-' . $ppcAccountId . '-' . $since, $read);
-        if (!is_string($epv) || !is_numeric($epv) || (float) $epv <= 0) {
-            return [];
-        }
-
         $stmt = $conn->prepareRead('SELECT user_account_currency FROM 202_users_pref WHERE user_id = ?');
         $conn->bind($stmt, 'i', [$userId]);
         // No preferences row is no known currency: no value, rather than a guessed USD.
@@ -252,6 +236,29 @@ final class FacebookPixelAssistantScript
         if (preg_match('/^[A-Z]{3}$/D', $currency) !== 1) {
             error_log('p202 Bot202 Facebook Pixel Assistant: user ' . $userId . '\'s currency is unknown or not a currency code; no value sent');
 
+            return [];
+        }
+
+        $since = (intdiv($now, 3600) - self::EPV_DAYS * 24) * 3600;
+        $read = static function () use ($conn, $userId, $ppcAccountId, $since, $currency): string {
+            $others = ClickCurrencies::forReport($conn, $userId, $currency, $since, null);
+            $stmt = $conn->prepareRead(
+                'SELECT SUM(de.income) AS income, SUM(de.click_out) AS click_out' . $others?->columns() . '
+                   FROM 202_dataengine de ' . ($others->join ?? '') . '
+                  WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?'
+            );
+            $conn->bind($stmt, ($others->types ?? '') . 'iii', [...($others->binds ?? []), $userId, $since, $ppcAccountId]);
+            $row = $conn->fetchOne($stmt) ?? [];
+            if (ClickCurrencies::hasMoney(ClickCurrencies::others($row))) {
+                return '0.00';
+            }
+            $out = is_numeric($row['click_out'] ?? null) ? (float) $row['click_out'] : 0.0;
+            $income = is_numeric($row['income'] ?? null) ? (float) $row['income'] : 0.0;
+
+            return $out > 0 ? number_format($income / $out, 2, '.', '') : '0.00';
+        };
+        $epv = $cache === null ? $read() : $cache('p202-fbpa-epv-' . $userId . '-' . $ppcAccountId . '-' . $since . '-' . $currency, $read);
+        if (!is_string($epv) || !is_numeric($epv) || (float) $epv <= 0) {
             return [];
         }
 

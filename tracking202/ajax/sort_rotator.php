@@ -48,6 +48,7 @@ $cpv = ($prefs['user_cpc_or_cpv'] ?? '') === 'cpv';
 // rows, as every other report does -- the classic rotator page was the one
 // screen that masked publishers.
 $canSee = !CampaignDataMask::hidden();
+$currency = \Prosper202\Conversion\Ledger\RowCurrency::ofAccount(new \Prosper202\Database\Connection($db), $userId);
 
 /**
  * Run one of the page's queries; a failure is the classic page's database
@@ -66,7 +67,7 @@ $fetchAll = static function (string $sql) use ($db): array {
  * formatted as the classic page formatted them. Payout is income per lead and
  * the average CPC cost per click, both from the row's own sums.
  */
-$cells = static function (array $s, int $roiPrecision, bool $isTotal = false) use ($cpv, $canSee, $e): array {
+$cells = static function (array $s, int $roiPrecision, bool $isTotal = false) use ($cpv, $canSee, $e, $currency): array {
 	$others = \Prosper202\DataEngine\ClickCurrencies::others($s['others']);
 	$mixed = \Prosper202\DataEngine\ClickCurrencies::hasMoney($others);
 	$net = $s['income'] - $s['cost'];
@@ -83,12 +84,12 @@ $cells = static function (array $s, int $roiPrecision, bool $isTotal = false) us
 		'clicks' => $canSee ? ['text' => number_format($s['clicks']), 'sort' => $s['clicks']] : $hidden,
 		'leads' => $canSee ? ['text' => number_format($s['leads']), 'sort' => $s['leads']] : $hidden,
 		'su' => ['text' => $su . '%', 'sort' => $su],
-		'payout' => ['text' => dollar_format($s['payout']), 'sort' => $s['payout']],
-		'epc' => ['text' => dollar_format($epc), 'sort' => $epc],
-		'cpc' => ['text' => dollar_format($s['avg_cpc'], $cpv), 'sort' => $s['avg_cpc']],
-		'income' => $canSee ? ['html' => $e(dollar_format($s['income'], $cpv)) . ($isTotal ? '' : p202_other_income($others)), 'sort' => $s['income']] : $hidden,
-		'cost' => $canSee ? ['text' => '(' . dollar_format($s['cost'], $cpv) . ')', 'sort' => $s['cost']] : $hidden,
-		'net' => $canSee ? ['html' => $toned((string) dollar_format($net, $cpv)), 'sort' => $net] : $hidden,
+		'payout' => ['text' => dollar_format($s['payout'], $currency), 'sort' => $s['payout']],
+		'epc' => ['text' => dollar_format($epc, $currency), 'sort' => $epc],
+		'cpc' => ['text' => dollar_format($s['avg_cpc'], $currency, $cpv), 'sort' => $s['avg_cpc']],
+		'income' => $canSee ? ['html' => $e(dollar_format($s['income'], $currency, $cpv)) . ($isTotal ? '' : p202_other_income($others)), 'sort' => $s['income']] : $hidden,
+		'cost' => $canSee ? ['text' => '(' . dollar_format($s['cost'], $currency, $cpv) . ')', 'sort' => $s['cost']] : $hidden,
+		'net' => $canSee ? ['html' => $toned((string) dollar_format($net, $currency, $cpv)), 'sort' => $net] : $hidden,
 		'roi' => ['html' => $toned($roi . '%'), 'sort' => $roi],
 	];
 };
