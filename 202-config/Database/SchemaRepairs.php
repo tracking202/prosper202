@@ -6,6 +6,7 @@ namespace Prosper202\Database;
 
 use Prosper202\Attribution\RollupCurrencySchema;
 use Prosper202\Destinations\GeoReceiptSchema;
+use Prosper202\Ltv\LtvCurrencySchema;
 use Prosper202\PaymentNotification\ProviderReceiptSchema;
 
 /**
@@ -16,7 +17,12 @@ use Prosper202\PaymentNotification\ProviderReceiptSchema;
  */
 final class SchemaRepairs
 {
-    private const SCHEMAS = [ProviderReceiptSchema::class, GeoReceiptSchema::class, RollupCurrencySchema::class];
+    private const SCHEMAS = [
+        ProviderReceiptSchema::class,
+        GeoReceiptSchema::class,
+        RollupCurrencySchema::class,
+        LtvCurrencySchema::class,
+    ];
 
     /** Read-only; throws when the database cannot be asked. */
     public static function needed(\mysqli $db): bool

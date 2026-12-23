@@ -356,6 +356,10 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
                 ['ALTER TABLE 202_conversion_logs DROP KEY provider_receipt'],
                 ['ALTER TABLE 202_conversion_logs ADD KEY provider_receipt (user_id, source, transaction_id)'],
             ],
+            'the customer revenue\'s currency key' => [
+                ['ALTER TABLE 202_subscriptions DROP KEY user_currency'],
+                ['ALTER TABLE 202_subscriptions ADD KEY user_currency (user_id, currency)'],
+            ],
         ];
     }
 

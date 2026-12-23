@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Ltv\LtvCurrencySchema;
 
 /**
  * Exercise the actual upgrade from the preceding release and a repeat run.
@@ -80,6 +81,45 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         }
     }
 
+    /** @return array<string, array{list<string>}> */
+    public static function missingCurrencyKeys(): array
+    {
+        return [
+            'both' => [['202_revenue_events', '202_subscriptions']],
+            'the events\'' => [['202_revenue_events']],
+            'the subscriptions\'' => [['202_subscriptions']],
+        ];
+    }
+
+    /**
+     * An install stamped 1.9.82 before the currency keys is asked to upgrade, once.
+     *
+     * @dataProvider missingCurrencyKeys
+     * @param list<string> $tables
+     */
+    public function testAnInstallStamped1982WithoutTheCurrencyKeysGetsThem(array $tables): void
+    {
+        $db = self::requireScratch();
+        self::version('1.9.82');
+        $keys = static fn (): array => $db->query("SELECT TABLE_NAME, SEQ_IN_INDEX, COLUMN_NAME FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'user_currency' ORDER BY 1, 2")->fetch_all();
+        $fresh = $keys();
+        self::assertCount(5, $fresh);
+        self::assertFalse(LtvCurrencySchema::needsRepair($db));
+        try {
+            foreach ($tables as $table) {
+                self::q("ALTER TABLE $table DROP INDEX user_currency");
+            }
+            self::assertSame('RETURNED true', self::upgrade('--needed')[0]);
+            [$out, $err] = self::upgrade();
+            self::assertSame('RETURNED true', $out, $err);
+            self::assertSame($fresh, $keys());
+            self::assertSame('RETURNED false', self::upgrade('--needed')[0]);
+        } finally {
+            LtvCurrencySchema::needsRepair($db) && self::upgrade();
+        }
+    }
+
     /** Existing exposures retain their keys while new experiments get their own tables. */
     public function test1981ExposureHistoryRemainsCaseExactAfterUpgradeAndRetry(): void
     {
@@ -126,10 +166,10 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
     }
 
     /** @return array{string, string} what the runner printed, and what was logged */
-    private static function upgrade(): array
+    private static function upgrade(string ...$args): array
     {
         $proc = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php'],
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php', ...$args],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             null,
