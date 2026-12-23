@@ -65,6 +65,7 @@ final class VisitorPrivacyIntegrationTest extends TestCase
                 'click_id' => $this->clicks[$device], 'transaction_id' => 'order-' . $device, 'payout' => '5.00',
                 'customer_ref' => hash('sha256', 'ada@example.com'), 'customer_ref_type' => 'email_sha256',
             ], MatchMethod::CLICK_ID);
+            ClickIdentity::trustedCustomer(hash('sha256', 'ada@example.com'), 'email_sha256')->attachToStoredClick(self::conn(), $this->clicks[$device]);
         }
     }
 
@@ -128,9 +129,9 @@ final class VisitorPrivacyIntegrationTest extends TestCase
     public function testADeletionAskedForStillNamesThePersonOnceTheyAreOptedOut(): void
     {
         $page = self::page();
-        self::assertTrue($page->askForDeletion(self::LAPTOP, $page->accounts(self::LAPTOP), time()));
+        self::assertSame([], $page->askForDeletion(self::LAPTOP, $page->accounts(self::LAPTOP), time()));
         self::assertSame(['0'], self::column('SELECT COUNT(*) FROM 202_privacy_requests WHERE pending IS NULL'));
-        self::assertTrue($page->askForDeletion(self::LAPTOP, $page->accounts(self::LAPTOP), time()), 'asking twice');
+        self::assertSame([], $page->askForDeletion(self::LAPTOP, $page->accounts(self::LAPTOP), time()), 'asking twice');
         $page->optOut(self::LAPTOP, $page->accounts(self::LAPTOP), time());
 
         self::assertSame(['received', 'received'], self::column('SELECT state FROM 202_privacy_requests'));
@@ -150,7 +151,10 @@ final class VisitorPrivacyIntegrationTest extends TestCase
         self::q('INSERT INTO 202_privacy_requests (user_id, action, source, state, actor, subject_kind, subject_hash, requested_at)'
             . " SELECT " . self::USER . ", 'delete', 'visitor', 'received', '', 'visitor_id', SHA2(seq, 256), 1 FROM"
             . ' (WITH RECURSIVE s AS (SELECT 1 AS seq UNION ALL SELECT seq + 1 FROM s WHERE seq < ' . PrivacyRequests::MAX_WAITING . ') SELECT seq FROM s) AS n');
-        self::assertFalse(self::page()->askForDeletion(self::PHONE, [self::USER], time()));
+        // Only the account whose list is full refuses, and the visitor hears which visits to name to it.
+        self::assertSame([self::USER], self::page()->askForDeletion(self::LAPTOP, [self::USER, self::OTHER], time()));
+        self::assertSame(['1'], self::column('SELECT COUNT(*) FROM 202_privacy_requests WHERE user_id = ' . self::OTHER));
+        self::assertSame([$this->clicks['laptop']], self::page()->visitNumbers(self::LAPTOP, [self::USER]));
     }
 
     public function testOnlyAnAccountThatNamesAPolicyIsLinked(): void

@@ -209,7 +209,7 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         self::assertSame(
             "if(\$account===null){returnnull;}"
             . "p202ApplyOwnerPrivacy(\$account['user_id']);"
-            . "if(!p202MayRecogniseVisitor(\$get,\$account['campaign_allows'])){returnnull;}"
+            . "if(!p202MayRecogniseVisitor(p202WithConsentCookies(\$get),\$account['campaign_allows'])){returnnull;}"
             . "\$conn=new\\Prosper202\\Database\\Connection(\$db);"
             . "if(!\\Prosper202\\Conversion\\SameIpFallback::enabledFor(\$conn,\$account['user_id'])){returnnull;}"
             . "return\\Prosper202\\Click\\LastClickFromAddress::find(\$conn,p202StoredVisitorIp(),\$account['user_id'],"

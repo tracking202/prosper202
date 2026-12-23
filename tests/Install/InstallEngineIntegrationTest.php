@@ -170,6 +170,18 @@ final class InstallEngineIntegrationTest extends TestCase
             self::assertSame(0, $status, "copying {$path}");
         }
 
+        foreach (
+            [
+            [['P202_DB_PASS' => 'changeme'] + $given, 'The database password is a sample value'],
+            [['P202_SECRETS_KEY' => str_repeat('0', 64)] + $given, 'P202_SECRETS_KEY is a sample key'],
+            ] as [$env, $said]
+        ) {
+            $sample = $this->cli(['install', ...$options, '--url=https://t.example/x'], $env);
+            self::assertSame(1, $sample['exit'], $sample['raw']);
+            self::assertStringContainsString($said, $sample['json']['error']['message']);
+            self::assertFileDoesNotExist($this->directory . '/202-config.php');
+        }
+
         $first = $this->cli(['install', ...$options, '--url=https://t.example/x'], $given);
         self::assertSame(0, $first['exit'], $first['raw']);
         self::assertSame(
@@ -189,9 +201,9 @@ final class InstallEngineIntegrationTest extends TestCase
         self::assertSame(1, $other['exit']);
         self::assertStringContainsString('names another database name', $other['json']['error']['message']);
 
-        $again = $this->cli(['install'], []);
+        $again = $this->cli(['install'], ['P202_SECRETS_KEY' => str_repeat('0', 64)]);
         self::assertSame(0, $again['exit'], $again['raw']);
-        self::assertFalse($again['json']['installed'], 'a run before there is an owner carries on');
+        self::assertFalse($again['json']['installed'], 'a run before there is an owner carries on, a sample key or not');
         self::assertNotSame($first['json']['claim_code'], $again['json']['claim_code']);
 
         self::assertNotNull($this->admin);

@@ -11,6 +11,7 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Identity\IdentityGraph;
+use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
 
@@ -157,6 +158,30 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         self::assertSame('0', $this->db->query('SELECT COUNT(*) FROM 202_identity_keys')->fetch_row()[0]);
     }
 
+    public function testACookieLastSeenUnderTheReplacedKeyStillMatches(): void
+    {
+        $this->click(100, self::DAY);
+        $this->seen(100, self::DAY);
+        self::assertTrue((new IdentityKeys($this->conn))->rotateHashKey(self::OWNER, $this->now));
+
+        self::assertSame(100, $this->find());
+        $this->click(101, 60);
+        $this->seen(101, 60);
+        self::assertSame(101, $this->find(), 'and once it came back under the new one');
+    }
+
+    /** The mark comes first; the rows of a long history go in batches after it. */
+    public function testAWithdrawnCookieMatchesNothingWhileItsRowsAreStillThere(): void
+    {
+        $this->click(100, 60);
+        $this->seen(100, 60);
+        $this->q('UPDATE 202_identity_signals SET withdrawn_at = ' . $this->now);
+        self::assertNull($this->find());
+
+        self::assertTrue((new IdentityKeys($this->conn))->rotateHashKey(self::OWNER, $this->now));
+        self::assertNull($this->find(), 'under the replaced key as well');
+    }
+
     public function testAQuarantinedCookieMatchesNothing(): void
     {
         $this->click(100, 60);
@@ -179,8 +204,9 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/connect2.php');
         foreach (
-            ['p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
-            'p202MayRecogniseVisitor', 'p202VisitorMayBeInEu'] as $name
+            ['p202StoredVisitorIp', 'p202InstallPrivacy', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
+            'p202MayRecogniseVisitor', 'p202VisitorMayBeInEu', 'p202WithConsentCookies', 'p202PrivacySwitches',
+            'p202AddressMasked', 'p202CookiesAllowed'] as $name
         ) {
             self::assertSame(1, preg_match('/^function ' . $name . '\(.*?^\}\n/ms', $source, $m), $name);
             eval($m[0]);
@@ -196,6 +222,7 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         $this->click(100, 60);
         $this->seen(100, 60);
         $this->loadTheEndpointHelpers();
+        $_SERVER['REMOTE_ADDR'] = '8.8.8.8'; // outside Europe: tracked until a no
         $pixel = ['user_id' => self::OWNER, 'campaign_allows' => true];
         $cookies = ['p202vid' => self::VID];
 
@@ -207,6 +234,11 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         $_SERVER['HTTP_SEC_GPC'] = '1';
         self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'Global Privacy Control');
         unset($_SERVER['HTTP_SEC_GPC']);
+        $this->q("UPDATE 202_users_pref SET user_pref_consent_signals = 'all' WHERE user_id = " . self::OWNER);
+        $_COOKIE['euconsent-v2'] = 'CQvrpYAQvrpYAAfAAAENAAFgAAAAAAAAAAAAF5wAwABAAGAXmAAAAAAA.IAAA.YAAAAAAAAAAA';
+        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'a consent cookie\'s no');
+        unset($_COOKIE['euconsent-v2']);
+        self::assertSame(100, p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'nothing left over');
         $this->q("UPDATE 202_users_pref SET user_pref_privacy = 'all' WHERE user_id = " . self::OWNER);
         self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'the account holds every visitor back');
     }

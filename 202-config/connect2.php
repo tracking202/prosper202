@@ -667,7 +667,7 @@ function p202DcsClickJs(
 ): string {
     return \Prosper202\Click\PageUpdate::clickScript(
         $get,
-        p202CookiesAllowed($get),
+        p202MayRecogniseVisitor($get, true),
         $clickId,
         $landingPageId,
         $userId,
@@ -1174,7 +1174,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 
 function setClickIdCookie($click_id, $campaign_id = 0)
 {
-    if (p202CookiesAllowed($_GET)) {
+    if (p202MayRecogniseVisitor($_GET, true)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = time() + (60 *  60 * 24 * 30);
         $expire_header = 60 *  60 * 24 * 30;
@@ -1673,7 +1673,7 @@ function getIspData($ip)
 
 function setPCIdCookie($click_id_public)
 {
-    if (p202CookiesAllowed($_GET)) {
+    if (p202MayRecogniseVisitor($_GET, true)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;
@@ -1691,7 +1691,7 @@ function setPCIdCookie($click_id_public)
 
 function setOutboundCookie($outbound_site_url)
 {
-    if (p202CookiesAllowed($_GET)) {
+    if (p202MayRecogniseVisitor($_GET, true)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;

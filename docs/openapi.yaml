@@ -4564,9 +4564,11 @@ paths:
         Answers a person's access request. Name the person by exactly one of
         `visitor_id` (their p202vid cookie, which the tracking domain's
         privacy page shows them), `click_id`, `email_sha256`, or `request_id`
-        (a request they sent from that page). The person is the clicks the
-        identity graph gives one visitor and the customers those clicks'
-        conversions name, followed both ways.
+        (a request they sent from that page). The person is the clicks that came
+        with one browser's own cookie, the customers a signed id or the
+        authenticated API named on them, and those customers' other clicks.
+        `left_out` counts what only an unsigned customer id or a landing
+        page's id ties to them; `include_linked: true` takes that too.
 
         The answer holds their clicks, conversions, consent choices, identity
         signals (kinds and times, never the hashes), app installs, and
@@ -4600,6 +4602,16 @@ paths:
                       counts:
                         type: object
                         additionalProperties: {type: integer}
+                      left_out:
+                        type: array
+                        description: What may be this person's and was not taken, because only an unsigned customer id or a landing page's id ties it to them, or many people share the signal.
+                        items:
+                          type: object
+                          properties:
+                            what: {type: string, enum: [customers, clicks, shared signals]}
+                            count: {type: integer}
+                            ids: {type: array, maxItems: 100, items: {type: integer}}
+                            why: {type: string}
                       clicks: {type: array, items: {type: object}}
                       conversions: {type: array, items: {type: object}}
                       consent: {type: array, items: {type: object}}
@@ -4626,9 +4638,10 @@ paths:
         /ltv/customers/{id}` erases them, and their identity graph rows and
         inbound log rows go.
 
-        `kept` says what stays and why: revenue events (amounts under a
-        customer with no name), and a click an app install was matched to,
-        which loses its visitor link and has its address shortened. What ad
+        `kept` says what stays and why: conversion amounts, revenue events
+        and subscriptions (under a customer with no name), and a click an app
+        install was matched to, which loses its visitor link, ad click ids
+        and referring page and has its address shortened. What ad
         platforms, webhooks and backups already received is not reached.
 
         **Check** with `?dry_run=1`: nothing is deleted, and the answer lists
@@ -4665,7 +4678,7 @@ paths:
                       request_id: {type: integer}
                       complete:
                         type: boolean
-                        description: False when the person has more than 2,000 clicks; send the request again for the rest.
+                        description: True only when nothing of the person was left after the deletion. One request takes 2,000 clicks; send it again until this is true.
                       would_delete:
                         type: object
                         additionalProperties: {type: integer}
@@ -4674,6 +4687,16 @@ paths:
                         additionalProperties: {type: integer}
                       click_ids: {type: array, items: {type: integer}}
                       customer_ids: {type: array, items: {type: integer}}
+                      left_out:
+                        type: array
+                        description: What may be this person's and was not taken, because only an unsigned customer id or a landing page's id ties it to them, or many people share the signal.
+                        items:
+                          type: object
+                          properties:
+                            what: {type: string, enum: [customers, clicks, shared signals]}
+                            count: {type: integer}
+                            ids: {type: array, maxItems: 100, items: {type: integer}}
+                            why: {type: string}
                       kept:
                         type: array
                         items:
@@ -4688,7 +4711,7 @@ paths:
         "404":
           description: No visitor's request of this account has that `request_id`.
         "409":
-          description: The request is being carried out already, or a click changed owner or gained an app install meanwhile.
+          description: The request is being carried out already or was dismissed, or a click changed owner or gained an app install meanwhile.
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -4707,7 +4730,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [received, started, done, partial, failed]
+            enum: [received, started, done, partial, failed, dismissed]
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 500, default: 50}
@@ -4745,6 +4768,55 @@ paths:
                   visitor_page: {type: string, description: "The page on your tracking domain where a visitor sees their id, opts out and asks. Link to it from your privacy policy."}
         "403":
           description: The role lacks `access_to_campaign_data`, or the key lacks `privacy:read`.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /privacy/requests/dismiss:
+    post:
+      tags: [Privacy]
+      summary: Turn down requests visitors sent
+      description: >-
+        Takes requests in state `received` off the waiting list without
+        deleting anyone's data: a flood of made-up ones, for example. What a
+        request held to find its person is removed, so it cannot be carried
+        out later. Whoever sent it is opted out already and may ask again.
+        Needs the role permissions `access_to_campaign_data` and
+        `access_to_update_section`, and the scope `privacy:write`.
+      operationId: dismissPrivacyRequests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_ids]
+              properties:
+                request_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: {type: integer, minimum: 1}
+              example: {request_ids: [12, 13]}
+      responses:
+        "200":
+          description: What was dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dismissed: {type: array, items: {type: integer}}
+                      not_waiting:
+                        type: array
+                        items: {type: integer}
+                        description: Not in state `received`, or not this account's.
+                      note: {type: string}
+        "403":
+          description: The role lacks one of the permissions, or the key lacks `privacy:write`.
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -21218,7 +21290,7 @@ paths:
       summary: Erase a customer
       description: 'Needs the `ltv:write` scope. LTV writes do not honor `Idempotency-Key` (`POST /ltv/revenue` takes
         an `idempotency_key` field instead). Erases the customer''s personal data — CRM fields, aliases (and their
-        identity-graph signals), custom field values and personalization tokens — and anonymizes the record
+        identity-graph signals), custom field values, engagement events and personalization tokens — and anonymizes the record
         (`primary_ref` becomes `erased:<id>`, `status` `anonymized`); its revenue events and subscriptions are kept,
         so LTV totals do not change. Queues a `customer.updated` webhook (`erased: true`). `dry_run=1` answers what
         would be removed and what kept (`action: erase`, `mode: anonymize`, per-table counts in `cascade`).'
@@ -30812,9 +30884,13 @@ components:
 
     PrivacySubject:
       type: object
-      description: Exactly one of these.
+      description: Exactly one of `visitor_id`, `click_id`, `email_sha256` and `request_id`.
       additionalProperties: false
       properties:
+        include_linked:
+          type: boolean
+          default: false
+          description: Also follow unsigned customer ids and landing-page ids. Check that `left_out` is the same person first.
         visitor_id:
           type: string
           pattern: "^[0-9a-f]{32}$"

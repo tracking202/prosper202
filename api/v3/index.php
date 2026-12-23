@@ -867,6 +867,10 @@ try {
                 : 'API key of user ' . $auth->userId() . ': '
                     . AgentGuardGate::forRequest($db, Auth::bearerKey($headers), $actorUserId, false)->callerLabel());
             $r->get('/requests', fn() => $make()->requests($queryParams));
+            $r->post('/requests/dismiss', function () use ($make, $payload, $updateSection) {
+                $updateSection();
+                return $make()->dismiss($payload);
+            });
             $r->post('/export', fn() => $make()->export($payload));
             $r->post('/delete', function () use ($make, $auth, $db, $payload, $queryParams, $updateSection) {
                 $updateSection();

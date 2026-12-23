@@ -8,7 +8,6 @@ use Api\V3\Controllers\PrivacyController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
-use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
@@ -29,101 +28,8 @@ use Prosper202\Repository\Mysql\MysqlLocationRepository;
  *
  * @group integration
  */
-final class PersonDataIntegrationTest extends TestCase
+final class PersonDataIntegrationTest extends PersonDataTestCase
 {
-    use \Tests\Report\ScratchReportDatabase;
-
-    private const USER = 990881;
-    private const OTHER = 990882;
-    private const PHONE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    private const LAPTOP = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    private const STRANGER = 'cccccccccccccccccccccccccccccccc';
-
-    private static int $click = 99088100;
-    private string $email;
-
-    /** @var array{phone1: int, phone2: int, laptop: int, stranger: int, elsewhere: int} */
-    private array $clicks;
-
-    protected function setUp(): void
-    {
-        if (self::$db === null) {
-            self::connectScratch();
-        }
-        self::requireScratch();
-        foreach ([...ClickRetention::TABLES, '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_merges',
-            '202_identity_keys', '202_customers', '202_customer_aliases', '202_revenue_events', '202_privacy_requests', '202_inbound_log', '202_postback_queue',
-            '202_ltv_webhook_deliveries', '202_app_installs', '202_attribution_pending', '202_users_pref'] as $table) {
-            self::q("TRUNCATE TABLE $table");
-        }
-        foreach ([self::USER, self::OTHER] as $user) {
-            self::q("INSERT INTO 202_users_pref SET user_id = $user");
-        }
-        $this->email = hash('sha256', 'ada@example.com');
-        $this->clicks = [
-            'phone1' => self::click(self::USER, self::PHONE, '203.0.113.7'),
-            'phone2' => self::click(self::USER, self::PHONE, '203.0.113.8'),
-            'laptop' => self::click(self::USER, self::LAPTOP, '198.51.100.4'),
-            'stranger' => self::click(self::USER, self::STRANGER, '192.0.2.9'),
-            'elsewhere' => self::click(self::OTHER, self::PHONE, '203.0.113.7'),
-        ];
-        self::convert(self::USER, $this->clicks['phone2'], 'order-1', $this->email);
-        self::convert(self::USER, $this->clicks['laptop'], 'order-2', $this->email);
-        self::convert(self::USER, $this->clicks['stranger'], 'order-3', hash('sha256', 'bob@example.com'));
-        self::convert(self::OTHER, $this->clicks['elsewhere'], 'order-4', $this->email);
-        self::q("UPDATE 202_customers SET first_name = 'Ada', email = 'ada@example.com' WHERE customer_id IN"
-            . " (SELECT customer_id FROM 202_customer_aliases WHERE alias_value = '{$this->email}')");
-    }
-
-    private static function conn(): Connection
-    {
-        return new Connection(self::requireScratch());
-    }
-
-    private static function api(int $user = self::USER): PrivacyController
-    {
-        return new PrivacyController(self::requireScratch(), $user, 'API key of user ' . $user);
-    }
-
-    private static function click(int $user, string $cookie, string $ip): int
-    {
-        $clickId = ++self::$click;
-        (new MysqlClickRepository(self::conn()))->recordClick(new ClickRecord(
-            clickId: $clickId,
-            userId: $user,
-            clickTime: time() - 3600,
-            affCampaignId: 0,
-            landingPageId: 0,
-            clickPayout: '0',
-            clickCpc: '0',
-            clickIdPublic: (string) ($clickId - 98000000),
-            ipId: (new MysqlLocationRepository(self::conn()))->findOrCreateIp($ip),
-            identity: ClickIdentity::fromRequest([], ['p202vid' => $cookie], true),
-        ));
-
-        return $clickId;
-    }
-
-    private static function convert(int $user, int $clickId, string $order, string $email): void
-    {
-        (new MysqlConversionRepository(self::conn()))->record($user, [
-            'click_id' => $clickId, 'transaction_id' => $order, 'payout' => '5.00', 'ip' => '203.0.113.7', 'user_agent' => 'Mozilla/5.0',
-            'customer_ref' => $email, 'customer_ref_type' => 'email_sha256',
-        ], MatchMethod::CLICK_ID);
-    }
-
-    /** @return list<string> */
-    private static function column(string $sql): array
-    {
-        return array_map(strval(...), array_column(self::requireScratch()->query($sql)->fetch_all(), 0));
-    }
-
-    /** @return list<int> */
-    private function mine(): array
-    {
-        return [$this->clicks['phone1'], $this->clicks['phone2'], $this->clicks['laptop']];
-    }
-
     /** @return iterable<string, array{string}> */
     public static function subjects(): iterable
     {
@@ -152,7 +58,8 @@ final class PersonDataIntegrationTest extends TestCase
         self::assertSame(['order-1', 'order-2'], array_column($data['conversions'], 'transaction_id'));
         self::assertSame(['Ada'], array_column($data['customers'], 'first_name'));
         self::assertCount(2, $data['customers'][0]['revenue_events']);
-        self::assertSame(['vid', 'vid', 'vid'], array_column($data['identity'], 'signal_type'));
+        self::assertSame(['vid', 'cust', 'vid', 'cust', 'vid'], array_column($data['identity'], 'signal_type'));
+        self::assertSame([], $data['left_out']);
         self::assertTrue($data['complete']);
         self::assertStringNotContainsString('order-3', (string) json_encode($data));
         self::assertStringNotContainsString('order-4', (string) json_encode($data));
@@ -190,7 +97,7 @@ final class PersonDataIntegrationTest extends TestCase
         self::assertSame(['1'], self::column("SELECT COUNT(*) FROM 202_customers WHERE user_id = " . self::OTHER . " AND first_name = 'Ada'"));
         self::assertSame(['1'], self::column('SELECT COUNT(*) FROM 202_identity_signals WHERE user_id = ' . self::USER), 'the stranger\'s signal');
         self::assertSame(['1'], self::column('SELECT COUNT(*) FROM 202_identity_visitors WHERE user_id = ' . self::USER));
-        self::assertSame(['1'], self::column('SELECT COUNT(*) FROM 202_identity_signals WHERE user_id = ' . self::OTHER));
+        self::assertSame(['2'], self::column('SELECT COUNT(*) FROM 202_identity_signals WHERE user_id = ' . self::OTHER));
 
         self::assertSame([['delete', 'done', 3, 2, 1]], array_map(
             static fn (array $r): array => [$r['action'], $r['state'], $r['clicks'], $r['conversions'], $r['customers']],
@@ -216,12 +123,13 @@ final class PersonDataIntegrationTest extends TestCase
             self::assertNotNull($queue->accept('gpb', $receipt, time()));
         }
         // One that gave up keeps what it was sent for 30 days.
-        self::q("UPDATE 202_postback_queue SET status = 'failed', finished_at = 1 WHERE click_id = {$this->clicks['laptop']}");
+        self::sql("UPDATE 202_postback_queue SET status = 'failed', finished_at = 1 WHERE click_id = {$this->clicks['laptop']}");
 
-        self::api()->delete([PersonData::VISITOR_ID => self::PHONE], true);
+        $body = [PersonData::VISITOR_ID => self::PHONE, 'include_linked' => true];
+        self::api()->delete($body, true);
         self::assertSame(['3'], self::column('SELECT COUNT(*) FROM 202_postback_queue WHERE payload IS NOT NULL'), 'a preview writes nothing');
 
-        $done = self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false)['data'];
+        $done = self::api()->delete($body, false)['data'];
         self::assertSame([3, 3, 2], [$done['deleted']['clicks'], $done['deleted']['conversions'], $done['deleted']['customers']]);
         self::assertSame([(string) $this->clicks['stranger']], self::column('SELECT click_id FROM 202_postback_queue'));
         self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_customer_aliases WHERE alias_value = '$carol'"));
@@ -238,15 +146,23 @@ final class PersonDataIntegrationTest extends TestCase
 
     public function testAClickWithAnAppInstallStaysWithoutItsAddressAndLinks(): void
     {
-        self::q("INSERT INTO 202_app_installs SET user_id = " . self::USER . ", registration_id = 1, install_uuid = 'u-1', body_hash = 'h', store = 'google',"
+        self::sql("INSERT INTO 202_app_installs SET user_id = " . self::USER . ", registration_id = 1, install_uuid = 'u-1', body_hash = 'h', store = 'google',"
             . " click_id = {$this->clicks['phone1']}, match_state = 'matched', match_reason = '', referrer_status = 'ok', received_at = 1, raw_payload = '{}',"
-            . " remote_ip = '203.0.113.7'");
+            . " referrer_raw = 'gclid=G1', utm_term = 'ada', gclid = 'G1', remote_ip = '203.0.113.7'");
+        self::sql("UPDATE 202_clicks_site SET click_referer_site_url_id = 5, click_landing_site_url_id = 6 WHERE click_id = {$this->clicks['phone1']}");
+        self::sql("REPLACE INTO 202_google SET click_id = {$this->clicks['phone1']}, gclid = 'G1', gbraid = '', wbraid = '', ttclid = '', msclkid = '',"
+            . " fbclid = '', oppref = '', utm_source_id = 0, utm_medium_id = 0, utm_campaign_id = 0, utm_term_id = 0, utm_content_id = 0");
+        self::sql("INSERT INTO 202_clicks_ad_ids SET click_id = {$this->clicks['phone1']}, id_hash = 7");
         $done = self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false)['data'];
         self::assertSame(2, $done['deleted']['clicks']);
-        self::assertSame('clicks with an app install', $done['kept'][0]['what']);
+        self::assertContains('clicks with an app install', array_column($done['kept'], 'what'));
         self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_clicks_visitor WHERE click_id = {$this->clicks['phone1']}"));
         self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_identity_observations WHERE click_id = {$this->clicks['phone1']}"));
         self::assertSame([''], self::column('SELECT remote_ip FROM 202_app_installs'));
+        self::assertSame([['', null, null, null]], self::db()->query('SELECT raw_payload, referrer_raw, utm_term, gclid FROM 202_app_installs')->fetch_all());
+        self::assertSame(['0', '0'], self::db()->query("SELECT click_referer_site_url_id, click_landing_site_url_id FROM 202_clicks_site WHERE click_id = {$this->clicks['phone1']}")->fetch_row());
+        self::assertSame([''], self::column("SELECT gclid FROM 202_google WHERE click_id = {$this->clicks['phone1']}"));
+        self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_clicks_ad_ids WHERE click_id = {$this->clicks['phone1']}"));
         self::assertSame(['203.0.113.0'], self::column("SELECT ip.ip_address FROM 202_clicks_advance ca JOIN 202_ips ip ON ip.ip_id = ca.ip_id"
             . " WHERE ca.click_id = {$this->clicks['phone1']}"));
     }
@@ -255,8 +171,8 @@ final class PersonDataIntegrationTest extends TestCase
     {
         $requests = new PrivacyRequests(self::conn());
         [$hash] = (new PersonData(self::conn()))->visitorHashes(self::USER, self::LAPTOP);
-        self::assertTrue($requests->receive(self::USER, $hash, ['all' => [], 'customers' => [], 'visitors' => []], time()));
-        self::assertTrue($requests->receive(self::USER, $hash, ['all' => [], 'customers' => [], 'visitors' => []], time()), 'asking twice');
+        self::assertTrue($requests->receive(self::USER, [$hash], ['all' => []] + PersonData::NOTHING, time()));
+        self::assertTrue($requests->receive(self::USER, [$hash], ['all' => []] + PersonData::NOTHING, time()), 'asking twice');
         [$row] = self::api()->requests(['state' => 'received'])['data'];
         self::assertSame(1, $requests->waiting(self::USER));
 
@@ -274,7 +190,7 @@ final class PersonDataIntegrationTest extends TestCase
     {
         $requests = new PrivacyRequests(self::conn());
         [$hash] = (new PersonData(self::conn()))->visitorHashes(self::USER, self::LAPTOP);
-        $requests->receive(self::USER, $hash, ['all' => [], 'customers' => [], 'visitors' => []], time());
+        $requests->receive(self::USER, [$hash], ['all' => []] + PersonData::NOTHING, time());
         $id = (int) self::column('SELECT request_id FROM 202_privacy_requests')[0];
         self::assertTrue($requests->take(self::USER, $id, 'someone', time()));
         $this->expectException(ConflictException::class);
@@ -285,7 +201,7 @@ final class PersonDataIntegrationTest extends TestCase
     /** @dataProvider subjects */
     public function testADeleteThatStopsPartWayFindsTheRestWhenSentAgain(string $kind): void
     {
-        self::q("CREATE TRIGGER stop_erase BEFORE UPDATE ON 202_customers FOR EACH ROW"
+        self::sql("CREATE TRIGGER stop_erase BEFORE UPDATE ON 202_customers FOR EACH ROW"
             . " IF NEW.status = 'anonymized' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'planted'; END IF");
         $body = $this->body($kind);
         try {
@@ -294,7 +210,7 @@ final class PersonDataIntegrationTest extends TestCase
         } catch (\Api\V3\Exception\WriteCommittedException $e) {
             self::assertStringContainsString('send the same request again', $e->getMessage());
         } finally {
-            self::q('DROP TRIGGER stop_erase');
+            self::sql('DROP TRIGGER stop_erase');
         }
         self::assertSame(['failed'], self::column('SELECT state FROM 202_privacy_requests'));
         self::assertSame(1, self::api()->delete($body, true)['data']['would_delete']['customers']);

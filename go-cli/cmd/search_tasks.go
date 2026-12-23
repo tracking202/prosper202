@@ -466,6 +466,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"a visitor wants to be forgotten", "erase a person's data", "right to erasure", "gdpr deletion request"}},
 	{Run: "p202 privacy requests",
 		Phrases: []string{"visitors asking to be deleted", "privacy request log"}},
+	{Run: "p202 privacy dismiss",
+		Phrases: []string{"clear fake deletion requests", "too many made-up privacy requests"}},
 	{Run: "p202 conversion reset-subids", Pages: []string{"Update › Reset Campaign Subids"}},
 	{Run: "p202 conversion delete-subids", Pages: []string{"Update › Delete Subids"}},
 	{Run: "p202 conversion upload-revenue", Pages: []string{"Update › Upload Revenue Reports"},

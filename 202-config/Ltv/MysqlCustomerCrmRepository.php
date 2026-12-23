@@ -36,6 +36,7 @@ final class MysqlCustomerCrmRepository
         'customer-aliases' => '202_customer_aliases',
         'personalization-tokens' => '202_personalization_tokens',
         'customer-field-values' => '202_customer_field_values',
+        'engagement-events' => '202_engagement_events',
     ];
 
     /**

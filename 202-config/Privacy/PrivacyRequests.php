@@ -28,7 +28,9 @@ final class PrivacyRequests
     /** Some of the person's clicks are left: send the request again. */
     public const PARTIAL = 'partial';
     public const FAILED = 'failed';
-    public const STATES = [self::RECEIVED, self::STARTED, self::DONE, self::PARTIAL, self::FAILED];
+    /** The operator turned a visitor's request down. */
+    public const DISMISSED = 'dismissed';
+    public const STATES = [self::RECEIVED, self::STARTED, self::DONE, self::PARTIAL, self::FAILED, self::DISMISSED];
 
     /** Visitors' requests one account holds unanswered: more than a person can read, less than a flood. */
     public const MAX_WAITING = 1000;
@@ -40,15 +42,28 @@ final class PrivacyRequests
     {
     }
 
-    public function subjectHash(int $userId, string $kind, #[\SensitiveParameter] string $value): string
+    /**
+     * What a request is filed under. The account's current key makes the
+     * first; one filed before the key was replaced has the second.
+     *
+     * @return non-empty-list<string>
+     */
+    public function subjectHashes(int $userId, string $kind, #[\SensitiveParameter] string $value): array
     {
         $keys = new IdentityKeys($this->conn);
+        if ($kind === PersonData::CLICK_ID) {
+            $own = $keys->forUser($userId);
 
-        return match ($kind) {
-            PersonData::VISITOR_ID => $keys->hashes($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $value))[0],
-            PersonData::EMAIL => $keys->hashes($userId, new IdentitySignal(SignalType::CUSTOMER, 'email_sha256:' . $value))[0],
-            PersonData::CLICK_ID => hash_hmac('sha256', "click\0" . $value, (string) hex2bin($keys->forUser($userId)['hash'])),
-        };
+            return array_map(
+                static fn (string $key): string => hash_hmac('sha256', "click\0" . $value, (string) hex2bin($key)),
+                $own['old'] === null ? [$own['hash']] : [$own['hash'], $own['old']]
+            );
+        }
+
+        return $keys->hashes($userId, match ($kind) {
+            PersonData::VISITOR_ID => new IdentitySignal(SignalType::VISITOR_COOKIE, $value),
+            PersonData::EMAIL => new IdentitySignal(SignalType::CUSTOMER, 'email_sha256:' . $value),
+        });
     }
 
     /** Record that $actor starts this now; the row's id. */
@@ -71,42 +86,92 @@ final class PrivacyRequests
     /**
      * Keep what a deletion found, before it deletes any of it.
      *
-     * @param array{all: list<int>, customers: list<int>, visitors: list<int>} $person
+     * @param array{all: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>} $person
+     * @param int $more visits of the person that are not among `all`
      */
-    public function keep(int $userId, int $requestId, array $person): void
+    public function keep(int $userId, int $requestId, array $person, int $more = 0): void
     {
-        $json = json_encode(['clicks' => $person['all'], 'customers' => $person['customers'], 'visitors' => $person['visitors']], JSON_THROW_ON_ERROR);
-        $stmt = $this->conn->prepareWrite('UPDATE 202_privacy_requests SET pending = ? WHERE user_id = ? AND request_id = ?');
-        $this->conn->bind($stmt, 'sii', [$json, $userId, $requestId]);
-        $this->conn->executeUpdate($stmt);
+        $this->store($userId, $requestId, ['clicks' => $person['all'], 'customers' => $person['customers'],
+            'signals' => $person['signals'], 'stripped' => $person['stripped'], 'more' => $more]);
+    }
+
+    /**
+     * This customer is erased and its event queued: no request for the
+     * person has it left to do. In the transaction that did it.
+     *
+     * @param list<string> $hashes
+     */
+    public function customerDone(int $userId, array $hashes, int $customerId): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT request_id, pending FROM 202_privacy_requests WHERE user_id = ? AND subject_hash IN ('
+            . self::marks($hashes) . ') AND pending IS NOT NULL ORDER BY request_id FOR UPDATE');
+        $this->conn->bind($stmt, 'i' . str_repeat('s', count($hashes)), [$userId, ...$hashes]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $kept = self::read((string) $row['pending']);
+            if (in_array($customerId, $kept['customers'], true)) {
+                $kept['customers'] = array_values(array_diff($kept['customers'], [$customerId]));
+                $this->store($userId, (int) $row['request_id'], $kept);
+            }
+        }
     }
 
     /**
      * What earlier deletions of this person found and did not finish.
      *
-     * @return array{clicks: list<int>, customers: list<int>, visitors: list<int>}
+     * @param list<string> $hashes
+     * @return array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, more: int}
      */
-    public function kept(int $userId, string $hash): array
+    public function kept(int $userId, array $hashes): array
     {
-        $found = ['clicks' => [], 'customers' => [], 'visitors' => []];
-        $stmt = $this->conn->prepareWrite('SELECT pending FROM 202_privacy_requests WHERE user_id = ? AND subject_hash = ? AND pending IS NOT NULL');
-        $this->conn->bind($stmt, 'is', [$userId, $hash]);
+        $found = PersonData::NOTHING + ['more' => 0];
+        $stmt = $this->conn->prepareWrite('SELECT pending FROM 202_privacy_requests WHERE user_id = ? AND subject_hash IN ('
+            . self::marks($hashes) . ') AND pending IS NOT NULL');
+        $this->conn->bind($stmt, 'i' . str_repeat('s', count($hashes)), [$userId, ...$hashes]);
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            $kept = json_decode((string) $row['pending'], true, 4, JSON_THROW_ON_ERROR);
-            foreach (array_keys($found) as $what) {
-                $found[$what] = [...$found[$what], ...array_map('intval', $kept[$what])];
-            }
+            $found = self::union($found, self::read((string) $row['pending']));
         }
 
         return $found;
     }
 
-    /** The person is deleted: no earlier request has anything left to finish. */
-    public function clearKept(int $userId, string $hash): void
+    /**
+     * The person is deleted: no request for them has anything left to
+     * finish, and one the visitor sent themselves is answered.
+     *
+     * @param list<string> $hashes
+     */
+    public function personDone(int $userId, array $hashes, string $actor, int $now): void
     {
-        $stmt = $this->conn->prepareWrite('UPDATE 202_privacy_requests SET pending = NULL WHERE user_id = ? AND subject_hash = ?');
-        $this->conn->bind($stmt, 'is', [$userId, $hash]);
+        $where = ' WHERE user_id = ? AND subject_hash IN (' . self::marks($hashes) . ')';
+        $types = 'i' . str_repeat('s', count($hashes));
+        $stmt = $this->conn->prepareWrite("UPDATE 202_privacy_requests SET state = 'done', actor = ?, finished_at = ?" . $where
+            . " AND action = 'delete' AND source = 'visitor' AND state IN ('received', 'partial', 'failed')");
+        $this->conn->bind($stmt, 'si' . $types, [mb_substr($actor, 0, 191), $now, $userId, ...$hashes]);
         $this->conn->executeUpdate($stmt);
+        $stmt = $this->conn->prepareWrite('UPDATE 202_privacy_requests SET pending = NULL' . $where);
+        $this->conn->bind($stmt, $types, [$userId, ...$hashes]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * Turn down visitors' requests that wait; the visitor may ask again.
+     *
+     * @param list<int> $requestIds
+     * @return list<int> those that were waiting
+     */
+    public function dismiss(int $userId, array $requestIds, string $actor, int $now): array
+    {
+        $done = [];
+        foreach ($requestIds as $id) {
+            $stmt = $this->conn->prepareWrite("UPDATE 202_privacy_requests SET state = 'dismissed', actor = ?, finished_at = ?, pending = NULL"
+                . " WHERE user_id = ? AND request_id = ? AND source = 'visitor' AND state = 'received'");
+            $this->conn->bind($stmt, 'siii', [mb_substr($actor, 0, 191), $now, $userId, $id]);
+            if ($this->conn->executeUpdate($stmt) === 1) {
+                $done[] = $id;
+            }
+        }
+
+        return $done;
     }
 
     /** @param array<string, int> $counts */
@@ -121,26 +186,50 @@ final class PrivacyRequests
 
     /**
      * A visitor asked for the deletion of what their browser's cookie names.
-     * Asking twice is one request. False when the account's list is full.
+     * Asking twice is one request, and one being carried out is left alone.
+     * False when the account's list is full.
      *
-     * @param array{all: list<int>, customers: list<int>, visitors: list<int>} $person what names them now
+     * @param list<string> $hashes subjectHashes()
+     * @param array{all: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>} $person what names them now
      */
-    public function receive(int $userId, string $hash, array $person, int $now): bool
+    public function receive(int $userId, array $hashes, array $person, int $now, int $more = 0): bool
     {
-        $stmt = $this->conn->prepareWrite("SELECT request_id FROM 202_privacy_requests WHERE user_id = ? AND subject_hash = ?"
-            . " AND action = 'delete' AND source = 'visitor' AND state IN ('received', 'started', 'partial', 'failed') LIMIT 1");
-        $this->conn->bind($stmt, 'is', [$userId, $hash]);
+        for ($attempt = 1; true; $attempt++) {
+            try {
+                return $this->conn->transaction(fn (): bool => $this->receiveOnce($userId, $hashes, $person, $now, $more));
+            } catch (\Throwable $e) {
+                if ($attempt >= 3 || !Connection::isRetryableLockError($e)) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<string> $hashes
+     * @param array{all: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>} $person
+     */
+    private function receiveOnce(int $userId, array $hashes, array $person, int $now, int $more): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT request_id, state, started_at, pending FROM 202_privacy_requests WHERE user_id = ? AND subject_hash IN ('
+            . self::marks($hashes) . ") AND action = 'delete' AND source = 'visitor' AND state IN ('received', 'started', 'partial', 'failed')"
+            . ' ORDER BY request_id LIMIT 1 FOR UPDATE');
+        $this->conn->bind($stmt, 'i' . str_repeat('s', count($hashes)), [$userId, ...$hashes]);
         $row = $this->conn->fetchOne($stmt);
+        $found = ['clicks' => $person['all'], 'customers' => $person['customers'], 'signals' => $person['signals'],
+            'stripped' => $person['stripped'], 'more' => $more];
         if ($row !== null) {
-            $this->keep($userId, (int) $row['request_id'], $person);
+            if ($row['state'] !== self::STARTED || (int) $row['started_at'] < $now - self::ABANDONED) {
+                $this->store($userId, (int) $row['request_id'], $row['pending'] === null ? $found : self::union(self::read((string) $row['pending']), $found));
+            }
 
             return true;
         }
         if ($this->waiting($userId) >= self::MAX_WAITING) {
             return false;
         }
-        $id = $this->insert($userId, self::DELETE, 'visitor', self::RECEIVED, '', PersonData::VISITOR_ID, $hash, $now);
-        $this->keep($userId, $id, $person);
+        $id = $this->insert($userId, self::DELETE, 'visitor', self::RECEIVED, '', PersonData::VISITOR_ID, $hashes[0], $now);
+        $this->store($userId, $id, $found);
 
         return true;
     }
@@ -182,5 +271,43 @@ final class PrivacyRequests
             $state === self::STARTED ? $now : null]);
 
         return $this->conn->executeInsert($stmt);
+    }
+
+    /** @param array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, more: int} $kept */
+    private function store(int $userId, int $requestId, array $kept): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE 202_privacy_requests SET pending = ? WHERE user_id = ? AND request_id = ?');
+        $this->conn->bind($stmt, 'sii', [json_encode($kept, JSON_THROW_ON_ERROR), $userId, $requestId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** @return array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, more: int} */
+    private static function read(string $pending): array
+    {
+        $kept = json_decode($pending, true, 4, JSON_THROW_ON_ERROR);
+
+        return ['clicks' => array_map('intval', $kept['clicks']), 'customers' => array_map('intval', $kept['customers']),
+            'signals' => array_map('strval', $kept['signals']), 'stripped' => array_map('intval', $kept['stripped']), 'more' => (int) $kept['more']];
+    }
+
+    /**
+     * @param array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, more: int} $a
+     * @param array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, more: int} $b
+     * @return array{clicks: list<int>, customers: list<int>, signals: list<string>, stripped: list<int>, more: int}
+     */
+    private static function union(array $a, array $b): array
+    {
+        foreach (array_keys(PersonData::NOTHING) as $what) {
+            $a[$what] = array_values(array_unique([...$a[$what], ...$b[$what]]));
+        }
+        $a['more'] = max($a['more'], $b['more']);
+
+        return $a;
+    }
+
+    /** @param list<string> $values */
+    private static function marks(array $values): string
+    {
+        return implode(',', array_fill(0, count($values), '?'));
     }
 }

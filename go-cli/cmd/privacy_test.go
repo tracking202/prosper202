@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -94,5 +95,54 @@ func TestPrivacyExportPrintsJSONAndRefusesAFlatFormat(t *testing.T) {
 	}
 	if _, _, err := executeCommand("privacy", "export", "--click-id", "1", "--csv"); err == nil || exitCodeForError(err) != ExitValidation {
 		t.Errorf("--csv: %v", err)
+	}
+}
+
+func TestPrivacySaysWhatWasLeftOutAndIncludesItOnlyWhenAsked(t *testing.T) {
+	why := `"why":"unsigned. If they are the same person, send include_linked: true, or name the customer by email_sha256."`
+	leftOut := `"left_out":[{"what":"customers","count":1,"ids":[9],` + why + `}],`
+	for sub, answer := range map[string]string{
+		"export": `{"data":{"request_id":3,"complete":true,` + leftOut + `"counts":{"clicks":1,"conversions":0,"customers":0}}}`,
+		"delete": strings.Replace(privacyCheck, `"kept"`, leftOut+`"kept"`, 1),
+	} {
+		for _, linked := range []bool{false, true} {
+			seen := updateServer(t, func(updateRequest) (int, string) { return 200, answer })
+			args := []string{"privacy", sub, "--click-id", "1"}
+			if sub == "delete" {
+				args = append(args, "--dry-run")
+			}
+			if linked {
+				args = append(args, "--include-linked")
+			}
+			_, stderr, err := executeCommand(args...)
+			if err != nil || !strings.Contains(stderr, "Left out: 1 customers (unsigned. If they are the same person, use --include-linked, or name the customer by --email or --email-sha256.)") {
+				t.Errorf("%s: err = %v, stderr = %s", sub, err, stderr)
+			}
+			if got, sent := (*seen)[0].Body["include_linked"]; sent != linked || (linked && got != true) {
+				t.Errorf("%s linked=%v: body = %v", sub, linked, (*seen)[0].Body)
+			}
+		}
+	}
+}
+
+func TestPrivacyDismissAsksThenNamesWhatWasNotWaiting(t *testing.T) {
+	answer := `{"data":{"dismissed":[12],"not_waiting":[13],"note":"n"}}`
+	seen := updateServer(t, func(updateRequest) (int, string) { return 200, answer })
+	_, stderr, err := executeCommand("privacy", "dismiss", "12", "13", "--force")
+	if err != nil || !strings.Contains(stderr, "Dismissed 1 request(s)") || !strings.Contains(stderr, "Request 13 is not waiting") {
+		t.Errorf("err = %v, stderr = %s", err, stderr)
+	}
+	if len(*seen) != 1 || (*seen)[0].Path != "/privacy/requests/dismiss" || !reflect.DeepEqual((*seen)[0].Body["request_ids"], []interface{}{12.0, 13.0}) {
+		t.Errorf("requests = %+v", *seen)
+	}
+	for _, args := range [][]string{{"12"}, {"12x", "--force"}, {"0", "--force"}, {"--force"}, {"012", "--force"}} {
+		seen = updateServer(t, func(updateRequest) (int, string) { return 200, answer })
+		if _, _, err := executeCommand(append([]string{"privacy", "dismiss"}, args...)...); err == nil || len(*seen) != 0 {
+			t.Errorf("%v: err = %v, sent %+v", args, err, *seen)
+		}
+	}
+	updateServer(t, func(updateRequest) (int, string) { return 200, `<html>` })
+	if _, _, err := executeCommand("privacy", "dismiss", "12", "--force"); err == nil || exitCodeForError(err) != ExitServer {
+		t.Errorf("another server's answer: %v", err)
 	}
 }

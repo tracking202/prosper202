@@ -107,7 +107,8 @@ final class AttributedInstallHasConversionTest extends TestCase
         self::assertSame(['has_events = 1'], $m[1]);
 
         preg_match_all('/UPDATE\s+202_app_installs\s+SET\s+([^;]*?)\s+WHERE/i', $tree['202-config/Privacy/PersonData.php'], $m);
-        self::assertSame(["remote_ip = ''"], $m[1]);
+        self::assertCount(1, $m[1]);
+        self::assertDoesNotMatchRegularExpression('/match_state|trust|click_id|conv|status/i', $m[1][0], 'a deleted person\'s install loses its details, never its match');
 
         // The integrity worker writes its own columns directly; the match
         // state, trust, click and conversion move only through settle().

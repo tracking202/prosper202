@@ -214,7 +214,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 click-filter test <ip>` | Would a click from this address be filtered, and by which rule? Each check's answer too; records nothing |
 | `p202 click update-cpc` | Set what past clicks cost (the UI's Update CPC): `--from`/`--to` days in the account's time zone, `--cpc`, optional id filters and `--method-of-promotion`; counts first, asks, then writes only the clicks it counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
 | `p202 click delete [id]` | Delete clicks, such as test clicks, with their conversions and goal outcomes: one id, `--ids`, or a window and `click list`'s filters; lists them first, asks, then deletes only what the list counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
-| `p202 privacy export` / `p202 privacy delete` / `p202 privacy requests` | One person's data: everything the account holds about them as JSON, its deletion, and the record of both. See [One person's data](#one-persons-data) |
+| `p202 privacy export` / `p202 privacy delete` / `p202 privacy requests` / `p202 privacy dismiss <id>...` | One person's data: everything the account holds about them as JSON, its deletion, the record of both, and turning down made-up requests. See [One person's data](#one-persons-data) |
 | `p202 spend import <file\|->` / `p202 spend list` | Record and read what each ad platform billed per ad per hour (the spend ledger, which the reports read as cost). See [Spend ledger](#spend-ledger) |
 | `p202 conversion mark-subids <file\|->` | Mark clicks converted from a subid list, one per line (the UI's Update Subids); once per click, safe to repeat |
 | `p202 conversion delete-subids <file\|->` | Clear the conversions of a subid list (the UI's Delete Subids); previews, asks (`--force`), `--dry-run` |
@@ -624,13 +624,19 @@ p202 privacy delete --email ada@example.com --dry-run
 p202 privacy delete --email ada@example.com
 p202 privacy requests --state received
 p202 privacy delete --request-id 12
+p202 privacy dismiss 13 14
 ```
+
+What may be the person's but is tied to them only by an unsigned id is printed
+as `Left out: …` on stderr and is not touched. Once you know it is the same
+person, repeat the command with `--include-linked`.
 
 `privacy delete` checks first, says what would go and what stays, and asks
 (`--force` skips the question; `--dry-run` stops after the check). One that
 stops part way is exit 4 or 5 with a hint to run it again, which finishes the
-rest. `privacy export` writes JSON only. `--staged` is refused. The key needs
-`privacy:read` or `privacy:write`, and its role campaign data (deleting also
+rest. `privacy export` writes JSON only. `--staged` is refused. `privacy
+dismiss` takes requests off the waiting list without deleting anything, and
+asks too. The key needs `privacy:read` or `privacy:write`, and its role campaign data (deleting also
 needs what `click delete` does).
 
 ## Update CPC, Subids and Revenue Reports

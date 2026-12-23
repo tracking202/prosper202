@@ -27,31 +27,30 @@ final class LastClickOfVisitor
     }
 
     /**
-     * Null when the cookie is unknown to the account, joins too many people
-     * to say whose it is (quarantined), or its person has no click since
-     * $since (a unix time). A click whose latest visit refused consent is
+     * Null when the cookie is unknown to the account, was withdrawn
+     * (VisitorWithdrawal), joins too many people to say whose it is
+     * (quarantined), or its person has no click since $since (a unix time).
+     * A click whose latest visit refused consent is
      * not matched: IdentityGraph::withdrawBrowserSignals() marks its browser
      * signals observed_at 0.
      *
      * @param string $visitorId RequestSignals::visitorCookie()'s value
      */
-    public static function find(Connection $conn, string $visitorId, int $userId, int $since): ?int
+    public static function find(Connection $conn, #[\SensitiveParameter] string $visitorId, int $userId, int $since): ?int
     {
-        $hashKey = (new IdentityKeys($conn))->existingHashKey($userId);
-        if ($hashKey === null) {
-            return null;
+        $signal = null;
+        foreach ((new IdentityKeys($conn))->hashesIfAny($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId)) as $hash) {
+            // Every column, so one is answered before the 1.9.83 upgrade has added withdrawn_at.
+            $stmt = $conn->prepareRead('SELECT * FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?');
+            $conn->bind($stmt, 'iss', [$userId, SignalType::VISITOR_COOKIE->value, $hash]);
+            $row = $conn->fetchOne($stmt);
+            if ($row !== null && ($row['quarantined_at'] !== null || ($row['withdrawn_at'] ?? null) !== null)) {
+                return null;
+            }
+            // The current key's row, when the cookie came back since the key was replaced.
+            $signal ??= $row;
         }
-        $stmt = $conn->prepareRead(
-            'SELECT visitor_key, quarantined_at FROM 202_identity_signals'
-            . ' WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
-        );
-        $conn->bind($stmt, 'iss', [
-            $userId,
-            SignalType::VISITOR_COOKIE->value,
-            IdentityGraph::hash($hashKey, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId)),
-        ]);
-        $signal = $conn->fetchOne($stmt);
-        if ($signal === null || $signal['quarantined_at'] !== null) {
+        if ($signal === null) {
             return null;
         }
         $keys = (new IdentityGraph($conn))->keysOfPerson($userId, (int) $signal['visitor_key']);

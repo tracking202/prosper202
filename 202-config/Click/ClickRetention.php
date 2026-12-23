@@ -307,7 +307,9 @@ final class ClickRetention
     /** One batch of an account's own retention (Prosper202\Privacy\AccountRetention): the clicks deleted. */
     public function deleteBatchOfAccount(int $userId, int $cutoff, int $limit): int
     {
-        $ids = $this->expiredClicks($userId, $cutoff, $limit);
+        // A click another account has a row of too is not this account's to delete.
+        $ids = $this->expiredClicks($userId, $cutoff, $limit, ' AND NOT EXISTS (SELECT 1 FROM 202_clicks AS other'
+            . ' WHERE other.click_id = c.click_id AND other.user_id <> c.user_id)');
         $this->deleteClicks($ids);
 
         return count($ids);
@@ -482,9 +484,9 @@ final class ClickRetention
      *
      * @return list<int>
      */
-    private function expiredClicks(int $userId, int $cutoff, int $limit): array
+    private function expiredClicks(int $userId, int $cutoff, int $limit, string $only = ''): array
     {
-        $stmt = $this->conn->prepareWrite('SELECT c.click_id ' . self::EXPIRED . ' ORDER BY c.click_time LIMIT ?');
+        $stmt = $this->conn->prepareWrite('SELECT c.click_id ' . self::EXPIRED . $only . ' ORDER BY c.click_time LIMIT ?');
         $this->conn->bind($stmt, 'iiii', [$cutoff, $userId, $cutoff, $limit]);
 
         return array_values(array_unique(array_map(static fn (array $r): int => (int) $r['click_id'], $this->conn->fetchAll($stmt))));

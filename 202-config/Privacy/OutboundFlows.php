@@ -116,6 +116,16 @@ final class OutboundFlows
             'switch' => ['Customer LTV › Settings', 'tracking202/analyze/ltv.php'],
             'visitor' => 'It is your own system, so a conversion still goes when its visitor refused consent, marked consent_withheld.',
         ],
+        'extensions' => [
+            'title' => 'Extensions',
+            'to' => 'The service of each extension you install',
+            'sends' => 'The events you allowed it when you installed it, as your webhooks send them; when you update or remove it, its id,'
+                . ' its versions and this install\'s id for it; and an empty request to see that it is running.',
+            'when' => 'As each happens, and hourly for the check, while the extension is active.',
+            'group' => self::WHEN_ON,
+            'switch' => ['Extensions', '202-account/extensions.php'],
+            'visitor' => 'It gets what a webhook gets, so a conversion still goes when its visitor refused consent, marked consent_withheld.',
+        ],
         'slack' => [
             'title' => 'Slack notices',
             'to' => 'Your Slack webhook',
@@ -292,6 +302,14 @@ final class OutboundFlows
             'to' => self::TRACKING202,
             'sends' => 'Your customer API key. Saving or managing a ClickServer key also sends that key and this install\'s host name.',
             'when' => 'When you sign in or save a key, and when the API or command line is used; the answer is remembered between.',
+            'group' => self::ALWAYS,
+        ],
+        'signed_licence' => [
+            'title' => 'Signed licence',
+            'to' => self::TRACKING202,
+            'sends' => 'Your customer API key, this install\'s id, its tracking domain and its version. Without a key, or while a licence is good:'
+                . ' nothing about you or this install, a list of current licence documents is fetched.',
+            'when' => 'By a release that uses signed licences: once a day, hourly while no answer comes, and when you ask on Account › Licence.',
             'group' => self::ALWAYS,
         ],
         'updates' => [

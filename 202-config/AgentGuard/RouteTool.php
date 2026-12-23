@@ -31,6 +31,7 @@ final class RouteTool
         'POST' => [
             '#^/clicks/delete$#D',
             '#^/privacy/delete$#D',
+            '#^/privacy/requests/dismiss$#D',
             '#^/conversions/subids/delete$#D',
             '#^/conversions/subids/reset$#D',
             '#^/conversions/uploads/[^/]+/undo$#D',
