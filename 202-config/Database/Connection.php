@@ -9,6 +9,7 @@ use mysqli;
 use mysqli_result;
 use mysqli_stmt;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use Throwable;
 
 /**
@@ -212,6 +213,31 @@ final class Connection
     {
         return self::isMysqlError($e, 1213, 'Deadlock found')
             || self::isMysqlError($e, 1205, 'Lock wait timeout');
+    }
+
+    /**
+     * Run $work, one whole transaction, again from nothing when it lost a
+     * deadlock (the server rolled it back whole) or asked to
+     * (RetryTransactionException), after a jittered wait that grows, so two
+     * that met do not meet again at once. Never for a lock wait timeout.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function retrying(callable $work, int $tries = 5): mixed
+    {
+        for ($try = 1; ; $try++) {
+            try {
+                return $work();
+            } catch (Throwable $e) {
+                if ($try >= $tries
+                    || !($e instanceof RetryTransactionException || self::isMysqlError($e, 1213, 'Deadlock found'))) {
+                    throw $e;
+                }
+                usleep(random_int(2_000, 15_000) * $try);
+            }
+        }
     }
 
     /**

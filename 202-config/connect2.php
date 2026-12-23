@@ -539,6 +539,44 @@ function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 }
 
 /**
+ * Whether a redirect whose request names no click (off.php, rtr.php's ?lpr=)
+ * may take the last one from the visitor's address. Never for a visitor who
+ * refuses. For one given no click cookie, only by a masked address, which
+ * answers when a single click matches it (LastClickFromAddress): they all
+ * come here, and by a full address the last click may be a colleague's.
+ *
+ * @param array<string, mixed> $get
+ */
+function p202MayGuessClickByAddress(array $get): bool
+{
+    return \Prosper202\Identity\RequestSignals::consentGiven(
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
+    ) && (p202CookiesAllowed($get) || p202AddressMasked());
+}
+
+/**
+ * This request's query with p202_consent as the link sent it, for passing on:
+ * p202ApplyOwnerPrivacy() puts a consent cookie's answer in $_GET, and in a
+ * URL that would outrank what the visitor says on the page.
+ *
+ * @return array<array-key, mixed>
+ */
+function p202QueryAsSent(): array
+{
+    $param = \Prosper202\Identity\RequestSignals::CONSENT_PARAM;
+    $sent = $GLOBALS['p202ConsentAsSent'] ?? null;
+
+    $query = $_GET;
+    if ($sent === []) {
+        unset($query[$param]);
+    } elseif ($sent !== null) {
+        $query[$param] = $sent[$param];
+    }
+
+    return $query;
+}
+
+/**
  * The identity signals a click request carries (ClickIdentity::fromRequest())
  * under the privacy setting in force: a visitor held back has no p202vid
  * read, minted or sent, as they are set no click cookie. It was set under
@@ -553,32 +591,32 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
 {
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
     $held = \Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);
-    $withdrew = $recognised && $held !== null && p202VisitorWithdrew($held);
+    // Null when it could not be read: the cookie is neither used nor taken back.
+    $withdrew = $recognised && $held !== null ? p202VisitorWithdrew($held) : false;
     $yes = \Prosper202\Identity\RequestSignals::consentSaidYes($get);
 
     $identity = \Prosper202\Identity\ClickIdentity::fromRequest(
         \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
-        $recognised && !$withdrew ? $_COOKIE : [],
+        $recognised && $withdrew === false ? $_COOKIE : [],
         $campaignAllows,
-        $mayMint && $recognised,
+        $mayMint && $recognised && $withdrew !== null,
         !p202CookiesAllowed([]),
         ($GLOBALS['p202PrivacyRules'] ?? null)?->cookieDays ?? \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,
         $held
     );
 
     // Someone who withdrew gets a new id only by saying yes.
-    return $withdrew && !$yes ? $identity->withoutWithdrawnVisitor($held) : $identity;
+    return $withdrew === true && !$yes ? $identity->withoutWithdrawnVisitor($held) : $identity;
 }
 
 /**
  * Whether the visitor behind this p202vid withdrew consent from the account
- * whose rules are in force (VisitorWithdrawal). One that cannot be read is
- * taken to have.
+ * whose rules are in force (VisitorWithdrawal), or null when that cannot be read.
  */
-function p202VisitorWithdrew(#[\SensitiveParameter] string $visitorId): bool
+function p202VisitorWithdrew(#[\SensitiveParameter] string $visitorId): ?bool
 {
     if (!isset($GLOBALS['p202PrivacyOwner'])) {
-        return true;
+        return null;
     }
     [$owner, $conn] = $GLOBALS['p202PrivacyOwner'];
     try {
@@ -586,7 +624,7 @@ function p202VisitorWithdrew(#[\SensitiveParameter] string $visitorId): bool
     } catch (\Throwable $e) {
         error_log('p202 consent: whether a visitor withdrew could not be read, so their cookie is not used: ' . $e->getMessage());
 
-        return true;
+        return null;
     }
 }
 

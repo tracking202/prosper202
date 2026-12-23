@@ -4205,6 +4205,40 @@ CHILD;
         self::assertSame(4, (int) self::$db->query('SELECT COUNT(*) FROM 202_revenue_events')->fetch_row()[0]);
     }
 
+    /** Two sales at once deadlocked: each locked the gap it found no import in, and inserted into the other's. */
+    public function testLookingForAnImportThatIsNotThereLocksNothing(): void
+    {
+        $sale = "INSERT INTO 202_revenue_events (user_id, customer_id, event_type, amount, currency, occurred_at,
+            source, transaction_id, idempotency_key, created_at) VALUES (1, 1, 'purchase', 5, 'USD', 1700000001, ";
+        $other = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertTrue($other->query('SET SESSION innodb_lock_wait_timeout = 1'));
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $tries = 0;
+        try {
+            $work = function () use ($customers, $other, $sale, &$tries): ?array {
+                $import = $customers->importedPayment(1, 'ORD-1');
+                if (++$tries > 1) {
+                    return $import;
+                }
+                self::assertNull($import);
+                self::assertTrue($other->query($sale . "'api', 'ORD-2', 'k-2', 1700000001)"), 'another sale is not held up');
+                self::assertTrue($other->query($sale . "'import', 'ORD-1', 'ORD-1', 1700000001)"));
+                $customers->retryIfImported(1, 'ORD-1');
+                self::fail('an import that arrived after the first look runs the transaction again');
+            };
+            $found = Connection::retrying(fn (): ?array => self::$conn->transaction($work));
+        } finally {
+            $other->close();
+        }
+        self::assertSame([2, 'ORD-1'], [$tries, $found['transaction_id'] ?? null]);
+    }
+
     public function testLedgerLooksUpAnExactUnicodeTransactionAtTheColumnLimit(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

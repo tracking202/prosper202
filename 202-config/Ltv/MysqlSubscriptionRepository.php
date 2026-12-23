@@ -247,7 +247,7 @@ final class MysqlSubscriptionRepository
         $occurredAt = (int) ($payload['occurred_at'] ?? $now);
         $currency = $this->validateCurrency($userId, $payload['currency'] ?? null);
 
-        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
+        return Connection::retrying(fn (): array => $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
             // Lock the subscription row so concurrent renewals serialize.
             $stmt = $this->conn->prepareWrite(
                 'SELECT subscription_id, customer_id, amount, billing_interval, billing_interval_count,
@@ -347,7 +347,7 @@ final class MysqlSubscriptionRepository
                 // alone is scoped and only suggests a duplicate for this owner.
                 $reference = $transactionId !== '' ? $transactionId : $rawKey;
                 $import = !$replay && $reference !== ''
-                    ? $this->customers->findEventByIdempotencyKey($userId, $reference, true)
+                    ? $this->customers->importedPayment($userId, $reference)
                     : null;
                 if ($import !== null && ($transactionId !== '' || $import['customer_id'] === $customerId)) {
                     throw new LtvConflictException(
@@ -368,6 +368,10 @@ final class MysqlSubscriptionRepository
                 ], $now);
                 $eventId = $event['eventId'];
                 $inserted = $event['inserted'];
+                // An import the reference only suggested (another customer's) was let through above.
+                if ($inserted && $import === null && $reference !== '') {
+                    $this->customers->retryIfImported($userId, $reference);
+                }
                 // Money events only change state when the ledger insert is
                 // new; an idempotent replay leaves everything untouched.
                 $changed = $inserted;
@@ -426,7 +430,7 @@ final class MysqlSubscriptionRepository
                 'subscriptionId' => $subscriptionId,
                 'customerId' => $customerId,
             ];
-        });
+        }));
     }
 
     /**

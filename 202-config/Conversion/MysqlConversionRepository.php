@@ -237,16 +237,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 fn (?array $click): array => $this->recordLocked($userId, $prepared, $clickSideUpdate, $click)
             );
 
-            // Unique-key upserts on 202_customer_aliases under concurrency make a
-            // deadlock reachable, not theoretical. The transaction callback is a
-            // pure function of its arguments, so one full retry is safe.
+            // Sales at once can deadlock on the indexes they share. The
+            // callback is a pure function of its arguments, so it is run
+            // again whole; a lock wait timeout once.
             try {
-                $result = $work();
+                $result = Connection::retrying($work);
             } catch (Throwable $e) {
-                if (!self::isRetryableLockError($e)) {
+                if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
                     throw $e;
                 }
-                $result = $work();
+                $result = Connection::retrying($work);
             }
         } catch (Throwable $failure) {
             // A request that refused consent and then failed rolled its
@@ -923,7 +923,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // A delayed sale may already be in the customer ledger. Link
             // the locked receipt to this conversion so a void unwinds it once.
             $import = $transactionId !== null && $reverses === null
-                ? $this->customers->findEventByIdempotencyKey($userId, $transactionId, true)
+                ? $this->customers->importedPayment($userId, $transactionId)
                 : null;
             if ($import !== null) {
                 // An unlinked correction may name either the imported
@@ -959,6 +959,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     'click_id' => $clickId,
                     'transaction_id' => $transactionId,
                 ], $convTime);
+                if ($transactionId !== null && $reverses === null) {
+                    $this->customers->retryIfImported($userId, $transactionId);
+                }
 
                 if ($ledgerEvent['inserted']) {
                     $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);

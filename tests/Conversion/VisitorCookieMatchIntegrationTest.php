@@ -200,6 +200,22 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         self::assertSame(100, $this->find());
     }
 
+    /** A pixel that names a campaign paid the visitor's later click of another campaign, at that one's payout. */
+    public function testAPixelThatNamesACampaignCreditsOnlyItsClicks(): void
+    {
+        $this->click(100, 120);
+        $this->click(101, 60);
+        $this->q('UPDATE 202_clicks SET aff_campaign_id = 6 WHERE click_id = 101');
+        $this->seen(100, 120);
+        $this->seen(101, 60);
+        $this->loadTheEndpointHelpers();
+        $_SERVER['REMOTE_ADDR'] = '8.8.8.8';
+        $find = fn (?int $campaign): ?int => p202VisitorCookieClick(
+            $this->db, ['user_id' => self::OWNER, 'campaign_allows' => true], [], ['p202vid' => self::VID], $campaign
+        );
+        self::assertSame([101, 101, 100, null], [$find(null), $find(6), $find(5), $find(7)]);
+    }
+
     private function loadTheEndpointHelpers(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/connect2.php');
@@ -226,21 +242,21 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         $pixel = ['user_id' => self::OWNER, 'campaign_allows' => true];
         $cookies = ['p202vid' => self::VID];
 
-        self::assertSame(100, p202VisitorCookieClick($this->db, $pixel, [], $cookies));
-        self::assertNull(p202VisitorCookieClick($this->db, $pixel, ['p202_consent' => '0'], $cookies), 'consent withheld');
-        self::assertNull(p202VisitorCookieClick($this->db, ['campaign_allows' => false] + $pixel, [], $cookies), 'capture off');
-        self::assertNull(p202VisitorCookieClick($this->db, null, [], $cookies), 'nobody\'s pixel');
-        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], ['p202vid' => strtoupper(self::VID)]), 'not an id we minted');
+        self::assertSame(100, p202VisitorCookieClick($this->db, $pixel, [], $cookies, null));
+        self::assertNull(p202VisitorCookieClick($this->db, $pixel, ['p202_consent' => '0'], $cookies, null), 'consent withheld');
+        self::assertNull(p202VisitorCookieClick($this->db, ['campaign_allows' => false] + $pixel, [], $cookies, null), 'capture off');
+        self::assertNull(p202VisitorCookieClick($this->db, null, [], $cookies, null), 'nobody\'s pixel');
+        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], ['p202vid' => strtoupper(self::VID)], null), 'not an id we minted');
         $_SERVER['HTTP_SEC_GPC'] = '1';
-        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'Global Privacy Control');
+        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies, null), 'Global Privacy Control');
         unset($_SERVER['HTTP_SEC_GPC']);
         $this->q("UPDATE 202_users_pref SET user_pref_consent_signals = 'all' WHERE user_id = " . self::OWNER);
         $_COOKIE['euconsent-v2'] = 'CQvrpYAQvrpYAAfAAAENAAFgAAAAAAAAAAAAF5wAwABAAGAXmAAAAAAA.IAAA.YAAAAAAAAAAA';
-        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'a consent cookie\'s no');
+        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies, null), 'a consent cookie\'s no');
         unset($_COOKIE['euconsent-v2']);
-        self::assertSame(100, p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'nothing left over');
+        self::assertSame(100, p202VisitorCookieClick($this->db, $pixel, [], $cookies, null), 'nothing left over');
         $this->q("UPDATE 202_users_pref SET user_pref_privacy = 'all' WHERE user_id = " . self::OWNER);
-        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies), 'the account holds every visitor back');
+        self::assertNull(p202VisitorCookieClick($this->db, $pixel, [], $cookies, null), 'the account holds every visitor back');
     }
 
     /** @return iterable<string, array{MatchMethod, int}> */

@@ -322,7 +322,9 @@ no click and no cookie (always the case for a visitor held back, who has
 none) falls back to the visitor's last click by address; under privacy that
 address names a /24, so a click is taken only when it is the one click from
 that block in the look-back window, and with two or more none is, and the
-miss is logged, rather than taking whichever neighbour clicked last. A
+miss is logged, rather than taking whichever neighbour clicked last. It
+makes no guess for a visitor who refuses, nor by a full address (masking
+`disabled`) for one who is set no cookie. A
 conversion pixel makes no guess by address for a visitor held back (the
 [same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below):
 pass the subid in the pixel to credit every one. Rate limits on the public

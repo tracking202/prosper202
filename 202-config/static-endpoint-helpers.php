@@ -1347,8 +1347,9 @@ if (!function_exists('p202VisitorCookieClick')) {
      * @param array{user_id: int, campaign_allows: bool}|null $account as p202SameIpFallbackClick()'s
      * @param array<string, mixed> $get
      * @param array<string, mixed> $cookies
+     * @param int|null $campaignId the campaign the pixel names: only its clicks are credited
      */
-    function p202VisitorCookieClick(mysqli $db, ?array $account, array $get, array $cookies): ?int
+    function p202VisitorCookieClick(mysqli $db, ?array $account, array $get, array $cookies, ?int $campaignId): ?int
     {
         $visitorId = \Prosper202\Identity\RequestSignals::visitorCookie($cookies);
         if ($account === null || $visitorId === null) {
@@ -1363,7 +1364,8 @@ if (!function_exists('p202VisitorCookieClick')) {
                 new \Prosper202\Database\Connection($db),
                 $visitorId,
                 $account['user_id'],
-                time() - \Prosper202\Click\LastClickOfVisitor::LOOKBACK
+                time() - \Prosper202\Click\LastClickOfVisitor::LOOKBACK,
+                $campaignId
             );
         } catch (\Throwable $e) {
             error_log('p202 visitor cookie match: the visitor\'s clicks could not be read (' . $e->getMessage()

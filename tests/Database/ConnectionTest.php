@@ -317,6 +317,30 @@ final class ConnectionTest extends TestCase
         ), 'words alone, where nothing carries an errno');
     }
 
+    public function testATransactionIsRunAgainForADeadlockAndNothingElse(): void
+    {
+        $run = static function (string $message, int $failures) use (&$ran): string {
+            $ran = 0;
+
+            return Connection::retrying(static function () use ($message, $failures, &$ran): string {
+                if (++$ran <= $failures) {
+                    throw new QueryException($message);
+                }
+
+                return 'done';
+            }, 3);
+        };
+        $this->assertSame(['done', 3], [$run('Deadlock found [errno 1213]', 2), $ran]);
+        foreach (['Deadlock found [errno 1213]' => 3, 'Lock wait timeout exceeded [errno 1205]' => 1] as $message => $tries) {
+            try {
+                $run($message, 9);
+                $this->fail('the failure is passed on');
+            } catch (QueryException $e) {
+                $this->assertSame([$message, $tries], [$e->getMessage(), $ran]);
+            }
+        }
+    }
+
     public function testARollbackThatFailsIsThrownAndKeepsTheHandleFromBeginningAgain(): void
     {
         $write = $this->createFakeMysqli();

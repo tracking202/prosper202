@@ -28,7 +28,7 @@ final class CookieSettersAskTheVisitorTest extends TestCase
     ];
 
     private const ASKS_THE_SWITCHES = [
-        '202-config/connect2.php' => [2, 'p202MayRecogniseVisitor() itself, and p202ClickIdentity(), which asks whether the visitor is asked first'],
+        '202-config/connect2.php' => [3, 'p202MayRecogniseVisitor() itself, p202ClickIdentity(), which asks whether the visitor is asked first, and p202MayGuessClickByAddress(), which reads the refusal itself'],
         'tracking202/redirect/lp.php' => [1, 'whether the visitor is asked first'],
         'tracking202/redirect/lpc.php' => [1, 'whether the visitor is asked first'],
     ];

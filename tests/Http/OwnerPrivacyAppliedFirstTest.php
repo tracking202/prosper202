@@ -160,7 +160,7 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
         $copies = 0;
         foreach ([...(glob($root . '/tracking202/static/*.php') ?: []), ...(glob($root . '/tracking202/redirect/*.php') ?: [])] as $path) {
             $source = php_strip_whitespace($path);
-            preg_match_all('/\b(?:(?:consentGiven|p202MayRecogniseVisitor|p202CookiesAllowed|p202ClickIdentity|mayName)\(|p202ConversionMayTrack\([^;]*?,(?=\s*\$\w+\)))'
+            preg_match_all('/\b(?:(?:consentGiven|p202MayRecogniseVisitor|p202CookiesAllowed|p202MayGuessClickByAddress|p202ClickIdentity|mayName)\(|p202ConversionMayTrack\([^;]*?,(?=\s*\$\w+\)))'
                 . '\s*(\$(?!_GET\b)\w+)\s*[,)]/', $source, $m, PREG_OFFSET_CAPTURE);
             foreach ($m[1] as [$name, $at]) {
                 if ($name === '$lpConsent') {

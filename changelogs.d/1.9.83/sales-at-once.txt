@@ -1,0 +1,3 @@
+-- Fixed: Two sales with a customer recorded at the same moment could deadlock in the database, and the loser was answered 500 or logged and lost (since 1.9.82). They no longer wait for each other, and a sale that still loses a deadlock is recorded again.
+app: Fixed: Sales that arrive at the same moment no longer fail with a database deadlock.
+-- Fixed: Clicks of new visitors at the same moment could lose their link to the visitor ("was stored but not linked" in the log).

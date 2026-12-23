@@ -106,13 +106,13 @@ if ($offSubidCookie === null && $pci === '' && $offOffer !== null) {
     $daysago = time() - 86400; // 24 hours
     // The visitor's last click by the address the click path stored
     // (p202StoredVisitorIp), not the proxy's REMOTE_ADDR.
-    $click_row1 = \Prosper202\Click\LastClickFromAddress::find(
+    $click_row1 = (p202MayGuessClickByAddress($_GET) ? \Prosper202\Click\LastClickFromAddress::find(
         new \Prosper202\Database\Connection($db),
         p202StoredVisitorIp(),
         (int) $mysql['user_id'],
         $daysago,
         p202AddressMasked()
-    ) ?? [];
+    ) : null) ?? [];
     $mysql['click_id'] = $db->real_escape_string((string)($click_row1['click_id'] ?? ''));
     $click_id = $mysql['click_id'];
     $mysql['ppc_account_id'] = $db->real_escape_string((string)($click_row1['ppc_account_id'] ?? ''));

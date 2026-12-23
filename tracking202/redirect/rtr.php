@@ -408,7 +408,7 @@ $clickRepo = new \Prosper202\Click\MysqlClickRepository(\Prosper202\Repository\L
 // (p202StoredVisitorIp), within the last 30 days as the pixels' fallback
 // looks. With none, the visit is a new click.
 $reClick = null;
-if (ClickRequest::string($_GET, 'lpr') !== '') {
+if (ClickRequest::string($_GET, 'lpr') !== '' && p202MayGuessClickByAddress($_GET)) {
 	$reClick = \Prosper202\Click\LastClickFromAddress::find(
 		\Prosper202\Repository\LookupRepositoryFactory::connection($db),
 		p202StoredVisitorIp(),
@@ -640,7 +640,7 @@ try {
 	$de = new DataEngine();
 	$data = $de->setDirtyHour($mysql['click_id']);
 
-	$urlvars = getPrePopVars($_GET, $rtrToOwnLandingPage);
+	$urlvars = getPrePopVars(p202QueryAsSent(), $rtrToOwnLandingPage);
 	// The ChatGPT Ads click id, to the user's own page whose pixel reads it.
 	if ($rtrToOwnLandingPage) {
 		$urlvars .= \Prosper202\Click\OpenAiPixelScript::opprefForLandingPage(

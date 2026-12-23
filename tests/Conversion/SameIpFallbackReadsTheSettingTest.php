@@ -234,14 +234,14 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         self::assertSame(
             '$recognised=p202MayRecogniseVisitor($get,$campaignAllows);'
             . '$held=\Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);'
-            . '$withdrew=$recognised&&$held!==null&&p202VisitorWithdrew($held);'
+            . '$withdrew=$recognised&&$held!==null?p202VisitorWithdrew($held):false;'
             . '$yes=\Prosper202\Identity\RequestSignals::consentSaidYes($get);'
             . '$identity=\Prosper202\Identity\ClickIdentity::fromRequest('
             . '\Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
-            . '$recognised&&!$withdrew?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!p202CookiesAllowed([]),'
+            . '$recognised&&$withdrew===false?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised&&$withdrew!==null,!p202CookiesAllowed([]),'
             . '($GLOBALS[\'p202PrivacyRules\']??null)?->cookieDays'
             . '??\Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,$held);'
-            . 'return$withdrew&&!$yes?$identity->withoutWithdrawnVisitor($held):$identity;',
+            . 'return$withdrew===true&&!$yes?$identity->withoutWithdrawnVisitor($held):$identity;',
             $identity
         );
     }

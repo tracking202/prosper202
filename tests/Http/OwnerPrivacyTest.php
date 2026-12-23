@@ -32,7 +32,7 @@ final class OwnerPrivacyTest extends TestCase
         'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
         'p202MayRecogniseVisitor', 'p202ClickIdentity', 'p202ClickCookieJs', 'p202VisitorMayBeInEu',
         'p202DcsClickJs', 'p202InstallPrivacy', 'p202PrivacySwitches', 'p202AddressMasked', 'p202CookiesAllowed',
-        'p202WithConsentCookies', 'p202VisitorWithdrew',
+        'p202WithConsentCookies', 'p202VisitorWithdrew', 'p202MayGuessClickByAddress', 'p202QueryAsSent',
     ];
 
     private const VISITOR = '203.0.113.77';
@@ -300,7 +300,54 @@ final class OwnerPrivacyTest extends TestCase
         p202ApplyOwnerPrivacy(2, new Connection($this->capturingDb(['FROM 202_users_pref' => [
             ['user_id' => 1, 'user_pref_privacy' => 'disabled'], ['user_id' => 2, 'user_pref_privacy' => 'disabled'],
         ]])));
-        self::assertNull(p202ClickIdentity([], true)->cookieValue);
+        $identity = p202ClickIdentity([], true);
+        self::assertNull($identity->cookieValue);
+        self::assertNull(
+            (new \ReflectionProperty($identity, 'lostCookie'))->getValue($identity),
+            'one failed read must not expire the browser\'s id'
+        );
         self::assertStringContainsString('whether a visitor withdrew could not be read', (string) file_get_contents($this->log));
+    }
+
+    /** @return iterable<string, array{string, array<string, string>, array<string, string>, bool}> */
+    public static function guesses(): iterable
+    {
+        yield 'tracked in full' => ['disabled', [], [], true];
+        yield 'Global Privacy Control' => ['disabled', [], ['HTTP_SEC_GPC' => '1'], false];
+        yield 'a no on the link' => ['disabled', ['p202_consent' => '0'], [], false];
+        yield 'held back, by a masked address' => ['all', [], [], true];
+        yield 'held back and refusing' => ['all', ['p202_consent' => '0'], [], false];
+        yield 'no click cookie, and the address in full' => [
+            '{"user_pref_privacy": "all", "' . \Prosper202\Http\PrivacyPurpose::Masking->column() . '": "disabled"}', [], [], false,
+        ];
+    }
+
+    /**
+     * @dataProvider guesses
+     * @param array<string, string> $get
+     * @param array<string, string> $server
+     */
+    public function testWhoseLastClickMayBeGuessedFromTheirAddress(string $setting, array $get, array $server, bool $may): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        $_SERVER += $server;
+        if ($setting[0] === '{') {
+            $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::fromRow(json_decode($setting, true));
+        } else {
+            p202ApplyOwnerPrivacy(2, $this->conn([1 => 'disabled', 2 => $setting]));
+        }
+        self::assertSame($may, p202MayGuessClickByAddress($get));
+    }
+
+    public function testTheQueryIsPassedOnWithTheConsentTheLinkSent(): void
+    {
+        $param = 'p202_consent';
+        $GLOBALS['p202ConsentAsSent'] = [];
+        $_GET = ['a' => '1', $param => '0', 'b' => '2']; // a consent cookie's answer
+        self::assertSame(['a' => '1', 'b' => '2'], p202QueryAsSent());
+        $GLOBALS['p202ConsentAsSent'] = [$param => '1'];
+        self::assertSame(['a' => '1', $param => '1', 'b' => '2'], p202QueryAsSent());
+        unset($GLOBALS['p202ConsentAsSent']);
+        self::assertSame($_GET, p202QueryAsSent(), 'no rules were applied');
     }
 }

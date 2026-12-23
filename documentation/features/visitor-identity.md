@@ -135,6 +135,12 @@ override.
 A visitor's consent cookies (IAB TCF v2, GPP, US Privacy) can answer for them
 too: see [Consent cookies on clicks](consent.md#consent-cookies-on-clicks).
 
+A visitor who refuses is set no click cookie either, on the tracking domain or
+on your page. Their click is recorded, and an offer reached straight from the
+link is handed its id, so a postback credits the sale. What only a cookie would
+connect is not credited: a pixel that names no click, and the way from a landing
+page to the offer, which then gets an empty `[[subid]]`.
+
 ### When a visitor withdraws
 
 A refusal (`p202_consent=0`, Global Privacy Control, a consent cookie's no,

@@ -11,11 +11,9 @@ namespace Prosper202\Identity;
  * answer the two clicks should have had. ClickIdentity::attach() retries on
  * it as it does on a deadlock.
  *
- * Under REPEATABLE READ the two `SELECT ... FOR UPDATE` probes of a signal
- * that does not exist yet take gap locks, and the two inserts deadlock
- * (retried). Under READ COMMITTED no gap lock is taken, the second insert
- * waits for the first to commit and then fails on the duplicate key — this
- * exception — and without the retry that click lost its link.
+ * The probe for a signal that does not exist yet takes no lock, so the second
+ * insert waits for the first to commit and then fails on the duplicate key:
+ * this exception. Without the retry that click lost its link.
  */
 final class IdentityRaceException extends \RuntimeException
 {

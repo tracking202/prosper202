@@ -31,8 +31,8 @@ use Prosper202\Database\Connection;
 final class ClickIdentity
 {
     public const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
-    /** A race or a deadlock costs one attempt; a third racer can cost a second. */
-    private const ATTEMPTS = 3;
+    /** A race or a deadlock costs one attempt, and many new visitors at once cost several. */
+    private const ATTEMPTS = 6;
 
     /**
      * @param list<IdentitySignal> $signals
@@ -298,8 +298,11 @@ final class ClickIdentity
                     }
                 );
             } catch (\Throwable $e) {
-                if ($attempt < self::ATTEMPTS
-                    && ($e instanceof IdentityRaceException || Connection::isRetryableLockError($e))) {
+                // A lock wait timeout has already kept the visitor waiting: once more at most.
+                $again = $e instanceof IdentityRaceException || Connection::isMysqlError($e, 1213, 'Deadlock found')
+                    || ($attempt === 1 && Connection::isRetryableLockError($e));
+                if ($attempt < self::ATTEMPTS && $again) {
+                    usleep(random_int(1_000, 8_000) * $attempt);
                     continue;
                 }
                 error_log('identity: click ' . $clickId . ' was stored but not linked: ' . $e->getMessage());
