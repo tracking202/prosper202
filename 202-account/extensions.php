@@ -328,7 +328,7 @@ template_top('Extensions'); ?>
             <li>It may: <?php echo $detail['granted'] === [] ? 'do nothing' : $e(implode(', ', $detail['granted'])); ?></li>
             <li>It is sent: <?php echo $detail['events_sent'] === [] ? 'no events' : $e(implode(', ', $detail['events_sent'])); ?></li>
             <?php if ($m !== null) { ?><li>Its service: <?php echo $e($m['service']); ?></li><?php } ?>
-            <li>Health: <?php echo $e($detail['health']['status'] . ($detail['health']['message'] === null ? '' : ', ' . $detail['health']['message'])); ?> (checked <?php echo $e($when($detail['health']['checked_at'])); ?>)</li>
+            <li>Health: <?php echo $e($detail['health']['checked_at'] === null ? 'not checked yet' : $detail['health']['status'] . ($detail['health']['message'] === null ? '' : ', ' . $detail['health']['message']) . ' (checked ' . $when($detail['health']['checked_at']) . ')'); ?></li>
         </ul>
         <?php if ($detail['missing_settings'] !== [] && !$on) { ?>
         <?php echo p202_flash('info', 'Fill in ' . implode(', ', $detail['missing_settings']) . ' below before turning it on.'); ?>
