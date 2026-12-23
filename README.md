@@ -418,10 +418,13 @@ reference: [p202 CLI reference](https://prosper.tracking202.com/documentation/cl
 
 **1. Set up once**
 
+A release zip has the binary built, under `go-cli/dist/<os>-<arch>/`; from 1.9.83 each
+release also attaches it on its own ([Installation](docs/cli.md#installation)). From a
+checkout, `cd go-cli && make build` writes `./p202`.
+
 ```bash
-cd go-cli && make build
 ./p202 config set-url https://your-server
-./p202 config set-key <api-key>
+echo "$KEY" | ./p202 config set-key    # or run it alone to type the key
 ./p202 config test            # verifies URL + key against the instance
 ```
 
