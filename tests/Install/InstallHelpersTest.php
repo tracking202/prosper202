@@ -349,8 +349,10 @@ final class InstallHelpersTest extends TestCase
     /** @return iterable<string, array{mixed, string}> */
     public static function refusedLocations(): iterable
     {
-        foreach (['', 'www.example.com/t/', 'ftp://www.example.com/t/', 'https://u:p@www.example.com/t/', 'https://www.example.com/t/?x=1',
-            'https://www.example.com/t/#x', 'https:///t/', ['https://www.example.com/t/']] as $i => $url) {
+        foreach (
+            ['', 'www.example.com/t/', 'ftp://www.example.com/t/', 'https://u:p@www.example.com/t/', 'https://www.example.com/t/?x=1',
+            'https://www.example.com/t/#x', 'https:///t/', ['https://www.example.com/t/']] as $i => $url
+        ) {
             yield "not an address $i" => [$url, 'Enter the full address'];
         }
         yield 'no path' => ['https://www.example.com/', 'has no path'];

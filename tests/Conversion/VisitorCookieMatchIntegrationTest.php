@@ -60,10 +60,12 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         self::assertInstanceOf(\mysqli::class, $db);
         $db->query("SET SESSION sql_mode=''");
         (new SchemaInstaller($db))->install();
-        foreach (['202_clicks', '202_clicks_spy', '202_clicks_visitor', '202_click_latest_visits', '202_conversion_logs',
+        foreach (
+            ['202_clicks', '202_clicks_spy', '202_clicks_visitor', '202_click_latest_visits', '202_conversion_logs',
             '202_identity_keys', '202_identity_signals', '202_identity_visitors', '202_identity_observations',
             '202_identity_merges', '202_aff_campaigns', '202_ppc_account_pixels', '202_notification_pending',
-            '202_users_pref'] as $table) {
+            '202_users_pref'] as $table
+        ) {
             $db->query('TRUNCATE TABLE ' . $table);
         }
         $this->db = $db;
@@ -176,8 +178,10 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
     private function loadTheEndpointHelpers(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/connect2.php');
-        foreach (['p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
-            'p202MayRecogniseVisitor', 'p202VisitorMayBeInEu'] as $name) {
+        foreach (
+            ['p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
+            'p202MayRecogniseVisitor', 'p202VisitorMayBeInEu'] as $name
+        ) {
             self::assertSame(1, preg_match('/^function ' . $name . '\(.*?^\}\n/ms', $source, $m), $name);
             eval($m[0]);
         }

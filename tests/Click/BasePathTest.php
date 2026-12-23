@@ -51,8 +51,10 @@ final class BasePathTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function refused(): iterable
     {
-        foreach (['/t//x/', '/../t/', '/.t/', '/t x/', '/t?x', '/t#x', '/t;Domain=x/', "/t\r\nX: y/", '/%74/', '/t"/', 'https://x/t/',
-            '/api/', '/tracking202/', '/202-config/', '/index.php/', '/' . str_repeat('a', 201) . '/'] as $path) {
+        foreach (
+            ['/t//x/', '/../t/', '/.t/', '/t x/', '/t?x', '/t#x', '/t;Domain=x/', "/t\r\nX: y/", '/%74/', '/t"/', 'https://x/t/',
+            '/api/', '/tracking202/', '/202-config/', '/index.php/', '/' . str_repeat('a', 201) . '/'] as $path
+        ) {
             yield substr((string) json_encode($path), 0, 40) => [$path];
         }
     }
