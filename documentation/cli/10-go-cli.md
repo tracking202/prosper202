@@ -830,7 +830,7 @@ is deleted with its runs. `delete` asks first (`--force` skips it).
 ## Agent Journal
 
 `p202 journal` keeps what an agent proposed, changed and tried, so its next
-session can look it up ([Agent Journal API](../api/35-agent-journal.md)).
+session can look it up ([Agent Journal API](../api/37-agent-journal.md)).
 
 ```bash
 p202 journal list --status proposed
@@ -853,7 +853,7 @@ through an AI app reads the journal only.
 
 `p202 referral` covers the signed token on a link, the ledger that chains every
 click and conversion, claims, merchants' receipts and the key registry
-([Referral API](../api/34-referral.md)).
+([Referral API](../api/36-referral.md)).
 
 ```bash
 p202 referral settings
