@@ -12,7 +12,7 @@ use Prosper202\License\Entitlement\LicenceView;
 /*
  * Account › Licence: the signed licence this install holds, when it ends,
  * asking for a new one, and installing the licence file on a server that
- * cannot reach my.tracking202.com. Everything here is GET and POST
+ * cannot reach whoever issues it. Everything here is GET and POST
  * /system/licence's, from the same controller.
  *
  * Login and access_to_settings are asked, but NOT a licence: an install
@@ -60,6 +60,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $view = $controller->show()['data'];
 $inUse = $view['state'] !== 'unavailable';
+// A partner company's tenant: its licence is that company's, not Tracking202's.
+$tenant = str_starts_with((string) $view['install_id'], 'ten_');
 $moment = static fn (?int $time): string => $time === null ? 'Never' : gmdate('j F Y, H:i', $time) . ' UTC';
 [$pill, $pillText] = match ($view['state']) {
     'licensed' => ['p202-pill--good', 'Licensed'],
@@ -76,6 +78,9 @@ if ($view['expires_at'] !== null) {
     if ($view['works_until'] > $view['expires_at']) {
         $rows['Works until'] = LicenceView::day($view['works_until']);
     }
+}
+if ($tenant && $view['issued_by'] !== null) {
+    $rows['Issued by'] = $view['issued_by'];
 }
 if ($inUse) {
     $rows['Tracking domain'] = $view['tracking_domain'] ?? 'None saved';
@@ -128,7 +133,9 @@ template_top('Licence');
 <section class="p202-panel" id="licence-file">
     <div class="p202-panel__head"><h2 class="p202-panel__title">Install a licence file</h2></div>
     <div class="p202-panel__body">
-        <p class="text-secondary">For a server that cannot reach my.tracking202.com. Sign in there, open this install's licence, copy the whole licence file and paste it here.</p>
+        <p class="text-secondary"><?php echo $tenant
+            ? 'For a first licence, or a server that cannot ask for the next one. Ask the company that hosts this install for the licence file and paste the whole of it here.'
+            : 'For a server that cannot reach my.tracking202.com. Sign in there, open this install\'s licence, copy the whole licence file and paste it here.'; ?></p>
         <form method="post" id="licence-install" action="<?php echo $e(get_absolute_url() . $self); ?>">
             <?php echo p202_account_token_field(); ?>
             <input type="hidden" name="licence_action" value="install">

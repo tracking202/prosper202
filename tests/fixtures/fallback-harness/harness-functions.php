@@ -84,6 +84,12 @@ function p202ApplyOwnerPrivacy($ownerId): void
 {
 }
 
+// Nobody refuses here, so off.php goes on to the lookup below.
+function p202MayGuessClickByAddress(array $get): bool
+{
+    return true;
+}
+
 // The address off.php looks a cookie-less visitor's last click up by. Empty:
 // LastClickFromAddress then answers "no click" without a query, which is what
 // this harness's reads answer anyway (its mysqli never connects).

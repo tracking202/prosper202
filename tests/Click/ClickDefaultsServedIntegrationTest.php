@@ -25,6 +25,7 @@ final class ClickDefaultsServedIntegrationTest extends TestCase
 
     private const OWNER = 3901;
     private const OTHER = 3902;
+    private const BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36';
 
     /** @var resource|null */
     private static $server = null;
@@ -181,11 +182,12 @@ final class ClickDefaultsServedIntegrationTest extends TestCase
     private static function get(
         string $path,
         string $referer = '',
-        string $userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36'
+        string $userAgent = self::BROWSER,
+        array $sent = []
     ): array {
         $ch = curl_init(self::$base . $path);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
-            CURLOPT_REFERER => $referer,
+            CURLOPT_REFERER => $referer, CURLOPT_HTTPHEADER => $sent,
             CURLOPT_USERAGENT => $userAgent]);
         $out = (string) curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
@@ -280,6 +282,30 @@ final class ClickDefaultsServedIntegrationTest extends TestCase
         self::assertSame(302, $status, $this->serverLog());
         $rows = $db->query('SELECT gclid FROM 202_google WHERE click_id = ' . $clickId)->fetch_all(MYSQLI_NUM);
         self::assertSame([['Cj0-rtr-test']], $rows, 'one row, the first visit\'s');
+    }
+
+    /**
+     * Two visitors behind one address, one of whom refuses: their click out of
+     * an advanced landing page, and their re-click, rewrote the other's click.
+     */
+    public function testARefusingVisitorIsNotGivenTheClickOfAnotherAtTheirAddress(): void
+    {
+        $db = self::requireScratch();
+        self::get('/tracking202/static/record_adv.php?lpip=' . (3903 + 100000));
+        $click = (int) $db->query('SELECT MAX(click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER)->fetch_row()[0];
+        $campaign = static fn (): int => (int) $db->query(
+            'SELECT aff_campaign_id FROM 202_clicks WHERE click_id = ' . $click . ' ORDER BY click_time DESC LIMIT 1'
+        )->fetch_row()[0];
+        $gpc = ['Sec-GPC: 1'];
+        $out = '/tracking202/redirect/off.php?acip=' . (3921 + 100000);
+        [$status, $headers] = self::get($out, '', self::BROWSER, $gpc);
+        self::assertSame(302, $status, $headers . $this->serverLog());
+        self::assertSame(0, $campaign(), 'the other visitor\'s click is left on its page');
+        self::get($out);
+        self::assertSame(3921, $campaign(), 'one who refuses nothing is still found' . $this->serverLog());
+        self::get('/tracking202/redirect/rtr.php?t202id=' . (3941 + 100000) . '&lpr=1', '', self::BROWSER, $gpc);
+        self::assertSame('1', $db->query('SELECT COUNT(DISTINCT click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER
+            . ' AND click_id > ' . $click)->fetch_row()[0], 'a click of their own, not a re-click of the other\'s');
     }
 
     /** dl.php: the visit's URLs are stored, and capture follows the tracker's campaign. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -258,13 +259,50 @@ final class MysqlCustomerRepository
      * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
      *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
      */
-    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey, bool $importOnly = false): ?array
+    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey): ?array
+    {
+        return $this->eventByKey($userId, $idempotencyKey, ' LIMIT 1');
+    }
+
+    private const string IMPORT_OF_KEY = " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1";
+
+    /**
+     * The payment reconciliation imported under $reference, locked, or null.
+     * Asked without the lock first: a locking read of a key nobody has locks
+     * the gap every other sale inserts into, and two sales at once then
+     * deadlocked (4 in 10 of them with eight writers). A null is therefore
+     * only what the transaction's snapshot says; retryIfImported() after the
+     * insert asks again.
+     *
+     * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
+     *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
+     */
+    public function importedPayment(int $userId, string $reference): ?array
+    {
+        return $this->eventByKey($userId, $reference, self::IMPORT_OF_KEY) === null
+            ? null
+            : $this->eventByKey($userId, $reference, self::IMPORT_OF_KEY . ' FOR UPDATE');
+    }
+
+    /**
+     * After the event importedPayment() found no import for is inserted: run
+     * the transaction again when one was committed meanwhile. The gap this
+     * locks keeps a later one out until the commit.
+     */
+    public function retryIfImported(int $userId, string $reference): void
+    {
+        if ($this->eventByKey($userId, $reference, self::IMPORT_OF_KEY . ' FOR UPDATE') !== null) {
+            throw new RetryTransactionException('The payment was imported while it was being recorded. Send it again.');
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function eventByKey(int $userId, string $idempotencyKey, string $rest): ?array
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id, source, conv_id
              FROM 202_revenue_events
-             WHERE user_id = ? AND idempotency_key = ?'
-            . ($importOnly ? " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1 FOR UPDATE" : ' LIMIT 1')
+             WHERE user_id = ? AND idempotency_key = ?' . $rest
         );
         $this->conn->bind($stmt, 'is', [$userId, $idempotencyKey]);
         $row = $this->conn->fetchOne($stmt);

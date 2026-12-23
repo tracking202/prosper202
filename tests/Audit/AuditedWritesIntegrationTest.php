@@ -122,7 +122,10 @@ final class AuditedWritesIntegrationTest extends TestCase
         self::assertStringContainsString('no_such_column', $db->error);
         self::assertFalse($db->prepare('INSERT INTO 202_aff_networks SET no_such_column = ?'));
         self::assertSame(1054, $db->errno);
-        self::assertSame('0', (string) $db->query('SELECT @@in_transaction')->fetch_row()[0]);
+        // A savepoint outlives its statement only inside a transaction (MySQL has no @@in_transaction).
+        self::assertTrue($db->query('SAVEPOINT held'));
+        self::assertFalse($db->query('ROLLBACK TO SAVEPOINT held'));
+        self::assertSame(1305, $db->errno);
         self::assertTrue($db->query(self::ADD));
         self::assertCount(1, self::lines());
     }

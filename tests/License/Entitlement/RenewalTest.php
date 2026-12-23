@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\License\Entitlement;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Attribution\WebhookRefused;
 use Prosper202\License\Entitlement\Bundle;
 use Prosper202\License\Entitlement\CurlLicencePortal;
 use Prosper202\License\Entitlement\Held;
@@ -34,6 +35,8 @@ final class RenewalTest extends TestCase
     private array $reissues = [];
     /** @var array{int, string} */
     private array $answer = [500, ''];
+    /** @var array{int, string}|null a request for the documents alone, where it is answered otherwise */
+    private ?array $documents = null;
     private string $errorLog = '';
     private string $log;
 
@@ -68,6 +71,7 @@ final class RenewalTest extends TestCase
         yield 'a router\'s 404' => [404, '{"message":"Not Found"}', Renewal::NO_ANSWER];
         yield 'key not found' => [404, '{"code":404,"msg":"Key not found"}', Renewal::REFUSED];
         yield 'a field refused' => [422, '{"code":422,"msg":"bad","field":"tracking_domain"}', Renewal::REFUSED];
+        yield 'ended' => [404, '{"code":403,"msg":"This licence was ended"}', Renewal::REFUSED];
         yield 'too many' => [429, '{"code":429,"msg":"Slow down"}', Renewal::NO_ANSWER];
     }
 
@@ -80,7 +84,7 @@ final class RenewalTest extends TestCase
         $this->answer = [$status, $body];
 
         self::assertSame($outcome, $this->renewal()->runIfDue()['outcome'] ?? null);
-        self::assertSame(['issue'], $this->asked);
+        self::assertSame($outcome === Renewal::REFUSED ? ['issue', 'documents'] : ['issue'], $this->asked);
         self::assertSame($before->entitlement, $this->store->held->entitlement);
         self::assertSame($before->keyDocument, $this->store->held->keyDocument);
         self::assertSame(Standing::Licensed, $this->state()->standing);
@@ -272,16 +276,124 @@ final class RenewalTest extends TestCase
         self::assertSame([], $this->asked);
     }
 
-    public function testATenantReadsOnlyTheDocuments(): void
+    /** Nobody is asked without a licence that is this tenant's and names a partner the key document lists. */
+    public function testATenantAsksNobodyWithoutItsOwnLicenceFromAListedPartner(): void
     {
-        $vector = Vectors::entitlement('partner tenant with 30 days of grace');
-        $claims = Vectors::claims($vector['token']);
-        $this->identity = new Identity($claims['sub'], $claims['deployment_id'], $claims['tracking_domain']);
-        self::assertNull($this->renewal()->runIfDue());
-        $this->hold($vector['token']);
-        $this->answer = $this->issued(null, null);
-        $this->renewal()->runIfDue();
-        self::assertSame(['documents'], $this->asked);
+        $this->identity = Vectors::tenant();
+        $held = [
+            'none' => [null, null],
+            'another tenant\'s' => [Vectors::tenantLicence(Vectors::NOW, ['sub' => 'ten_' . str_repeat('c', 32)]), Vectors::document()],
+            'another deployment\'s' => [Vectors::tenantLicence(Vectors::NOW, ['deployment_id' => 'dep_' . str_repeat('c', 32)]), Vectors::document()],
+            'an issuer nobody listed' => [Vectors::tenantLicence(Vectors::NOW, ['iss' => 'https://evil.example']), Vectors::document()],
+            'an issuer of other classes' => [Vectors::tenantLicence(Vectors::NOW, ['iss' => Vectors::ISSUER]), Vectors::document()],
+            'an issuer that is a list' => [Vectors::tenantLicence(Vectors::NOW, ['iss' => [Vectors::PARTNER]]), Vectors::document()],
+            'no key document' => [Vectors::tenantLicence(Vectors::NOW), null],
+            'a key document another root signed' => [Vectors::tenantLicence(Vectors::NOW), Vectors::document('wrong_root')],
+            'not a licence' => ['x.y.z', Vectors::document()],
+        ];
+        foreach ($held as $what => [$token, $document]) {
+            $this->store->held = (new Held())->with($token, $document, [], Vectors::NOW, null);
+            self::assertNull($this->renewal()->runIfDue(), $what);
+            $said = $this->renewal()->runNow();
+            self::assertSame(Renewal::NOT_ASKED, $said['outcome'], $what);
+            self::assertStringContainsString('company that hosts this install', $said['message'], $what);
+        }
+        self::assertSame([], $this->asked);
+    }
+
+    public function testATenantRenewsFromThePartnerThatIssuedItsLicence(): void
+    {
+        $this->identity = Vectors::tenant();
+        $this->hold($held = Vectors::tenantLicence(Vectors::NOW));
+        for ($hour = 0; $hour < 16 * 24; $hour++) {
+            $this->clock += 3600;
+            $this->answer = $this->issued(null, null);
+            $this->renewal()->runIfDue();
+        }
+        self::assertSame(['documents ' . Vectors::PARTNER], array_values(array_unique($this->asked)));
+        self::assertContains(count($this->asked), [16, 17], 'at once, then at its own time each day');
+
+        $this->asked = [];
+        $this->clock = Vectors::NOW + 18 * Vectors::DAY;
+        $this->answer = $this->issued($next = Vectors::tenantLicence($this->clock), $this->clock + 17 * Vectors::DAY);
+        self::assertSame(Renewal::RENEWED, $this->renewal()->runIfDue()['outcome'] ?? null);
+        self::assertSame(['renew ' . Vectors::PARTNER . ' ' . $held], $this->asked);
+        self::assertSame($next, $this->store->held->entitlement);
+        self::assertSame(Standing::Licensed, $this->state()->standing);
+
+        $this->asked = [];
+        $this->renewal()->runNow();
+        self::assertSame(['renew ' . Vectors::PARTNER . ' ' . $next], $this->asked, 'an administrator asks for a licence at any time');
+    }
+
+    /** The partner's key was replaced: its old licence is refused, and still says whom to ask. */
+    public function testATenantWhoseLicenceNoLongerCountsStillAsks(): void
+    {
+        $moved = Vectors::tenant('moved.example.net');
+        foreach (['a dropped key' => ['licence_2', Vectors::tenant()], 'another domain' => ['partner_1', $moved]] as $what => [$key, $identity]) {
+            $this->identity = $identity;
+            $this->store->held = (new Held())->with($held = Vectors::tenantLicence(Vectors::NOW, [], $key), Vectors::document(), [], Vectors::NOW, null);
+            self::assertFalse($this->state()->admits(), $what);
+            $this->asked = [];
+            $this->renewal()->runNow();
+            self::assertSame(['renew ' . Vectors::PARTNER . ' ' . $held], $this->asked, $what);
+        }
+    }
+
+    /** @dataProvider answersThatChangeNothing */
+    public function testATenantsLicenceOutlivesABadAnswer(int $status, string $body, string $outcome): void
+    {
+        $this->identity = Vectors::tenant();
+        $this->hold(Vectors::tenantLicence(Vectors::NOW));
+        $before = $this->store->held;
+        $this->answer = [$status, $body];
+        foreach ([20 => Standing::Licensed, 40 => Standing::Grace, 66 => Standing::Expired] as $day => $standing) {
+            $this->clock = Vectors::NOW + $day * Vectors::DAY;
+            self::assertSame($outcome, $this->renewal()->runNow()['outcome']);
+            self::assertSame($before->entitlement, $this->store->held->entitlement);
+            self::assertSame($before->revocations, $this->store->held->revocations);
+            self::assertSame($standing, $this->state()->standing, "day $day");
+            self::assertStringContainsString(' partners.example.test ', LicenceView::of($this->state())['what_to_do'], "day $day");
+        }
+    }
+
+    /** A refusal alone ends nothing; the signed list that is read with it does. */
+    public function testARefusalReadsTheWithdrawnList(): void
+    {
+        $installs = [
+            [Vectors::identity(), Vectors::licence(Vectors::NOW), 'licence_1', 'documents'],
+            [Vectors::tenant(), Vectors::tenantLicence(Vectors::NOW), 'partner_1', 'documents ' . Vectors::PARTNER],
+        ];
+        foreach ($installs as [$this->identity, $held, $key, $documents]) {
+            $this->store = new MemoryStore();
+            $this->clock = Vectors::NOW;
+            $this->hold($held);
+            $this->clock += 20 * Vectors::DAY;
+            $this->answer = [404, '{"code":403,"msg":"This licence was ended"}'];
+            $this->asked = [];
+            $this->documents = $this->issued(null, null, Vectors::revocationsAt($this->clock, [Vectors::claims($held)['jti']], 'unlisted'));
+            self::assertSame(Renewal::REFUSED, $this->renewal()->runNow()['outcome']);
+            self::assertSame($documents, $this->asked[1]);
+            self::assertTrue($this->state()->admits(), 'a list its issuer did not sign');
+
+            $this->documents = $this->issued(null, null, Vectors::revocationsAt($this->clock, [Vectors::claims($held)['jti']], $key));
+            $said = $this->renewal()->runNow();
+            self::assertSame(Renewal::REFUSED, $said['outcome']);
+            self::assertStringContainsString('This licence was ended', $said['message']);
+            self::assertSame(Standing::Revoked, $this->state()->standing);
+        }
+    }
+
+    public function testATenantsLicenceIsNotRepeatedOrLogged(): void
+    {
+        $this->identity = Vectors::tenant();
+        $this->hold($held = Vectors::tenantLicence(Vectors::NOW));
+        $this->answer = [404, (string) json_encode(['code' => 404, 'msg' => 'Not issued here: ' . $held . ' (ask again)'])];
+        $said = $this->renewal()->runNow()['message'];
+        self::assertStringContainsString('partners.example.test has no licence for this install: Not issued here: [licence] (ask again)', $said);
+        foreach (explode('.', $held) as $part) {
+            self::assertStringNotContainsString($part, $said . file_get_contents($this->log));
+        }
     }
 
     public function testTheKeyAndTheLicenceAreNotLogged(): void
@@ -361,6 +473,26 @@ final class RenewalTest extends TestCase
         self::assertSame(2, $options[CURLOPT_SSL_VERIFYHOST]);
     }
 
+    /** A partner's service is called as my.tracking202.com is: pinned, over TLS, on port 443, and never at a private address. */
+    public function testAPartnersServiceIsNeverCalledAtAPrivateAddress(): void
+    {
+        foreach (['https://127.0.0.1', 'https://10.1.2.3', 'https://169.254.169.254', 'https://[::1]', 'https://192.168.0.4', 'https://93.184.216.34:8443'] as $origin) {
+            try {
+                CurlLicencePortal::options('/x', origin: $origin);
+                self::fail("$origin was taken");
+            } catch (WebhookRefused) {
+            }
+            $said = (new CurlLicencePortal())->renew($origin, 'a.b.c');
+            self::assertSame(PortalAnswer::NO_ANSWER, $said->kind);
+            self::assertStringContainsString(substr($origin, 8) . ' was not asked: ', $said->message);
+        }
+        $options = CurlLicencePortal::options('/entitlements/v1/renew', origin: 'https://93.184.216.34');
+        self::assertSame('https://93.184.216.34/entitlements/v1/renew', $options[CURLOPT_URL]);
+        self::assertFalse($options[CURLOPT_FOLLOWLOCATION]);
+        self::assertTrue($options[CURLOPT_SSL_VERIFYPEER]);
+        self::assertSame(2, $options[CURLOPT_SSL_VERIFYHOST]);
+    }
+
     /** @return array{int, string} */
     private function issued(?string $licence, ?int $renewAfter, ?string $revocations = null): array
     {
@@ -405,13 +537,14 @@ final class RenewalTest extends TestCase
 
     private function portal(): LicencePortal
     {
-        return new class ($this->asked, $this->reissues, $this->answer) implements LicencePortal {
+        return new class ($this->asked, $this->reissues, $this->answer, $this->documents ?? $this->answer) implements LicencePortal {
             /**
              * @param list<string> $asked
              * @param list<bool> $reissues
              * @param array{int, string} $answer
+             * @param array{int, string} $documents
              */
-            public function __construct(private array &$asked, private array &$reissues, private readonly array $answer)
+            public function __construct(private array &$asked, private array &$reissues, private readonly array $answer, private readonly array $documents)
             {
             }
 
@@ -425,11 +558,19 @@ final class RenewalTest extends TestCase
             }
 
             #[\Override]
-            public function documents(): PortalAnswer
+            public function renew(string $issuer, string $entitlement): PortalAnswer
             {
-                $this->asked[] = 'documents';
+                $this->asked[] = "renew $issuer $entitlement";
 
-                return PortalAnswer::toDocuments(...$this->answer);
+                return PortalAnswer::toIssue($this->answer[0], $this->answer[1], $issuer);
+            }
+
+            #[\Override]
+            public function documents(?string $issuer = null): PortalAnswer
+            {
+                $this->asked[] = trim("documents $issuer");
+
+                return PortalAnswer::toDocuments($this->documents[0], $this->documents[1], $issuer);
             }
         };
     }

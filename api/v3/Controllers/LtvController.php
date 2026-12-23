@@ -911,7 +911,7 @@ class LtvController
                     // lock before resolving an alias or incrementing any rollups.
                     $tx = $stated['transaction_id'];
                     if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
-                        $import = $this->customers->findEventByIdempotencyKey($this->userId, $tx, true);
+                        $import = $this->customers->importedPayment($this->userId, $tx);
                         if ($import !== null && $import['transaction_id'] === $tx) {
                             $differences = $this->replayDifferences($import, $stated);
                             if ($differences !== []) {
@@ -944,6 +944,9 @@ class LtvController
                     ], $now);
 
                     if ($event['inserted']) {
+                        if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                            $this->customers->retryIfImported($this->userId, $tx);
+                        }
                         $this->customers->applyEventToRollups($this->userId, $customerId, $eventType, $amount, $occurredAt, $now);
                         if ($items !== []) {
                             $this->customers->insertLineItems($this->userId, $event['eventId'], $items, $currency, $now, $amount);
@@ -960,18 +963,9 @@ class LtvController
                     return $event + ['customerId' => $customerId];
                 };
 
-                // The import lookup can lock a gap and deadlock with another
-                // delivery's insert. Retry the whole transaction once so both
-                // idempotency checks run again; a lock wait timeout is not
-                // retried (#34).
-                try {
-                    $result = $this->conn->transaction($write);
-                } catch (\Throwable $e) {
-                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
-                        throw $e;
-                    }
-                    $result = $this->conn->transaction($write);
-                }
+                // Run again whole, so both idempotency checks are asked again;
+                // a lock wait timeout is not retried (#34).
+                $result = Connection::retrying(fn (): array => $this->conn->transaction($write));
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.

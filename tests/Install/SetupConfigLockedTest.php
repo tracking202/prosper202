@@ -8,6 +8,7 @@ use mysqli;
 use mysqli_result;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeMysqliResult;
+use Tests\Support\ScratchDir;
 
 /**
  * p202_setup_config_locked() (202-config/functions-setup-config.php): the
@@ -150,6 +151,27 @@ final class SetupConfigLockedTest extends TestCase
         self::assertFalse(p202_setup_config_locked(true, 'h', 'u', 'p', 'db', self::connectTo($probe)), 'configured, never installed');
         self::assertCount(1, $probe->asked, 'no count is asked of a table that is not there');
         self::assertTrue($probe->closed);
+    }
+
+    public function testACopyATerminalUnpackedIsNoVisitorsToSetUp(): void
+    {
+        $root = sys_get_temp_dir() . '/p202-setup-' . bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($root . '/202-config', 0700, true));
+        try {
+            self::assertFalse(p202_setup_config_is_terminals($root), 'an uploaded copy has the wizard');
+            touch($root . '/202-config/terminal-install');
+            self::assertTrue(p202_setup_config_is_terminals($root));
+            touch($root . '/202-config.php');
+            self::assertFalse(p202_setup_config_is_terminals($root), 'then the lock below decides');
+        } finally {
+            ScratchDir::remove($root);
+        }
+
+        // The page asks before it reads anything a visitor sent.
+        $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/setup-config.php');
+        $asked = strpos($page, 'if (p202_setup_config_is_terminals(dirname(__DIR__)))');
+        self::assertIsInt($asked);
+        self::assertStringNotContainsString('$_', substr($page, 0, $asked));
     }
 
     public function testTheWizardAsksThisFunctionAndHasNoCopyOfItsOwn(): void

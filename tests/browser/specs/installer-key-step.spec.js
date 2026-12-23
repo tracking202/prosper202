@@ -20,6 +20,10 @@
  * P202_LICENCE_STUB=1 to say it does. The browser itself never reaches the
  * real service either (lib/browser.js aborts every external host).
  *
+ * The instance has its 202-config.php, so the installer opens only for who can
+ * show they set it up: the spec claims it with the database password
+ * (P202_DB_PASS), or with P202_INSTALL_CODE, an invitation's code.
+ *
  *   P202_LICENCE_STUB=1 node tests/browser/run.js --spec installer-key-step
  */
 
@@ -41,6 +45,20 @@ module.exports = {
   },
 
   scenarios: [
+    {
+      name: 'The installer opens once the install is claimed',
+      async run(ctx) {
+        const { ui, expect, config } = ctx;
+        await ui.goto(config.base + '/202-config/install.php');
+        expect.match(ctx.page.url(), /\/202-config\/claim\.php/, 'a visitor who has not claimed it is asked to');
+        await ui.fill({ '#proof': 'not-the-password' });
+        await ui.clickThrough('#claim-form button[type="submit"]');
+        expect.match(await ui.text('.p202-flash'), /not this install's current invitation or its database password/, 'a wrong password is refused');
+        await ui.fill({ '#proof': process.env.P202_INSTALL_CODE || config.db.pass });
+        await ui.clickThrough('#claim-form button[type="submit"]');
+        expect.notMatch(ctx.page.url(), /\/202-config\/claim\.php/, 'the right one is let through');
+      },
+    },
     {
       name: 'Save on the portal\'s return opens the installer',
       async run(ctx) {

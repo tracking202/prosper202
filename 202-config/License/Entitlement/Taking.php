@@ -20,10 +20,12 @@ final class Taking
             return new Taken($held, Taken::REFUSED, 'The key document was refused, so nothing was installed. '
                 . ($documentRefusal ?? 'None was sent, and this install holds none.'));
         }
-        $revocations = self::revocations($held, $offer, $document);
+        [$revocations, $listRefusal] = self::revocations($held, $offer, $document);
         $base = $held->with($held->entitlement, $keyDocument, $revocations, $held->lastSeen, $held->renewAfter);
         if ($offer->entitlement === null) {
-            return new Taken($base, Taken::DOCUMENTS, 'The list of withdrawn licences is up to date.');
+            return $listRefusal === null
+                ? new Taken($base, Taken::DOCUMENTS, 'The list of withdrawn licences is up to date.')
+                : new Taken($base, Taken::REFUSED, 'The list of withdrawn licences was refused, so nothing changed. ' . $listRefusal);
         }
         $refuse = static fn (string $why): Taken => new Taken($base, Taken::REFUSED, $why);
 
@@ -59,11 +61,14 @@ final class Taking
             );
 
             return $offered->admits() ? $installed : $refuse($offered->standing === Standing::Revoked
-                ? 'Tracking202 has withdrawn that licence, so it was not installed.'
+                ? 'That licence was withdrawn, so it was not installed.'
                 : 'That licence has run out, so it was not installed.');
         }
         if ($new->issuedAt > $old->issuedAt) {
-            return $installed;
+            // A newer one that is worth nothing now does not end one that is.
+            return $current->admits() && !LicenceState::of($installed->held, $roots, $identity, $clock)->admits()
+                ? $refuse('That licence has run out or was withdrawn, and the one installed still works, so it stays.')
+                : $installed;
         }
         if ($new->issuedAt === $old->issuedAt && $new->id === $old->id) {
             return new Taken(
@@ -108,24 +113,24 @@ final class Taking
      * neither does one no newer than the held one, unless the held one's key
      * was since dropped.
      *
-     * @return array<string, string>
+     * @return array{array<string, string>, ?string} [each issuer's list, why the offered one was refused]
      */
     private static function revocations(Held $held, Bundle $offer, KeyDocument $document): array
     {
         if ($offer->revocations === null) {
-            return $held->revocations;
+            return [$held->revocations, null];
         }
         try {
             $new = Revocations::open($offer->revocations, $document);
         } catch (TokenRefused $e) {
             error_log('p202: a list of withdrawn licences was not taken: ' . $e->getMessage());
 
-            return $held->revocations;
+            return [$held->revocations, $e->getMessage()];
         }
         $current = LicenceState::revocations($held, $document, $new->issuer);
 
-        return $current !== null && $current->issuedAt >= $new->issuedAt
+        return [$current !== null && $current->issuedAt >= $new->issuedAt
             ? $held->revocations
-            : [$new->issuer => $offer->revocations] + $held->revocations;
+            : [$new->issuer => $offer->revocations] + $held->revocations, null];
     }
 }

@@ -58,6 +58,20 @@ final readonly class KeyDocument
         return array_map(static fn (ListedKey $key): string => $key->raw, $this->keys);
     }
 
+    /** Whether $issuer has a key here that may sign a partner tenant's licence. */
+    public function listsTenantIssuer(string $issuer): bool
+    {
+        foreach ($this->keys as $key) {
+            foreach ($key->issuer === $issuer ? $key->classes : [] as $class) {
+                if (LicenceClass::tryFrom($class)?->isTenants()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param array<mixed> $entry
      * @return array{string, ListedKey}

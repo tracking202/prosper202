@@ -66,8 +66,9 @@ final class IdentityKeys
             $this->conn->bind($mint, 'issi', [$userId, bin2hex(random_bytes(32)), bin2hex(random_bytes(32)), time()]);
             $this->conn->executeUpdate($mint);
             // Read back rather than trust the values just generated: a
-            // concurrent first click may have won the INSERT IGNORE.
-            $keys = $this->read($userId);
+            // concurrent first click may have won the INSERT IGNORE. Under a
+            // lock, since its row is newer than this transaction's snapshot.
+            $keys = $this->read($userId, ' LOCK IN SHARE MODE');
             if ($keys === null) {
                 throw new \RuntimeException('identity keys for user ' . $userId . ' could not be minted');
             }
@@ -201,10 +202,10 @@ final class IdentityKeys
     }
 
     /** @return array{hash: string, link: string, no: int, old: ?string}|null */
-    private function read(int $userId): ?array
+    private function read(int $userId, string $lock = ''): ?array
     {
         // Every column: before the 1.9.83 upgrade has added the last three, no key has been replaced.
-        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_identity_keys WHERE user_id = ? LIMIT 1');
+        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_identity_keys WHERE user_id = ? LIMIT 1' . $lock);
         $this->conn->bind($stmt, 'i', [$userId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {

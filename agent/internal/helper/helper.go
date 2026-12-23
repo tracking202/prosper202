@@ -4,9 +4,9 @@
 // again from root's own files, so what the unprivileged agent says, or an
 // attacker who has become the agent, adds nothing to what was signed.
 //
-// Root itself does four things and no more: unpack a release whose SHA-256
+// Root itself does five things and no more: unpack a release whose SHA-256
 // was signed, give its files to the site's user, make the site's database and
-// user, and become the site's user. Every program it starts is named here
+// user, ask cPanel for an account and its database, and become the site's user. Every program it starts is named here
 // with its arguments; there is no shell. The site's own PHP runs as the
 // site's user only, because that user can change it.
 package helper
@@ -43,10 +43,13 @@ type Outcome struct {
 	Evidence  *Evidence `json:"evidence,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	Retryable bool      `json:"retryable,omitempty"`
+
+	did string // for root's audit log
 }
 
-// Evidence is what an operation found. The owner's claim link is left out: it
-// is the owner's, and whoever holds it owns the install.
+// Evidence is what an operation found. The owner's claim link is left out, for
+// whoever holds it owns the install, except of provision: there the control
+// plane asked for the install and is the one to send its customer the link.
 type Evidence struct {
 	Complete     bool   `json:"complete"`
 	Already      bool   `json:"already,omitempty"`
@@ -54,6 +57,11 @@ type Evidence struct {
 	Version      string `json:"version,omitempty"`
 	Installed    *bool  `json:"installed,omitempty"`
 	FirstClickAt string `json:"first_click_at,omitempty"`
+
+	// provision's own
+	URL        string `json:"url,omitempty"`
+	ClaimURL   string `json:"claim_url,omitempty"`
+	NewAccount bool   `json:"new_account,omitempty"`
 }
 
 // Step is one step of bin/p202-install's answer.
@@ -102,9 +110,11 @@ func (h Helper) Run(ctx context.Context, in io.Reader) Outcome {
 	if err != nil {
 		return refuse(protocol.Job{}, err)
 	}
-	site, ok := trust.Sites[job.Site]
-	if !ok {
-		return refuse(job, fmt.Errorf("this host has no site %q", job.Site))
+	ctx, cancel := context.WithTimeout(ctx, jobTime)
+	defer cancel()
+	site, err := h.site(ctx, trust, job)
+	if err != nil {
+		return refuse(job, err)
 	}
 	seen := seenJobs{filepath.Join(h.Paths.Boundary, "seen")}
 	if err := seen.take(job, h.Now()); err != nil {
@@ -115,11 +125,9 @@ func (h Helper) Run(ctx context.Context, in io.Reader) Outcome {
 		return Failed(true, "%v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, jobTime)
-	defer cancel()
 	outcome := h.do(ctx, trust, site, job, reader)
 	entry := entryOf(outcome.Status, job)
-	entry.Detail = outcome.Error
+	entry.Detail = strings.TrimSpace(outcome.did + " " + outcome.Error)
 	if err := log.Append(entry); err != nil && outcome.Status == "succeeded" {
 		// What was done stands, so it is not answered as failed.
 		fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
@@ -149,7 +157,45 @@ func (h Helper) trust() (host.Trust, error) {
 	return trust, nil
 }
 
+// site is what the operator named, or what a provision job made. A provision
+// job has none yet.
+func (h Helper) site(ctx context.Context, trust host.Trust, job protocol.Job) (host.Site, error) {
+	site, named := trust.Sites[job.Site]
+	if job.Operation == protocol.Provision {
+		if trust.WHM == nil {
+			return host.Site{}, errors.New("this host was not paired with --whm, so it makes no cPanel accounts")
+		}
+		if named {
+			return host.Site{}, fmt.Errorf("site %q is one this host's operator named", job.Site)
+		}
+		return host.Site{}, nil
+	}
+	if named {
+		return site, nil
+	}
+	made, found, err := h.tenant(trust, job.Site)
+	if err != nil {
+		return host.Site{}, err
+	}
+	if !found {
+		return host.Site{}, fmt.Errorf("this host has no site %q", job.Site)
+	}
+	if !made.Finished {
+		return host.Site{}, fmt.Errorf("site %q was not finished; send its provision job again", job.Site)
+	}
+	if job.Operation == protocol.Release || job.Operation == protocol.Database {
+		return host.Site{}, fmt.Errorf("site %q was made by a provision job, which does this itself", job.Site)
+	}
+	if _, err := h.cpanel(trust).accountOf(ctx, made); err != nil {
+		return host.Site{}, err
+	}
+	return made.Site, nil
+}
+
 func (h Helper) do(ctx context.Context, trust host.Trust, site host.Site, job protocol.Job, zip io.Reader) Outcome {
+	if job.Operation == protocol.Provision {
+		return h.provision(ctx, trust, job, zip)
+	}
 	runner, err := newRunner(trust, site)
 	if err != nil {
 		return Failed(false, "%v", err)
@@ -160,19 +206,11 @@ func (h Helper) do(ctx context.Context, trust host.Trust, site host.Site, job pr
 		}
 	}
 	if job.NeedsRelease() {
-		work, err := h.workDirectory()
+		file, done, err := h.keepRelease(zip, job)
 		if err != nil {
 			return Failed(true, "%v", err)
 		}
-		defer func() {
-			if err := os.RemoveAll(work); err != nil {
-				fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
-			}
-		}()
-		file := filepath.Join(work, "release.zip")
-		if err := saveRelease(zip, file, job.SHA256); err != nil {
-			return Failed(true, "%v", err)
-		}
+		defer done()
 		if job.Operation == protocol.Release {
 			return runner.release(ctx, job, file)
 		}
@@ -189,6 +227,25 @@ func (h Helper) do(ctx context.Context, trust host.Trust, site host.Site, job pr
 		return runner.installer(ctx, nil, "verify", "--cron-wait=0")
 	}
 	return Failed(false, "refused: no such operation")
+}
+
+// keepRelease puts the job's zip where the site's user reads it, until done.
+func (h Helper) keepRelease(zip io.Reader, job protocol.Job) (file string, done func(), err error) {
+	work, err := h.workDirectory()
+	if err != nil {
+		return "", nil, err
+	}
+	done = func() {
+		if err := os.RemoveAll(work); err != nil {
+			fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
+		}
+	}
+	file = filepath.Join(work, "release.zip")
+	if err := saveRelease(zip, file, job.SHA256); err != nil {
+		done()
+		return "", nil, err
+	}
+	return file, done, nil
 }
 
 func (h Helper) workDirectory() (string, error) {

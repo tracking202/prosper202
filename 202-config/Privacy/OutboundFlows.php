@@ -240,7 +240,7 @@ final class OutboundFlows
         'one_click_upgrade' => [
             'title' => 'One-click upgrade',
             'to' => self::TRACKING202,
-            'sends' => 'This install\'s id and your customer API key, to download the release.',
+            'sends' => 'Nothing about you or this install.',
             'when' => 'When you press Upgrade.',
             'group' => self::IN_USE,
         ],
@@ -300,15 +300,15 @@ final class OutboundFlows
         'licence' => [
             'title' => 'Licence check',
             'to' => self::TRACKING202,
-            'sends' => 'Your customer API key. Saving or managing a ClickServer key also sends that key and this install\'s host name.',
+            'sends' => 'Your customer API key. Managing the servers of a ClickServer key sends that key and the server\'s name.',
             'when' => 'When you sign in or save a key, and when the API or command line is used; the answer is remembered between.',
             'group' => self::ALWAYS,
         ],
         'signed_licence' => [
             'title' => 'Signed licence',
-            'to' => self::TRACKING202,
+            'to' => self::TRACKING202 . ', or the company that hosts this install, when its licence is that company\'s',
             'sends' => 'Your customer API key, this install\'s id, its tracking domain and its version. Without a key, or while a licence is good:'
-                . ' nothing about you or this install, a list of current licence documents is fetched.',
+                . ' nothing about you or this install, a list of current licence documents is fetched. The hosting company is sent the licence this install holds, and no key.',
             'when' => 'By a release that uses signed licences: once a day, hourly while no answer comes, and when you ask on Account › Licence.',
             'group' => self::ALWAYS,
         ],

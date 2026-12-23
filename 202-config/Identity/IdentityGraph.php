@@ -101,12 +101,20 @@ final class IdentityGraph
         $candidates = [];
         $found = [];
         foreach ($asked as $id => $h) {
-            $stmt = $this->conn->prepareWrite(
-                'SELECT * FROM 202_identity_signals
-                 WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE'
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
-            $row = $this->conn->fetchOne($stmt);
+            // Locked only when it is there: a locking read of a new visitor's
+            // signal locks the gap every other new visitor inserts into, and
+            // the two deadlock. One created since the snapshot is
+            // addSignal()'s duplicate key.
+            $row = null;
+            foreach (['', ' FOR UPDATE'] as $lock) {
+                $stmt = $this->conn->prepareWrite('SELECT * FROM 202_identity_signals'
+                    . ' WHERE user_id = ? AND signal_type = ? AND signal_hash = ?' . $lock);
+                $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
+                $row = $this->conn->fetchOne($stmt);
+                if ($row === null) {
+                    break;
+                }
+            }
             if ($row !== null && ($id === $h['as'] || !isset($found[$h['as']]))) {
                 $found[$h['as']] = $row;
             }
@@ -192,9 +200,8 @@ final class IdentityGraph
         }
 
         // Signals seen for the first time now name this person. A concurrent
-        // link may have created one since the probe above found nothing (under
-        // READ COMMITTED the probe takes no gap lock): its duplicate key is a
-        // race, not an error, and the caller runs the link again to merge
+        // link may have created one since the probe above found nothing (it
+        // takes no lock then): its duplicate key is a race, not an error, and the caller runs the link again to merge
         // into the visitor the other transaction made (IdentityRaceException).
         foreach ($hashed as $id => $h) {
             if (isset($known[$id])) {

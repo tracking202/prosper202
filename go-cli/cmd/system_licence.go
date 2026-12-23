@@ -33,9 +33,9 @@ func licenceError(err error) error {
 	case 409:
 		return withHint(err, "Nothing changed. `p202 system licence show` says what is installed and what to do.")
 	case 422:
-		return withHint(err, "Nothing changed. Copy the whole licence file for this install from my.tracking202.com again; `p202 system licence show` names the install_id and tracking_domain it has to be for.")
+		return withHint(err, "Nothing changed. Copy the whole licence file for this install again, from my.tracking202.com or the company that hosts the install; `p202 system licence show` names the install_id and tracking_domain it has to be for.")
 	case 503:
-		return withHint(err, "Nothing changed. Check that the server running Prosper202 can reach my.tracking202.com over HTTPS and try again; if it cannot, install the licence file from there: `p202 system licence install --file licence.json`.")
+		return withHint(err, "Nothing changed. Check that the server running Prosper202 can reach the host the message names over HTTPS and try again; if it cannot, get the licence file from my.tracking202.com, or from the company that hosts the install, and install it: `p202 system licence install --file licence.json`.")
 	}
 	return err
 }
@@ -93,7 +93,8 @@ var systemLicenceCmd = &cobra.Command{
 	Use:   "licence",
 	Short: "This install's signed licence",
 	Long: "Account › Licence. The install asks my.tracking202.com for its licence by itself, from the cron\n" +
-		"job; `install` is for a server that cannot reach it. These work on an install whose licence ran\n" +
+		"job, or the partner company that hosts it when that company issued the licence it holds;\n" +
+		"`install` is for a server that cannot reach them. These work on an install whose licence ran\n" +
 		"out. Clicks, conversions and redirects never depend on the licence.\n\n" + systemSettingsNeeds + ".",
 }
 
@@ -143,8 +144,9 @@ var systemLicenceInstallCmd = &cobra.Command{
 var systemLicenceRenewCmd = &cobra.Command{
 	Use:   "renew",
 	Short: "Ask for a new licence now",
-	Long: "The server asks with its own ClickServer API key, as the cron job does by itself. When no new\n" +
-		"licence comes, the one installed stays as it is.\n" +
+	Long: "The server asks with its own ClickServer API key, or with the licence it holds when a partner\n" +
+		"company issued that, as the cron job does by itself. When no new licence comes, the one\n" +
+		"installed stays as it is.\n" +
 		"Cannot be staged. " + systemSettingsNeeds + ", and system:write.",
 	Example: "  p202 system licence renew",
 	Args:    cobra.NoArgs,

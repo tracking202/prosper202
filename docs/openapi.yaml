@@ -1176,12 +1176,14 @@ paths:
   /system/licence/renew:
     post:
       tags: [System]
-      summary: Ask my.tracking202.com for this install's licence now
+      summary: Ask for this install's licence now
       description: |
-        As the cron job does by itself. Whatever the answer, a licence that
+        As the cron job does by itself: my.tracking202.com, or on an install
+        a partner company hosts, the service that issued the licence it holds
+        (`issued_by`). Whatever the answer, a licence that
         is installed stays until a newer one replaces it. A `409` says why
         there is none to be had (no ClickServer API key, no tracking domain,
-        or Tracking202's refusal). A `503` says no usable answer came.
+        no first licence from the hosting company yet, or a refusal). A `503` says no usable answer came.
 
         Admin (or Super user) with `access_to_settings`, and `system:write`.
         Not stageable.
@@ -3637,7 +3639,8 @@ paths:
         pixel with no SubID sent back an ad platform's click id that a
         click carries), `cookie` (a tracking cookie named it), `visitor_id` (the landing-page script's visitor id),
         `visitor_cookie` (nothing named a click: the latest click of the
-        visitor the p202vid cookie belongs to),
+        visitor the p202vid cookie belongs to, of the campaign when the
+        pixel names one),
         `same_ip` (nor did that cookie: the latest click from the
         visitor's address) or `unknown` (recorded before 1.9.79).
 
@@ -30633,8 +30636,8 @@ components:
         visitor's latest click on one campaign); cookie a tracking cookie
         naming it; visitor_id the landing-page script's visitor id, on the
         click it was last seen on; visitor_cookie the latest click of the
-        visitor the p202vid cookie belongs to when nothing named one
-        (inferred, sent to no ad platform); same_ip the latest click from the
+        visitor the p202vid cookie belongs to when nothing named one, of the
+        campaign when the pixel names one (inferred, sent to no ad platform); same_ip the latest click from the
         visitor's address when nothing named one; unknown a conversion
         recorded before 1.9.79, the value carried in from before the ledger,
         or a goal reached by an event stored before then.

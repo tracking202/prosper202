@@ -78,7 +78,7 @@ if ($cookie !== '') {
 	// (p202SameIpFallbackClick()). Both are inferred, and both only for a
 	// visitor who may be recognised.
 	$pixelAccount = \Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px');
-	$visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE);
+	$visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, (int) $aff_campaign_row['aff_campaign_id']);
 	$click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET) : null;
 	if ($visitorClick !== null) {
 		$click_id = $visitorClick;

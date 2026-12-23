@@ -148,6 +148,29 @@ final readonly class LicenceState
         };
     }
 
+    /**
+     * The origin a partner tenant's install asks for its next licence: the
+     * issuer its held licence names, when that licence is this tenant's and
+     * the held key document, which a root key signed, lists the issuer. A
+     * licence whose own key was dropped still names it: the issuer's new key
+     * signs the next. Null: nobody to ask.
+     */
+    public function tenantIssuer(): ?string
+    {
+        if ($this->identity === null || !$this->identity->isTenant() || $this->held->entitlement === null) {
+            return null;
+        }
+        $says = Jws::unchecked($this->held->entitlement) ?? [];
+        $issuer = $says['iss'] ?? null;
+
+        return is_string($issuer)
+            && ($says['sub'] ?? null) === $this->identity->subject
+            && ($says['deployment_id'] ?? null) === $this->identity->deploymentId
+            && $this->document?->listsTenantIssuer($issuer) === true
+            ? $issuer
+            : null;
+    }
+
     /** When the next licence is asked for: the portal's word when it is within this one's life, else half way. */
     public function renewAfter(): ?int
     {

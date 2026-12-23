@@ -950,38 +950,14 @@ function get_user_data_feedback($user_id)
     ];
 }
 
-function clickserver_api_upgrade_url($key)
-{
-
-    // Initiate curl
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/?apiKey=' . $key . '&clickserverId=' . base64_encode((string) $_SERVER['HTTP_HOST']),
-    ] + \Prosper202\Http\OutboundTimeouts::options());
-
-    $data = json_decode($result, true);
-
-    if ($data['isValidKey'] != 'true' || $data['isValidDomain'] != 'true') {
-        curl_close($ch);
-        return false;
-    }
-
-    $download_url = $data['downloadURL'];
-    curl_close($ch);
-    return $download_url;
-}
-
 /**
  * Whether a ClickServer API key is valid for this install, as
  * my.tracking202.com's auth answers: true, false, or null when no usable
  * answer came (an outage, an error page). A caller must not read null as
- * "invalid". The key and host are encoded into the query, the call is
- * bounded, and no redirect is followed.
+ * "invalid". The service does not ask for the key, so none is sent.
+ * The call is bounded, and no redirect is followed.
  */
-function clickserver_api_key_validate($key): ?bool
+function clickserver_api_key_validate(): ?bool
 {
     $ch = curl_init();
     if ($ch === false) {
@@ -994,10 +970,7 @@ function clickserver_api_key_validate($key): ?bool
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_TIMEOUT => 10,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/?' . http_build_query([
-            'apiKey' => (string) $key,
-            'clickserverId' => base64_encode((string) ($_SERVER['HTTP_HOST'] ?? '')),
-        ]),
+        CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/',
     ]);
     $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     return clickserver_auth_answer(is_string($result) ? $result : null, $status);

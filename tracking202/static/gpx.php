@@ -67,7 +67,7 @@ if ($requestedClick['click_id'] !== null) {
     $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::AD_CLICK_ID;
 } else {
             // Nothing named a click: in the account whose pixel this is
-            // (pixelAccount()), the latest click of the visitor the p202vid
+            // (pixelAccount()), the latest click, of the campaign it names, of the visitor the p202vid
             // cookie belongs to (p202VisitorCookieClick()), else the latest
             // from this address, when that account has the fallback on
             // (p202SameIpFallbackClick()). Both are inferred, and both only
@@ -77,7 +77,7 @@ if ($requestedClick['click_id'] !== null) {
                 $_GET['cid'] ?? null,
                 'gpx'
             );
-            $visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE);
+            $visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, \Prosper202\Click\ClickId::parse($_GET['cid'] ?? null));
             $click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET) : null;
 
             if ($visitorClick !== null) {

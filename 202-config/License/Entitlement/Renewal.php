@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Prosper202\License\Entitlement;
 
 /**
- * Asks the portal for this install's licence: from the cron job when it is
- * time, and when an administrator asks. Never on the click
+ * Asks for this install's licence, from the cron job when it is time, and when
+ * an administrator asks: my.tracking202.com, or for a partner's tenant the
+ * service that issued the licence it holds. Never on the click
  * path and never while a page waits, save the page the person asked on.
  *
  * Nothing that goes wrong here ends a held licence: no answer, an error page
@@ -26,7 +27,8 @@ final class Renewal
     public const string NOT_ASKED = 'not_asked';
 
     private const string NO_KEY = 'There is no ClickServer API key on this install to ask with. Save it in Personal Settings.';
-    private const string TENANTS = 'The company that hosts this install sends its licence, so there was nothing to ask for.';
+    private const string TENANTS = 'The company that hosts this install gives it its first licence, and none of theirs is installed, so there'
+        . ' was nobody to ask.';
 
     /** @var \Closure(): int */
     private readonly \Closure $clock;
@@ -85,19 +87,30 @@ final class Renewal
     }
 
     /**
-     * What there is to ask: for a licence ('issue'), for the public
-     * documents alone, or nothing, and then why.
+     * What there is to ask: for a licence ('issue', or 'renew' of a
+     * partner's tenant), for the public documents alone, or nothing, and
+     * then why.
      *
-     * @return array{'issue'|'documents'|null, string}
+     * @return array{'issue'|'renew'|'documents'|null, string}
      */
     private function question(LicenceState $state, bool $asked = false): array
     {
         if ($state->identity === null) {
             return [null, $state->problem ?? 'This version of Prosper202 does not use signed licences yet.'];
         }
+        if ($state->identity->isTenant()) {
+            if ($state->tenantIssuer() === null) {
+                return [null, self::TENANTS];
+            }
+            if ($state->identity->problem !== null) {
+                return ['documents', $state->identity->problem];
+            }
+            $settled = $state->admits() && $state->now < (int) $state->renewAfter();
+
+            return [$settled && !$asked ? 'documents' : 'renew', ''];
+        }
         $holds = $state->held->entitlement !== null;
         $why = match (true) {
-            $state->identity->isTenant() => self::TENANTS,
             $state->identity->problem !== null => $state->identity->problem,
             ($this->key)() === '' => self::NO_KEY,
             default => null,
@@ -113,27 +126,37 @@ final class Renewal
     }
 
     /**
-     * @param 'issue'|'documents' $ask
+     * @param 'issue'|'renew'|'documents' $ask
      * @return array{outcome: string, message: string}
      */
     private function ask(string $ask, LicenceState $state): array
     {
         $key = $ask === 'issue' ? ($this->key)() : '';
-        $answer = $ask === 'issue'
-            ? $this->portal->issue(
+        $issuer = $state->tenantIssuer();
+        $answer = match (true) {
+            $ask === 'issue' => $this->portal->issue(
                 $key,
                 (string) $state->identity?->subject,
                 (string) $state->identity?->trackingDomain,
                 $this->version,
                 $state->endedByTheClock()
-            )
-            : $this->portal->documents();
+            ),
+            $ask === 'renew' && $issuer !== null => $this->portal->renew($issuer, (string) $state->held->entitlement),
+            default => $this->portal->documents($issuer),
+        };
         $clock = ($this->clock)();
         $daily = self::untilDaily((string) $state->identity?->subject, $clock);
         if ($answer->bundle === null) {
             $refused = $answer->kind === PortalAnswer::REFUSED;
             // The portal's words are its own: they may repeat the key.
             $message = $key === '' ? $answer->message : str_replace($key, '[key]', $answer->message);
+            if ($refused && $state->held->entitlement !== null) {
+                // No next licence: the held one may be on the withdrawn list, which nothing else would now read.
+                $documents = $this->portal->documents($issuer);
+                if ($documents->bundle !== null) {
+                    ($this->take)($documents->bundle);
+                }
+            }
 
             return $this->done($answer->kind, $message, $clock + ($refused ? $daily : self::WHILE_FAILING));
         }
