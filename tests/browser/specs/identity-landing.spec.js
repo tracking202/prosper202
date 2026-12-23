@@ -168,7 +168,7 @@ module.exports = {
     {
       name: 'p202.consent(false) withdraws the id and tells the tracker',
       async run(ctx) {
-        const { page, db, expect } = ctx;
+        const { page, db, expect, config } = ctx;
         await openLanding(ctx);
         expect.eq(await page.evaluate(() => window.p202.consent(false)), false, 'consent(false) reports consent withdrawn');
         expect.eq(await page.evaluate(() => window.localStorage.getItem('p202lpid')), null, 'the id is deleted');
@@ -184,7 +184,9 @@ module.exports = {
         await page.click('#go');
         expect.eq(new URL((await nav).url()).searchParams.get('p202_consent'), '0', 'a followed tracker link carries the refusal');
         const headers = await (await resp).allHeaders();
-        expect.notOk(String(headers['set-cookie'] || '').includes('p202vid='), 'the tracker sets no visitor cookie');
+        const visitorCookies = String(headers['set-cookie'] || '').split('\n').filter((c) => c.startsWith('p202vid='));
+        expect.ok(visitorCookies.every((c) => /^p202vid=deleted;.*Max-Age=0/i.test(c)), 'the tracker sets no visitor cookie', visitorCookies.join(' | '));
+        expect.eq((await page.context().cookies(config.base)).filter((c) => c.name === 'p202vid').length, 0, 'and the browser keeps none');
         expect.ok(String(headers.location || '').startsWith(OFFER), 'and still redirects to the offer');
         expect.eq(Number(db.value('SELECT COUNT(*) FROM 202_clicks_visitor WHERE click_id = ' + lastClick(db))), 0, 'and the click links nothing');
 
