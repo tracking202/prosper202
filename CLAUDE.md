@@ -568,6 +568,12 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   read.
 - A locking read locks whatever its plan scans, gaps included. Measure it on
   the path it runs on, joins included.
+- A locking read of a key that is not there locks the gap the key would go
+  in, and shares it: two writers that look and then insert deadlock. Look
+  without a lock, lock only a row that was found, and ask again after the
+  insert (`MysqlCustomerRepository::retryIfImported()`,
+  `LtvDatabaseIntegrationTest`). One caller at a time shows nothing: run
+  the path from several connections at once.
 - An `INSERT … SELECT` share-locks the rows it reads, in join order. Before
   adding a lock, list every statement locking the same tables and take rows
   in their order (`TrafficSourceOwnersIntegrationTest`).

@@ -3635,7 +3635,8 @@ paths:
         pixel with no SubID sent back an ad platform's click id that a
         click carries), `cookie` (a tracking cookie named it), `visitor_id` (the landing-page script's visitor id),
         `visitor_cookie` (nothing named a click: the latest click of the
-        visitor the p202vid cookie belongs to),
+        visitor the p202vid cookie belongs to, of the campaign when the
+        pixel names one),
         `same_ip` (nor did that cookie: the latest click from the
         visitor's address) or `unknown` (recorded before 1.9.79).
 
@@ -29797,8 +29798,8 @@ components:
         visitor's latest click on one campaign); cookie a tracking cookie
         naming it; visitor_id the landing-page script's visitor id, on the
         click it was last seen on; visitor_cookie the latest click of the
-        visitor the p202vid cookie belongs to when nothing named one
-        (inferred, sent to no ad platform); same_ip the latest click from the
+        visitor the p202vid cookie belongs to when nothing named one, of the
+        campaign when the pixel names one (inferred, sent to no ad platform); same_ip the latest click from the
         visitor's address when nothing named one; unknown a conversion
         recorded before 1.9.79, the value carried in from before the ledger,
         or a goal reached by an event stored before then.
