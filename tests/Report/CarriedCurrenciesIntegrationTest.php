@@ -162,6 +162,167 @@ final class CarriedCurrenciesIntegrationTest extends TestCase
         self::assertSame([11.0, null, ['USD' => [1, 50.0]]], self::summary(), 'the euro is added; the dollars stay');
     }
 
+    /**
+     * The installer splits 202_dataengine by week (PartitionInstaller), and a
+     * click looked up there by its id alone is looked up in every week of the
+     * window: over all time, 10,000 clicks in 158 of them.
+     */
+    public function testAReportsRowsAreNotLookedUpByTheClicksIdAlone(): void
+    {
+        self::oldRow(self::oldClick(1, '50'), 'old', '50', 'USD');
+        self::sale(self::oldClick(2, '0', self::FROM + 200, 0), 'n1', '10');
+        self::q("UPDATE 202_conversion_logs SET currency = 'GBP' WHERE user_id = " . self::USER . " AND transaction_id = 'n1'");
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            /** @var list<string> */
+            public array $log = [];
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                $this->log[] = (string) preg_replace('/\s+/', ' ', $query);
+
+                return parent::prepare($query);
+            }
+        };
+        $own = self::$db;
+        self::$db = $db;
+        try {
+            self::assertSame([0.0, null, ['GBP' => [1, 10.0], 'USD' => [1, 50.0]]], self::summary());
+        } finally {
+            self::$db = $own;
+        }
+        $joined = array_values(array_filter($db->log, static fn (string $sql): bool => str_contains($sql, '202_dataengine de')
+            && preg_match('/\) (?:oc|cv)\b/', $sql) === 1));
+        self::assertGreaterThanOrEqual(5, count($joined));
+        foreach ($joined as $sql) {
+            preg_match_all('/JOIN 202_dataengine de ON (.*?) (?:WHERE|(?:LEFT |INNER |STRAIGHT_)JOIN) /', $sql . ' WHERE ', $m);
+            self::assertCount(substr_count($sql, 'JOIN 202_dataengine de '), $m[1], $sql);
+            foreach ($m[1] as $on) {
+                self::assertStringContainsString('de.click_time = w.click_time', $on, $sql);
+            }
+        }
+        $db->close();
+    }
+
+    /**
+     * MariaDB may fill a derived table with a GROUP BY again for each row it
+     * is joined to by its key, unless it is a UNION: a report grouped by
+     * campaign and country over two years took minutes. Every one the split
+     * is made of is a UNION, for each kind of money it can hold.
+     */
+    public function testNoTableOfTheSplitIsFilledForEveryClick(): void
+    {
+        $conn = new Connection(self::$db);
+        foreach (['counted', 'carried', 'both'] as $holds) {
+            self::clear();
+            $this->setUp();
+            if ($holds !== 'counted') {
+                self::oldRow(self::oldClick(1, '50'), 'old', '50', 'USD');
+            }
+            if ($holds !== 'carried') {
+                self::sale(self::oldClick(2, '0', self::FROM + 200, 0), 'n1', '10');
+                self::q("UPDATE 202_conversion_logs SET currency = 'GBP' WHERE user_id = " . self::USER . " AND transaction_id = 'n1'");
+            }
+            foreach ([[null, null], [self::FROM, self::TO]] as [$from, $to]) {
+                $split = ClickCurrencies::forReport($conn, self::USER, 'EUR', $from, $to);
+                self::assertNotNull($split);
+                self::assertSame($holds === 'both' ? ['GBP', 'USD'] : ($holds === 'counted' ? ['GBP'] : ['USD']), $split->currencies);
+                preg_match_all('/(?:FROM|JOIN) (\((?:[^()]++|(?1))*\))/', $split->join, $m);
+                $tables = $m[1];
+                for ($i = 0; $i < count($tables); $i++) {
+                    preg_match_all('/(?:FROM|JOIN) (\((?:[^()]++|(?1))*\))/', substr($tables[$i], 1, -1), $inner);
+                    array_push($tables, ...$inner[1]);
+                }
+                self::assertGreaterThanOrEqual(2, count($tables));
+                foreach ($tables as $table) {
+                    $own = (string) preg_replace('/(\((?:[^()]++|(?1))*\))/', '', substr($table, 1, -1));
+                    self::assertMatchesRegularExpression('/ UNION /', $own, "$holds: $table");
+                }
+            }
+        }
+    }
+
+    /** The plan, for a few clicks among many sales, which is where MariaDB fills the table for each click. */
+    public function testTheServerBuildsTheSplitOnce(): void
+    {
+        $rows = [];
+        for ($i = 0; $i < 3000; $i++) {
+            $rows[] = '(' . (self::FIRST + 10 + $i % 80) . ", 'p$i', " . self::USER . ', 1, ' . self::USER . ', ' . (self::FROM + 100) . ', ' . (self::FROM + 160)
+                . ", '', 0, '', 'postback', 1, 'p$i', 'USD', 0)";
+        }
+        self::q('INSERT INTO 202_conversion_logs (click_id, transaction_id, campaign_id, click_payout, user_id, click_time, conv_time, time_difference,'
+            . ' pixel_type, user_agent, source, payable, dedupe_key, currency, deleted) VALUES ' . implode(', ', $rows));
+        self::oldClick(11, '50');
+        self::q('ANALYZE TABLE 202_conversion_logs, 202_dataengine');
+        $conn = new Connection(self::$db);
+        $split = ClickCurrencies::forReport($conn, self::USER, 'EUR', null, null);
+        self::assertNotNull($split);
+        $explain = static function (string $join) use ($conn, $split): array {
+            $stmt = $conn->prepareRead("EXPLAIN SELECT SUM(oc.other_amount_USD) FROM 202_dataengine de $join WHERE de.user_id = ?");
+            $conn->bind($stmt, $split->types . 'i', [...$split->binds, self::USER]);
+
+            return array_column($conn->fetchAll($stmt), 'select_type');
+        };
+        self::assertNotContains('LATERAL DERIVED', $explain($split->join));
+        // What the empty SELECT is for: without it the same question is answered the other way.
+        $bare = (string) preg_replace('/ UNION ALL SELECT NULL(?:, NULL)* FROM DUAL WHERE 1 = 0/', '', $split->join, -1, $removed);
+        self::assertSame(2, $removed);
+        if (str_contains(self::$db->server_info, 'MariaDB')) {
+            self::assertContains('LATERAL DERIVED', $explain($bare));
+        } else {
+            self::assertNotContains('LATERAL DERIVED', $explain($bare));
+        }
+    }
+
+    /**
+     * A click's ledger rows and its report row can carry different times: it
+     * was clicked again, or not rolled since. A report counts the row it
+     * holds, and says the same in its totals and its rows.
+     */
+    public function testTheTotalsAreTheRowsWhereAClicksTimesDisagree(): void
+    {
+        $day = 86400;
+        // Report rows at, ledger row at, the latest visit where there was another.
+        $clicks = [
+            [[self::FROM], self::FROM, null], [[self::TO], self::TO, null], [[self::FROM - 1], self::FROM - 1, null], [[self::TO + 1], self::TO + 1, null],
+            [[self::FROM + 3 * 3600], self::FROM, self::FROM + 3 * 3600],
+            [[self::FROM + 10], self::FROM - $day, self::FROM + 10],
+            [[self::TO + 5], self::TO - $day, self::TO + 5],
+            [[self::FROM + $day, self::FROM + 3 * $day], self::FROM + $day, self::FROM + 3 * $day],
+            [[self::FROM - $day, self::FROM + $day], self::FROM - $day, self::FROM + $day],
+        ];
+        foreach ($clicks as $i => [$rolled, $sold, $again]) {
+            $id = self::FIRST + 1 + $i;
+            foreach ($rolled as $at) {
+                self::row('202_dataengine', ['user_id' => self::USER, 'click_id' => $id, 'click_time' => $at, 'aff_campaign_id' => self::USER,
+                    'ppc_account_id' => 0, 'landing_page_id' => 0,
+                    'payout' => 0, 'clicks' => 1, 'leads' => 1, 'click_lead' => 1, 'income' => 2 ** $i, 'cost' => 0]);
+            }
+            if ($again !== null) {
+                self::row('202_click_latest_visits', ['click_id' => $id, 'click_time' => $again]);
+            }
+            self::row('202_conversion_logs', ['click_id' => $id, 'transaction_id' => "s$i", 'campaign_id' => self::USER, 'click_payout' => 2 ** $i,
+                'user_id' => self::USER, 'click_time' => $sold, 'conv_time' => $sold + 60, 'time_difference' => '', 'pixel_type' => 0, 'user_agent' => '',
+                'source' => 'postback', 'payable' => 1, 'dedupe_key' => "s$i", 'currency' => 'USD']);
+        }
+        // Each click's amount is its own power of two, so a sum names its clicks.
+        // The eighth has a report row for each visit until it is rolled again.
+        foreach ([[self::FROM, self::TO, 1 + 2 + 16 + 32 + 128 * 2 + 256], [self::FROM + 1, self::TO - 1, 16 + 32 + 128 * 2 + 256], [self::TO + 1, self::TO + 5, 8 + 64]] as [$from, $to, $expected]) {
+            $window = ['time_from' => (string) $from, 'time_to' => (string) $to];
+            $reports = new ReportsController(self::$db, self::USER);
+            $campaigns = $reports->breakdown($window + ['breakdown' => 'campaign']);
+            $days = $reports->timeseries($window + ['interval' => 'day']);
+            foreach ([$campaigns, $days] as $report) {
+                $held = 0.0;
+                foreach ($report['data'] as $row) {
+                    self::assertSame(0.0, (float) $row['total_income']);
+                    $held += array_sum(array_column($row['other_currencies'] ?? [], 'amount'));
+                }
+                self::assertSame((float) $expected, $held);
+                self::assertSame([(float) $expected], array_column($report['other_currencies'], 'amount'));
+            }
+        }
+    }
+
     /** With no row in the ledger that counts at all, a report has only the carried part. */
     public function testAnAccountOfOldSalesAloneIsSplit(): void
     {

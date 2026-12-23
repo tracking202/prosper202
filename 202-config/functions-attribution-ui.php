@@ -204,15 +204,10 @@ function p202_attr_others(array $row, string $prefix = ''): array
  */
 function p202_attr_mixes_currencies(array $row): bool
 {
-    foreach (['other_currencies', 'compare_other_currencies'] as $list) {
-        foreach ($row[$list] ?? [] as $other) {
-            if ((float) $other['attributed_revenue'] !== 0.0) {
-                return true;
-            }
-        }
-    }
-
-    return false;
+    return \Prosper202\DataEngine\ClickCurrencies::hasMoney(array_map(
+        static fn (array $other): array => ['amount' => $other['attributed_revenue']],
+        [...$row['other_currencies'] ?? [], ...$row['compare_other_currencies'] ?? []]
+    ));
 }
 
 /** A credit sum (attributed conversions) to two places: 2.67. */

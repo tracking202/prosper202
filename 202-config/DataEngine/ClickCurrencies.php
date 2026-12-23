@@ -166,7 +166,8 @@ final class ClickCurrencies
             array_push($binds, ...$carried->binds);
             $types .= $carried->types;
         }
-        $table = implode(' UNION ALL ', $parts);
+        $width = 2 + 2 * count($stored) + (int) ($carried !== null);
+        $table = count($parts) > 1 ? implode(' UNION ALL ', $parts) : self::builtOnce($parts[0], $width);
 
         $names = array_map('strval', array_keys($stored));
         usort($names, static fn (string $a, string $b): int => [$a === self::NONE, $a] <=> [$b === self::NONE, $b]);
@@ -335,9 +336,36 @@ final class ClickCurrencies
     }
 
     /**
+     * $sql, a derived table of $columns columns with a GROUP BY, for a join
+     * by its key. MariaDB may fill such a table again for every row it is
+     * joined to (split_materialized), which on 200,000 clicks took minutes; a
+     * second SELECT, here an empty one, has it built whole and once.
+     */
+    public static function builtOnce(string $sql, int $columns): string
+    {
+        return $sql . ' UNION ALL SELECT ' . implode(', ', array_fill(0, $columns, 'NULL')) . ' FROM DUAL WHERE 1 = 0';
+    }
+
+    /**
+     * The report rows (`de`) of the clicks in $table, a derived table with
+     * their `click_id`, joined to it as $alias. For a FROM whose WHERE names
+     * de.user_id. See totals() for the order.
+     */
+    public static function rowsOf(string $table, string $alias): string
+    {
+        return "202_dataengine w STRAIGHT_JOIN ($table) $alias ON $alias.click_id = w.click_id"
+            . ' STRAIGHT_JOIN 202_dataengine de ON de.click_id = w.click_id AND de.click_time = w.click_time AND de.user_id = w.user_id';
+    }
+
+    /**
      * What the clicks a report's WHERE selects earned in each other
      * currency, as others() gives a row's. $where reads the report's rows
      * by the alias `de`.
+     *
+     * 202_dataengine is split by week, so a click looked up there by its id
+     * alone is looked up in every week of the window. The window's clicks are
+     * walked in the index on (user_id, click_time), which holds their ids,
+     * and those in the split are read by id and time.
      *
      * @param list<string> $where
      * @param list<int|string> $binds
@@ -349,9 +377,8 @@ final class ClickCurrencies
             throw new \InvalidArgumentException('A report\'s rows are 202_dataengine `de`, selected by its account at least');
         }
         $stmt = $conn->prepareRead(
-            'SELECT 1 AS n' . $this->columns() . " FROM ({$this->table}) " . self::ALIAS
-            . ' INNER JOIN 202_dataengine de ON de.click_id = ' . self::ALIAS . '.click_id'
-            . ' AND de.user_id = ? WHERE ' . implode(' AND ', $where)
+            'SELECT 1 AS n' . $this->columns() . ' FROM ' . self::rowsOf($this->table, self::ALIAS)
+            . ' WHERE de.user_id = ? AND ' . implode(' AND ', $where)
         );
         $conn->bind($stmt, $this->types . 'i' . $types, [...$this->binds, $this->userId, ...$binds]);
         $row = $conn->fetchOne($stmt);
@@ -502,7 +529,7 @@ final class ClickCurrencies
             $types .= 'i';
         }
         if ($from === null) {
-            return [$sql . ' GROUP BY o.click_id', $binds, $types];
+            return [self::builtOnce($sql . ' GROUP BY o.click_id', 1), $binds, $types];
         }
         $sql .= ' AND o.click_time >= ?';
         $binds[] = $from;

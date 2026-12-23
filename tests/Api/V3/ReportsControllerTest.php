@@ -379,7 +379,7 @@ final class ReportsControllerTest extends TestCase
             // The account's recorded currencies, those that count, and what the report's clicks earned in them.
             'GROUP BY user_id, currency' => $otherCurrencies,
             'SELECT DISTINCT cl.currency' => $otherCurrencies,
-            'INNER JOIN 202_dataengine' => ['other_amount_EUR' => '10', 'other_conversions_EUR' => 1],
+            'STRAIGHT_JOIN 202_dataengine' => ['other_amount_EUR' => '10', 'other_conversions_EUR' => 1],
             'user_account_currency' => [],
             'GROUP BY de' => $rows,
             'GROUP BY ref' => $rows,

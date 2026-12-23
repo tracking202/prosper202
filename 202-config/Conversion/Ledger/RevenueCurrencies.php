@@ -168,8 +168,8 @@ final class RevenueCurrencies
     {
         $stmt = $conn->prepareRead(
             'SELECT cv.carried AS currency, SUM(de.leads) AS conversions, SUM(de.income) AS amount'
-            . " FROM ({$carried->sql}) cv INNER JOIN 202_dataengine de ON de.click_id = cv.click_id AND de.user_id = ?"
-            . ' WHERE de.leads > 0 AND ' . implode(' AND ', $where) . ' GROUP BY cv.carried'
+            . ' FROM ' . ClickCurrencies::rowsOf($carried->sql, 'cv')
+            . ' WHERE de.user_id = ? AND de.leads > 0 AND ' . implode(' AND ', $where) . ' GROUP BY cv.carried'
         );
         $conn->bind($stmt, $carried->types . 'i' . $types, [...$carried->binds, $userId, ...$binds]);
 
