@@ -2,6 +2,7 @@
 declare(strict_types=1);
 //include functions
 require_once(__DIR__ . '/functions.php');
+require_once(__DIR__ . '/Security/PlaceholderSecret.php');
 
 // The wizard runs before 202-config.php exists, so connect.php (which starts
 // the session and mints the token) cannot load; the token is minted here, in
@@ -272,6 +273,12 @@ switch ($step) {
 		$dbhost  = trim((string) ($_POST['dbhost'] ?? ''));
 		$dbhostro  = trim((string) ($_POST['dbhostro'] ?? ''));
 		$mchost  = trim((string) ($_POST['mchost'] ?? ''));
+
+		if (\Prosper202\Security\PlaceholderSecret::isPassword($dbpass)) {
+			_die("<h6>Choose another database password</h6>
+			<p><small>That password is a sample value anyone can guess, so nothing was written. Give the database user a password of its own in your hosting control panel, then enter it here.</small></p>
+			<p><a href='setup-config.php?step=1' class='btn btn-primary w-100'>Enter the database settings</a></p>");
+		}
 
 		// Tells wrong credentials from a missing database, which it creates.
 		$target = new \Prosper202\Install\DatabaseTarget($dbhost, $dbname, $dbuser, $dbpass, $dbhostro, $mchost);

@@ -88,6 +88,7 @@ final class RequestHostSourceTest extends TestCase
             'generateTrackingLoaderSnippet(): the landing-page loader snippet shown to the signed-in user; '
                 . "p202CronBeaconStatement(): the cron beacon template.php has a signed-in user's own browser send",
         ],
+        '202-account/account.php' => [2, 'the address of the visitors\' privacy page, shown and linked for the signed-in user'],
         '202-account/administration.php' => [1, 'the GeoIP directory shown to the signed-in administrator'],
         '202-account/api-integrations.php' => [
             1,

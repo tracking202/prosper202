@@ -143,7 +143,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . ' followed by hand and held to that host, the answer capped',
             self::FIXED_ROUTE,
         ],
-        '202-config/functions.php' => [3, self::FIXED, self::FIXED_ROUTE],
+        '202-config/functions.php' => [1, self::FIXED, self::FIXED_ROUTE],
         '202-config/clickserver_api_management.php' => [3, self::FIXED, self::FIXED_ROUTE],
         '202-appstore/index.php' => [1, self::FIXED, self::FIXED_ROUTE],
         '202-resources/index.php' => [1, self::FIXED, self::FIXED_ROUTE],

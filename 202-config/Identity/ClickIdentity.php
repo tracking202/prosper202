@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Identity;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 
@@ -40,7 +41,7 @@ final class ClickIdentity
     private function __construct(
         public readonly array $signals,
         public readonly array $customerParams,
-        public readonly ?string $cookieValue,
+        #[\SensitiveParameter] public readonly ?string $cookieValue,
         /** The request refused consent (p202_consent=0) or its campaign's capture is off. */
         public readonly bool $withheld = false,
         /**
@@ -49,6 +50,11 @@ final class ClickIdentity
          * switched off withholds the visitor's data, not the conversion.
          */
         public readonly bool $refused = false,
+        private readonly int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
+        /** What the request adds to its click's ConsentState: granted, pending, or null for nothing. */
+        public readonly ?string $consentState = null,
+        /** The p202vid the browser holds and is to lose: its visitor refused, now or before. */
+        #[\SensitiveParameter] private readonly ?string $lostCookie = null,
     ) {
     }
 
@@ -69,19 +75,28 @@ final class ClickIdentity
      * @param bool $askFirst The privacy setting holds this visitor back: only
      *        a yes (p202_consent=1) links anything. With no answer the
      *        request is withheld but not refused.
+     * @param string|null $held The p202vid the browser sent, whether or not
+     *        it may be read as a signal: a refusal takes it back.
      */
     public static function fromRequest(
         array $get,
         array $cookies,
         bool $campaignAllows,
         bool $mayMint = true,
-        bool $askFirst = false
+        bool $askFirst = false,
+        int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
+        #[\SensitiveParameter] ?string $held = null
     ): self {
-        if (!RequestSignals::consentGiven($get, $campaignAllows)) {
-            return new self([], [], null, true, !RequestSignals::consentGiven($get));
-        }
-        if ($askFirst && !RequestSignals::consentSaidYes($get)) {
-            return new self([], [], null, true, false);
+        $refused = !RequestSignals::consentGiven($get);
+        $saidYes = !$refused && RequestSignals::consentSaidYes($get);
+        $state = match (true) {
+            $refused => null, // ConsentRefusal's to keep
+            $saidYes => ConsentState::GRANTED,
+            $askFirst => ConsentState::PENDING,
+            default => null,
+        };
+        if ($refused || !$campaignAllows || ($askFirst && !$saidYes)) {
+            return new self([], [], null, true, $refused, consentState: $state, lostCookie: $refused ? $held : null);
         }
         $vid = RequestSignals::visitorCookie($cookies) ?? ($mayMint ? RequestSignals::mintVisitorId() : null);
         $signals = $vid !== null ? [new IdentitySignal(SignalType::VISITOR_COOKIE, $vid)] : [];
@@ -90,7 +105,7 @@ final class ClickIdentity
             $signals[] = new IdentitySignal(SignalType::LANDING_PAGE, $lpid);
         }
 
-        return new self($signals, self::customerParams($get), $vid);
+        return new self($signals, self::customerParams($get), $vid, cookieDays: $cookieDays, consentState: $state);
     }
 
     /**
@@ -169,6 +184,7 @@ final class ClickIdentity
             $userId,
             static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId)
         );
+        $this->withdrawVisitor($conn, $userId, $clickId, $visitTime);
     }
 
     /** @param \Closure(): void $write A refusal or withdrawal written independently under the click lock. */
@@ -206,7 +222,47 @@ final class ClickIdentity
     public function sendCookie(array $server): void
     {
         if ($this->cookieValue !== null) {
-            RequestSignals::setVisitorCookie($this->cookieValue, RequestSignals::requestIsHttps($server));
+            RequestSignals::setVisitorCookie(
+                $this->cookieValue,
+                RequestSignals::requestIsHttps($server),
+                $this->cookieDays
+            );
+        } elseif ($this->lostCookie !== null) {
+            RequestSignals::expireVisitorCookie(RequestSignals::requestIsHttps($server));
+        }
+    }
+
+    /**
+     * This request with the browser's p202vid taken back and nothing linked:
+     * its visitor withdrew earlier (VisitorWithdrawal), and has not said yes since.
+     */
+    public function withoutWithdrawnVisitor(#[\SensitiveParameter] string $held): self
+    {
+        $signals = array_values(array_filter(
+            $this->signals,
+            static fn (IdentitySignal $signal): bool => $signal->type !== SignalType::VISITOR_COOKIE
+        ));
+
+        return new self($signals, $this->customerParams, null, $this->withheld, $this->refused, $this->cookieDays,
+            $this->consentState, $held);
+    }
+
+    /**
+     * After the click is stored: a refusal takes the visitor's rows out of
+     * the account's identity graph (VisitorWithdrawal). The refusal itself
+     * is already kept with the click, so a failure is logged and the hourly
+     * cron finishes.
+     */
+    public function withdrawVisitor(Connection $conn, int $userId, int $clickId, int $at): void
+    {
+        if (!$this->refused || $userId <= 0 || $clickId <= 0) {
+            return;
+        }
+        try {
+            (new VisitorWithdrawal($conn))->ofClick($userId, $clickId, $this->lostCookie, $at);
+        } catch (\Throwable $e) {
+            error_log('identity: click ' . $clickId . ' refused, and its visitor\'s earlier rows are still there; the cron'
+                . ' tries again: ' . $e->getMessage());
         }
     }
 

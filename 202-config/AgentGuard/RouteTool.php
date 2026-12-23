@@ -30,6 +30,7 @@ final class RouteTool
     public const REMOVING = [
         'POST' => [
             '#^/clicks/delete$#D',
+            '#^/privacy/delete$#D',
             '#^/conversions/subids/delete$#D',
             '#^/conversions/subids/reset$#D',
             '#^/conversions/uploads/[^/]+/undo$#D',

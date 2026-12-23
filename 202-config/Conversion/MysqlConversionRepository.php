@@ -6,6 +6,7 @@ namespace Prosper202\Conversion;
 
 use Prosper202\Bridge\EventBridge;
 use Prosper202\Bridge\PaidConfirmation;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
@@ -831,6 +832,12 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $columns[] = ConsentWithheld::COLUMN;
             $types .= 'i';
             $values[] = 1;
+        }
+        $consentState = ConsentState::forConversion($this->conn, $clickId, $consentWithheld);
+        if ($consentState !== null) {
+            $columns[] = ConsentState::COLUMN;
+            $types .= 's';
+            $values[] = $consentState;
         }
         if ($payable && $explicitPayout === 0 && $amountUnits === 0 && $reverses === null
             && !($data['payout_defaulted'] ?? false)

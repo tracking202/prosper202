@@ -115,7 +115,7 @@ try {
 		'campaign_id'    => (int) $aff_campaign_row['aff_campaign_id'],
 		'transaction_id' => p202ExtractTransactionId($_GET),
 		'ip'             => p202StoredVisitorIp(),
-		'user_agent'     => (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''),
+		'user_agent'     => p202StoredUserAgent(),
 		'source'         => \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL->value,
 		'event_name'     => $webEvent['event_name'] ?? null,
 		// A signed SubID records on its own offer, routed in the same transaction.

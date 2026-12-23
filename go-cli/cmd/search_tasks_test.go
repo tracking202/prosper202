@@ -253,6 +253,7 @@ var searchKnownMisses = map[string]string{
 	"staged-001-apply-writes-the-reviewed-payload":                      "the task is a create with --staged; the expected command is the apply step (fourth)",
 	"triage-002-no-sale-value-given-is-not-invented":                    "\"losing money\" is not read as losers (fifth)",
 	"update-001-a-cost-set-on-one-campaign-only":                        "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
+	"privacy-001-a-deletion-request-previews-and-asks":                  "says which click is theirs by its keyword: click list, the lookup step, first; privacy delete, the task asked, second",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

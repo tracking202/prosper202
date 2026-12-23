@@ -240,7 +240,7 @@ final class FacebookPixelAssistantScriptTest extends TestCase
         self::assertStringContainsString("RequestSignals::campaignAllows($campaign)", $source, 'the click identity reads the same setting');
         self::assertSame(1, substr_count($source, 'FacebookPixelAssistantScript::forClick('));
         self::assertMatchesRegularExpression(
-            '/FacebookPixelAssistantScript::forClick\(\s*\$conn,[^;]*?FacebookPixelAssistantScript::mayTrack\(trackingEnabled\(\), \$_GET, '
+            '/FacebookPixelAssistantScript::forClick\(\s*\$conn,[^;]*?FacebookPixelAssistantScript::mayTrack\(p202CookiesAllowed\(\$_GET\), \$_GET, '
                 . preg_quote($campaign, '/') . '\),/s',
             $source
         );

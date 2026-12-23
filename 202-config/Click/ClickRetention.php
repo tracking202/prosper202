@@ -106,6 +106,7 @@ final class ClickRetention
         '202_clicks_publisher',
         '202_clicks_ad_ids',
         '202_click_consent_refusals',
+        '202_click_consent_states',
         '202_consent_records',
         '202_click_openai_refs',
         '202_click_request_flags',
@@ -298,6 +299,15 @@ final class ClickRetention
         }
 
         return $clicks;
+    }
+
+    /** One batch of an account's own retention (Prosper202\Privacy\AccountRetention): the clicks deleted. */
+    public function deleteBatchOfAccount(int $userId, int $cutoff, int $limit): int
+    {
+        $ids = $this->expiredClicks($userId, $cutoff, $limit);
+        $this->deleteClicks($ids);
+
+        return count($ids);
     }
 
     /** Whether deleteOlderThan($cutoff) would delete any click now. */

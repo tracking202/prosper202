@@ -7,7 +7,7 @@ namespace Prosper202\Ltv;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Identity\CustomerId;
-use Prosper202\Identity\IdentityGraph;
+use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
 
@@ -505,14 +505,7 @@ final class MysqlCustomerCrmRepository
      */
     private function eraseIdentitySignals(int $userId, int $customerId): void
     {
-        $stmt = $this->conn->prepareWrite('SELECT hash_key FROM 202_identity_keys WHERE user_id = ? LIMIT 1');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $keys = $this->conn->fetchOne($stmt);
-        if ($keys === null) {
-            return;
-        }
-        $hashKey = (string) $keys['hash_key'];
-
+        $keys = new IdentityKeys($this->conn);
         $stmt = $this->conn->prepareWrite(
             'SELECT alias_type, alias_value FROM 202_customer_aliases WHERE customer_id = ? AND user_id = ?'
         );
@@ -523,32 +516,32 @@ final class MysqlCustomerCrmRepository
             if ($canonical === null) {
                 continue;
             }
-            $hash = IdentityGraph::hash($hashKey, new IdentitySignal(SignalType::CUSTOMER, $canonical));
+            foreach ($keys->hashesIfAny($userId, new IdentitySignal(SignalType::CUSTOMER, $canonical)) as $hash) {
+                $stmt = $this->conn->prepareWrite(
+                    'DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
+                );
+                $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+                $this->conn->executeUpdate($stmt);
 
-            $stmt = $this->conn->prepareWrite(
-                'DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
-            $this->conn->executeUpdate($stmt);
+                // Observations carry no account column; the hash is keyed by
+                // this account's secret, so no other account's row shares it.
+                $stmt = $this->conn->prepareWrite(
+                    'DELETE FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ?'
+                );
+                $this->conn->bind($stmt, 'ss', [$type, $hash]);
+                $this->conn->executeUpdate($stmt);
 
-            // Observations carry no account column; the hash is keyed by
-            // this account's secret, so no other account's row shares it.
-            $stmt = $this->conn->prepareWrite(
-                'DELETE FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ?'
-            );
-            $this->conn->bind($stmt, 'ss', [$type, $hash]);
-            $this->conn->executeUpdate($stmt);
-
-            // A merge row is the worker's to-do list (requeued_at IS NULL
-            // re-queues the conversions it moved), so it stays; only the
-            // hash that names the customer goes, replaced by a marker no
-            // HMAC can equal.
-            $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_identity_merges SET signal_hash = 'erased'
-                 WHERE user_id = ? AND signal_type = ? AND signal_hash = ?"
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
-            $this->conn->executeUpdate($stmt);
+                // A merge row is the worker's to-do list (requeued_at IS NULL
+                // re-queues the conversions it moved), so it stays; only the
+                // hash that names the customer goes, replaced by a marker no
+                // HMAC can equal.
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE 202_identity_merges SET signal_hash = 'erased'
+                     WHERE user_id = ? AND signal_type = ? AND signal_hash = ?"
+                );
+                $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+                $this->conn->executeUpdate($stmt);
+            }
         }
     }
 

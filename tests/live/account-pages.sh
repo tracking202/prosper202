@@ -106,6 +106,7 @@ OWNER=$(Q "SELECT user_id FROM 202_users WHERE user_name='$P202_USER'")
 
 # What the pass changes, so it can be put back.
 ORIG_PREFS=$(Q "SELECT CONCAT_WS('|', u.user_timezone, p.user_daily_email, p.user_keyword_searched_or_bidded, p.user_pref_dynamic_bid, p.user_pref_referer_data, p.user_pref_privacy, p.user_pref_cloak_referer, p.user_pref_ad_settings, IFNULL(p.user_tracking_domain,''), p.user_account_currency, IFNULL(p.ipqs_api_key,''), p.user_auto_database_optimization_days, IFNULL(p.user_delete_data_clickid,'NULL'), IFNULL(p.user_delete_data_before,'NULL')) FROM 202_users u JOIN 202_users_pref p USING (user_id) WHERE u.user_id=$OWNER")
+ORIG_PRIVACY=$(Q "SELECT CONCAT_WS(', ', CONCAT('user_pref_privacy_masking=', QUOTE(user_pref_privacy_masking)), CONCAT('user_pref_privacy_cookies=', QUOTE(user_pref_privacy_cookies)), CONCAT('user_pref_privacy_consent=', QUOTE(user_pref_privacy_consent))) FROM 202_users_pref WHERE user_id=$OWNER")
 ORIG_HASH=$(Q "SELECT user_pass FROM 202_users WHERE user_id=$OWNER")
 ORIG_SAME_IP=$(Q "SELECT user_pref_same_ip_fallback FROM 202_users_pref WHERE user_id=$OWNER")
 printf '    owner=%s prefs=%s\n' "$OWNER" "$ORIG_PREFS"
@@ -150,7 +151,7 @@ eq "$(Q "SELECT user_timezone FROM 202_users WHERE user_id=$OWNER")" "$(echo "$O
 say "preferences: a value the form never offers is refused by name"
 get "202-account/account.php" "$OUT/account.html"
 submit "$OUT/account.html" update_profile "202-account/account.php" "$OUT/p-tz.html" \
-  user_timezone=Mars/Olympus_Mons user_pref_privacy=everyone user_pref_same_ip_fallback=maybe
+  user_timezone=Mars/Olympus_Mons user_pref_privacy_cookies=everyone user_pref_same_ip_fallback=maybe
 msgs "$OUT/p-tz.html"
 has "$OUT/p-tz.html" 'Choose a time zone from the list.' "an unknown time zone is refused"
 has "$OUT/p-tz.html" 'You must select your privacy setting.' "an unknown privacy value is refused"
@@ -165,13 +166,15 @@ get "202-account/account.php" "$OUT/account.html"
 hasnt "$OUT/account.html" 'user_daily_email' "Personal Settings has no daily email report setting"
 submit "$OUT/account.html" update_profile "202-account/account.php" "$OUT/p-ok.html" \
   user_timezone=Europe/London user_daily_email=09 user_keyword_searched_or_bidded=bidded \
-  user_bid=1 user_referer=t202ref user_pref_privacy=eu cloak_referer=never \
+  user_bid=1 user_referer=t202ref cloak_referer=never \
+  user_pref_privacy_masking=eu user_pref_privacy_cookies=disabled user_pref_privacy_consent=eu \
   user_pref_ad_settings=hide_all user_tracking_domain=track.example.test user_pref_same_ip_fallback=1
 msgs "$OUT/p-ok.html"
 eq "$FIRST_STATUS" "303" "a saved profile redirects (post-redirect-get)"
 has "$OUT/p-ok.html" 'Your settings are saved.' "and says it saved"
 eq "$(Q "SELECT CONCAT_WS('|', u.user_timezone, p.user_keyword_searched_or_bidded, p.user_pref_dynamic_bid, p.user_pref_referer_data, p.user_pref_privacy, p.user_pref_cloak_referer, p.user_pref_ad_settings, p.user_tracking_domain) FROM 202_users u JOIN 202_users_pref p USING (user_id) WHERE u.user_id=$OWNER")" \
   "Europe/London|bidded|1|t202ref|eu|never|hide_all|track.example.test" "all eight preferences stored"
+eq "$(Q "SELECT CONCAT_WS('|', user_pref_privacy_masking, user_pref_privacy_cookies, user_pref_privacy_consent) FROM 202_users_pref WHERE user_id=$OWNER")" "eu|disabled|eu" "and each privacy switch as chosen, the strictest above"
 eq "$(Q "SELECT p.user_daily_email FROM 202_users_pref p WHERE p.user_id=$OWNER")" "$(echo "$ORIG_PREFS" | cut -d'|' -f2)" "and the posted daily email hour is not"
 eq "$(Q "SELECT user_pref_same_ip_fallback FROM 202_users_pref WHERE user_id=$OWNER")" "1" "and IP matching, turned on"
 get "202-account/account.php" "$OUT/account2.html"
@@ -598,7 +601,7 @@ say "put the account back"
 # user_delete_data_before, are only asserted unchanged above (the pass never
 # schedules a deletion), so there is nothing to put back.
 IFS='|' read -r TZ DE KW BID REF PRIV CLOAK ADS DOM CUR IPQS DAYS _ _ <<< "$ORIG_PREFS"
-mysql_q "$DB" -e "UPDATE 202_users SET user_timezone='$TZ' WHERE user_id=$OWNER; UPDATE 202_users_pref SET user_daily_email='$DE', user_keyword_searched_or_bidded='$KW', user_pref_dynamic_bid='$BID', user_pref_referer_data='$REF', user_pref_privacy='$PRIV', user_pref_cloak_referer='$CLOAK', user_pref_ad_settings='$ADS', user_tracking_domain='$DOM', user_account_currency='$CUR', ipqs_api_key='$IPQS', user_auto_database_optimization_days='$DAYS' WHERE user_id=$OWNER"
+mysql_q "$DB" -e "UPDATE 202_users SET user_timezone='$TZ' WHERE user_id=$OWNER; UPDATE 202_users_pref SET user_daily_email='$DE', user_keyword_searched_or_bidded='$KW', user_pref_dynamic_bid='$BID', user_pref_referer_data='$REF', user_pref_privacy='$PRIV', user_pref_cloak_referer='$CLOAK', user_pref_ad_settings='$ADS', user_tracking_domain='$DOM', user_account_currency='$CUR', ipqs_api_key='$IPQS', user_auto_database_optimization_days='$DAYS', $ORIG_PRIVACY WHERE user_id=$OWNER"
 mysql_q "$DB" -e "UPDATE 202_users_pref SET user_pref_same_ip_fallback='$ORIG_SAME_IP' WHERE user_id=$OWNER"
 drop_probe_users
 J3=$(mktemp)

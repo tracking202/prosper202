@@ -6,6 +6,7 @@ namespace Prosper202\Consent;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\PurLinkProof;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\ClickIdentity;
 use Prosper202\Identity\ConsentRefusal;
@@ -132,6 +133,13 @@ final class ConsentIntake
         $userId = $claims['user_id'];
         if ($parsed['choice'] === 'granted') {
             if ((int) $visit['refused'] === 0) {
+                (new MysqlConversionLedger($this->conn))->clickTransaction(
+                    $clickId,
+                    $userId,
+                    fn (?array $click) => $click === null
+                        ? null
+                        : ConsentState::record($this->conn, $clickId, ConsentState::GRANTED, $now)
+                );
                 // Linking is an enrichment, logged when it fails (ClickIdentity::attach()).
                 ClickIdentity::fromRequest(
                     $parsed['signals'] + [RequestSignals::CONSENT_PARAM => '1'],

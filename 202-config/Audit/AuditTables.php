@@ -117,6 +117,7 @@ final class AuditTables
         '202_products' => ['ltv-products', 'product_id', self::DATA],
         '202_subscriptions' => ['ltv-subscriptions', 'subscription_id', self::DATA],
         '202_engagement_events' => ['ltv-engagement', 'engagement_id', self::DATA],
+        '202_privacy_requests' => ['data-subject-requests', 'request_id', self::DATA],
     ];
 
     /** Tables whose AUTO_INCREMENT is not the id ENTITIES names, which is their parent's. */
@@ -165,6 +166,7 @@ final class AuditTables
         '202_consent_notices' => self::RECORDS_OF_IT,
 
         '202_cronjobs' => self::QUEUE,
+        '202_ip_retention' => self::QUEUE,
         '202_cronjob_logs' => self::QUEUE,
         '202_delayed_sqls' => self::QUEUE,
         '202_sync_jobs' => self::QUEUE,
@@ -253,6 +255,7 @@ final class AuditTables
         '202_google' => self::VISIT,
         '202_bing' => self::VISIT,
         '202_facebook' => self::VISIT,
+        '202_click_consent_states' => self::VISIT,
         '202_identity_visitors' => self::VISIT,
         '202_identity_signals' => self::VISIT,
         '202_identity_observations' => self::VISIT,
@@ -341,7 +344,7 @@ final class AuditTables
     ];
 
     /** What a caller names itself (AuditRecord::of()): writes to files, and acts that are not one table's. */
-    public const array NAMED_BY_CALLERS = ['audit-log', 'data-subject-requests', 'schema', 'staged-changes', 'sync-jobs'];
+    public const array NAMED_BY_CALLERS = ['audit-log', 'schema', 'staged-changes', 'sync-jobs'];
 
     /** @return list<string> every entity a line may be about */
     public static function entities(): array

@@ -8,9 +8,9 @@ use Prosper202\Database\Connection;
 
 /**
  * The visitor's address as the click path stores it: VisitorIp's address,
- * masked when the owner's privacy setting holds back for this visitor
- * (PrivacyMode). connect2.php's p202StoredVisitorIp() is this with
- * trackingEnabled(), and every row that keeps a visitor's address — the
+ * masked when the owner's masking switch holds back for this visitor
+ * (PrivacyPurpose::Masking). connect2.php's p202StoredVisitorIp() is this
+ * with p202AddressMasked(), and every row that keeps a visitor's address — the
  * click (202_ips via dl.php, rtr.php and the landing-page recorders), the
  * conversion (202_conversion_logs.ip from the pixels and postbacks), the
  * error log — takes it from there (StoredVisitorIpSourceTest), as do the
@@ -74,7 +74,7 @@ final class StoredVisitorIp
         }
         $mayBeEuropean ??= EuropeanVisitor::mayBe(...);
         $inFull = PrivacyMode::tracksInFull(
-            PrivacySetting::forAccount($conn, $ownerId),
+            PrivacySetting::forPurpose($conn, $ownerId, PrivacyPurpose::Masking),
             static fn (): bool => $mayBeEuropean($address)
         );
 

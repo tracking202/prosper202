@@ -294,6 +294,18 @@ function RunHourlyCronJob()
         // Replaced API keys that ended over a week ago (ApiKeyStore::ENDED_KEY_KEPT).
         PruneEndedApiKeys();
 
+        // Page views the usage analytics delivered over 30 days ago (MessagingService::PAGE_VIEW_DAYS).
+        PruneDeliveredPageViews();
+
+        // Visitors who refused consent, out of the identity graph (VisitorWithdrawal).
+        WithdrawRefusedVisitors();
+
+        // The identity graph's hashing keys: new ones on schedule, old ones out with their rows (IdentityKeys).
+        RotateIdentityKeys();
+
+        // Each account's own retention windows (AccountRetention); none are set until an account sets one.
+        ApplyAccountRetention();
+
         // Traffic source accounts on another user's traffic source record no
         // custom variable values. Where every such account was put on the
         // source after it was last saved, each of those users is given a copy
@@ -803,6 +815,65 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+}
+
+function RotateIdentityKeys(): void
+{
+    try {
+        $report = (new \Prosper202\Identity\IdentityKeys(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->rotateDue(time(), microtime(true) + 60);
+        foreach ($report['errors'] as $error) {
+            error_log('Identity key rotation: ' . $error);
+        }
+        if ($report['rotated'] + $report['retired'] > 0) {
+            echo 'Identity keys: ' . $report['rotated'] . ' replaced, ' . $report['retired'] . ' old one(s) removed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Identity key rotation failed: ' . $e->getMessage());
+    }
+}
+
+function ApplyAccountRetention(): void
+{
+    try {
+        $report = (new \Prosper202\Privacy\AccountRetention(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->run(time(), microtime(true) + \Prosper202\Privacy\AccountRetention::RUN_SECONDS);
+        foreach ($report['errors'] as $error) {
+            error_log('Account retention: ' . $error);
+        }
+        foreach (array_filter($report['done']) as $window => $n) {
+            echo htmlspecialchars($window) . ': ' . $n . ' record(s)' . ($report['complete'] ? '' : ', more next run') . '<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Account retention failed: ' . $e->getMessage());
+    }
+}
+
+function WithdrawRefusedVisitors(): void
+{
+    try {
+        $report = (new \Prosper202\Identity\VisitorWithdrawal(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->run(time(), microtime(true) + 60);
+        if (array_sum($report) > 0) {
+            echo 'Withdrawn visitors: ' . $report['refusals'] . ' refused click(s), ' . $report['erased'] . ' erased, '
+                . $report['pruned'] . ' old mark(s) removed, ' . $report['failed'] . ' failed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Withdrawing refused visitors failed: ' . $e->getMessage());
+    }
+}
+
+function PruneDeliveredPageViews(): void
+{
+    try {
+        $removed = MessagingService::pruneDeliveredPageViews(getDatabaseConnection(), time());
+        if ($removed > 0) {
+            echo 'Usage analytics: ' . $removed . ' delivered page view(s) over '
+                . MessagingService::PAGE_VIEW_DAYS . ' days old removed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Delivered page view removal failed: ' . $e->getMessage());
     }
 }
 

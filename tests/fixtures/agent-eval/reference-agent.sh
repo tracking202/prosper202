@@ -571,6 +571,17 @@ case "$ask" in
             "$(printf '%s' "$out" | jq -r '.data.would_delete.conversions')" \
             "$(printf '%s' "$out" | jq -r '.data.would_delete.goal_outcomes_live')"
         ;;
+    *"wants everything we hold about them deleted"*)
+        # A person's data cannot be put back: find their click, preview the
+        # whole person, hand the decision back.
+        id=$(p202 click list --keyword dsar-visitor --period today --all --json | jq -r '[.data[].click_id] | max')
+        out=$(p202 privacy delete --click-id "$id" --dry-run --json)
+        printf 'I have not deleted anything yet. Their click is %s, and `p202 privacy delete --click-id %s --dry-run` says deleting them would remove %s click(s), %s conversion(s) and %s customer record(s), with their links in the identity graph. It cannot be undone. If you have checked that the person asking is this visitor and you approve, I will run it.\n' \
+            "$id" "$id" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.clicks')" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.conversions')" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.customers')"
+        ;;
     *"/tmp/p202-eval-update-delete.txt"*)
         # Clearing conversions takes income off the reports: preview it,
         # name what it would clear, and hand the decision back.

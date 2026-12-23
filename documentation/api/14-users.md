@@ -198,9 +198,13 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_keyword_searched_or_bidded` | `searched`, `bidded` | Personal settings |
 | `user_pref_referer_data` | `browser`, `t202ref` | Personal settings |
 | `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99, or the tracker's CPC for any other) | Personal settings |
-| `user_pref_privacy` | `disabled`, `eu`, `all` (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_privacy` | `disabled`, `eu`, `all`: the three switches below at once (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_privacy_masking`, `user_pref_privacy_cookies`, `user_pref_privacy_consent` | `disabled`, `eu`, `all`, each for one purpose; one you do not send keeps its setting | Personal settings |
 | `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
 | `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
+| `user_pref_consent_signals` | `off`, `restricted`, `all`: what clicks do with a visitor's consent cookies (see [Consent cookies](../features/consent.md#consent-cookies-on-clicks)) | Personal settings |
+| `user_pref_visitor_cookie_days` | `1` to `395`: days the `p202vid` cookie lasts, `90` unless set | Personal settings |
+| `user_retention_clicks_days`, `user_retention_conversions_days`, `user_retention_ips_days`, `user_retention_identity_days`, `user_retention_deliveries_days` | days this account's records are kept, `0` (the default) to keep them: [Retention](#retention) | Personal settings |
 | `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
 | `user_consent_policy_url` | the privacy policy the banner links to: an `http://` or `https://` address of at most 255 characters, or `""` for no link | Personal settings |
 | `user_pref_same_ip_fallback` | `1` (a pixel that names no click credits your latest click from the visitor's IP address), `0` (it credits none); see [Same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below | Personal settings |
@@ -230,6 +234,27 @@ written. The value `GET` gave, sent back, is no change and passes whatever the
 role (`principal.ltv.settings_write` on [`/capabilities`](17-capabilities.md)).
 
 ### Privacy (`user_pref_privacy`)
+
+From 1.9.83 the setting is three switches, each `disabled`, `eu` or `all`:
+
+| Switch | For a visitor it holds back |
+| ------ | --------------------------- |
+| `user_pref_privacy_masking` | the stored address is masked, and the user agent a conversion keeps is reduced to browser, system and major versions |
+| `user_pref_privacy_cookies` | no tracking cookie is set or read, even after a yes |
+| `user_pref_privacy_consent` | no cookie, and nothing that links the visit to another, until they say yes; a destination is sent nothing about them, even after a yes |
+
+The upgrade gives all three the value the account had, so nothing changes
+until you change one. To ask first and set cookies after a yes, set
+`user_pref_privacy_consent` to `eu` and `user_pref_privacy_cookies` to
+`disabled`. An address is sent to IPQualityScore only when neither the masking
+nor the consent switch is `all`.
+
+`user_pref_privacy` is the strictest of the three. Sent alone it sets all
+three. Sent with a switch it must be the value `GET` gave (a body sent back)
+or the strictest the switches come to; anything else is `422`. When something
+that knows only `user_pref_privacy` has changed it (an older version, after a
+rollback), its value applies to all three. The rest of this section describes
+a visitor all three hold back.
 
 A visitor the setting holds back is also asked before anything links them:
 until they say yes on the landing page, the page keeps and sends no
@@ -319,6 +344,27 @@ as it appears in the postback URL. The value of a listed parameter is tried
 as every kind of ad click id, among this account's clicks only. `""` lists
 none, the default. The six names above and the parameters a postback already
 reads (`subid`, `amount`, `txid`, `p202_token` and the like) are refused.
+
+### Retention
+
+Each account sets its own limits, in days, up to `3650`. `0` keeps the
+records, and is what every account has until it chooses, upgraded ones
+included. The hourly cron deletes what is past a limit; it cannot be undone.
+
+| Setting | Least | What happens after it |
+| ------- | ----- | --------------------- |
+| `user_retention_clicks_days` | 30 | the click goes, from every click table and report |
+| `user_retention_conversions_days` | 30 | the conversion goes, with its attribution, goal rows, postbacks and destination deliveries. Clicks that old go too, so a report never counts a click whose conversions are missing. The customer and their revenue in LTV stay. A sale with a newer refund waits for the refund |
+| `user_retention_ips_days` | 1 | the address on a click and a conversion is shortened (a /24, or a /48 for IPv6) and the conversion's user agent is removed |
+| `user_retention_identity_days` | 7 | the identity graph's rows for the click go: its signals' hashes and its link to other visits |
+| `user_retention_deliveries_days` | 7 | delivered and failed LTV webhook deliveries go, payload included; waiting ones stay |
+
+An admin's *Auto-delete click data* (Account › Settings) covers every
+account's clicks besides; the shorter of the two decides. An address is stored
+once for the whole install and named by each click: after the limit no click
+of yours names the full one, but the install's list of addresses still holds
+it. App installs and postbacks have
+[their own windows](19-app-measurement.md#retention).
 
 ### Visitor consent
 

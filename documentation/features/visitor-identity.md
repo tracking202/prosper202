@@ -9,11 +9,13 @@ behind the same office or carrier network.
 
 | Signal | Set by | Links |
 |---|---|---|
-| `p202vid` cookie | The tracking domain, on every redirect (`dl.php`, `rtr.php`). Random, `HttpOnly`, `SameSite=Lax`, kept up to 400 days | Clicks through your tracking links in one browser |
+| `p202vid` cookie | The tracking domain, on every redirect (`dl.php`, `rtr.php`). Random, `HttpOnly`, `SameSite=Lax`, kept 90 days from the last visit unless you set another lifetime (`user_pref_visitor_cookie_days`, at most 395 days) | Clicks through your tracking links in one browser |
 | `p202lpid` | `landing.php`, the script your landing pages already load. It keeps a random id in the landing page's own storage, sends it with the pageview and adds it to links into your tracker when they are followed | Clicks on your own sites, even where the tracking domain's cookie is cleared |
 | Signed customer id | `cust` with `cust_sig` on a tracking link, pixel or postback, or `customer_ref` on `POST /api/v3/conversions` | One person across browsers and devices |
 
-Only a hash of each value is stored. None of them is passed on to an offer:
+Only a keyed hash of each value is stored: pseudonymous data, not anonymous, since
+it still singles out one browser. The [cookie declaration template](cookie-declaration.md)
+has the wording for your visitors. None of them is passed on to an offer:
 the redirect drops `p202lpid`, `cust`, `customer_ref`, their `_type` fields,
 `cust_sig` and `p202_consent`. The customer id, its signature and
 `p202_consent` do go on to your own landing page when a redirector sends the
@@ -67,6 +69,19 @@ A REST API caller is already authenticated, so `customer_ref` on
 Rotating the key (`p202 user identity-key rotate`) stops every signature made
 with the old key. Clicks already linked stay linked.
 
+### The hashing key is replaced on its own
+
+No cookie value or customer id is stored: the graph keeps an HMAC-SHA256 of
+each, under a second key of the account that is never shown. The hourly cron
+replaces that key every 400 days and still reads the old one for another 400.
+A signal seen in that time is stored again under the new key, so the visitor
+stays one person. After it, the rows left under the old key are deleted and
+the old key with them, and what it hashed can no longer be matched to anyone.
+A visitor, or a signed customer id, not seen for that long starts as a new
+visitor; the clicks linked before stay linked. An account whose hashing key is
+not random (all zeros, a value copied from an example) gets a new one within
+the hour.
+
 ## Consent
 
 One switch turns all of it off:
@@ -91,16 +106,18 @@ goal event of the click refuses, no conversion of that click is sent to a
 [destination](destinations.md) (GA4, Google Ads, ChatGPT Ads) or in an
 [offline conversion file](offline-conversions.md), whatever a later request
 or a later visit of the same click carries, a click-through or a conversion
-that consents included; one already sent stays sent. A refusal is read on
-its own click only: a new ad click starts fresh. The same holds for the
+that consents included; one already sent stays sent. A new ad click
+starts fresh; the visitor's earlier clicks do not
+([When a visitor withdraws](#when-a-visitor-withdraws)). The same holds for the
 click's traffic source: none of its pixels (the Meta Purchase pixel
 included) fires and none of its postbacks is sent. Your reports still count
 those conversions, and the conversion webhooks to your own endpoints are not
 changed by this. [Destinations](destinations.md#privacy-and-personal-data)
 lists which requests can carry a refusal and which cannot.
 
-The privacy setting ([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
-withholds the `p202vid` cookie too: a visitor it holds back is neither given
+The privacy setting's cookie and consent switches
+([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
+withhold the `p202vid` cookie too: a visitor it holds back is neither given
 one nor read for one, as they are given no click cookie. A new account starts
 at `eu` (since 1.9.79), so while it is there its visitors from Europe, and
 every visitor GeoIP cannot place, get none. Nor do the landing-page id and a
@@ -114,6 +131,34 @@ Global Privacy Control (the `Sec-GPC: 1` header, `navigator.globalPrivacyControl
 is read as `p202_consent=0` on every click, landing page, link into the
 tracker and conversion pixel a browser loads, whatever the privacy setting: a refusal, which a yes does not
 override.
+
+A visitor's consent cookies (IAB TCF v2, GPP, US Privacy) can answer for them
+too: see [Consent cookies on clicks](consent.md#consent-cookies-on-clicks).
+
+### When a visitor withdraws
+
+A refusal (`p202_consent=0`, Global Privacy Control, a consent cookie's no,
+or `POST /consent`) also undoes what was linked before, for the account whose
+link they followed:
+
+- The response expires the `p202vid` cookie the browser holds.
+- Every click of the account that cookie, or the landing-page id of those
+  clicks, was seen on is unlinked: its rows in the identity graph are
+  deleted, and the click counts as refused, so its later conversions are
+  sent to no traffic source. The clicks and conversions themselves stay in
+  your reports.
+- The id is marked withdrawn, as a hash, for 410 days, longer than any cookie
+  can last. A copy that comes back links nothing and is expired again. The
+  visitor gets a new id only by saying yes.
+
+A long history is finished by the hourly cron. Other accounts of the install
+keep what they hold: the visitor answered this one. A signed customer id is
+your own record of a customer and stays; delete the customer to remove it.
+
+The cookie's lifetime starts again on each visit that may set it. A visitor
+whom a switch now holds back, without refusing, is sent none, so it runs out.
+Upgrading to 1.9.83 shortens it from 400 days to 90 at the visitor's next
+visit; set `user_pref_visitor_cookie_days` for longer, up to 13 months.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any
 switch above, is not matched to a click by that cookie or by IP address either: a

@@ -49,10 +49,11 @@ final class ExtensionApi
      * Areas no extension is granted: they reach past the installing account
      * (users, the install, other installs' records), would let an extension
      * grant itself more (extensions, the limits on agents, applying what it
-     * was only allowed to propose), or are the record of who did what (audit).
+     * was only allowed to propose), are the record of who did what (audit), or
+     * export and delete people (privacy).
      * An area in neither list is refused too (ManifestTest).
      */
-    public const array REFUSED_AREAS = ['users', 'system', 'sync', 'agent-guard', 'staged-changes', 'extensions', 'audit'];
+    public const array REFUSED_AREAS = ['users', 'system', 'sync', 'agent-guard', 'staged-changes', 'extensions', 'audit', 'privacy'];
 
     /**
      * Always in an extension key's scope, and satisfied by no route's check:

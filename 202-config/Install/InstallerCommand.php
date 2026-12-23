@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
+use Prosper202\Security\PlaceholderSecret;
+
 /**
  * bin/p202-install: the install for a terminal, a script, an agent or a
  * hosting panel's plugin. With --json its one line on stdout is the whole
@@ -162,6 +164,7 @@ final class InstallerCommand
         $terminal = $this->terminal($owner);
         $terminal->preflight();
         [$target, $named] = $this->wantedDatabase();
+        $this->refuseSampleSecrets($target);
         $terminal->database($target, $named, $this->provisioner($target));
         $db = $this->connectThroughConfig();
         if ($terminal->schema($db) !== InstallState::Installed) {
@@ -293,6 +296,25 @@ final class InstallerCommand
         );
 
         return [$target->checked(), $named];
+    }
+
+    /** For a new install only: one that runs on a sample value is told on its pages, and never stopped. */
+    private function refuseSampleSecrets(DatabaseTarget $target): void
+    {
+        if ((new ConfigFile($this->root))->exists()) {
+            return;
+        }
+        if (PlaceholderSecret::isPassword($target->pass)) {
+            throw new InstallProblem(
+                'database',
+                'The database password is a sample value anyone can guess, so nothing was written.',
+                'Give the database user a password of its own, and pass it in P202_DB_PASS.'
+            );
+        }
+        $refusal = PlaceholderSecret::installRefusal($target->pass);
+        if ($refusal !== null) {
+            throw new InstallProblem('config', $refusal);
+        }
     }
 
     private function provisioner(DatabaseTarget $wanted): DatabaseProvisioner

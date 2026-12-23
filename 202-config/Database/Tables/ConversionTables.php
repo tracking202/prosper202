@@ -136,6 +136,7 @@ final class ConversionTables
                 `reversal_requested` decimal(11,5) DEFAULT NULL,
                 `ingested_at` int(10) unsigned DEFAULT NULL,
                 `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `consent_state` varchar(8) DEFAULT NULL,
                 PRIMARY KEY (`conv_id`),
                 UNIQUE KEY `uniq_click_dedupe` (`click_id`,`dedupe_key`),
                 KEY `click_transaction` (`click_id`,`transaction_id`),

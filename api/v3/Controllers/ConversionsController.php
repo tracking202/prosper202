@@ -53,7 +53,7 @@ class ConversionsController
                 cl.click_payout, cl.user_id, cl.click_time, cl.conv_time, cl.deleted,
                 cl.source, cl.source_ref, cl.match_method, cl.event_name, cl.payable, cl.reverses_conv_id,
                 cl.superseded_by, cl.superseded_reason,
-                cl.currency, cl.stated_amount, cl.stated_currency,
+                cl.currency, cl.stated_amount, cl.stated_currency, cl.consent_state,
                 ac.aff_campaign_name';
 
     public function list(array $params): array

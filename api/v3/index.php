@@ -488,7 +488,7 @@ try {
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
     $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $auditLine): array {
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $auditLine, $headers): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -852,6 +852,22 @@ try {
                 return $crud(\Api\V3\Controllers\ClicksController::class)->delete($payload, writeDryRunRequested($queryParams));
             });
         }, [$updateSection]);
+        // ── Privacy: one person's data, exported or deleted ──────────────
+        // It answers names, addresses and amounts, so it asks what the LTV
+        // customer reads ask; deleting asks what a click deletion asks too.
+        $router->group('/privacy', function (Router $r) use ($db, $auth, $actorUserId, $payload, $queryParams, $updateSection, $signedInBySession, $headers) {
+            $make = static fn() => new \Api\V3\Controllers\PrivacyController($db, $actorUserId, $signedInBySession
+                ? 'signed in as user ' . $auth->userId()
+                : 'API key of user ' . $auth->userId() . ': '
+                    . AgentGuardGate::forRequest($db, Auth::bearerKey($headers), $actorUserId, false)->callerLabel());
+            $r->get('/requests', fn() => $make()->requests($queryParams));
+            $r->post('/export', fn() => $make()->export($payload));
+            $r->post('/delete', function () use ($make, $auth, $db, $payload, $queryParams, $updateSection) {
+                $updateSection();
+                $auth->requirePermission($db, 'delete_individual_subids');
+                return $make()->delete($payload, writeDryRunRequested($queryParams));
+            });
+        }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_campaign_data'); }]);
         // ── Spend ledger: what each ad platform billed per ad per hour ───
         // It replaces click CPCs in the reports, so writing it asks for the
         // Update section as POST /clicks/cpc does; `?dry_run=1` previews.
@@ -2184,6 +2200,7 @@ try {
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
                     . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
+                'privacy'       => '/privacy/{requests|export|delete}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'learning'      => '/learning[/refresh|/hold|/release]',
                 'extensions'    => '/extensions[/validate|/self|/{id}[/activate|/deactivate|/upgrade|/rollback|/rotate-credentials|/health-check|/settings]]',
@@ -2344,6 +2361,7 @@ try {
     $writePreview = static fn() => true;
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
     $writePreviewRouter->post('/clicks/delete', $writePreview);
+    $writePreviewRouter->post('/privacy/delete', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
     $writePreviewRouter->group('/conversions', function (Router $r) use ($writePreview) {
         $r->post('/subids', $writePreview);
@@ -2692,6 +2710,10 @@ try {
             // events compute over the body and store nothing: reads that
             // arrive as POST because the definitions are their input. After
             // the staged override for the same reason as /apps/verify.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/privacy/export') {
+            // It answers what the account holds; only the record of the request is written.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && $path === '/ltv/revenue/reconcile/preview') {

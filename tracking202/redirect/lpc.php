@@ -63,7 +63,7 @@ $lpcClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'))
 // (LandingPageVisitorClick), under the setting of the page's account.
 if ($lpcClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($_GET) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
-    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !trackingEnabled())) {
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !p202CookiesAllowed([]))) {
         try {
             $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
                 \Prosper202\Repository\LookupRepositoryFactory::connection($db),

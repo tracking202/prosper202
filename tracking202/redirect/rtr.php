@@ -414,7 +414,7 @@ if (ClickRequest::string($_GET, 'lpr') !== '') {
 		p202StoredVisitorIp(),
 		(int) $user_id,
 		time() - 2592000,
-		!trackingEnabled()
+		p202AddressMasked()
 	);
 }
 if ($reClick !== null) {

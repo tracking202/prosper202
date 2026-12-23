@@ -1522,6 +1522,47 @@ if (!function_exists('_upgrade_consent_banner')) {
     }
 }
 
+if (!function_exists('_upgrade_privacy_switches')) {
+    /**
+     * The privacy setting's purpose switches (Prosper202\Http\PrivacySwitches),
+     * each given what the single setting read as. Only an empty switch is
+     * filled, so a re-run keeps a choice made since.
+     */
+    function _upgrade_privacy_switches(): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_users_pref`', 'Field', 'Default');
+        if ($columns === null) {
+            _upgrade_note('could not read the columns of 202_users_pref; the privacy switches will be added on the next run.');
+            return false;
+        }
+        $add = [];
+        $after = 'user_pref_privacy';
+        foreach (\Prosper202\Http\PrivacyPurpose::columns() as $column) {
+            if (!array_key_exists($column, $columns)) {
+                $add[] = "ADD COLUMN `$column` varchar(8) DEFAULT NULL AFTER `$after`";
+            }
+            $after = $column;
+        }
+        if ($add !== [] && _upgrade_query('ALTER TABLE `202_users_pref` ' . implode(', ', $add)) === false) {
+            _upgrade_note('failed to add the privacy switches to 202_users_pref; they will be added on the next run.');
+            return false;
+        }
+        $single = \Prosper202\Http\PrivacySwitches::singleSettingSql();
+        if (_upgrade_query("UPDATE `202_users_pref` SET
+                `user_pref_privacy_masking` = CASE WHEN `user_pref_privacy_masking` IS NULL THEN $single ELSE `user_pref_privacy_masking` END,
+                `user_pref_privacy_cookies` = CASE WHEN `user_pref_privacy_cookies` IS NULL THEN $single ELSE `user_pref_privacy_cookies` END,
+                `user_pref_privacy_consent` = CASE WHEN `user_pref_privacy_consent` IS NULL THEN $single ELSE `user_pref_privacy_consent` END
+            WHERE `user_pref_privacy_masking` IS NULL OR `user_pref_privacy_cookies` IS NULL
+                OR `user_pref_privacy_consent` IS NULL") === false) {
+            _upgrade_note('could not copy the privacy setting into its three switches; the next run retries.'
+                . ' Until then each switch follows the single setting.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_1956_baseline')) {
     /**
      * The schema the free 1.9.55 -> 1.9.56 step brings: user_data_feedback and
@@ -6213,6 +6254,7 @@ class UPGRADE
 
         if ($prosper202_version == '1.9.82') {
             // Reconcile all 1.9.83 tables before advancing the stored version.
+            $switches_ok = _upgrade_privacy_switches();
             $step_ok = _upgrade_measurement_tables([
                 // The signed licence this install holds, and the withdrawn
                 // ones (Prosper202\License\Entitlement). Empty until a licence
@@ -6225,10 +6267,26 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
                 // The append-only audit log (Prosper202\Audit).
                 ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
-                // Postbacks answered before they are recorded, and the switch for it (usersPref()).
+                // Postbacks answered before they are recorded.
                 \Prosper202\Database\Tables\ConversionTables::postbackQueue(),
+                // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
+                // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules). Also the
+                // switch for postbacks answered at once.
                 \Prosper202\Database\Tables\UserTables::usersPref(),
-            ]);
+                // The hashing key's rotation (IdentityKeys::rotateDue()).
+                \Prosper202\Database\Tables\IdentityTables::identityKeys(),
+                // A withdrawn visitor's signals are marked, and recent refusals found by time (VisitorWithdrawal).
+                \Prosper202\Database\Tables\IdentityTables::identitySignals(),
+                \Prosper202\Database\Tables\ClickTables::clickConsentRefusals(),
+                // The consent captured at the click, and as its conversions carry it (ConsentState).
+                \Prosper202\Database\Tables\ClickTables::clickConsentStates(),
+                // Each account's retention windows (their columns are in usersPref()): AccountRetention.
+                \Prosper202\Database\Tables\ClickTables::ipRetention(),
+                \Prosper202\Database\Tables\IdentityTables::clicksVisitor(),
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                // Requests to export or delete one person's data (PrivacyRequests).
+                \Prosper202\Database\Tables\IdentityTables::privacyRequests(),
+            ]) && $switches_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
                     $prosper202_version = '1.9.83';
@@ -6236,7 +6294,7 @@ class UPGRADE
                     _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
                 }
             } else {
-                _upgrade_note('a table of the 1.9.83 step could not be reconciled (the list above);'
+                _upgrade_note('a change of the 1.9.83 step could not be made (the list above);'
                     . ' leaving version at 1.9.82 so the next run retries.');
             }
         }

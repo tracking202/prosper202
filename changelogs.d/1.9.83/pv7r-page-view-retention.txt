@@ -1,0 +1,2 @@
+-- Changed: Page views recorded for usage analytics (202_messaging_events) are deleted 30 days after they were recorded, once delivered. They were kept for good.
+app: Changed: Page views recorded for usage analytics are deleted after 30 days

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use LogicException;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
@@ -73,6 +74,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             if ($click->identity?->refused === true) {
                 ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
             }
+            ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
             $this->write(
                 'INSERT INTO 202_clicks_advance (click_id, text_ad_id, keyword_id, ip_id, country_id, region_id,'
                     . ' isp_id, city_id, platform_id, browser_id, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -187,6 +189,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             if ($click->identity?->refused === true) {
                 ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
             }
+            ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
             // The redirector records no text ad: the click's is kept unless
             // the re-click brings one. The keyword is the click's.
             $this->write(
@@ -251,6 +254,26 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         });
         $this->recordLastSeen($click);
         $this->link($click);
+    }
+
+    /**
+     * Name these clicks' addresses by another row: the shortened one, once
+     * the account's address window is past (Prosper202\Privacy\AccountRetention).
+     * The clicks are the account's own. The attribution rollup sums no address.
+     *
+     * @param list<int> $clickIds
+     */
+    public function shortenAddresses(int $userId, int $ipId, int $shortenedIpId, array $clickIds): int
+    {
+        $in = implode(',', array_map('intval', $clickIds));
+        $stmt = $this->conn->prepareWrite("UPDATE 202_clicks_advance SET ip_id = ? WHERE ip_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'ii', [$shortenedIpId, $ipId]);
+        $shortened = $this->conn->executeUpdate($stmt);
+        $stmt = $this->conn->prepareWrite("UPDATE 202_dataengine SET ip_id = ? WHERE user_id = ? AND ip_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'iii', [$shortenedIpId, $userId, $ipId]);
+        $this->conn->executeUpdate($stmt);
+
+        return $shortened;
     }
 
     #[\Override]
@@ -1390,6 +1413,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     private function link(ClickRecord $click): void
     {
         $click->identity?->attach($this->conn, $click->userId, $click->clickId, $click->clickTime);
+        $click->identity?->withdrawVisitor($this->conn, $click->userId, $click->clickId, $click->clickTime);
     }
 
     /** @return list<int> */

@@ -49,7 +49,7 @@ function p202_destination_privacy_sentence(string $setting): string
 /** The link to where the privacy setting is changed. */
 function p202_destination_privacy_link(string $base): string
 {
-    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>'
+    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>, Ask for consent first'
         . ' (the stricter of your setting and the install owner\'s applies)';
 }
 

@@ -194,6 +194,7 @@ if (!empty($version_error)) {
             <p>Your database is at version <span class="p202-pill p202-pill--good"><?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?></span>. Sign in again to carry on.</p>
             <?php echo $paid_1956 ? p202_paid_1956_notes_link() : ''; ?>
             <?php
+            echo p202_placeholder_secret_notice($db);
             echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Sign in', 'btn btn-primary w-100');
             ?>
         <?php echo p202_standalone_card_end();

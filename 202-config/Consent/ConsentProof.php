@@ -6,6 +6,7 @@ namespace Prosper202\Consent;
 
 use Api\V3\Apps\Android\InstallTokenKey;
 use Prosper202\Click\PurLinkProof;
+use Prosper202\Identity\RequestSignals;
 
 /**
  * The proof a landing page's script sends with a consent choice made after
@@ -65,6 +66,10 @@ final class ConsentProof
 
     public static function forDatabase(int $clickId, int $landingPageId, int $userId, \mysqli $db): string
     {
+        // No later yes undoes an opt-out, which the page's script cannot see.
+        if (RequestSignals::optedOut($_SERVER)) {
+            return '';
+        }
         $key = static fn (): ?string => InstallTokenKey::load($db);
 
         return self::script($clickId, $landingPageId, $userId, time(), $key);

@@ -330,6 +330,22 @@ function p202_reclick_backfill_notice(\mysqli $db, ?\DateTimeZone $zone = null):
     return $notice === null ? '' : p202_flash('warn', $notice);
 }
 
+/** The upgrade page's and Settings' notice that a secret of this install is one anyone can guess; '' when none is. */
+function p202_placeholder_secret_notice(\mysqli $db): string
+{
+    global $dbpass;
+    try {
+        $warnings = \Prosper202\Security\PlaceholderSecret::warnings(new \Prosper202\Database\Connection($db), (string) ($dbpass ?? ''));
+    } catch (\Throwable $e) {
+        error_log('Settings: the install\'s secrets could not be checked: ' . $e->getMessage());
+
+        return p202_flash('bad', 'Whether this install uses a sample password or key could not be checked just now; the'
+            . ' server\'s error log says why ("Settings: the install\'s secrets could not be checked").');
+    }
+
+    return implode('', array_map(static fn (string $warning): string => p202_flash('warn', $warning), $warnings));
+}
+
 /**
  * Home's and Account Overview's notice that Google Ads is still fetching
  * paid 1.9.56's retired feed (Prosper202\OfflineConversion\

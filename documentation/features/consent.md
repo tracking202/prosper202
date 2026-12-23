@@ -12,7 +12,8 @@ question for your own counsel.
 
 ## Who is asked
 
-The privacy setting ([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
+The privacy setting's *Ask for consent first* switch
+([`user_pref_privacy_consent`](../api/14-users.md#privacy-user_pref_privacy))
 decides. Under `eu`, where a new account starts, every visitor GeoIP does
 not place outside Europe is asked; under `all`, everyone; under `disabled`,
 no one (they are tracked unless they refuse).
@@ -27,7 +28,7 @@ Until a visitor who is asked says yes:
 - no PurLink click-out is issued and no deferred pixel fires.
 
 The click itself is still recorded, with the address masked and no tracking
-cookie, as the privacy setting already did. Having said nothing is not a
+cookie where the setting's other switches say so. Having said nothing is not a
 refusal: the click is not held back for good, and a yes later on the same
 page links it.
 
@@ -40,7 +41,9 @@ refused.
 
 Global Privacy Control (`Sec-GPC: 1` on a request, `navigator.globalPrivacyControl`
 on the page) is a refusal for every visitor under every setting. A yes, from
-any source, does not override it.
+any source, does not override it. So is the opt-out on the
+[tracking domain's privacy page](../api/34-privacy.md#the-visitors-page), for
+every request the browser sends its cookie with.
 
 ## How the answer is given
 
@@ -69,6 +72,38 @@ In order of precedence:
 
 A yes is kept in the visitor's browser for 13 months (395 days) and then
 asked again. A refusal is kept until the visitor changes it.
+
+## Consent cookies on clicks
+
+A tracking link has no page script to ask a consent tool. Where the tracking
+domain shares a parent domain with your site (`track.example.com` and
+`www.example.com`) and the tool stores its cookies for the parent domain, the
+click reads them:
+
+| Cookie | What counts |
+| --- | --- |
+| `euconsent-v2` (IAB TCF v2) | a yes is consent to purposes 1 and 7; anything else is a refusal |
+| `__gpp`, with `__gpp_sid` (IAB GPP) | the TCF section as above; a US section that opts out of sale, sharing or targeted advertising, or carries GPC, is a refusal |
+| `usprivacy`, `us_privacy` (US Privacy) | `Y` in the third place is a refusal |
+
+`user_pref_consent_signals` (Personal settings › Visitor consent › Advanced)
+says whose are read:
+
+- `restricted`: only visitors your *Ask for consent first* switch holds back.
+  Their yes lets them through as a yes on the page would, and their no is
+  recorded as a refusal. Nobody else is treated differently, so with that
+  switch disabled nothing changes.
+- `all`: everyone. A visitor who may be in Europe, or whose location is
+  unknown, is asked first whatever the switch says; a visitor elsewhere is
+  tracked until they opt out. An opt-out that cannot be read counts as one.
+- `off`: none.
+
+Until you choose, it is `restricted`, or `off` where *Use my consent tool's
+answer* is off. An upgrade never turns `all` on. When two cookies disagree,
+or a cookie and the link's own `p202_consent`, the refusal wins.
+
+GPP section versions read: `usnat` 1 to 3, and version 1 of each state
+section. A string of another version is not guessed at: it is never a yes.
 
 ## Changing a choice
 
@@ -137,6 +172,18 @@ request issued, so it can be sent only for that click, and is recorded in
 `consent_mode`) and the time. A banner choice also names the wording it was
 made under, kept once in `202_consent_notices`. Personal settings shows the
 last 30 days' counts. Records are deleted with their click.
+
+Each click keeps its visitor's answer (`202_click_consent_states`), and each
+conversion a copy of it as it stood when the sale was recorded:
+`consent_state` in `GET /conversions` is `granted`, `pending` (asked first,
+no answer yet), `refused` or `implied` (no answer, and none needed), and null
+on a sale from before 1.9.83. It is a record, not the gate: every
+destination, traffic source pixel, postback and offline file asks again at
+each send, so a refusal made after the sale holds that person's sale back
+and nobody else's. Your own webhooks are not ad platforms and still get the
+event, with `consent_withheld: true`. The landing page
+optimizer is an exception: it gets neither the conversion nor an engagement event
+of a click that refused.
 
 ## For your counsel to check
 

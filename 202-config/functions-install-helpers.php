@@ -94,6 +94,8 @@ if (!function_exists('install_validate_account')) {
                 $errors['user_pass'] .= '<div class="error">Your password must be at least ' . $rules['password_min'] . ' characters long</div>';
             } elseif ($len > $rules['password_max']) {
                 $errors['user_pass'] .= '<div class="error">Your password must be no more than ' . $rules['password_max'] . ' characters long</div>';
+            } elseif (\Prosper202\Security\PlaceholderSecret::isPassword((string) $post['user_pass'])) {
+                $errors['user_pass'] .= '<div class="error">That password is one anyone would guess. Choose another.</div>';
             }
         }
         if (isset($post['user_pass'], $post['verify_user_pass']) && $post['user_pass'] != $post['verify_user_pass']) {

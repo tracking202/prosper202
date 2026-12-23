@@ -55,6 +55,12 @@ final class StoredVisitorIpSourceTest extends TestCase
             '(string)($receipt->log[\'ip\']??\'\')' => 'a postback kept before it was answered: the address its'
                 . ' endpoint handed to p202RecordConversion(), checked there',
         ],
+        '202-config/Privacy/PersonData.php' => [
+            '$masked' => 'a deleted person\'s click kept for its app install: its stored address, shortened (StoredVisitorIp::mask())',
+        ],
+        '202-config/Privacy/AccountRetention.php' => [
+            'StoredVisitorIp::mask((string)$address)' => 'the account\'s address window: a stored address, shortened',
+        ],
         '202-config/InboundLog/InboundReplay.php' => [
             'self::NO_VISITOR' => 'a refused server postback recorded from the inbound log: the sender was a network\'s'
                 . ' server, whose address the log never keeps, so the conversion is stored with none',
@@ -107,7 +113,7 @@ final class StoredVisitorIpSourceTest extends TestCase
         self::assertGreaterThanOrEqual(18, $read, 'the scan finds the storage and lookup sites');
         self::assertSame([], $problems, "A visitor address is stored or looked up without the privacy mask:\n  "
             . implode("\n  ", $problems)
-            . "\nPass p202StoredVisitorIp(): the VisitorIp address, masked when trackingEnabled() is false"
+            . "\nPass p202StoredVisitorIp(): the VisitorIp address, masked when p202AddressMasked() says so"
             . ' (StoredVisitorIp::forAccount() where connect2.php is not loaded).');
 
         $stale = [];
@@ -182,13 +188,13 @@ final class StoredVisitorIpSourceTest extends TestCase
 
         self::assertSame([], $found, "A click is looked up by address in hand-written SQL:\n  "
             . implode("\n  ", $found)
-            . "\nUse LastClickFromAddress::find(\$conn, p202StoredVisitorIp(), \$userId, \$since, !trackingEnabled()).");
+            . "\nUse LastClickFromAddress::find(\$conn, p202StoredVisitorIp(), \$userId, \$since, p202AddressMasked()).");
     }
 
     /**
      * The by-address fallback is told whether the address it looks up is
      * masked, by the rule that masked it (p202StoredVisitorIp() masks when
-     * trackingEnabled() is false): a masked address names a block, and is
+     * p202AddressMasked() is true): a masked address names a block, and is
      * answered only when one click matches it. A call that passed anything
      * else would let the latest neighbour in the block take the sale.
      */
@@ -203,14 +209,14 @@ final class StoredVisitorIpSourceTest extends TestCase
                 }
                 $calls++;
                 $masked = preg_replace('/\s+/', '', CallArgs::text($call['args'][4] ?? []));
-                if (count($call['args']) !== 5 || $masked !== '!trackingEnabled()') {
+                if (count($call['args']) !== 5 || $masked !== 'p202AddressMasked()') {
                     $wrong[] = $path . ':' . $call['line'] . ' passes ' . var_export($masked, true);
                 }
             }
         }
         // off.php, rtr.php and the pixels' (p202SameIpFallbackClick()).
         self::assertGreaterThanOrEqual(3, $calls, 'the scan found the pixels\' and redirects\' lookups');
-        self::assertSame([], $wrong, 'Pass !trackingEnabled() as LastClickFromAddress::find()\'s $masked.');
+        self::assertSame([], $wrong, 'Pass p202AddressMasked() as LastClickFromAddress::find()\'s $masked.');
     }
 
     /** @return iterable<string, array{string, bool}> */

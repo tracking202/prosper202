@@ -270,6 +270,7 @@ final readonly class Auth
         'conversions',
         'reports',
         'spend-ledger',
+        'privacy',
         'ltv',
         'rotators',
         'attribution',

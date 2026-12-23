@@ -41,6 +41,8 @@ var dailyEmailHours = func() []string {
 	return out
 }()
 
+var privacySettings = []string{"disabled", "eu", "all"}
+
 var prefFlags = []prefFlag{
 	// Personal settings
 	{name: "user_tracking_domain", desc: "Domain tracking links are built on, e.g. track.example.com (\"\" uses this install's own)", clear: true},
@@ -48,9 +50,19 @@ var prefFlags = []prefFlag{
 	{name: "user_keyword_searched_or_bidded", desc: "Keyword to record: the one searched or the one bid on", values: []string{"searched", "bidded"}},
 	{name: "user_pref_referer_data", desc: "Referer to record: the browser's, or the t202ref link parameter", values: []string{"browser", "t202ref"}},
 	{name: "user_pref_dynamic_bid", desc: "Click cost: 0 from the tracker's setup, 1 from the t202b link parameter (0 to 99.99; any other bid costs the tracker's)", values: binaryValues},
-	{name: "user_pref_privacy", desc: "Privacy mode: disabled, eu (European traffic only) or all traffic", values: []string{"disabled", "eu", "all"}},
+	{name: "user_pref_privacy", desc: "Every privacy switch at once: disabled, eu (European traffic only) or all traffic", values: privacySettings},
+	{name: "user_pref_privacy_masking", desc: "Whose IP address and user agent are stored shortened: disabled (nobody's), eu or all", values: privacySettings},
+	{name: "user_pref_privacy_cookies", desc: "Who gets no tracking cookies, whatever they answer: disabled (nobody), eu or all", values: privacySettings},
+	{name: "user_pref_privacy_consent", desc: "Who is linked only after a yes, and never sent to destinations: disabled (nobody), eu or all", values: privacySettings},
 	{name: "user_pref_consent_banner", desc: "Landing pages show a consent banner to visitors the privacy mode holds back: 1 on, 0 off (they stay unlinked unless your own consent tool or p202.consent(true) says yes)", values: binaryValues},
 	{name: "user_pref_consent_tools", desc: "Landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool: 1 on, 0 off", values: binaryValues},
+	{name: "user_pref_consent_signals", desc: "Consent cookies (TCF, GPP, US Privacy) on clicks: restricted (for visitors who must be asked), all (everyone; Europe is asked first) or off", values: []string{"off", "restricted", "all"}},
+	{name: "user_pref_visitor_cookie_days", desc: "Days the p202vid visitor cookie lasts, 1 to 395 (90 unless set); each visit that may set it starts it again"},
+	{name: "user_retention_clicks_days", desc: "Delete this account's clicks after this many days: 30 to 3650, or 0 to keep them"},
+	{name: "user_retention_conversions_days", desc: "Delete this account's conversions, with their clicks, after this many days (revenue in LTV stays): 30 to 3650, or 0 to keep them"},
+	{name: "user_retention_ips_days", desc: "Shorten this account's stored IP addresses after this many days, and remove conversions' user agents: 1 to 3650, or 0 to keep them"},
+	{name: "user_retention_identity_days", desc: "Delete this account's links between visits after this many days: 7 to 3650, or 0 to keep them"},
+	{name: "user_retention_deliveries_days", desc: "Delete finished LTV webhook deliveries after this many days: 7 to 3650, or 0 to keep them"},
 	{name: "user_consent_title", desc: "Consent banner title, at most 80 characters (\"\" the default wording)", clear: true},
 	{name: "user_consent_text", desc: "Consent banner text, at most 600 characters (\"\" the default wording)", clear: true},
 	{name: "user_consent_accept", desc: "Consent banner Accept button, at most 40 characters (\"\" the default)", clear: true},

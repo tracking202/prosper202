@@ -483,7 +483,7 @@ echo p202ClickCookieJs([
     'tracking202pci' => (string) $click_id_public,
 ], $_GET);
 $p13nOwner = (int) ($tracker_row['user_id'] ?? 0);
-echo p202MintPersonalizationCookieJs($db, $p13nOwner, $_GET, (int) $click_id, trackingEnabled());
+echo p202MintPersonalizationCookieJs($db, $p13nOwner, $_GET, (int) $click_id, p202CookiesAllowed($_GET));
 echo p202DcsClickJs(
     $_GET,
     (int) $click_id,
@@ -492,7 +492,7 @@ echo p202DcsClickJs(
     $db,
     (int) $mysql['ppc_account_id']
 );
-echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, trackingEnabled(), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
+echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, p202CookiesAllowed($_GET), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
 // The proof a consent choice made after this pageview is sent with (ConsentIntake).
 echo \Prosper202\Consent\ConsentProof::forDatabase(
     (int) $click_id,

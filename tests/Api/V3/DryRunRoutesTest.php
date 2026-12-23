@@ -87,6 +87,7 @@ final class DryRunRoutesTest extends TestCase
             'POST /maxx/sites/{siteKey}/connect',
             'POST /maxx/sites/{siteKey}/revoke',
             'POST /maxx/sites/{siteKey}/rotate-ingest',
+            'POST /privacy/delete',
             'POST /spend-ledger',
             'POST /system/retention/delete-before',
             'PUT /maxx/experiments/{key}/goal',

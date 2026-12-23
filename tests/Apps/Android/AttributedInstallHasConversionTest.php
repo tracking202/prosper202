@@ -31,7 +31,8 @@ use Tests\Support\SqlLiteralText;
  *    integrity_unverified, never touching trust, click or conversion.
  *    The third is OrphanedPendingClicks' retirement of a pending click
  *    whose registration is gone: pending_click to the constant bad_token
- *    (refuted), never touching click or conversion.
+ *    (refuted), never touching click or conversion. A person's deletion
+ *    (PersonData) empties an install's address and touches nothing else.
  *    The trust bit alone is re-judged when the registration's test-signal
  *    policy changes (InstallIntake::rejudgeTestInstalls()), and that moves
  *    the install's outcomes and conversion in the same transaction.
@@ -49,6 +50,7 @@ final class AttributedInstallHasConversionTest extends TestCase
         'api/v3/Apps/Android/OrphanedPendingClicks.php' => ['update'],
         'api/v3/Apps/Android/PendingClickSettler.php' => ['update'],
         'api/v3/Apps/AppDataPurge.php' => ['delete'],
+        '202-config/Privacy/PersonData.php' => ['update'],
     ];
 
     /** @return array<string, string> relative path => SQL text */
@@ -103,6 +105,9 @@ final class AttributedInstallHasConversionTest extends TestCase
         // The events intake flips its retention hint and touches nothing else.
         preg_match_all('/UPDATE\s+202_app_installs\s+SET\s+([^;]*?)\s+WHERE/i', $tree['api/v3/Apps/Android/InstallEventsIntake.php'], $m);
         self::assertSame(['has_events = 1'], $m[1]);
+
+        preg_match_all('/UPDATE\s+202_app_installs\s+SET\s+([^;]*?)\s+WHERE/i', $tree['202-config/Privacy/PersonData.php'], $m);
+        self::assertSame(["remote_ip = ''"], $m[1]);
 
         // The integrity worker writes its own columns directly; the match
         // state, trust, click and conversion move only through settle().

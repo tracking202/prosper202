@@ -190,6 +190,10 @@ final class AccountScopedJoinTest extends TestCase
             'no table after JOIN | ? | JOIN #2' => 'a list of SQL words, not a statement',
             'no table after JOIN | ? | STRAIGHT_JOIN' => 'a list of SQL words, not a statement',
         ],
+        '202-config/Identity/VisitorWithdrawal.php' => [
+            'no user_id tie | 202_clicks_visitor | cv.click_id = r.click_id' =>
+                'the cron over every account\'s refusals, which have no account of their own: this row supplies it (IdentityGraph::attachClick() writes it for the click\'s owner)',
+        ],
         '202-config/Notifications/NotificationSchema.php' => [
             'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
                 'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',

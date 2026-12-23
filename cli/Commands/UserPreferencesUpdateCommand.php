@@ -34,6 +34,30 @@ class UserPreferencesUpdateCommand extends BaseCommand
             )
             ->addOption('ipqs-api-key', null, InputOption::VALUE_REQUIRED, 'IPQS fraud detection API key')
             ->addOption(
+                'user-pref-privacy',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Every privacy switch at once: disabled, eu (European traffic only) or all'
+            )
+            ->addOption(
+                'user-pref-privacy-masking',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Whose IP address is stored shortened: disabled (nobody\'s), eu or all'
+            )
+            ->addOption(
+                'user-pref-privacy-cookies',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Who gets no tracking cookies, whatever they answer: disabled (nobody), eu or all'
+            )
+            ->addOption(
+                'user-pref-privacy-consent',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Who is linked only after a yes, and never sent to destinations: disabled (nobody), eu or all'
+            )
+            ->addOption(
                 'user-pref-consent-banner',
                 null,
                 InputOption::VALUE_REQUIRED,
@@ -44,6 +68,49 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 null,
                 InputOption::VALUE_REQUIRED,
                 'Landing pages take the answer of the page\'s IAB TCF v2 or Google Consent Mode tool: 1 on, 0 off'
+            )
+            ->addOption(
+                'user-pref-consent-signals',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Consent cookies (TCF, GPP, US Privacy) on clicks: restricted (for visitors who must be asked),'
+                . ' all (everyone; Europe is asked first) or off'
+            )
+            ->addOption(
+                'user-pref-visitor-cookie-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Days the p202vid visitor cookie lasts, 1 to 395 (90 unless set)'
+            )
+            ->addOption(
+                'user-retention-clicks-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Delete this account\'s clicks after this many days: 30 to 3650, or 0 to keep them'
+            )
+            ->addOption(
+                'user-retention-conversions-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Delete this account\'s conversions, with their clicks, after this many days (revenue in LTV stays): 30 to 3650, or 0 to keep them'
+            )
+            ->addOption(
+                'user-retention-ips-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Shorten this account\'s stored IP addresses after this many days, and remove conversions\' user agents: 1 to 3650, or 0 to keep them'
+            )
+            ->addOption(
+                'user-retention-identity-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Delete this account\'s links between visits after this many days: 7 to 3650, or 0 to keep them'
+            )
+            ->addOption(
+                'user-retention-deliveries-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Delete finished LTV webhook deliveries after this many days: 7 to 3650, or 0 to keep them'
             )
             ->addOption(
                 'user-consent-title',
@@ -95,7 +162,9 @@ class UserPreferencesUpdateCommand extends BaseCommand
     protected function handle(InputInterface $input, OutputInterface $output): int
     {
         $body = $this->collectOptions($input, ['user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email', 'ipqs_api_key', 'user_pref_same_ip_fallback', 'user_pref_fast_postbacks', 'user_pref_click_id_params',
-            'user_pref_consent_banner', 'user_pref_consent_tools', 'user_consent_title', 'user_consent_text',
+            'user_pref_privacy', 'user_pref_privacy_masking', 'user_pref_privacy_cookies', 'user_pref_privacy_consent',
+            'user_pref_consent_banner', 'user_pref_consent_tools', 'user_pref_consent_signals', 'user_pref_visitor_cookie_days', 'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days', 'user_retention_identity_days', 'user_retention_deliveries_days',
+            'user_consent_title', 'user_consent_text',
             'user_consent_accept', 'user_consent_reject', 'user_consent_link', 'user_consent_policy_url']);
         if (empty($body)) {
             $output->writeln('<error>Provide at least one preference to update</error>');

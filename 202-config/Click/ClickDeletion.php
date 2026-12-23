@@ -62,7 +62,8 @@ final class ClickDeletion
 
     public function __construct(
         private Connection $conn,
-        private MysqlConversionRepository $conversions,
+        /** Null where only deleteGoalRows() is called. */
+        private ?MysqlConversionRepository $conversions,
         private ClickRetention $retention,
     ) {
     }
@@ -383,7 +384,34 @@ final class ClickDeletion
             throw new ClickDeletionRefused([$clickId => $installs[$clickId]]);
         }
 
-        // The goal engine's order: the click's lock, then each subject's row.
+        $subjects = $this->lockedSubjects($userId, $clickId);
+        if ($this->conversions === null) {
+            throw new \LogicException('Deleting a click needs the conversion repository.');
+        }
+        $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click, deletingClick: true))]
+            + $this->deleteSubjects($userId, $clickId, $subjects);
+
+        $out['rows'] = $this->retention->deleteClicksInTransaction([$clickId]);
+
+        return $out;
+    }
+
+    /**
+     * The goal rows of a click whose conversions retention has deleted
+     * (Prosper202\Privacy\AccountRetention), in the caller's transaction.
+     *
+     * @return array{goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int}
+     */
+    public function deleteGoalRows(int $userId, int $clickId): array
+    {
+        return $this->conn->joinTransaction(
+            fn (): array => $this->deleteSubjects($userId, $clickId, $this->lockedSubjects($userId, $clickId))
+        );
+    }
+
+    /** @return list<array{0: string, 1: int, 2: int}> in the goal engine's order: the click's lock (the caller's), then each subject's row */
+    private function lockedSubjects(int $userId, int $clickId): array
+    {
         $subjects = $this->subjectsOf($userId, [$clickId], true);
         foreach ($subjects as [$type, $subjectId]) {
             $lock = $this->conn->prepareWrite('SELECT user_id FROM 202_goal_subjects WHERE subject_type = ? AND subject_id = ? FOR UPDATE');
@@ -394,8 +422,16 @@ final class ClickDeletion
             }
         }
 
-        $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click, deletingClick: true))];
-        $out += ['goal_outcomes' => 0, 'goal_events' => 0, 'goal_progress' => 0, 'goal_subjects' => 0, 'purlink_goal_subjects' => 0];
+        return $subjects;
+    }
+
+    /**
+     * @param list<array{0: string, 1: int, 2: int}> $subjects
+     * @return array{goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int}
+     */
+    private function deleteSubjects(int $userId, int $clickId, array $subjects): array
+    {
+        $out = ['goal_outcomes' => 0, 'goal_events' => 0, 'goal_progress' => 0, 'goal_subjects' => 0, 'purlink_goal_subjects' => 0];
         foreach ($subjects as [$type, $subjectId]) {
             $out['goal_outcomes'] += $this->deleteOfSubject(
                 'DELETE FROM 202_goal_outcomes WHERE subject_type = ? AND subject_id = ? AND user_id = ?', $type, $subjectId, $userId);
@@ -409,8 +445,6 @@ final class ClickDeletion
         $stmt = $this->conn->prepareWrite('DELETE FROM 202_purlink_goal_subjects WHERE click_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
         $out['purlink_goal_subjects'] = $this->conn->executeUpdate($stmt);
-
-        $out['rows'] = $this->retention->deleteClicksInTransaction([$clickId]);
 
         return $out;
     }

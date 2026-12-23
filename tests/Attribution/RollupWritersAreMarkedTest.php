@@ -71,6 +71,9 @@ final class RollupWritersAreMarkedTest extends TestCase
         // Every path's click rows; rtr.php's re-click (?lpr=) marked in their transaction,
         // and a click leaving its landing page for an offer (off.php, offrtr.php).
         '202-config/Click/MysqlClickRepository.php' => self::MARKS,
+        // An account's own windows: each conversion it deletes is cleared through AttributionStore, which marks it.
+        '202-config/Privacy/PersonData.php' => 'removes a conversion\'s address and user agent, which no sum reads; the click and conversion deletions go through ClickDeletion',
+        '202-config/Privacy/AccountRetention.php' => 'deletes conversions after AttributionStore::clear() marked their hours in the same transaction; removes a conversion\'s address and user agent, which no sum reads',
         // The Update CPC write, behind the page and POST /api/v3/clicks/cpc.
         '202-config/Update/CpcUpdate.php' => self::MARKS,
         // Click-data retention: both of the cron job's deletions.

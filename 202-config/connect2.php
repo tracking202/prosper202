@@ -243,7 +243,9 @@ if (!isset($tid)) {
 // user 1's key, read a value the API's preference update never refreshes.
 if (!isset($_SESSION['privacy'])) {
 
-    $user_sql = "	SELECT 	user_pref_privacy
+    // The whole row: the purpose switches are not there before the 1.9.83
+    // upgrade, and a read that names them would fail and hold everyone back.
+    $user_sql = "	SELECT 	*
 				 FROM   	`202_users_pref`
 				 WHERE  	`202_users_pref`.`user_id`='1'";
 
@@ -267,9 +269,8 @@ if (!isset($_SESSION['privacy'])) {
         // A stored value that is not a setting holds back rather than
         // tracking in full (CLAUDE.md #11), as the app intakes read it
         // (PrivacySetting).
-        $_SESSION['privacy'] = in_array($privacy['user_pref_privacy'], \Prosper202\Http\PrivacySetting::SETTINGS, true)
-            ? $privacy['user_pref_privacy']
-            : 'all';
+        $GLOBALS['p202InstallPrivacy'] = \Prosper202\Http\PrivacySwitches::fromRow($privacy);
+        $_SESSION['privacy'] = $GLOBALS['p202InstallPrivacy']->overall();
     } else {
         // No preferences row: nothing was set, 'disabled' as before 1.9.79,
         // though a new account's row now starts at 'eu' (PrivacySetting).
@@ -289,19 +290,44 @@ if (!isset($_SESSION['privacy'])) {
 // does not move across.
 $ip_address = ipAddress(
     \Prosper202\Http\VisitorIp::fromServer($_SERVER),
-    !\Prosper202\Http\PrivacyMode::tracksInFull($_SESSION['privacy'], p202VisitorMayBeInEu(...))
+    p202InstallPrivacy()->holdsBack(\Prosper202\Http\PrivacyPurpose::Masking, p202VisitorMayBeInEu(...))
 );
 // Forwarding headers from a proxy nobody listed, for Settings' warning.
 \Prosper202\Http\UnlistedProxySighting::record(ROOT_PATH, $_SERVER);
 
 /**
+ * The install's privacy switches as the bootstrap read them; its single
+ * setting for every purpose where only that was read, 'all' where nothing was.
+ */
+function p202InstallPrivacy(): \Prosper202\Http\PrivacySwitches
+{
+    $install = $GLOBALS['p202InstallPrivacy'] ?? null;
+
+    return $install instanceof \Prosper202\Http\PrivacySwitches
+        ? $install
+        : \Prosper202\Http\PrivacySwitches::uniform($_SESSION['privacy'] ?? 'all');
+}
+
+/**
  * The visitor's address as every click-path row stores it (StoredVisitorIp):
- * masked when trackingEnabled() is false. The pixels' "this address's last
+ * masked when p202AddressMasked() says so. The pixels' "this address's last
  * click" lookups take it too, so they compare like with like.
  */
 function p202StoredVisitorIp(): string
 {
-    return \Prosper202\Http\StoredVisitorIp::fromServer($_SERVER, !trackingEnabled());
+    return \Prosper202\Http\StoredVisitorIp::fromServer($_SERVER, p202AddressMasked());
+}
+
+/** The visitor's user agent as a conversion stores it, reduced under the same switch (StoredUserAgent). */
+function p202StoredUserAgent(): string
+{
+    return \Prosper202\Http\StoredUserAgent::fromServer($_SERVER, p202AddressMasked());
+}
+
+/** Whether the masking switch in force shortens this visitor's address. */
+function p202AddressMasked(): bool
+{
+    return p202PrivacySwitches()->holdsBack(\Prosper202\Http\PrivacyPurpose::Masking, p202VisitorMayBeInEu(...));
 }
 
 /**
@@ -331,7 +357,8 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
     $owner = is_int($ownerId) ? $ownerId : (is_string($ownerId) && ctype_digit($ownerId) ? (int) $ownerId : 0);
     if ($owner <= 0) {
         error_log('p202 privacy: the click names no account (' . var_export($ownerId, true) . '); holding back');
-        $GLOBALS['p202PrivacyInForce'] = 'all';
+        $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::uniform('all');
+        $GLOBALS['p202PrivacyRules'] = \Prosper202\Http\PrivacyRules::unreadable();
 
         return;
     }
@@ -339,20 +366,66 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
         $db = $GLOBALS['db'] ?? null;
         if (!$db instanceof \mysqli) {
             error_log('p202 privacy: no database to read user ' . $owner . '\'s setting from; holding back');
-            $GLOBALS['p202PrivacyInForce'] = 'all';
+            $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::uniform('all');
+            $GLOBALS['p202PrivacyRules'] = \Prosper202\Http\PrivacyRules::unreadable();
 
             return;
         }
         $conn = new \Prosper202\Database\Connection($db);
     }
-    $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySetting::strictest(
-        $_SESSION['privacy'] ?? 'all',
-        \Prosper202\Http\PrivacySetting::forAccount($conn, $owner)
+    $rules = \Prosper202\Http\PrivacySetting::rules($conn, $owner);
+    $GLOBALS['p202PrivacyInForce'] = p202InstallPrivacy()->with($rules->switches);
+    $GLOBALS['p202PrivacyRules'] = $rules;
+    $GLOBALS['p202PrivacyOwner'] = [$owner, $conn];
+    // From here on every consent reader takes this request's answer from
+    // p202_consent, the consent cookies' included.
+    $param = \Prosper202\Identity\RequestSignals::CONSENT_PARAM;
+    $sent = $GLOBALS['p202ConsentAsSent'] ??= array_intersect_key($_GET, [$param => true]);
+    if ($sent === []) {
+        unset($_GET[$param]); // an earlier owner's rules may have answered
+    } else {
+        $_GET[$param] = $sent[$param];
+    }
+    $_GET = p202WithConsentCookies($_GET);
+}
+
+/**
+ * $get with the answer the visitor's consent cookies give under the rules in
+ * force (SignalPolicy). For a copy of the query taken before
+ * p202ApplyOwnerPrivacy(), which does it to $_GET.
+ *
+ * @param array<array-key, mixed> $get
+ * @return array<array-key, mixed>
+ */
+function p202WithConsentCookies(array $get): array
+{
+    $rules = $GLOBALS['p202PrivacyRules'] ?? null;
+    if (!$rules instanceof \Prosper202\Http\PrivacyRules) {
+        return $get;
+    }
+
+    return \Prosper202\Consent\Signals\SignalPolicy::apply(
+        $get,
+        \Prosper202\Consent\Signals\ConsentSignals::fromCookies($_COOKIE),
+        $rules->signals,
+        static fn (): bool => p202PrivacySwitches()->holdsBack(
+            \Prosper202\Http\PrivacyPurpose::Consent,
+            p202VisitorMayBeInEu(...)
+        )
     );
 }
 
 /**
- * The privacy setting in force for this request's visitor: what
+ * The strictest privacy setting in force for this request's visitor, over
+ * every purpose; p202PrivacySwitches() has each.
+ */
+function p202PrivacyInForce(): string
+{
+    return p202PrivacySwitches()->overall();
+}
+
+/**
+ * The privacy switches in force for this request's visitor: what
  * p202ApplyOwnerPrivacy() put in force, or 'all' before any endpoint has
  * said whose click this is. Nothing should ask before then — an error logged
  * that early (record_mysql_error()) is the one place that may — so the first
@@ -361,10 +434,10 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
  * the address and sets nothing, rather than tracking in full under a
  * setting that may not be the owner's.
  */
-function p202PrivacyInForce(): string
+function p202PrivacySwitches(): \Prosper202\Http\PrivacySwitches
 {
     $inForce = $GLOBALS['p202PrivacyInForce'] ?? null;
-    if (is_string($inForce)) {
+    if ($inForce instanceof \Prosper202\Http\PrivacySwitches) {
         return $inForce;
     }
     static $logged = false;
@@ -374,12 +447,30 @@ function p202PrivacyInForce(): string
             . (is_string($_SERVER['SCRIPT_NAME'] ?? null) ? $_SERVER['SCRIPT_NAME'] : '?') . '); holding back');
     }
 
-    return 'all';
+    return \Prosper202\Http\PrivacySwitches::uniform('all');
 }
 
 /**
- * Whether this visitor may be tracked in full: cookies set, the address
- * stored as it arrived. False under the privacy setting in force
+ * Whether this visitor may be set a click cookie and recognised by it: the
+ * cookie switch allows it and, where the consent switch asks first, this
+ * request carries their yes and no Global Privacy Control.
+ *
+ * @param array<string, mixed> $get
+ */
+function p202CookiesAllowed(array $get): bool
+{
+    return p202PrivacySwitches()->mayRecognise(
+        \Prosper202\Identity\RequestSignals::consentSaidYes(
+            \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
+        ),
+        p202VisitorMayBeInEu(...)
+    );
+}
+
+/**
+ * Whether no privacy switch holds this visitor back: tracked in full. A
+ * decision about one purpose asks for that one (p202AddressMasked(),
+ * p202CookiesAllowed()). False under the privacy setting in force
  * (p202PrivacyInForce(): the stricter of the install's and the link owner's)
  * — 'all', or 'eu' for a visitor who may be in the European Union
  * (p202VisitorMayBeInEu()).
@@ -428,8 +519,8 @@ function p202ClickOwner(int $clickId): ?array
  * Whether this request's visitor may be recognised from one request to the
  * next: given the p202vid cookie (p202ClickIdentity()), and matched to an
  * earlier click by address when a pixel names none
- * (p202SameIpFallbackClick()). Not under the privacy setting in force
- * (trackingEnabled()), with consent withheld (a p202_consent other than 1)
+ * (p202SameIpFallbackClick()). Not under the privacy switches in force
+ * (p202CookiesAllowed()), with consent withheld (a p202_consent other than 1)
  * or for a campaign whose identity capture is off
  * (RequestSignals::consentGiven()).
  * One decision for both: a visitor held back from the cookie was still
@@ -441,7 +532,7 @@ function p202ClickOwner(int $clickId): ?array
  */
 function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 {
-    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven(
+    return p202CookiesAllowed($get) && \Prosper202\Identity\RequestSignals::consentGiven(
         \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
         $campaignAllows
     );
@@ -461,14 +552,42 @@ function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = true): \Prosper202\Identity\ClickIdentity
 {
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
+    $held = \Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);
+    $withdrew = $recognised && $held !== null && p202VisitorWithdrew($held);
+    $yes = \Prosper202\Identity\RequestSignals::consentSaidYes($get);
 
-    return \Prosper202\Identity\ClickIdentity::fromRequest(
+    $identity = \Prosper202\Identity\ClickIdentity::fromRequest(
         \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
-        $recognised ? $_COOKIE : [],
+        $recognised && !$withdrew ? $_COOKIE : [],
         $campaignAllows,
         $mayMint && $recognised,
-        !trackingEnabled()
+        !p202CookiesAllowed([]),
+        ($GLOBALS['p202PrivacyRules'] ?? null)?->cookieDays ?? \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,
+        $held
     );
+
+    // Someone who withdrew gets a new id only by saying yes.
+    return $withdrew && !$yes ? $identity->withoutWithdrawnVisitor($held) : $identity;
+}
+
+/**
+ * Whether the visitor behind this p202vid withdrew consent from the account
+ * whose rules are in force (VisitorWithdrawal). One that cannot be read is
+ * taken to have.
+ */
+function p202VisitorWithdrew(#[\SensitiveParameter] string $visitorId): bool
+{
+    if (!isset($GLOBALS['p202PrivacyOwner'])) {
+        return true;
+    }
+    [$owner, $conn] = $GLOBALS['p202PrivacyOwner'];
+    try {
+        return (new \Prosper202\Identity\VisitorWithdrawal($conn))->isWithdrawn($owner, $visitorId);
+    } catch (\Throwable $e) {
+        error_log('p202 consent: whether a visitor withdrew could not be read, so their cookie is not used: ' . $e->getMessage());
+
+        return true;
+    }
 }
 
 /**
@@ -548,7 +667,7 @@ function p202DcsClickJs(
 ): string {
     return \Prosper202\Click\PageUpdate::clickScript(
         $get,
-        trackingEnabled(),
+        p202CookiesAllowed($get),
         $clickId,
         $landingPageId,
         $userId,
@@ -744,7 +863,7 @@ function p202RotatorVisitor(
         static function () use ($db, $userId, $ip, $geo): ?bool {
             try {
                 $conn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
-                if (\Prosper202\Http\PrivacySetting::forAccount($conn, $userId) === 'all') {
+                if (\Prosper202\Http\PrivacySetting::switches($conn, $userId)->addressSharing() === 'all') {
                     return null; // the account holds every visitor back: nothing is sent
                 }
                 $key = \Prosper202\Rotator\FraudScore::accountKey($conn, $userId);
@@ -1039,7 +1158,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 
 function setClickIdCookie($click_id, $campaign_id = 0)
 {
-    if (trackingEnabled()) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = time() + (60 *  60 * 24 * 30);
         $expire_header = 60 *  60 * 24 * 30;
@@ -1538,7 +1657,7 @@ function getIspData($ip)
 
 function setPCIdCookie($click_id_public)
 {
-    if (trackingEnabled()) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;
@@ -1556,7 +1675,7 @@ function setPCIdCookie($click_id_public)
 
 function setOutboundCookie($outbound_site_url)
 {
-    if (trackingEnabled()) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;
@@ -1810,7 +1929,8 @@ function p202LogRedirectHit(string $endpoint, string $decision): void
         'sf_site=' . $h('HTTP_SEC_FETCH_SITE'),
         'sf_user=' . $h('HTTP_SEC_FETCH_USER'),
         'ua=' . $h('HTTP_USER_AGENT'),
-        'uri=' . $h('REQUEST_URI'),
+        // The address without the ids that name a person: a tracer needs none.
+        'uri=' . preg_replace('/([?&](?:p202lpid|cust|cust_sig|customer_ref)=)[^&]*/i', '$1-', $h('REQUEST_URI')),
     ]);
 
     $logFile = sys_get_temp_dir() . '/p202-click-debug.log';

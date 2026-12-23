@@ -901,7 +901,7 @@ template_top('Administration');
 	<div class="p202-page-header__icon"><i class="bi bi-gear"></i></div>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Settings</h1>
-		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in.</p>
+		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in. <a href="<?php echo $e(get_absolute_url()); ?>202-account/disclosure.php">What Prosper202 sends</a></p>
 	</div>
 </div>
 
@@ -919,6 +919,7 @@ if ($tsOwners['error'] !== null) {
 echo p202_postback_queue_notice($db, (int) ($_SESSION['user_own_id'] ?? $_SESSION['user_id'] ?? 0), get_absolute_url());
 echo p202_restore_notice(p202_restore_notices($db), $self, (string) ($_SESSION['token'] ?? ''));
 echo p202_reclick_backfill_notice($db);
+echo p202_placeholder_secret_notice($db);
 $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClicks);
 if ($unsavedWarning !== null) {
     echo p202_flash('warn', $unsavedWarning);

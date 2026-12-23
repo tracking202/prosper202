@@ -625,7 +625,7 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         [$status, $headers] = self::get("/tracking202/static/$script?lpip=$lpip&gclid=$given&p202_consent=0");
         self::assertSame(200, $status, $headers . $this->serverLog());
         self::assertSame((string) $at, self::refusedAt($id), 'the page\'s refusal is stored at the click\'s visit');
-        self::assertSame([['vid', '0']], self::marks($id), 'and the template\'s mark is taken back');
+        self::assertSame([], self::marks($id), 'and the template\'s mark is deleted');
     }
 
     public function testGooglesBackgroundCallEndsAtItsStandIn(): void

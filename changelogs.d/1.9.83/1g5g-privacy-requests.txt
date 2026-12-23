@@ -1,0 +1,1 @@
+-- New: Answer a person who asks for their data: POST /api/v3/privacy/export and /privacy/delete (p202 privacy export|delete) find them by visitor ID, click ID or hashed email, cover clicks, conversions, the identity graph and LTV customers, preview with a dry run, and record every request

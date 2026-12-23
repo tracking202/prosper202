@@ -311,7 +311,8 @@ $currentUserEmail = isset($user_row['user_email']) ? (string)$user_row['user_ema
 $accountShownColumns = [
     'profile' => $canPersonal
         ? ['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_pref_referer_data',
-            'user_pref_dynamic_bid', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params',
+            'user_pref_dynamic_bid', 'user_pref_privacy', ...\Prosper202\Http\PrivacyPurpose::columns(),
+            'user_pref_same_ip_fallback', 'user_pref_click_id_params',
             'user_pref_fast_postbacks', 'user_pref_cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']
         : ['user_email'],
     'account_currency' => ['user_account_currency'],
@@ -319,7 +320,10 @@ $accountShownColumns = [
         ...\Prosper202\Consent\BannerSettings::SWITCH_COLUMNS,
         ...array_keys(\Prosper202\Consent\BannerSettings::TEXT_COLUMNS),
         \Prosper202\Consent\BannerSettings::POLICY_URL_COLUMN,
+        \Prosper202\Consent\Signals\SignalPolicy::COLUMN,
+        \Prosper202\Identity\VisitorCookieLifetime::COLUMN,
     ],
+    'retention' => array_keys(\Prosper202\Privacy\RetentionWindows::SHORTEST),
     'clickserver_api_key' => ['clickserver_api_key'],
     'p202_customer_api_key' => ['p202_customer_api_key'],
 ];
@@ -361,8 +365,15 @@ $keywordChoices = ['searched' => 'Pickup Searched Keyword', 'bidded' => 'Pickup 
 $bidChoices = ['0' => 'Pickup Bid from setup data', '1' => 'Pickup Bid dynamically from t202b variable'];
 $refererChoices = ['browser' => 'Pickup Referer from browser', 't202ref' => 'Pickup Referer from t202ref variable'];
 $privacyChoices = ['disabled' => 'Disabled', 'eu' => 'Enabled for European Traffic', 'all' => 'Enabled for All Traffic'];
-$privacyHelp = 'Which visitors get no tracking cookies and a masked address. European traffic is anyone'
-    . ' the location lookup does not place outside Europe.';
+/** The privacy switches, column => [label, what it does]; each takes $privacyChoices. */
+$privacySwitches = [
+    'user_pref_privacy_masking' => ['Shorten IP addresses and browser details', 'Stores 203.0.113.0 in place'
+        . ' of 203.0.113.7, and a conversion\'s browser without its device model or exact version.'],
+    'user_pref_privacy_cookies' => ['No tracking cookies', 'Sets none, whatever the visitor answers.'],
+    'user_pref_privacy_consent' => ['Ask for consent first', 'No cookie and no link to other visits until the'
+        . ' visitor says yes. Destinations are sent nothing about them.'],
+];
+$privacyHelp = 'European traffic is anyone the location lookup does not place outside Europe.';
 $sameIpChoices = ['0' => 'Off: only a subid or a cookie finds the click', '1' => 'On: guess the click from the IP address'];
 $fastPostbackChoices = ['0' => 'After its conversion is recorded', '1' => 'At once, and record it right after'];
 $fastPostbackHelp = 'At once: a network\'s postback (pb.php, gpb.php) is checked, kept and answered, then recorded. A server that'
@@ -515,9 +526,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			if (!array_key_exists((string)($_POST['user_bid'] ?? ''), $bidChoices)) {
 				$error['user_bid'] = 'You must select your cost data preference.';
 			}
-			if (!array_key_exists((string)($_POST['user_pref_privacy'] ?? ''), $privacyChoices)) {
-				$error['user_pref_privacy'] = 'You must select your privacy setting.';
-			}
+            // A page opened before 1.9.83 posts the one setting, which sets every switch.
+            $privacyFields = array_intersect_key($_POST, $privacySwitches) === []
+                ? ['user_pref_privacy']
+                : array_keys($privacySwitches);
+            $postedPrivacy = [];
+            foreach ($privacyFields as $privacyField) {
+                $postedPrivacy[$privacyField] = $_POST[$privacyField] ?? null;
+                if (!in_array($postedPrivacy[$privacyField], \Prosper202\Http\PrivacySetting::SETTINGS, true)) {
+                    $error[$privacyField] = 'You must select your privacy setting.';
+                }
+            }
 			if (!array_key_exists((string)($_POST['user_pref_same_ip_fallback'] ?? ''), $sameIpChoices)) {
 				$error['user_pref_same_ip_fallback'] = 'Choose whether a pixel may guess the click from the IP address.';
 			}
@@ -555,7 +574,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$mysql['user_pref_ad_settings'] = $db->real_escape_string((string)$_POST['user_pref_ad_settings']);
 				$mysql['user_pref_dynamic_bid'] = $db->real_escape_string((string)$_POST['user_bid']);
 				$mysql['user_tracking_domain'] = $db->real_escape_string(trim((string)($_POST['user_tracking_domain'] ?? '')));
-				$mysql['user_pref_privacy'] = $db->real_escape_string((string)$_POST['user_pref_privacy']);
 
 				// cache_time is written only when the form sends it. No form
 				// on this page has sent user_cached_reports for several
@@ -573,7 +591,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					'user_pref_cloak_referer' => (string)$_POST['cloak_referer'],
 					'user_pref_dynamic_bid' => (int)$_POST['user_bid'],
 					'user_pref_ad_settings' => (string)$_POST['user_pref_ad_settings'],
-					'user_pref_privacy' => (string)$_POST['user_pref_privacy'],
+                    ...\Prosper202\Http\PrivacySwitches::uniform('disabled')->changedBy($postedPrivacy)->columns(),
 					'user_pref_same_ip_fallback' => (string)$_POST['user_pref_same_ip_fallback'] === '1' ? 1 : 0,
 				];
                 if ($clickIdParams !== null) {
@@ -725,7 +743,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			$pageFlashes[] = ['kind' => 'bad', 'text' => $consentRefused];
 		}
 		$profileErrors = $error;
-		foreach (['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain'] as $profileField) {
+		foreach (['user_email', 'user_timezone', 'user_keyword_searched_or_bidded', 'user_bid', 'user_referer', ...array_keys($privacySwitches), 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain'] as $profileField) {
 			if (isset($_POST[$profileField])) {
 				$profileForm[$profileField] = (string)$_POST[$profileField];
 			}
@@ -779,6 +797,56 @@ if (isset($_POST['update_consent_banner'])) {
             $pageFlashes[] = [
                 'kind' => 'bad',
                 'text' => 'Your consent settings could not be saved, and nothing changed; try again.',
+            ];
+        }
+    }
+}
+
+// ─── How long this account's data is kept (AccountRetention) ───
+/** @var array<string, string> column => sentence, for the retention form */
+$retentionErrors = [];
+/** @var array<string, string> what the person typed, shown again after a refused save */
+$retentionForm = [];
+if (isset($_POST['update_retention'])) {
+    if (!AUTH::check_csrf_token()) {
+        p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
+        p202_account_redirect('202-account/account.php#retention');
+    }
+    foreach ($accountShownColumns['retention'] as $retentionColumn) {
+        $retentionPosted = $_POST[$retentionColumn] ?? null;
+        if (!is_string($retentionPosted)) {
+            $retentionErrors[$retentionColumn] = 'This field was not sent; reload the page and try again.';
+            continue;
+        }
+        $retentionForm[$retentionColumn] = trim($retentionPosted);
+    }
+    $retentionClean = [];
+    if ($retentionErrors === []) {
+        [$retentionClean, $retentionErrors] = \Prosper202\User\PreferenceRules::validate(
+            $retentionForm,
+            \Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES
+        );
+    }
+    if ($retentionErrors === []) {
+        $user_row = array_merge(
+            $user_row,
+            $accountRequireShown('retention', (int) $_SESSION['user_id'], '202-account/account.php#retention')
+        );
+        try {
+            p202_account_save_preferences(
+                new \Prosper202\Database\Connection($db),
+                (int) $_SESSION['user_id'],
+                $retentionClean
+            );
+            p202_account_flash('ok', array_sum($retentionClean) > 0
+                ? 'Saved. Records past these limits are deleted from the next hour on.'
+                : 'Saved. Nothing is deleted by age.');
+            p202_account_redirect('202-account/account.php#retention');
+        } catch (Throwable $retentionFailed) {
+            error_log('account.php: the retention windows were not saved: ' . $retentionFailed->getMessage());
+            $pageFlashes[] = [
+                'kind' => 'bad',
+                'text' => 'These limits could not be saved, and nothing changed; try again.',
             ];
         }
     }
@@ -1198,8 +1266,19 @@ $consentValue = static function (string $column) use ($consentForm, $user_row, $
     if ($column === 'user_pref_consent_tools') {
         return $consentStored->readsTools ? '1' : '0';
     }
+    if ($column === \Prosper202\Consent\Signals\SignalPolicy::COLUMN) {
+        return \Prosper202\Consent\Signals\SignalPolicy::fromRow($user_row);
+    }
+    if ($column === \Prosper202\Identity\VisitorCookieLifetime::COLUMN) {
+        return (string) \Prosper202\Identity\VisitorCookieLifetime::fromStored($user_row[$column] ?? null);
+    }
     return (string) ($user_row[$column] ?? '');
 };
+$consentSignalChoices = [
+    'restricted' => 'For visitors I must ask: their yes or no decides',
+    'all' => 'For everyone: Europe opts in, US states opt out',
+    'off' => 'Off: clicks ignore consent cookies',
+];
 $consentBannerChoices = [
     '1' => 'On: ask visitors who must be asked',
     '0' => 'Off: my site asks with its own tool, or no one is asked',
@@ -1207,6 +1286,14 @@ $consentBannerChoices = [
 $consentToolChoices = [
     '1' => 'On: read IAB TCF and Google Consent Mode',
     '0' => 'Off: only p202.consent() calls count',
+];
+/** Each retention window, column => [label, what it does]. */
+$retentionFields = [
+    'user_retention_clicks_days' => ['Clicks', 'Deletes a click and its row in every report.'],
+    'user_retention_conversions_days' => ['Conversions', 'Deletes them with their clicks, so reports for those days empty out. Customers and their revenue in LTV stay.'],
+    'user_retention_ips_days' => ['IP addresses', 'Shortens 203.0.113.7 to 203.0.113.0 and removes a conversion\'s browser details; the click and conversion stay.'],
+    'user_retention_identity_days' => ['Links between visits', 'Forgets which clicks came from one visitor; multi-touch reports keep what they have already credited.'],
+    'user_retention_deliveries_days' => ['Webhook deliveries', 'Deletes the record of delivered and failed LTV webhooks, with their contents.'],
 ];
 $consentLabels = [
     'user_consent_title' => 'Title',
@@ -1317,7 +1404,8 @@ if (!\Prosper202\Report\AccountZone::isZone($currentTimezone)) {
 	array_unshift($timezoneOptions, $currentTimezone);
 }
 
-$profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
+$profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', ...array_keys($privacySwitches), 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
+$privacyStored = \Prosper202\Http\PrivacySwitches::fromRow($user_row)->columns();
 
 template_top('Personal Settings');
 ?>
@@ -1447,14 +1535,24 @@ echo p202_account_render_flashes($extraFlashes);
 										<div class="form-text">Where a click's referring page is read from.</div>
 										<?php echo p202_account_field_error($profileErrors, 'user_referer'); ?>
 									</div>
-									<div class="col-md-6">
-										<label class="form-label" for="user_pref_privacy">GDPR &amp; privacy</label>
-										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_privacy'); ?>" name="user_pref_privacy" id="user_pref_privacy">
-											<?php echo $renderOptions($privacyChoices, $profileValue('user_pref_privacy', 'user_pref_privacy')); ?>
-										</select>
-										<div class="form-text"><?php echo $e($privacyHelp); ?></div>
-										<?php echo p202_account_field_error($profileErrors, 'user_pref_privacy'); ?>
-									</div>
+                                    <fieldset class="col-12" id="user_pref_privacy">
+                                        <legend class="form-label fs-6">GDPR &amp; privacy</legend>
+                                        <div class="row g-3">
+                                            <?php foreach ($privacySwitches as $privacyColumn => [$privacyLabel, $privacyDoes]) { ?>
+                                                <div class="col-md-4">
+                                                    <label class="form-label" for="<?php echo $e($privacyColumn); ?>"><?php echo $e($privacyLabel); ?></label>
+                                                    <select class="form-select<?php echo p202_account_invalid($profileErrors, $privacyColumn); ?>" name="<?php echo $e($privacyColumn); ?>" id="<?php echo $e($privacyColumn); ?>">
+                                                        <?php echo $renderOptions($privacyChoices, $profileForm[$privacyColumn] ?? $privacyStored[$privacyColumn]); ?>
+                                                    </select>
+                                                    <div class="form-text"><?php echo $e($privacyDoes); ?></div>
+                                                    <?php echo p202_account_field_error($profileErrors, $privacyColumn); ?>
+                                                </div>
+                                            <?php } ?>
+                                        </div>
+                                        <div class="form-text"><?php echo $e($privacyHelp); ?></div>
+                                        <div class="form-text">Your visitors' own page, for your privacy policy: <a href="<?php echo $e(p202TrackingBaseForResponse() . 'tracking202/static/privacy.php'); ?>" target="_blank" rel="noopener"><?php echo $e(p202TrackingBaseForResponse() . 'tracking202/static/privacy.php'); ?></a></div>
+                                        <?php echo p202_account_field_error($profileErrors, 'user_pref_privacy'); ?>
+                                    </fieldset>
 									<div class="col-md-6">
 										<label class="form-label" for="user_pref_same_ip_fallback">Match conversions by IP address</label>
 										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_same_ip_fallback'); ?>" name="user_pref_same_ip_fallback" id="user_pref_same_ip_fallback">
@@ -1534,7 +1632,7 @@ echo p202_account_render_flashes($extraFlashes);
 									revenue and cost; your network, traffic source and campaign names, payouts and the shape of their links;
 									Customer LTV account totals; and which pages and features you use. Never sent: your visitors' or your
 									customers' details. Tracking202 does not share it with third parties.
-									<a href="<?php echo get_absolute_url(); ?>202-account/disclosure.php" target="_blank" rel="noopener">Full details</a>.</span></label>
+									<a href="<?php echo get_absolute_url(); ?>202-account/disclosure.php#usage-data" target="_blank" rel="noopener">Full details</a>.</span></label>
 							</div>
 							<div class="form-check">
 								<input class="form-check-input" type="checkbox" name="email_marketing_consent" id="email_marketing_consent" value="1"<?php echo $emailChecked; ?>>
@@ -1620,11 +1718,44 @@ echo p202_account_render_flashes($extraFlashes);
                                 <?php echo p202_account_field_error($consentErrors, 'user_consent_policy_url'); ?>
                             </div>
                         </div>
-                        <?php $consentWordingErrors = array_intersect_key($consentErrors, $consentLabels) !== []; ?>
+                        <?php $consentWordingErrors = array_intersect_key($consentErrors, $consentLabels + [
+                            'user_pref_consent_signals' => 1, 'user_pref_visitor_cookie_days' => 1,
+                        ]) !== []; ?>
                         <details class="p202-disclosure mb-3" data-p202-remember="account-consent-advanced"
                             <?php echo $consentWordingErrors ? ' open' : ''; ?>>
-                            <summary>Advanced <span class="p202-disclosure__hint">the banner's wording</span></summary>
+                            <summary>Advanced <span class="p202-disclosure__hint">consent cookies, cookie lifetime, the banner's wording</span></summary>
                             <div class="p202-disclosure__body">
+                                <div class="mb-3">
+                                    <label class="form-label" for="user_pref_consent_signals">Read consent cookies on clicks</label>
+                                    <select
+                                        class="form-select<?php
+                                        echo p202_account_invalid($consentErrors, 'user_pref_consent_signals'); ?>"
+                                        name="user_pref_consent_signals" id="user_pref_consent_signals">
+                                        <?php echo $renderOptions(
+                                            $consentSignalChoices,
+                                            $consentValue('user_pref_consent_signals')
+                                        ); ?>
+                                    </select>
+                                    <div class="form-text">
+                                        IAB TCF, GPP and US Privacy, where your tracking domain shares a parent
+                                        domain with your site. "For everyone" also asks every visitor who may be in
+                                        Europe first. Global Privacy Control always counts as a no.
+                                    </div>
+                                    <?php echo p202_account_field_error($consentErrors, 'user_pref_consent_signals'); ?>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label" for="user_pref_visitor_cookie_days">Visitor cookie lifetime, in days</label>
+                                    <input type="number" min="1" step="1"
+                                        max="<?php echo \Prosper202\Identity\VisitorCookieLifetime::MAX_DAYS; ?>"
+                                        class="form-control<?php
+                                        echo p202_account_invalid($consentErrors, 'user_pref_visitor_cookie_days'); ?>"
+                                        name="user_pref_visitor_cookie_days" id="user_pref_visitor_cookie_days"
+                                        value="<?php echo $e($consentValue('user_pref_visitor_cookie_days')); ?>">
+                                    <div class="form-text">
+                                        Starts again on each visit that may set it. 90 by default, at most 395 (13 months).
+                                    </div>
+                                    <?php echo p202_account_field_error($consentErrors, 'user_pref_visitor_cookie_days'); ?>
+                                </div>
                                 <?php foreach ($consentLabels as $consentColumn => $consentLabel) {
                                     [$consentDefault, $consentWidth] =
                                         \Prosper202\Consent\BannerSettings::TEXT_COLUMNS[$consentColumn];
@@ -1668,6 +1799,42 @@ echo p202_account_render_flashes($extraFlashes);
                             <?php echo (int) $consentCounts['withdrawn']; ?> withdrawn.
                         <?php } ?>
                     </p>
+                </div>
+            </section>
+
+            <section class="p202-panel mt-4" id="retention">
+                <div class="p202-panel__head">
+                    <h2 class="p202-panel__title">How long data is kept</h2>
+                    <span class="p202-panel__sub">delete or shorten old records, for your account only</span>
+                </div>
+                <div class="p202-panel__body">
+                    <p class="mb-3">
+                        In days. 0 keeps them. What a limit deletes cannot be brought back.
+                    </p>
+                    <form method="post" action="<?php echo $e(get_absolute_url() . '202-account/account.php#retention'); ?>">
+                        <input type="hidden" name="update_retention" value="1">
+                        <?php echo p202_account_token_field(); ?>
+                        <?php echo p202_account_shown_field('retention', $accountShown('retention', $user_row)); ?>
+                        <?php foreach ($retentionFields as $retentionColumn => [$retentionLabel, $retentionHelp]) { ?>
+                            <div class="mb-3">
+                                <label class="form-label" for="<?php echo $e($retentionColumn); ?>">
+                                    <?php echo $e($retentionLabel); ?>
+                                </label>
+                                <input type="number" min="0" step="1"
+                                    max="<?php echo \Prosper202\Privacy\RetentionWindows::MAX_DAYS; ?>"
+                                    class="form-control<?php echo p202_account_invalid($retentionErrors, $retentionColumn); ?>"
+                                    name="<?php echo $e($retentionColumn); ?>" id="<?php echo $e($retentionColumn); ?>"
+                                    value="<?php echo $e($retentionForm[$retentionColumn] ?? (string) ($user_row[$retentionColumn] ?? '0')); ?>">
+                                <div class="form-text">
+                                    <?php echo $e($retentionHelp); ?>
+                                    At least <?php echo \Prosper202\Privacy\RetentionWindows::SHORTEST[$retentionColumn]; ?>
+                                    day<?php echo \Prosper202\Privacy\RetentionWindows::SHORTEST[$retentionColumn] === 1 ? '' : 's'; ?>.
+                                </div>
+                                <?php echo p202_account_field_error($retentionErrors, $retentionColumn); ?>
+                            </div>
+                        <?php } ?>
+                        <button type="submit" class="btn btn-primary">Save limits</button>
+                    </form>
                 </div>
             </section>
         <?php } ?>
