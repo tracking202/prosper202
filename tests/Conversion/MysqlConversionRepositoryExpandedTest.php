@@ -377,8 +377,8 @@ final class MysqlConversionRepositoryExpandedTest extends TestCase
             [['click_id' => 10]]
         );
         $write->whenQueryContainsReturnRows(
-            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id FROM 202_conversion_logs',
-            [['conv_id' => 5, 'click_id' => 10, 'customer_id' => null, 'deleted' => 0, 'reverses_conv_id' => null]]
+            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id, click_payout FROM 202_conversion_logs',
+            [['conv_id' => 5, 'click_id' => 10, 'customer_id' => null, 'deleted' => 0, 'reverses_conv_id' => null, 'click_payout' => '10.00000']]
         );
 
         $repo->softDelete(5, 1);

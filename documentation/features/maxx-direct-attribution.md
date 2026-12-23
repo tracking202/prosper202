@@ -30,9 +30,34 @@ Refusal clears the page's context, raw click and original-subid cookies. The sim
 
 `conversion.recorded` carries a boolean `data.payload.consent_withheld` derived from the persisted conversion and click refusal state. The conversion stays in Prosper202's ledger and local reports.
 
-A refund, chargeback or other reversal, and any conversion with a negative amount, is not sent as `conversion.recorded`. It stays in Prosper202's ledger and reports.
+A refund, chargeback or other reversal is sent to the paired Maxx webhook alone, as a `conversion.recorded` with a negative `payout`. Every other webhook endpoint reads that event as a new conversion, so none of them is sent one. The payload names the sale it takes back:
 
-Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
+| Field | Value |
+| --- | --- |
+| `transaction_id`, `click_id`, `campaign_id`, `currency` | The sale's, whatever the notice stated |
+| `payout` | Minus what the ledger took back. A refund larger than what is left of its sale carries what was left |
+| `conv_id` | The refund's own conversion, so two partial refunds of the same amount stay two |
+| `reverses_conv_id` | The sale's conversion |
+| `idempotency_key` | `<click_id>:<transaction_id>:refund:<conv_id>`, never the sale's key |
+| `paid_order` | Always `false` |
+
+The refund is queued in the transaction that writes it to the ledger, so one that was not recorded is never sent. If it cannot be queued, it is still recorded and the error log says so. A Maxx service that reads refunds keeps the conversion and takes the money off. One that does not yet answers them as ignored, and they are not sent to it again later.
+
+What is sent, and what is not:
+
+| What happened | Sent to Maxx |
+| --- | --- |
+| Full or partial refund, or chargeback, from a payment notification, a postback or the API | Yes, once each. A repeated notice sends nothing |
+| A refund before its sale | Not until the sale is recorded. A notice of no recorded sale takes nothing back; it counts when it is sent again after the sale |
+| A refund stated in another currency than its sale | In the sale's currency when the ledger recorded it. A payment notification whose currency does not match its sale's is not recorded, so nothing is sent |
+| A sale deleted, or cleared with its subid | Yes, for what it still credited. A person's deletion is not undone |
+| A refund deleted | The refund is not sent if it was still waiting. Maxx cannot add back one it already took off |
+| A goal's conversion withdrawn and restored when goals are evaluated again | No, because the goal can restore it |
+| A revenue upload that changes a sale's amount, and undoing one | No. An upload's rows are never sent to Maxx, and undoing it brings the sale back |
+| A click deleted with its conversions | No |
+| A negative amount that names no sale, or a refund of a sale with no transaction id, of a value carried from before the ledger, or of a sale whose visitor refused consent | No. Maxx has no order to take it off |
+
+Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. For a refund it rechecks the sale as well. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
 
 The delivery to the paired Maxx webhook leaves out `data.payload.ip`, the visitor's IP address, and `data.payload.pixel_type`. Maxx uses neither. The rest of the body is sent as it was queued, and the signature covers the body that is sent. A delivery queued before the upgrade is sent without them too. Other webhook endpoints subscribed to `conversion.recorded` still receive every field.
 

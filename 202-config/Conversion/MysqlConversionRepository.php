@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion;
 
 use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
@@ -989,6 +990,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         }
 
+        if ($reverses !== null && $payable && empty($data['skip_bridge'])) {
+            $this->queueMaxxRefund($userId, (int) $reverses['conv_id'], $convId, -$amountUnits, $convTime);
+        }
+
         if ($clickSideUpdate !== null) {
             $clickSideUpdate($clickId, $payout);
         }
@@ -1020,6 +1025,25 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         return $result;
+    }
+
+    /**
+     * Tell Maxx the ledger took money back (MaxxRefund), in this transaction.
+     * A failure to queue is logged and never undoes the ledger's write.
+     */
+    private function queueMaxxRefund(int $userId, int $saleId, int $convId, int $units, int $at): void
+    {
+        try {
+            $this->conn->withSavepoint(function () use ($userId, $saleId, $convId, $units, $at): void {
+                MaxxRefund::queue($this->conn, $userId, $saleId, $convId, $units, $at);
+            });
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('The refund by conversion ' . $convId . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
+                . $e->getMessage());
+        }
     }
 
     /**
@@ -1203,7 +1227,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         // Landing Page Optimizer bridge: post-commit, NEW conversions only (duplicates and
         // missing clicks never emit). EventBridge swallows its own failures, so a
-        // bridge hiccup never breaks recording. A reversal or a negative amount is never a conversion.
+        // bridge hiccup never breaks recording. A reversal or a negative amount is never a conversion;
+        // Maxx alone is told of a reversal, from the transaction (queueMaxxRefund()).
         if (
             $result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])
             && ($result['reversesConvId'] ?? null) === null && (float) ($result['payout'] ?? 0) >= 0
@@ -1579,7 +1604,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         // Lock the conversion row so concurrent deletes serialize here.
         $convStmt = $this->conn->prepareWrite(
-            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id FROM 202_conversion_logs
+            'SELECT conv_id, click_id, customer_id, deleted, reverses_conv_id, click_payout FROM 202_conversion_logs
              WHERE conv_id = ? AND user_id = ? LIMIT 1 FOR UPDATE'
         );
         $this->conn->bind($convStmt, 'ii', [$id, $userId]);
@@ -1603,6 +1628,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         if ($engineMark === null) {
+            if ($click !== null) {
+                // Nothing for a reversal: it credits nothing.
+                $this->queueMaxxRefund($userId, $id, $id, $this->creditedOf($conv, $userId), time());
+            }
             $stmt = $this->conn->prepareWrite(
                 'UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = ? AND user_id = ?'
             );
@@ -2082,11 +2111,15 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $ledger->ensureManaged($clickId, $userId);
 
             $rowsStmt = $this->conn->prepareWrite(
-                'SELECT conv_id, customer_id FROM 202_conversion_logs
+                'SELECT conv_id, customer_id, click_payout FROM 202_conversion_logs
                  WHERE click_id = ? AND user_id = ? AND deleted = 0 FOR UPDATE'
             );
             $this->conn->bind($rowsStmt, 'ii', [$clickId, $userId]);
             $rows = $this->conn->fetchAll($rowsStmt);
+            // Before any row goes: what a sale still credits is less its live reversals.
+            foreach ($deletingClick ? [] : $rows as $row) {
+                $this->queueMaxxRefund($userId, (int) $row['conv_id'], (int) $row['conv_id'], $this->creditedOf($row, $userId), time());
+            }
 
             $deleted = [];
             foreach ($rows as $row) {

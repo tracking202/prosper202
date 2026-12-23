@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
@@ -305,13 +306,16 @@ final class WebhookDispatcher
         if (!array_key_exists('maxx_paired_conversion', $delivery) || !is_bool($delivery['maxx_paired_conversion'])) {
             throw new \RuntimeException('The conversion delivery has no known Maxx pairing classification');
         }
-        if (!$delivery['maxx_paired_conversion']) {
-            return $delivery['event_name'] === PaidConfirmation::EVENT
-                ? 'paid confirmation suppressed: this webhook is no longer paired with Maxx'
-                : $this->transport($delivery);
-        }
-        $envelope = json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
+        $envelope = json_decode((string) $delivery['payload'], true);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
+        $refundedSale = is_array($payload) ? MaxxRefund::saleOf($payload) : null;
+        if (!$delivery['maxx_paired_conversion']) {
+            return match (true) {
+                $delivery['event_name'] === PaidConfirmation::EVENT => 'paid confirmation suppressed: this webhook is no longer paired with Maxx',
+                $refundedSale !== null => 'refund suppressed: this webhook is no longer paired with Maxx',
+                default => $this->transport($delivery),
+            };
+        }
         if (!is_array($payload)) {
             throw new \RuntimeException('The Maxx conversion delivery has no bridge payload');
         }
@@ -331,7 +335,7 @@ final class WebhookDispatcher
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
             $userId,
-            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload): array|string {
+            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload, $refundedSale): array|string {
                 if ($click === null) {
                     return 'Maxx conversion suppressed: its click is no longer available';
                 }
@@ -339,12 +343,16 @@ final class WebhookDispatcher
                 return ConsentRefusal::whileLocked(
                     $this->conn,
                     $clickId,
-                    function () use ($delivery, $userId, $clickId, $convId, $payload): array|string {
+                    function () use ($delivery, $userId, $clickId, $convId, $payload, $refundedSale): array|string {
                         if (
                             ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
                             || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
+                            || ($refundedSale !== null && ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $refundedSale))
                         ) {
                             return self::CONSENT_WITHHELD;
+                        }
+                        if ($refundedSale !== null && MaxxRefund::undone($this->conn, $userId, $convId)) {
+                            return 'refund suppressed: it was deleted, so its sale credits the money again';
                         }
 
                         $confirmation = $delivery['event_name'] === PaidConfirmation::EVENT;
