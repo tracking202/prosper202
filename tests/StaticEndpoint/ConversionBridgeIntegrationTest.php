@@ -90,7 +90,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
         foreach ([
             '202_aff_campaigns', '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_customers', '202_revenue_events', '202_revenue_line_items',
-            '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_users',
+            '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries', '202_users',
             '202_users_pref', '202_click_consent_refusals',
         ] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
@@ -122,7 +122,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
     private function deliveries(): array
     {
         $rows = [];
-        $res = self::$db->query('SELECT * FROM 202_ltv_webhook_deliveries ORDER BY delivery_id ASC');
+        $res = self::$db->query('SELECT *, endpoint_id AS webhook_id FROM 202_outbox ORDER BY delivery_id ASC');
         if ($res instanceof \mysqli_result) {
             while ($row = $res->fetch_assoc()) {
                 $rows[] = $row;
@@ -292,7 +292,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
         p202RecordConversion(self::$db, $this->log(9502), self::BY_ID, '', true, '10.0', 'TX-ALREADY-LEAN');
         $lean = str_replace(',"pixel_type":3,"ip":"203.0.113.9"', '', $this->deliveries()[0]['payload']);
         self::assertTrue(self::$db->query(
-            "UPDATE 202_ltv_webhook_deliveries SET payload = '" . self::$db->real_escape_string($lean) . "'"
+            "UPDATE 202_outbox SET payload = '" . self::$db->real_escape_string($lean) . "'"
         ));
         self::assertSame(1, self::$db->affected_rows);
 
@@ -406,7 +406,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
         $body = json_decode($queued['payload'], true, 512, JSON_THROW_ON_ERROR);
         unset($body['data']['payload']['consent_withheld']);
         $json = self::$db->real_escape_string(json_encode($body, JSON_THROW_ON_ERROR));
-        self::assertTrue(self::$db->query("UPDATE 202_ltv_webhook_deliveries SET payload = '$json'"
+        self::assertTrue(self::$db->query("UPDATE 202_outbox SET payload = '$json'"
             . ' WHERE user_id = 1 AND delivery_id = ' . (int) $queued['delivery_id']));
         ConsentRefusal::record(self::$conn, 9504, time());
         $sent = 0;
@@ -438,7 +438,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
                 $changed = true;
                 $claimed = $this->deliveries()[0];
                 self::assertSame('pending', $claimed['status']);
-                self::assertGreaterThan(time(), (int) $claimed['next_attempt_at']);
+                self::assertGreaterThan(time(), (int) $claimed['lease_until']);
                 (new MysqlWebhookRepository(self::$conn))->delete(1, $paired);
                 $replacement = $this->subscribeWildcard();
                 $config = self::$db->real_escape_string(json_encode(['webhook_id' => $replacement], JSON_THROW_ON_ERROR));
@@ -491,7 +491,6 @@ final class ConversionBridgeIntegrationTest extends TestCase
             self::$db, $this->log(9507), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
             '', true, '10.0', 'TX-CONSENT-READ-FAILED'
         );
-        $before = $this->deliveries()[0];
         $sent = 0;
         $failure = null;
         self::assertTrue(self::$db->query(
@@ -517,7 +516,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
         $after = $this->deliveries()[0];
         self::assertSame('pending', $after['status']);
         self::assertSame(0, (int) $after['attempts']);
-        self::assertGreaterThan((int) $before['next_attempt_at'], (int) $after['next_attempt_at']);
+        self::assertGreaterThan(time(), (int) $after['lease_until'], 'still claimed: tried again once the lease is over');
         $hook = self::$db->query('SELECT status FROM 202_ltv_webhooks WHERE webhook_id = ' . $webhook);
         self::assertInstanceOf(\mysqli_result::class, $hook);
         self::assertSame('active', $hook->fetch_assoc()['status']);

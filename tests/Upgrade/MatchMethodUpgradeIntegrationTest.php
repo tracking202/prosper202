@@ -355,7 +355,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 $outcome = $receiver->receive($request);
                 self::assertSame(OutcomeKind::DUPLICATE, $outcome->kind, $outcome->message);
             }
-            $deliveries = $db->query("SELECT event_name FROM 202_ltv_webhook_deliveries WHERE user_id=$user ORDER BY delivery_id");
+            $deliveries = $db->query("SELECT event_name FROM 202_outbox WHERE user_id=$user ORDER BY delivery_id");
             self::assertSame(
                 ['conversion.recorded', 'conversion.recorded', 'conversion.paid_confirmed'],
                 array_column($deliveries->fetch_all(MYSQLI_ASSOC), 'event_name')
@@ -367,7 +367,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 '202_click_latest_visits'] as $table) {
                 self::q("DELETE FROM $table WHERE click_id=$click");
             }
-            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_ltv_webhook_deliveries', '202_ltv_webhooks',
+            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_outbox', '202_ltv_webhook_deliveries', '202_ltv_webhooks',
                 '202_aff_campaigns', '202_integration_secrets', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id=$user");
             }

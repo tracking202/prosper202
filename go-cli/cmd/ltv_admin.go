@@ -335,8 +335,9 @@ var ltvWebhooksDeliveriesCmd = &cobra.Command{
 var ltvWebhooksReviveCmd = &cobra.Command{
 	Use:   "revive <webhook-id>",
 	Short: "Reactivate a dead webhook and send what it missed in the last 7 days",
-	Long: "A webhook is marked dead when one delivery fails 6 times (about an hour of retries); while it\n" +
-		"is dead its deliveries are held, never tried. Reviving keeps its id, URL and secret (the Landing\n" +
+	Long: "A webhook is marked dead when one delivery fails 21 times (about three days of\n" +
+		"retries), and disabled when its receiver answers 410; until it is revived its deliveries are\n" +
+		"held, never tried. Reviving keeps its id, URL and secret (the Landing\n" +
 		"Page Optimizer's pairing goes on without pairing again). Every delivery it did not deliver from\n" +
 		"the last 7 days is sent, oldest first, each with its own X-P202-Delivery: again for the failed and\n" +
 		"held ones, and the ones still pending with their failure count back at 0; a delivered one never\n" +

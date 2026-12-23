@@ -165,7 +165,7 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         self::assertStringNotContainsString('>Connected<', $card);
         self::assertStringContainsString(
             'alert-danger p202-flash" role="status"><i class="bi bi-x-circle"></i><div class="p202-flash__body">'
-                . self::NOT_RECEIVING . ' was stopped after a delivery to it failed 6 times.'
+                . self::NOT_RECEIVING . ' was stopped after a delivery to it failed 21 times.'
                 . ' Fix the endpoint, then revive the webhook in LTV Settings.</div>',
             self::decoded($card)
         );
@@ -203,7 +203,7 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         self::hook('disabled');
         $card = self::card();
         self::assertStringContainsString('p202-pill p202-pill--bad">Not receiving events<', $card);
-        $off = self::NOT_RECEIVING . ' is switched off. ' . self::PAIR_AGAIN;
+        $off = self::NOT_RECEIVING . ' is switched off: its address answered that it is gone (410). ' . self::PAIR_AGAIN;
         self::assertStringContainsString($off, self::decoded($card));
     }
 

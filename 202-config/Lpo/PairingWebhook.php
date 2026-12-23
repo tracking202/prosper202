@@ -19,7 +19,7 @@ final class PairingWebhook
     public const RECEIVING = 'receiving';
     /** A delivery failed MAX_ATTEMPTS times and the webhook was stopped. */
     public const DEAD = 'dead';
-    /** The webhook is neither active nor dead (`disabled`). */
+    /** The webhook's receiver answered 410 (`disabled`). */
     public const OFF = 'off';
     /** No webhook of this account has the id the pairing names. */
     public const GONE = 'gone';
@@ -71,7 +71,7 @@ final class PairingWebhook
             self::DEAD => ['bad', $notReceiving . ' was stopped after a delivery to it failed '
                 . MysqlWebhookRepository::MAX_ATTEMPTS . ' times.'
                 . ' Fix the endpoint, then revive the webhook in LTV Settings.'],
-            self::OFF => ['bad', $notReceiving . ' is switched off.' . $pairAgain],
+            self::OFF => ['bad', $notReceiving . ' is switched off: its address answered that it is gone (410).' . $pairAgain],
             self::GONE => ['bad', $notReceiving . ' no longer exists on this install.' . $pairAgain],
             self::UNNAMED => ['warn', 'This install\'s pairing record names no webhook, so whether the optimizer'
                 . ' receives events cannot be told.' . $pairAgain],

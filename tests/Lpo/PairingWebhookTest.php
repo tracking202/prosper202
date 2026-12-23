@@ -38,7 +38,7 @@ final class PairingWebhookTest extends TestCase
         self::assertSame('bad', $kind);
         self::assertSame(
             'The optimizer is not receiving events: its webhook (#12) was stopped after a delivery to it failed'
-                . ' 6 times. Fix the endpoint, then revive the webhook in LTV Settings.',
+                . ' 21 times. Fix the endpoint, then revive the webhook in LTV Settings.',
             $text
         );
     }

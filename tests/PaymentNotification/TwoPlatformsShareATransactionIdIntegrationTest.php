@@ -278,7 +278,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
 
     private function deliveries(int $account = self::ACCOUNT): array
     {
-        return self::requireScratch()->query('SELECT webhook_id, event_name, payload FROM 202_ltv_webhook_deliveries
+        return self::requireScratch()->query('SELECT endpoint_id AS webhook_id, event_name, payload FROM 202_outbox
             WHERE user_id=' . $account . ' ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC);
     }
 
@@ -379,7 +379,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
     public static function confirmationWriteFailures(): iterable
     {
         yield 'the confirmation delivery fails' => [
-            'INSERT', '202_ltv_webhook_deliveries', "NEW.event_name = 'conversion.paid_confirmed'", true,
+            'INSERT', '202_outbox', "NEW.event_name = 'conversion.paid_confirmed'", true,
         ];
         yield 'the queued state update fails after the delivery insert' => [
             'UPDATE', '202_conversion_logs', 'NEW.maxx_paid_confirmed = 1 AND OLD.maxx_paid_confirmed = 2', true,
@@ -503,7 +503,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
             foreach (self::CLICK_TABLES as $table) {
                 self::q("DELETE FROM $table WHERE click_id=" . self::SHARED_CLICK);
             }
-            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_provider_payment_aliases', '202_ltv_webhook_deliveries',
+            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_provider_payment_aliases', '202_outbox', '202_ltv_webhook_deliveries',
                 '202_ltv_webhooks', '202_aff_campaigns', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id=" . self::SHARED_ACCOUNT);
             }
@@ -785,7 +785,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
     {
         $clicks = self::CLICK . ', ' . self::SECOND_CLICK;
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id IN ($clicks))");
-        self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id=' . self::ACCOUNT);
+        self::q('DELETE FROM 202_outbox WHERE user_id=' . self::ACCOUNT);
         self::q('DELETE FROM 202_ltv_webhooks WHERE user_id=' . self::ACCOUNT);
         self::q('DELETE FROM 202_currency_changes WHERE user_id=' . self::ACCOUNT);
         self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL, user_account_currency='USD' WHERE user_id=" . self::ACCOUNT);

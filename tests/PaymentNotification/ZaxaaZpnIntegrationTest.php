@@ -409,7 +409,7 @@ final class ZaxaaZpnIntegrationTest extends TestCase
             $done = (new HeldReplay($db))->replay($user, 'zaxaa');
             self::assertSame(1, $done['recorded'], $done['first_refusal']);
             self::assertSame('47.00000', self::conversions()[0]['click_payout']);
-            $events = $db->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            $events = $db->query("SELECT event_name, payload FROM 202_outbox WHERE endpoint_id=$webhook")->fetch_all(MYSQLI_ASSOC);
             self::assertSame(['conversion.recorded'], array_column($events, 'event_name'));
             $sale = json_decode($events[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
             self::assertSame($unique && !$legacy, $sale['paid_order']);
@@ -417,7 +417,7 @@ final class ZaxaaZpnIntegrationTest extends TestCase
             self::key(self::SHARING, null);
             self::q("UPDATE 202_users_pref SET user_account_currency='USD' WHERE user_id=$user");
             self::q("DELETE FROM $heldRows");
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$webhook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
         }
     }

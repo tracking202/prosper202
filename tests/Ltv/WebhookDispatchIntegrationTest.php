@@ -7,6 +7,8 @@ namespace Tests\Ltv;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Delivery\Outbox;
+use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\WebhookDispatcher;
 
@@ -75,7 +77,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::$receiver = null;
         if (self::$db !== null) {
             self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
-            self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+            self::$db->query('TRUNCATE TABLE 202_outbox');
             self::$db->close();
             self::$db = null;
         }
@@ -87,7 +89,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
         }
         self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
-        self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+        self::$db->query('TRUNCATE TABLE 202_outbox');
         self::receiver()->forget();
         $log = tempnam(sys_get_temp_dir(), 'p202-ltv-dispatch-log');
         self::assertIsString($log);
@@ -160,7 +162,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
     /** @return list<array<string, string|null>> */
     private static function deliveries(): array
     {
-        $result = self::$db->query('SELECT * FROM 202_ltv_webhook_deliveries ORDER BY delivery_id');
+        $result = self::$db->query('SELECT *, endpoint_id AS webhook_id FROM 202_outbox ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
 
         return $result->fetch_all(MYSQLI_ASSOC);
@@ -243,8 +245,8 @@ final class WebhookDispatchIntegrationTest extends TestCase
         );
         self::assertStringNotContainsString('revenue_event_id', $logged, 'ids and the status only, never the payload');
         $retryAt = (int) $row['next_attempt_at'];
-        self::assertGreaterThanOrEqual($before + 120, $retryAt, 'the first retry is 2 minutes on');
-        self::assertLessThanOrEqual(time() + 120, $retryAt);
+        self::assertGreaterThanOrEqual($before + 48, $retryAt, 'the first retry is about a minute on');
+        self::assertLessThanOrEqual(time() + 60, $retryAt);
         $api = self::repo()->deliveries(self::USER, (int) $row['webhook_id'], 25);
         self::assertSame('503', (string) $api[0]['last_status_code'], 'the log the API serves has it');
         self::assertSame((string) $retryAt, (string) $api[0]['next_attempt_at']);
@@ -254,7 +256,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::assertFalse(WebhookDispatcher::didWork($early), 'not before its retry is due');
         self::assertCount(1, self::receiver()->requests());
 
-        self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = ' . (time() - 1));
+        self::q('UPDATE 202_outbox SET next_attempt_at = ' . (time() - 1));
         $retry = self::dispatch();
         self::assertSame(1, $retry['delivered'], WebhookDispatcher::summary($retry));
         [$row] = self::deliveries();
@@ -317,7 +319,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
     {
         $hook = self::hook(LocalWebhookReceiver::url(500));
         self::queue();
-        self::q('UPDATE 202_ltv_webhook_deliveries SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1));
+        self::q('UPDATE 202_outbox SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1));
 
         $report = self::dispatch();
 
@@ -434,7 +436,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
 
     /**
      * A webhook disabled or dead after its deliveries were queued is sent
-     * nothing; each delivery records why and is retried as before, and the
+     * nothing; each delivery is held with the reason, never tried, and the
      * deliveries of other webhooks go on.
      */
     public function testAWebhookNoLongerActiveIsSentNothing(): void
@@ -447,12 +449,103 @@ final class WebhookDispatchIntegrationTest extends TestCase
 
         $report = self::dispatch();
 
-        self::assertSame(1, $report['failed'], WebhookDispatcher::summary($report));
+        self::assertSame(1, $report['held'], WebhookDispatcher::summary($report));
         self::assertSame(1, $report['delivered']);
         [$row] = self::deliveries();
-        self::assertSame('pending/1', $row['status'] . '/' . $row['attempts']);
-        self::assertSame('endpoint not active', $row['last_response_body']);
+        self::assertSame('failed/0', $row['status'] . '/' . $row['attempts']);
+        self::assertSame(MysqlWebhookRepository::OFF_REASON, $row['last_response_body']);
         self::assertCount(1, self::receiver()->requests());
+    }
+
+    /** 410: the receiver is gone for good. */
+    public function testAGoneReceiverSwitchesItsWebhookOffAtOnceAndARevivalSendsWhatItMissed(): void
+    {
+        $hook = self::hook(LocalWebhookReceiver::url(200));
+        self::queue(2);
+        $answer = [false, 410, 'gone'];
+        $sent = 0;
+        $send = static function () use (&$answer, &$sent): array {
+            $sent++;
+
+            return $answer;
+        };
+
+        $report = self::dispatch($send);
+        self::assertSame(1, $report['failed'], WebhookDispatcher::summary($report));
+        self::assertSame(1, $sent, 'and the webhook\'s other delivery is not tried');
+        self::assertSame('disabled', self::repo()->get(self::USER, $hook['webhookId'])['status']);
+        self::dispatch($send);
+        self::assertSame(1, $sent);
+        self::assertSame(
+            ['failed/1/410', 'failed/0/'],
+            array_map(static fn (array $r): string => $r['status'] . '/' . $r['attempts'] . '/' . $r['last_status_code'], self::deliveries())
+        );
+        self::assertSame(0, self::repo()->enqueue(self::USER, 'revenue.recorded', ['n' => 1]), 'nothing more is queued for it');
+
+        self::repo()->revive(self::USER, $hook['webhookId'], true, time());
+        $answer = [true, 200, 'ok'];
+        self::assertSame(2, self::dispatch($send)['delivered']);
+        self::assertSame('active', self::repo()->get(self::USER, $hook['webhookId'])['status']);
+    }
+
+    /** A Retry-After is waited out, by the delivery and by the run. */
+    public function testARetryAfterIsHonouredUpToTheLongestWait(): void
+    {
+        self::hook(LocalWebhookReceiver::url(200));
+        self::queue(2);
+        $sent = 0;
+        $before = time();
+        $report = self::dispatch(static function () use (&$sent): array {
+            $sent++;
+
+            return [false, 429, 'slow down', 86400 * 30];
+        });
+
+        self::assertSame(1, $sent, 'the webhook asked for a pause');
+        self::assertSame([1, 1], [$report['failed'], $report['deferred']]);
+        [$tried, $untried] = self::deliveries();
+        self::assertGreaterThanOrEqual($before + RetryPolicy::LONGEST_WAIT, (int) $tried['next_attempt_at']);
+        self::assertLessThanOrEqual(time() + RetryPolicy::LONGEST_WAIT, (int) $tried['next_attempt_at']);
+        self::assertSame('pending/0', $untried['status'] . '/' . $untried['attempts']);
+    }
+
+    /** A worker that died holds its row for the lease and no longer. */
+    public function testARowIsLeasedAndDueAgainWhenItsWorkerDied(): void
+    {
+        self::hook(LocalWebhookReceiver::url(200));
+        self::queue();
+        $id = (int) self::deliveries()[0]['delivery_id'];
+        $outbox = new Outbox(self::conn());
+        $first = $outbox->claim(self::USER, $id, time() - Outbox::LEASE_SECONDS - 1);
+        self::assertNull($first, 'not due yet at that time');
+        self::q('UPDATE 202_outbox SET next_attempt_at = 1');
+        $first = $outbox->claim(self::USER, $id, time() - Outbox::LEASE_SECONDS - 1);
+        self::assertIsInt($first);
+        $second = $outbox->claim(self::USER, $id, time());
+        self::assertIsInt($second);
+        self::assertNull($outbox->tried(self::USER, $id, $first, 1, 500, 'late', null, time()), 'the replaced claim records nothing');
+        self::assertFalse(WebhookDispatcher::didWork(self::dispatch()), 'leased');
+        self::assertSame(['pending', '0'], [self::deliveries()[0]['status'], self::deliveries()[0]['attempts']]);
+        $outbox->delivered(self::USER, $id, 200, 'ok', time());
+        self::assertSame(['delivered', '0'], [self::deliveries()[0]['status'], self::deliveries()[0]['lease_until']]);
+        self::assertFalse($outbox->replay(self::USER, Outbox::WEBHOOK, $id, time()), 'a delivered one is not sent again');
+    }
+
+    public function testAReplayIsTheSameMessageOfTheAccountAlone(): void
+    {
+        self::hook(LocalWebhookReceiver::url(200));
+        self::queue();
+        [$row] = self::deliveries();
+        $id = (int) $row['delivery_id'];
+        self::q("UPDATE 202_outbox SET status = 'failed', attempts = 21, created_at = 5, next_attempt_at = 5");
+        $outbox = new Outbox(self::conn());
+
+        self::assertFalse($outbox->replay(self::OTHER, Outbox::WEBHOOK, $id, time()));
+        self::assertTrue($outbox->replay(self::USER, Outbox::WEBHOOK, $id, time()));
+        self::assertFalse($outbox->replay(self::USER, Outbox::WEBHOOK, $id, time()), 'already waiting');
+        self::assertSame(1, self::dispatch()['delivered'], 'queued long ago, asked for now: not expired');
+        self::assertSame($row['message_id'], self::receiver()->requests()[0]['webhook_id']);
+        self::assertCount(1, self::deliveries());
     }
 
     /**
@@ -616,15 +709,16 @@ final class WebhookDispatchIntegrationTest extends TestCase
     }
 
     /**
-     * The run's first statement (expireUnsent()) takes delivery 1 and waits
-     * for 2, which another session holds and then asks for 1: InnoDB rolls
-     * the run's statement back (1213), and the run tries it again and goes on.
+     * The run's hold of delivery 1 takes it and waits for its webhook, which
+     * another session holds and then asks for 1: InnoDB rolls the run's
+     * statement back (1213), and the run tries it again and goes on.
      */
     public function testARunWhoseStatementIsADeadlockVictimGoesOn(): void
     {
         self::hook(LocalWebhookReceiver::url(200));
         self::queue(22);
-        self::q("UPDATE 202_ltv_webhook_deliveries SET status = 'delivered', attempts = 1 WHERE delivery_id > 2");
+        self::q("UPDATE 202_outbox SET status = 'delivered', attempts = 1 WHERE delivery_id > 1");
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead'");
 
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/deadlock-holder.php', '22'],
@@ -643,8 +737,8 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::assertSame('committed', $held);
         // The holder committed, so the deadlock's victim was the run's statement.
         self::assertGreaterThan($deadlocksBefore, self::deadlocks(), 'no deadlock happened, so no retry was exercised');
-        self::assertSame(2, $report['delivered'], json_encode($report) . ' ' . (string) @file_get_contents($this->log));
-        self::assertCount(2, self::receiver()->requests());
+        self::assertSame(1, $report['held'], json_encode($report) . ' ' . (string) @file_get_contents($this->log));
+        self::assertCount(0, self::receiver()->requests());
     }
 
     /**
@@ -658,11 +752,11 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::queue(3);
         [$old, $recent, $claimed] = self::deliveries();
         $weekAgo = time() - WebhookDispatcher::MAX_AGE_SECONDS;
-        self::q("UPDATE 202_ltv_webhook_deliveries SET created_at = $weekAgo - 60, next_attempt_at = $weekAgo - 60"
+        self::q("UPDATE 202_outbox SET created_at = $weekAgo - 60, next_attempt_at = $weekAgo - 60"
             . " WHERE delivery_id = {$old['delivery_id']}");
-        self::q("UPDATE 202_ltv_webhook_deliveries SET created_at = $weekAgo + 3600, next_attempt_at = $weekAgo + 3600"
+        self::q("UPDATE 202_outbox SET created_at = $weekAgo + 3600, next_attempt_at = $weekAgo + 3600"
             . " WHERE delivery_id = {$recent['delivery_id']}");
-        self::q("UPDATE 202_ltv_webhook_deliveries SET created_at = $weekAgo - 60, next_attempt_at = " . (time() + 300)
+        self::q("UPDATE 202_outbox SET created_at = $weekAgo - 60, next_attempt_at = " . (time() + 300)
             . " WHERE delivery_id = {$claimed['delivery_id']}");
 
         $report = self::dispatch();
@@ -691,9 +785,9 @@ final class WebhookDispatchIntegrationTest extends TestCase
     {
         $hook = self::hook(LocalWebhookReceiver::url(200));
         $old = time() - WebhookDispatcher::MAX_AGE_SECONDS - 86400 * 90;
-        self::q('INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, attempts,'
+        self::q('INSERT INTO 202_outbox (channel, message_id, endpoint_id, user_id, event_name, payload, status, attempts,'
             . ' next_attempt_at, created_at, updated_at)'
-            . ' SELECT ' . $hook['webhookId'] . ', ' . self::USER
+            . " SELECT 'webhook', CONCAT('msg_', seq), " . $hook['webhookId'] . ', ' . self::USER
             . ", 'revenue.recorded', '{}', 'pending', 0, $old + seq, $old + seq, $old"
             . ' FROM (SELECT a.n * 100 + b.n * 10 + c.n AS seq FROM'
             . ' (SELECT 0 n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6'

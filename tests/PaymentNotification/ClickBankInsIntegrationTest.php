@@ -494,8 +494,8 @@ final class ClickBankInsIntegrationTest extends TestCase
                     'receipt' => $receipt, 'transactionTime' => self::stated($at),
                 ], self::FIRST_KEY));
             }
-            $events = self::requireScratch()->query("SELECT payload FROM 202_ltv_webhook_deliveries
-                WHERE webhook_id=$hook ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
+            $events = self::requireScratch()->query("SELECT payload FROM 202_outbox
+                WHERE endpoint_id=$hook ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
             self::assertCount(2, $events);
             foreach ($events as $i => $event) {
                 $sale = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
@@ -505,7 +505,7 @@ final class ClickBankInsIntegrationTest extends TestCase
             }
         } finally {
             self::q("DELETE FROM 202_currency_changes WHERE user_id=$user AND changed_at=" . ($time - 240));
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$hook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");
         }
     }
@@ -535,8 +535,8 @@ final class ClickBankInsIntegrationTest extends TestCase
                 self::assertSame('duplicate', $postback()['reason']);
             }
             self::assertCount(2, self::conversions());
-            $events = self::requireScratch()->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries
-                WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            $events = self::requireScratch()->query("SELECT event_name, payload FROM 202_outbox
+                WHERE endpoint_id=$webhook")->fetch_all(MYSQLI_ASSOC);
             self::assertSame(['conversion.recorded', 'conversion.recorded'], array_column($events, 'event_name'));
             foreach ($events as $event) {
                 $sale = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
@@ -544,7 +544,7 @@ final class ClickBankInsIntegrationTest extends TestCase
                 self::assertFalse($sale['paid_order']);
             }
         } finally {
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$webhook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
             self::q("UPDATE 202_users_pref SET lpo_status=DEFAULT, lpo_bridge_config=DEFAULT WHERE user_id=$user");
         }
@@ -1326,7 +1326,7 @@ final class ClickBankInsIntegrationTest extends TestCase
                 self::assertOutcome(OutcomeKind::CONFLICT, 409, $this->post([], self::FIRST_KEY));
             } else {
                 self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
-                $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
+                $paid = $db->query("SELECT payload FROM 202_outbox WHERE endpoint_id=$hook
                     AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
                 self::assertCount(1, $paid);
                 self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
@@ -1358,7 +1358,7 @@ final class ClickBankInsIntegrationTest extends TestCase
             });
             self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
         } finally {
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$hook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");
             self::q("UPDATE 202_users_pref SET lpo_status=DEFAULT, lpo_bridge_config=DEFAULT WHERE user_id=$user");
         }

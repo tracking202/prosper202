@@ -200,7 +200,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $this->log = (string) tempnam(sys_get_temp_dir(), 'p202-alerts-log-');
         $this->savedLog = ini_get('error_log');
         ini_set('error_log', $this->log);
-        $tables = ['202_alert_state', '202_alert_log', '202_ltv_webhook_deliveries', '202_alert_settings'];
+        $tables = ['202_alert_state', '202_alert_log', '202_outbox', '202_ltv_webhook_deliveries', '202_alert_settings'];
         foreach ($tables as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USERS . ')');
         }
@@ -810,7 +810,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     /** @return list<array<string, mixed>> */
     private static function deliveries(): array
     {
-        $result = self::$db->query('SELECT user_id, event_name, payload FROM 202_ltv_webhook_deliveries'
+        $result = self::$db->query('SELECT user_id, event_name, payload FROM 202_outbox'
             . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
 
@@ -859,7 +859,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     {
         $users = self::USERS;
         foreach (
-            ['202_alert_state', '202_alert_log', '202_alert_settings', '202_ltv_webhook_deliveries',
+            ['202_alert_state', '202_alert_log', '202_alert_settings', '202_outbox', '202_ltv_webhook_deliveries',
             '202_ltv_webhooks', '202_conversion_logs', '202_dataengine', '202_aff_campaigns', '202_users_pref',
             '202_users'] as $table
         ) {

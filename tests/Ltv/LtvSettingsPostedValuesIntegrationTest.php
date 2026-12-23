@@ -45,7 +45,7 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
     private const DEAD_HOOK_IS = 'webhook_id = ' . self::DEAD_HOOK . ' AND status = ';
 
     private const LTV_TABLES = [
-        '202_ltv_webhook_deliveries', '202_ltv_webhooks', '202_customer_fields', '202_ltv_integrations',
+        '202_outbox', '202_ltv_webhook_deliveries', '202_ltv_webhooks', '202_customer_fields', '202_ltv_integrations',
     ];
 
     private static string $sessions = '';
@@ -327,8 +327,8 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
             96103 => 'blocked: ' . str_repeat('x', 300) . 'END-OF-REASON',
         ];
         foreach ($answers as $id => $answer) {
-            self::row('202_ltv_webhook_deliveries', [
-                'delivery_id' => $id, 'webhook_id' => self::HOOK, 'user_id' => self::USER,
+            self::row('202_outbox', [
+                'delivery_id' => $id, 'channel' => 'webhook', 'message_id' => 'msg_' . $id, 'endpoint_id' => self::HOOK, 'user_id' => self::USER,
                 'event_name' => 'revenue.recorded', 'payload' => '{}', 'status' => 'failed', 'attempts' => 6,
                 'next_attempt_at' => 0, 'last_status_code' => $id === 96102 ? 401 : null,
                 'last_response_body' => $answer, 'created_at' => $t, 'updated_at' => $t,
