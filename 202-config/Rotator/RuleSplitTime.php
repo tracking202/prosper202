@@ -101,13 +101,16 @@ final class RuleSplitTime
         if (Criterion::matchesEveryone($values)) {
             return [Criterion::EVERYONE];
         }
-
-        return match ($type) {
+        $values = array_unique(match ($type) {
             'ip' => Criterion::values(IpCriterion::normalize($value)['value']),
-            'country' => array_values(array_unique(array_map(static fn (string $v): string => Criterion::countryCode($v) ?? $v, $values))),
-            'device' => array_values(array_unique(array_map(strtolower(...), $values))),
+            'country' => array_map(static fn (string $v): string => Criterion::countryCode($v) ?? $v, $values),
+            'device', 'eu', 'fraud', 'visitor' => array_map(strtolower(...), $values),
             default => $values,
-        };
+        });
+        // Any one of them matches, in whatever order.
+        sort($values, SORT_STRING);
+
+        return $values;
     }
 
     /**

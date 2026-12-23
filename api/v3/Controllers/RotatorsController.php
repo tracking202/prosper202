@@ -294,7 +294,7 @@ class RotatorsController
                 $this->lockRotator($id);
                 $plan = $this->planRuleSet($id, $sent, static function (): void {
                 });
-                $this->writeRuleSet($id, $plan);
+                $this->markSplitSet($id, ...$this->writeRuleSet($id, $plan));
 
                 return $id;
             });
@@ -1118,7 +1118,7 @@ class RotatorsController
             if ($planned !== null) {
                 $this->writeFields($rotatorId, $planned);
             }
-            $this->writeRuleSet($rotatorId, $plan);
+            $split = $this->writeRuleSet($rotatorId, $plan);
             // Read back under the lock: once it is let go, a writer waiting on
             // it can write before this answers, and the answer would pair that
             // writer's rules with this set's changes.
@@ -1128,6 +1128,7 @@ class RotatorsController
                 unset($rotator['rules']);
                 $data['rotator'] = $rotator;
             }
+            $this->markSplitSet($rotatorId, ...$split);
 
             return ['data' => $data];
         });
@@ -1214,14 +1215,11 @@ class RotatorsController
                 $this->execute($stmt, 'Failed to update the default');
                 $stmt->close();
             }
-            $this->writeRuleSet($rotatorId, $plan);
+            $split = $this->writeRuleSet($rotatorId, $plan);
+            $after = (array) $this->get($rotatorId)['data'];
+            $this->markSplitSet($rotatorId, ...$split);
 
-            return ['data' => [
-                'rotator_id' => $rotatorId,
-                'before' => $before,
-                'rotator' => (array) $this->get($rotatorId)['data'],
-                'changes' => $plan['changes'],
-            ]];
+            return ['data' => ['rotator_id' => $rotatorId, 'before' => $before, 'rotator' => $after, 'changes' => $plan['changes']]];
         });
 
         return $answer + ['meta' => ['normalized' => $this->rewritten]];
@@ -1666,8 +1664,9 @@ class RotatorsController
      * each new rule is inserted. Run inside the set's transaction.
      *
      * @param array{rules: list<array<string, mixed>>, removed: list<array<string, mixed>>, changes: array<string, mixed>} $plan
+     * @return list<int> the rules whose split it set, for its caller's markSplitSet()
      */
-    private function writeRuleSet(int $rotatorId, array $plan): void
+    private function writeRuleSet(int $rotatorId, array $plan): array
     {
         if ($plan['removed'] !== []) {
             $ids = array_map(static fn (array $rule): int => (int) $rule['id'], $plan['removed']);
@@ -1705,18 +1704,20 @@ class RotatorsController
                 $split[] = (int) $rule['id'];
             }
         }
-        foreach ($split as $ruleId) {
-            $this->markSplitSet($rotatorId, $ruleId);
-        }
+
+        return $split;
     }
 
     /**
-     * Record that a rule's split is set now (RuleSplitTime). The last write of
-     * the transaction, so what is left between the time and the commit is the
-     * commit itself.
+     * Record that the split of these rules is set now (RuleSplitTime). The
+     * last statement of the transaction, after the answer is read back, so
+     * what is left between the time and the commit is the commit itself.
      */
-    private function markSplitSet(int $rotatorId, int $ruleId): void
+    private function markSplitSet(int $rotatorId, int ...$ruleIds): void
     {
+        if ($ruleIds === []) {
+            return;
+        }
         $conn = new Connection($this->db);
         try {
             $stmt = $conn->prepareWrite('UPDATE 202_rotator_rules SET split_set_at = ? WHERE id = ? AND rotator_id = ?');
@@ -1726,8 +1727,12 @@ class RotatorsController
             }
             throw $e;
         }
-        $conn->bind($stmt, 'iii', [time(), $ruleId, $rotatorId]);
-        $conn->executeUpdate($stmt);
+        $now = time();
+        foreach ($ruleIds as $ruleId) {
+            $conn->bind($stmt, 'iii', [$now, $ruleId, $rotatorId]);
+            $conn->execute($stmt);
+        }
+        $stmt->close();
     }
 
     /**
@@ -1858,11 +1863,12 @@ class RotatorsController
             $stmt->close();
             $rule = $this->planRule($rotatorId, $payload, null, $position);
             $ruleId = $this->insertRule($rotatorId, $rule);
-            $this->markSplitSet($rotatorId, $ruleId);
             $this->placeRewritten(count($this->get($rotatorId)['data']['rules']) - 1);
-
             // Read back under the lock, as setRules() does.
-            return $this->get($rotatorId);
+            $answer = $this->get($rotatorId);
+            $this->markSplitSet($rotatorId, $ruleId);
+
+            return $answer;
         });
 
         return $answer + $this->ruleMeta($answer['data']['rules'], $account);
@@ -1939,12 +1945,13 @@ class RotatorsController
             // As a set writes a rule it keeps: an entry sent with its id keeps
             // the id, which its clicks and their report rows name.
             $this->writeKeptEntries($rotatorId, $planned);
+            // Read back under the locks, as setRules() does.
+            $answer = $this->get($rotatorId);
             if (RuleSplitTime::changed($planned, $rule)) {
                 $this->markSplitSet($rotatorId, $ruleId);
             }
 
-            // Read back under the locks, as setRules() does.
-            return $this->get($rotatorId);
+            return $answer;
         });
 
         return $answer + $this->ruleMeta($answer['data']['rules'], $account);

@@ -148,6 +148,9 @@ final class RuleSplitTimeIntegrationTest extends TestCase
         yield 'a device in capitals' => [['type' => 'device', 'value' => 'Mobile'], false];
         yield 'an address in another form' => [['type' => 'ip', 'value' => '2001:DB8::0001, 192.0.2.1'], false];
         yield 'everyone, in small letters' => [['type' => 'country', 'value' => 'all'], false];
+        yield 'the European Union in capitals' => [['type' => 'eu', 'value' => 'TRUE'], false];
+        yield 'fraud in capitals' => [['type' => 'fraud', 'value' => 'True'], false];
+        yield 'the visitor in capitals' => [['type' => 'visitor', 'value' => 'UNIQUE'], false];
     }
 
     /**
@@ -168,6 +171,67 @@ final class RuleSplitTimeIntegrationTest extends TestCase
                     ? self::assertEqualsWithDelta(time(), self::setAt($t), 30, $name)
                     : self::assertSame($before, self::setAt($t), $name);
             }
+        }
+    }
+
+    /** Any one of a criterion's values matches, so their order and a repeat say nothing; capitals do where the redirects read them. */
+    public function testTheOrderAndTheSpellingOfACriterionsValues(): void
+    {
+        foreach ([
+            ['country', 'United States(US),Canada(CA)', 'Canada(CA),United States(US)', false],
+            ['c1', 'red,blue', 'blue,red,blue', false],
+            ['eu', 'true,Unknown', 'unknown,TRUE', false],
+            ['fraud', 'false', 'FALSE', false],
+            ['visitor', 'filtered', 'Filtered', false],
+            ['c1', 'red', 'Red', true],
+            ['c1', 'red,blue', 'red', true],
+            ['visitor', 'filtered', 'unique', true],
+        ] as [$type, $stored, $sent, $changes]) {
+            $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+            self::q("UPDATE 202_rotator_rules_criteria SET type = '$type', value = '$stored' WHERE rule_id = {$t['rule']}");
+            $before = self::setAt($t);
+            $rule = self::rule($t);
+            $rule['criteria'][0]['value'] = $sent;
+            self::rotators()->updateRule($t['rotator'], $t['rule'], $rule);
+            $changes
+                ? self::assertEqualsWithDelta(time(), self::setAt($t), 30, "$type $stored to $sent")
+                : self::assertSame($before, self::setAt($t), "$type $stored to $sent");
+        }
+    }
+
+    /**
+     * The time is the last thing written: a click made while a slow save reads
+     * its answer back is still sent by the split before, and must not be
+     * counted for the new one. Every read here ends in a later second.
+     */
+    public function testTheTimeIsTakenAfterTheAnswerIsReadBack(): void
+    {
+        $slow = new class (self::$db, self::USER) extends RotatorsController {
+            public int $readAt = 0;
+
+            public function get(int $id): array
+            {
+                $answer = parent::get($id);
+                usleep(1_100_000);
+                $this->readAt = time();
+
+                return $answer;
+            }
+        };
+        $weights = static fn (array $rule): array => array_replace_recursive($rule, ['redirects' => [['weight' => 20]]]);
+        foreach ([
+            'PUT /rotators/{id}/rules/{ruleId}' => static fn (array $t, array $rule) => $slow->updateRule($t['rotator'], $t['rule'], $rule),
+            'PUT /rotators/{id}/rules' => static fn (array $t, array $rule) => $slow->setRules($t['rotator'], ['rules' => [$rule]], false, static fn (): bool => true),
+            'Setup › Redirector\'s save' => static fn (array $t, array $rule) => $slow->setDefaultAndRules($t['rotator'],
+                ['default_url' => 'https://default.example/', 'rules' => [$rule]], static fn (): bool => true),
+            'POST /rotators/{id}/rules' => static fn (array $t, array $rule) => $slow->createRule($t['rotator'], ['rule_name' => 'added',
+                'criteria' => [['type' => 'country', 'statement' => 'is', 'value' => 'ALL']], 'redirects' => [['redirect_url' => self::A, 'weight' => 100]]]),
+        ] as $name => $write) {
+            $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
+            $write($t, $weights(self::rule($t)));
+            $setAt = (int) self::$db->query("SELECT MAX(split_set_at) FROM 202_rotator_rules WHERE rotator_id = {$t['rotator']}")->fetch_row()[0];
+            self::assertGreaterThan(0, $slow->readAt);
+            self::assertGreaterThanOrEqual($slow->readAt, $setAt, $name);
         }
     }
 

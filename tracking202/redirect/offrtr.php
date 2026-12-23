@@ -172,7 +172,8 @@ foreach ($rule_row as $rule) {
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
 				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+	// Uncached, as in rtr.php: a changed rule takes the next visitor.
+	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql, 0);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $offrtrVisitor)) {
 		$rule_redirects_sql = "SELECT

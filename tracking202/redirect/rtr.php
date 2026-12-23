@@ -141,11 +141,15 @@ $rtrVisitor = p202RotatorVisitor(
 );
 
 foreach ($rule_row as $rule) {
+	// The click's time is from before its rule is read (RuleSplitTime): one
+	// timed after a change to the split was matched and split by it.
+	$rtrSplitReadAt = time();
 	$mysql['rule_id'] = $db->real_escape_string((string)$rule['rule_id']);
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
 				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+	// Uncached, as the destinations below: a changed rule takes the next visitor.
+	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql, 0);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $rtrVisitor)) {
 		$rule_redirects_sql = "SELECT rur.id,
@@ -171,9 +175,6 @@ foreach ($rule_row as $rule) {
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
                     AND lp.user_id = '" . $user_id . "'
 				WHERE rule_id='".$mysql['rule_id']."'"; 
-		// The click's time is from before its split is read (RuleSplitTime): one
-		// timed after a change to the split was split by it.
-		$rtrSplitReadAt = time();
 		// Uncached, as in offrtr.php: new weights take the next visitor.
 		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql, 0);
 		$redirects = [];

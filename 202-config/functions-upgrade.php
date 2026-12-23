@@ -6189,8 +6189,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
-                // When a rule's split was last set, and its destinations by their rule.
+                // When a rule's split was last set, and its criteria and destinations by their rule.
                 \Prosper202\Database\Tables\RotatorTables::rotatorRules(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesCriteria(),
                 \Prosper202\Database\Tables\RotatorTables::rotatorRulesRedirects(),
             ]);
             if ($step_ok) {

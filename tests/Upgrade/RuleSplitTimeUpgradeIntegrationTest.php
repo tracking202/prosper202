@@ -10,7 +10,7 @@ use Prosper202\Rotator\RuleSplitSchema;
 
 /**
  * 1.9.82 keeps when a redirector rule's split was set, and indexes a rule's
- * destinations by the rule. A stored rule has no such time to give: it stays
+ * criteria and destinations by the rule. A stored rule has no such time to give: it stays
  * NULL, "not known".
  *
  * @group integration
@@ -39,12 +39,14 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
     {
         $column = 'ALTER TABLE 202_rotator_rules DROP COLUMN split_set_at';
         $index = 'ALTER TABLE 202_rotator_rules_redirects DROP INDEX rule_id';
+        $criteria = 'ALTER TABLE 202_rotator_rules_criteria DROP INDEX rule_id';
 
         return [
-            '1.9.81, with neither' => ['1.9.81', [$column, $index]],
-            '1.9.82, with neither' => ['1.9.82', [$column, $index]],
+            '1.9.81, with none' => ['1.9.81', [$column, $index, $criteria]],
+            '1.9.82, with none' => ['1.9.82', [$column, $index, $criteria]],
             '1.9.82, without the column' => ['1.9.82', [$column]],
-            '1.9.82, without the index' => ['1.9.82', [$index]],
+            '1.9.82, without the destinations\' index' => ['1.9.82', [$index]],
+            '1.9.82, without the criteria\'s index' => ['1.9.82', [$criteria]],
         ];
     }
 
@@ -52,7 +54,7 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
      * @dataProvider stamps
      * @param list<string> $damage
      */
-    public function testTheUpgradeAddsTheColumnAndTheIndexAndKeepsTheRules(string $stamp, array $damage): void
+    public function testTheUpgradeAddsTheColumnAndTheIndexesAndKeepsTheRules(string $stamp, array $damage): void
     {
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
@@ -63,6 +65,7 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
             foreach (['70', '30'] as $weight) {
                 self::row('202_rotator_rules_redirects', ['rule_id' => self::RULE, 'redirect_url' => "https://w$weight.example/", 'weight' => $weight, 'name' => '']);
             }
+            self::row('202_rotator_rules_criteria', ['rotator_id' => self::RULE, 'rule_id' => self::RULE, 'type' => 'country', 'statement' => 'is', 'value' => 'ALL']);
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
             self::assertTrue(RuleSplitSchema::needsRepair($db));
@@ -79,9 +82,11 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
             self::assertSame($fresh, self::shape());
             self::assertSame(['from before', '1', null], $db->query('SELECT rule_name, status, split_set_at FROM 202_rotator_rules WHERE id = ' . self::RULE)->fetch_row());
             self::assertSame([['70'], ['30']], $db->query('SELECT weight FROM 202_rotator_rules_redirects WHERE rule_id = ' . self::RULE . ' ORDER BY id')->fetch_all());
+            self::assertSame([['country', 'is', 'ALL']], $db->query('SELECT type, statement, value FROM 202_rotator_rules_criteria WHERE rule_id = ' . self::RULE)->fetch_all());
         } finally {
             RuleSplitSchema::needsRepair($db) && self::runLadder();
             self::q('DELETE FROM 202_rotator_rules_redirects WHERE rule_id = ' . self::RULE);
+            self::q('DELETE FROM 202_rotator_rules_criteria WHERE rule_id = ' . self::RULE);
             self::q('DELETE FROM 202_rotator_rules WHERE id = ' . self::RULE);
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
@@ -93,7 +98,7 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
     private static function shape(): string
     {
         $out = '';
-        foreach (['202_rotator_rules', '202_rotator_rules_redirects'] as $table) {
+        foreach (['202_rotator_rules', '202_rotator_rules_criteria', '202_rotator_rules_redirects'] as $table) {
             $out .= preg_replace('/ AUTO_INCREMENT=\d+/', '', (string) self::requireScratch()->query("SHOW CREATE TABLE $table")->fetch_row()[1]) . "\n";
         }
 

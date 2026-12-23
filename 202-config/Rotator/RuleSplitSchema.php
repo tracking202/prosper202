@@ -17,7 +17,8 @@ final class RuleSplitSchema
         $conn = new Connection($db);
         try {
             $conn->prepareWrite('SELECT split_set_at FROM 202_rotator_rules LIMIT 0')->close();
-            $index = $conn->fetchOne($conn->prepareWrite("SHOW INDEX FROM 202_rotator_rules_redirects WHERE Key_name = 'rule_id'"));
+            $indexed = $conn->fetchOne($conn->prepareWrite("SHOW INDEX FROM 202_rotator_rules_redirects WHERE Key_name = 'rule_id'")) !== null
+                && $conn->fetchOne($conn->prepareWrite("SHOW INDEX FROM 202_rotator_rules_criteria WHERE Key_name = 'rule_id'")) !== null;
         } catch (\Throwable $error) {
             if (Connection::isMysqlError($error, 1054, '') || Connection::isMysqlError($error, 1146, '')) {
                 return true;
@@ -25,17 +26,17 @@ final class RuleSplitSchema
             throw $error;
         }
 
-        return $index === null;
+        return !$indexed;
     }
 
-    /** Add the missing column and index while the caller holds the upgrade lock. */
+    /** Add the missing column and indexes while the caller holds the upgrade lock. */
     public static function repair(\mysqli $db): bool
     {
         if (!self::needsRepair($db)) {
             return true;
         }
         $reconciler = new SchemaReconciler(static fn (string $sql) => \_upgrade_query($sql));
-        foreach ([RotatorTables::rotatorRules(), RotatorTables::rotatorRulesRedirects()] as $definition) {
+        foreach ([RotatorTables::rotatorRules(), RotatorTables::rotatorRulesCriteria(), RotatorTables::rotatorRulesRedirects()] as $definition) {
             if (\_upgrade_query($definition->createStatement) === false || !$reconciler->reconcile($definition)) {
                 \_upgrade_note('Could not repair the redirector rules table ' . $definition->tableName);
 
