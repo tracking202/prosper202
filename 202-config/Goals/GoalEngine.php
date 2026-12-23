@@ -471,10 +471,11 @@ final class GoalEngine
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
         $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
+            // Subjects new at the same moment deadlock on the indexes they share.
             try {
-                $done = $this->conn->transaction($work);
+                $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
             } catch (Throwable $e) {
-                if (!Connection::isRetryableLockError($e)) {
+                if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
                     throw $e;
                 }
                 $done = $this->conn->transaction($work);
@@ -830,7 +831,7 @@ final class GoalEngine
             if ($apply) {
                 $work = fn (): array => $this->reevaluateLocked($userId, $subject, $goalId, $version);
                 try {
-                    $done = $this->conn->transaction($work);
+                    $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
                 } catch (Throwable $e) {
                     if (!Connection::isRetryableLockError($e)) {
                         throw $e;
@@ -1273,12 +1274,21 @@ final class GoalEngine
         // A retired row for exactly this outcome is revived rather than
         // duplicated: the UNIQUE key names the event, and a re-evaluation
         // can return to an outcome an earlier one retired.
-        $find = $this->conn->prepareWrite(
-            'SELECT outcome_id, conversion_id, superseded_at, payable, too_fast, value_note FROM 202_goal_outcomes
-             WHERE subject_type = ? AND subject_id = ? AND goal_id = ? AND goal_version = ? AND n = ? AND event_id = ? LIMIT 1 FOR UPDATE'
-        );
-        $this->conn->bind($find, 'siiiis', [$subject->type, $subject->id, $o->goalId, $o->version, $o->n, $o->eventId]);
-        $existing = $this->conn->fetchOne($find);
+        // Locked only when it is there: a locking read of a row that is not
+        // locks the gap other subjects' outcomes go into, and two such
+        // writers deadlock (CLAUDE.md #36).
+        $existing = null;
+        foreach (['', ' FOR UPDATE'] as $lock) {
+            $find = $this->conn->prepareWrite(
+                'SELECT outcome_id, conversion_id, superseded_at, payable, too_fast, value_note FROM 202_goal_outcomes
+                 WHERE subject_type = ? AND subject_id = ? AND goal_id = ? AND goal_version = ? AND n = ? AND event_id = ? LIMIT 1' . $lock
+            );
+            $this->conn->bind($find, 'siiiis', [$subject->type, $subject->id, $o->goalId, $o->version, $o->n, $o->eventId]);
+            $existing = $this->conn->fetchOne($find);
+            if ($existing === null) {
+                break;
+            }
+        }
         // A revived row keeps its own fast-goal decision; a new row takes
         // the one of the retired row it replaces, when it has one.
         $v = $this->valuation($userId, $subject, $o, $term, $event, $existing ?? $decided);
@@ -2361,7 +2371,13 @@ final class GoalEngine
      */
     private function allLiveOutcomes(int $userId, GoalSubject $subject, array $filters, bool $lock): array
     {
-        $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1, 0, $lock);
+        // Locked only when there are any (writeOutcome()). The first look
+        // misses none: every writer locks the subject's click or install
+        // before its transaction reads anything (current(), LockedInstall).
+        $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1);
+        if ($lock && $rows !== []) {
+            $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1, 0, true);
+        }
         if (count($rows) > self::MAX_LIVE_OUTCOMES_PER_SUBJECT) {
             throw new GoalEngineException(
                 $subject->type . ' ' . $subject->id . ' has more than ' . self::MAX_LIVE_OUTCOMES_PER_SUBJECT
@@ -2375,9 +2391,14 @@ final class GoalEngine
 
     private function replaceProgress(int $userId, GoalSubject $subject, EvaluationState $state): void
     {
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_goal_progress WHERE subject_type = ? AND subject_id = ?');
-        $this->conn->bind($stmt, 'si', [$subject->type, $subject->id]);
-        $this->conn->executeUpdate($stmt);
+        // A delete that finds nothing locks the gap, as a locking read does.
+        $any = $this->conn->prepareWrite('SELECT 1 FROM 202_goal_progress WHERE subject_type = ? AND subject_id = ? LIMIT 1');
+        $this->conn->bind($any, 'si', [$subject->type, $subject->id]);
+        if ($this->conn->fetchOne($any) !== null) {
+            $stmt = $this->conn->prepareWrite('DELETE FROM 202_goal_progress WHERE subject_type = ? AND subject_id = ?');
+            $this->conn->bind($stmt, 'si', [$subject->type, $subject->id]);
+            $this->conn->executeUpdate($stmt);
+        }
         $this->upsertProgress($userId, $subject, $state);
     }
 

@@ -1609,12 +1609,20 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     private function amend(int $userId, int $convId, int $pixelId, int $destination, string $kind, int $originalConvId, ?string $previousValue, string $why, int $now): void
     {
-        $gen = $this->conn->prepareWrite(
-            'SELECT COALESCE(MAX(generation) + 1, 0) AS g FROM 202_notification_pending
-             WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = ? FOR UPDATE'
-        );
-        $this->conn->bind($gen, 'iiis', [$convId, $pixelId, $destination, $kind]);
-        $generation = (int) ($this->conn->fetchOne($gen)['g'] ?? 0);
+        // Locked only when there is one: a locking read of none locks the gap
+        // other conversions' notifications go into (CLAUDE.md #36).
+        $generation = 0;
+        foreach (['', ' FOR UPDATE'] as $lock) {
+            $gen = $this->conn->prepareWrite(
+                'SELECT generation + 1 AS g FROM 202_notification_pending
+                 WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = ? ORDER BY generation DESC LIMIT 1' . $lock
+            );
+            $this->conn->bind($gen, 'iiis', [$convId, $pixelId, $destination, $kind]);
+            $generation = (int) ($this->conn->fetchOne($gen)['g'] ?? 0);
+            if ($generation === 0) {
+                break;
+            }
+        }
 
         $template = ($this->correctionUrl)($pixelId, $destination);
         if ($template === null || trim($template) === '') {

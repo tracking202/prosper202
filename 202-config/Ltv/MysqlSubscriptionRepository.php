@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -128,11 +129,19 @@ final class MysqlSubscriptionRepository
             // first commits, then reads the owner IT actually displaces —
             // an unlocked read would let both see the same stale owner and
             // leave an intermediate owner's MRR rollup never refreshed.
-            $prevStmt = $this->conn->prepareWrite(
-                'SELECT customer_id FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1 FOR UPDATE'
-            );
-            $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
-            $previous = $this->conn->fetchOne($prevStmt);
+            // Locked only when it is there: locking a row that is not locks
+            // the gap other new subscriptions go into (CLAUDE.md #36).
+            $previous = null;
+            foreach (['', ' FOR UPDATE'] as $lock) {
+                $prevStmt = $this->conn->prepareWrite(
+                    'SELECT customer_id FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1' . $lock
+                );
+                $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
+                $previous = $this->conn->fetchOne($prevStmt);
+                if ($previous === null) {
+                    break;
+                }
+            }
 
             // A first failed charge keeps its unpaid trial origin. Repeated
             // delinquency snapshots preserve the origin until payment or a status change.
@@ -144,7 +153,6 @@ final class MysqlSubscriptionRepository
                      canceled_at, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                    subscription_id = LAST_INSERT_ID(subscription_id),
                     customer_id = VALUES(customer_id),
                     plan_name = VALUES(plan_name),
                     amount = VALUES(amount),
@@ -190,7 +198,16 @@ final class MysqlSubscriptionRepository
                 $now,
                 $now,
             ]);
-            $subscriptionId = $this->conn->executeInsert($stmt);
+            // 1 is a new row. Anything else, where the look above found none,
+            // changed one committed since: run again to read its owner.
+            if ($this->conn->executeUpdate($stmt) !== 1 && $previous === null) {
+                throw new RetryTransactionException('The subscription was created by another request at the same moment. Send it again.');
+            }
+            $idStmt = $this->conn->prepareWrite(
+                'SELECT subscription_id FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1'
+            );
+            $this->conn->bind($idStmt, 'is', [$userId, $externalSubId]);
+            $subscriptionId = (int) ($this->conn->fetchOne($idStmt)['subscription_id'] ?? 0);
             if ($subscriptionId <= 0) {
                 throw new RuntimeException('Subscription upsert did not yield a subscription_id');
             }
@@ -205,15 +222,12 @@ final class MysqlSubscriptionRepository
         });
 
         try {
-            [$subscriptionId, $customerId] = $write();
+            [$subscriptionId, $customerId] = Connection::retrying($write);
         } catch (\Throwable $e) {
-            if (!Connection::isRetryableLockError($e)) {
+            if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
                 throw $e;
             }
-            // Two concurrent FIRST-TIME upserts of the same external_sub_id
-            // can deadlock on the FOR UPDATE gap + insert-intention locks;
-            // the retry sees the winner's committed row and updates it.
-            [$subscriptionId, $customerId] = $write();
+            [$subscriptionId, $customerId] = Connection::retrying($write);
         }
 
         return ['subscriptionId' => $subscriptionId, 'customerId' => $customerId];

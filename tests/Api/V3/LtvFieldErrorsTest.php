@@ -70,7 +70,6 @@ final class LtvFieldErrorsTest extends TestCase
             'Failed to encode field options' => 'json_encode() of strings failing is the server\'s',
         ],
         '202-config/Ltv/MysqlCustomerRepository.php' => [
-            'Customer alias claim failed and winner not found' => 'a write the database did not keep',
             'Product upsert did not yield a product_id' => 'a write the database did not keep',
             'Customer insert did not yield a customer_id' => 'a write the database did not keep',
             'A SELECT of three casts returned no row' => 'ledgerDecimals(): a read of no table',

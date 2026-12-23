@@ -291,9 +291,16 @@ final class IdentityGraph
 
     private function clickKey(int $clickId): ?int
     {
-        $stmt = $this->conn->prepareWrite('SELECT visitor_key FROM 202_clicks_visitor WHERE click_id = ? LIMIT 1 FOR UPDATE');
-        $this->conn->bind($stmt, 'i', [$clickId]);
-        $row = $this->conn->fetchOne($stmt);
+        // Locked only when it is there, as attachClick() locks a signal.
+        $row = null;
+        foreach (['', ' FOR UPDATE'] as $lock) {
+            $stmt = $this->conn->prepareWrite('SELECT visitor_key FROM 202_clicks_visitor WHERE click_id = ? LIMIT 1' . $lock);
+            $this->conn->bind($stmt, 'i', [$clickId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null) {
+                break;
+            }
+        }
 
         return $row !== null ? (int) $row['visitor_key'] : null;
     }

@@ -572,8 +572,12 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   in, and shares it: two writers that look and then insert deadlock. Look
   without a lock, lock only a row that was found, and ask again after the
   insert (`MysqlCustomerRepository::retryIfImported()`,
-  `LtvDatabaseIntegrationTest`). One caller at a time shows nothing: run
-  the path from several connections at once.
+  `WritersAtOnceIntegrationTest`). A `DELETE` or `UPDATE` that finds nothing
+  locks the same gap. One caller at a time shows nothing: run the path from
+  several connections at once, with ids that interleave as real ones do.
+- An insert that turns out to be another's row is newer than the snapshot:
+  run the transaction again (`RetryTransactionException`), since every later
+  plain read in it would miss what the other wrote.
 - An `INSERT … SELECT` share-locks the rows it reads, in join order. Before
   adding a lock, list every statement locking the same tables and take rows
   in their order (`TrafficSourceOwnersIntegrationTest`).

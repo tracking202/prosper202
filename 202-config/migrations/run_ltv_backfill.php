@@ -163,7 +163,7 @@ try {
                     continue;
                 }
 
-                $customerId = $conn->transaction(
+                $customerId = Connection::retrying(fn (): int => $conn->transaction(
                     fn (): int => $customers->resolveOrCreateByAlias(
                         $userId,
                         'custom',
@@ -172,7 +172,7 @@ try {
                         (int) $row['click_id'],
                         (int) $row['conv_time']
                     )
-                );
+                ));
 
                 // Stamp the conversion and cache the link on the click.
                 $stmt = $conn->prepareWrite(

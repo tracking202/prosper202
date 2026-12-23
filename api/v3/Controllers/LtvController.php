@@ -308,7 +308,7 @@ class LtvController
 
             // One transaction: a failed event insert rolls the (possibly
             // fresh) customer/alias back with it.
-            [$eventId, $customerId] = $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
+            [$eventId, $customerId] = Connection::retrying(fn (): array => $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
                 $customerId = $this->resolveCustomerFromPayload($payload, $now);
                 $engagement = new \Prosper202\Ltv\MysqlEngagementRepository($this->conn);
                 $eventId = $engagement->recordEvent(
@@ -322,7 +322,7 @@ class LtvController
                 );
 
                 return [$eventId, $customerId];
-            });
+            }));
 
             return [
                 '_status' => 201,
@@ -697,7 +697,7 @@ class LtvController
         $this->requireCustomer($customerId);
         $value = trim((string) $payload['value']);
 
-        $owner = $this->wrap(fn (): int => $this->conn->transaction(
+        $owner = $this->wrap(fn (): int => Connection::retrying(fn (): int => $this->conn->transaction(
             fn (): int => $this->customers->addAlias(
                 $this->userId,
                 $customerId,
@@ -705,7 +705,7 @@ class LtvController
                 $value,
                 time()
             )
-        ));
+        )));
 
         if ($owner !== $customerId) {
             throw new ValidationException(
@@ -910,6 +910,7 @@ class LtvController
                     // Check the import's reserved transaction key on the primary under
                     // lock before resolving an alias or incrementing any rollups.
                     $tx = $stated['transaction_id'];
+                    $import = null;
                     if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
                         $import = $this->customers->importedPayment($this->userId, $tx);
                         if ($import !== null && $import['transaction_id'] === $tx) {
@@ -944,7 +945,8 @@ class LtvController
                     ], $now);
 
                     if ($event['inserted']) {
-                        if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                        // An import whose id only collates as this one's was let through above.
+                        if ($import === null && $tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
                             $this->customers->retryIfImported($this->userId, $tx);
                         }
                         $this->customers->applyEventToRollups($this->userId, $customerId, $eventType, $amount, $occurredAt, $now);

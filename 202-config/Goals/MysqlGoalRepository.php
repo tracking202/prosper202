@@ -6,6 +6,7 @@ namespace Prosper202\Goals;
 
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use Prosper202\Identity\ConsentRefusal;
 
 /**
@@ -554,10 +555,7 @@ final class MysqlGoalRepository
     {
         $find = function () use ($userId, $registrationId): ?int {
             $stmt = $this->conn->prepareWrite(
-                // A locking read: it sees a row another transaction committed
-                // after this one's snapshot, which is exactly the row a
-                // concurrent first use inserted.
-                "SELECT goal_id FROM 202_goals WHERE user_id = ? AND scope = 'registration' AND scope_id = ? AND builtin = 'install' LIMIT 1 FOR UPDATE"
+                "SELECT goal_id FROM 202_goals WHERE user_id = ? AND scope = 'registration' AND scope_id = ? AND builtin = 'install' LIMIT 1"
             );
             $this->conn->bind($stmt, 'ii', [$userId, $registrationId]);
             $row = $this->conn->fetchOne($stmt);
@@ -580,8 +578,13 @@ final class MysqlGoalRepository
         // Read back, not the insert id: an INSERT that hit the key reports
         // no id of its own, and the connection-level fallback would hand
         // back whatever this connection inserted last.
-        $this->conn->executeUpdate($stmt);
+        $inserted = $this->conn->executeUpdate($stmt) === 1;
         $goalId = $find();
+        if ($goalId === null && !$inserted) {
+            // Committed after this transaction's snapshot, so what evaluates
+            // the install could not read it either: seen when it runs again.
+            throw new RetryTransactionException('The install goal of registration ' . $registrationId . ' was created by another install at the same moment. Send it again.');
+        }
         if ($goalId === null) {
             throw new GoalEngineException('the built-in install goal of registration ' . $registrationId . ' could not be created', GoalEngineException::INTEGRITY);
         }
@@ -598,9 +601,8 @@ final class MysqlGoalRepository
      * such a goal evaluates nothing, and every attributed install of the
      * registration would then fail its "an attributed install names its
      * conversion" check, retry after retry. Found missing here, it is
-     * repaired by whichever caller comes next. The goal row is locked by
-     * the caller's find(), and the PRIMARY KEY (goal_id, version) settles
-     * two repairers outside a transaction.
+     * repaired by whichever caller comes next. The PRIMARY KEY (goal_id,
+     * version) settles two repairers.
      */
     private function ensureBuiltinInstallVersion(int $goalId, GoalDefinition $definition, int $now): void
     {
