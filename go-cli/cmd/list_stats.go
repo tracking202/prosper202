@@ -17,7 +17,7 @@ var listStatsFields = []string{"total_clicks", "total_leads", "total_income", "t
 const breakdownPageSize = 500
 
 func registerListStatsFlags(cmd *cobra.Command, entity crudEntity) {
-	cmd.Flags().Bool("with-stats", false, fmt.Sprintf("Add each %s's traffic in the window: %s (0 when none; total_net null when it earned in more than one currency, with other_currencies; needs the reports:read scope)", entity.Name, strings.Join(listStatsFields, ", ")))
+	cmd.Flags().Bool("with-stats", false, fmt.Sprintf("Add each %s's traffic in the window: %s (0 when none; total_net null when other_currencies holds an amount that is not 0; needs the reports:read scope)", entity.Name, strings.Join(listStatsFields, ", ")))
 	cmd.Flags().String("period", "", "Stats window for --with-stats (default last30): {values}")
 	enumFlag(cmd, "period", newEnum(reportPeriods, enumHint("For any other window use --days N (e.g. --days 60).")))
 	cmd.Flags().Int("days", 0, "Stats window for --with-stats in days, ending now (ignored when --period is given)")

@@ -99,6 +99,21 @@ type otherMoney struct {
 	amount   *big.Rat
 }
 
+// hasOtherMoney is whether an other_currencies list holds an amount that is
+// not 0: what leaves a net unknown. A sale refunded in full stays in the list
+// at 0, so a list with entries is not one with money. An amount that is
+// not a number is money: it is not known to be none.
+func hasOtherMoney(list interface{}) bool {
+	entries, _ := list.([]interface{})
+	for _, item := range entries {
+		entry, _ := item.(map[string]interface{})
+		if amount, err := summaryValue(entry["amount"]); err != nil || amount.Sign() != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // profileOtherMoney reads a profile's other_currencies, leaving out the
 // entries that come to 0 (a sale refunded in full).
 func profileOtherMoney(row map[string]interface{}) ([]otherMoney, error) {

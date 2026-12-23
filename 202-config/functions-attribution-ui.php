@@ -197,6 +197,19 @@ function p202_attr_others(array $row, string $prefix = ''): array
     ], $row[$prefix . 'other_currencies'] ?? []);
 }
 
+/**
+ * Whether a row or the totals was credited an amount in another currency,
+ * by the model or the one compared: a sale refunded in full is listed at 0,
+ * and the ROI beside it is known.
+ */
+function p202_attr_mixes_currencies(array $row): bool
+{
+    return \Prosper202\DataEngine\ClickCurrencies::hasMoney(array_map(
+        static fn (array $other): array => ['amount' => $other['attributed_revenue']],
+        [...$row['other_currencies'] ?? [], ...$row['compare_other_currencies'] ?? []]
+    ));
+}
+
 /** A credit sum (attributed conversions) to two places: 2.67. */
 function p202_attr_credit(string $value): string
 {

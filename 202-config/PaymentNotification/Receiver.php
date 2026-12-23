@@ -59,7 +59,7 @@ final class Receiver
         }
         if ($outcome->kind === OutcomeKind::FAILED) {
             require_once dirname(__DIR__) . '/version.php';
-            $pending = SchemaVersion::pendingUpgrade($this->db, \PROSPER202_VERSION);
+            $pending = SchemaVersion::unfinishedUpgrade($this->db, \PROSPER202_VERSION);
             if ($pending !== null) {
                 $outcome = new Outcome(OutcomeKind::UPGRADE_PENDING, 'Nothing was recorded: ' . $pending
                     . ' Send it again once it has run.');

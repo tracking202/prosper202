@@ -266,6 +266,7 @@ var reportBidsCmd = &cobra.Command{
 		if err := render(table); err != nil {
 			return err
 		}
+		noteTableMoney(cmd, data, table)
 		for _, a := range answer.Data.Assumptions {
 			noteForPeople(cmd, "Assumed: "+a)
 		}

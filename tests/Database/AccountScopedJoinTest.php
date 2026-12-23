@@ -249,6 +249,7 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_conversion_logs | cl.user_id = ? AND cl.deleted = 0 AND cl.currency = ? AND cl.click_time >= ? AND cl.conv_time <= ? AND {LedgerReportSql::countedPredicate(\'cl\')}' => self::GUARD_SALES_HISTORY,
         ],
         '202-config/Attribution/AttributionReports.php' => [
+            'condition built at runtime | 202_clicks | c.click_id = cr.click_id AND c.user_id = cl.user_id AND {$range} AND {LatestVisit::isLatest(\'c\')}' => 'tied in its own text, `c.user_id = cl.user_id`; the range and the latest-visit test after it are not read',
             'no user_id tie | 202_conversion_logs | cl.conv_id = cr.conv_id' => self::CREDIT_CONVERSION,
             'no user_id tie | 202_aff_campaigns | oc.aff_campaign_id = cl.campaign_id' => self::MODEL_OVERRIDE,
             'no user_id tie | 202_clicks | c.click_id = j.click_id {$joins}' => self::JOURNEY_TOUCH,
@@ -263,6 +264,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_clicks | c.click_id = cr.click_id' => self::JOURNEY_TOUCH,
             'no user_id tie | 202_clicks | c.click_id = j.click_id {$joins}' => self::JOURNEY_TOUCH,
             'no user_id tie | 202_clicks | c.click_id = j.click_id' => self::JOURNEY_TOUCH,
+            'no user_id tie | 202_clicks | c.click_id = named.click_id' => 'reads only the first and last time of the clicks the hours\' credits and journeys name, to bound the reads that follow, each of which ties its own; a time left out would drop a touch the report counts (JOURNEY_TOUCH)',
             'no user_id tie | 202_conversion_logs | cl.conv_id = cr.conv_id' => self::CREDIT_CONVERSION,
             'no user_id tie | 202_aff_campaigns | oc.aff_campaign_id = cl.campaign_id' => self::MODEL_OVERRIDE,
             'no user_id tie | 202_aff_campaigns | oc.attribution_model_id = om.model_id' => self::MODEL_OVERRIDE,

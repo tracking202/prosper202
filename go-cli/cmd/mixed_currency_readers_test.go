@@ -155,6 +155,38 @@ func TestASplitSaysWhatItsRevenueLeavesOut(t *testing.T) {
 	says(t, "the meta", fmt.Sprint(answer.Meta), "1 value(s) also earned in another currency", "other_currencies:[map[amount:300 conversions:8 currency:USD]]")
 	_, stderr := runMixed(t, "analytics", "--group-by", "campaign", "--split-at", "2026-10-20", "--time-from", "1790812800", "--time-to", "1793491200")
 	says(t, "the note", stderr, "their revenue change is empty")
+	if note, totals := strings.Index(stderr, "also earned in another currency"), strings.Index(stderr, "revenue"); note < 0 || totals < note {
+		t.Errorf("the totals' revenue is printed before what it leaves out is said:\n%s", stderr)
+	}
+}
+
+// A sale in another currency that was refunded in full stays in other_currencies at 0, and the profit is known.
+func TestOnlyAnAmountThatIsNotZeroIsMoney(t *testing.T) {
+	entry := func(amount interface{}) interface{} {
+		return map[string]interface{}{"currency": "USD", "conversions": 1.0, "amount": amount}
+	}
+	for _, c := range []struct {
+		list interface{}
+		want bool
+	}{
+		{nil, false}, {[]interface{}{}, false}, {[]interface{}{entry(0.0)}, false}, {[]interface{}{entry(json.Number("0.00000"))}, false},
+		{[]interface{}{entry(nil)}, false}, {[]interface{}{entry(0.0), entry(-3.5)}, true}, {[]interface{}{entry(json.Number("0.00001"))}, true},
+		{[]interface{}{entry("?")}, true},
+	} {
+		if got := hasOtherMoney(c.list); got != c.want {
+			t.Errorf("hasOtherMoney(%v) = %v, want %v", c.list, got, c.want)
+		}
+	}
+}
+
+func TestACrosstabCellWhoseForeignSaleWasRefundedIsNotEmpty(t *testing.T) {
+	goalServer(t, 200, `{"data":[{"id":5,"name":"refunded","total_clicks":100,"total_income":40,"total_cost":400,"total_net":-360,`+
+		`"other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}],"truncated":false}`)
+	stdout, stderr := runMixed(t, "report", "crosstab", "--rows", "campaign", "--cols", "country")
+	says(t, "the cell", stdout, "-360")
+	if strings.Contains(stderr, "currency") {
+		t.Errorf("its profit is known: %s", stderr)
+	}
 }
 
 func TestOptimizeNamesNoEpcItCannotKnow(t *testing.T) {
@@ -205,5 +237,42 @@ func TestATableSaysTheOtherCurrencyOfARow(t *testing.T) {
 	for _, args := range [][]string{{"report", "breakeven", "--aff-campaign-id", "9", "--breakdown", "campaign"}, {"report", "late-sales"}} {
 		_, stderr := runMixed(t, args...)
 		says(t, args[1], stderr, "not all revenue in this period is in EUR", "USD 300 (8 conversions)")
+	}
+}
+
+// A command that draws a table of its own from the answer says what render says under the answer itself.
+func TestATableOfItsOwnSaysWhatItsMoneyLeavesOut(t *testing.T) {
+	const bids = `{"data":{"currency":"USD","result":{"target_cpa":6,"max_cpa":8},"platforms":[{"name":"Google Search","target_cpc":1.4,"max_cpc":2}]}}`
+	for _, c := range []struct {
+		body string
+		args []string
+	}{
+		{bids, []string{"bids", "--aff-campaign-id", "12"}},
+		{claimsBody, []string{"claims", "--claimed-conversions", "3:480,5:260"}},
+		{geoBody, []string{"geo"}},
+		{groupsBody, []string{"groups", "--by", "campaign,keyword"}},
+		{hourByDayBody(), []string{"hour-by-day"}},
+		{pacingAnswerJSON(t), []string{"pacing", "--budget", "60000"}},
+		{wasteBody, []string{"waste"}},
+	} {
+		for amount, said := range map[string]bool{"37.5": true, "0": false} {
+			var answer map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(c.body), &answer); err != nil {
+				t.Fatalf("%s: %v", c.args[0], err)
+			}
+			answer["other_currencies"] = json.RawMessage(`[{"currency":"AUD","conversions":3,"amount":` + amount + `}]`)
+			body, err := json.Marshal(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			goalServer(t, 200, string(body))
+			_, stderr := runMixed(t, append([]string{"report"}, c.args...)...)
+			if strings.Contains(stderr, "AUD 37.5 (3 conversions)") != said {
+				t.Errorf("report %s with AUD %s: said = %v, want %v:\n%s", c.args[0], amount, !said, said, stderr)
+			}
+			if n := strings.Count(stderr, "not all revenue"); n > 1 {
+				t.Errorf("report %s says it %d times:\n%s", c.args[0], n, stderr)
+			}
+		}
 	}
 }

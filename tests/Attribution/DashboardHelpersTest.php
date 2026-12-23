@@ -118,4 +118,13 @@ final class DashboardHelpersTest extends TestCase
         self::assertSame('The start date is after the end date.', p202_attr_window('custom', '2026-03-05', '2026-03-01', $now)['error']);
         self::assertStringContainsString('not a range this report offers', (string) p202_attr_window('forever', '', '', $now)['error']);
     }
+
+    public function testASaleRefundedInFullIsNoRevenueInAnotherCurrency(): void
+    {
+        $usd = static fn (string $revenue): array => [['currency' => 'USD', 'attributed_conversions' => '1.00000000', 'attributed_revenue' => $revenue]];
+        self::assertFalse(p202_attr_mixes_currencies([]));
+        self::assertFalse(p202_attr_mixes_currencies(['other_currencies' => $usd('0.00000')]));
+        self::assertTrue(p202_attr_mixes_currencies(['other_currencies' => $usd('0.00100')]));
+        self::assertTrue(p202_attr_mixes_currencies(['other_currencies' => $usd('0.00000'), 'compare_other_currencies' => $usd('-4.00000')]));
+    }
 }

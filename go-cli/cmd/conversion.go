@@ -103,7 +103,7 @@ var conversionMatchMethodsCmd = &cobra.Command{
 		"did), visitor_id (the landing-page script's visitor id), same_ip (nothing named a click: the\n" +
 		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). conversions excludes\n" +
 		"reversals, counted is how many count toward their click's value, and income is what those\n" +
-		"add up to in the account's currency (another's are in other_currencies under --json). The window is the conversion time's; the table ends with every method's totals.\n\n" +
+		"add up to in the account's currency (another's are in other_currencies). The window is the conversion time's; the table ends with every method's totals.\n\n" +
 		"  p202 conversion match-methods --period last30\n" +
 		"  p202 conversion list --match-method same_ip --aff-campaign-id 3",
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -131,14 +131,14 @@ var conversionMatchMethodsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return renderConversionMatchMethods(data)
+		return renderConversionMatchMethods(cmd, data)
 	},
 }
 
 // renderConversionMatchMethods draws the breakdown: one line per campaign
 // and method, then every method's totals. JSON and NDJSON pass the API's
 // answer through, totals included.
-func renderConversionMatchMethods(data []byte) error {
+func renderConversionMatchMethods(cmd *cobra.Command, data []byte) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
 		return render(data)
 	}
@@ -150,16 +150,20 @@ func renderConversionMatchMethods(data []byte) error {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return fmt.Errorf("reading the match method breakdown: %w", err)
 	}
+	shown := func(of map[string]interface{}, fields ...string) map[string]interface{} {
+		row := map[string]interface{}{}
+		for _, f := range fields {
+			row[f] = of[f]
+		}
+		// A row paid in other currencies alone has income 0.
+		if others := of[summaryOtherCurrenciesField]; hasOtherMoney(others) {
+			row[summaryOtherCurrenciesField] = others
+		}
+		return row
+	}
 	rows := make([]map[string]interface{}, 0, len(resp.Data))
 	for _, r := range resp.Data {
-		rows = append(rows, map[string]interface{}{
-			"campaign_id":   r["campaign_id"],
-			"campaign_name": r["campaign_name"],
-			"match_method":  r["match_method"],
-			"conversions":   r["conversions"],
-			"counted":       r["counted"],
-			"income":        r["income"],
-		})
+		rows = append(rows, shown(r, "campaign_id", "campaign_name", "match_method", "conversions", "counted", "income"))
 	}
 	encoded, err := json.Marshal(map[string]interface{}{"data": rows, "masked": resp.Masked})
 	if err != nil {
@@ -168,17 +172,13 @@ func renderConversionMatchMethods(data []byte) error {
 	if err := render(encoded); err != nil {
 		return err
 	}
+	noteTableMoney(cmd, data, encoded)
 	if csvOutput || len(rows) == 0 {
 		return nil
 	}
 	totals := make([]map[string]interface{}, 0, len(resp.Totals))
 	for _, t := range resp.Totals {
-		totals = append(totals, map[string]interface{}{
-			"match_method": t["match_method"],
-			"conversions":  t["conversions"],
-			"counted":      t["counted"],
-			"income":       t["income"],
-		})
+		totals = append(totals, shown(t, "match_method", "conversions", "counted", "income"))
 	}
 	encoded, err = json.Marshal(map[string]interface{}{"data": totals})
 	if err != nil {

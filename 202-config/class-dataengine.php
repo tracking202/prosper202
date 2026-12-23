@@ -142,7 +142,15 @@ class DataEngine
             $this->forgetClicks();
         }
 
-        return (new \Prosper202\Database\Connection(self::$db))->atOneMoment($read);
+        $shown = $this->ledgerShown;
+        try {
+            return (new \Prosper202\Database\Connection(self::$db))->atOneMoment($read);
+        } catch (\Throwable $e) {
+            // It showed nothing, so spendLedger() has nothing to say of it. The
+            // costs it staged outlive the rollback (LedgerCost::stage()).
+            $this->ledgerShown = $shown;
+            throw $e;
+        }
     }
 
     /** clicks() reads the currencies again; the spend ledger's costs are kept. */

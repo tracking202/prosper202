@@ -137,30 +137,35 @@ final class BidReport
         unset($account['aff_campaign_id']);
         $window['aff_campaign_id'] = (string) $campaignId;
         $reports = new ReportsController($this->db, $this->userId);
-        $campaign = $reports->payout(['aff_campaign_id' => (string) $campaignId])['data'];
-        $summary = $reports->summary($window);
-        $traffic = $summary['data'];
-        $sources = $reports->breakdown($window + [
-            'breakdown' => 'ppc_network', 'sort' => 'total_clicks', 'sort_dir' => 'DESC',
-            'limit' => (string) self::SOURCES_MAX,
-        ]);
-        $siblings = $reports->breakdown($account + [
-            'breakdown' => 'campaign', 'sort' => 'total_clicks', 'sort_dir' => 'DESC',
-            'limit' => (string) self::PRIOR_CAMPAIGNS_MAX,
-        ])['data'];
-        $conn = new Connection($this->db);
-        $stored = $useSaved ? (new CampaignEconomics($conn))->load($this->userId, $campaignId) : null;
-        $saved = $stored ?? CampaignEconomics::none();
-        $customers = (new MeasuredCustomers($conn))->forCampaign(
-            $this->userId,
-            $campaignId,
-            (string) $traffic['currency'],
-            $this->now ?? time()
-        );
+        [$campaign, $summary, $sources, $siblings, $stored, $customers, $firstOrder] = (new Connection($this->db))->atOneMoment(function () use ($reports, $campaignId, $window, $account, $useSaved): array {
+            $campaign = $reports->payout(['aff_campaign_id' => (string) $campaignId])['data'];
+            $summary = $reports->summary($window);
+            $traffic = $summary['data'];
+            $sources = $reports->breakdown($window + [
+                'breakdown' => 'ppc_network', 'sort' => 'total_clicks', 'sort_dir' => 'DESC',
+                'limit' => (string) self::SOURCES_MAX,
+            ]);
+            $siblings = $reports->breakdown($account + [
+                'breakdown' => 'campaign', 'sort' => 'total_clicks', 'sort_dir' => 'DESC',
+                'limit' => (string) self::PRIOR_CAMPAIGNS_MAX,
+            ])['data'];
+            $conn = new Connection($this->db);
+            $stored = $useSaved ? (new CampaignEconomics($conn))->load($this->userId, $campaignId) : null;
+            $customers = (new MeasuredCustomers($conn))->forCampaign(
+                $this->userId,
+                $campaignId,
+                (string) $traffic['currency'],
+                $this->now ?? time()
+            );
 
-        $firstOrder = $traffic['total_income'] != 0 || $traffic['total_conversions'] > 0 || $traffic['total_refunds'] > 0
-            ? $reports->firstOrderAmounts($window, (string) $traffic['currency'])
-            : ['gross' => 0.0, 'refunded' => 0.0, 'sales' => 0, 'verified' => true, 'explicit_zero' => false];
+            $firstOrder = $traffic['total_income'] != 0 || $traffic['total_conversions'] > 0 || $traffic['total_refunds'] > 0
+                ? $reports->firstOrderAmounts($window, (string) $traffic['currency'])
+                : ['gross' => 0.0, 'refunded' => 0.0, 'sales' => 0, 'verified' => true, 'explicit_zero' => false];
+
+            return [$campaign, $summary, $sources, $siblings, $stored, $customers, $firstOrder];
+        });
+        $traffic = $summary['data'];
+        $saved = $stored ?? CampaignEconomics::none();
         $rate = self::campaignRate($campaignId, $traffic, $siblings);
         $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout'], $firstOrder, $rate);
         [$inputs, $platforms, $assumptions] = self::resolve($overrides, $saved, $measured);

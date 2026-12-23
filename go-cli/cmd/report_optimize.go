@@ -482,6 +482,29 @@ func (c *starterCheck) roiInTwoCurrencies(a map[string]interface{}) bool {
 	return false
 }
 
+// ownCurrencyROI is the ROI, in percent, of a row's first-touch revenue in the account's own currency alone, for a row
+// whose ROI is null because other revenue credited to it is in another currency (roiInTwoCurrencies). None of that is
+// lost money, so the true ROI is at least this: a row that covers its cost here covers it whatever the rest is worth.
+// ok is false when it does not cover it, or when an amount in another currency is negative, and then nothing is known.
+func (c *starterCheck) ownCurrencyROI(a map[string]interface{}) (roi float64, ok bool) {
+	cost, revenue := toFloat(a["cost"]), toFloat(a["attributed_revenue"])
+	if !c.roiInTwoCurrencies(a) || cost <= 0 || revenue < cost {
+		return 0, false
+	}
+	others, _ := a["other_currencies"].([]interface{})
+	for _, o := range others {
+		if other, isRow := o.(map[string]interface{}); !isRow || toFloat(other["attributed_revenue"]) < 0 {
+			return 0, false
+		}
+	}
+	return round((revenue-cost)/cost*100, 2), true
+}
+
+// inOwnCurrency is how a row names ownCurrencyROI.
+func (c *starterCheck) inOwnCurrency(a map[string]interface{}, roi float64) string {
+	return fmt.Sprintf("%s ROI at least %+.1f%%, from its revenue in %v alone; it was credited more in another currency", c.model, roi, a["currency"])
+}
+
 // markUnchecked is what a row says when its ROI could not be read from revenue in two currencies.
 func (c *starterCheck) markUnchecked(row map[string]interface{}) {
 	c.unread++
@@ -810,6 +833,11 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 			why = append(why, fmt.Sprintf("%s ROI %+.1f%%", check.model, roi))
 		}
 	}
+	atLeast, paysInOwn := check.ownCurrencyROI(a)
+	if paysInOwn {
+		row["first_touch_roi_at_least"] = atLeast
+		why = append(why, check.inOwnCurrency(a, atLeast))
+	}
 	if check.minAssists > 0 && assists >= check.minAssists {
 		why = append(why, fmt.Sprintf("%d assists", assists))
 	}
@@ -818,7 +846,7 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 		row["reason"] = fmt.Sprintf("%s, but starts sales (%s). Test a cut on part of the traffic before making it",
 			row["reason"], strings.Join(why, ", "))
 	}
-	if check.roiInTwoCurrencies(a) {
+	if !paysInOwn && check.roiInTwoCurrencies(a) {
 		check.markUnchecked(row)
 	}
 }
@@ -874,7 +902,10 @@ func applyCloserCheck(row map[string]interface{}, check *starterCheck) {
 	row["assisted_conversions"] = int64(toFloat(a["assisted_conversions"]))
 	roi, ok := check.firstTouchROI(a)
 	if !ok {
-		if check.roiInTwoCurrencies(a) {
+		if atLeast, paysInOwn := check.ownCurrencyROI(a); paysInOwn {
+			row["first_touch_roi_at_least"] = atLeast
+			row["reason"] = fmt.Sprintf("%s (%s)", row["reason"], check.inOwnCurrency(a, atLeast))
+		} else if check.roiInTwoCurrencies(a) {
 			check.markUnchecked(row)
 		}
 		return
@@ -1258,8 +1289,9 @@ func init() {
 		"A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off: the\n" +
 		"attribution report is account-wide.\n" +
 		"On a server that can't page the attribution report, rows past the first page are marked attribution_checked:\n" +
-		"false, and so are rows whose credited revenue is not all in one money (dollars and euros, say): nothing converts\n" +
-		"it, so the first-touch ROI is not known (--payout judges them). --no-attribution-check turns it off.\n\n" +
+		"false. So are rows whose credited revenue is not all in one money (dollars and euros, say): nothing converts it,\n" +
+		"so the first-touch ROI is not known (--payout judges them) unless the revenue in the account's own money\n" +
+		"covers the cost by itself, which the row then says (first_touch_roi_at_least). --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +

@@ -578,6 +578,9 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   so a sale still committing read as none and its refund took the click
   below 0 (R4CE). The writer applies the cap under the lock (`cap_at_sale`;
   `ClickBankInsIntegrationTest` holds the lock while the refund waits).
+- A mark on derived rows names them from the source rows it holds locked,
+  not from a read of the derived rows, which their worker may be writing
+  (`RollupDirty::conversionCurrencies()`, `AttributionCurrenciesIntegrationTest`).
 - Not seen: statements on the raw handle (`writeConnection()`), reads
   `isPlainRead()` does not recognise, and locks other than a click's.
 

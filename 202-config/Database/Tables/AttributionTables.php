@@ -236,7 +236,12 @@ final class AttributionTables
      *   (bucket = DIV 86400) summed from its 24 hours;
      * - key_null/dim_key: the dimension value, with a NULL value (no
      *   clicks_advance row, say) kept apart from a real 0 so the report can
-     *   still tell whether a group had a name to look up.
+     *   still tell whether a group had a name to look up;
+     * - currency: the ledger's own text for the money of a credits or totals
+     *   row ('' where the ledger recorded none), last in the key so one
+     *   key's currencies are read together; '' for the parts without money.
+     *   '?' (the default) is a row summed before the column existed
+     *   (AttributionRollup::UNLABELLED).
      *
      * Names are not stored: a campaign renamed after its hour was summed
      * would otherwise keep its old name. The rows are only ever read for
@@ -255,11 +260,12 @@ final class AttributionTables
                 `bucket` int(10) unsigned NOT NULL,
                 `key_null` tinyint(1) unsigned NOT NULL,
                 `dim_key` bigint(20) unsigned NOT NULL,
+                `currency` char(3) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '?',
                 `n` bigint(20) unsigned NOT NULL,
                 `credit` decimal(30,8) NOT NULL,
                 `revenue` decimal(30,5) NOT NULL,
                 `cost` decimal(30,5) NOT NULL,
-                PRIMARY KEY (`user_id`,`part`,`dim`,`model_id`,`grain`,`bucket`,`key_null`,`dim_key`),
+                PRIMARY KEY (`user_id`,`part`,`dim`,`model_id`,`grain`,`bucket`,`key_null`,`dim_key`,`currency`),
                 KEY `user_bucket` (`user_id`,`grain`,`bucket`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -269,7 +275,9 @@ final class AttributionTables
      * One row per account the rollup covers: every hour below
      * built_through_hour has been summed (an hour with no data has no
      * rows), and default_model_id is the default the effective rows were
-     * summed under.
+     * summed under. unlabelled_currency is what the account's rollup rows
+     * without a currency are in, NULL until AttributionRollup::sync() has
+     * worked it out.
      */
     public static function attributionRollupState(): SchemaDefinition
     {
@@ -279,6 +287,7 @@ final class AttributionTables
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `built_through_hour` int(10) unsigned NOT NULL DEFAULT '0',
                 `default_model_id` bigint(20) unsigned DEFAULT NULL,
+                `unlabelled_currency` char(3) DEFAULT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

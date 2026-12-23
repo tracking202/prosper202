@@ -6,7 +6,9 @@ namespace Tests\Api\V3;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
+use Prosper202\Database\Tables\AttributionTables;
 use Prosper202\Database\Tables\ClickTables;
+use Prosper202\Database\Tables\ConversionTables;
 
 /**
  * Between deploying the files and running the upgrade, a read that names
@@ -20,7 +22,8 @@ use Prosper202\Database\Tables\ClickTables;
  * outside the dispatcher's last catch: the key's roles (an AuthException),
  * the Android install intake (pre-auth, its own catch), the Apple postback
  * receiver (its own entry point) and an offline conversion fetch URL
- * (pre-auth, its own catch).
+ * (pre-auth, its own catch). A schema stamped with the code's version that
+ * lacks part of it (SchemaRepairs) is behind too.
  *
  * @group integration
  */
@@ -335,6 +338,85 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
             [500, $message, 'server_error'],
             [$status, $answer['message'] ?? null, $answer['code'] ?? null]
         );
+    }
+
+    /** @return array<string, array{list<string>, list<string>}> what an earlier 1.9.82 lacks, and how to give it back */
+    public static function partsMissing(): array
+    {
+        return [
+            'the rollup\'s currency' => [
+                ['ALTER TABLE 202_attribution_rollup_state DROP COLUMN unlabelled_currency'],
+                ['DROP TABLE 202_attribution_rollup_state', AttributionTables::attributionRollupState()->createStatement],
+            ],
+            'the geo receipts' => [
+                ['DROP TABLE 202_google_ads_geo_receipts'],
+                [ConversionTables::googleAdsGeoReceipts()->createStatement],
+            ],
+            'the payment receipts\' key' => [
+                ['ALTER TABLE 202_conversion_logs DROP KEY provider_receipt'],
+                ['ALTER TABLE 202_conversion_logs ADD KEY provider_receipt (user_id, source, transaction_id)'],
+            ],
+        ];
+    }
+
+    /**
+     * @dataProvider partsMissing
+     * @param list<string> $damage
+     * @param list<string> $mend
+     */
+    public function testAFailureOnASchemaStampedCurrentAndUnfinishedNamesTheUpgrade(array $damage, array $mend): void
+    {
+        self::requireScratch();
+        self::deployedOver(PROSPER202_VERSION);
+        $failing = '/api/v3/ltv/breakdown?by=campaign';
+        self::assertStringStartsWith('302 ', self::upgradePage(), 'nothing to do');
+        self::assertSame([false, PROSPER202_VERSION], self::systemInfo());
+        try {
+            foreach ($damage as $sql) {
+                self::q($sql);
+            }
+            $sentence = 'the database needs an upgrade: part of version ' . PROSPER202_VERSION . ' is missing from its schema.'
+                . ' Open 202-config/upgrade.php on the site (signed in) to add it.';
+            [$status, $body] = self::get($failing);
+            self::assertSame([503, $sentence, 'upgrade_pending'], [$status, $body['message'] ?? null, $body['code'] ?? null]);
+            [$status, $body] = self::legacyReport();
+            self::assertSame([503, $sentence], [$status, $body['msg'] ?? null]);
+            [$status, $body] = self::without('strict', '202_offline_conversion_feeds', 'GET',
+                '/api/v3/offline-conversions/' . str_repeat('k', 43) . '?file=conversions.csv', [], '');
+            self::assertSame([503, $sentence, 'upgrade_pending'], [$status, $body['message'] ?? null, $body['code'] ?? null]);
+            [$status] = self::get('/api/v3/campaigns');
+            self::assertSame(200, $status, 'a read the schema does not decide still answers');
+            self::assertSame([true, PROSPER202_VERSION], self::systemInfo());
+            self::assertStringStartsWith('200 ', $page = self::upgradePage());
+            self::assertStringContainsString('name="token"', $page, 'the page the answer names offers the upgrade');
+        } finally {
+            foreach ($mend as $sql) {
+                self::q($sql);
+            }
+        }
+        [$status] = self::get($failing);
+        self::assertSame(500, $status);
+    }
+
+    /** @return array{mixed, mixed} whether GET /system/info says the upgrade is needed, and the schema's version */
+    private static function systemInfo(): array
+    {
+        [$status, $body] = self::get('/api/v3/system/info');
+        self::assertSame(200, $status, (string) json_encode($body));
+
+        return [$body['data']['database_upgrade_needed'] ?? null, $body['data']['schema_version'] ?? null];
+    }
+
+    /** 202-config/upgrade.php's status and page. */
+    private static function upgradePage(): string
+    {
+        $ch = curl_init(self::$base['strict'] . '/202-config/upgrade.php');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+        $page = (string) curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+
+        return $status . ' ' . $page;
     }
 
     /** @return iterable<string, array{string}> */

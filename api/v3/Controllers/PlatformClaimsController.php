@@ -9,6 +9,8 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\RequestFlag;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\Database\Connection;
 use Prosper202\Report\Claims\ClaimsEngine;
 use Prosper202\Report\Claims\PlatformClaims;
 
@@ -120,12 +122,22 @@ final class PlatformClaimsController
         $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
 
-        $summary = $reports->summary($filters);
-        $breakdown = $reports->breakdown($filters + [
-            'breakdown' => 'ppc_network',
-            'ppc_network_id' => implode(',', array_keys($conversions)),
-            'limit' => (string) ReportsController::BREAKDOWN_MAX_LIMIT,
-        ]);
+        // One snapshot: a sale recorded between them would be in one and not the next.
+        [$summary, $breakdown, $sales] = (new Connection($this->db))->atOneMoment(static function () use ($reports, $filters, $conversions): array {
+            $summary = $reports->summary($filters);
+            $breakdown = $reports->breakdown($filters + [
+                'breakdown' => 'ppc_network',
+                'ppc_network_id' => implode(',', array_keys($conversions)),
+                'limit' => (string) ReportsController::BREAKDOWN_MAX_LIMIT,
+            ]);
+            // A platform counts a sale it was told of and keeps it when the sale
+            // is refunded later, so its claim is held to every sale and to the
+            // revenue before refunds. Converting clicks undercount a click that
+            // sold twice: an honest platform read as over-claiming.
+            $sales = $reports->salesBySource($filters);
+
+            return [$summary, $breakdown, $sales];
+        });
         if ($breakdown['truncated'] ?? true) {
             throw new DatabaseException('The traffic source breakdown answered more rows than sources asked for');
         }
@@ -134,11 +146,6 @@ final class PlatformClaimsController
         foreach ($names as $id => $name) {
             $tracked[$id] = ['name' => $name, 'conversions' => 0, 'revenue' => 0.0, 'refunds' => 0.0, 'cost' => 0.0];
         }
-        // A platform counts a sale it was told of and keeps it when the sale
-        // is refunded later, so its claim is held to every sale and to the
-        // revenue before refunds. Converting clicks undercount a click that
-        // sold twice: an honest platform read as over-claiming.
-        $sales = $reports->salesBySource($filters);
         foreach ($breakdown['data'] as $row) {
             $id = self::intOf($row['id'] ?? null);
             if ($id === null || !isset($tracked[$id])) {
@@ -149,7 +156,7 @@ final class PlatformClaimsController
                 : ($sales[$id]['conversions'] ?? 0);
             $tracked[$id]['revenue'] = (float) $row['total_income'];
             $tracked[$id]['cost'] = (float) $row['total_cost'];
-            $tracked[$id]['other_currency'] = ($row['other_currencies'] ?? []) !== [];
+            $tracked[$id]['other_currency'] = ClickCurrencies::hasMoney($row['other_currencies'] ?? []);
         }
         foreach ($tracked as $id => $_) {
             $tracked[$id]['refunds'] = $sales[$id]['refund_amount'] ?? 0.0;

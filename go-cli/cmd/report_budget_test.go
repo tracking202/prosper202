@@ -189,7 +189,11 @@ func TestReportBudgetNoteForEachVerdict(t *testing.T) {
 	if n := budgetSummaryNote(few); !strings.HasPrefix(n, "Not enough to read a curve yet") || !strings.Contains(n, "plans conversions") {
 		t.Errorf("not_enough: %q", n)
 	}
-	few.OtherCurrencies = []json.RawMessage{json.RawMessage(`{"currency":"EUR"}`)}
+	few.OtherCurrencies = []interface{}{map[string]interface{}{"currency": "EUR", "conversions": 1.0, "amount": 0.0}}
+	if n := budgetSummaryNote(few); !strings.Contains(n, "Nothing had revenue") {
+		t.Errorf("a sale in euros refunded in full is no revenue: %q", n)
+	}
+	few.OtherCurrencies = append(few.OtherCurrencies, map[string]interface{}{"currency": "GBP", "conversions": 1.0, "amount": 4.0})
 	if n := budgetSummaryNote(few); strings.Contains(n, "Nothing had revenue") || !strings.Contains(n, "Revenue is in more than one currency") {
 		t.Errorf("revenue in two currencies is not none: %q", n)
 	}

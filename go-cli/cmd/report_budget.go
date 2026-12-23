@@ -193,25 +193,25 @@ func budgetRequestError(c *api.Client, err error) error {
 
 // budgetAnswer is the part of GET /reports/budget-curves the note reads; --json passes the whole answer on.
 type budgetAnswer struct {
-	Verdict          string            `json:"verdict"`
-	Goal             string            `json:"goal"`
-	GoalAsked        string            `json:"goal_asked"`
-	Moved            *json.Number      `json:"moved"`
-	MoveFrom         []string          `json:"move_from"`
-	MoveTo           []string          `json:"move_to"`
-	CurrentBudget    *json.Number      `json:"current_budget"`
-	Budget           *json.Number      `json:"budget"`
-	BudgetAsked      *json.Number      `json:"budget_asked"`
-	Gain             *json.Number      `json:"gain"`
-	GainLow          *json.Number      `json:"gain_low"`
-	GainHigh         *json.Number      `json:"gain_high"`
-	ChanceBetter     *json.Number      `json:"chance_better"`
-	StepsToBestSplit int               `json:"steps_to_best_split"`
-	Currency         string            `json:"currency"`
-	OtherCurrencies  []json.RawMessage `json:"other_currencies"`
-	Advice           string            `json:"advice"`
-	ReadyInDays      *int              `json:"ready_in_days"`
-	VarySpendOf      *string           `json:"vary_spend_of"`
+	Verdict          string        `json:"verdict"`
+	Goal             string        `json:"goal"`
+	GoalAsked        string        `json:"goal_asked"`
+	Moved            *json.Number  `json:"moved"`
+	MoveFrom         []string      `json:"move_from"`
+	MoveTo           []string      `json:"move_to"`
+	CurrentBudget    *json.Number  `json:"current_budget"`
+	Budget           *json.Number  `json:"budget"`
+	BudgetAsked      *json.Number  `json:"budget_asked"`
+	Gain             *json.Number  `json:"gain"`
+	GainLow          *json.Number  `json:"gain_low"`
+	GainHigh         *json.Number  `json:"gain_high"`
+	ChanceBetter     *json.Number  `json:"chance_better"`
+	StepsToBestSplit int           `json:"steps_to_best_split"`
+	Currency         string        `json:"currency"`
+	OtherCurrencies  []interface{} `json:"other_currencies"`
+	Advice           string        `json:"advice"`
+	ReadyInDays      *int          `json:"ready_in_days"`
+	VarySpendOf      *string       `json:"vary_spend_of"`
 	BreakEven        struct {
 		Basis  string       `json:"basis"`
 		Value  *json.Number `json:"value"`
@@ -529,7 +529,7 @@ func budgetSummaryNote(a budgetAnswer) string {
 	}
 	note += fmt.Sprintf(" From %s to %s (%d days).", a.Window.From, a.Window.To, a.Window.Days)
 	if a.Goal != a.GoalAsked {
-		if len(a.OtherCurrencies) > 0 {
+		if hasOtherMoney(a.OtherCurrencies) {
 			note += " Revenue is in more than one currency and nothing converts it, so it plans conversions."
 		} else {
 			note += " Nothing had revenue, so it plans conversions."

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ClickCurrencies;
 
 /**
  * The clicks whose value is from before the ledger and not in the account's
@@ -121,7 +122,7 @@ final class CarriedValues
             return null;
         }
 
-        $sql = implode(' UNION ALL ', $parts);
+        $sql = count($parts) > 1 ? implode(' UNION ALL ', $parts) : ClickCurrencies::builtOnce($parts[0], 2);
         $stmt = $conn->prepareRead("SELECT DISTINCT k.carried FROM ($sql) k");
         $conn->bind($stmt, $types, $binds);
         $currencies = array_map(static fn (array $row): string => (string) $row['carried'], $conn->fetchAll($stmt));

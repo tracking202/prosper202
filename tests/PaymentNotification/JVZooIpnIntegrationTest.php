@@ -936,12 +936,21 @@ final class JVZooIpnIntegrationTest extends TestCase
             $outcome->message
         );
         self::assertSame([], self::conversions());
+        // Stamped with this version and lacking part of it, then lacking nothing.
         self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_ipn_secret_key jvzoo_key_gone varchar(250) DEFAULT NULL');
+        self::q('RENAME TABLE 202_google_ads_geo_receipts TO geo_receipts_gone');
+        try {
+            $unfinished = $this->post(self::fields(), self::KEY);
+        } finally {
+            self::q('RENAME TABLE geo_receipts_gone TO 202_google_ads_geo_receipts');
+        }
         try {
             $outcome = $this->post(self::fields(), self::KEY);
         } finally {
             self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_key_gone jvzoo_ipn_secret_key varchar(250) DEFAULT NULL');
         }
+        self::assertOutcome(OutcomeKind::UPGRADE_PENDING, 503, $unfinished);
+        self::assertStringStartsWith('Nothing was recorded: the database needs an upgrade: part of version ', $unfinished->message);
         self::assertOutcome(OutcomeKind::FAILED, 500, $outcome);
     }
 }

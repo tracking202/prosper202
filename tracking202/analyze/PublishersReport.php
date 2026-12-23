@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tracking202\Analyze;
 
 use Api\V3\Controllers\ReportsController;
+use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\Database\Connection;
 use Prosper202\Report\TsvCell;
 
 /**
@@ -33,24 +35,27 @@ final class PublishersReport
     /**
      * @return array{publishers: list<array<string, mixed>>, uncredited: ?array<string, mixed>,
      *   totals: array<string, mixed>, unrecorded_links: bool, currency: string,
-     *   money: array{currency: string, others: string}, spend_ledger: ?array<string, mixed>}
+     *   money: array{currency: string, others: string}, notice: string, spend_ledger: ?array<string, mixed>}
      */
     public static function read(\mysqli $db, int $accountId, int $from, int $to): array
     {
-        $reports = new ReportsController($db, $accountId);
-        $groups = $reports->groups([
-            'by' => 'publisher,publisher_link,campaign',
-            'time_from' => (string) $from,
-            'time_to' => (string) $to,
-        ]);
+        return (new Connection($db))->atOneMoment(static function () use ($db, $accountId, $from, $to): array {
+            $reports = new ReportsController($db, $accountId);
+            $groups = $reports->groups([
+                'by' => 'publisher,publisher_link,campaign',
+                'time_from' => (string) $from,
+                'time_to' => (string) $to,
+            ]);
 
-        // The figures are in the account's currency; a row's money in others
-        // is its own `other_currencies`.
-        return self::shape($groups) + [
-            'currency' => $reports->accountCurrency(),
-            'money' => \Prosper202\Conversion\Ledger\RevenueCurrencies::forExport($db, $accountId, $from, $to),
-            'spend_ledger' => $groups['spend_ledger'] ?? null,
-        ];
+            // The figures are in the account's currency; a row's money in others
+            // is its own `other_currencies`.
+            return self::shape($groups) + [
+                'currency' => $reports->accountCurrency(),
+                'money' => RevenueCurrencies::forExport($db, $accountId, $from, $to),
+                'notice' => RevenueCurrencies::notice($db, $accountId, $from, $to),
+                'spend_ledger' => $groups['spend_ledger'] ?? null,
+            ];
+        });
     }
 
     /**

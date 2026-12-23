@@ -111,10 +111,7 @@ function upgrade_needed(): bool
         return true;
     }
 
-    $db = DB::getInstance()->getConnection();
-
-    return \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
-        || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db);
+    return \Prosper202\Database\SchemaRepairs::needed(DB::getInstance()->getConnection());
 }
 
 // info_top() and info_bottom(), the standalone shell: 202-config/functions-standalone-ui.php (U7).

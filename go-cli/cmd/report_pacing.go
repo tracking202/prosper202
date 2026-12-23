@@ -120,6 +120,7 @@ var reportPacingCmd = &cobra.Command{
 			for _, line := range answer.lines(schedule) {
 				fmt.Fprintln(os.Stderr, line)
 			}
+			noteTableMoney(cmd, data, encoded)
 		}
 		return nil
 	},

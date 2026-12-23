@@ -12,6 +12,7 @@ use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Database\Connection;
 use Prosper202\Stats\SplitTestAnalysis;
 
 /**
@@ -122,20 +123,23 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(true));
         $settings = self::settings($params);
-        $read = $this->landingPageVersions($landingPageId, $params, self::metric($params));
 
-        return ['data' => [
-            'test' => $read['test'],
-            'counted_from' => $read['counted_from'],
-            'clicks_outside_test' => $read['outside'],
-        ] + $this->analysis(
-            $read['versions'],
-            $params,
-            $settings,
-            $read['counted_from'],
-            $read['weights_known'],
-            $read['clicks_of']
-        )];
+        return (new Connection($this->db))->atOneMoment(function () use ($landingPageId, $params, $settings): array {
+            $read = $this->landingPageVersions($landingPageId, $params, self::metric($params));
+
+            return ['data' => [
+                'test' => $read['test'],
+                'counted_from' => $read['counted_from'],
+                'clicks_outside_test' => $read['outside'],
+            ] + $this->analysis(
+                $read['versions'],
+                $params,
+                $settings,
+                $read['counted_from'],
+                $read['weights_known'],
+                $read['clicks_of']
+            )];
+        });
     }
 
     /** @param array<string, mixed> $params */
@@ -205,10 +209,13 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(false));
         $settings = self::settings($params);
-        $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
-        return ['data' => ['test' => $read['test'], 'counted_from' => null]
-            + $this->analysis($read['versions'], $params, $settings, null, $read['weights_known'], $read['clicks_of'])];
+        return (new Connection($this->db))->atOneMoment(function () use ($rotatorId, $ruleId, $params, $settings): array {
+            $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
+
+            return ['data' => ['test' => $read['test'], 'counted_from' => null]
+                + $this->analysis($read['versions'], $params, $settings, null, $read['weights_known'], $read['clicks_of'])];
+        });
     }
 
     /**

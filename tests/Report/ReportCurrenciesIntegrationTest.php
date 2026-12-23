@@ -265,6 +265,37 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         self::assertSame([null, 12.5], [$plan(self::EURO)['aov'], $plan(self::PLAIN)['aov']]);
     }
 
+    /** A sale in another currency refunded in full stays in the list at 0: every profit is known, and is judged. */
+    public function testASaleRefundedInFullLeavesEveryAnswerItsRevenue(): void
+    {
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        try {
+            foreach ([[], ['reversal' => true]] as $kind) {
+                $repo->record(self::PLAIN, ['click_id' => self::FIRST + 21, 'source' => 'postback', 'transaction_id' => 'p2', 'payout' => '8',
+                    'currency' => 'GBP'] + $kind, MatchMethod::CLICK_ID);
+            }
+            // Recording rolled the click up again, without the source the fixture gave its row.
+            self::q('UPDATE 202_dataengine SET ppc_network_id = user_id WHERE user_id = ' . self::PLAIN);
+            $summary = self::reports(self::PLAIN)->summary(self::WINDOW);
+            self::assertSame([['currency' => 'GBP', 'conversions' => 1, 'amount' => 0.0]], $summary['other_currencies']);
+            self::assertSame(10.5, $summary['data']['total_net']);
+
+            $claim = (new PlatformClaimsController(self::$db, self::PLAIN))
+                ->claims(self::WINDOW + ['claimed_conversions' => self::PLAIN . ':9', 'claimed_revenue' => self::PLAIN . ':90'])['data'][0];
+            self::assertSame([7.2, 6.25], [$claim['revenue_over_claim'], $claim['roas_tracked']]);
+
+            $answers = PlanSuggestion::fill(['mode' => 'roas', 'budget' => null, 'aov' => null, 'sales' => null],
+                new AccountReports(self::$db, self::PLAIN), self::TO + 1, new \DateTimeZone('UTC'))[0];
+            self::assertSame(6.25, $answers['aov'], '12.50 over two sales, as after a refund in the account\'s own currency');
+
+            $waste = self::reports(self::PLAIN)->waste(self::WINDOW + ['breakdown' => 'campaign']);
+            self::assertCount(2, $waste['data']);
+            self::assertSame('', RevenueCurrencies::chartNote(self::$db, self::PLAIN, self::FROM, self::TO));
+        } finally {
+            self::seedCurrencies();
+        }
+    }
+
     /** The profile the messaging sync sends has no currency beside its figures, so it sends none that adds two. */
     public function testTheSyncedProfileAddsNoCurrencyToAnother(): void
     {
@@ -322,6 +353,9 @@ final class ReportCurrenciesIntegrationTest extends TestCase
                 'daypart' => static fn (ReportsController $r): array => $r->daypart(self::WINDOW),
                 'client report' => static fn (ReportsController $r): array => $r->clientReport(self::WINDOW, $now),
                 'late sales' => static fn (ReportsController $r): array => $r->lateSales(['days' => '7'], $now),
+                'weekpart' => static fn (ReportsController $r): array => $r->weekpart(self::WINDOW),
+                'hour by day' => static fn (ReportsController $r): array => $r->hourByDay(self::WINDOW, $now),
+                'pacing days' => static fn (ReportsController $r): array => $r->pacingDays(self::WINDOW + ['interval' => 'day']),
             ] as $name => $report) {
                 $all["$name, $which"] = [$currency, $report];
             }
@@ -435,72 +469,6 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         }
         self::assertSame($before['data']['total_cost'] + 7.0, $inside['data']['total_cost']);
         self::assertSame($before, self::reports()->summary(self::WINDOW), 'the rollback undid the write');
-    }
-
-    /**
-     * @param \Closure(\mysqli): array<mixed> $read
-     * @param int $first the statement the snapshot is taken at: a sale before it is in the answer
-     * @param bool $orWhole the reader's own table takes rows as they are: the sale is in none of it or in all of it, as its own currency
-     */
-    private static function assertASaleMeanwhileIsNoPartOf(int $user, string $currency, \Closure $read, int $first = 1, bool $orWhole = false): void
-    {
-        $click = self::FIRST + ($currency === 'EUR' ? 21 : 4);
-        $before = $read(self::$db);
-        $sold = false;
-        for ($n = 1; $n === 1 || $sold; $n++) {
-            $sold = false;
-            $db = new class (function () use ($user, $click, $currency, &$sold): void {
-                $sold = true;
-                (new MysqlConversionRepository(new Connection(self::$db)))->record($user, ['click_id' => $click, 'source' => 'postback',
-                    'transaction_id' => 'mid', 'payout' => '500', 'currency' => $currency], MatchMethod::CLICK_ID);
-                self::roll($click);
-            }, $n) extends \mysqli {
-                public function __construct(private \Closure $write, private int $before)
-                {
-                    parent::__construct((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
-                        (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
-                }
-
-                public function prepare(string $query): \mysqli_stmt|false
-                {
-                    $this->reads();
-
-                    return parent::prepare($query);
-                }
-
-                public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): \mysqli_result|bool
-                {
-                    if (preg_match('/^\s*(SELECT|CREATE)\b/i', $query) === 1) {
-                        $this->reads();
-                    }
-
-                    return parent::query($query, $result_mode);
-                }
-
-                private function reads(): void
-                {
-                    if (--$this->before === 0) {
-                        ($this->write)();
-                    }
-                }
-            };
-            try {
-                $answer = $read($db);
-                $after = $orWhole && $sold ? $read(self::$db) : $before;
-            } finally {
-                $db->close();
-                if ($sold) {
-                    self::q("DELETE FROM 202_conversion_logs WHERE click_id = $click");
-                    self::q("UPDATE 202_clicks SET click_lead = 0, click_payout = 0 WHERE click_id = $click");
-                    self::roll($click);
-                }
-            }
-            if ($n > $first) {
-                self::assertSame($answer === $after ? $after : $before, $answer, "$currency sale before statement $n");
-            }
-        }
-        self::assertGreaterThan(4, $n, 'the report was read in several statements');
-        self::assertSame($before, $read(self::$db));
     }
 
     /** The split adds up to what the ledger says of the period, currency by currency. */

@@ -9,6 +9,8 @@ import (
 
 	"p202/internal/api"
 	"p202/internal/output"
+
+	"github.com/spf13/cobra"
 )
 
 // renderOpts builds output.Opts from the global output flags.
@@ -52,6 +54,17 @@ func render(data []byte) error {
 		}
 	}
 	return nil
+}
+
+// noteTableMoney says, under a table a command drew from data in a shape of
+// its own, what render says under data itself: the revenue its amounts leave out.
+func noteTableMoney(cmd *cobra.Command, data, table []byte) {
+	if quietOutput || bytes.Equal(data, table) {
+		return
+	}
+	if note := otherCurrenciesNote(data); note != "" {
+		noteForPeople(cmd, "Note: "+note)
+	}
 }
 
 // unmatchedConversionsNote is what a table says under a summary whose window
@@ -118,7 +131,8 @@ func emptyAnswerError() *CLIError {
 // revenue of the period that its ledger recorded in another currency than
 // the account's (`currency`), and since 1.9.82 the answer's totals leave it
 // out. The attribution breakdown lists its own in its totals
-// (creditsInOthersNote). "" for any other answer. Under --json the list
+// (creditsInOthersNote). "" for any other answer, and for one whose only
+// sales in another currency were refunded in full. Under --json the list
 // itself is there.
 func otherCurrenciesNote(data []byte) string {
 	var answer struct {
@@ -130,7 +144,8 @@ func otherCurrenciesNote(data []byte) string {
 			Amount      json.Number `json:"amount"`
 		} `json:"other_currencies"`
 	}
-	if err := json.Unmarshal(data, &answer); err != nil || len(answer.Others) == 0 {
+	var whole map[string]interface{}
+	if json.Unmarshal(data, &answer) != nil || json.Unmarshal(data, &whole) != nil || !hasOtherMoney(whole[summaryOtherCurrenciesField]) {
 		return creditsInOthersNote(data)
 	}
 	account := answer.Currency
@@ -177,11 +192,20 @@ func creditsInOthersNote(data []byte) string {
 	if err := json.Unmarshal(data, &answer); err != nil {
 		return ""
 	}
-	others := answer.Totals.Others
-	if len(others) == 0 {
-		others = answer.Totals.Compared
+	// A sale refunded in full is listed at 0: its row's ROI is known.
+	withMoney := func(list []credited) (out []credited) {
+		for _, o := range list {
+			if strings.Trim(o.Revenue, "-0.") != "" {
+				out = append(out, o)
+			}
+		}
+		return out
 	}
-	if len(others) == 0 || others[0].Revenue == "" {
+	others := withMoney(answer.Totals.Others)
+	if len(others) == 0 {
+		others = withMoney(answer.Totals.Compared)
+	}
+	if len(others) == 0 {
 		return ""
 	}
 	account := answer.Totals.Currency
