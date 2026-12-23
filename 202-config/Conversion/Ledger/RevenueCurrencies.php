@@ -17,6 +17,9 @@ use Prosper202\Database\Connection;
  * (DataEngine\ClickCurrencies), and what the period holds in others is said
  * from here.
  *
+ * A click's value from before the ledger, which no counted row says, is
+ * under the currency CarriedValues reads for it, at the click's time.
+ *
  * others() is the account's for the period, whatever else the report
  * filters by.
  * othersOfReportRows() reads the ledger rows of the report's own rows, for
@@ -56,9 +59,21 @@ final class RevenueCurrencies
         // its first two columns), then each other one by its range of the
         // period: `currency <> ?` could not bound the time, and read every
         // row in another currency on every report.
-        $currencies = self::recordedOtherThan($conn, $userId, $accountCurrency);
+        [$currencies, $carried] = self::otherThan($conn, $userId, $accountCurrency, $from, $to);
+        $rows = [];
+        if ($carried !== null) {
+            $in = ['de.user_id = ?'];
+            $values = [$userId];
+            foreach (['>=' => $from, '<=' => $to] as $sign => $time) {
+                if ($time !== null) {
+                    $in[] = "de.click_time $sign ?";
+                    $values[] = $time;
+                }
+            }
+            $rows = self::carriedRows($conn, $carried, $in, $values, str_repeat('i', count($values)));
+        }
         if ($currencies === []) {
-            return [];
+            return self::fromRows($rows);
         }
         $counted = LedgerReportSql::countedPredicate('cl');
         $sql = 'SELECT cl.currency, SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS conversions,'
@@ -77,11 +92,10 @@ final class RevenueCurrencies
             $types .= 'i';
             $values[] = $to;
         }
-        // In the order of the codes, the rows with none recorded last.
-        $stmt = $conn->prepareRead($sql . " GROUP BY cl.currency ORDER BY cl.currency = '', cl.currency");
+        $stmt = $conn->prepareRead($sql . ' GROUP BY cl.currency');
         $conn->bind($stmt, $types, $values);
 
-        return self::fromRows($conn->fetchAll($stmt));
+        return self::fromRows([...$conn->fetchAll($stmt), ...$rows]);
     }
 
     /**
@@ -107,9 +121,10 @@ final class RevenueCurrencies
         if ($where === []) {
             throw new \InvalidArgumentException('A report\'s rows are selected by its account at least');
         }
-        $currencies = self::recordedOtherThan($conn, $userId, $accountCurrency);
+        [$currencies, $carried] = self::otherThan($conn, $userId, $accountCurrency, null, null);
+        $rows = $carried === null ? [] : self::carriedRows($conn, $carried, $where, $binds, $types);
         if ($currencies === []) {
-            return [];
+            return self::fromRows($rows);
         }
         $counted = LedgerReportSql::countedPredicate('cl');
         $sql = 'SELECT cl.currency, SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS conversions,'
@@ -118,50 +133,72 @@ final class RevenueCurrencies
             . ' INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id'
             . ' AND cl.currency IN (' . implode(', ', array_fill(0, count($currencies), '?')) . ')'
             . ' WHERE ' . implode(' AND ', $where)
-            . " GROUP BY cl.currency ORDER BY cl.currency = '', cl.currency";
+            . ' GROUP BY cl.currency';
         $stmt = $conn->prepareRead($sql);
         $conn->bind($stmt, str_repeat('s', count($currencies)) . $types, [...$currencies, ...$binds]);
 
-        return self::fromRows($conn->fetchAll($stmt));
+        return self::fromRows([...$conn->fetchAll($stmt), ...$rows]);
     }
 
     /**
      * The currencies the account's rows recorded other than its own ('' for
-     * none recorded), read by user_currency_click_time's first two columns.
+     * none recorded), and its values from before the ledger in others.
      *
-     * @return list<string>
+     * @return array{0: list<string>, 1: ?CarriedValues}
      */
-    private static function recordedOtherThan(Connection $conn, int $userId, string $accountCurrency): array
+    private static function otherThan(Connection $conn, int $userId, string $accountCurrency, ?int $from, ?int $to): array
     {
-        // Grouped by the key's own columns, so it reads one index entry a currency.
-        $distinct = $conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
-        $conn->bind($distinct, 'i', [$userId]);
-        $currencies = [];
-        foreach ($conn->fetchAll($distinct) as $row) {
-            $currency = (string) ($row['currency'] ?? '');
-            if ($currency !== $accountCurrency) {
-                $currencies[] = $currency;
-            }
-        }
+        $recorded = RowCurrency::recorded($conn, $userId);
 
-        return $currencies;
+        return [
+            array_values(array_filter($recorded, static fn (string $currency): bool => $currency !== $accountCurrency)),
+            CarriedValues::among($conn, $userId, $recorded, [$accountCurrency], $from, $to),
+        ];
     }
 
     /**
-     * @param list<array<string, mixed>> $rows currency, conversions, amount
+     * What $carried's clicks among the report rows $where selects come to.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return list<array<string, mixed>> currency, conversions, amount
+     */
+    private static function carriedRows(Connection $conn, CarriedValues $carried, array $where, array $binds, string $types): array
+    {
+        $stmt = $conn->prepareRead(
+            'SELECT cv.carried AS currency, SUM(de.leads) AS conversions, SUM(de.income) AS amount'
+            . " FROM ({$carried->sql}) cv INNER JOIN 202_dataengine de ON de.click_id = cv.click_id"
+            . ' WHERE de.leads > 0 AND ' . implode(' AND ', $where) . ' GROUP BY cv.carried'
+        );
+        $conn->bind($stmt, $carried->types . $types, [...$carried->binds, ...$binds]);
+
+        return $conn->fetchAll($stmt);
+    }
+
+    /**
+     * In the order of the codes, what has none recorded last.
+     *
+     * @param list<array<string, mixed>> $rows currency, conversions, amount; a currency can be in several
      * @return list<array{currency: ?string, conversions: int, amount: string}>
      */
     private static function fromRows(array $rows): array
     {
-        $others = [];
+        $sums = [];
         foreach ($rows as $row) {
-            $conversions = (int) ($row['conversions'] ?? 0);
-            $units = Amount::toUnits((string) ($row['amount'] ?? '0'));
+            $code = RowCurrency::read($row['currency'] ?? null);
+            $sums[$code] = [
+                ($sums[$code][0] ?? 0) + (int) ($row['conversions'] ?? 0),
+                ($sums[$code][1] ?? 0) + Amount::toUnits((string) ($row['amount'] ?? '0')),
+            ];
+        }
+        uksort($sums, static fn (string $a, string $b): int => [$a === '', $a] <=> [$b === '', $b]);
+        $others = [];
+        foreach ($sums as $code => [$conversions, $units]) {
             if ($conversions === 0 && $units === 0) {
                 continue;
             }
             $others[] = [
-                'currency' => RowCurrency::forAnswer($row['currency'] ?? null),
+                'currency' => RowCurrency::forAnswer($code),
                 'conversions' => $conversions,
                 'amount' => Amount::fromUnits($units),
             ];

@@ -6,6 +6,7 @@ namespace Prosper202\DataEngine;
 
 use Api\V3\Controllers\UsersController;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\CarriedValues;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
@@ -15,10 +16,10 @@ use Prosper202\Database\Connection;
  *
  * 202_dataengine keeps one amount a click, the sum of the click's counted
  * conversions whatever their currencies. For an account whose window holds
- * counted money in another currency than its own, a report joins this: one
- * row for each click with such money, read from the ledger when the report
- * is, holding the click's amount in the account's currency and, for each
- * other currency, its amount and its conversions.
+ * money in another currency than its own, a report joins this: one row for
+ * each click with such money, read from the ledger when the report is,
+ * holding the click's amount in the account's currency and, for each other
+ * currency, its amount and its conversions.
  *
  * The click's one row in the report stays its only row, so its clicks,
  * click-throughs, leads and cost count once whatever it earned in; its
@@ -26,11 +27,14 @@ use Prosper202\Database\Connection;
  * currency is columns beside it (columns(), read back by others()). Nothing
  * is converted and nothing is added across currencies.
  *
- * forReport() answers null when the window holds no such money: the report
- * then runs the statement it always did (ClickCurrenciesIntegrationTest).
+ * A click whose value is from before the ledger has no counted row. Its
+ * whole income is in the currency its next conversion would carry it in with
+ * (CarriedValues), so it is under that one before and after; the joined row
+ * then names it in `carried`, and the amount is the report's row's own.
  *
- * A click with income and no ledger rows (recorded before the ledger and
- * not written since) is in the account's currency: nothing recorded another.
+ * forReport() answers null when the window holds no such money: the report
+ * then runs the statement it always did (ReportCurrenciesIntegrationTest,
+ * PageCurrenciesIntegrationTest, CarriedCurrenciesIntegrationTest).
  */
 final class ClickCurrencies
 {
@@ -42,13 +46,16 @@ final class ClickCurrencies
     private const string CONVERSIONS = 'other_conversions_';
 
     /** An amount with no currency recorded, in a column name. */
-    private const string NONE = 'none';
+    private const string NONE = CarriedValues::NONE;
 
     /**
      * @param string $join a LEFT JOIN onto the report's rows
      * @param list<int|string> $binds the join's, which come before the report's own
      * @param list<string> $currencies the other currencies, NONE last when some amounts have none recorded
      * @param array<string, list<string>> $stored the values the ledger holds for each of them
+     * @param list<string> $carried those of $currencies some clicks' values from before the ledger are in
+     * @param string $income one report row's income in every currency
+     * @param string $leads one report row's leads
      */
     private function __construct(
         public readonly string $join,
@@ -59,13 +66,17 @@ final class ClickCurrencies
         private readonly string $row,
         private readonly string $table,
         private readonly int $userId,
+        private readonly array $carried,
+        private readonly string $income,
+        private readonly string $leads,
     ) {
     }
 
     /**
      * The split of [$from, $to] (inclusive, null for no bound) of $userId's
-     * clicks, or null when every counted amount in it is in
-     * $accountCurrency. $row is the alias the report gives 202_dataengine.
+     * clicks, or null when every amount in it is in $accountCurrency. $row is
+     * the alias the report gives 202_dataengine; a report that reads another
+     * table by it names that table's income and leads.
      */
     public static function forReport(
         Connection $conn,
@@ -73,32 +84,49 @@ final class ClickCurrencies
         string $accountCurrency,
         ?int $from,
         ?int $to,
-        string $row = 'de'
+        string $row = 'de',
+        ?string $income = null,
+        ?string $leads = null
     ): ?self {
         if (preg_match('/^[a-z0-9_]+$/D', $row) !== 1) {
             throw new \InvalidArgumentException("Not a table alias: $row");
         }
-        $stored = self::storedOtherThan($conn, $userId, UsersController::normalizeCurrency($accountCurrency));
-        if ($stored === []) {
-            return null;
+        $recorded = RowCurrency::recorded($conn, $userId);
+        $own = [UsersController::normalizeCurrency($accountCurrency)];
+        // An account with no preferences row has its rows stored with no
+        // currency (RowCurrency::ofAccount()): those are its own.
+        if (in_array(RowCurrency::UNKNOWN, $recorded, true) && RowCurrency::ofAccount($conn, $userId) === RowCurrency::UNKNOWN) {
+            $own[] = RowCurrency::UNKNOWN;
         }
-        [$keys, $keyBinds, $keyTypes] = self::keys($userId, array_merge(...array_values($stored)), $from, $to);
-
-        // Which of them the window's clicks hold counted money or sales in.
-        // Superseded and rejected rows alone leave the report as it was.
+        $stored = [];
+        foreach ($recorded as $value) {
+            if (!in_array(RowCurrency::read($value), $own, true)) {
+                $stored[self::name($value)][] = $value;
+            }
+        }
         $counted = LedgerReportSql::countedPredicate('cl');
-        $stmt = $conn->prepareRead(
-            "SELECT DISTINCT cl.currency FROM ($keys) k INNER JOIN 202_conversion_logs cl"
-            . ' ON cl.click_id = k.click_id AND cl.user_id = ? WHERE ' . $counted
-        );
-        $conn->bind($stmt, $keyTypes . 'i', [...$keyBinds, $userId]);
-        $seen = [];
-        foreach ($conn->fetchAll($stmt) as $held) {
-            $seen[self::name($held['currency'] ?? null)] = true;
+        if ($stored !== []) {
+            // Which of them the window's clicks hold counted money or sales in.
+            // Superseded and rejected rows alone leave the report as it was.
+            [$keys, $keyBinds, $keyTypes] = self::keys($userId, array_merge(...array_values($stored)), $from, $to);
+            $stmt = $conn->prepareRead(
+                "SELECT DISTINCT cl.currency FROM ($keys) k INNER JOIN 202_conversion_logs cl"
+                . ' ON cl.click_id = k.click_id AND cl.user_id = ? WHERE ' . $counted
+            );
+            $conn->bind($stmt, $keyTypes . 'i', [...$keyBinds, $userId]);
+            $seen = [];
+            foreach ($conn->fetchAll($stmt) as $held) {
+                $seen[self::name($held['currency'] ?? null)] = true;
+            }
+            $stored = array_intersect_key($stored, $seen);
         }
-        $stored = array_intersect_key($stored, $seen);
-        if ($stored === []) {
+        $carried = CarriedValues::among($conn, $userId, $recorded, $own, $from, $to);
+        if ($stored === [] && $carried === null) {
             return null;
+        }
+        $inCounted = $stored;
+        foreach ($carried->currencies ?? [] as $name) {
+            $stored[$name] ??= [$name === self::NONE ? RowCurrency::UNKNOWN : $name];
         }
 
         // The codes come from the ledger, whose column any writer that is
@@ -107,19 +135,38 @@ final class ClickCurrencies
         $columns = [];
         $binds = [];
         foreach ($stored as $name => $values) {
+            if (!isset($inCounted[$name])) {
+                array_push($columns, '0 AS ' . self::AMOUNT . $name, '0 AS ' . self::CONVERSIONS . $name);
+                continue;
+            }
             $in = 'cl.currency IN (' . implode(', ', array_fill(0, count($values), '?')) . ')';
             $columns[] = "SUM(IF($in, cl.click_payout, 0)) AS " . self::AMOUNT . $name;
             $columns[] = "SUM(cl.reverses_conv_id IS NULL AND $in) AS " . self::CONVERSIONS . $name;
             array_push($binds, ...$values, ...$values);
         }
-        $all = array_merge(...array_values($stored));
-        $own = 'SUM(IF(cl.currency IN (' . implode(', ', array_fill(0, count($all), '?')) . '), 0, cl.click_payout))';
-        [$keys, $keyBinds, $keyTypes] = self::keys($userId, $all, $from, $to);
-        $table = "SELECT cl.click_id, $own AS own_amount, " . implode(', ', $columns)
-            . " FROM ($keys) k INNER JOIN 202_conversion_logs cl ON cl.click_id = k.click_id AND cl.user_id = ?"
-            . " WHERE $counted GROUP BY cl.click_id";
-        $binds = [...$all, ...$binds, ...$keyBinds, $userId];
-        $types = str_repeat('s', 3 * count($all)) . $keyTypes . 'i';
+        $parts = [];
+        $types = '';
+        if ($inCounted !== []) {
+            $all = array_merge(...array_values($inCounted));
+            $ownSum = 'SUM(IF(cl.currency IN (' . implode(', ', array_fill(0, count($all), '?')) . '), 0, cl.click_payout))';
+            [$keys, $keyBinds, $keyTypes] = self::keys($userId, $all, $from, $to);
+            $parts[] = "SELECT cl.click_id, $ownSum AS own_amount, " . implode(', ', $columns) . ($carried === null ? '' : ', NULL AS carried')
+                . " FROM ($keys) k INNER JOIN 202_conversion_logs cl ON cl.click_id = k.click_id AND cl.user_id = ?"
+                . " WHERE $counted GROUP BY cl.click_id";
+            $binds = [...$all, ...$binds, ...$keyBinds, $userId];
+            $types = str_repeat('s', 3 * count($all)) . $keyTypes . 'i';
+        }
+        if ($carried !== null) {
+            // A click here holds no counted row, so it is in this part alone.
+            $none = [];
+            foreach (array_keys($stored) as $name) {
+                array_push($none, '0 AS ' . self::AMOUNT . $name, '0 AS ' . self::CONVERSIONS . $name);
+            }
+            $parts[] = 'SELECT cv.click_id, 0 AS own_amount, ' . implode(', ', $none) . ", cv.carried FROM ({$carried->sql}) cv";
+            array_push($binds, ...$carried->binds);
+            $types .= $carried->types;
+        }
+        $table = implode(' UNION ALL ', $parts);
 
         $names = array_map('strval', array_keys($stored));
         usort($names, static fn (string $a, string $b): int => [$a === self::NONE, $a] <=> [$b === self::NONE, $b]);
@@ -132,18 +179,30 @@ final class ClickCurrencies
             $stored,
             $row,
             $table,
-            $userId
+            $userId,
+            $carried->currencies ?? [],
+            $income ?? "$row.income",
+            $leads ?? "$row.leads"
         );
     }
 
-    /**
-     * One report row's income in the account's currency, for SUM(). $all is
-     * the row's income in every currency, where the report does not read it
-     * from 202_dataengine.
-     */
-    public function incomeSql(?string $all = null): string
+    /** One report row's income in the account's currency, for SUM(). */
+    public function incomeSql(): string
     {
-        return 'IF(' . self::ALIAS . '.click_id IS NULL, ' . ($all ?? $this->row . '.income') . ', ' . self::ALIAS . '.own_amount)';
+        return 'IF(' . self::ALIAS . '.click_id IS NULL, ' . $this->income . ', ' . self::ALIAS . '.own_amount)';
+    }
+
+    /** One report row's value for $column, one of columnNames(), for SUM(). */
+    public function columnSql(string $column): string
+    {
+        $joined = self::ALIAS . '.' . $column;
+        foreach ([self::AMOUNT => $this->income, self::CONVERSIONS => $this->leads] as $prefix => $whole) {
+            if (str_starts_with($column, $prefix) && in_array(substr($column, strlen($prefix)), $this->carried, true)) {
+                return 'IF(' . self::ALIAS . ".carried = '" . substr($column, strlen($prefix)) . "', $whole, $joined)";
+            }
+        }
+
+        return $joined;
     }
 
     /**
@@ -153,6 +212,10 @@ final class ClickCurrencies
      * currency, and columns()'s sums. Each adds its values to $binds, all
      * strings, in the order the two are written.
      *
+     * partColumns() takes the report's own row too, $clicks, which holds the
+     * columns by columnNames(): a click from before the ledger has no part
+     * ($alias.conv_id is NULL) and its money is there.
+     *
      * @param list<string> $binds
      */
     public function partIncomeSql(string $alias, array &$binds): string
@@ -161,12 +224,15 @@ final class ClickCurrencies
     }
 
     /** @param list<string> $binds */
-    public function partColumns(string $alias, array &$binds): string
+    public function partColumns(string $alias, string $clicks, array &$binds): string
     {
         $sql = '';
         foreach ($this->currencies as $currency) {
-            $sql .= ', SUM(IF(' . $this->inSql($currency, $alias, $binds) . ", $alias.amount, 0)) AS " . self::AMOUNT . $currency;
-            $sql .= ", SUM(IF($alias.reverses_conv_id IS NULL AND " . $this->inSql($currency, $alias, $binds) . ', 1, 0)) AS ' . self::CONVERSIONS . $currency;
+            $amount = 'IF(' . $this->inSql($currency, $alias, $binds) . ", $alias.amount, 0)";
+            $conversions = "IF($alias.reverses_conv_id IS NULL AND " . $this->inSql($currency, $alias, $binds) . ', 1, 0)';
+            foreach ([self::AMOUNT . $currency => $amount, self::CONVERSIONS . $currency => $conversions] as $column => $part) {
+                $sql .= ', SUM(' . (in_array($currency, $this->carried, true) ? "IF($alias.conv_id IS NULL, $clicks.$column, $part)" : $part) . ") AS $column";
+            }
         }
 
         return $sql;
@@ -235,14 +301,14 @@ final class ClickCurrencies
 
     /**
      * The other currencies' sums for a SELECT list, each led by a comma and
-     * named with $prefix before its column name. $sum names the sum of a
-     * joined column: over the report's rows by default.
+     * named with $prefix before its column name. $sum names the sum of one
+     * of columnNames(): over the report's rows by default.
      *
      * @param ?callable(string): string $sum
      */
     public function columns(?callable $sum = null, string $prefix = ''): string
     {
-        $sum ??= static fn (string $column): string => 'SUM(' . self::ALIAS . ".$column)";
+        $sum ??= fn (string $column): string => 'SUM(' . $this->columnSql($column) . ')';
         $sql = '';
         foreach ($this->columnNames() as $name) {
             $sql .= ', ' . $sum($name) . " AS $prefix$name";
@@ -259,7 +325,7 @@ final class ClickCurrencies
      */
     public function mixedSql(?callable $sum = null): string
     {
-        $sum ??= static fn (string $column): string => 'SUM(' . self::ALIAS . ".$column)";
+        $sum ??= fn (string $column): string => 'SUM(' . $this->columnSql($column) . ')';
         $any = [];
         foreach ($this->currencies as $currency) {
             $any[] = 'COALESCE(' . $sum(self::AMOUNT . $currency) . ', 0) <> 0';
@@ -450,34 +516,6 @@ final class ClickCurrencies
         }
 
         return [$sql, $binds, $types];
-    }
-
-    /**
-     * The currencies the account's ledger rows recorded other than its own,
-     * by the name others() reads them by, each with the values stored for it.
-     *
-     * @return array<string, list<string>>
-     */
-    private static function storedOtherThan(Connection $conn, int $userId, string $accountCurrency): array
-    {
-        // Grouped by the key's own columns, so it reads one index entry a currency.
-        $stmt = $conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
-        $conn->bind($stmt, 'i', [$userId]);
-        $stored = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
-            $value = (string) ($row['currency'] ?? '');
-            $name = self::name($value);
-            if ($name !== $accountCurrency) {
-                $stored[$name][] = $value;
-            }
-        }
-        // An account with no preferences row has its rows stored with no
-        // currency (RowCurrency::ofAccount()): those are its own.
-        if (isset($stored[self::NONE]) && RowCurrency::ofAccount($conn, $userId) === RowCurrency::UNKNOWN) {
-            unset($stored[self::NONE]);
-        }
-
-        return $stored;
     }
 
     private static function name(mixed $stored): string

@@ -83,8 +83,9 @@ final class RotatorBreakdown
         }
 
         // Income in other currencies than the account's is apart (ClickCurrencies).
-        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, 'c');
-        $income = $currencies?->incomeSql('c.click_payout * c.click_lead') ?? 'c.click_payout * c.click_lead';
+        $income = 'c.click_payout * c.click_lead';
+        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, 'c', $income, 'c.click_lead');
+        $income = $currencies?->incomeSql() ?? $income;
 
         $othersJoin = $currencies === null ? '' : $currencies->join;
 

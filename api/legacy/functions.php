@@ -366,13 +366,15 @@ function reportQuery(
                 \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $mysql['user_id']),
                 $mysql['date_from'],
                 $mysql['date_to'],
-                '2c'
+                '2c',
+                '2c.click_payout*2c.click_lead',
+                '2c.click_lead'
             );
         } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
             error_log('Legacy report: the currencies of its revenue could not be read: ' . $failed->getMessage());
             return legacy_api_database_error($db);
         }
-        $income_sql = $currencies?->incomeSql('2c.click_payout*2c.click_lead') ?? '2c.click_payout*2c.click_lead';
+        $income_sql = $currencies?->incomeSql() ?? '2c.click_payout*2c.click_lead';
         $others_sql = $currencies?->columns() ?? '';
         $others_join = $currencies === null ? '' : ' ' . \Prosper202\DataEngine\LedgerClicks::inline(
             $db,
