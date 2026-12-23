@@ -10,6 +10,7 @@ use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * GET /reports/budget-curves between the request and the planner: which
@@ -151,7 +152,7 @@ final class BudgetCurvesControllerTest extends TestCase
     /** @param list<array<string, mixed>> $groups */
     private function controller(array $groups, array $extraCost = [], bool $truncated = false): BudgetCurvesController
     {
-        $db = (new \ReflectionClass(\mysqli::class))->newInstanceWithoutConstructor();
+        $db = BeginsASnapshot::on($this->createMock(\mysqli::class));
 
         return new BudgetCurvesController($db, 1, $this->reports($groups, $extraCost, $truncated), self::NOW, 'UTC');
     }
