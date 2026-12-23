@@ -1389,7 +1389,7 @@ func init() {
 	registerDeleteFlags(ltvProductDeleteCmd, "product")
 	ltvProductCmd.AddCommand(ltvProductUpsertCmd, ltvProductUpdateCmd, ltvProductDeleteCmd)
 
-	ltvNextOfferImpressionCmd.Flags().String("campaign-id", "", "The campaign you delivered (default the current recommendation)")
+	ltvNextOfferImpressionCmd.Flags().String("campaign-id", "", "The campaign you delivered (from `p202 campaign list`; default the current recommendation)")
 	ltvNextOfferCmd.AddCommand(ltvNextOfferImpressionCmd)
 
 	ltvCmd.AddCommand(ltvCustomerCmd, ltvCompanyCmd, ltvRevenueCmd, ltvEngagementEventCmd, ltvSubscriptionCmd, ltvProductCmd, ltvNextOfferCmd)

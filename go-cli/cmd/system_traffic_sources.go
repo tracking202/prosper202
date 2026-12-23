@@ -753,7 +753,7 @@ var systemTrafficSourceOwnersSplitCmd = &cobra.Command{
 
 func init() {
 	systemTrafficSourceOwnersSplitCmd.Flags().BoolP("force", "f", false, "Split it without asking")
-	systemTrafficSourceOwnersRepairCmd.Flags().String("to-user-id", "", "Move it to this user, one whose traffic source accounts name it")
+	systemTrafficSourceOwnersRepairCmd.Flags().String("to-user-id", "", "Move it to this user (from `p202 user list`), one whose traffic source accounts name it")
 	systemTrafficSourceOwnersRepairCmd.Flags().Bool("all", false, "Move every source the report names a user for")
 	systemTrafficSourceOwnersRepairCmd.Flags().BoolP("force", "f", false, "Move it without asking")
 	systemTrafficSourceOwnersCmd.AddCommand(systemTrafficSourceOwnersShowCmd, systemTrafficSourceOwnersRepairCmd, systemTrafficSourceOwnersSplitCmd)

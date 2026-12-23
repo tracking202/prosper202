@@ -347,7 +347,7 @@ func init() {
 	reportAccountHealthCmd.Flags().String("file", "", "The Google Ads export to check, CSV or tab-separated (- for stdin)")
 	reportAccountHealthCmd.Flags().String("export", "", "The export's text itself, in place of --file")
 	reportAccountHealthCmd.Flags().String("ppc_network_id", "", "Judge waste on the sales Prosper202 tracked from this traffic source (from `p202 ppc-network list`)")
-	reportAccountHealthCmd.Flags().String("ppc_account_id", "", "Only that source's account (from `p202 ppc-account list`); needs --ppc-network-id")
+	reportAccountHealthCmd.Flags().String("ppc_account_id", "", "Only this traffic source account of that source (from `p202 ppc-account list`); needs --ppc-network-id")
 	reportAccountHealthCmd.Flags().StringP("period", "p", "", "With --ppc-network-id: the period to read sales for, in place of the export's dates")
 	enumFlag(reportAccountHealthCmd, "period", newEnum(reportPeriods))
 	reportAccountHealthCmd.Flags().String("time_from", "", "With --ppc-network-id: "+timeFromHelp)

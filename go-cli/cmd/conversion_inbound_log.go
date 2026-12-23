@@ -172,7 +172,7 @@ var conversionInboundLogRecordCmd = &cobra.Command{
 func init() {
 	conversionInboundLogCmd.AddCommand(conversionInboundLogRecordCmd)
 	conversionInboundLogCmd.Flags().String("search", "", "Only the requests for this subid (click id), conversion id or transaction id, given whole")
-	conversionInboundLogCmd.Flags().String("click-id", "", "Only the requests the endpoint found this click for")
+	conversionInboundLogCmd.Flags().String("click-id", "", "Only the requests the endpoint found this click for (from `p202 click list`)")
 	conversionInboundLogCmd.Flags().String("outcome", "", "refused (recorded nothing), accepted, or one outcome name such as unknown_click")
 	conversionInboundLogCmd.Flags().String("endpoint", "", "Only this endpoint's requests: {values}")
 	enumFlag(conversionInboundLogCmd, "endpoint", newEnum(inboundLogEndpoints))

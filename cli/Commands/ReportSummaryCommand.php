@@ -26,7 +26,7 @@ class ReportSummaryCommand extends BaseCommand
             ->addOption('time-from', null, InputOption::VALUE_REQUIRED, 'Start timestamp (unix)')
             ->addOption('time-to', null, InputOption::VALUE_REQUIRED, 'End timestamp (unix)')
             ->addOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED, 'Filter by campaign ID')
-            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID');
+            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source account ID');
     }
 
     protected function handle(InputInterface $input, OutputInterface $output): int

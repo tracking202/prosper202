@@ -32,8 +32,8 @@ var ltvPaybackTableColumns = []string{"id", "name", "verdict", "spend", "new_cus
 
 var ltvPaybackCmd = &cobra.Command{
 	Use:   "payback",
-	Short: "Payback months and LTV:CAC per traffic source",
-	Long: "How many months each traffic source takes to pay back what a new paying customer cost, its lifetime\n" +
+	Short: "Payback months and LTV:CAC per traffic source, traffic source account or campaign",
+	Long: "How many months each source (a traffic source by default; --by names another) takes to pay back what a new paying customer cost, its lifetime\n" +
 		"value against that cost (LTV:CAC), each with its likely range (80%), and a verdict: scale, keep, unsure\n" +
 		"(its likely range spans both a gain and a loss; customers_to_settle says how many more would settle it)\n" +
 		"or cut. The cost is the reports' spend in the window over the new paying customers whose first click was\n" +
@@ -294,7 +294,7 @@ func ltvPaybackNote(data []byte) string {
 
 func init() {
 	addLtvTimeFilters(ltvPaybackCmd)
-	ltvPaybackCmd.Flags().StringP("by", "b", "", "Source dimension (default ppc_network)")
+	ltvPaybackCmd.Flags().StringP("by", "b", "", "What a row is: ppc_network, a traffic source (default); ppc_account, a traffic source account; or campaign")
 	enumFlag(ltvPaybackCmd, "by", newEnum(ltvPaybackSources))
 	ltvPaybackCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (default: the one saved on Analyze › Payback)")
 	ltvPaybackCmd.Flags().String("other_spend", "", "Spend in the window no click carries (salaries, tools), for the account's blended figure")
