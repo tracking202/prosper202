@@ -160,6 +160,9 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 				if a.Pattern == deliveryChannelPattern {
 					input[a.Name] = "postback"
 				}
+				if a.Pattern == integrationKeyPattern {
+					input[a.Name] = "webhook-1"
+				}
 			}
 			for name, value := range mcpReadToolRequired[s.Name] {
 				input[name] = value
@@ -723,6 +726,8 @@ var mcpNotHostedInput = map[string]string{
 	"click_filter_test":         `{"ip":"203.0.113.7"}`,
 	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
 	"delivery_replay":           `{"channel":"postback","delivery_id":"4"}`,
+	"integration_get":           `{"key":"webhook-4"}`,
+	"integration_test":          `{"key":"webhook-4"}`,
 	"destination_check_payload": `{"payload":"{}"}`,
 	"destination_hash_match":    `{"value":"jo@example.com"}`,
 	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,

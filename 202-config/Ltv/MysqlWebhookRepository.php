@@ -49,6 +49,9 @@ final class MysqlWebhookRepository
         'alert.test',
     ];
 
+    /** The event sendTest() sends; none is queued, so no webhook subscribes to it. */
+    public const TEST_EVENT = 'webhook.test';
+
     /** Max delivery attempts before a delivery is failed and the hook may die. */
     public const MAX_ATTEMPTS = RetryPolicy::MAX_ATTEMPTS;
 
@@ -151,10 +154,15 @@ final class MysqlWebhookRepository
     /** @param array<string, mixed> $row @return array<string, mixed> */
     private static function withReason(array $row): array
     {
-        $because = self::OFF_BECAUSE[$row['status']] ?? null;
+        return $row + ['status_reason' => self::offBecause((string) $row['status'])];
+    }
 
-        return $row + ['status_reason' => $because === null ? null
-            : $because . ' Its events are held for 7 days, and reviving it sends them.'];
+    /** Why a webhook of this status is sent nothing, and what to do; null for an active one. */
+    public static function offBecause(string $status): ?string
+    {
+        $because = self::OFF_BECAUSE[$status] ?? null;
+
+        return $because === null ? null : $because . ' Its events are held for 7 days, and reviving it sends them.';
     }
 
     /**
@@ -467,6 +475,34 @@ final class MysqlWebhookRepository
             'event' => $eventName,
             'occurred_at' => $occurredAt,
         ];
+    }
+
+    /**
+     * One webhook.test event sent to a webhook now, whatever its status,
+     * signed as its deliveries are. It is not queued, so no log, retry or
+     * status changes. Null when the account has no such webhook; else
+     * whether it was answered 2xx, the status, and the answer redacted.
+     *
+     * @return array{0: bool, 1: ?int, 2: string}|null
+     */
+    public function sendTest(int $userId, int $webhookId, DeliverySender $sender, int $now): ?array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT webhook_url, webhook_secret, previous_secret, previous_secret_expires_at
+             FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+        $webhook = $this->conn->fetchOne($stmt);
+        if ($webhook === null) {
+            return null;
+        }
+        $messageId = StandardWebhook::newMessageId();
+        [$ok, $status, $answer] = $sender->post($webhook + [
+            'delivery_id' => 0,
+            'event_name' => self::TEST_EVENT,
+            'message_id' => $messageId,
+            'payload' => json_encode(self::envelope(self::TEST_EVENT, ['test' => true], $now, $messageId), JSON_THROW_ON_ERROR),
+        ]);
+
+        return [$ok, $status, DeliveryReason::redactSafely($answer, (string) $webhook['webhook_secret'])];
     }
 
     /**

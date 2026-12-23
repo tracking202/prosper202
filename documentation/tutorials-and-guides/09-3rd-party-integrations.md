@@ -18,6 +18,8 @@ Each secret is saved on **Account › API integrations**, with `p202 user prefs 
 
 This table, the lists of integrations in the API and CLI docs and the Go CLI's own lists come from one class for each integration in `202-config/Integrations/Providers/`. To add one, add its class there, run `php scripts/generate-integrations.php`, and add its section below. An integration that notifies Prosper202 also needs its adapter (`Prosper202\PaymentNotification\ProviderAdapter`), its source in `ConversionSource`, and the served script its URL names.
 
+The page opens with **Your connections**: whether each one works, its last event and its failures. Open one to test it, read its newest events or disconnect it. See [Connections](../features/connections.md).
+
 ## Direct Network Integration
 
 Direct Network Integration allows you to quickly find and setup offers directly inside of Prosper202 without any manual work. You can review the section on Direct Network Integrations for more details about this. [Click here to go there now](10-direct-network-integrations-dni.md).

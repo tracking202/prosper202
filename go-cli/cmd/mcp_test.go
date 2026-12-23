@@ -287,6 +287,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"goal_plan_preview":         {"plan": map[string]interface{}{"version": 1}},
 	"offer_test_preview":        {"plan": map[string]any{}},
 	"offer_test_report":         {"approval": "example"},
+	"integration_get":           {"key": "webhook-4"},
 	"report_groups":             {"by": "campaign"},
 	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":          {"aff_campaign_id": "1"},

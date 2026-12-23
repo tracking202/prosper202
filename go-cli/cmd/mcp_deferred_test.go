@@ -125,7 +125,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With offer experiments the catalogue measures 136,084 characters.
 	// Raised to 137,900 when 1.9.81 merged on top, bringing it to 137,813.
 	// delivery_list and delivery_replay bring it to 139,348.
-	const budget = 139450
+	// The three integration tools bring it to 141,241.
+	const budget = 141350
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -444,6 +445,7 @@ var mcpAnswerKeyRef = regexp.MustCompile(`\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*
 var mcpDeferredAnswerSources = map[string][]string{
 	"destination":             {"DestinationsController.php"},
 	"delivery":                {"DeliveriesController.php"},
+	"integration":             {"IntegrationsController.php"},
 	"ad-connection":           {"AdConnectionsController.php"},
 	"ad-campaign":             {"AdCampaignsController.php"},
 	"spend":                   {"SpendLedgerController.php"},
@@ -548,7 +550,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		mcpToolsDeferred, mcpReadOnly = false, false
 		return out
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,delivery_list,delivery_replay,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,delivery_list,delivery_replay,integration_list,integration_get,integration_test,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
@@ -558,14 +560,14 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_plan_apply,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,offer_pools_apply,next_offer_get,next_offer_impression,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_apply,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_publish,offer_test_shown,offer_test_report,offer_test_pause,api_key_create,identity_key_get" {
 		t.Errorf("--deferred lists %s", got)
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,delivery_list,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
 		"goal_list,goal_get,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
-	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,delivery_list,destination_check_payload,destination_hash_match,ad_connection_list,"+
+	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
@@ -591,7 +593,8 @@ func TestMCPDeferredToolsSayWhenTheyReachOut(t *testing.T) {
 		// The test fire, the connection check and every campaign tool make the install call OpenAI.
 		// Maxx tools and offer test preview/publish call the paired Maxx service.
 		// A delivery sent again goes to the webhook, traffic source or platform it was for.
-		want := tool.Name == "destination_test" || tool.Name == "delivery_replay" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
+		// A connection's test may send to the address it is for.
+		want := tool.Name == "destination_test" || tool.Name == "delivery_replay" || tool.Name == "integration_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
 			strings.HasPrefix(tool.Name, "maxx_") || tool.Name == "offer_test_preview" || tool.Name == "offer_test_publish"
 		if tool.Annotations.OpenWorldHint != want {
 			t.Errorf("%s openWorldHint %v, want %v", tool.Name, tool.Annotations.OpenWorldHint, want)

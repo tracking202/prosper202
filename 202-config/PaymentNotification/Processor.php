@@ -596,6 +596,15 @@ final class Processor
     }
 
     /**
+     * The account a sale on this click would be recorded for, as a real
+     * notification finds it, or null; nothing is written. For a test.
+     */
+    public function creditedAccount(Notification $n, Verification $verification): ?int
+    {
+        return $n->clickId === null || $this->purLink($n) === false ? null : $this->owner($n->clickId, $verification);
+    }
+
+    /**
      * The click's account when it is one whose secret verified the
      * notification, or null. Every visit of a click has its account.
      */

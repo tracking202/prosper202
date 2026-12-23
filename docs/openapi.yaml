@@ -286,6 +286,8 @@ tags:
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
   - name: Deliveries
     description: What was sent to webhooks, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
+  - name: Integrations
+    description: Everything the account is connected to and how each connection is doing, and a test that records nothing (scopes integrations:read / integrations:write)
   - name: Ad Connections
     description: Ad platform accounts (ChatGPT Ads) reached through their own API with the operator's key, checked and set up from here (scopes ad-connections:read / ad-connections:write; role permission access_to_setup_section)
   - name: Maxx
@@ -14797,6 +14799,7 @@ paths:
       parameters:
         - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination]}}
         - {name: status, in: query, schema: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}}
+        - {name: endpoint_id, in: query, schema: {type: integer, minimum: 1}, description: "One webhook's or destination's deliveries alone; needs `channel` webhook or destination"}
         - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 500}}
         - {name: before, in: query, schema: {type: string}, description: "The `next_before` of the previous page, as it was answered"}
       responses:
@@ -14859,6 +14862,137 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ─── Integrations ────────────────────────────────────────────────────
+
+  /integrations:
+    get:
+      tags: [Integrations]
+      summary: Every connection and how it is doing
+      description: |
+        The providers that notify this install, its postbacks and pixels, what
+        it sends to traffic sources, its destinations, webhooks, ad accounts,
+        apps and offer networks, in one shape. A key's role sees the
+        connections whose own pages it may open: providers, postbacks,
+        webhooks and offer networks with `access_to_api_integrations`; apps
+        and ad accounts with `access_to_setup_section`; traffic sources and
+        destinations with that and `access_to_campaign_data`. 403 when it has
+        neither of the first two. No secret is answered.
+      operationId: listIntegrations
+      responses:
+        "200":
+          description: The connections
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Connection"
+                  unread:
+                    type: array
+                    description: >-
+                      The kinds that could not be read just now. Their connections are missing from
+                      `data`; it does not mean the account has none
+                    items: {type: string}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /integrations/{key}:
+    get:
+      tags: [Integrations]
+      summary: One connection, with its newest events and URLs
+      operationId: getIntegration
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}, description: "The connection's `key`, as the list answers it"}
+      responses:
+        "200":
+          description: The connection
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Connection"
+                      - type: object
+                        properties:
+                          events:
+                            type: array
+                            nullable: true
+                            description: >-
+                              Its newest 10 events, newest first; null when it keeps no log or the role may
+                              not open the log
+                            items:
+                              type: object
+                              properties:
+                                at: {type: integer, description: Unix time}
+                                event: {type: string}
+                                ok: {type: boolean, nullable: true, description: "Null while a delivery waits, or when it was never sent"}
+                                status: {type: string, description: "The log's own word for it"}
+                                reason: {type: string, nullable: true}
+                          urls:
+                            type: array
+                            description: The URLs its provider is given; empty when it takes none
+                            items:
+                              type: object
+                              properties:
+                                label: {type: string}
+                                url: {type: string}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /integrations/{key}/test:
+    post:
+      tags: [Integrations]
+      summary: Walk a sample through a connection
+      description: |
+        Says how each step went. No click, conversion or sale is recorded,
+        here or at the other end. For a provider that notifies this install,
+        and for postbacks, the sample is made and read on the server and
+        nothing is sent. For the others something goes to the real address,
+        once, and `test.sends` says what before you ask: a webhook gets one
+        signed `webhook.test` event, a destination a made-up conversion marked
+        as a test, an ad account one read. Takes no body. A destination's test
+        also needs `destinations:write`, an ad account's
+        `ad-connections:write`.
+      operationId: testIntegration
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}, description: "The connection's `key`"}
+      responses:
+        "200":
+          description: The test ran; `passed` says how it went
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      key: {type: string}
+                      name: {type: string}
+                      sends: {type: string, nullable: true, description: "What was sent; null when nothing was"}
+                      passed: {type: boolean}
+                      steps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            step: {type: string}
+                            ok: {type: boolean, nullable: true, description: "Null for a step that was not made; `detail` says why"}
+                            detail: {type: string}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -34397,6 +34531,57 @@ components:
         settled_at: {type: integer, nullable: true}
         can_replay: {type: boolean, description: "Whether it failed and can be sent again now"}
         replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived"}
+    Connection:
+      type: object
+      properties:
+        key: {type: string, description: "Names it in the paths: a provider's id, `postbacks`, `traffic-sources`, `webhook-3`, `destination-2`, `ad-1`, `app-4` or `network-5`"}
+        kind: {type: string, enum: [integration, postbacks, traffic_sources, destination, webhook, ad_connection, app, network]}
+        name: {type: string}
+        direction: {type: string, enum: [in, out]}
+        status:
+          type: string
+          enum: [working, some_failed, failing, waiting, "off", not_set_up, no_history]
+          description: >-
+            `working` when the newest event went through; `some_failed` when it failed and most before it did not;
+            `failing` when at least half of the recent ones failed, or nothing can get through as it is set up;
+            `waiting` when its log has nothing yet; `no_history` when no log is kept of it, or the log no longer holds any of it
+        detail: {type: string, description: One sentence on the status}
+        last_in_at: {type: integer, nullable: true, description: "Unix time of the newest event received"}
+        last_out_at: {type: integer, nullable: true, description: "Unix time of the newest delivery that arrived; null when none of the recent ones did"}
+        recent:
+          type: object
+          nullable: true
+          description: The newest events that went through or failed, 100 at most; null when there are none. Tests are not counted
+          properties:
+            tries: {type: integer}
+            failed: {type: integer}
+            error_rate: {type: number, description: "failed / tries, 0 to 1"}
+            since: {type: integer, description: "Unix time of the oldest one counted"}
+        secret:
+          type: object
+          nullable: true
+          description: What is known of its secret, never the secret; null when it has none
+          properties:
+            stored: {type: boolean, nullable: true, description: "Null when it cannot be told, for one that no longer opens on this server"}
+            does: {type: string, description: What the secret is used for}
+            set_at: {type: integer, nullable: true, description: "When it was saved, where that is kept"}
+            previous_expires_at: {type: integer, nullable: true, description: "Until when the one it replaced still works"}
+            count: {type: integer, description: "How many are stored, for a provider that takes several"}
+            verified: {type: boolean, description: "Whether a notification was read with it, for a provider that is told so"}
+        test:
+          type: object
+          nullable: true
+          description: Null when it has no test
+          properties:
+            sends: {type: string, nullable: true, description: "What a test sends to the other end; null when it sends nothing"}
+        log:
+          type: object
+          nullable: true
+          description: Where the whole log is; null when none is kept or the role may not open it
+          properties:
+            api: {type: string}
+            page: {type: string, nullable: true}
+        settings: {type: string, description: "The page it is set up on, under the install's URL"}
     DestinationDelivery:
       type: object
       properties:

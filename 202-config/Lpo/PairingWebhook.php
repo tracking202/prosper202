@@ -81,7 +81,7 @@ final class PairingWebhook
     }
 
     /** The id the pairing wrote (an integer above 0), or null. */
-    private static function webhookId(string $bridgeConfig): ?int
+    public static function webhookId(string $bridgeConfig): ?int
     {
         $state = json_decode($bridgeConfig, true);
         $id = is_array($state) ? ($state['webhook_id'] ?? null) : null;

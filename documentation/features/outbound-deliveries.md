@@ -12,6 +12,9 @@ install sent to other systems, in one log:
 Attribution export webhooks, Slack notices and messages to customers keep
 their own rules and are not in this log.
 
+To see how each receiver is doing instead of each delivery, open
+[Connections](connections.md).
+
 ## Rules
 
 - A delivery is queued in the database transaction of what it is about, so

@@ -43,7 +43,7 @@ record links only to the caller's own records
 | Get Links | `POST /trackers`, `GET /trackers/{id}/url` (`t202kw`, `c1`–`c4`, `utm_*`, the source's custom variables) | `p202 tracker create`, `tracker create-with-url`, `tracker get-url`, `tracker bulk-urls` | ✅ |
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
-| Outbound Log | `GET /deliveries` (`channel`, `status`), `POST /deliveries/{channel}/{id}/replay` | `p202 delivery list`, `p202 delivery replay <channel> <delivery_id>` | ✅ |
+| Outbound Log | `GET /deliveries` (`channel`, `status`, `endpoint_id`), `POST /deliveries/{channel}/{id}/replay` | `p202 delivery list`, `p202 delivery replay <channel> <delivery_id>` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
 | Offline Conversions: the download | `GET /conversions/offline-export`, `GET /conversions/offline-export/summary` | `p202 conversion offline-export` (`--summary`) | ◐ the conversion names and the fetch URLs are set on the page only: a URL's key is shown once, there |
 
@@ -115,6 +115,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Settings: ISP lookup | `/system/isp-lookup` | `p202 system isp-lookup show/enable/disable` | ✅ |
 | Settings: traffic sources in another user's account (the notice and its panel) | `/system/traffic-source-owners`, `/system/traffic-source-owners/repair`, `/system/traffic-source-owners/split` | `p202 system traffic-source-owners show/repair/split` | ✅ |
 | Settings: AutoCron, "update available" | — | — | — hosted service |
+| 3rd Party API Integrations: Your connections, and each connection's own page (Integration Status for a role without this page) | `GET /integrations`, `GET /integrations/{key}`, `POST /integrations/{key}/test` | `p202 integration list`, `get <key>`, `test <key>` | ✅ |
 | 3rd Party API Integrations: each integration's secret | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
 | 3rd Party API Integrations: the URLs to paste into each network | `/system/integrations` | `p202 system integrations` | ✅ |
 | 3rd Party API Integrations: record the notifications held for their currency | `/system/integrations/record-held` | `p202 system integrations record-held <integration>` | ✅ |

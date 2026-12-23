@@ -20,7 +20,7 @@ use Prosper202\Delivery\DeliveryLog;
  */
 final class DeliveriesController
 {
-    public const PARAMS = ['channel', 'status', 'limit', 'before'];
+    public const PARAMS = ['channel', 'endpoint_id', 'status', 'limit', 'before'];
 
     /** @param list<string> $channels the ones the caller's role may see */
     public function __construct(
@@ -57,7 +57,7 @@ final class DeliveriesController
         }
         $limit = QueryInt::param($params, 'limit', DeliveryLog::DEFAULT_LIMIT, 1, DeliveryLog::MAX_LIMIT, 'deliveries to list');
         $page = (new DeliveryLog($this->db))->page($this->userId, isset($filters['channel']) ? [$filters['channel']] : $this->channels,
-            $filters['status'] ?? null, $limit, $filters['before'] ?? []);
+            $filters['status'] ?? null, $limit, $filters['before'] ?? [], $filters['endpoint_id'] ?? null);
 
         return [
             'data' => $page['rows'],
@@ -92,7 +92,7 @@ final class DeliveriesController
 
     /**
      * @param array<string, mixed> $params
-     * @return array{channel?: string, status?: string, before?: array<string, int>}
+     * @return array{channel?: string, endpoint_id?: int, status?: string, before?: array<string, int>}
      */
     public static function filters(array $params): array
     {
@@ -122,8 +122,14 @@ final class DeliveriesController
                 $errors['before'] = 'the next_before of the previous page, as it was answered';
             }
         }
+        if (($params['endpoint_id'] ?? '') !== '' && !isset(DeliveryLog::ENDPOINT[$filters['channel'] ?? ''])) {
+            $errors['endpoint_id'] = 'names one webhook or destination, so send channel=' . implode(' or channel=', array_keys(DeliveryLog::ENDPOINT)) . ' with it';
+        }
         if ($errors !== []) {
             throw new ValidationException('Invalid delivery log filter', $errors);
+        }
+        if (($params['endpoint_id'] ?? '') !== '') {
+            $filters['endpoint_id'] = QueryInt::param($params, 'endpoint_id', 0, 1, PHP_INT_MAX, 'the webhook or destination the deliveries are to');
         }
 
         return $filters;

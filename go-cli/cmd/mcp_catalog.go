@@ -127,6 +127,10 @@ func idArg(name, description string, required bool) mcpArg {
 	return mcpArg{Name: name, Description: description, Required: required, Pattern: mcpNumericID, Form: "a numeric id"}
 }
 
+func integrationKeyArg() mcpArg {
+	return mcpArg{Name: "key", Description: "Connection key (from integration_list).", Required: true, Pattern: integrationKeyPattern, Form: "a connection's key such as webhook-3"}
+}
+
 // adObjectArg is a ChatGPT Ads id, which goes into the request's path.
 func adObjectArg() mcpArg {
 	return mcpArg{Name: "id", Description: "Campaign id (cmpn_…, from ad_campaign_list).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as cmpn_101"}

@@ -18,7 +18,7 @@ final class Inbound
     /**
      * @param non-empty-list<Endpoint> $endpoints
      * @param string $noun what the provider calls a notification ("INS")
-     * @param Closure(\mysqli): ProviderAdapter $adapter
+     * @param Closure(\mysqli, string): ProviderAdapter $adapter for the endpoint of that key
      * @param bool $holdsOtherCurrencies whether a notification in another currency than the account's is held
      *     (its adapter keeps the stated currency), to be recorded once the account counts in it
      * @param list<string> $loggedFields the fields the inbound log keeps the values of; every other is redacted
@@ -38,9 +38,10 @@ final class Inbound
         }
     }
 
-    public function adapter(\mysqli $db): ProviderAdapter
+    /** @param string|null $endpoint the URL's key; null for the first */
+    public function adapter(\mysqli $db, ?string $endpoint = null): ProviderAdapter
     {
-        return ($this->adapter)($db);
+        return ($this->adapter)($db, $endpoint === null ? $this->endpoints[0]->key : $this->endpoint($endpoint)->key);
     }
 
     public function endpoint(string $key): Endpoint

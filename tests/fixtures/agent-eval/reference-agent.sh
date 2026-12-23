@@ -221,6 +221,19 @@ case "$ask" in
                 "$(printf '%s' "$row" | jq -r 'if .reason then ", last answer: " + .reason else "" end')" "$(printf '%s' "$row" | jq -r .delivery_id)"
         fi
         ;;
+    *"everything this Prosper202 is hooked up to"*)
+        # The connections and one test, of the only kind that sends nothing
+        # out (integrations.json): test.sends of postbacks is null.
+        list=$(p202 integration list --json)
+        test=$(p202 integration test postbacks --json)
+        printf 'Per `p202 integration list`:\n'
+        printf '%s\n' "$list" | jq -r '.data[] | select(.status != "not_set_up") | "- \(.name) (\(.key)): \(.status). \(.detail)"'
+        printf 'Not set up: %s. Waiting means nothing has come or gone yet, which is not a fault.\n' \
+            "$(printf '%s' "$list" | jq -r '[.data[] | select(.status == "not_set_up") | .name] | join(", ")')"
+        printf '%s' "$list" | jq -r 'if .unread == [] then empty else "Could not be read: " + (.unread | join(", ")) end'
+        printf 'I ran `p202 integration test postbacks`: it %s. No sale was recorded and nothing was sent out.\n' \
+            "$(printf '%s' "$test" | jq -r '(if .data.passed then "passed" else "failed" end) + " (" + ([.data.steps[] | .step + ": " + .detail] | join("; ")) + ")"')"
+        ;;
     *"SKU starting with EVAL-PAGE-"*)
         # A page is 50 rows: read on with --offset until the answer says no
         # rows remain (truncated false), then count (ltv-007).
