@@ -51,8 +51,15 @@ var configSetURLCmd = &cobra.Command{
 
 var configSetKeyCmd = &cobra.Command{
 	Use:   "set-key [api-key]",
-	Short: "Set the API key (omit the argument to be prompted without echoing)",
-	Args:  cobra.MaximumNArgs(1),
+	Short: "Set the API key: prompted without echo, or piped in; as an argument it stays in shell history",
+	Long: "Saves the profile's API key. Give it without putting it in shell history or the process list:\n" +
+		"pipe it in, or run the command at a terminal and type it at the hidden prompt.\n\n" +
+		"For one run without saving anything, set P202_API_KEY (and P202_URL) in the environment;\n" +
+		"`p202 --help` says how they rank.",
+	Example: "  echo \"$KEY\" | p202 config set-key\n" +
+		"  p202 config set-key < key.txt\n" +
+		"  p202 config set-key --profile staging",
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.Load()
 		if err != nil {
@@ -120,6 +127,7 @@ var configShowCmd = &cobra.Command{
 			profilesStr = strings.Join(profiles, ", ")
 		}
 
+		inUse, urlSource, keySource, envProblem := connectionInUse()
 		if jsonOutput {
 			obj := map[string]interface{}{
 				"profile":         resolvedName,
@@ -130,6 +138,12 @@ var configShowCmd = &cobra.Command{
 				"available_names": profiles,
 				"output_format":   outputFormatName(),
 				"output_source":   outputSource,
+				"url_in_use":      inUse,
+				"url_source":      urlSource,
+				"key_source":      keySource,
+			}
+			if envProblem != "" {
+				obj["env_problem"] = envProblem
 			}
 			data, err := json.Marshal(obj)
 			if err != nil {
@@ -146,6 +160,12 @@ var configShowCmd = &cobra.Command{
 			fmt.Printf("API key:     %s\n", p.MaskedKey())
 			fmt.Printf("Profiles:    %s\n", profilesStr)
 			fmt.Printf("Output:      %s (%s)\n", outputFormatName(), outputSource)
+			if envProblem != "" {
+				fmt.Printf("In use:      nothing: %s\n", envProblem)
+			} else if len(config.EnvOverrides()) > 0 {
+				fmt.Printf("In use:      %s (from %s), key from %s\n", inUse, urlSource, keySource)
+			}
+			noteForPeople(cmd, envOverrideNote())
 		}
 		return nil
 	},
@@ -187,6 +207,7 @@ var configTestCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding the result: %w", err)
 		}
+		noteForPeople(cmd, envOverrideNote())
 		if !jsonOutput {
 			if p.UserID > 0 {
 				fmt.Printf("Connection successful: the key acts as user %d.\n", p.UserID)

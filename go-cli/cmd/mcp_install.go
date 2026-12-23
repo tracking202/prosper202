@@ -327,6 +327,9 @@ func mcpInstallUndo(client mcpClient, server, command string, args []string, res
 // against a profile that cannot connect fails on every question later, far
 // from the cause.
 func mcpInstallProfile(skipCheck bool) (string, string, error) {
+	if err := refuseEnvForPinnedProfile(profileName, "The AI app's server"); err != nil {
+		return "", "", err
+	}
 	p, name, err := configpkg.LoadProfileWithName(profileName)
 	if err != nil {
 		hint := "Set one up with `p202 config set-url <install address>` and `p202 config set-key <API key>`, or pass --profile."

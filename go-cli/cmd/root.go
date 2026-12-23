@@ -136,6 +136,13 @@ const outputHelp = "\n\nOutput: tables for people. When an AI agent runs p202 (a
 	"(json, table, ndjson or csv), then `p202 config set-default output.format\n" +
 	"<format>`, decide. `p202 config show` says which format is in use and why."
 
+// envHelp is the connection paragraph of `p202 --help`.
+const envHelp = "\n\nConnection: the active profile's URL and key (`p202 config`). P202_URL and\n" +
+	"P202_API_KEY override them for one run and are never saved; --profile and --group\n" +
+	"rank above both. P202_URL naming another address needs P202_API_KEY too: a saved\n" +
+	"key is only ever sent to the address it was saved for. `p202 config show` and\n" +
+	"`p202 whoami` say which are in use."
+
 func Execute() {
 	if code := run(os.Args[1:], os.Stderr); code != 0 {
 		os.Exit(code)
@@ -146,7 +153,7 @@ func Execute() {
 // program's name, an error is printed to stderr, and the answer is the exit
 // code (0 when the command succeeded).
 func run(args []string, stderr io.Writer) int {
-	rootCmd.Long = rootLong + outputHelp + buildAliasHelp()
+	rootCmd.Long = rootLong + outputHelp + envHelp + buildAliasHelp()
 	err := hostedArgsRefusal(args)
 	if err == nil {
 		err = hostedPinOutput(args)

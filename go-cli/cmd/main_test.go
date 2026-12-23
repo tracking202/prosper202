@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	configpkg "p202/internal/config"
 )
 
 // TestMain makes the suite independent of where it runs: inside an AI agent
@@ -20,7 +22,7 @@ func TestMain(m *testing.M) {
 		Execute()
 		os.Exit(0)
 	}
-	for _, name := range append([]string{outputEnvVar, "P202_TASK_TARGET"}, agentEnvVars...) {
+	for _, name := range append([]string{outputEnvVar, "P202_TASK_TARGET", configpkg.URLEnv, configpkg.APIKeyEnv}, agentEnvVars...) {
 		_ = os.Unsetenv(name)
 	}
 	os.Exit(runUnderEmptyHome(m))

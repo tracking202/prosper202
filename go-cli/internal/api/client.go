@@ -65,6 +65,8 @@ func StagedMode() bool {
 type Client struct {
 	rootURL      string
 	profileName  string
+	urlSource    string
+	keySource    string
 	readIdentity string
 	apiKey       string
 	http         *http.Client
@@ -445,6 +447,7 @@ func NewFromConfigWithProfileName() (*Client, string, error) {
 	}
 	c := newClient(profile.URL, profile.APIKey)
 	c.profileName = name
+	c.urlSource, c.keySource = profile.URLSource(), profile.KeySource()
 	return c, name, nil
 }
 

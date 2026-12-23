@@ -79,6 +79,9 @@ type mcpServerPolicy struct {
 // other` in another terminal would move a running AI session to another
 // install without a word.
 func newMCPServerPolicy(readOnly, staged bool, profile string) (mcpServerPolicy, error) {
+	if err := refuseEnvForPinnedProfile(profile, "The MCP server"); err != nil {
+		return mcpServerPolicy{}, err
+	}
 	_, name, err := configpkg.LoadProfileWithName(profile)
 	if err != nil {
 		return mcpServerPolicy{}, withHint(fmt.Errorf("the MCP server needs an install to talk to: %w", err),
