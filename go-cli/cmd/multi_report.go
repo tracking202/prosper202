@@ -421,7 +421,16 @@ func buildMultiProfilePayload(profileData map[string]map[string]interface{}, tot
 	totalRow["profile"] = "TOTAL"
 	rows = append(rows, totalRow)
 
-	payload, err := json.Marshal(map[string]interface{}{
+	// A person reads the table alone, so each currency's total is a row of it.
+	if !jsonOutput && !ndjsonOutput {
+		for _, t := range total.byCurrency {
+			record := cloneMap(t)
+			record["profile"] = "TOTAL " + currencyLabel(t[summaryCurrencyField])
+			rows = append(rows, record)
+		}
+	}
+
+	answer := map[string]interface{}{
 		"data":       rows,
 		"profiles":   profiles,
 		"aggregated": total.row,
@@ -431,11 +440,23 @@ func buildMultiProfilePayload(profileData map[string]map[string]interface{}, tot
 			"not_totalled": total.notTotalled,
 			"warnings":     total.warnings(),
 		},
-	})
+	}
+	if total.byCurrency != nil {
+		answer["totals_by_currency"] = total.byCurrency
+	}
+	payload, err := json.Marshal(answer)
 	if err != nil {
 		return nil, fmt.Errorf("encoding output: %w", err)
 	}
 	return payload, nil
+}
+
+// currencyLabel is a currency as a table names it.
+func currencyLabel(currency interface{}) string {
+	if code, ok := currency.(string); ok && code != "" {
+		return code
+	}
+	return "(no currency recorded)"
 }
 
 func addMultiProfileFlags(cmd *cobra.Command) {

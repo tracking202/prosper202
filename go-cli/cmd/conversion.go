@@ -103,7 +103,7 @@ var conversionMatchMethodsCmd = &cobra.Command{
 		"did), visitor_id (the landing-page script's visitor id), same_ip (nothing named a click: the\n" +
 		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). conversions excludes\n" +
 		"reversals, counted is how many count toward their click's value, and income is what those\n" +
-		"add up to. The window is the conversion time's; the table ends with every method's totals.\n\n" +
+		"add up to in the account's currency (another's are in other_currencies under --json). The window is the conversion time's; the table ends with every method's totals.\n\n" +
 		"  p202 conversion match-methods --period last30\n" +
 		"  p202 conversion list --match-method same_ip --aff-campaign-id 3",
 	RunE: func(cmd *cobra.Command, args []string) error {

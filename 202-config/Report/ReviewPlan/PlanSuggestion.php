@@ -108,7 +108,10 @@ final class PlanSuggestion
         // "about 120 sales a month" of an account that has none.
         $answers['sales'] = (float) $leads;
         $filled['sales_per_month'] = $leads;
-        if ($answers['mode'] === 'roas' && $answers['aov'] === null && $leads > 0 && $income > 0) {
+        // The leads that paid in another currency are in $leads and not in
+        // $income, so with any the two make no order value.
+        if ($answers['mode'] === 'roas' && $answers['aov'] === null && $leads > 0 && $income > 0
+            && ($summary['other_currencies'] ?? []) === []) {
             $answers['aov'] = round($income / $leads, 2);
             $filled['aov'] = $answers['aov'];
         }

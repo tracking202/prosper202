@@ -25,6 +25,7 @@ use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\Http\UnlistedProxySighting;
@@ -43,6 +44,8 @@ use Prosper202\Report\LateSales\LateSalesEstimate;
 use Prosper202\Report\Bots\BotClickModel;
 use Prosper202\Report\Daypart\HourByDayCoverage;
 use Prosper202\Report\LocalTime;
+use Prosper202\Report\ReportMoney;
+use Prosper202\Report\ReportSums;
 use Prosper202\Report\Waste\WasteFixes;
 use Prosper202\Report\Waste\WasteModel;
 use Prosper202\Report\Waste\WasteModelException;
@@ -352,6 +355,8 @@ class ReportsController
         'roi',
         'cpa',
     ];
+    /** Null on a row that earned an amount in another currency than the account's: nothing here converts it. */
+    private const array ONE_CURRENCY_METRIC_FIELDS = ['total_net', 'epc', 'roi'];
     private const array INTEGER_METRIC_FIELDS = [
         'total_clicks',
         'total_click_throughs',
@@ -368,6 +373,9 @@ class ReportsController
         private readonly ?\Closure $ledgerFor = null
     ) {
     }
+
+    /** The account's currency as the report being answered read it (ledger()), which its rows state. */
+    private ?string $rowCurrency = null;
 
     /**
      * The dimensions breakdown() accepts, in BREAKDOWNS order. /capabilities
@@ -428,8 +436,8 @@ class ReportsController
     private function readSummary(array $params, bool $includeDetails): array
     {
         [$where, $binds, $types] = $this->filtered($params);
-        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types) : [];
         $ledger = $this->ledger($params);
+        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types, $ledger?->currencies) : [];
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -458,11 +466,13 @@ class ReportsController
         $stmt->close();
 
         // Beside data, not in it: data is what a client adds across servers.
-        $data = self::typedMetrics($row ?? []) + $people + ['currency' => $this->accountCurrency()];
+        $data = self::typedMetrics($row ?? []) + $people + ['currency' => $this->rowCurrency];
+        $others = $data['other_currencies'] ?? [];
+        unset($data['other_currencies']);
 
         $answer = [
             'data' => $data,
-            'other_currencies' => $this->money($params, $data['currency'])['other_currencies'],
+            'other_currencies' => $others,
         ];
         if ($includeDetails) {
             $answer['unmatched_conversions'] = $this->unmatchedConversions($params);
@@ -488,7 +498,9 @@ class ReportsController
      *  - total_conversions: the clicks' counted conversions (the ledger's
      *    counted rows that are not reversals, LedgerReportSql), goal
      *    outcomes included, and total_refunds the counted reversals among
-     *    the same clicks, with total_refund_amount what they took back.
+     *    the same clicks, with total_refund_amount what they took back in
+     *    the account's currency and other_refund_amounts what they took
+     *    back in others, there only when they did.
      *  - refund_rate: the share of the clicks' sales (counted conversions
      *    that are not goal outcomes) with at least one counted reversal, so
      *    two partial refunds of one sale are one refunded sale and a goal
@@ -500,9 +512,10 @@ class ReportsController
      * @param list<string> $where
      * @param list<int|string> $binds
      * @return array{unique_visitors: int, identified_visitors: int, unidentified_clicks: int,
-     *     total_conversions: int, total_refunds: int, total_refund_amount: float, refund_rate: float}
+     *     total_conversions: int, total_refunds: int, total_refund_amount: float, refund_rate: float,
+     *     other_refund_amounts?: list<array{currency: ?string, amount: float}>}
      */
-    private function visitorsAndRefunds(array $where, array $binds, string $types): array
+    private function visitorsAndRefunds(array $where, array $binds, string $types, ?ClickCurrencies $currencies = null): array
     {
         $whereClause = 'WHERE ' . implode(' AND ', $where);
         $stmt = $this->prepare(
@@ -524,6 +537,17 @@ class ReportsController
         $refund = 'l.reverses_conv_id IS NOT NULL';
         $conversions = 'SUM(l.reverses_conv_id IS NULL)';
         $refunds = "SUM($refund)";
+        // What was taken back in another currency is listed by currency, never added in.
+        $refundInOwn = $refund;
+        $otherRefunds = '';
+        $refundBinds = [];
+        if ($currencies !== null) {
+            $refundInOwn .= ' AND NOT ' . $currencies->inAnySql('l', $refundBinds);
+            foreach ($currencies->currencies as $name) {
+                $otherRefunds .= ",\n                COALESCE(-SUM(CASE WHEN $refund AND " . $currencies->inSql($name, 'l', $refundBinds)
+                    . " THEN l.click_payout ELSE 0 END), 0) as refund_in_$name";
+            }
+        }
         $goal = "'" . ConversionSource::GOAL->value . "'";
         $sales = "SUM(l.reverses_conv_id IS NULL AND l.source <> $goal)";
         $refundedSales = "COUNT(DISTINCT CASE WHEN $refund AND rt.source <> $goal THEN l.reverses_conv_id END)";
@@ -532,15 +556,15 @@ class ReportsController
             "SELECT
                 COALESCE($conversions, 0) as total_conversions,
                 COALESCE($refunds, 0) as total_refunds,
-                COALESCE(-SUM(CASE WHEN $refund THEN l.click_payout ELSE 0 END), 0) as total_refund_amount,
-                CASE WHEN $sales > 0 THEN $refundedSales / $sales * 100 ELSE 0 END as refund_rate
+                COALESCE(-SUM(CASE WHEN $refundInOwn THEN l.click_payout ELSE 0 END), 0) as total_refund_amount,
+                CASE WHEN $sales > 0 THEN $refundedSales / $sales * 100 ELSE 0 END as refund_rate$otherRefunds
             FROM 202_dataengine de
             INNER JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id
             LEFT JOIN 202_conversion_logs rt ON rt.conv_id = l.reverses_conv_id AND rt.click_id = l.click_id
                 AND rt.user_id = l.user_id
             $ledgerWhereClause"
         );
-        $this->bind($stmt, $types, ...$binds);
+        $this->bind($stmt, str_repeat('s', count($refundBinds)) . $types, ...$refundBinds, ...$binds);
         $this->execute($stmt, 'Summary refund count failed');
         $ledger = $this->resultOf($stmt, 'Summary refund count failed')->fetch_assoc();
         $stmt->close();
@@ -554,17 +578,24 @@ class ReportsController
             if (!is_int($value) && !is_float($value) && !(is_string($value) && is_numeric($value))) {
                 throw new DatabaseException("Report metric $field is not a number");
             }
-            $out[$field] = in_array($field, ['total_refund_amount', 'refund_rate'], true)
+            $out[$field] = in_array($field, ['total_refund_amount', 'refund_rate'], true) || str_starts_with($field, 'refund_in_')
                 ? (float) $value
                 : (int) $value;
         }
         $identifiedClicks = $out['identified_clicks'];
         unset($out['identified_clicks']);
+        $inOthers = [];
+        foreach ($currencies->currencies ?? [] as $name) {
+            if ($out['refund_in_' . $name] !== 0.0) {
+                $inOthers[] = ['currency' => ClickCurrencies::code($name), 'amount' => $out['refund_in_' . $name]];
+            }
+            unset($out['refund_in_' . $name]);
+        }
 
         return [
             'unique_visitors' => $out['identified_visitors']
                 + VisitorEstimate::people($out['unidentified_clicks'], $out['identified_visitors'], $identifiedClicks),
-        ] + $out;
+        ] + $out + ($inOthers === [] ? [] : ['other_refund_amounts' => $inOthers]);
     }
 
     /**
@@ -631,7 +662,7 @@ class ReportsController
      * click that converted before the ledger, which has no counted row until
      * its next conversion carries it in (MysqlConversionLedger::ensureManaged()),
      * as the one sale its lead records. `refund_amount` is what the counted
-     * reversals took back. Keyed by traffic source id, 0 for clicks with
+     * reversals took back in the account's currency. Keyed by traffic source id, 0 for clicks with
      * none; sources with no clicks in the window are absent.
      *
      * @param array<string, mixed> $params window and report filters, already
@@ -642,6 +673,12 @@ class ReportsController
     {
         [$where, $binds, $types] = $this->filtered($params);
         $counted = LedgerReportSql::countedPredicate('l');
+        $refund = 'l.reverses_conv_id IS NOT NULL';
+        $refundBinds = [];
+        $currencies = $this->currencies($params);
+        if ($currencies !== null) {
+            $refund .= ' AND NOT ' . $currencies->inAnySql('l', $refundBinds);
+        }
         $stmt = $this->prepare(
             "SELECT COALESCE(de.ppc_network_id, 0) AS id,
                 COALESCE(SUM(GREATEST(COALESCE(lc.sales, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
@@ -650,7 +687,7 @@ class ReportsController
             LEFT JOIN (
                 SELECT l.click_id, l.user_id,
                     SUM(l.reverses_conv_id IS NULL) AS sales,
-                    -SUM(CASE WHEN l.reverses_conv_id IS NOT NULL THEN l.click_payout ELSE 0 END) AS refund_amount
+                    -SUM(CASE WHEN $refund THEN l.click_payout ELSE 0 END) AS refund_amount
                 FROM 202_conversion_logs l
                 WHERE l.user_id = ? AND l.deleted = 0 AND $counted
                 GROUP BY l.click_id, l.user_id
@@ -658,7 +695,7 @@ class ReportsController
             WHERE " . implode(' AND ', $where) . '
             GROUP BY COALESCE(de.ppc_network_id, 0)'
         );
-        $this->bind($stmt, 'i' . $types, $this->userId, ...$binds);
+        $this->bind($stmt, str_repeat('s', count($refundBinds)) . 'i' . $types, ...$refundBinds, ...[$this->userId, ...$binds]);
         $this->execute($stmt, 'Sales by traffic source failed');
         $result = $this->resultOf($stmt, 'Sales by traffic source failed');
         $out = [];
@@ -769,14 +806,10 @@ class ReportsController
     }
 
     /**
-     * What a report's money is in: `currency`, the account's, and
-     * `other_currencies`, the revenue of the report's period that the ledger
-     * recorded in another currency (or none), each with its conversions and
-     * amount. The report's figures add those amounts as recorded, so a list
-     * that is not empty says the totals are not all in `currency`. The list
-     * is the account's for the period, whatever else the report filters by:
-     * the report's rows hold no currency to filter with
-     * (Ledger\RevenueCurrencies).
+     * The account's revenue of a period in each other currency, whatever
+     * else $params filters by, beside `currency`, the account's: for a
+     * reader with figures of its own (price tests), not a report's, whose
+     * list is its own clicks' (reportMoney()).
      *
      * @param array<string, mixed> $params
      * @param string|null $currency the account's, when the caller has read it
@@ -802,6 +835,31 @@ class ReportsController
                 $from,
                 $to
             )),
+        ];
+    }
+
+    /**
+     * What a report's money is in: `currency`, the account's, and
+     * `other_currencies`, what the clicks the report covers earned in
+     * another currency (or in none recorded), each with its conversions and
+     * amount. No figure in `currency` holds any of it.
+     *
+     * @param array<string, mixed> $params
+     * @param ?ReportMoney $ledger the report's ledger(), which read the account's currency
+     * @return array{currency: string, other_currencies: list<array{currency: ?string, conversions: int, amount: float}>}
+     */
+    private function reportMoney(array $params, ?ReportMoney $ledger): array
+    {
+        $currencies = $ledger?->currencies;
+        $others = [];
+        if ($currencies !== null) {
+            [$where, $binds, $types] = $this->filtered($params);
+            $others = $currencies->totals(new Connection($this->db), $where, $binds, $types);
+        }
+
+        return [
+            'currency' => $this->rowCurrency ??= $this->accountCurrency(),
+            'other_currencies' => RevenueCurrencies::forAnswer($others),
         ];
     }
 
@@ -867,7 +925,7 @@ class ReportsController
             $binds,
             $types,
             $ledger,
-            "$sortBy $sortDir",
+            self::metricOrder($ledger, $sortBy, $sortDir),
             // One row past the page says whether rows remain (`truncated`).
             PageRows::fetchLimit($limit),
             $offset,
@@ -889,7 +947,7 @@ class ReportsController
             $answer['goal_totals'] = $goalTotals;
         }
 
-        return $answer + $this->money($params) + $this->ledgerMeta($ledger);
+        return $answer + $this->reportMoney($params, $ledger) + $this->ledgerMeta($ledger);
     }
 
     /**
@@ -969,7 +1027,7 @@ class ReportsController
         $this->execute($stmt, 'Waste totals query failed');
         $account = self::typedMetrics($this->fetchAll($stmt, 'Waste totals query failed')[0] ?? []);
 
-        $money = $this->money($params);
+        $money = $this->reportMoney($params, $ledger);
         $model = null;
         $scorer = null;
         $delay = null;
@@ -1450,7 +1508,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
-        ?LedgerCost $ledger,
+        ?ReportMoney $ledger,
         string $orderBy,
         int $fetch,
         int $offset,
@@ -1520,12 +1578,12 @@ class ReportsController
             if ($sanitizeNames) {
                 $row = ResponseSanitizer::cleanRowFields($row, ['name']);
             }
-            $metrics = self::typedMetrics($row);
+            $metrics = $this->rowMetrics($row);
             if ($funnel !== null) {
                 [$row, $steps] = $funnel->take($row, $metrics['total_clicks']);
                 $metrics['goals'] = $steps;
             }
-            $rows[] = array_merge($row, $metrics);
+            $rows[] = array_merge(ClickCurrencies::withoutColumns($row), $metrics);
         }
         $stmt->close();
 
@@ -1611,16 +1669,20 @@ class ReportsController
 
         [$where, $binds, $types] = $this->filtered($params);
         $ledger = $this->ledger($params);
+        $currencies = $ledger?->currencies;
         $cost = $ledger?->costSql() ?? 'de.cost';
+        $income = $ledger?->incomeSql() ?? 'de.income';
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
         }
         $last = count($levels) - 1;
+        // The metrics of a group, from its innermost groups' sums as $over names them.
+        $of = static fn (callable $over, string $prefix = ''): string => self::metricsSelect(new ReportSums($over, $currencies, $over), $prefix);
         $select = [];
         $joins = [];
         $group = [];
-        $metrics = [self::metricsSelect(static fn (string $column): string => "leaf.$column")];
+        $metrics = [$of(static fn (string $column): string => "leaf.$column")];
         $windows = [];
         foreach ($levels as $n => $level) {
             $bd = self::BREAKDOWNS[$level];
@@ -1646,10 +1708,10 @@ class ReportsController
                 $windows[] = "w$n AS (PARTITION BY "
                     . implode(', ', array_map(static fn (int $k): string => "leaf.l{$k}_id", range(0, $n))) . ')';
                 $over = static fn (string $column): string => "SUM(leaf.$column) OVER w$n";
-                $metrics[] = self::metricsSelect($over, "g{$n}_");
+                $metrics[] = $of($over, "g{$n}_");
             }
         }
-        $metrics[] = self::metricsSelect(static fn (string $column): string => "SUM(leaf.$column) OVER ()", 't_');
+        $metrics[] = $of(static fn (string $column): string => "SUM(leaf.$column) OVER ()", 't_');
 
         // The innermost groups' five sums, then every level's metrics from
         // them. Each SUM() in metricsSelect() over the rows themselves is an
@@ -1660,7 +1722,7 @@ class ReportsController
                 ' . implode(",\n                ", $metrics) . '
             FROM (SELECT ' . implode(', ', $select) . ',
                     SUM(de.clicks) AS clicks, SUM(de.click_out) AS click_out, SUM(de.leads) AS leads,
-                    SUM(de.income) AS income, SUM(' . $cost . ') AS cost
+                    SUM(' . $income . ') AS income, SUM(' . $cost . ') AS cost' . ($currencies?->columns() ?? '') . '
                 FROM 202_dataengine de
                 ' . implode("\n                ", $joins) . '
                 ' . ($ledger?->join ?? '') . '
@@ -1688,7 +1750,7 @@ class ReportsController
         }
 
         // No rows is the summary's answer for no rows: every metric 0.
-        $total = $leaves === [] ? self::typedMetrics([]) : self::prefixedMetrics($leaves[0], 't_');
+        $total = $leaves === [] ? $this->rowMetrics([]) : $this->prefixedMetrics($leaves[0], 't_');
         $root = ['children' => []];
         foreach ($leaves as $leaf) {
             $node = &$root;
@@ -1710,7 +1772,7 @@ class ReportsController
                         $child[$x] = $leaf["l{$n}_x_$x"] === null ? null : (int) $leaf["l{$n}_x_$x"];
                     }
                     $node['children'][$key] = $child
-                        + self::prefixedMetrics($leaf, $n === $last ? '' : "g{$n}_")
+                        + $this->prefixedMetrics($leaf, $n === $last ? '' : "g{$n}_")
                         + ($n < $last ? ['children' => []] : []);
                 }
                 $node = &$node['children'][$key];
@@ -1723,7 +1785,7 @@ class ReportsController
             'totals' => $total,
             'by' => $levels,
             'available_breakdowns' => array_keys(self::BREAKDOWNS),
-        ] + $this->money($params) + $this->ledgerMeta($ledger);
+        ] + $this->reportMoney($params, $ledger) + $this->ledgerMeta($ledger);
     }
 
     /**
@@ -1772,15 +1834,15 @@ class ReportsController
 
     /**
      * One group's metrics from a groups() row: the columns metricsSelect()
-     * named with $prefix, served as typedMetrics() serves a breakdown's. A
+     * named with $prefix, served as rowMetrics() serves a breakdown's. A
      * column the query did not select is an error, never a 0.
      *
      * @param array<string, mixed> $row
-     * @return array<string, int|float>
+     * @return array<string, mixed>
      */
-    private static function prefixedMetrics(array $row, string $prefix): array
+    private function prefixedMetrics(array $row, string $prefix): array
     {
-        $metrics = [];
+        $metrics = ClickCurrencies::ownColumns($row, $prefix);
         foreach (self::METRIC_FIELDS as $field) {
             if (!array_key_exists($prefix . $field, $row)) {
                 throw new DatabaseException("Group report row has no {$prefix}{$field}");
@@ -1788,7 +1850,7 @@ class ReportsController
             $metrics[$field] = $row[$prefix . $field];
         }
 
-        return self::typedMetrics($metrics);
+        return $this->rowMetrics($metrics);
     }
 
     /**
@@ -1813,6 +1875,11 @@ class ReportsController
             }
         }
         usort($out, static function (array $a, array $b) use ($sortBy, $sortDir): int {
+            // A figure that is null (another currency's money) is last either way.
+            $none = $sortBy === 'name' ? 0 : ($a[$sortBy] === null) <=> ($b[$sortBy] === null);
+            if ($none !== 0) {
+                return $none;
+            }
             $cmp = $sortBy === 'name'
                 ? strcasecmp((string) $a['name'], (string) $b['name'])
                 : ((float) $a[$sortBy] <=> (float) $b[$sortBy]);
@@ -1992,7 +2059,7 @@ class ReportsController
             if ($groupBy !== '') {
                 $row['group_id'] = $row['group_id'] === null ? null : (int) $row['group_id'];
             }
-            $rows[] = array_merge($row, self::typedMetrics($row));
+            $rows[] = array_merge(ClickCurrencies::withoutColumns($row), $this->rowMetrics($row));
         }
         $stmt->close();
 
@@ -2020,7 +2087,7 @@ class ReportsController
             'timezone' => $timezone,
             'truncated' => $truncated,
             'limit' => self::TIMESERIES_MAX_ROWS,
-        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->reportMoney($params, $ledger) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
@@ -2098,6 +2165,7 @@ class ReportsController
                 'cost' => $row['total_cost'],
                 'income' => $row['total_income'],
                 'sales' => $row['total_leads'],
+                'other_currency' => $row['total_net'] === null,
             ];
         }
         foreach ($this->lateSalesHours($filters, $from, $now, $timezone) as $row) {
@@ -2256,9 +2324,17 @@ class ReportsController
         array_push($binds, $from, $to);
         $types .= 'ii';
 
+        $currencies = ClickCurrencies::forReport(new Connection($this->db), $this->userId, $this->accountCurrency(), $from, $to - 1);
+        $income = $currencies?->incomeSql() ?? 'de.income';
+        if ($currencies !== null) {
+            $binds = [...$currencies->binds, ...$binds];
+            $types = $currencies->types . $types;
+        }
+
         $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
-                SUM(de.clicks) AS clicks, SUM(de.leads) AS sales, SUM(de.income) AS income
+                SUM(de.clicks) AS clicks, SUM(de.leads) AS sales, SUM($income) AS income
             FROM 202_dataengine de
+            {$currencies?->join}
             LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
             GROUP BY source_id, source_name');
@@ -2392,7 +2468,7 @@ class ReportsController
         return [
             'data' => $rows,
             'timezone' => $timezone,
-        ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->reportMoney($params, $ledger) + $this->ledgerMeta($ledger, $timezone);
     }
 
     public function weekpart(array $params): array
@@ -2453,7 +2529,7 @@ class ReportsController
         return [
             'data' => $rows,
             'timezone' => $timezone,
-        ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->reportMoney($params, $ledger) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
@@ -2576,8 +2652,8 @@ class ReportsController
         }
 
         $currency = (string) $current['data']['currency'];
-        $otherCurrencies = $this->reportedOtherCurrencies($windows['current'], $currency, $current['other_currencies']);
-        $previousOtherCurrencies = $this->reportedOtherCurrencies($windows['previous'], $currency, $previous['other_currencies']);
+        $otherCurrencies = $current['other_currencies'];
+        $previousOtherCurrencies = $previous['other_currencies'];
         $report = ClientReport::build($totals($current['data']), $totals($previous['data']), array_values($campaigns), $days, [
             'currency' => $currency,
             'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
@@ -2614,35 +2690,6 @@ class ReportsController
     }
 
     /**
-     * What a report's totals hold in other currencies when it is handed to
-     * someone who sees only what it covers: money()'s list (the account's
-     * for the window) when the report filters by nothing but its window,
-     * and otherwise the revenue of the clicks its filters select, so a
-     * report filtered to one client's campaigns never names another's.
-     *
-     * @param array<string, mixed> $params the report's window and filters
-     * @param list<array{currency: ?string, conversions: int, amount: float}> $ofAccount money()'s list for the window
-     * @return list<array{currency: ?string, conversions: int, amount: float}>
-     */
-    private function reportedOtherCurrencies(array $params, string $currency, array $ofAccount): array
-    {
-        $filters = array_intersect_key($params, array_flip(ReportFilter::filterNames()));
-        if (array_filter($filters, static fn (mixed $v): bool => $v !== '' && $v !== null) === []) {
-            return $ofAccount;
-        }
-        [$where, $binds, $types] = $this->filtered($params);
-
-        return RevenueCurrencies::forAnswer(RevenueCurrencies::othersOfReportRows(
-            new \Prosper202\Database\Connection($this->db),
-            $this->userId,
-            $currency,
-            $where,
-            $binds,
-            $types
-        ));
-    }
-
-    /**
      * 1 + the squared coefficient of variation of a sale's value over the
      * window's converted clicks (one sale per click, its income the sale's
      * value): n·Σv² / (Σv)². The client report's revenue test rests its noise
@@ -2654,8 +2701,14 @@ class ReportsController
     {
         [$where, $binds, $types] = $this->filtered($window, $timezone);
         $where[] = 'de.leads > 0';
-        $stmt = $this->prepare('SELECT COUNT(*) AS sales, SUM(de.income) AS total, SUM(de.income * de.income) AS squares
-            FROM 202_dataengine de WHERE ' . implode(' AND ', $where));
+        $currencies = $this->currencies($window, $timezone);
+        $income = $currencies?->incomeSql() ?? 'de.income';
+        if ($currencies !== null) {
+            $binds = [...$currencies->binds, ...$binds];
+            $types = $currencies->types . $types;
+        }
+        $stmt = $this->prepare("SELECT COUNT(*) AS sales, SUM($income) AS total, SUM($income * $income) AS squares
+            FROM 202_dataengine de {$currencies?->join} WHERE " . implode(' AND ', $where));
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Client report sale values query failed');
         $row = $this->fetchAll($stmt, 'Client report sale values query failed')[0] ?? null;
@@ -2788,7 +2841,8 @@ class ReportsController
             ]);
         }
 
-        $ledger = $this->ledger($params, $timezone);
+        $money = $this->ledger($params, $timezone);
+        $ledger = $money?->costOnly();
         $cost = $ledger?->costSql() ?? 'de.cost';
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -2933,7 +2987,7 @@ class ReportsController
         return BotClickAnswer::answer($model->result(), $options, $currency, $scoped) + [
             'timezone' => $timezone,
             'period_defaulted' => $windowParam === null,
-        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->reportMoney($params, $money) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
@@ -3130,7 +3184,7 @@ class ReportsController
                 'late_sales' => $late,
                 'timezone' => $timezone,
             ]
-            + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+            + $this->reportMoney($params, $ledger) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
@@ -3152,7 +3206,7 @@ class ReportsController
         $earlier = ['time_from' => (string) max(0, $since), 'time_to' => (string) max(0, $until)]
             + array_diff_key($params, array_flip(ReportFilter::WINDOW));
         [$where, $binds, $types] = $this->filtered($earlier, $timezone);
-        $ledger = $this->ledger($earlier, $timezone);
+        $ledger = $this->ledger($earlier, $timezone)?->costOnly();
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -3369,13 +3423,13 @@ class ReportsController
         $this->execute($stmt, 'Rotator stats query failed');
         $byRule = [];
         foreach ($this->fetchAll($stmt, 'Rotator stats query failed') as $row) {
-            $byRule[(int) ($row['rule_id'] ?? 0)] = self::typedMetrics($row);
+            $byRule[(int) ($row['rule_id'] ?? 0)] = $this->rowMetrics($row);
         }
 
         $stmt = $this->prepare('SELECT ' . self::metricsSelect($sum) . " FROM 202_dataengine de $whereClause");
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Rotator stats query failed');
-        $totals = self::typedMetrics($this->fetchAll($stmt, 'Rotator stats query failed')[0] ?? []);
+        $totals = $this->rowMetrics($this->fetchAll($stmt, 'Rotator stats query failed')[0] ?? []);
 
         $ruleRows = [];
         foreach ($rules as $rule) {
@@ -3385,10 +3439,10 @@ class ReportsController
                 'rule_name' => (string) $rule['rule_name'],
                 'status' => $rule['status'] === null ? null : (int) $rule['status'],
                 'deleted' => false,
-            ] + ($byRule[$id] ?? self::typedMetrics([]));
+            ] + ($byRule[$id] ?? $this->rowMetrics([]));
             unset($byRule[$id]);
         }
-        $default = $byRule[0] ?? self::typedMetrics([]);
+        $default = $byRule[0] ?? $this->rowMetrics([]);
         unset($byRule[0]);
         ksort($byRule);
         foreach ($byRule as $id => $metrics) {
@@ -3400,7 +3454,7 @@ class ReportsController
             'totals' => $totals,
             'rules' => $ruleRows,
             'default' => $default,
-        ]] + $this->money($params) + $this->ledgerMeta($ledger);
+        ], 'currency' => $totals['currency'], 'other_currencies' => $totals['other_currencies'] ?? []] + $this->ledgerMeta($ledger);
     }
 
     /**
@@ -3558,7 +3612,7 @@ class ReportsController
             ], array_filter($data, static fn (array $r): bool => !$r['ambiguous']))),
             'exports_withheld_because' => $judged === null ? null : $withheld,
         ] + ($windows === null ? [] : ['window' => $windows['window'], 'previous' => $previous])
-            + $this->money($filters, $currency) + $this->ledgerMeta($ledger);
+            + $this->reportMoney($filters, $ledger) + $this->ledgerMeta($ledger);
     }
 
     /** Said beside every location when a proxy nobody listed sends forwarding headers; names no address. */
@@ -3596,7 +3650,7 @@ class ReportsController
      * @param array<string, mixed> $filters the window and the report filters
      * @param array{account: array{0: LagCurve}, sources: array<string, array{0: LagCurve}>} $curves the delay curves geoCurves() read
      * @return array{0: array<string, array<string, mixed>>, 1: array<string, int|float>, 2: ?array<string, mixed>, 3: ?string,
-     *   4: ?LedgerCost, 5: array<string, mixed>, 6: array<string, list<string>>}
+     *   4: ?ReportMoney, 5: array<string, mixed>, 6: array<string, list<string>>}
      */
     private function geoJudged(
         string $level,
@@ -3612,8 +3666,9 @@ class ReportsController
         [$where, $binds, $types] = $this->filtered($filters);
         $ledger = $this->ledger($filters);
         $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $currency);
-        $arrived = $this->geoArrived($level, $where, $binds, $types, $ledger, $curves, $now);
-        $basis = $this->geoCostBasis($where, $binds, $types, $ledger);
+        $costs = $ledger?->costOnly();
+        $arrived = $this->geoArrived($level, $where, $binds, $types, $costs, $curves, $now);
+        $basis = $this->geoCostBasis($where, $binds, $types, $costs);
 
         $placed = [];
         $unverifiedRevenue = false;
@@ -3634,7 +3689,7 @@ class ReportsController
 
         $judged = null;
         $because = null;
-        $dispersion = $this->geoDispersion($level, $filters, $where, $binds, $types, $ledger, $placed, $curves, $now);
+        $dispersion = $this->geoDispersion($level, $filters, $where, $binds, $types, $costs, $placed, $curves, $now);
         try {
             if ($basis['on_sales_share'] >= self::GEO_ON_SALES_REFUSE) {
                 throw new GeoConfidenceException(null, 'Most of this cost is recorded only on clicks with a sale, as a'
@@ -3679,7 +3734,7 @@ class ReportsController
             $because = $e->reason;
         }
 
-        $observations = $includeObservations && $judged !== null ? $this->geoObservations($level, $where, $binds, $types, $ledger) : [];
+        $observations = $includeObservations && $judged !== null ? $this->geoObservations($level, $where, $binds, $types, $costs) : [];
 
         return [$placed, $unplaced, $judged, $because, $ledger, $basis, $observations];
     }
@@ -3710,7 +3765,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
-        ?LedgerCost $ledger,
+        ?ReportMoney $ledger,
         array $placed,
         array $curves,
         int $now
@@ -3829,7 +3884,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
-        ?LedgerCost $ledger,
+        ?ReportMoney $ledger,
         array $curves,
         int $now
     ): array {
@@ -3943,7 +3998,7 @@ class ReportsController
      * @param list<int|string> $binds
      * @return array<string, mixed>
      */
-    private function geoCostBasis(array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    private function geoCostBasis(array $where, array $binds, string $types, ?ReportMoney $ledger): array
     {
         $cost = $ledger?->costSql() ?? 'de.cost';
         $fromLedger = $ledger?->fromLedgerSql() ?? '0';
@@ -4138,7 +4193,7 @@ class ReportsController
      * @param list<int|string> $binds
      * @return array<string, list<string>>
      */
-    private function geoObservations(string $level, array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    private function geoObservations(string $level, array $where, array $binds, string $types, ?ReportMoney $ledger): array
     {
         $location = self::GEO_LEVELS[$level];
         $joins = '';
@@ -4200,7 +4255,7 @@ class ReportsController
         array $where,
         array $binds,
         string $types,
-        ?LedgerCost $ledger,
+        ?ReportMoney $ledger,
         string $revenueCurrency
     ): array {
         $lv = self::GEO_LEVELS[$level];
@@ -4293,7 +4348,7 @@ class ReportsController
             $location = $level === 'country' || in_array($countryName, self::GEO_UNPLACED_NAMES, true)
                 ? $name
                 : "$inRegion, $countryName";
-            $metrics = self::typedMetrics($row);
+            $metrics = $this->rowMetrics($row);
             $refundedSales = $row['refunded_sales'];
             if (!is_int($refundedSales) && !(is_string($refundedSales) && is_numeric($refundedSales))
                 || (float) $refundedSales < 0.0 || floor((float) $refundedSales) !== (float) $refundedSales) {
@@ -4347,38 +4402,40 @@ class ReportsController
     }
 
     /**
-     * The spend ledger's part in this report (Prosper202\Spend\LedgerCost),
-     * over the window the report's WHERE covers; null when the account's
-     * ledger holds nothing there, and the report is then what it was before
-     * the ledger existed.
+     * What this report reads its money from beside the clicks (ReportMoney),
+     * over the window its WHERE covers: the spend ledger's cost
+     * (Prosper202\Spend\LedgerCost) and the income by currency
+     * (Prosper202\DataEngine\ClickCurrencies). Null when neither has a part
+     * there, and the report is then the statement it always was.
      *
      * @param array<string, mixed> $params already through rejectUnknown()
      */
-    private function ledger(array $params, ?string $timezone = null): ?LedgerCost
+    private function ledger(array $params, ?string $timezone = null): ?ReportMoney
+    {
+        [$from, $to] = ReportFilter::bounds($params, fn (): string => $timezone ?? $this->accountTimezone());
+        $conn = new Connection($this->db);
+        $currency = $this->rowCurrency = $this->accountCurrency();
+
+        return ReportMoney::of(
+            $this->ledgerFor !== null
+                ? ($this->ledgerFor)($from, $to)
+                : LedgerCost::forReport($conn, $this->userId, $from, $to, $currency),
+            ClickCurrencies::forReport($conn, $this->userId, $currency, $from, $to)
+        );
+    }
+
+    /** The income's part of ledger() alone, for a read that costs nothing from the spend ledger. */
+    private function currencies(array $params, ?string $timezone = null): ?ClickCurrencies
     {
         [$from, $to] = ReportFilter::bounds($params, fn (): string => $timezone ?? $this->accountTimezone());
 
-        if ($this->ledgerFor !== null) {
-            return ($this->ledgerFor)($from, $to);
-        }
-
-        return LedgerCost::forReport(new Connection($this->db), $this->userId, $from, $to, $this->accountCurrency());
+        return ClickCurrencies::forReport(new Connection($this->db), $this->userId, $this->accountCurrency(), $from, $to);
     }
 
-    /**
-     * metricsSelect()'s sums with the ledger's cost in place of the click's
-     * CPC; null (its own sums) when the ledger has no part.
-     *
-     * @return ?callable(string): string
-     */
-    private static function summed(?LedgerCost $ledger): ?callable
+    /** metricsSelect()'s sums as $ledger reads them; null (its own sums) when it has no part. */
+    private static function summed(?ReportMoney $ledger): ?ReportSums
     {
-        if ($ledger === null) {
-            return null;
-        }
-        $cost = $ledger->costSql();
-
-        return static fn (string $column): string => $column === 'cost' ? "SUM($cost)" : "SUM(de.$column)";
+        return $ledger?->sums();
     }
 
     /**
@@ -4388,10 +4445,11 @@ class ReportsController
      *
      * @return array<string, mixed>
      */
-    private function ledgerMeta(?LedgerCost $ledger, ?string $timezone = null): array
+    private function ledgerMeta(?ReportMoney $ledger, ?string $timezone = null): array
     {
-        return $ledger === null ? [] : ['spend_ledger' => $ledger->meta($timezone ?? $this->accountTimezone())];
+        $meta = $ledger?->spendMeta($timezone ?? $this->accountTimezone());
 
+        return $meta === null ? [] : ['spend_ledger' => $meta];
     }
 
     /**
@@ -4424,24 +4482,37 @@ class ReportsController
      * $sum is still the columns' DECIMAL sum, so the division and its
      * rounding are the database's.
      *
+     * Where the window earned in other currencies too (ReportSums), income is
+     * the account's currency's, each other currency's sums follow, and a
+     * group holding an amount in one has no net, EPC or ROI: NULL, since
+     * nothing here converts.
+     *
      * @param ?callable(string): string $sum
      */
     private static function metricsSelect(?callable $sum = null, string $prefix = ''): string
     {
         $sum ??= static fn (string $column): string => "SUM(de.$column)";
         [$clicks, $out, $leads, $income, $cost] = array_map($sum, ['clicks', 'click_out', 'leads', 'income', 'cost']);
+        $net = "$income - $cost";
+        $epc = "CASE WHEN $clicks > 0 THEN $income / $clicks ELSE 0 END";
+        $roi = "CASE WHEN $cost > 0 THEN ($income - $cost) / $cost * 100 ELSE 0 END";
+        $others = '';
+        if ($sum instanceof ReportSums) {
+            [$net, $epc, $roi] = array_map($sum->inOneCurrency(...), [$net, $epc, $roi]);
+            $others = $sum->otherColumns($prefix);
+        }
 
         return "$clicks as {$prefix}total_clicks,
                 $out as {$prefix}total_click_throughs,
                 $leads as {$prefix}total_leads,
                 $income as {$prefix}total_income,
                 $cost as {$prefix}total_cost,
-                $income - $cost as {$prefix}total_net,
-                CASE WHEN $clicks > 0 THEN $income / $clicks ELSE 0 END as {$prefix}epc,
+                $net as {$prefix}total_net,
+                $epc as {$prefix}epc,
                 CASE WHEN $clicks > 0 THEN $cost / $clicks ELSE 0 END as {$prefix}avg_cpc,
                 CASE WHEN $out > 0 THEN $leads / $out * 100 ELSE 0 END as {$prefix}conv_rate,
-                CASE WHEN $cost > 0 THEN ($income - $cost) / $cost * 100 ELSE 0 END as {$prefix}roi,
-                CASE WHEN $leads > 0 THEN $cost / $leads ELSE 0 END as {$prefix}cpa";
+                $roi as {$prefix}roi,
+                CASE WHEN $leads > 0 THEN $cost / $leads ELSE 0 END as {$prefix}cpa$others";
     }
 
     /**
@@ -4450,21 +4521,54 @@ class ReportsController
      * back for a SUM or a DECIMAL. A missing or NULL metric is 0 (a SUM over
      * no rows); anything that is not a number is an error, not a 0.
      *
+     * Income is in the account's currency. A row that earned in another too
+     * lists it as `other_currencies`, and its net, EPC and ROI are null where
+     * that is an amount: the figure would subtract across currencies.
+     *
      * @param array<string, mixed> $row
-     * @return array<string, int|float>
+     * @return array<string, mixed>
      */
     private static function typedMetrics(array $row): array
     {
         $out = [];
+        $others = ClickCurrencies::others($row);
+        $mixed = ClickCurrencies::hasMoney($others);
         foreach (self::METRIC_FIELDS as $field) {
             $value = $row[$field] ?? 0;
             if (!is_int($value) && !is_float($value) && !(is_string($value) && is_numeric($value))) {
                 throw new DatabaseException("Report metric $field is not a number");
             }
             $out[$field] = in_array($field, self::INTEGER_METRIC_FIELDS, true) ? (int) $value : (float) $value;
+            if ($mixed && in_array($field, self::ONE_CURRENCY_METRIC_FIELDS, true)) {
+                $out[$field] = null;
+            }
         }
 
-        return $out;
+        return $others === [] ? $out : $out + ['other_currencies' => RevenueCurrencies::forAnswer($others)];
+    }
+
+    /**
+     * typedMetrics() as a report's row states them: with the currency its
+     * money is in, the account's.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function rowMetrics(array $row): array
+    {
+        $metrics = self::typedMetrics($row);
+        $others = array_splice($metrics, count(self::METRIC_FIELDS));
+
+        return $metrics + ['currency' => $this->rowCurrency ??= $this->accountCurrency()] + $others;
+    }
+
+    /** A sort by a metric that can be NULL puts those rows last, either way, when the window has other currencies. */
+    private static function metricOrder(?ReportMoney $ledger, string $field, string $dir): string
+    {
+        // By the condition itself: MariaDB refuses an aggregate's alias inside an ORDER BY expression.
+        $null = in_array($field, self::ONE_CURRENCY_METRIC_FIELDS, true) ? $ledger?->currencies?->mixedSql() : null;
+
+        return ($null === null ? '' : "$null, ") . "$field $dir";
     }
 
     /**
@@ -4554,12 +4658,12 @@ class ReportsController
 
     private function zeroPartRow(string $keyName, int $keyValue): array
     {
-        return [$keyName => $keyValue] + self::typedMetrics([]);
+        return [$keyName => $keyValue] + $this->rowMetrics([]);
     }
 
     private function hydratePartRow(string $keyName, int $keyValue, array $row): array
     {
-        return [$keyName => $keyValue] + self::typedMetrics($row);
+        return [$keyName => $keyValue] + $this->rowMetrics($row);
     }
 
     private function sortPartRows(array &$rows, string $keyName, string $sortBy, string $sortDir): void
@@ -4570,6 +4674,11 @@ class ReportsController
                 return $sortDir === 'DESC' ? -$cmp : $cmp;
             }
 
+            // A figure that is null (another currency's money) is last either way.
+            $none = ($a[$sortBy] === null) <=> ($b[$sortBy] === null);
+            if ($none !== 0) {
+                return $none;
+            }
             $cmp = ((float)$a[$sortBy]) <=> ((float)$b[$sortBy]);
             if ($cmp !== 0) {
                 return $sortDir === 'DESC' ? -$cmp : $cmp;

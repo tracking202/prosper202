@@ -66,7 +66,9 @@ $fetchAll = static function (string $sql) use ($db): array {
  * formatted as the classic page formatted them. Payout is income per lead and
  * the average CPC cost per click, both from the row's own sums.
  */
-$cells = static function (array $s, int $roiPrecision) use ($cpv, $canSee, $e): array {
+$cells = static function (array $s, int $roiPrecision, bool $isTotal = false) use ($cpv, $canSee, $e): array {
+	$others = \Prosper202\DataEngine\ClickCurrencies::others($s['others']);
+	$mixed = \Prosper202\DataEngine\ClickCurrencies::hasMoney($others);
 	$net = $s['income'] - $s['cost'];
 	$su = $s['clicks'] > 0 ? round($s['leads'] / $s['clicks'] * 100, 2) : 0;
 	$epc = $s['clicks'] > 0 ? round($s['income'] / $s['clicks'], 2) : 0;
@@ -76,14 +78,15 @@ $cells = static function (array $s, int $roiPrecision) use ($cpv, $canSee, $e): 
 	$tone = $net > 0 ? 'text-success' : ($net < 0 ? 'text-danger' : '');
 	$toned = static fn (string $text): string => $tone === '' ? $e($text) : '<span class="' . $tone . '">' . $e($text) . '</span>';
 	$hidden = ['text' => '?'];
-	return [
+	// Income is part of these, and nothing converts what is in another currency.
+	return ($mixed ? array_fill_keys(['payout', 'epc', 'net', 'roi'], ['text' => '–']) : []) + [
 		'clicks' => $canSee ? ['text' => number_format($s['clicks']), 'sort' => $s['clicks']] : $hidden,
 		'leads' => $canSee ? ['text' => number_format($s['leads']), 'sort' => $s['leads']] : $hidden,
 		'su' => ['text' => $su . '%', 'sort' => $su],
 		'payout' => ['text' => dollar_format($s['payout']), 'sort' => $s['payout']],
 		'epc' => ['text' => dollar_format($epc), 'sort' => $epc],
 		'cpc' => ['text' => dollar_format($s['avg_cpc'], $cpv), 'sort' => $s['avg_cpc']],
-		'income' => $canSee ? ['text' => dollar_format($s['income'], $cpv), 'sort' => $s['income']] : $hidden,
+		'income' => $canSee ? ['html' => $e(dollar_format($s['income'], $cpv)) . ($isTotal ? '' : p202_other_income($others)), 'sort' => $s['income']] : $hidden,
 		'cost' => $canSee ? ['text' => '(' . dollar_format($s['cost'], $cpv) . ')', 'sort' => $s['cost']] : $hidden,
 		'net' => $canSee ? ['html' => $toned((string) dollar_format($net, $cpv)), 'sort' => $net] : $hidden,
 		'roi' => ['html' => $toned($roi . '%'), 'sort' => $roi],
@@ -153,7 +156,7 @@ foreach ($rotators as $rotator) {
 // per lead over all of them. The classic page averaged the rotators' payouts
 // with the last rotator's default counted twice, over that rotator's rule
 // count plus one: a figure that described none of the rows above it.
-$totals = $rotators === [] ? null : ['name' => 'Totals for report'] + $cells($total, 0);
+$totals = $rotators === [] ? null : ['name' => 'Totals for report'] + $cells($total, 0, true);
 
 $columns = [['key' => 'name', 'label' => 'Rotator']];
 foreach (['clicks' => 'Clicks', 'leads' => 'Leads', 'su' => 'S/U', 'payout' => 'Payout', 'epc' => 'EPC', 'cpc' => 'Avg CPC', 'income' => 'Income', 'cost' => 'Cost', 'net' => 'Net', 'roi' => 'ROI'] as $key => $label) {
@@ -166,6 +169,7 @@ echo p202_data_table($columns, $rows, [
 	'id' => 'rotator-table',
 	'caption' => 'Each rotator, its rules and its default',
 	'totals' => $totals,
+	'other_totals' => $canSee && $totals !== null ? p202_other_totals(\Prosper202\DataEngine\ClickCurrencies::others($total['others']), 'name') : null,
 	'empty' => [
 		'icon' => 'bi-shuffle',
 		'title' => 'No rotators yet',

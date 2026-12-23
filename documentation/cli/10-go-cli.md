@@ -327,8 +327,15 @@ from those sums, with the server's formula and decimals (profiles at ROI 200%
 and 0% on equal cost total 100%; a ratio whose denominator sums to 0 is 0).
 Money in different currencies is never added: each row carries its server's
 `currency` (from 1.9.79), and when the profiles' currencies differ or a server
-does not state one, the TOTAL leaves out the amounts and the ratios that need
-them (`epc`, `avg_cpc`, `roi`, `cpa`) and keeps the counts and `conv_rate`. A
+does not state one, or a profile also earned in another currency
+(`other_currencies`), the TOTAL leaves out the amounts and the ratios that need
+them (`epc`, `avg_cpc`, `roi`, `cpa`) and keeps the counts and `conv_rate`. The
+money is then added within each currency: `totals_by_currency` under `--json`
+(`currency`, `total_income`, `total_cost`, and `total_net` where all of the
+currency's income came from profiles that earned in it alone), and a
+`TOTAL <currency>` row each in the table. A server before 1.9.79 states no
+currency and one before 1.9.82 adds its other currencies in itself; a warning
+says so and there are no totals by currency. A
 field the CLI does not know is left out of the TOTAL too. What is left out, and
 why, is in `meta.not_totalled` and `meta.warnings` under `--json` and on stderr
 as `Warning:` lines otherwise; a profile that failed is in `errors` and on

@@ -75,7 +75,8 @@ $download = '<a class="btn btn-secondary btn-sm" href="'
 $metricLabels = ['Clicks', 'Click throughs', 'Leads', 'Conv. rate', 'Income', 'Cost', 'Net', 'ROI'];
 /** @param array<string, mixed> $row */
 $metricCells = static function (array $row) use ($e, $currency): string {
-    $net = (float) $row['total_net'];
+    // Null where the row earned in another currency too: nothing converts it.
+    $net = $row['total_net'];
     $tone = $net > 0 ? 'text-success-emphasis' : ($net < 0 ? 'text-danger-emphasis' : '');
     $toned = static fn (string $text): string => $tone === '' ? $text : '<span class="' . $tone . '">' . $text . '</span>';
     $cells = [
@@ -83,10 +84,10 @@ $metricCells = static function (array $row) use ($e, $currency): string {
         number_format((int) $row['total_click_throughs']),
         number_format((int) $row['total_leads']),
         number_format((float) $row['conv_rate'], 2) . '%',
-        $e(dollar_format((float) $row['total_income'], $currency)),
+        $e(dollar_format((float) $row['total_income'], $currency)) . p202_other_income($row['other_currencies'] ?? []),
         $e(dollar_format((float) $row['total_cost'], $currency)),
-        $toned($e(dollar_format($net, $currency))),
-        $toned(number_format((float) $row['roi'], 0) . '%'),
+        $net === null ? '&ndash;' : $toned($e(dollar_format((float) $net, $currency))),
+        $row['roi'] === null ? '&ndash;' : $toned(number_format((float) $row['roi'], 0) . '%'),
     ];
 
     return '<td class="num">' . implode('</td><td class="num">', $cells) . '</td>';
@@ -141,7 +142,7 @@ template_top('Analyze Your Publishers');
         <?php echo $empty('bi-inbox', 'No clicks on a publisher link yet', 'Choose a publisher in Get Links to make their link. Every click on it is counted here.', 'Get a publisher link', $base . '/tracking202/setup/get_trackers.php'); ?>
     <?php } ?>
 <?php } else { ?>
-    <?php // The period's money in other currencies than the account's, said above the figures that add it. ?>
+    <?php // The period's money in other currencies than the account's, said above the figures. ?>
     <?php echo \Prosper202\Conversion\Ledger\RevenueCurrencies::notice($db, $accountId, (int) $time['from'], (int) $time['to']); ?>
     <div class="p202-table-wrap">
         <table class="table table-hover p202-table" id="publisher-table">

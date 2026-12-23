@@ -75,6 +75,9 @@ var campaignOptimizeCmd = &cobra.Command{
 		cost := toFloat(s["total_cost"])
 		income := toFloat(s["total_income"])
 		net := income - cost
+		// Null where part of the revenue is in another currency, which total_income leaves out.
+		netSent, answered := s["total_net"]
+		mixed := answered && netSent == nil && s["total_income"] != nil
 		// A click is what the traffic costs, so break-even prices one: payout × conversions per click. The reports'
 		// conv_rate is conversions ÷ click-throughs, higher on landing-page traffic, and the diagnosis names both.
 		leadsPerClick, epc := 0.0, 0.0
@@ -118,6 +121,9 @@ var campaignOptimizeCmd = &cobra.Command{
 			rowEPC := toFloat(o["total_income"]) / oc
 			if v, ok := o["epc"]; ok && v != nil {
 				rowEPC = toFloat(v)
+			} else if ok {
+				// Null: it earned in two currencies, so what a click earns is not known. Listed last, never recommended.
+				rowEPC = math.Inf(-1)
 			}
 			best = append(best, cand{oid, fmt.Sprintf("%v", o["name"]), rowEPC, o})
 		}
@@ -150,8 +156,14 @@ var campaignOptimizeCmd = &cobra.Command{
 		fmt.Fprintf(os.Stderr, "\nCampaign %d — %.0f clicks, %.0f conv (%s), EPC $%.3f, break-even CPC $%.3f\n",
 			selfID, clicks, leads, rates, epc, be)
 		verdict, advice := optimizeVerdict(clicks, leads, income, cost, net)
-		fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f − cost $%.2f = $%.2f  (%s)\n", income, cost, net, verdict)
+		if mixed {
+			fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f, cost $%.2f. Part of the revenue is in another currency (`p202 report summary --aff-campaign-id %d` lists it) and nothing converts it, so the profit is not known.\n", income, cost, selfID)
+		} else {
+			fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f − cost $%.2f = $%.2f  (%s)\n", income, cost, net, verdict)
+		}
 		switch {
+		case mixed:
+			fmt.Fprintf(os.Stderr, "Recommendation: none without a profit. State what a conversion is worth instead: `p202 report losers --aff-campaign-id %d --payout <amount>`.\n\n", selfID)
 		case advice != "":
 			fmt.Fprintln(os.Stderr, "Recommendation: "+advice)
 		case len(best) == 0 || best[0].epc <= epc:

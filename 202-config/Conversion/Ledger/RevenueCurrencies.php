@@ -10,15 +10,15 @@ use Prosper202\Database\Connection;
  * The revenue of a period that is not in the account's currency, by the
  * currency its ledger rows recorded.
  *
- * A report's totals come from the clicks' values, which add their rows'
- * numbers and carry no currency of their own. Nearly always every row is in
- * the account's currency and the total is an amount in it. When it is not —
- * the account's currency was changed, or an amount was recorded as sent in
- * another — the total holds numbers in more than one currency, and every
- * reader that shows it says which, and how much of each, from here.
+ * A click's value adds its rows' numbers and carries no currency of its
+ * own. Nearly always every row is in the account's currency and the value is
+ * an amount in it. When it is not — the account's currency was changed, or
+ * an amount was recorded as sent in another — a report splits it
+ * (DataEngine\ClickCurrencies), and what the period holds in others is said
+ * from here.
  *
  * others() is the account's for the period, whatever else the report
- * filters by: the reports' own rows hold no currency to filter with.
+ * filters by.
  * othersOfReportRows() reads the ledger rows of the report's own rows, for
  * a reader whose figures must not speak for clicks its filters left out.
  */
@@ -196,8 +196,9 @@ final class RevenueCurrencies
             return '';
         }
         return 'Not all revenue in this period is in ' . $accountCurrency . '. Your account also recorded '
-            . str_replace('; ', ', ', self::list($others)) . '. Totals add these amounts as they were recorded; nothing converts them to '
-            . $accountCurrency . '. The conversion log shows each conversion in its own currency.';
+            . str_replace('; ', ', ', self::list($others)) . '. Nothing converts these amounts to ' . $accountCurrency
+            . ', so they are never added to it, and profit is not worked out from income in two currencies.'
+            . ' The conversion log shows each conversion in its own currency.';
     }
 
     /**
@@ -226,8 +227,7 @@ final class RevenueCurrencies
      * the account and period it reads: the account's currency, and list()
      * of what the period holds in others ('' when it holds none, and for a
      * user who is not shown money). A download writes them as two columns
-     * of every row and a chart as its subtitle, so neither adds amounts in
-     * two currencies without saying so where it is read.
+     * of every row and a chart as its subtitle.
      *
      * @return array{currency: string, others: string}
      */
@@ -260,7 +260,7 @@ final class RevenueCurrencies
             $parts[] = $o['currency'] !== null ? $o['currency'] . ' ' . $amount : $amount . ' unrecorded';
         }
 
-        return $parts === [] ? '' : 'Money lines add ' . $currency . ' and, unconverted: ' . implode('; ', $parts);
+        return $parts === [] ? '' : 'Money lines are in ' . $currency . '. Not in them, and unconverted: ' . implode('; ', $parts);
     }
 
     /**

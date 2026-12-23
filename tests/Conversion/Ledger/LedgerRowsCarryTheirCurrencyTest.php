@@ -64,12 +64,13 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Destinations/RefundRate.php' => [self::NETS, 'learns the share of a sale its own reversals took back, a ratio of two amounts in the sale\'s currency'],
         '202-config/Attribution/CountedAmount.php' => [self::NETS, 'a sale less its own reversals, which take the sale\'s currency'],
         '202-config/Notifications/NotificationOutbox.php' => [self::NETS, 'the traffic source\'s postback URL has a payout token and none for a currency: the number is sent as recorded'],
-        '202-config/Conversion/Ledger/LedgerReportSql.php' => [self::TOTALS, 'the reports\' counted parts, added per click and group; RevenueCurrencies says what the period holds in other currencies'],
+        '202-config/Conversion/Ledger/LedgerReportSql.php' => [self::TOTALS, 'the reports\' counted parts, added per click and group, each with its currency where a report splits them (ClickCurrencies)'],
         'api/v3/Controllers/ReportsController.php' => [
             self::TOTALS,
-            'the summary adds its refunds\' amounts across clicks as total_income adds sales; a reversal takes'
-                . ' its sale\'s currency, and other_currencies, net of refunds, says what the period holds in others',
+            'the summary adds its refunds\' amounts across clicks in the account\'s currency, as total_income adds'
+                . ' sales, and lists each other currency\'s in other_refund_amounts',
         ],
+        '202-config/DataEngine/ClickCurrencies.php' => [self::ROW, 'what the reports\' clicks earned in each currency other than the account\'s'],
         'api/v3/Controllers/PriceTestsController.php' => [
             self::TOTALS,
             'a price test verifies the unit and reconciles each click to its counted ledger rows'

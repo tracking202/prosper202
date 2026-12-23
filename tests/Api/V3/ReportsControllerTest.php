@@ -375,16 +375,20 @@ final class ReportsControllerTest extends TestCase
             'converted_name' => [],
             // The delay query reads the conversion logs too: it comes first.
             'lag_bucket' => $lags,
-            '202_conversion_logs' => $otherCurrencies,
+            // The account's recorded currencies, those that count, and what the report's clicks earned in them.
+            'GROUP BY user_id, currency' => $otherCurrencies,
+            'SELECT DISTINCT cl.currency' => $otherCurrencies,
+            'INNER JOIN 202_dataengine' => ['other_amount_EUR' => '10', 'other_conversions_EUR' => 1],
             'user_account_currency' => [],
-            'GROUP BY' => $rows,
+            'GROUP BY de' => $rows,
+            'GROUP BY ref' => $rows,
             'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => $accountIncome, 'total_cost' => 160],
         ]);
     }
 
     public function testWasteRefusesToValueConversionsByRevenueInSeveralCurrencies(): void
     {
-        $eur = [['currency' => 'EUR', 'conversions' => 1, 'amount' => '10']];
+        $eur = [['currency' => 'EUR']];
         try {
             (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste([]);
             self::fail('judged rows by revenue summed across currencies');

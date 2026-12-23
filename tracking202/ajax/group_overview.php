@@ -61,8 +61,12 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
  *
  * @return array<string, array{html?: string, text?: string, sort?: float|int|null}>
  */
-$figures = static function (object $row) use ($masked, $e): array {
-	$money = static fn ($v): string => (string) dollar_format($v);
+$currencies = $summary_form->getSpendLedgerClicks()?->currencies;
+$currency = $currencies === null ? null : $summary_form->getSpendLedgerClicks()->currency;
+$figures = static function (object $row, bool $isTotal = false) use ($masked, $e, $currencies, $currency): array {
+	// No payout, EPC, net or ROI where some of the income is in another currency.
+	$money = static fn ($v): string => $v === null ? '–' : (string) dollar_format($v, $currency);
+	$others = $currencies === null || $masked || $isTotal ? [] : $row->getOtherCurrencies();
 	$tone = static function (float $value, string $text): string {
 		return $value > 0 ? '<span class="text-success">' . $text . '</span>'
 			: ($value < 0 ? '<span class="text-danger">' . $text . '</span>' : $text);
@@ -77,10 +81,10 @@ $figures = static function (object $row) use ($masked, $e): array {
 		'payout' => ['text' => $money($row->getPayout()), 'sort' => $row->getPayout()],
 		'epc' => ['text' => $money($row->getEpc()), 'sort' => $row->getEpc()],
 		'cpc' => ['text' => $money($row->getCpc()), 'sort' => $row->getCpc()],
-		'income' => $masked ? $hidden : ['text' => $money($row->getIncome()), 'sort' => $row->getIncome()],
+		'income' => $masked ? $hidden : ['html' => $e($money($row->getIncome())) . p202_other_income($others), 'sort' => $row->getIncome()],
 		'cost' => $masked ? $hidden : ['text' => $money($row->getCost()), 'sort' => $row->getCost()],
 		'net' => $masked ? $hidden : ['html' => $tone((float) $row->getNet(), $e($money($row->getNet()))), 'sort' => $row->getNet()],
-		'roi' => ['html' => $tone((float) $row->getRoi(), $e($row->getRoi() . '%')), 'sort' => $row->getRoi()],
+		'roi' => ['html' => $tone((float) $row->getRoi(), $e($row->getRoi() === null ? '–' : $row->getRoi() . '%')), 'sort' => $row->getRoi()],
 	];
 };
 
@@ -109,7 +113,8 @@ echo '<p class="text-secondary small mb-2">' . $e('Report for ' . date('m/d/Y', 
 echo p202_data_table($columns, $rows, [
 	'id' => 'group-overview-table',
 	'caption' => 'Your traffic, grouped',
-	'totals' => $rows === [] ? null : ['label' => 'Totals for report'] + $figures($summary_form->getReportData()),
+	'totals' => $rows === [] ? null : ['label' => 'Totals for report'] + $figures($summary_form->getReportData(), true),
+	'other_totals' => $rows === [] || $masked || $currencies === null ? null : p202_other_totals($summary_form->getReportData()->getOtherCurrencies(), 'label'),
 	'empty' => p202_overview_empty(get_absolute_url()),
 ]);
 

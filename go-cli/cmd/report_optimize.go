@@ -938,6 +938,7 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			// Each listed row, with the raw figures it was classified on. With --payout, winners also keeps the other
 			// converting rows (maybe): counted per sale, they may be profitable.
 			var picked, maybe []*triageRow
+			unknownNet := 0
 			for _, r := range rows {
 				clicks := toFloat(r["total_clicks"])
 				leads := toFloat(r["total_leads"])
@@ -950,6 +951,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 				}
 				if clicks < minClicks {
 					continue
+				}
+				// Null: the row earned in two currencies, so it has no profit to be a winner on. Its cost still judges it.
+				if v, ok := r["total_net"]; ok && v == nil && r["total_income"] != nil && payoutFlag <= 0 {
+					unknownNet++
 				}
 				t := &triageRow{clicks: clicks, leads: leads, cost: cost}
 				bucket, reason := t.classify(net, payout, maxCPC)
@@ -976,6 +981,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			}
 			// The attribution check reads only the rows kept (and maybe), by id.
 			var notes []string
+			if unknownNet > 0 {
+				notes = append(notes, fmt.Sprintf("%d row(s) earned in more than one currency, so their profit is not known: "+
+					"they are judged only on spend with no conversion and on break-even CPC (--payout values each conversion instead)", unknownNet))
+			}
 			if !noCheck && len(picked)+len(maybe) > 0 {
 				var keys []string
 				for _, t := range append(append([]*triageRow{}, picked...), maybe...) {

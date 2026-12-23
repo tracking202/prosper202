@@ -180,7 +180,10 @@ final class AccountHealthController
         $clean = static fn (string $s): string => (string) ResponseSanitizer::cleanVisitorString($s);
         $revenueCurrency = (string) $summary['data']['currency'];
         $sameCurrency = $revenueCurrency === $currency;
-        $matched = TrackedSales::apply($d, $keywords, $campaigns, $clean, $sameCurrency);
+        // Revenue in a third currency is no part of total_income, so the
+        // rows' value would be read as less than they earned.
+        $oneCurrency = $summary['other_currencies'] === [];
+        $matched = TrackedSales::apply($d, $keywords, $campaigns, $clean, $sameCurrency && $oneCurrency);
         $clicks = (int) $summary['data']['total_clicks'];
         $arrived = $reports->salesArrived($scope, $start, $end ?? $now, $clicks, $now);
         $scopeName = $source . ($accountName === null ? '' : ' › ' . $accountName);
@@ -216,7 +219,7 @@ final class AccountHealthController
                 'prosper202_revenue' => (float) $summary['data']['total_income'],
                 'revenue_currency' => $revenueCurrency,
                 'revenue_currency_matches' => $sameCurrency,
-            ],
+            ] + ($oneCurrency ? [] : ['other_currencies' => $summary['other_currencies']]),
             'search_terms' => TrackedSales::GOOGLE,
             'judged_on' => $matched['judged_on'],
         ];

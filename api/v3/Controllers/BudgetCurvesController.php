@@ -175,11 +175,13 @@ final class BudgetCurvesController
             86400
         );
         $byId = [];
+        $otherCurrency = false;
         foreach ($series as $row) {
             $id = $row['group_id'];
             if ($id === null || !isset($picked[$id])) {
                 continue;
             }
+            $otherCurrency = $otherCurrency || ($row['other_currencies'] ?? []) !== [];
             $byId[$id][] = [
                 'd' => $dayOf((string) $row['period']),
                 'spend' => (float) $row['total_cost'],
@@ -196,6 +198,10 @@ final class BudgetCurvesController
             }
             $groups[] = ['id' => $id, 'name' => $name, 'days' => $rows];
         }
+
+        // A day's revenue in another currency is no part of `rev`, so a source
+        // that earns in one would look like it returns less than it does.
+        $hasRevenue = $hasRevenue && !$otherCurrency;
 
         $plan = BudgetPlanner::plan(
             array_map(static fn (array $g): array => ['name' => $g['name'], 'days' => $g['days']], $groups),

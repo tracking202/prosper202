@@ -44,8 +44,8 @@ final class PublishersReport
             'time_to' => (string) $to,
         ]);
 
-        // The figures add each click's value as it stands: the money of the
-        // period in other currencies is said with them (RevenueCurrencies).
+        // The figures are in the account's currency; a row's money in others
+        // is its own `other_currencies`.
         return self::shape($groups) + [
             'currency' => $reports->accountCurrency(),
             'money' => \Prosper202\Conversion\Ledger\RevenueCurrencies::forExport($db, $accountId, $from, $to),
@@ -97,12 +97,13 @@ final class PublishersReport
      * The download: tab-separated lines, a heading first, as the other
      * Analyze downloads are written.
      *
-     * Every row ends with the account's currency and the money of the
-     * period in others, as every report download does.
+     * Every row ends with its currency and the money of the period in
+     * others, as every report download does, and a row that earned in
+     * another currency has a line for it, with that income alone.
      *
      * @param array{publishers: list<array<string, mixed>>, uncredited: ?array<string, mixed>,
      *   money?: array{currency: string, others: string}} $report
-     * @return list<string>
+     * @return list<string> each a line, or a row's lines
      */
     public static function exportLines(array $report): array
     {
@@ -111,14 +112,26 @@ final class PublishersReport
         $line = static function (string $publisher, string $link, string $campaign, array $row) use ($money): string {
             $cells = [self::cell($publisher), self::cell($link), self::cell($campaign)];
             foreach (self::METRICS as $key) {
-                $cells[] = in_array($key, ['total_clicks', 'total_click_throughs', 'total_leads'], true)
-                    ? (string) (int) $row[$key]
-                    : number_format((float) $row[$key], 2, '.', '');
+                $cells[] = match (true) {
+                    in_array($key, ['total_clicks', 'total_click_throughs', 'total_leads'], true) => (string) (int) $row[$key],
+                    // No profit where the row earned in another currency too.
+                    $row[$key] === null => '',
+                    default => number_format((float) $row[$key], 2, '.', ''),
+                };
             }
             $cells[] = self::cell($money['currency']);
             $cells[] = self::cell($money['others']);
 
-            return TsvCell::line($cells);
+            $lines = [TsvCell::line($cells)];
+            foreach (\Prosper202\Report\CampaignDataMask::hidden() ? [] : $row['other_currencies'] ?? [] as $other) {
+                $cells = [self::cell($publisher), self::cell($link), self::cell($campaign)];
+                foreach (self::METRICS as $key) {
+                    $cells[] = $key === 'total_income' ? number_format((float) $other['amount'], 2, '.', '') : '';
+                }
+                $lines[] = TsvCell::line([...$cells, $other['currency'] ?? 'not recorded', self::cell($money['others'])]);
+            }
+
+            return implode("\n", $lines);
         };
         foreach ($report['publishers'] as $publisher) {
             foreach ($publisher['rows'] as $row) {

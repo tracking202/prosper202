@@ -149,6 +149,7 @@ final class PlatformClaimsController
                 : ($sales[$id]['conversions'] ?? 0);
             $tracked[$id]['revenue'] = (float) $row['total_income'];
             $tracked[$id]['cost'] = (float) $row['total_cost'];
+            $tracked[$id]['other_currency'] = ($row['other_currencies'] ?? []) !== [];
         }
         foreach ($tracked as $id => $_) {
             $tracked[$id]['refunds'] = $sales[$id]['refund_amount'] ?? 0.0;

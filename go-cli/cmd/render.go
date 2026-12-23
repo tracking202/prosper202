@@ -116,8 +116,8 @@ func emptyAnswerError() *CLIError {
 // otherCurrenciesNote is what a table says under an answer whose money is
 // not all in one currency: the server lists, as `other_currencies`, the
 // revenue of the period that its ledger recorded in another currency than
-// the account's (`currency`), and the answer's totals add those amounts as
-// recorded. "" for any other answer. Under --json the list itself is there.
+// the account's (`currency`), and since 1.9.82 the answer's totals leave it
+// out. "" for any other answer. Under --json the list itself is there.
 func otherCurrenciesNote(data []byte) string {
 	var answer struct {
 		Currency string `json:"currency"`
@@ -152,6 +152,6 @@ func otherCurrenciesNote(data []byte) string {
 			parts = append(parts, fmt.Sprintf("%s with no currency recorded (%s conversions)", o.Amount, o.Conversions))
 		}
 	}
-	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Totals add these amounts as recorded; nothing converts them. `p202 conversion list` shows each conversion's own currency.",
+	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Nothing converts them: a 1.9.82 server leaves them out of the figures, lists a row's own in its other_currencies and leaves its net, epc and roi empty (an older server adds them as recorded). `p202 conversion list` shows each conversion's own currency.",
 		account, strings.Join(parts, ", "))
 }

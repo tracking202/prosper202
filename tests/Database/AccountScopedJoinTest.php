@@ -229,12 +229,13 @@ final class AccountScopedJoinTest extends TestCase
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
-            'subquery table built at runtime | self::TABLE | AS cost FROM {self::TABLE} AS de '
-                . '{self::inline($db, $ledger->join, $ledger->types, $ledger->binds)} WHERE de.user_id = {$userId} AND'
+            'subquery table built at runtime | self::TABLE | SELECT {$select} FROM {self::TABLE} AS de {$joins}'
+                . ' WHERE de.user_id = {$userId} AND'
                 => 'self::TABLE is 202_dataengine, read for one account (de.user_id = the account) in the window; the'
                 . ' ledger join is LedgerCost::forReport()\'s, which ties the variable sets to the account\'s'
-                . ' own traffic sources; LedgerPagesIntegrationTest runs it beside another account\'s ledger'
-                . ' and clicks',
+                . ' own traffic sources, and the currency join ClickCurrencies::forReport()\'s, of the account\'s own'
+                . ' conversions; LedgerPagesIntegrationTest and PageCurrenciesIntegrationTest run them beside another'
+                . ' account\'s ledger, sales and clicks',
         ],
         '202-config/class-dataengine.php' => [
             'subquery table built at runtime | {{$this->overviewTable}} | '
@@ -417,7 +418,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_attribution_journey_meta | jm.conv_id = j.conv_id' => self::DIRTY_MARKS,
         ],
         '202-config/ReportSummaryForm.class.php' => [
-            'table built at runtime | \\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope) | LEFT OUTER JOIN {\\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope)} AS lcp ON ( `2c`.click_id = lcp.' => self::LEDGER_PARTS,
+            'table built at runtime | \\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope, $currencies !== null) | LEFT OUTER JOIN {\\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope, $currencies !== null)} AS lcp ON ( `2c`.click_id = lcp.' => self::LEDGER_PARTS,
         ],
         '202-config/Rotator/SeenValues.php' => [
             'table built at runtime | $lookup | AS seen STRAIGHT_JOIN {$lookup}'

@@ -20,6 +20,29 @@ function legacy_api_ratio(mixed $a, mixed $b, int $precision = 0, int|float $sca
 }
 
 /**
+ * A report row that says what it earned in currencies other than the
+ * account's, from ClickCurrencies' columns in $sums; $row as it is when that
+ * is nothing. Its payout, EPC, net and ROI are null when it earned an amount
+ * in one: nothing converts it.
+ *
+ * @param array<string, mixed> $row
+ * @param array<string, mixed> $sums
+ * @return array<string, mixed>
+ */
+function legacy_api_with_currencies(array $row, array $sums): array
+{
+    $others = \Prosper202\DataEngine\ClickCurrencies::others($sums);
+    if ($others === []) {
+        return $row;
+    }
+    if (\Prosper202\DataEngine\ClickCurrencies::hasMoney($others)) {
+        $row = array_merge($row, ['payout' => null, 'epc' => null, 'net' => null, 'roi' => null]);
+    }
+
+    return $row + ['other_currencies' => $others];
+}
+
+/**
  * One report for a key's user. The versions answer different sets of types:
  * v1 also answers the WordPress plugin's (wtkeywords, and the landing-page
  * feed and writes, whose handlers are api/v1/functions.php's), which v2 never
@@ -330,7 +353,33 @@ function reportQuery(
         return legacy_api_database_error($db);
     }
     $rows = $report_result->num_rows;
+    // Income in other currencies than the account's is apart, as on every
+    // report: listed as other_currencies, and never added to it.
+    $currencies = null;
+    $total_others = [];
     if ($rows > 0) {
+        try {
+            $conn = new \Prosper202\Database\Connection($db);
+            $currencies = \Prosper202\DataEngine\ClickCurrencies::forReport(
+                $conn,
+                $mysql['user_id'],
+                \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $mysql['user_id']),
+                $mysql['date_from'],
+                $mysql['date_to'],
+                '2c'
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('Legacy report: the currencies of its revenue could not be read: ' . $failed->getMessage());
+            return legacy_api_database_error($db);
+        }
+        $income_sql = $currencies?->incomeSql('2c.click_payout*2c.click_lead') ?? '2c.click_payout*2c.click_lead';
+        $others_sql = $currencies?->columns() ?? '';
+        $others_join = $currencies === null ? '' : ' ' . \Prosper202\DataEngine\LedgerClicks::inline(
+            $db,
+            $currencies->join,
+            $currencies->types,
+            $currencies->binds
+        ) . ' ';
         // A fetch that fails is false, which a bare loop reads as the last row.
         while (($report_row = $report_result->fetch_assoc()) !== null) {
             if ($report_row === false) {
@@ -341,10 +390,10 @@ function reportQuery(
 							AVG(2c.click_cpc) AS avg_cpc,
 							SUM(2cr.click_out) AS click_throughs,
 							SUM(2c.click_lead) AS leads,
-							SUM(2c.click_payout*2c.click_lead) AS income
+							SUM($income_sql) AS income$others_sql
 					   FROM
 							202_clicks AS 2c
-					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
+					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)$others_join";
 
             //If referers report type
             if ($type == "referers") {
@@ -543,6 +592,10 @@ function reportQuery(
                 "net" => legacy_api_dollar_format($net),
                 "roi" => $roi . "%"
             ];
+            if ($currencies !== null) {
+                $data[] = legacy_api_with_currencies((array) array_pop($data), $click_row);
+                $total_others = \Prosper202\DataEngine\ClickCurrencies::add($total_others, $click_row);
+            }
         }
 
         $totals = [
@@ -559,6 +612,7 @@ function reportQuery(
             "net" => legacy_api_dollar_format($total_net),
             "roi" => $total_roi . "%"
         ];
+        $totals = legacy_api_with_currencies($totals, $total_others);
     } else {
         $totals = [];
     }

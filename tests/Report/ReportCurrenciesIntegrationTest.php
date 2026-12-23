@@ -1,0 +1,314 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report;
+
+use Api\V3\Controllers\PlatformClaimsController;
+use Api\V3\Controllers\ReportsController;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\Report\ReviewPlan\AccountReports;
+use Prosper202\Report\ReviewPlan\PlanSuggestion;
+
+/**
+ * A REST report never adds amounts of two currencies, on a real server: each
+ * row's money is in the account's currency, what it earned in another is
+ * listed beside it, and its clicks, leads and cost count once whatever it
+ * earned in. An account with one currency runs the statements it always did.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_*).
+ *
+ * @group integration
+ */
+final class ReportCurrenciesIntegrationTest extends TestCase
+{
+    use CurrencySplitFixture;
+    use ScratchReportDatabase;
+
+    private const array WINDOW = ['time_from' => '1772409600', 'time_to' => '1773014399'];
+
+    private const array ALPHA = [
+        ['currency' => 'GBP', 'conversions' => 1, 'amount' => 3.0],
+        ['currency' => 'USD', 'conversions' => 2, 'amount' => 27.0],
+        ['currency' => null, 'conversions' => 1, 'amount' => 4.0],
+    ];
+    private const array BETA = [['currency' => 'USD', 'conversions' => 1, 'amount' => 0.0]];
+    private const array GAMMA = [['currency' => 'USD', 'conversions' => 1, 'amount' => 9.0]];
+    private const array ALL = [
+        ['currency' => 'GBP', 'conversions' => 1, 'amount' => 3.0],
+        ['currency' => 'USD', 'conversions' => 4, 'amount' => 36.0],
+        ['currency' => null, 'conversions' => 1, 'amount' => 4.0],
+    ];
+
+    public static function setUpBeforeClass(): void
+    {
+        if (self::connectScratch()) {
+            self::seedCurrencies();
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::clearCurrencies();
+            self::$db->close();
+            self::$db = null;
+        }
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+    }
+
+    private static function reports(int $user = self::EURO): ReportsController
+    {
+        return new ReportsController(self::$db, $user);
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function figures(array $row): array
+    {
+        return array_intersect_key($row, array_flip(['total_clicks', 'total_click_throughs', 'total_leads', 'total_income', 'total_cost',
+            'total_net', 'epc', 'roi', 'cpa', 'currency', 'other_currencies']));
+    }
+
+    private const array ALPHA_ROW = ['total_clicks' => 4, 'total_click_throughs' => 4, 'total_leads' => 4, 'total_income' => 15.0,
+        'total_cost' => 4.0, 'total_net' => null, 'epc' => null, 'roi' => null, 'cpa' => 1.0, 'currency' => 'EUR',
+        'other_currencies' => self::ALPHA];
+    /** A sale and its refund in USD come to nothing, so the row's profit is the account's own. */
+    private const array BETA_ROW = ['total_clicks' => 2, 'total_click_throughs' => 2, 'total_leads' => 1, 'total_income' => 0.0,
+        'total_cost' => 2.0, 'total_net' => -2.0, 'epc' => 0.0, 'roi' => -100.0, 'cpa' => 2.0, 'currency' => 'EUR',
+        'other_currencies' => self::BETA];
+    private const array GAMMA_ROW = ['total_clicks' => 2, 'total_click_throughs' => 2, 'total_leads' => 2, 'total_income' => 30.0,
+        'total_cost' => 2.0, 'total_net' => null, 'epc' => null, 'roi' => null, 'cpa' => 1.0, 'currency' => 'EUR',
+        'other_currencies' => self::GAMMA];
+    private const array WHOLE = ['total_clicks' => 8, 'total_click_throughs' => 8, 'total_leads' => 7, 'total_income' => 45.0,
+        'total_cost' => 8.0, 'total_net' => null, 'epc' => null, 'roi' => null];
+
+    public function testTheSummaryAddsOnlyTheAccountsCurrencyAndCountsEachClickOnce(): void
+    {
+        $answer = self::reports()->summary(self::WINDOW);
+
+        self::assertSame(self::WHOLE, array_intersect_key($answer['data'], self::WHOLE));
+        self::assertSame('EUR', $answer['data']['currency']);
+        self::assertArrayNotHasKey('other_currencies', $answer['data']);
+        self::assertSame(self::ALL, $answer['other_currencies']);
+        self::assertSame(0.0, $answer['data']['total_refund_amount'], 'the refund was in USD');
+        self::assertSame([['currency' => 'USD', 'amount' => 8.0]], $answer['data']['other_refund_amounts']);
+    }
+
+    public function testEveryRowStatesItsCurrencyAndWhatItEarnedInOthers(): void
+    {
+        $answer = self::reports()->breakdown(self::WINDOW + ['breakdown' => 'campaign', 'sort' => 'total_income']);
+        self::assertSame(['Gamma', 'Alpha', 'Beta'], array_column($answer['data'], 'name'));
+        self::assertEquals([self::GAMMA_ROW, self::ALPHA_ROW, self::BETA_ROW], array_map(self::figures(...), $answer['data']));
+        self::assertSame(self::ALL, $answer['other_currencies']);
+        foreach ($answer['data'] as $row) {
+            self::assertSame([], preg_grep('/^other_(amount|conversions)_/', array_keys($row)), 'the query\'s own columns');
+        }
+
+        $sources = self::reports()->breakdown(self::WINDOW + ['breakdown' => 'ppc_network'])['data'];
+        self::assertCount(1, $sources);
+        self::assertSame(self::WHOLE, array_intersect_key($sources[0], self::WHOLE));
+        self::assertSame(self::ALL, $sources[0]['other_currencies']);
+    }
+
+    /** A row whose profit is in no one currency is after every row that has one, whichever way the list runs. */
+    public function testARowWithoutAProfitSortsLastEitherWay(): void
+    {
+        foreach (['total_net', 'epc', 'roi'] as $sort) {
+            foreach (['ASC', 'DESC'] as $dir) {
+                $order = ['sort' => $sort, 'sort_dir' => $dir];
+                $rows = self::reports()->breakdown(self::WINDOW + $order + ['breakdown' => 'campaign'])['data'];
+                self::assertSame(['Beta', 'Alpha', 'Gamma'], array_column($rows, 'name'), "breakdown $sort $dir");
+                $groups = self::reports()->groups(self::WINDOW + $order + ['by' => 'campaign'])['data'];
+                self::assertSame(['Beta', 'Alpha', 'Gamma'], array_column($groups, 'name'), "groups $sort $dir");
+                $hours = self::reports()->daypart(self::WINDOW + $order)['data'];
+                $nulls = array_keys(array_filter($hours, static fn (array $h): bool => $h[$sort] === null));
+                self::assertNotSame([], $nulls);
+                self::assertSame(range(24 - count($nulls), 23), $nulls, "daypart $sort $dir");
+            }
+        }
+    }
+
+    public function testGroupsAndTheirTotalsKeepCurrenciesApartAtEveryLevel(): void
+    {
+        $answer = self::reports()->groups(self::WINDOW + ['by' => 'ppc_network,campaign']);
+        self::assertSame(self::WHOLE, array_intersect_key($answer['totals'], self::WHOLE));
+        self::assertSame(self::ALL, $answer['totals']['other_currencies']);
+        self::assertCount(1, $answer['data']);
+        self::assertSame(self::WHOLE, array_intersect_key($answer['data'][0], self::WHOLE));
+        self::assertSame(self::ALL, $answer['data'][0]['other_currencies']);
+        self::assertEquals(
+            [self::ALPHA_ROW, self::BETA_ROW, self::GAMMA_ROW],
+            array_map(self::figures(...), $answer['data'][0]['children'])
+        );
+        self::assertSame(self::ALL, $answer['other_currencies']);
+    }
+
+    /** Every report over time: the rows' own currencies add up to the window's, and so do their clicks and cost. */
+    public function testRowsOverTimeAddUpToTheWindowInEachCurrency(): void
+    {
+        $answers = [
+            'timeseries' => self::reports()->timeseries(self::WINDOW + ['interval' => 'day']),
+            'grouped timeseries' => self::reports()->timeseries(self::WINDOW + ['interval' => 'day', 'group_by' => 'campaign']),
+            'daypart' => self::reports()->daypart(self::WINDOW),
+            'weekpart' => self::reports()->weekpart(self::WINDOW),
+        ];
+        foreach ($answers as $name => $answer) {
+            $sum = ['total_clicks' => 0, 'total_leads' => 0, 'total_income' => 0.0, 'total_cost' => 0.0];
+            $others = [];
+            foreach ($answer['data'] as $row) {
+                self::assertSame('EUR', $row['currency'], $name);
+                foreach (array_keys($sum) as $field) {
+                    $sum[$field] += $row[$field];
+                }
+                $mixed = false;
+                foreach ($row['other_currencies'] ?? [] as $o) {
+                    $key = $o['currency'] ?? 'none';
+                    $others[$key] = [($others[$key][0] ?? 0) + $o['conversions'], ($others[$key][1] ?? 0.0) + $o['amount']];
+                    $mixed = $mixed || $o['amount'] !== 0.0;
+                }
+                self::assertSame($mixed, $row['total_net'] === null, $name);
+            }
+            self::assertSame(['total_clicks' => 8, 'total_leads' => 7, 'total_income' => 45.0, 'total_cost' => 8.0], $sum, $name);
+            ksort($others);
+            self::assertSame(['GBP' => [1, 3.0], 'USD' => [4, 36.0], 'none' => [1, 4.0]], $others, $name);
+            self::assertSame(self::ALL, $answer['other_currencies'], $name);
+        }
+    }
+
+    /** A filtered report lists what its own clicks earned, never the rest of the account's. */
+    public function testAFilterNarrowsTheOtherCurrenciesWithTheReport(): void
+    {
+        $gamma = self::WINDOW + ['aff_campaign_id' => (string) (self::EURO * 10 + 2)];
+        foreach ([self::reports()->summary($gamma), self::reports()->breakdown($gamma), self::reports()->daypart($gamma)] as $answer) {
+            self::assertSame(self::GAMMA, $answer['other_currencies']);
+        }
+        $quiet = ['time_from' => (string) (self::FROM + 500000), 'time_to' => (string) self::TO];
+        $answer = self::reports()->breakdown($quiet);
+        self::assertSame([[], []], [$answer['data'], $answer['other_currencies']]);
+    }
+
+    /** The account's earlier sales, sold before its first day's click here, are in a report with no window. */
+    public function testWithNoWindowEveryClickIsSplit(): void
+    {
+        $answer = self::reports()->summary([]);
+        self::assertSame(45.0, $answer['data']['total_income']);
+        self::assertSame(['currency' => 'USD', 'conversions' => 5, 'amount' => 1036.0], $answer['other_currencies'][1]);
+    }
+
+    /** Relabelled by its owner, a sale moves currency in the next report: nothing keeps a copy of the split. */
+    public function testAChangedCurrencyIsRightAtOnce(): void
+    {
+        $sale = ' WHERE click_id = ' . (self::FIRST + 2);
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR'" . $sale);
+        try {
+            $answer = self::reports()->summary(self::WINDOW);
+            self::assertSame(65.0, $answer['data']['total_income']);
+            self::assertSame(16.0, $answer['other_currencies'][1]['amount']);
+        } finally {
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD'" . $sale);
+        }
+    }
+
+    /** A row in another currency that does not count (superseded, rejected) splits nothing. */
+    public function testAnUncountedAmountIsNoCurrencyOfTheReport(): void
+    {
+        $conn = new Connection(self::$db);
+        self::assertNotNull(ClickCurrencies::forReport($conn, self::EURO, 'EUR', self::FROM, self::TO));
+        self::q('UPDATE 202_conversion_logs SET deleted = 1 WHERE user_id = ' . self::EURO . " AND currency <> 'EUR'");
+        try {
+            self::assertNull(ClickCurrencies::forReport($conn, self::EURO, 'EUR', self::FROM, self::TO));
+        } finally {
+            self::q('UPDATE 202_conversion_logs SET deleted = 0 WHERE user_id = ' . self::EURO . " AND currency <> 'EUR'");
+        }
+    }
+
+    /** The answers built on the reports: none reads the account's part of the revenue as all of it. */
+    public function testNoAnswerJudgesPartOfTheRevenueAsAllOfIt(): void
+    {
+        $now = self::TO + 40 * 86400;
+        $hours = static fn (int $user, string $metric): array => self::reports($user)->hourByDay(self::WINDOW + ['metric' => $metric], $now);
+        $answer = $hours(self::EURO, 'roas');
+        self::assertFalse($answer['fitted']);
+        self::assertStringContainsString("Part of this window's revenue is in another currency (", $answer['not_fitted_reason']);
+        self::assertStringNotContainsString('another currency', json_encode([$hours(self::EURO, 'cpa'), $hours(self::PLAIN, 'roas')], JSON_THROW_ON_ERROR));
+
+        $claims = static fn (int $user): array => (new PlatformClaimsController(self::$db, $user))
+            ->claims(self::WINDOW + ['claimed_conversions' => "$user:9", 'claimed_revenue' => "$user:90"])['data'][0];
+        $euro = $claims(self::EURO);
+        self::assertSame([null, null, 7], [$euro['revenue_over_claim'], $euro['roas_tracked'], $euro['tracked_conversions'] - 2]);
+        self::assertSame([7.2, 6.25], [$claims(self::PLAIN)['revenue_over_claim'], $claims(self::PLAIN)['roas_tracked']]);
+
+        $late = static fn (int $user): array => self::reports($user)->lateSales(['days' => '7'], self::TO)['data']['totals'];
+        self::assertSame([45.0, null, null], [$late(self::EURO)['total_income'], $late(self::EURO)['roi_seen'], $late(self::EURO)['roi_expected']]);
+        self::assertSame(525.0, $late(self::PLAIN)['roi_seen']);
+
+        $plan = static fn (int $user): array => PlanSuggestion::fill(
+            ['mode' => 'roas', 'budget' => null, 'aov' => null, 'sales' => null],
+            new AccountReports(self::$db, $user),
+            self::TO + 1,
+            new \DateTimeZone('UTC')
+        )[0];
+        self::assertSame([null, 12.5], [$plan(self::EURO)['aov'], $plan(self::PLAIN)['aov']]);
+    }
+
+    public function testAnAccountWithOneCurrencyIsAnsweredAsBefore(): void
+    {
+        $conn = new Connection(self::$db);
+        self::assertNull(ClickCurrencies::forReport($conn, self::PLAIN, 'USD', self::FROM, self::TO));
+        self::assertNull(ClickCurrencies::forReport($conn, self::PLAIN, 'USD', null, null));
+
+        $row = self::reports(self::PLAIN)->breakdown(self::WINDOW + ['breakdown' => 'campaign', 'sort' => 'total_income'])['data'][0];
+        self::assertSame([12.5, 11.5, 1150.0, 'USD'], [$row['total_income'], $row['total_net'], $row['roi'], $row['currency']]);
+        self::assertArrayNotHasKey('other_currencies', $row);
+        self::assertSame([], self::reports(self::PLAIN)->summary(self::WINDOW)['other_currencies']);
+        self::assertArrayNotHasKey('other_refund_amounts', self::reports(self::PLAIN)->summary(self::WINDOW)['data']);
+    }
+
+    /** The split adds up to what the ledger says of the period, currency by currency. */
+    public function testTheSplitIsTheLedgersOwn(): void
+    {
+        $conn = new Connection(self::$db);
+        $rows = RevenueCurrencies::othersOfReportRows(
+            $conn,
+            self::EURO,
+            'EUR',
+            ['de.user_id = ?', 'de.click_time >= ?', 'de.click_time <= ?'],
+            [self::EURO, self::FROM, self::TO],
+            'iii'
+        );
+        self::assertSame(self::ALL, RevenueCurrencies::forAnswer($rows));
+    }
+
+    /** GET /api/v1/reports and /api/v2/reports, whose rows are the clicks' own. */
+    public function testTheLegacyApiAddsNoCurrencyToAnother(): void
+    {
+        $report = static function (int $user): array {
+            $command = implode(' ', array_map('escapeshellarg', [PHP_BINARY, __DIR__ . '/fixtures/legacy-report-runner.php', 'landing_pages',
+                'landing_page_id', 'landing_page_nickname', (string) $user, (string) (self::FROM - 1), (string) (self::TO + 1)]));
+            exec($command . ' 2>&1', $out, $code);
+            self::assertSame(0, $code, implode("\n", $out));
+
+            return json_decode(implode("\n", $out), true, 32, JSON_THROW_ON_ERROR);
+        };
+        $euro = $report(self::EURO);
+        $others = [
+            ['currency' => 'GBP', 'conversions' => 1, 'amount' => '3.00000'],
+            ['currency' => 'USD', 'conversions' => 4, 'amount' => '36.00000'],
+            ['currency' => null, 'conversions' => 1, 'amount' => '4.00000'],
+        ];
+        foreach ([$euro['landing_pages'][0], $euro['totals']] as $row) {
+            self::assertSame(['8', '$45.00', '$8.00', null, null, null], [(string) $row['clicks'], $row['income'], $row['cost'], $row['net'], $row['roi'], $row['epc']]);
+            self::assertSame($others, $row['other_currencies']);
+        }
+        $plain = $report(self::PLAIN);
+        self::assertSame('$10.50', $plain['totals']['net']);
+        self::assertArrayNotHasKey('other_currencies', $plain['totals'] + $plain['landing_pages'][0]);
+    }
+}

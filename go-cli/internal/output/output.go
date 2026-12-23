@@ -50,6 +50,7 @@ var friendlyHeaders = map[string]string{
 	"total_refunds":        "Refunds",
 	"total_refund_amount":  "Refunded",
 	"refund_rate":          "Refund %",
+	"other_currencies":     "Other currencies",
 }
 
 // metricOrder is the fixed business sequence for metric columns so the row
