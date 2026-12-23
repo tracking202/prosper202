@@ -114,6 +114,7 @@ func TestSendToWinnerRefusalsSayWhatToDo(t *testing.T) {
 	}{
 		{"no longer certain", test, `{"error":true,"message":"Nothing was changed. The test is still running."}`, "p202 rotator split-test 3 7", 409},
 		{"no day recorded", `{"data":{"send_to_winner":{"state":"` + winnerState + `","reason_code":"split_time_unknown"}}}`, `{"error":true,"message":"Nothing was changed. Name the day to count from."}`, "--time-from YYYY-MM-DD", 409},
+		{"weights changed since the day", `{"data":{"send_to_winner":{"state":"` + winnerState + `","reason_code":"split_not_steady"}}}`, `{"error":true,"message":"Nothing was changed. Count from 2026-12-01."}`, "--time-from set to the day the message names", 409},
 		{"no such rule", test, `{"error":true,"message":"Rotator rule not found"}`, "p202 rotator get 3", 404},
 		{"no such rotator", test, `{"error":true,"message":"Rotator not found"}`, "p202 rotator list", 404},
 		{"a server without the write", test, `{"error":true,"message":"Not found"}`, "no POST /rotators/{id}/rules/{ruleId}/split-test/winner", 404},

@@ -268,7 +268,7 @@ final class SplitTestsController
         );
 
         // A reader may say the day a rule's split was set, for one that has none recorded.
-        return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, ['time_from'])]];
+        return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, ['time_from'], $read['by_day'])]];
     }
 
     /**
@@ -277,7 +277,7 @@ final class SplitTestsController
      * known. $costed as landingPageVersions() takes it.
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, counted_from: ?int, split_set_at: ?int, weights_known: bool, clicks_of: callable, cost: ?SplitTestCost}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, counted_from: ?int, split_set_at: ?int, weights_known: bool, clicks_of: callable, by_day: callable, cost: ?SplitTestCost}
      */
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params, bool $costed = false): array
     {
@@ -298,7 +298,7 @@ final class SplitTestsController
         $versions = [];
         foreach ($t['versions'] as $d) {
             $versions[] = [...array_intersect_key($d, ['id' => 1]), 'name' => $d['name'], 'weight' => $d['weight'], 'key' => $d['key'],
-                'gone' => $d['gone'] ?? null]
+                'gone' => $d['gone'] ?? null, 'usable' => $d['usable'] ?? true]
                 + ($rows[$d['key']] ?? self::noClicks());
         }
 
@@ -312,6 +312,7 @@ final class SplitTestsController
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
                 $t, $where, $binds, $types, array_column($tested, 'key')
             ),
+            'by_day' => fn (): array => $this->versions()->byDay($t, $where, $binds, $types),
         ];
     }
 

@@ -51,7 +51,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 	if err != nil {
 		return err
 	}
-	undated := false
+	reason := ""
 	if state == "" {
 		data, err := c.Get(path, query)
 		if err != nil {
@@ -70,7 +70,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 				WithHint("Upgrade it to 1.9.82 or later, or set the weights yourself.")
 		}
 		state = answer.Data.SendToWinner.State
-		undated = answer.Data.SendToWinner.ReasonCode == "split_time_unknown"
+		reason = answer.Data.SendToWinner.ReasonCode
 	}
 	body["state"] = state
 	params := map[string]string{}
@@ -81,8 +81,10 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 	if err != nil {
 		var apiErr *api.APIError
 		switch {
-		case errors.As(err, &apiErr) && apiErr.Status == 409 && undated:
+		case errors.As(err, &apiErr) && apiErr.Status == 409 && reason == "split_time_unknown":
 			return withHint(err, "Run it again with --time-from YYYY-MM-DD, the day after the rule's last change to a weight, a destination, a criterion or its switch.")
+		case errors.As(err, &apiErr) && apiErr.Status == 409 && reason == "split_not_steady":
+			return withHint(err, "Run it again with --time-from set to the day the message names, if it names one.")
 		case errors.As(err, &apiErr) && apiErr.Status == 409:
 			return withHint(err, "Run `p202 %s` to see where the test stands now, then decide again.", read)
 		case errors.As(err, &apiErr) && apiErr.Status == 404:

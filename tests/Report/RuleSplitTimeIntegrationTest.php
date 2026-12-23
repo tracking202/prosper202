@@ -592,10 +592,83 @@ final class RuleSplitTimeIntegrationTest extends TestCase
                 } catch (ConflictException $e) {
                     self::assertStringContainsString('Name the day to count from', $e->getMessage());
                 }
+                // Any day named is not enough: the visitors since then must have split as the weights say.
+                foreach (['1', gmdate('Y-m-d', $day(16))] as $from) {
+                    $offer = self::read($t, ['time_from' => $from])['send_to_winner'];
+                    self::assertSame([false, 'split_not_steady'], [$offer['available'], $offer['reason_code']], $from);
+                    self::assertStringContainsString('There is no day yet from which they did', $offer['reason']);
+                    self::assertSame('split_not_steady', self::refusal($t, self::A, $offer['state'], $from));
+                }
             } else {
                 self::assertSame([1500, 3500], array_column($data['versions'], 'visitors'));
             }
         }
+    }
+
+    /** @return string why the rule's visitors are not all sent to $to; its weights are as they were */
+    private static function refusal(array $t, string $to, string $state, string $from): string
+    {
+        $before = self::weights($t['rule']);
+        try {
+            (new SplitTestWinnerController(self::$db, self::USER))->rotatorRule($t['rotator'], $t['rule'],
+                ['winner' => $t['to'][$to], 'state' => $state, 'time_from' => $from], false, true);
+        } catch (ConflictException $e) {
+            self::assertSame($before, self::weights($t['rule']));
+
+            return (string) $e->getDetails()['reason'];
+        }
+        self::fail('every visitor was sent to a winner');
+    }
+
+    /** The day named is the account's, and counting from it offers the winner. */
+    public function testAnUnsteadyRuleNamesTheDayFromWhichItIsSteady(): void
+    {
+        self::q("UPDATE 202_users SET user_timezone = 'Australia/Sydney' WHERE user_id = " . self::USER);
+        $zone = new \DateTimeZone('Australia/Sydney');
+        $midnight = (new \DateTimeImmutable('today', $zone))->modify('-10 days');
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50], 1, null);
+        // 80/20, 20/80 to the last second before the account's midnight, 50/50 from it on.
+        foreach ([[800, 200, 40, 20, -86401], [200, 800, 10, 80, -1], [1000, 1000, 50, 100, 0], [1000, 1000, 50, 100, 86400 * 5]] as [$a, $b, $soldA, $soldB, $at]) {
+            self::clicks($t, self::A, $a, $soldA, $midnight->getTimestamp() + $at);
+            self::clicks($t, self::B, $b, $soldB, $midnight->getTimestamp() + $at);
+        }
+        $day = $midnight->format('Y-m-d');
+        foreach (['1', $midnight->modify('-3 days')->format('Y-m-d')] as $from) {
+            $offer = self::read($t, ['time_from' => $from])['send_to_winner'];
+            self::assertSame([false, 'split_not_steady'], [$offer['available'], $offer['reason_code']], $from);
+            self::assertStringContainsString("since $day: count from that day", $offer['reason']);
+        }
+
+        $offer = self::read($t, ['time_from' => $day])['send_to_winner'];
+        self::assertSame([true, 'b.example'], [$offer['available'], $offer['winner']], (string) json_encode($offer));
+    }
+
+    /** A visitor on a destination at weight 0, and none on one the redirect sends nobody to. */
+    public function testADestinationNobodyIsSentToIsReadAsTheRedirectReadsIt(): void
+    {
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50, 'https://c.example/' => 0], 1, null);
+        self::clicks($t, self::A, 2000, 100);
+        self::clicks($t, self::B, 2000, 200);
+        self::assertTrue(self::read($t, ['time_from' => '1'])['send_to_winner']['available']);
+        $at = time() - 10 * 86400;
+        self::clicks($t, 'https://c.example/', 1, 0, $at);
+        $offer = self::read($t, ['time_from' => '1'])['send_to_winner'];
+        self::assertSame('split_not_steady', $offer['reason_code']);
+        self::assertStringContainsString('since ' . gmdate('Y-m-d', $at + 86400) . ':', $offer['reason']);
+
+        // One with a weight whose destination is gone since: the redirect splits between the others.
+        $t = self::splitRule(self::USER, [self::A => 50, self::B => 50, 'https://c.example/' => 5], 1, null);
+        self::clicks($t, self::A, 1000, 50);
+        self::clicks($t, self::B, 1000, 500);
+        self::clicks($t, 'https://c.example/', 100, 0);
+        self::assertTrue(self::read($t, ['time_from' => '1'])['send_to_winner']['available']);
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = '' WHERE id = " . $t['to']['https://c.example/']);
+        $offer = self::read($t, ['time_from' => '1'])['send_to_winner'];
+        self::assertSame('split_not_steady', $offer['reason_code'], (string) json_encode($offer));
+
+        // None of them can be sent a visitor.
+        self::q("UPDATE 202_rotator_rules_redirects SET redirect_url = '' WHERE rule_id = " . $t['rule']);
+        self::assertSame('destination_gone', self::read($t, ['time_from' => '1'])['send_to_winner']['reason_code']);
     }
 
     /** NULL: nobody is offered until the reader says from when, and that is taken. */

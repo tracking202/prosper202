@@ -9,6 +9,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
+use Prosper202\Report\LocalTime;
 use Prosper202\Rotator\RuleDestination;
 use Prosper202\Rotator\RuleSplitTime;
 use Prosper202\Setup\LandingPageSplitTest;
@@ -27,8 +28,8 @@ use Prosper202\Setup\LandingPageSplitTest;
  *
  * Each answer is the test (`test`), its versions in Setup's order (`name`,
  * `weight`, a rule's destinations their `id`, and `gone`, what a visitor
- * sent there would miss (null: nothing), and `key`, the value `group` reads
- * for it), and the SQL that reads them from 202_dataengine `de`:
+ * sent there would miss (null: nothing), and `usable`, whether the redirect
+ * sends anyone there; and `key`, the value `group` reads for it), and the SQL that reads them from 202_dataengine `de`:
  * `from`, the test's own clicks (`where`, `binds`, `types`) and the
  * narrowing to clicks that reached a version (`in`), whose figures are
  * grouped by `group`, a version's `key` bound as `key_type`. clicks() and
@@ -42,7 +43,7 @@ use Prosper202\Setup\LandingPageSplitTest;
  * `weights_known` says whether that was possible. `split_set_at` is the time
  * itself, as stored.
  *
- * @phpstan-type Version array{id?: int, name: string, weight: int, key: string, gone?: ?string}
+ * @phpstan-type Version array{id?: int, name: string, weight: int, key: string, gone?: ?string, usable?: bool}
  * @phpstan-type Sql array{where: list<string>, binds: list<int|string>, types: string}
  * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql, set_at: ?int, split_set_at: ?int, weights_known: bool}
  */
@@ -195,7 +196,7 @@ final class SplitTestVersions
             }
             $taken[$name] = true;
             $versions[] = ['id' => $id, 'name' => $name, 'weight' => RuleSplitTime::weight($d['weight']), 'key' => (string) $id,
-                'gone' => self::gone($d)];
+                'gone' => self::gone($d), 'usable' => RuleDestination::isUsable($d)];
         }
         $setAt = RuleSplitTime::of(new Connection($this->db), $rotatorId, $ruleId);
 
@@ -334,6 +335,32 @@ final class SplitTestVersions
             [...$binds, ...$values],
             $types . str_repeat($t['key_type'], count($keys)),
         ];
+    }
+
+    /**
+     * The test's clicks by day, in the account's zone, and by the version
+     * they reached, oldest day first (SteadySplit reads them).
+     *
+     * @param Test $t
+     * @param list<string> $where the test's clicks, clicks()'s narrowed by the test's own `where`
+     * @param list<int|string> $binds
+     * @return array<string, array<array-key, int>>
+     */
+    public function byDay(array $t, array $where, array $binds, string $types): array
+    {
+        $day = 'DATE(' . LocalTime::datetimeSql('de.click_time', $this->accountTimezone()) . ')';
+        $stmt = $this->prepare("SELECT $day AS day, {$t['group']} AS version_key, COUNT(*) AS visitors FROM {$t['from']} WHERE "
+            . implode(' AND ', $where) . ' GROUP BY day, version_key ORDER BY day');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Split test query failed');
+        $result = $this->resultOf($stmt, 'Split test query failed');
+        $days = [];
+        while ($row = $result->fetch_assoc()) {
+            $days[(string) $row['day']][(string) $row['version_key']] = (int) $row['visitors'];
+        }
+        $stmt->close();
+
+        return $days;
     }
 
     /**

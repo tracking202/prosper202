@@ -8,6 +8,7 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Prosper202\Rotator\RuleSplitTime;
 use Prosper202\Stats\SplitTestAnalysis;
+use Prosper202\Stats\SteadySplit;
 
 /**
  * Whether a split test's visitors can all be sent to its winner, and which
@@ -22,8 +23,9 @@ use Prosper202\Stats\SplitTestAnalysis;
  * the conversion rate, so it is not offered when another version has earned
  * more per visitor, or when what they earned cannot be compared. A rule whose
  * split was last set before that was recorded offers none until the reader
- * names the day to count from: its clicks may be of several splits, and two
- * of them put together can call a winner that no split had.
+ * names the day to count from, and none while the visitors since then did not
+ * arrive as the weights say (SteadySplit): its clicks may be of several
+ * splits, and two of them put together can call a winner that no split had.
  *
  * `state` names what the person was shown: the split as stored, with its
  * weights, criteria and switches. The write carries it back and is refused
@@ -97,12 +99,13 @@ final class SplitTestWinner
      * @param list<array<string, mixed>> $versions the versions as read, with their `key`, and `gone` for a destination
      * @param array<string, mixed> $params the request's own parameters
      * @param list<string> $mayNarrow the parameters that may be set all the same
+     * @param (callable(): array<string, array<array-key, int>>)|null $byDay a rule's clicks (SplitTestVersions::byDay())
      * @return array{available: bool, winner: ?string, winner_id?: ?int, state: string, reason: ?string, reason_code: ?string, weights: list<array<string, mixed>>}
      */
-    public function offer(array $data, array $versions, array $params, array $mayNarrow): array
+    public function offer(array $data, array $versions, array $params, array $mayNarrow, ?callable $byDay = null): array
     {
         $winner = null;
-        [$code, $refuse] = $this->refusal($data, $versions, $params, $mayNarrow, $winner) ?? [null, null];
+        [$code, $refuse] = $this->refusal($data, $versions, $params, $mayNarrow, $byDay, $winner) ?? [null, null];
         $weights = [];
         foreach ($versions as $v) {
             $weights[] = array_intersect_key($v, ['id' => 1]) + ['name' => $v['name'], 'from' => $v['weight']]
@@ -143,10 +146,11 @@ final class SplitTestWinner
      * @param list<array<string, mixed>> $versions
      * @param array<string, mixed> $params
      * @param list<string> $mayNarrow
+     * @param (callable(): array<string, array<array-key, int>>)|null $byDay
      * @param array<string, mixed>|null $winner the version that won, set when null is answered
      * @return array{0: string, 1: string}|null
      */
-    private function refusal(array $data, array $versions, array $params, array $mayNarrow, ?array &$winner): ?array
+    private function refusal(array $data, array $versions, array $params, array $mayNarrow, ?callable $byDay, ?array &$winner): ?array
     {
         $narrowed = array_keys(array_diff_key(
             array_filter($params, static fn (mixed $v): bool => $v !== '' && $v !== null),
@@ -192,10 +196,34 @@ final class SplitTestWinner
         if (($winner['gone'] ?? null) !== null) {
             return ['destination_gone', $winner['name'] . ' wins, but ' . $winner['gone'] . '. Give it a destination first.'];
         }
+        if ($this->setAt === null && $byDay !== null && ($why = self::unsteady($byDay(), $versions)) !== null) {
+            return ['split_not_steady', $why];
+        }
         $earnings = self::earnings($data, $winner['name']);
 
         return $earnings === null ? null : [self::EARNINGS, $winner['name'] . ' certainly converts best, but ' . $earnings
             . ' Choose between them yourself, by their weights.'];
+    }
+
+    /**
+     * Why the visitors counted are not of the split as it is: on some day
+     * they did not arrive as its weights say. null when they did.
+     *
+     * @param array<string, array<array-key, int>> $days
+     * @param list<array<string, mixed>> $versions
+     */
+    private static function unsteady(array $days, array $versions): ?string
+    {
+        $sent = array_filter($versions, static fn (array $v): bool => $v['weight'] > 0 && $v['usable'] !== false);
+        $since = SteadySplit::since($days, array_column($sent, 'weight', 'key'));
+        if ($since === array_key_first($days)) {
+            return null;
+        }
+
+        return 'The visitors counted did not all split as this rule\'s weights say now, so these results mix visitors that were split'
+            . ' another way. ' . ($since === null
+                ? 'There is no day yet from which they did: read the test again in a few days.'
+                : "They have split as the weights say since $since: count from that day.");
     }
 
     /**
