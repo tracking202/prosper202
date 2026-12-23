@@ -28946,7 +28946,9 @@ components:
         status: {type: string, enum: [matched, hold]}
         reason: {type: string}
         customer_id: {type: integer}
-        mrr: {type: number, nullable: true}
+        mrr: {type: number, nullable: true, description: "Active MRR in the account's currency"}
+        currency: {type: string, description: "The account's currency, which mrr is in; on a matched profile"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "The customer's MRR in other currencies (currency and mrr), in none of the mrr above; absent when there is none"}
         contacts: {type: object, description: Preview only}
         signup_at: {type: integer, nullable: true}
         first_payment_at: {type: integer, nullable: true}

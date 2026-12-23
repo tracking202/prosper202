@@ -1871,6 +1871,7 @@ The [LTV guide](../documentation/api/20-ltv.md) describes the version 1 export. 
 private file or `--file -` for billing data. Local MCP provides `ltv_ledger`,
 `ltv_reconcile_preview`, `ltv_reconcile_apply` and `ltv_reconcile_receipt`.
 Pass the export as the `export` object and the approved `batch_id` as `batch`.
+A profile's `mrr` is in the account's currency; `other_currencies` lists the rest.
 Use `customer_id`, `after` and `limit` to page the ledger. Never apply on a
 different account or assume an interrupted request failed. The server keeps
 the receipt. Hosted MCP does not expose these four tools.

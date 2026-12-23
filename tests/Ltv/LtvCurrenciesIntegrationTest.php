@@ -7,6 +7,7 @@ namespace Tests\Ltv;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\LtvConflictException;
 use Prosper202\Ltv\LtvCurrencies;
 use Prosper202\Ltv\LtvQuery;
 use Prosper202\Ltv\MysqlCompanyRepository;
@@ -17,6 +18,7 @@ use Prosper202\Ltv\MysqlEngagementRepository;
 use Prosper202\Ltv\MysqlLtvRepository;
 use Prosper202\Ltv\MysqlRecommendationRepository;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
+use Prosper202\Ltv\RevenueReconciliation;
 
 /**
  * An EUR account whose customers paid in EUR and USD: no LTV read adds one to
@@ -27,7 +29,7 @@ use Prosper202\Ltv\MysqlSubscriptionRepository;
 final class LtvCurrenciesIntegrationTest extends TestCase
 {
     private const USER = 6071;
-    private const TABLES = ['202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions', '202_customers', '202_companies'];
+    private const TABLES = ['202_revenue_receipts', '202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions', '202_customers', '202_companies'];
 
     private static ?\mysqli $db = null;
     private Connection $conn;
@@ -253,6 +255,7 @@ final class LtvCurrenciesIntegrationTest extends TestCase
             'companies' => static fn (Connection $c): array => (new MysqlCompanyRepository($c))->listWithRollups(self::USER),
             'companies by engagement' => static fn (Connection $c): array => (new MysqlEngagementRepository($c))->abmBreakdown(self::USER),
             'contacts of a company' => static fn (Connection $c): array => (new MysqlEngagementRepository($c))->abmCompanyDetail(self::USER, 'Acme'),
+            'billing export review' => static fn (Connection $c): array => (new RevenueReconciliation($c, self::USER))->preview(self::export()),
             'subscriptions' => static fn (Connection $c): array => (new MysqlSubscriptionRepository($c, $customers($c)))->listForUser(self::USER),
             'offer averages' => static fn (Connection $c): array => (new \ReflectionMethod(MysqlRecommendationRepository::class, 'campaignBaselines'))
                 ->invoke(new MysqlRecommendationRepository($c), self::USER, [607180]),
@@ -436,6 +439,65 @@ final class LtvCurrenciesIntegrationTest extends TestCase
             self::assertSame([$ltv, $others], [$row['customer_ltv'], $row['customer_ltv_other_currencies'] ?? []]);
             self::assertSame($others === [] ? $keys : [...$keys, 'customer_ltv_other_currencies'], array_keys($row));
         }
+    }
+
+    /** @return array<string, mixed> Ann with a payment to import, and Bob */
+    private static function export(): array
+    {
+        return ['version' => 1, 'profiles' => [
+            ['customer_id' => 607101, 'events' => [
+                ['transaction_id' => 'old-1', 'event_type' => 'purchase', 'amount' => '7.00', 'currency' => 'EUR', 'occurred_at' => 1700000000],
+            ]],
+            ['customer_id' => 607102, 'events' => []],
+            ['customer_id' => 607199, 'events' => []],
+        ]];
+    }
+
+    /** The review's MRR is the customer's page's, from its preview to its stored receipt. */
+    public function testTheReviewOfABillingExportKeepsMrrApart(): void
+    {
+        $this->scenario();
+        $review = new RevenueReconciliation($this->conn, self::USER);
+        $preview = $review->preview(self::export());
+        $applied = $review->apply($preview['batch_id'], self::export(), 50);
+        self::assertTrue($applied['complete']);
+        foreach (['preview' => $preview, 'apply' => $applied, 'receipt' => $review->receipt($preview['batch_id'])] as $step => $answer) {
+            [$ann, $bob, $none] = $answer['profiles'];
+            // As the API sends them: a stored receipt's 20.0 reads back as 20.
+            self::assertSame('[20,"EUR",[{"currency":"USD","mrr":5}]]', json_encode([$ann['mrr'], $ann['currency'], $ann['other_currencies']]), $step);
+            self::assertSame('[0,"EUR"]', json_encode([$bob['mrr'], $bob['currency']]), $step);
+            self::assertArrayNotHasKey('other_currencies', $bob, $step);
+            self::assertSame(['status' => 'hold', 'reason' => 'customer missing or merged'], $none, $step);
+        }
+    }
+
+    /** Dollars that came in after the approval are not what was approved. */
+    public function testAnApprovalOfAnotherMrrIsRefused(): void
+    {
+        $this->scenario();
+        $review = new RevenueReconciliation($this->conn, self::USER);
+        $batch = $review->preview(self::export())['batch_id'];
+        self::$db->query('UPDATE 202_subscriptions SET mrr = 6 WHERE external_sub_id = \'b\' AND user_id = ' . self::USER);
+        self::$db->query('UPDATE 202_customers SET mrr = mrr + 1 WHERE customer_id = 607101');
+        $this->expectException(LtvConflictException::class);
+        $this->expectExceptionMessage('The export or customer ledger changed. Preview again.');
+        $review->apply($batch, self::export(), 50);
+    }
+
+    /** One currency: the stored MRR as it is, and `currency` alone more. */
+    public function testAReviewInOneCurrencyIsWhatItWas(): void
+    {
+        $this->scenario('EUR');
+        $answer = (new RevenueReconciliation($this->conn, self::USER))->preview(self::export());
+        $matched = fn (int $id, float $mrr, int $paid): array => ['status' => 'matched', 'customer_id' => $id, 'mrr' => $mrr, 'currency' => 'EUR',
+            'contacts' => ['saved' => null, 'account' => null, 'billing' => null, 'action' => 'preserve'],
+            'signup_at' => null, 'first_payment_at' => $paid, 'first_tracked_visit_at' => $this->now];
+        self::assertSame(
+            [$matched(607101, 25.0, 1700000000), $matched(607102, 0.0, $this->now), ['status' => 'hold', 'reason' => 'customer missing or merged']],
+            $answer['profiles']
+        );
+        self::assertSame([['missing_payment', 7.0, 'EUR']], array_map(static fn (array $r): array => [$r['status'], $r['amount'], $r['currency']], $answer['rows']));
+        self::assertSame(1, $answer['outstanding']);
     }
 
     public function testACustomerOfAnotherAccountIsNone(): void
