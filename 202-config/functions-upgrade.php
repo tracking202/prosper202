@@ -6247,6 +6247,9 @@ class UPGRADE
                 // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
                 // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules).
                 \Prosper202\Database\Tables\UserTables::usersPref(),
+                // A withdrawn visitor's signals are marked, and recent refusals found by time (VisitorWithdrawal).
+                \Prosper202\Database\Tables\IdentityTables::identitySignals(),
+                \Prosper202\Database\Tables\ClickTables::clickConsentRefusals(),
                 // The consent captured at the click, and as its conversions carry it (ConsentState).
                 \Prosper202\Database\Tables\ClickTables::clickConsentStates(),
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),

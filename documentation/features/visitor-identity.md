@@ -113,8 +113,28 @@ override.
 A visitor's consent cookies (IAB TCF v2, GPP, US Privacy) can answer for them
 too: see [Consent cookies on clicks](consent.md#consent-cookies-on-clicks).
 
+### When a visitor withdraws
+
+A refusal (`p202_consent=0`, Global Privacy Control, a consent cookie's no,
+or `POST /consent`) also undoes what was linked before, for the account whose
+link they followed:
+
+- The response expires the `p202vid` cookie the browser holds.
+- Every click of the account that cookie, or the landing-page id of those
+  clicks, was seen on is unlinked: its rows in the identity graph are
+  deleted, and the click counts as refused, so its later conversions are
+  sent to no traffic source. The clicks and conversions themselves stay in
+  your reports.
+- The id is marked withdrawn, as a hash, for 410 days, longer than any cookie
+  can last. A copy that comes back links nothing and is expired again. The
+  visitor gets a new id only by saying yes.
+
+A long history is finished by the hourly cron. Other accounts of the install
+keep what they hold: the visitor answered this one. A signed customer id is
+your own record of a customer and stays; delete the customer to remove it.
+
 The cookie's lifetime starts again on each visit that may set it. A visitor
-who refuses, or whom a switch now holds back, is sent none, so it runs out.
+whom a switch now holds back, without refusing, is sent none, so it runs out.
 Upgrading to 1.9.83 shortens it from 400 days to 90 at the visitor's next
 visit; set `user_pref_visitor_cookie_days` for longer, up to 13 months.
 

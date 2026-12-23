@@ -1393,6 +1393,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     private function link(ClickRecord $click): void
     {
         $click->identity?->attach($this->conn, $click->userId, $click->clickId, $click->clickTime);
+        $click->identity?->withdrawVisitor($this->conn, $click->userId, $click->clickId, $click->clickTime);
     }
 
     /** @return list<int> */

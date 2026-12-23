@@ -222,11 +222,15 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         // read only for whether a held-back visitor must say yes first.
         self::assertSame(
             '$recognised=p202MayRecogniseVisitor($get,$campaignAllows);'
-            . 'return\\Prosper202\\Identity\\ClickIdentity::fromRequest('
-            . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
-            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!p202CookiesAllowed([]),'
+            . '$held=\Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);'
+            . '$withdrew=$recognised&&$held!==null&&p202VisitorWithdrew($held);'
+            . '$yes=\Prosper202\Identity\RequestSignals::consentSaidYes($get);'
+            . '$identity=\Prosper202\Identity\ClickIdentity::fromRequest('
+            . '\Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
+            . '$recognised&&!$withdrew?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!p202CookiesAllowed([]),'
             . '($GLOBALS[\'p202PrivacyRules\']??null)?->cookieDays'
-            . '??\Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS);',
+            . '??\Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,$held);'
+            . 'return$withdrew&&!$yes?$identity->withoutWithdrawnVisitor($held):$identity;',
             $identity
         );
     }

@@ -370,6 +370,7 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
     $rules = \Prosper202\Http\PrivacySetting::rules($conn, $owner);
     $GLOBALS['p202PrivacyInForce'] = p202InstallPrivacy()->with($rules->switches);
     $GLOBALS['p202PrivacyRules'] = $rules;
+    $GLOBALS['p202PrivacyOwner'] = [$owner, $conn];
     // From here on every consent reader takes this request's answer from
     // p202_consent, the consent cookies' included.
     $param = \Prosper202\Identity\RequestSignals::CONSENT_PARAM;
@@ -545,15 +546,42 @@ function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = true): \Prosper202\Identity\ClickIdentity
 {
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
+    $held = \Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);
+    $withdrew = $recognised && $held !== null && p202VisitorWithdrew($held);
+    $yes = \Prosper202\Identity\RequestSignals::consentSaidYes($get);
 
-    return \Prosper202\Identity\ClickIdentity::fromRequest(
+    $identity = \Prosper202\Identity\ClickIdentity::fromRequest(
         \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
-        $recognised ? $_COOKIE : [],
+        $recognised && !$withdrew ? $_COOKIE : [],
         $campaignAllows,
         $mayMint && $recognised,
         !p202CookiesAllowed([]),
-        ($GLOBALS['p202PrivacyRules'] ?? null)?->cookieDays ?? \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS
+        ($GLOBALS['p202PrivacyRules'] ?? null)?->cookieDays ?? \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,
+        $held
     );
+
+    // Someone who withdrew gets a new id only by saying yes.
+    return $withdrew && !$yes ? $identity->withoutWithdrawnVisitor($held) : $identity;
+}
+
+/**
+ * Whether the visitor behind this p202vid withdrew consent from the account
+ * whose rules are in force (VisitorWithdrawal). One that cannot be read is
+ * taken to have.
+ */
+function p202VisitorWithdrew(string $visitorId): bool
+{
+    if (!isset($GLOBALS['p202PrivacyOwner'])) {
+        return true;
+    }
+    [$owner, $conn] = $GLOBALS['p202PrivacyOwner'];
+    try {
+        return (new \Prosper202\Identity\VisitorWithdrawal($conn))->isWithdrawn($owner, $visitorId);
+    } catch (\Throwable $e) {
+        error_log('p202 consent: whether a visitor withdrew could not be read, so their cookie is not used: ' . $e->getMessage());
+
+        return true;
+    }
 }
 
 /**

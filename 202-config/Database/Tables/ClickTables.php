@@ -301,7 +301,8 @@ final class ClickTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_CONSENT_REFUSALS . "` (
                 `click_id` bigint(20) unsigned NOT NULL,
                 `refused_at` int(10) unsigned NOT NULL,
-                PRIMARY KEY (`click_id`)
+                PRIMARY KEY (`click_id`),
+                KEY `refused_at` (`refused_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

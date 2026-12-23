@@ -145,9 +145,10 @@ final class MysqlConversionRepositoryExpandedTest extends TestCase
         // This fake holds no preferences row for the account, so no currency is known: none is recorded.
         self::assertSame(['api', null, null, 1, null, 'tx:TX-1', '', null, null, 0], array_slice($bound, 11, 10),
             'source, source_ref, event_name, payable, reverses_conv_id, dedupe_key, currency, stated_amount, stated_currency, currency_basis');
-        self::assertIsInt($bound[21], 'ingested_at');
-        self::assertGreaterThan(0, $bound[21]);
-        self::assertSame('click_id', $bound[22], 'match_method');
+        self::assertSame('refused', $bound[21], 'consent_state: this fake answers no row, and an answer that is not there is not a yes');
+        self::assertIsInt($bound[22], 'ingested_at');
+        self::assertGreaterThan(0, $bound[22]);
+        self::assertSame('click_id', $bound[23], 'match_method');
     }
 
     /**
@@ -343,7 +344,7 @@ final class MysqlConversionRepositoryExpandedTest extends TestCase
         self::assertStringStartsWith('isisiii', $insert[0]->boundTypes);
         self::assertStringContainsString('pixel_type', $insert[0]->sql);
         self::assertStringContainsString('match_method', $insert[0]->sql);
-        self::assertSame('click_id', $insert[0]->boundValues[22]);
+        self::assertSame('click_id', $insert[0]->boundValues[23]);
         self::assertSame(['', null, null, 0], array_slice($insert[0]->boundValues, 17, 4),
             'no preferences row: no currency is known, so none is recorded (as the upgrade leaves such an account\'s rows); nothing was converted');
         // No transaction id, replace mode: the row's key is its own id,

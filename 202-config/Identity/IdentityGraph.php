@@ -90,6 +90,33 @@ final class IdentityGraph
         }
         ksort($hashed);
 
+        // Which keys do the signals already name?
+        $known = [];      // signal id => row
+        $candidates = [];
+        foreach ($hashed as $id => $h) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT * FROM 202_identity_signals
+                 WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null) {
+                continue;
+            }
+            // Its visitor refused (VisitorWithdrawal): not seen, not linked.
+            if (($row['withdrawn_at'] ?? null) !== null) {
+                unset($hashed[$id]);
+                continue;
+            }
+            $known[$id] = $row;
+            if ($row['quarantined_at'] === null) {
+                $candidates[] = (int) $row['visitor_key'];
+            }
+        }
+        if ($hashed === []) {
+            return null;
+        }
+
         // observed_at is the latest visit the signal came with (the click's
         // time, not the clock's): a destination reads a browser signal as the
         // consent of the click's latest visit only when it came with that
@@ -103,24 +130,6 @@ final class IdentityGraph
             $this->conn->executeUpdate($obs);
         }
 
-        // Which keys do the signals already name?
-        $known = [];      // signal id => row
-        $candidates = [];
-        foreach ($hashed as $id => $h) {
-            $stmt = $this->conn->prepareWrite(
-                'SELECT visitor_key, merges, quarantined_at FROM 202_identity_signals
-                 WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE'
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
-            $row = $this->conn->fetchOne($stmt);
-            if ($row === null) {
-                continue;
-            }
-            $known[$id] = $row;
-            if ($row['quarantined_at'] === null) {
-                $candidates[] = (int) $row['visitor_key'];
-            }
-        }
         $existing = $this->clickKey($clickId);
         if ($existing !== null) {
             $candidates[] = $existing;
@@ -287,9 +296,10 @@ final class IdentityGraph
      * signal read and the lock is followed rather than undone.
      *
      * @param list<int> $candidates
+     * @param bool $missingIsGone a key with no row was deleted, not lost
      * @return list<int>
      */
-    private function lockAndResolve(int $userId, array $candidates): array
+    private function lockAndResolve(int $userId, array $candidates, bool $missingIsGone = false): array
     {
         $locked = [];
         $pending = array_values(array_unique($candidates));
@@ -306,6 +316,10 @@ final class IdentityGraph
                 );
                 $this->conn->bind($stmt, 'ii', [$key, $userId]);
                 $row = $this->conn->fetchOne($stmt);
+                if ($row === null && $missingIsGone) {
+                    $locked[$key] = true;
+                    continue;
+                }
                 if ($row === null) {
                     throw new \RuntimeException('visitor key ' . $key . ' is named by a signal or click but does not exist for user ' . $userId);
                 }
@@ -325,6 +339,35 @@ final class IdentityGraph
         sort($keys);
 
         return $keys;
+    }
+
+    /**
+     * Delete the visitors, of those $keys name, that no click and no signal
+     * names any more, with their aliases and merges.
+     *
+     * @param list<int> $keys
+     */
+    public function deleteUnusedVisitors(int $userId, array $keys): void
+    {
+        foreach ($this->lockAndResolve($userId, array_values(array_filter($keys)), true) as $canonical) {
+            $in = implode(',', $this->keysOf($userId, $canonical));
+            $stmt = $this->conn->prepareWrite(
+                "SELECT EXISTS (SELECT 1 FROM 202_clicks_visitor WHERE user_id = ? AND visitor_key IN ($in))"
+                . " OR EXISTS (SELECT 1 FROM 202_identity_signals WHERE user_id = ? AND visitor_key IN ($in)) AS used"
+            );
+            $this->conn->bind($stmt, 'ii', [$userId, $userId]);
+            if ((string) ($this->conn->fetchOne($stmt)['used'] ?? '1') !== '0') {
+                continue;
+            }
+            foreach ([
+                "DELETE FROM 202_identity_merges WHERE user_id = ? AND into_key IN ($in)",
+                "DELETE FROM 202_identity_visitors WHERE user_id = ? AND visitor_key IN ($in)",
+            ] as $sql) {
+                $stmt = $this->conn->prepareWrite($sql);
+                $this->conn->bind($stmt, 'i', [$userId]);
+                $this->conn->executeUpdate($stmt);
+            }
+        }
     }
 
     private function newVisitor(int $userId, int $now): int

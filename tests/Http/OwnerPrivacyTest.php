@@ -32,10 +32,13 @@ final class OwnerPrivacyTest extends TestCase
         'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
         'p202MayRecogniseVisitor', 'p202ClickIdentity', 'p202ClickCookieJs', 'p202VisitorMayBeInEu',
         'p202DcsClickJs', 'p202InstallPrivacy', 'p202PrivacySwitches', 'p202AddressMasked', 'p202CookiesAllowed',
-        'p202WithConsentCookies',
+        'p202WithConsentCookies', 'p202VisitorWithdrew',
     ];
 
     private const VISITOR = '203.0.113.77';
+    /** The account's identity keys, which the withdrawn-visitor read hashes the cookie with. */
+    private const KEYS = ['FROM 202_identity_keys' => [['hash_key' => 'abababababababababababababababababababababababababababababababab',
+        'link_key' => 'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd']]];
 
     private string $log = '';
 
@@ -70,7 +73,7 @@ final class OwnerPrivacyTest extends TestCase
             $rows[] = ['user_id' => $user, 'user_pref_privacy' => $setting];
         }
 
-        return new Connection($this->capturingDb(['FROM 202_users_pref' => $rows]));
+        return new Connection($this->capturingDb(self::KEYS + ['FROM 202_users_pref' => $rows]));
     }
 
     /** @return array{bool, string, string, ?string} in full, stored address, cookie script, p202vid */
@@ -194,7 +197,7 @@ final class OwnerPrivacyTest extends TestCase
     /** Account 2 asks first and sets cookies after a yes; the visitor cannot be placed. */
     private function connAsking(array $columns = []): Connection
     {
-        return new Connection($this->capturingDb(['FROM 202_users_pref' => [
+        return new Connection($this->capturingDb(self::KEYS + ['FROM 202_users_pref' => [
             ['user_id' => 1, 'user_pref_privacy' => 'disabled'],
             $columns + ['user_id' => 2, 'user_pref_privacy' => 'eu', 'user_pref_privacy_masking' => 'disabled',
                 'user_pref_privacy_cookies' => 'disabled', 'user_pref_privacy_consent' => 'eu'],
@@ -256,7 +259,7 @@ final class OwnerPrivacyTest extends TestCase
     {
         $_SESSION = ['privacy' => 'disabled'];
         $lifetime = function (mixed $install, mixed $owner): int {
-            p202ApplyOwnerPrivacy(2, new Connection($this->capturingDb(['FROM 202_users_pref' => [
+            p202ApplyOwnerPrivacy(2, new Connection($this->capturingDb(self::KEYS + ['FROM 202_users_pref' => [
                 ['user_id' => 1, 'user_pref_privacy' => 'disabled', 'user_pref_visitor_cookie_days' => $install],
                 ['user_id' => 2, 'user_pref_privacy' => 'disabled', 'user_pref_visitor_cookie_days' => $owner],
             ]])));
@@ -270,5 +273,34 @@ final class OwnerPrivacyTest extends TestCase
         self::assertSame(90, $lifetime(395, 396), 'longer than 13 months is no setting');
         self::assertSame(90, $lifetime(395, 0));
         self::assertSame(90, $lifetime(null, null), 'before the upgrade the row has no such column');
+    }
+
+    public function testAVisitorWhoWithdrewIsNotRecognisedUntilTheySayYes(): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        $prefs = [['user_id' => 1, 'user_pref_privacy' => 'disabled'], ['user_id' => 2, 'user_pref_privacy' => 'disabled']];
+        $with = fn (array $signals): Connection => new Connection($this->capturingDb(
+            self::KEYS + ['FROM 202_users_pref' => $prefs, 'FROM 202_identity_signals' => $signals]
+        ));
+        p202ApplyOwnerPrivacy(2, $with([['withdrawn_at' => null]]));
+        self::assertSame(str_repeat('a', 32), p202ClickIdentity([], true)->cookieValue);
+
+        p202ApplyOwnerPrivacy(2, $with([['withdrawn_at' => 1700000000]]));
+        $identity = p202ClickIdentity([], true);
+        self::assertNull($identity->cookieValue, 'neither the old id nor a new one');
+        self::assertSame([], $identity->signals);
+        $yes = p202ClickIdentity(['p202_consent' => '1'], true)->cookieValue;
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', (string) $yes);
+        self::assertNotSame(str_repeat('a', 32), $yes, 'a yes starts a new id');
+    }
+
+    public function testAWithdrawalThatCannotBeReadLeavesTheCookieUnread(): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        p202ApplyOwnerPrivacy(2, new Connection($this->capturingDb(['FROM 202_users_pref' => [
+            ['user_id' => 1, 'user_pref_privacy' => 'disabled'], ['user_id' => 2, 'user_pref_privacy' => 'disabled'],
+        ]])));
+        self::assertNull(p202ClickIdentity([], true)->cookieValue);
+        self::assertStringContainsString('whether a visitor withdrew could not be read', (string) file_get_contents($this->log));
     }
 }

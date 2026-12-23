@@ -61,7 +61,12 @@ final class IdentityTables
         );
     }
 
-    /** Each distinct signal an account has seen, as a keyed hash, and the visitor key it names. */
+    /**
+     * Each distinct signal an account has seen, as a keyed hash, and the
+     * visitor key it names. withdrawn_at (1.9.83) marks a browser signal whose
+     * visitor refused consent: it links nothing again, and names key 0 once
+     * their rows are gone (Prosper202\Identity\VisitorWithdrawal).
+     */
     public static function identitySignals(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
@@ -74,9 +79,11 @@ final class IdentityTables
                 `merges` int(10) unsigned NOT NULL DEFAULT '0',
                 `quarantined_at` int(10) unsigned DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
+                `withdrawn_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`signal_type`,`signal_hash`),
                 KEY `visitor_key` (`visitor_key`),
-                KEY `quarantined` (`user_id`,`quarantined_at`)
+                KEY `quarantined` (`user_id`,`quarantined_at`),
+                KEY `withdrawn` (`withdrawn_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

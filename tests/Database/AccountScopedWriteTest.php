@@ -315,6 +315,10 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Identity/IdentityGraph.php' => [
             'owned through its parent | 202_identity_observations | click_id = ? AND signal_type IN ( ? , ? )' => 'a click its caller has shown is the account\'s (MysqlClickRepository under the click lock, ClickIdentity on the click path)',
         ],
+        '202-config/Identity/VisitorWithdrawal.php' => [
+            'no user_id tie | 202_identity_signals | withdrawn_at < ? AND visitor_key = 0' => self::R_RETENTION,
+            'owned through its parent | 202_identity_observations | click_id IN ( {$in} )' => 'clicks read from the observations of a signal hash, which is keyed by the account (IdentityKeys)',
+        ],
         '202-config/Ltv/MysqlCompanyRepository.php' => [
             'OR in the WHERE | 202_customers | c.company IS NULL OR c.company <> co.name' => 'LtvMaintenance (cron): every account\'s customers, each from its own company (`co.user_id = c.user_id` in the join)',
         ],
@@ -438,7 +442,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 130;
+    private const REVIEWED_CEILING = 132;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

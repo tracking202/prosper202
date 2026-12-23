@@ -279,6 +279,9 @@ function RunHourlyCronJob()
         // Page views the usage analytics delivered over 30 days ago (MessagingService::PAGE_VIEW_DAYS).
         PruneDeliveredPageViews();
 
+        // Visitors who refused consent, out of the identity graph (VisitorWithdrawal).
+        WithdrawRefusedVisitors();
+
         // Traffic source accounts on another user's traffic source record no
         // custom variable values. Where every such account was put on the
         // source after it was last saved, each of those users is given a copy
@@ -727,6 +730,20 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+}
+
+function WithdrawRefusedVisitors(): void
+{
+    try {
+        $report = (new \Prosper202\Identity\VisitorWithdrawal(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->run(time(), microtime(true) + 60);
+        if (array_sum($report) > 0) {
+            echo 'Withdrawn visitors: ' . $report['refusals'] . ' refused click(s), ' . $report['erased'] . ' erased, '
+                . $report['pruned'] . ' old mark(s) removed, ' . $report['failed'] . ' failed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Withdrawing refused visitors failed: ' . $e->getMessage());
     }
 }
 

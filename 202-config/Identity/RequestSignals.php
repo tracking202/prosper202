@@ -205,6 +205,21 @@ final class RequestSignals
         ]);
     }
 
+    /** Take the visitor cookie back, with the attributes it was set with. */
+    public static function expireVisitorCookie(bool $secure): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+        setcookie(self::VISITOR_COOKIE, '', [
+            'expires' => 1,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
     /**
      * The customer signal, when the request carries a customer id AND the
      * operator's signature of it.
