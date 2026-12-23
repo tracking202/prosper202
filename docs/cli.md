@@ -69,15 +69,16 @@ description, examples, flags, the values its flags accept, and the tasks it runs
 web UI page that does the same ("Spy") and the words people use for it ("realtime
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
-undo/revert, link/url, create/add/new/make/set up, delete/remove/get rid), the web UI's
-"redirector" reads as `rotator`, and "per"/"by" ask for a breakdown. Misspellings are not
+undo/revert, link/url, create/add/new/set up, delete/remove/get rid), the web UI's
+"redirector" reads as `rotator`, "make a", "build a" and "I need a" before a thing some command
+creates read as `create`, and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
-JSON: it matched under three quarters of your words, or it deletes something your words do
-not ask to delete); `--quiet` prints the first path
+JSON: it matched under three quarters of your words, it deletes something your words do not
+ask to delete, or it removes or renames something else than you asked); `--quiet` prints the first path
 alone, and only for a confident match with no unknown word whose first result scores at
 least 1.25 times the next (or whose words are a page's or a task's own name); otherwise it
 exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or

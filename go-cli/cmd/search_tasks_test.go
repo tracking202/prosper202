@@ -443,22 +443,88 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{
-		"rename a campaign":       "p202 campaign update",
-		"rename my landing page":  "p202 landing-page update",
-		"rename a traffic source": "p202 ppc-network update",
-		"rename a category":       "p202 aff-network update",
-		"rename the text ad":      "p202 text-ad update",
-		"rename a goal":           "p202 goal update",
-		"rename an experiment":    "p202 maxx experiment update",
+		"rename a campaign":        "p202 campaign update",
+		"rename my landing page":   "p202 landing-page update",
+		"rename a traffic source":  "p202 ppc-network update",
+		"rename a category":        "p202 aff-network update",
+		"rename the text ad":       "p202 text-ad update",
+		"rename a goal":            "p202 goal update",
+		"rename an experiment":     "p202 maxx experiment update",
+		"rename an app":            "p202 app update",
+		"rename a model":           "p202 attribution model update",
+		"rename a company":         "p202 ltv company update",
+		"rename a customer":        "p202 ltv customer update",
+		"rename a user":            "p202 user update",
+		"rename a review plan":     "p202 review-plan update",
+		"rename a forecast event":  "p202 forecast-event update",
+		"rename a product":         "p202 ltv product update",
+		"rename a custom variable": "p202 ppc-network variable update",
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
 		}
 	}
 	// Nothing renames these.
-	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a postback", "rename a webhook"} {
+	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a postback", "rename a webhook", "rename a site", "rename a segment"} {
 		if stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...); err == nil {
 			t.Errorf("%s --quiet: no command does this, got %q", query, stdout)
+		}
+		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch {
+			t.Errorf("%s: %s is given as a good match", query, a.Results[0].Command)
+		}
+	}
+}
+
+// "Make", "build" and "need" ask for a new thing only at the start of a query,
+// before "a" and something a command creates. Read as create anywhere, "which
+// campaigns make money" was answered with `campaign create`.
+func TestSearchReadsMakeAsCreateOnlyWhenItAsksForANewThing(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	things := creatableThings(buildCommandTree(rootCmd))
+	if len(things) < 40 {
+		t.Fatalf("only %d things a command creates", len(things))
+	}
+	for query, want := range map[string]string{
+		"make a redirector":                            "p202 rotator create",
+		"please make me a new redirector":              "p202 rotator create",
+		"i want to build a rotator for mobile traffic": "p202 rotator create",
+		"can you make us another rotator":              "p202 rotator create",
+		"i need a redirector with a default":           "p202 rotator create",
+		"build a landing page":                         "p202 landing-page create",
+		"how do i make a campaign":                     "p202 campaign create",
+		"we need another traffic source":               "p202 ppc-network create",
+		"make a text ad":                               "p202 text-ad create",
+	} {
+		if got := readAsCreate(strings.Fields(query), things); got[0] != "create" {
+			t.Errorf("%s: read as %q", query, got)
+		}
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+	}
+	for _, query := range []string{"build a second redirector", "make two campaigns", "i need more landing pages", "make a rotator rule"} {
+		if got := readAsCreate(strings.Fields(query), things); got[0] != "create" {
+			t.Errorf("%s: read as %q", query, got)
+		}
+	}
+	for _, query := range []string{
+		"which campaigns make money", "which ads make a profit", "which ads make a conversion", "how much did i make today",
+		"make campaign 5 inactive", "make my landing page the default", "make the redirector send traffic to campaign 3",
+		"make a change to a campaign", "make a copy of a campaign", "make a report by country", "make a backup",
+		"build number", "which build am i running", "is the build up to date",
+		"i need a campaign report", "i want a list of my campaigns", "i need the redirector list", "do i need a tracking link",
+		"what do i need a rotator for", "make", "make a", "need", "",
+	} {
+		words := strings.Fields(query)
+		if got := readAsCreate(words, things); !reflect.DeepEqual(got, words) {
+			t.Errorf("%s: read as %q", query, got)
+		}
+		if len(searchQueryTerms(words)) == 0 {
+			continue
+		}
+		if a := searchJSON(t, words...); len(a.Results) > 0 && query != "do i need a tracking link" &&
+			(strings.HasSuffix(a.Results[0].Command, " create") && a.GoodMatch) {
+			t.Errorf("%s: %s is given as a good match", query, a.Results[0].Command)
 		}
 	}
 }
@@ -509,20 +575,139 @@ func TestSearchAnswersWithARemovalOnlyWhenAskedForOne(t *testing.T) {
 
 // Every word a removing command is named by is one the rule reads, and asking
 // for it in that word is asking.
-func TestRemovalNamesAreAllAskable(t *testing.T) {
-	for name := range removalNames {
-		if !asksToRemove(searchTokens(name)) {
-			t.Errorf("a query saying %q is not read as asking for a removal", name)
-		}
-	}
-	walked := 0
+func TestEveryRemovingCommandIsKnownAsOne(t *testing.T) {
+	takesAway := regexp.MustCompile(`(?i)\b(delet|remov|clear|eras|irrevers|revok|discard|purg|wip|archiv|undo)`)
+	// Their help has such a word, and running them takes nothing away, or
+	// only what one of this computer's own settings holds.
+	keeps := termSetOf([]string{
+		"p202 app encoding update", "p202 app integrity credential", "p202 campaign economics set", "p202 config unset-default",
+		"p202 config untag-profile", "p202 mcp uninstall", "p202 ltv customer update", "p202 ltv company update",
+		"p202 system retention set", "p202 system retention show",
+	})
+	removals := 0
 	for _, c := range buildCommandTree(rootCmd).Commands {
-		if c.Runnable && removesSomething(c.Path) {
-			walked++
+		if !c.Runnable {
+			continue
+		}
+		switch removes := removesSomething(c.Path); {
+		case removes && keeps[c.Path]:
+			t.Errorf("%s is listed as taking nothing away and removes by its name", c.Path)
+		case removes:
+			removals++
+			// Its own name is a way to ask for it.
+			if !asksFor(&c, lastPathWords(c.Path)) {
+				t.Errorf("%s: its own name does not ask for it", c.Path)
+			}
+		case !keeps[c.Path] && takesAway.MatchString(c.Short):
+			t.Errorf("%s says %q and search does not know it as a removal", c.Path, c.Short)
 		}
 	}
-	if walked < 40 {
-		t.Errorf("only %d removing commands found", walked)
+	if removals < 45 {
+		t.Errorf("only %d removing commands found", removals)
+	}
+}
+
+func TestARemovalIsAskedForInItsOwnWords(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	quiet := func(query string) (string, error) {
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...)
+		return strings.TrimSpace(stdout), err
+	}
+	for query, want := range map[string]string{
+		"stop a campaign paying for or counting a goal": "p202 goal campaign remove",
+		"stop paying for a goal":                        "p202 goal campaign remove",
+		"clean up my test clicks":                       "p202 click delete",
+		"end a leaked key":                              "p202 user apikey delete",
+		"remove a rule":                                 "p202 rotator rule-delete",
+		"delete a rule":                                 "p202 rotator rule-delete",
+		"remove a condition from a rule":                "p202 rotator rule-update",
+	} {
+		if got, err := quiet(query); err != nil || got != want {
+			t.Errorf("%s --quiet: want %s, got %q (%v)", query, want, got, err)
+		}
+	}
+	for _, query := range []string{
+		"conversions by category", "subids by category", "category conversions", "archived experiments",
+		"experiments without deleting", "do not delete campaign", "don't delete the campaign", "never delete old clicks",
+	} {
+		if got, err := quiet(query); err == nil && removesSomething(got) {
+			t.Errorf("%s --quiet: printed %q", query, got)
+		}
+		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch && removesSomething(a.Results[0].Command) {
+			t.Errorf("%s: %s is given as a good match", query, a.Results[0].Command)
+		}
+	}
+	// Nor the other way round.
+	for _, query := range []string{"remove a landing page from a redirector", "drop a losing offer from my redirector"} {
+		if got, err := quiet(query); err == nil {
+			t.Errorf("%s --quiet: printed %q", query, got)
+		}
+		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch || !strings.Contains(a.Hint, "The query asks to remove something, which the first does not") {
+			t.Errorf("%s: %+v", query, a)
+		}
+	}
+	// Each word that asks for any removal does.
+	for _, word := range []string{"delete", "deleting", "remove", "erase", "revoke", "discard", "clear", "archive", "drop", "purge", "wipe", "wiping", "forget", "cancel"} {
+		if !asksFor(&commandInfo{Path: "p202 x delete", Short: "Take x away"}, []string{word, "x"}) {
+			t.Errorf("%q does not ask for a removal", word)
+		}
+	}
+	// An agent reads JSON, so the reason is there too.
+	if a := searchJSON(t, "preview", "my", "rotator", "rules"); a.GoodMatch || !strings.Contains(a.Hint, "The first removes something, which the query does not ask for") {
+		t.Errorf("the JSON does not say why: %+v", a)
+	}
+}
+
+// What the words of the phrases for a redirector took from other commands, or
+// lost, while they were chosen.
+func TestSearchForARedirectorTakesNothingFromTheRest(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"add a redirector with two destinations":         "p202 rotator create",
+		"i need a redirector with a default destination": "p202 rotator create",
+		"get a redirector and its routing rules by id":   "p202 rotator get",
+		"list redirectors":                               "p202 rotator list",
+		"what build is this":                             "p202 system info",
+		"clear a campaign's economics":                   "p202 campaign economics set",
+	} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+	}
+	for query, not := range map[string]string{
+		"add a split": "p202 rotator create", "split new traffic": "p202 rotator create", "redirector clicks": "p202 rotator create",
+		"create two campaigns":     "p202 rotator create",
+		"which build am i running": "p202 ltv subscription upsert", "make a payment": "p202 ltv offer-tests pause",
+	} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command == not {
+			t.Errorf("%s: %s is first", query, not)
+		}
+	}
+	if stdout, _, err := executeCommand("search", "--quiet", "redirector", "default", "destination"); err == nil {
+		t.Errorf("redirector default destination --quiet: printed %q", stdout)
+	}
+}
+
+// A command's own name finds it.
+func TestSearchPutsTheCommandNamedFirst(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	names := 0
+	tree := buildCommandTree(rootCmd)
+	for _, c := range tree.Commands {
+		words := strings.Fields(strings.TrimPrefix(c.Path, "p202 "))
+		if !c.Runnable || len(words) < 2 {
+			continue
+		}
+		names++
+		if a := runSearch(tree, words, 5); len(a.Results) == 0 || a.Results[0].Command != c.Path || !a.GoodMatch {
+			t.Errorf("%s: want it first as a good match, got %+v", c.Path, a.Results)
+		}
+		if names == 60 && testing.Short() {
+			break
+		}
+	}
+	if names < 60 {
+		t.Errorf("only %d names searched", names)
 	}
 }
 

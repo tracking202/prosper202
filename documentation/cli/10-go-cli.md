@@ -104,8 +104,9 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert, link/url, create/add/new/make/set up and delete/remove/get
-rid match, the web UI's "redirector" reads as `rotator`, and "per"/"by" ask for a
+dead/broken, undo/revert, link/url, create/add/new/set up and delete/remove/get rid
+match, the web UI's "redirector" reads as `rotator`, "make a", "build a" and "I need a"
+before a thing some command creates read as `create`, and "per"/"by" ask for a
 breakdown. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
@@ -124,9 +125,12 @@ one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
 field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
-three quarters of the query's words, and is never true for a command that deletes or
-removes something when the query does not ask for that ("preview my rotator rules"); a
-table says "No confident match" above the list, with the reason, when it is not. `--quiet` prints the first path alone, for a script to
+three quarters of the query's words, and is false for a command that deletes or
+removes something when the query has no word asking for that ("preview my rotator
+rules"), for one that removes nothing when the query opens by asking for a removal, and
+for one that does not say it renames what the query renames. When it is false, a table
+says "No confident match" above the list with the reason, and the JSON's `hint` says it
+too. A command's own name always finds it first. `--quiet` prints the first path alone, for a script to
 run, and asks more than `good_match` before it does: no word in `unknown_terms`,
 and a first result scoring at least 1.25 times the next command in one of the two
 rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
