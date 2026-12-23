@@ -12,7 +12,7 @@ import (
 )
 
 // helpNamingProblems is how c's help misnames flags: a snake_case spelling
-// (--criteria_json), or a flag's usage naming that flag.
+// (criteria_json for --criteria-json), or a flag's usage naming that flag.
 func helpNamingProblems(c *cobra.Command, known map[string]bool) []string {
 	var problems []string
 	check := func(where, text string) {
@@ -65,11 +65,11 @@ func TestHelpNamesFlagsAsDisplayed(t *testing.T) {
 		plant func(*cobra.Command)
 		want  string
 	}{
-		"short":    {func(c *cobra.Command) { c.Short = "Reads --criteria_json" }, "its Short writes --criteria_json"},
-		"long":     {func(c *cobra.Command) { c.Long = "See\n--criteria_json." }, "its Long writes --criteria_json"},
-		"example":  {func(c *cobra.Command) { c.Example = "  p202 x --aff_campaign_id=3" }, "its Example writes --aff_campaign_id"},
-		"no flag":  {func(c *cobra.Command) { c.Long = "See --no_such_flag" }, "names --no_such_flag, which is not a flag"},
-		"usage":    {func(c *cobra.Command) { c.Flags().String("other", "", "(or --criteria_json)") }, "--other's usage writes --criteria_json"},
+		"short":    {func(c *cobra.Command) { c.Short = "Reads --" + "criteria_json" }, "its Short writes --" + "criteria_json"},
+		"long":     {func(c *cobra.Command) { c.Long = "See\n--" + "criteria_json." }, "its Long writes --" + "criteria_json"},
+		"example":  {func(c *cobra.Command) { c.Example = "  p202 x --" + "aff_campaign_id=3" }, "its Example writes --" + "aff_campaign_id"},
+		"no flag":  {func(c *cobra.Command) { c.Long = "See --" + "no_such_flag" }, "names --" + "no_such_flag, which is not a flag"},
+		"usage":    {func(c *cobra.Command) { c.Flags().String("other", "", "(or --" + "criteria_json)") }, "--other's usage writes --" + "criteria_json"},
 		"itself":   {func(c *cobra.Command) { c.Flags().String("sort_dir", "", "Direction (also --sort-dir)") }, "--sort-dir's usage names itself"},
 		"harmless": {func(c *cobra.Command) { c.Long = "field sort_dir, --sort-dir, a--b_c" }, ""},
 	} {

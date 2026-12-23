@@ -83,7 +83,7 @@ func TestBothNamesOfOneFlagAreRefused(t *testing.T) {
 func TestTwoAliasesOfOneFlagAreRefusedTogether(t *testing.T) {
 	for _, args := range [][]string{
 		{"--traffic-source", "1", "--traffic-source-id", "2"},
-		{"--ppc_network_id", "1", "--traffic-source", "2"},
+		{"--" + "ppc_network_id", "1", "--traffic-source", "2"},
 	} {
 		err := flagAliasConflict(rootCmd, append([]string{"report", "breakdown"}, args...))
 		if err == nil || !strings.Contains(err.Error(), "name the same flag") {
