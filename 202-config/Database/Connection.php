@@ -25,6 +25,9 @@ use Throwable;
  */
 final class Connection
 {
+    /** ER_CANT_CHANGE_TX_CHARACTERISTICS: a transaction is open on the handle. */
+    private const TRANSACTION_IN_PROGRESS = 1568;
+
     /**
      * The connections a transaction() is open on. One handle is wrapped by
      * many Connections, so it is kept per handle, not per wrapper. The value
@@ -528,8 +531,10 @@ final class Connection
 
     /**
      * Run $fn's reads against one snapshot, so what one statement read still
-     * holds for the next: in the transaction the caller holds here, or in
-     * one of its own. $fn writes nothing but temporary tables: a report on
+     * holds for the next: in the transaction the caller holds, or in one of
+     * its own. One begun on the handle itself, which this class does not
+     * know, is the server's to name: it refuses to configure another inside
+     * it, before anything is begun. $fn writes nothing but temporary tables: a report on
      * the spend ledger makes some (LedgerCost::stage()), which the server
      * refuses in a read-only transaction.
      *
@@ -539,7 +544,23 @@ final class Connection
      */
     public function atOneMoment(callable $fn): mixed
     {
-        return $this->inTransaction() ? $fn() : $this->transaction($fn, consistentRead: true, ownTables: true);
+        if ($this->inTransaction()) {
+            return $fn();
+        }
+        $began = false;
+        try {
+            return $this->transaction(static function () use ($fn, &$began): mixed {
+                $began = true;
+
+                return $fn();
+            }, consistentRead: true, ownTables: true);
+        } catch (QueryException | \mysqli_sql_exception $e) {
+            if ($began || $e->getCode() !== self::TRANSACTION_IN_PROGRESS) {
+                throw $e;
+            }
+
+            return $fn();
+        }
     }
 
     /**

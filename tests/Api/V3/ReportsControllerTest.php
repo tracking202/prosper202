@@ -9,6 +9,7 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\HourByDayAnswer;
 use Tests\TestCase;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * ReportsController against a mocked mysqli. These tests lived in
@@ -270,7 +271,7 @@ final class ReportsControllerTest extends TestCase
         $stmt->method('get_result')->willReturn(false);
 
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturn($stmt);
 
         $this->expectException(DatabaseException::class);
@@ -950,7 +951,7 @@ final class ReportsControllerTest extends TestCase
     public function testAFailedCurrencyReadIsAnErrorNotTheDefault(): void
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(function (string $sql): \mysqli_stmt {
             /** @var \mysqli_stmt&\PHPUnit\Framework\MockObject\MockObject $stmt */
             $stmt = $this->getMockBuilder(\mysqli_stmt::class)->disableOriginalConstructor()->getMock();
@@ -985,7 +986,7 @@ final class ReportsControllerTest extends TestCase
         $stmt->method('execute')->willReturn(true);
         $stmt->method('get_result')->willReturn(false);
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturn($stmt);
 
         foreach (['summary', 'breakdown'] as $report) {
@@ -1011,7 +1012,7 @@ final class ReportsControllerTest extends TestCase
     private function bindRecordingDb(array $results, array &$prepared, array &$binds): \mysqli
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(
             function (string $sql) use ($results, &$prepared, &$binds): \mysqli_stmt {
                 // A test that stores a currency reads it back, and sees the read.
@@ -1052,7 +1053,7 @@ final class ReportsControllerTest extends TestCase
     private function recordingDb(array $rows, array &$prepared): \mysqli
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(
             function (string $sql) use ($rows, &$prepared): \mysqli_stmt {
                 if (self::isMoneyRead($sql)) {
@@ -1128,7 +1129,7 @@ final class ReportsControllerTest extends TestCase
     private function pagingDb(array $rows): \mysqli
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(function (string $sql) use ($rows): \mysqli_stmt {
             if (self::isMoneyRead($sql)) {
                 return $this->buildStmtMock($sql, []);

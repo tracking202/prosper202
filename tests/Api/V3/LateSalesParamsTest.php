@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * GET /reports/late-sales sets its own window (days, history), so the
@@ -38,7 +39,7 @@ final class LateSalesParamsTest extends TestCase
      */
     public function testItRefusesNamingTheParameter(array $params, string $field): void
     {
-        $db = $this->createMock(\mysqli::class);
+        $db = BeginsASnapshot::on($this->createMock(\mysqli::class));
         $db->expects(self::never())->method('prepare');
         try {
             (new ReportsController($db, 1))->lateSales($params, 1796212800);
