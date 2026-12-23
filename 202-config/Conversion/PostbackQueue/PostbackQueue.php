@@ -54,7 +54,7 @@ final class PostbackQueue
             return null;
         }
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO ' . self::TABLE . ' (user_id, click_id, endpoint, status, next_attempt_at, received_at, payload)'
+            'INSERT INTO 202_postback_queue (user_id, click_id, endpoint, status, next_attempt_at, received_at, payload)'
             . " VALUES (?, ?, ?, 'queued', ?, ?, ?)"
         );
         $this->conn->bind($stmt, 'iisiis', [$receipt->userId(), $receipt->clickId(), $endpoint, $now, $now, $payload]);

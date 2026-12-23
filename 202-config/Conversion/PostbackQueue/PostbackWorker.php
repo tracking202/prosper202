@@ -101,7 +101,7 @@ final class PostbackWorker
         if ($ended !== null) {
             $reason = $ended['last_error'] !== '' ? $ended['last_error']
                 : (RequestLog::LEGACY_REASONS[$ended['outcome']] ?? RequestLog::RECORDED);
-            (new InboundLog($this->conn->writeConnection()))->settle($userId, $inboundId, $ended['outcome'], $ended['conversion_id'], $reason);
+            (new InboundLog($this->conn->writeConnection()))->complete($userId, $inboundId, $ended['outcome'], $ended['conversion_id'], $reason);
         }
     }
 
@@ -229,7 +229,7 @@ final class PostbackWorker
 
         return p202RecordConversion(
             $this->conn->writeConnection(),
-            $receipt->log,
+            ['ip' => (string) ($receipt->log['ip'] ?? '')] + $receipt->log,
             $matchedBy,
             $receipt->clickCpa,
             $receipt->usePixelPayout,
@@ -337,7 +337,7 @@ final class PostbackWorker
         try {
             $inboundId = $this->queue->inboundRowOf($receiptId);
             if ($inboundId !== null) {
-                (new InboundLog($this->conn->writeConnection()))->settle((int) $row['user_id'], $inboundId, $outcome, $conversionId, $reason);
+                (new InboundLog($this->conn->writeConnection()))->complete((int) $row['user_id'], $inboundId, $outcome, $conversionId, $reason);
             }
         } catch (\Throwable $e) {
             error_log('Inbound log: what became of receipt ' . $receiptId . ' could not be written: ' . $e->getMessage());

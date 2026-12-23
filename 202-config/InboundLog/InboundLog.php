@@ -130,7 +130,7 @@ final class InboundLog
     }
 
     /** What became of a request logged as `queued` (PostbackWorker). */
-    public function settle(int $userId, int $inboundId, string $outcome, ?int $conversionId, string $reason): void
+    public function complete(int $userId, int $inboundId, string $outcome, ?int $conversionId, string $reason): void
     {
         $conn = new Connection($this->db);
         $stmt = $conn->prepareWrite(
