@@ -98,12 +98,12 @@ final class ReClickBackfill
     /**
      * The server's errors that say something about the install, not the
      * click, and fail every click alike: a permission refused (1044, 1045,
-     * 1142, 1143), a table or column missing (1146, 1054) or changed under
+     * 1698, 1142, 1143), a table or column missing (1146, 1054) or changed under
      * the statement (1412). They count in none, so the walk waits at the
      * click until the install is mended instead of stepping one click over
      * an hour for good.
      */
-    public const INSTALL_ERRNOS = [1044, 1045, 1142, 1143, 1146, 1054, 1412];
+    public const INSTALL_ERRNOS = [1044, 1045, 1698, 1142, 1143, 1146, 1054, 1412];
 
     /** @var callable(): int */
     private $clock;

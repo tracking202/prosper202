@@ -7,10 +7,25 @@ namespace Prosper202\Install;
 /** Connections and statements that answer with the server's errno instead of a mode-dependent false or throw. */
 final class DatabaseLogin
 {
-    public const int ACCESS_DENIED = 1045;
-    public const int DATABASE_DENIED = 1044;
     public const int NO_DATABASE = 1049;
     public const int NO_TABLE = 1146;
+
+    private const int ACCESS_DENIED = 1045;
+    /** What MariaDB says of some users that do not exist: it answers as one of its accounts, picked by the name. */
+    private const int ACCESS_DENIED_NO_PASSWORD = 1698;
+    private const int DATABASE_DENIED = 1044;
+
+    /** Whether the server is up and turned this user and password away. */
+    public static function isSignInRefusal(int $errno): bool
+    {
+        return in_array($errno, [self::ACCESS_DENIED, self::ACCESS_DENIED_NO_PASSWORD], true);
+    }
+
+    /** Whether the server is up and did not let the user into the database, which may not be there. */
+    public static function isRefusal(int $errno): bool
+    {
+        return self::isSignInRefusal($errno) || in_array($errno, [self::DATABASE_DENIED, self::NO_DATABASE], true);
+    }
 
     /** @throws InstallProblem whose errno is the server's */
     public static function open(
