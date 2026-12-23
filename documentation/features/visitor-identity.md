@@ -61,6 +61,19 @@ A REST API caller is already authenticated, so `customer_ref` on
 Rotating the key (`p202 user identity-key rotate`) stops every signature made
 with the old key. Clicks already linked stay linked.
 
+### The hashing key is replaced on its own
+
+No cookie value or customer id is stored: the graph keeps an HMAC-SHA256 of
+each, under a second key of the account that is never shown. The hourly cron
+replaces that key every 400 days and still reads the old one for another 400.
+A signal seen in that time is stored again under the new key, so the visitor
+stays one person. After it, the rows left under the old key are deleted and
+the old key with them, and what it hashed can no longer be matched to anyone.
+A visitor, or a signed customer id, not seen for that long starts as a new
+visitor; the clicks linked before stay linked. An account whose hashing key is
+not random (all zeros, a value copied from an example) gets a new one within
+the hour.
+
 ## Consent
 
 One switch turns all of it off:
@@ -85,8 +98,9 @@ goal event of the click refuses, no conversion of that click is sent to a
 [destination](destinations.md) (GA4, Google Ads, ChatGPT Ads) or in an
 [offline conversion file](offline-conversions.md), whatever a later request
 or a later visit of the same click carries, a click-through or a conversion
-that consents included; one already sent stays sent. A refusal is read on
-its own click only: a new ad click starts fresh. The same holds for the
+that consents included; one already sent stays sent. A new ad click
+starts fresh; the visitor's earlier clicks do not
+([When a visitor withdraws](#when-a-visitor-withdraws)). The same holds for the
 click's traffic source: none of its pixels (the Meta Purchase pixel
 included) fires and none of its postbacks is sent. Your reports still count
 those conversions, and the conversion webhooks to your own endpoints are not

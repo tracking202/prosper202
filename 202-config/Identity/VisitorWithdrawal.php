@@ -50,9 +50,9 @@ final class VisitorWithdrawal
         $marked = $this->again(fn () => $this->conn->transaction(function () use ($userId, $clickId, $visitorId, $now): array {
             $signals = [];
             if ($visitorId !== null) {
-                $signal = new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId);
-                $hash = IdentityGraph::hash((new IdentityKeys($this->conn))->forUser($userId)['hash'], $signal);
-                $signals['vid:' . $hash] = ['vid', $hash];
+                foreach ($this->hashes($userId, $visitorId) as $hash) {
+                    $signals['vid:' . $hash] = ['vid', $hash];
+                }
             }
             $stmt = $this->conn->prepareWrite(
                 'SELECT signal_type, signal_hash FROM 202_identity_observations WHERE click_id = ? AND signal_type IN '
@@ -79,17 +79,24 @@ final class VisitorWithdrawal
     /** Whether the visitor behind this p202vid withdrew from the account. */
     public function isWithdrawn(int $userId, string $visitorId): bool
     {
-        $hash = IdentityGraph::hash(
-            (new IdentityKeys($this->conn))->forUser($userId)['hash'],
-            new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId)
-        );
-        // Every column, so one is answered before the 1.9.83 upgrade has added withdrawn_at: nobody has withdrawn.
-        $stmt = $this->conn->prepareWrite(
-            "SELECT * FROM 202_identity_signals WHERE user_id = ? AND signal_type = 'vid' AND signal_hash = ?"
-        );
-        $this->conn->bind($stmt, 'is', [$userId, $hash]);
+        foreach ($this->hashes($userId, $visitorId) as $hash) {
+            // Every column, so one is answered before the 1.9.83 upgrade has added withdrawn_at: nobody has withdrawn.
+            $stmt = $this->conn->prepareWrite(
+                "SELECT * FROM 202_identity_signals WHERE user_id = ? AND signal_type = 'vid' AND signal_hash = ?"
+            );
+            $this->conn->bind($stmt, 'is', [$userId, $hash]);
+            if (($this->conn->fetchOne($stmt)['withdrawn_at'] ?? null) !== null) {
+                return true;
+            }
+        }
 
-        return ($this->conn->fetchOne($stmt)['withdrawn_at'] ?? null) !== null;
+        return false;
+    }
+
+    /** @return non-empty-list<string> */
+    private function hashes(int $userId, string $visitorId): array
+    {
+        return (new IdentityKeys($this->conn))->hashes($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId));
     }
 
     /**
@@ -166,12 +173,14 @@ final class VisitorWithdrawal
     /** @param list<array{string, string}> $signals type and hash, sorted: the graph's lock order */
     private function mark(int $userId, array $signals, int $now): void
     {
+        // The current key's number, so a mark outlives the key it was hashed with.
+        $keyNo = (new IdentityKeys($this->conn))->forUser($userId)['no'];
         foreach ($signals as [$type, $hash]) {
             $stmt = $this->conn->prepareWrite(
-                'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, created_at, withdrawn_at)'
-                . ' VALUES (?, ?, ?, 0, 0, ?, ?) ON DUPLICATE KEY UPDATE withdrawn_at = COALESCE(withdrawn_at, VALUES(withdrawn_at))'
+                'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, created_at, withdrawn_at, key_no)'
+                . ' VALUES (?, ?, ?, 0, 0, ?, ?, ?) ON DUPLICATE KEY UPDATE withdrawn_at = COALESCE(withdrawn_at, VALUES(withdrawn_at))'
             );
-            $this->conn->bind($stmt, 'issii', [$userId, $type, $hash, $now, $now]);
+            $this->conn->bind($stmt, 'issiii', [$userId, $type, $hash, $now, $now, $keyNo]);
             $this->conn->executeUpdate($stmt);
         }
     }

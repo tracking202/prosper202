@@ -484,22 +484,23 @@ final class DestinationsIntegrationTest extends TestCase
             // The click path's own identity code, as dl.php and the landing scripts run it.
             $get = match ($carried) {
                 'cookie' => [],
-                'page' => ['p202lpid' => str_repeat('a7', 16)],
+                'page' => ['p202lpid' => str_pad((string) $click, 32, 'a7', STR_PAD_LEFT)],
                 'refused' => ['p202_consent' => '0'],
             };
             $identity = \Prosper202\Identity\ClickIdentity::fromRequest($get, [], true, $carried === 'cookie');
             $identity->attach($conn, 1, $click, self::CLICK_TIME);
         }
         // A re-click of 110 refuses consent, one of 111 gives it: the address is the latest visit's, and so is the consent asked.
-        $cookie = ['p202vid' => str_repeat('b8', 16)];
+        // Each click is a visitor's own: a refusal withdraws every click of the visitor (VisitorWithdrawalIntegrationTest).
+        $cookieOf = static fn (int $click): array => ['p202vid' => str_pad((string) $click, 32, 'b8', STR_PAD_LEFT)];
         foreach ([110 => ['p202_consent' => '0'], 111 => [], 112 => []] as $click => $get) {
-            \Prosper202\Identity\ClickIdentity::fromRequest([], $cookie, true, false)->attach($conn, 1, $click, self::CLICK_TIME);
+            \Prosper202\Identity\ClickIdentity::fromRequest([], $cookieOf($click), true, false)->attach($conn, 1, $click, self::CLICK_TIME);
             self::fixture("INSERT INTO 202_clicks SET click_id=$click, user_id=1, aff_campaign_id=30, ppc_account_id=70, click_payout=2.5, click_cpc=0, click_lead=0, click_time=" . (self::CLICK_TIME + 100));
-            \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookie, true, false)->attach($conn, 1, $click, self::CLICK_TIME + 100);
+            \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookieOf($click), true, false)->attach($conn, 1, $click, self::CLICK_TIME + 100);
         }
         // The same second, through the real re-click (a visit in a second the click has a row at rewrites it):
         // 113 consented and then refuses, 114 refused and then consents.
-        $reClick = static function (int $click, array $get, int $time) use ($repo, $cookie): void {
+        $reClick = static function (int $click, array $get, int $time) use ($repo, $cookieOf): void {
             $repo->recordReClick(new \Prosper202\Click\ClickRecord(
                 clickId: $click,
                 userId: 1,
@@ -510,7 +511,7 @@ final class DestinationsIntegrationTest extends TestCase
                 ipId: 5,
                 recordsCampaignRows: false,
                 rotator: new \Prosper202\Click\RotatorRoute(1, 1, 1),
-                identity: \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookie, true, false),
+                identity: \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookieOf($click), true, false),
             ), static fn (): int => 0);
         };
         foreach ([113 => ['p202_consent' => '0'], 114 => []] as $click => $get) {
@@ -521,7 +522,7 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, (int) $rows, 'each re-click was in its first visit\'s second: one row');
         // 115's landing page withholds consent after the tracking template's hit gave a cookie: the same visit,
         // no new row.
-        \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], $cookie, true, false)
+        \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], $cookieOf(115), true, false)
             ->withdrawIfWithheld($conn, 1, 115, self::CLICK_TIME);
         // 116 was marked by its landing page id alone, and the page then withholds.
         $withheld = \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], [], true, false);
@@ -670,8 +671,6 @@ final class DestinationsIntegrationTest extends TestCase
         $refusedClick = array_column($why, 'last_error', 'click_id')[120];
         $what = 'a later visit of a refused click that consents is withheld all the same';
         self::assertSame(self::BY_CLICK, $refusedClick, $what);
-        $what = 'the positive control: another click of the same visitor (its cookie) that did not refuse is sent';
-        self::assertSame('198.51.100.7', $by[111]->ipAddress, $what);
         self::assertNull($by[105]->ipAddress, 'nor one whose campaign has identity capture off');
         self::assertSame('198.51.100.7', $by[102]->ipAddress, 'and for the landing page id');
         self::assertSame('https://shop.example.com/spring', $by[100]->pageUrl, 'the landing page, without what its query and fragment carry');

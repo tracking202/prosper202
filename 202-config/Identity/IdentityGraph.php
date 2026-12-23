@@ -79,29 +79,47 @@ final class IdentityGraph
         if ($signals === []) {
             return null;
         }
-        $hashKey = $this->keys->forUser($userId)['hash'];
+        $keyNo = $this->keys->forUser($userId)['no'];
         $now = time();
 
-        // Hash, and fix the lock order.
+        // Hash, and fix the lock order. A replaced key's hashes are looked up too.
         $hashed = [];
+        $asked = [];
         foreach ($signals as $signal) {
-            $hash = self::hash($hashKey, $signal);
-            $hashed[$signal->type->value . ':' . $hash] = ['type' => $signal->type->value, 'hash' => $hash];
+            $type = $signal->type->value;
+            $hashes = $this->keys->hashes($userId, $signal);
+            $hashed[$type . ':' . $hashes[0]] = ['type' => $type, 'hash' => $hashes[0]];
+            foreach ($hashes as $hash) {
+                $asked[$type . ':' . $hash] = ['type' => $type, 'hash' => $hash, 'as' => $type . ':' . $hashes[0]];
+            }
         }
         ksort($hashed);
+        ksort($asked);
 
         // Which keys do the signals already name?
         $known = [];      // signal id => row
         $candidates = [];
-        foreach ($hashed as $id => $h) {
+        $found = [];
+        foreach ($asked as $id => $h) {
             $stmt = $this->conn->prepareWrite(
                 'SELECT * FROM 202_identity_signals
                  WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE'
             );
             $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
             $row = $this->conn->fetchOne($stmt);
+            if ($row !== null && ($id === $h['as'] || !isset($found[$h['as']]))) {
+                $found[$h['as']] = $row;
+            }
+        }
+        foreach ($hashed as $id => $h) {
+            $row = $found[$id] ?? null;
             if ($row === null) {
                 continue;
+            }
+            if ($row['signal_hash'] !== $h['hash']) {
+                // Found under the replaced key only: the same signal, written under this one.
+                $key = ($row['withdrawn_at'] ?? null) === null ? (int) $row['visitor_key'] : 0;
+                $this->addSignal($userId, $clickId, $h, $key, $keyNo, $row, $now);
             }
             // Its visitor refused (VisitorWithdrawal): not seen, not linked.
             if (($row['withdrawn_at'] ?? null) !== null) {
@@ -182,23 +200,7 @@ final class IdentityGraph
             if (isset($known[$id])) {
                 continue;
             }
-            $stmt = $this->conn->prepareWrite(
-                'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, quarantined_at, created_at)
-                 VALUES (?, ?, ?, ?, 0, NULL, ?)'
-            );
-            $this->conn->bind($stmt, 'issii', [$userId, $h['type'], $h['hash'], $target, $now]);
-            try {
-                $this->conn->executeUpdate($stmt);
-            } catch (\Throwable $e) {
-                if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
-                    throw new IdentityRaceException(
-                        'identity: a ' . $h['type'] . ' signal of click ' . $clickId . ' was created by a concurrent link',
-                        0,
-                        $e
-                    );
-                }
-                throw $e;
-            }
+            $this->addSignal($userId, $clickId, $h, $target, $keyNo, [], $now);
         }
 
         $stmt = $this->conn->prepareWrite(
@@ -424,6 +426,37 @@ final class IdentityGraph
         $this->deleteUnusedVisitors($userId, $keys);
 
         return $keys;
+    }
+
+    /**
+     * @param array{type: string, hash: string} $signal
+     * @param array<string, mixed> $from the row it continues, under a replaced key
+     */
+    private function addSignal(int $userId, int $clickId, array $signal, int $visitorKey, int $keyNo, array $from, int $now): void
+    {
+        // The columns 1.9.83 adds are named only where a key was replaced, which waits for that upgrade.
+        $added = $keyNo > 0 ? [', key_no, withdrawn_at', ', ?, ?'] : ['', ''];
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, quarantined_at, created_at' . $added[0] . ')
+             VALUES (?, ?, ?, ?, ?, ?, ?' . $added[1] . ')'
+        );
+        $values = [$userId, $signal['type'], $signal['hash'], $visitorKey, (int) ($from['merges'] ?? 0), $from['quarantined_at'] ?? null, $now];
+        if ($keyNo > 0) {
+            array_push($values, $keyNo, $from['withdrawn_at'] ?? null);
+        }
+        $this->conn->bind($stmt, 'issiiii' . ($keyNo > 0 ? 'ii' : ''), $values);
+        try {
+            $this->conn->executeUpdate($stmt);
+        } catch (\Throwable $e) {
+            if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+                throw new IdentityRaceException(
+                    'identity: a ' . $signal['type'] . ' signal of click ' . $clickId . ' was created by a concurrent link',
+                    0,
+                    $e
+                );
+            }
+            throw $e;
+        }
     }
 
     private function newVisitor(int $userId, int $now): int

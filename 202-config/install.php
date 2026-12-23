@@ -145,8 +145,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 	}
 
+	// A sample value left in the configuration is refused before anything is made.
+	$placeholder = $csrf_ok ? \Prosper202\Security\PlaceholderSecret::installRefusal((string) ($dbpass ?? '')) : null;
+	if ($placeholder !== null && ($error['general'] ?? '') === '') {
+		$error['general'] = '<div class="error">' . htmlspecialchars($placeholder, ENT_QUOTES, 'UTF-8') . '</div>';
+	}
+
 	//if the CSRF check passed, the license key is valid and no validation error occurred, create the account
-	if ($csrf_ok && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass'])) {
+	if ($csrf_ok && $placeholder === null && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass'])) {
 
 		//no error, so now set up the mysql database structures and the account
 		$installer = new INSTALL();

@@ -282,6 +282,9 @@ function RunHourlyCronJob()
         // Visitors who refused consent, out of the identity graph (VisitorWithdrawal).
         WithdrawRefusedVisitors();
 
+        // The identity graph's hashing keys: new ones on schedule, old ones out with their rows (IdentityKeys).
+        RotateIdentityKeys();
+
         // Each account's own retention windows (AccountRetention); none are set until an account sets one.
         ApplyAccountRetention();
 
@@ -733,6 +736,22 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+}
+
+function RotateIdentityKeys(): void
+{
+    try {
+        $report = (new \Prosper202\Identity\IdentityKeys(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->rotateDue(time(), microtime(true) + 60);
+        foreach ($report['errors'] as $error) {
+            error_log('Identity key rotation: ' . $error);
+        }
+        if ($report['rotated'] + $report['retired'] > 0) {
+            echo 'Identity keys: ' . $report['rotated'] . ' replaced, ' . $report['retired'] . ' old one(s) removed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Identity key rotation failed: ' . $e->getMessage());
     }
 }
 

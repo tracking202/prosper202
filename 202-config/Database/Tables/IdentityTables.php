@@ -40,6 +40,9 @@ final class IdentityTables
                 `link_key` char(64) NOT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `rotated_at` int(10) unsigned DEFAULT NULL,
+                `hash_key_no` int(10) unsigned NOT NULL DEFAULT '0',
+                `old_hash_key` char(64) DEFAULT NULL,
+                `hash_rotated_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -80,6 +83,7 @@ final class IdentityTables
                 `quarantined_at` int(10) unsigned DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `withdrawn_at` int(10) unsigned DEFAULT NULL,
+                `key_no` int(10) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`,`signal_type`,`signal_hash`),
                 KEY `visitor_key` (`visitor_key`),
                 KEY `quarantined` (`user_id`,`quarantined_at`),

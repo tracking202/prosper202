@@ -21,7 +21,8 @@ final class PrivacySchemaUpgradeIntegrationTest extends TestCase
     private const ADDED = [
         '202_click_consent_states' => null,
         '202_conversion_logs' => ['consent_state'],
-        '202_identity_signals' => ['withdrawn_at', 'KEY withdrawn'],
+        '202_identity_signals' => ['withdrawn_at', 'key_no', 'KEY withdrawn'],
+        '202_identity_keys' => ['hash_key_no', 'old_hash_key', 'hash_rotated_at'],
         '202_click_consent_refusals' => ['KEY refused_at'],
         '202_ip_retention' => null,
         '202_clicks_visitor' => ['KEY user_time'],

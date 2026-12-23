@@ -6,7 +6,6 @@ namespace Prosper202\Goals;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
-use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\RequestSignals;
@@ -366,28 +365,29 @@ final class WebEvents
         // sends visitors to several, so any of the account's campaigns.
         $campaignId = (int) $page['landing_page_type'] === 0 ? (int) $page['aff_campaign_id'] : 0;
 
-        $hash = IdentityGraph::hash((new IdentityKeys($this->conn))->forUser($userId)['hash'], new IdentitySignal(SignalType::LANDING_PAGE, $lpid));
+        $hashes = (new IdentityKeys($this->conn))->hashes($userId, new IdentitySignal(SignalType::LANDING_PAGE, $lpid));
+        $hashes = [$hashes[0], $hashes[1] ?? $hashes[0]];
 
         $quarantine = $this->conn->prepareRead(
-            'SELECT quarantined_at FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ? LIMIT 1'
+            'SELECT MAX(quarantined_at) AS quarantined_at FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash IN (?, ?)'
         );
-        $this->conn->bind($quarantine, 'iss', [$userId, SignalType::LANDING_PAGE->value, $hash]);
+        $this->conn->bind($quarantine, 'isss', [$userId, SignalType::LANDING_PAGE->value, ...$hashes]);
         $signal = $this->conn->fetchOne($quarantine);
         if ($signal !== null && $signal['quarantined_at'] !== null) {
             return null;
         }
 
-        $params = [SignalType::LANDING_PAGE->value, $hash, $userId, $now - self::VISITOR_LOOKBACK];
+        $params = [SignalType::LANDING_PAGE->value, ...$hashes, $userId, $now - self::VISITOR_LOOKBACK];
         if ($campaignId > 0) {
             $params[] = $campaignId;
         }
-        $types = 'ssii' . ($campaignId > 0 ? 'i' : '');
+        $types = 'sssii' . ($campaignId > 0 ? 'i' : '');
         $campaign = $campaignId > 0 ? ' AND c.aff_campaign_id = ?' : '';
         try {
             $stmt = $this->conn->prepareRead(
                 'SELECT c.click_id, c.aff_campaign_id FROM 202_identity_observations AS o
                 JOIN 202_clicks AS c ON c.click_id = o.click_id
-                WHERE o.signal_type = ? AND o.signal_hash = ? AND c.user_id = ? AND c.click_time >= ?
+                WHERE o.signal_type = ? AND o.signal_hash IN (?, ?) AND c.user_id = ? AND c.click_time >= ?
                   AND ' . LatestVisit::isLatest('c') . $campaign
                 . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1'
             );
@@ -405,7 +405,7 @@ final class WebEvents
             $stmt = $this->conn->prepareRead(
                 'SELECT c.click_id, c.aff_campaign_id FROM 202_identity_observations AS o
                 JOIN 202_clicks AS c ON c.click_id = o.click_id
-                WHERE o.signal_type = ? AND o.signal_hash = ? AND c.user_id = ? AND c.click_time >= ?' . $campaign
+                WHERE o.signal_type = ? AND o.signal_hash IN (?, ?) AND c.user_id = ? AND c.click_time >= ?' . $campaign
                 . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1'
             );
             $this->conn->bind($stmt, $types, $params);
