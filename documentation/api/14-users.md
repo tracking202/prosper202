@@ -237,7 +237,7 @@ From 1.9.83 the setting is three switches, each `disabled`, `eu` or `all`:
 
 | Switch | For a visitor it holds back |
 | ------ | --------------------------- |
-| `user_pref_privacy_masking` | the stored address is masked |
+| `user_pref_privacy_masking` | the stored address is masked, and the user agent a conversion keeps is reduced to browser, system and major versions |
 | `user_pref_privacy_cookies` | no tracking cookie is set or read, even after a yes |
 | `user_pref_privacy_consent` | no cookie, and nothing that links the visit to another, until they say yes; a destination is sent nothing about them, even after a yes |
 

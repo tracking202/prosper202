@@ -117,7 +117,7 @@ if ($click_id > 0) {
 		$outcome = p202RecordLegacyConversion($db, $click_id, 1, $matchedBy, [
 			'user_id'    => (int) $mysql['user_id'],
 			'ip'         => p202StoredVisitorIp(),
-			'user_agent' => (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''),
+			'user_agent' => p202StoredUserAgent(),
 			'event_name' => $webEvent['event_name'] ?? null,
             // A refusal on this request: no destination is sent it.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),

@@ -32136,7 +32136,7 @@ components:
           type: string
           enum: [disabled, eu, all]
           description: The strictest of the three privacy switches.
-        user_pref_privacy_masking: {type: string, enum: [disabled, eu, all], description: Whose address is stored masked.}
+        user_pref_privacy_masking: {type: string, enum: [disabled, eu, all], description: Whose address is stored masked and whose user agent is stored reduced.}
         user_pref_privacy_cookies: {type: string, enum: [disabled, eu, all], description: Who is set no tracking cookie.}
         user_pref_privacy_consent: {type: string, enum: [disabled, eu, all], description: Who must say yes before anything links them.}
         user_pref_same_ip_fallback:
@@ -32224,8 +32224,9 @@ components:
           type: string
           enum: [disabled, eu, all]
           description: >-
-            Whose address is stored masked (an IPv4 /24, an IPv6 /48). A switch
-            not sent keeps its setting.
+            Whose address is stored masked (an IPv4 /24, an IPv6 /48) and whose
+            user agent a conversion stores reduced (browser, system and major
+            versions). A switch not sent keeps its setting.
         user_pref_privacy_cookies:
           type: string
           enum: [disabled, eu, all]

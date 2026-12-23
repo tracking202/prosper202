@@ -195,7 +195,7 @@ if (is_numeric($mysql['click_id'])) {
 				'conv_time'       => $conv_time,
 				'ip'              => p202StoredVisitorIp(),
 				'pixel_type'      => 1,
-				'user_agent'      => $_SERVER['HTTP_USER_AGENT'] ?? '',
+				'user_agent'      => p202StoredUserAgent(),
 				'click_payout'    => $click_payout_for_log,
 				'event_name'      => $eventName,
 				// The click_lead read above is a fast path; the writer re-checks

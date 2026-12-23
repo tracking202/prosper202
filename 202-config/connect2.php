@@ -318,6 +318,12 @@ function p202StoredVisitorIp(): string
     return \Prosper202\Http\StoredVisitorIp::fromServer($_SERVER, p202AddressMasked());
 }
 
+/** The visitor's user agent as a conversion stores it, reduced under the same switch (StoredUserAgent). */
+function p202StoredUserAgent(): string
+{
+    return \Prosper202\Http\StoredUserAgent::fromServer($_SERVER, p202AddressMasked());
+}
+
 /** Whether the masking switch in force shortens this visitor's address. */
 function p202AddressMasked(): bool
 {

@@ -366,7 +366,8 @@ $refererChoices = ['browser' => 'Pickup Referer from browser', 't202ref' => 'Pic
 $privacyChoices = ['disabled' => 'Disabled', 'eu' => 'Enabled for European Traffic', 'all' => 'Enabled for All Traffic'];
 /** The privacy switches, column => [label, what it does]; each takes $privacyChoices. */
 $privacySwitches = [
-    'user_pref_privacy_masking' => ['Shorten IP addresses', 'Stores 203.0.113.0 in place of 203.0.113.7.'],
+    'user_pref_privacy_masking' => ['Shorten IP addresses and browser details', 'Stores 203.0.113.0 in place'
+        . ' of 203.0.113.7, and a conversion\'s browser without its device model or exact version.'],
     'user_pref_privacy_cookies' => ['No tracking cookies', 'Sets none, whatever the visitor answers.'],
     'user_pref_privacy_consent' => ['Ask for consent first', 'No cookie and no link to other visits until the'
         . ' visitor says yes. Destinations are sent nothing about them.'],

@@ -184,7 +184,7 @@ try {
 			'conv_time'       => $conv_time,
 			'ip'              => p202StoredVisitorIp(),
 			'pixel_type'      => 2,
-			'user_agent'      => $_SERVER['HTTP_USER_AGENT'] ?? '',
+			'user_agent'      => p202StoredUserAgent(),
 			'click_payout'    => ($mysql['use_pixel_payout'] == 1) ? (string) ($request['amount'] ?? '0') : '',
 			'source'          => \Prosper202\Conversion\Ledger\ConversionSource::POSTBACK->value,
 			'reversal'        => $reversal['reversal'],

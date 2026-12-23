@@ -51,7 +51,7 @@ var prefFlags = []prefFlag{
 	{name: "user_pref_referer_data", desc: "Referer to record: the browser's, or the t202ref link parameter", values: []string{"browser", "t202ref"}},
 	{name: "user_pref_dynamic_bid", desc: "Click cost: 0 from the tracker's setup, 1 from the t202b link parameter (0 to 99.99; any other bid costs the tracker's)", values: binaryValues},
 	{name: "user_pref_privacy", desc: "Every privacy switch at once: disabled, eu (European traffic only) or all traffic", values: privacySettings},
-	{name: "user_pref_privacy_masking", desc: "Whose IP address is stored shortened: disabled (nobody's), eu or all", values: privacySettings},
+	{name: "user_pref_privacy_masking", desc: "Whose IP address and user agent are stored shortened: disabled (nobody's), eu or all", values: privacySettings},
 	{name: "user_pref_privacy_cookies", desc: "Who gets no tracking cookies, whatever they answer: disabled (nobody), eu or all", values: privacySettings},
 	{name: "user_pref_privacy_consent", desc: "Who is linked only after a yes, and never sent to destinations: disabled (nobody), eu or all", values: privacySettings},
 	{name: "user_pref_consent_banner", desc: "Landing pages show a consent banner to visitors the privacy mode holds back: 1 on, 0 off (they stay unlinked unless your own consent tool or p202.consent(true) says yes)", values: binaryValues},
