@@ -45,7 +45,7 @@ final class WritersAtOnceIntegrationTest extends TestCase
     {
         $this->goalSetUp();
         foreach ([
-            '202_customers', '202_customer_aliases', '202_subscriptions', '202_engagement_events', '202_spend_ledger',
+            '202_customers', '202_customer_aliases', '202_customer_fields', '202_customer_field_values', '202_subscriptions', '202_engagement_events', '202_spend_ledger',
             '202_notification_pending', '202_provider_receipt_claims', '202_clicks_visitor', '202_identity_signals',
             '202_identity_visitors', '202_identity_observations',
         ] as $table) {
@@ -137,6 +137,15 @@ final class WritersAtOnceIntegrationTest extends TestCase
         self::assertGreaterThan(0, $theirs);
         self::assertSame($theirs, $mine);
         self::assertSame('1', $this->one('SELECT COUNT(*) FROM 202_customers'), 'the losing copy is gone');
+    }
+
+    /** The customer adopted is read as its creator left it, not as the first try's snapshot has it. */
+    public function testARequiredFieldTheCustomersCreatorFilledIsNotAskedForAgain(): void
+    {
+        (new MysqlCustomerFieldRepository($this->otherConn))->create(1, ['field_key' => 'tier', 'label' => 'Tier', 'is_required' => true]);
+        $this->racing->meanwhile('INSERT INTO 202_customer_aliases', fn () => $this->crm($this->otherConn)
+            ->upsert(1, ['customer_ref' => 'c1', 'custom_fields' => ['tier' => 'gold']]));
+        self::assertGreaterThan(0, $this->crm($this->conn)->upsert(1, ['customer_ref' => 'c1', 'email' => 'a@example.com']));
     }
 
     /** Told that it owned an alias another customer had. */

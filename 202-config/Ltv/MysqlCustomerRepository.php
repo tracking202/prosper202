@@ -151,10 +151,10 @@ final class MysqlCustomerRepository
         }
 
         // Lost the race: adopt the winner's customer and drop our orphan row.
-        // Under a lock, since its row is newer than this transaction's snapshot.
-        $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash, ' LOCK IN SHARE MODE');
+        $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
         if ($winner === null) {
-            // Committed after this transaction's snapshot: seen when it runs again.
+            // Committed after this transaction's snapshot, which cannot see
+            // what the winner stored for the customer either: run it again.
             throw new RetryTransactionException('The customer was created by another request at the same moment. Send it again.');
         }
         $del = $this->conn->prepareWrite('DELETE FROM 202_customers WHERE customer_id = ? AND user_id = ?');
@@ -793,11 +793,11 @@ final class MysqlCustomerRepository
         return $ref !== '' ? $ref : null;
     }
 
-    private function aliasCustomerId(int $userId, string $aliasType, string $aliasHash, string $lock = ''): ?int
+    private function aliasCustomerId(int $userId, string $aliasType, string $aliasHash): ?int
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT customer_id FROM 202_customer_aliases
-             WHERE user_id = ? AND alias_type = ? AND alias_hash = ? LIMIT 1' . $lock
+             WHERE user_id = ? AND alias_type = ? AND alias_hash = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'iss', [$userId, $aliasType, $aliasHash]);
         $row = $this->conn->fetchOne($stmt);

@@ -2371,7 +2371,9 @@ final class GoalEngine
      */
     private function allLiveOutcomes(int $userId, GoalSubject $subject, array $filters, bool $lock): array
     {
-        // Locked only when there are any, as writeOutcome() looks.
+        // Locked only when there are any (writeOutcome()). The first look
+        // misses none: every writer locks the subject's click or install
+        // before its transaction reads anything (current(), LockedInstall).
         $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1);
         if ($lock && $rows !== []) {
             $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1, 0, true);

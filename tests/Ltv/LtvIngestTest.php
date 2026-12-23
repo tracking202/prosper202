@@ -287,6 +287,7 @@ final class LtvIngestTest extends TestCase
         $write = new FakeMysqliConnection();
         $write->whenQueryContainsReturnRows('SELECT customer_id FROM 202_customer_aliases', [['customer_id' => 501]]);
         $write->whenQueryContainsReturnRows('SELECT merged_into_customer_id FROM 202_customers', [['merged_into_customer_id' => null]]);
+        $write->whenQueryContainsReturnRows('SELECT customer_id FROM 202_subscriptions', [['customer_id' => 502]]);
 
         $conn = new Connection($write, new FakeMysqliConnection());
         $repo = new \Prosper202\Ltv\MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
