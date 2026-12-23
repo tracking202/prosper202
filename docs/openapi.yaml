@@ -32140,6 +32140,8 @@ components:
           type: integer
           enum: [0, 1]
           description: Whether landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool.
+        user_pref_consent_signals: {type: string, enum: ["off", restricted, all], description: Whose consent cookies the click path reads.}
+        user_pref_visitor_cookie_days: {type: integer, minimum: 1, maximum: 395, description: How many days the p202vid cookie lasts.}
         user_consent_title: {type: string, description: The consent banner's title; empty for the default wording.}
         user_consent_text: {type: string, description: The consent banner's text; empty for the default wording.}
         user_consent_accept: {type: string, description: The Accept button's label; empty for the default.}
@@ -32240,6 +32242,23 @@ components:
             1 takes the answer of the page's IAB TCF v2 tool (purposes 1 and
             7) or Google Consent Mode (ad_storage in a consent update) as the
             visitor's; 0 counts only p202.consent() calls and the banner.
+        user_pref_consent_signals:
+          type: string
+          enum: ["off", restricted, all]
+          description: >-
+            What the click path does with the visitor's consent cookies (IAB
+            TCF v2, GPP, US Privacy). restricted reads them for visitors the
+            consent switch holds back; all reads them for everyone and asks
+            every visitor who may be in Europe first; off ignores them. Until
+            set it is off where user_pref_consent_tools is 0 and restricted
+            otherwise. Global Privacy Control is a refusal whatever this says.
+        user_pref_visitor_cookie_days:
+          type: integer
+          minimum: 1
+          maximum: 395
+          description: >-
+            How many days the p202vid cookie lasts, 90 unless set. Each visit
+            that may set the cookie starts it again.
         user_consent_title: {type: string, maxLength: 80, description: "The banner's title; \"\" for the default wording."}
         user_consent_text: {type: string, maxLength: 600, description: "The banner's text; \"\" for the default wording."}
         user_consent_accept: {type: string, maxLength: 40, description: "The Accept button's label; \"\" for the default."}

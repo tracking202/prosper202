@@ -9,7 +9,7 @@ behind the same office or carrier network.
 
 | Signal | Set by | Links |
 |---|---|---|
-| `p202vid` cookie | The tracking domain, on every redirect (`dl.php`, `rtr.php`). Random, `HttpOnly`, `SameSite=Lax`, kept up to 400 days | Clicks through your tracking links in one browser |
+| `p202vid` cookie | The tracking domain, on every redirect (`dl.php`, `rtr.php`). Random, `HttpOnly`, `SameSite=Lax`, kept 90 days from the last visit unless you set another lifetime (`user_pref_visitor_cookie_days`, at most 395 days) | Clicks through your tracking links in one browser |
 | `p202lpid` | `landing.php`, the script your landing pages already load. It keeps a random id in the landing page's own storage, sends it with the pageview and adds it to links into your tracker when they are followed | Clicks on your own sites, even where the tracking domain's cookie is cleared |
 | Signed customer id | `cust` with `cust_sig` on a tracking link, pixel or postback, or `customer_ref` on `POST /api/v3/conversions` | One person across browsers and devices |
 
@@ -109,6 +109,14 @@ Global Privacy Control (the `Sec-GPC: 1` header, `navigator.globalPrivacyControl
 is read as `p202_consent=0` on every click, landing page, link into the
 tracker and conversion pixel a browser loads, whatever the privacy setting: a refusal, which a yes does not
 override.
+
+A visitor's consent cookies (IAB TCF v2, GPP, US Privacy) can answer for them
+too: see [Consent cookies on clicks](consent.md#consent-cookies-on-clicks).
+
+The cookie's lifetime starts again on each visit that may set it. A visitor
+who refuses, or whom a switch now holds back, is sent none, so it runs out.
+Upgrading to 1.9.83 shortens it from 400 days to 90 at the visitor's next
+visit; set `user_pref_visitor_cookie_days` for longer, up to 13 months.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any
 switch above, is not matched to a click by IP address either: a conversion

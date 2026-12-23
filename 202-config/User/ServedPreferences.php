@@ -36,6 +36,7 @@ final class ServedPreferences
         'user_pref_keyword', 'user_pref_breakdown', 'user_pref_chart',
         'user_cpc_or_cpv', 'user_keyword_searched_or_bidded',
         'user_pref_privacy', 'user_pref_privacy_masking', 'user_pref_privacy_cookies', 'user_pref_privacy_consent',
+        'user_pref_consent_signals', 'user_pref_visitor_cookie_days',
         'user_pref_referer_data', 'user_tracking_domain',
         'user_pref_group_2', 'user_pref_group_3', 'user_pref_group_4',
         'user_pref_group_1', 'cache_time', 'cb_verified', 'maxmind_isp',

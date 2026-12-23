@@ -7,6 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Http\PrivacyPurpose;
+use Prosper202\Http\PrivacyRules;
 use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\PrivacySwitches;
 
@@ -59,13 +60,19 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         self::requireScratch();
         self::removeRows();
         $present = array_column(self::columns(), 'COLUMN_NAME');
-        foreach (array_intersect(PrivacyPurpose::columns(), $present) as $column) {
+        foreach (array_intersect(self::added(), $present) as $column) {
             self::q("ALTER TABLE 202_users_pref DROP COLUMN `$column`");
         }
         foreach (self::USERS as $user => $setting) {
             self::row('202_users_pref', ['user_id' => $user, 'user_pref_privacy' => $setting]);
         }
         self::stored('1.9.82');
+    }
+
+    /** @return list<string> the columns 1.9.83 adds */
+    private static function added(): array
+    {
+        return [...PrivacyPurpose::columns(), 'user_pref_consent_signals', 'user_pref_visitor_cookie_days'];
     }
 
     /** @return list<array<string, mixed>> */
@@ -154,5 +161,17 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         self::upgrade();
         self::assertSame('disabled', self::row4(5922)['user_pref_privacy_cookies']);
         self::assertSame('disabled', PrivacySwitches::fromRow(self::row4(5922))->cookies);
+    }
+
+    public function testConsentCookiesAreReadOnlyWhereVisitorsWereAlreadyAsked(): void
+    {
+        self::q('UPDATE 202_users_pref SET user_pref_consent_tools = 0 WHERE user_id = 5923');
+        self::upgrade();
+        $conn = new Connection(self::$db);
+        $rules = static fn (int $user): PrivacyRules => PrivacySetting::rulesOrFail($conn, $user);
+        self::assertSame('restricted', $rules(5922)->signals);
+        self::assertSame('off', $rules(5923)->signals, 'an account that turned its consent tools off');
+        self::assertSame('disabled', $rules(5921)->switches->consent, 'nobody is asked who was not');
+        self::assertSame(90, $rules(5921)->cookieDays);
     }
 }

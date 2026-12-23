@@ -18,8 +18,6 @@ final class RequestSignals
     public const VISITOR_COOKIE = 'p202vid';
     public const LANDING_PAGE_PARAM = 'p202lpid';
     public const CONSENT_PARAM = 'p202_consent';
-    /** Browsers cap cookie lifetime at 400 days. */
-    public const COOKIE_LIFETIME = 400 * 86400;
 
     private function __construct()
     {
@@ -193,13 +191,13 @@ final class RequestSignals
      * it), SameSite=Lax (sent on the top-level navigations redirects are),
      * Secure when the request came over HTTPS.
      */
-    public static function setVisitorCookie(string $visitorId, bool $secure): void
+    public static function setVisitorCookie(string $visitorId, bool $secure, int $days): void
     {
         if (headers_sent()) {
             return;
         }
         setcookie(self::VISITOR_COOKIE, $visitorId, [
-            'expires' => time() + self::COOKIE_LIFETIME,
+            'expires' => time() + $days * 86400,
             'path' => '/',
             'secure' => $secure,
             'httponly' => true,

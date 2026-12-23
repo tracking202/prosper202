@@ -320,6 +320,8 @@ $accountShownColumns = [
         ...\Prosper202\Consent\BannerSettings::SWITCH_COLUMNS,
         ...array_keys(\Prosper202\Consent\BannerSettings::TEXT_COLUMNS),
         \Prosper202\Consent\BannerSettings::POLICY_URL_COLUMN,
+        \Prosper202\Consent\Signals\SignalPolicy::COLUMN,
+        \Prosper202\Identity\VisitorCookieLifetime::COLUMN,
     ],
     'clickserver_api_key' => ['clickserver_api_key'],
     'p202_customer_api_key' => ['p202_customer_api_key'],
@@ -1202,8 +1204,19 @@ $consentValue = static function (string $column) use ($consentForm, $user_row, $
     if ($column === 'user_pref_consent_tools') {
         return $consentStored->readsTools ? '1' : '0';
     }
+    if ($column === \Prosper202\Consent\Signals\SignalPolicy::COLUMN) {
+        return \Prosper202\Consent\Signals\SignalPolicy::fromRow($user_row);
+    }
+    if ($column === \Prosper202\Identity\VisitorCookieLifetime::COLUMN) {
+        return (string) \Prosper202\Identity\VisitorCookieLifetime::fromStored($user_row[$column] ?? null);
+    }
     return (string) ($user_row[$column] ?? '');
 };
+$consentSignalChoices = [
+    'restricted' => 'For visitors I must ask: their yes or no decides',
+    'all' => 'For everyone: Europe opts in, US states opt out',
+    'off' => 'Off: clicks ignore consent cookies',
+];
 $consentBannerChoices = [
     '1' => 'On: ask visitors who must be asked',
     '0' => 'Off: my site asks with its own tool, or no one is asked',
@@ -1626,11 +1639,44 @@ echo p202_account_render_flashes($extraFlashes);
                                 <?php echo p202_account_field_error($consentErrors, 'user_consent_policy_url'); ?>
                             </div>
                         </div>
-                        <?php $consentWordingErrors = array_intersect_key($consentErrors, $consentLabels) !== []; ?>
+                        <?php $consentWordingErrors = array_intersect_key($consentErrors, $consentLabels + [
+                            'user_pref_consent_signals' => 1, 'user_pref_visitor_cookie_days' => 1,
+                        ]) !== []; ?>
                         <details class="p202-disclosure mb-3" data-p202-remember="account-consent-advanced"
                             <?php echo $consentWordingErrors ? ' open' : ''; ?>>
-                            <summary>Advanced <span class="p202-disclosure__hint">the banner's wording</span></summary>
+                            <summary>Advanced <span class="p202-disclosure__hint">consent cookies, cookie lifetime, the banner's wording</span></summary>
                             <div class="p202-disclosure__body">
+                                <div class="mb-3">
+                                    <label class="form-label" for="user_pref_consent_signals">Read consent cookies on clicks</label>
+                                    <select
+                                        class="form-select<?php
+                                        echo p202_account_invalid($consentErrors, 'user_pref_consent_signals'); ?>"
+                                        name="user_pref_consent_signals" id="user_pref_consent_signals">
+                                        <?php echo $renderOptions(
+                                            $consentSignalChoices,
+                                            $consentValue('user_pref_consent_signals')
+                                        ); ?>
+                                    </select>
+                                    <div class="form-text">
+                                        IAB TCF, GPP and US Privacy, where your tracking domain shares a parent
+                                        domain with your site. "For everyone" also asks every visitor who may be in
+                                        Europe first. Global Privacy Control always counts as a no.
+                                    </div>
+                                    <?php echo p202_account_field_error($consentErrors, 'user_pref_consent_signals'); ?>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label" for="user_pref_visitor_cookie_days">Visitor cookie lifetime, in days</label>
+                                    <input type="number" min="1" step="1"
+                                        max="<?php echo \Prosper202\Identity\VisitorCookieLifetime::MAX_DAYS; ?>"
+                                        class="form-control<?php
+                                        echo p202_account_invalid($consentErrors, 'user_pref_visitor_cookie_days'); ?>"
+                                        name="user_pref_visitor_cookie_days" id="user_pref_visitor_cookie_days"
+                                        value="<?php echo $e($consentValue('user_pref_visitor_cookie_days')); ?>">
+                                    <div class="form-text">
+                                        Starts again on each visit that may set it. 90 by default, at most 395 (13 months).
+                                    </div>
+                                    <?php echo p202_account_field_error($consentErrors, 'user_pref_visitor_cookie_days'); ?>
+                                </div>
                                 <?php foreach ($consentLabels as $consentColumn => $consentLabel) {
                                     [$consentDefault, $consentWidth] =
                                         \Prosper202\Consent\BannerSettings::TEXT_COLUMNS[$consentColumn];

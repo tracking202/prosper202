@@ -6244,7 +6244,8 @@ class UPGRADE
             // Reconcile schema changes for 1.9.83 here before recording the new version.
             $switches_ok = _upgrade_privacy_switches();
             $step_ok = _upgrade_measurement_tables([
-                // The privacy setting split by purpose (Prosper202\Http\PrivacySwitches).
+                // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
+                // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules).
                 \Prosper202\Database\Tables\UserTables::usersPref(),
             ]) && $switches_ok;
             if ($step_ok) {

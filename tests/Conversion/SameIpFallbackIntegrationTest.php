@@ -39,7 +39,7 @@ final class SameIpFallbackIntegrationTest extends TestCase
     private const VISITOR = '203.0.113.9';
 
     private const FUNCTIONS = [
-        'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
+        'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202WithConsentCookies', 'p202PrivacyInForce', 'trackingEnabled',
         'p202MayRecogniseVisitor', 'p202VisitorMayBeInEu',
         'p202InstallPrivacy', 'p202PrivacySwitches', 'p202AddressMasked', 'p202CookiesAllowed',
     ];

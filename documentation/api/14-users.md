@@ -202,6 +202,8 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_privacy_masking`, `user_pref_privacy_cookies`, `user_pref_privacy_consent` | `disabled`, `eu`, `all`, each for one purpose; one you do not send keeps its setting | Personal settings |
 | `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
 | `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
+| `user_pref_consent_signals` | `off`, `restricted`, `all`: what clicks do with a visitor's consent cookies (see [Consent cookies](../features/consent.md#consent-cookies-on-clicks)) | Personal settings |
+| `user_pref_visitor_cookie_days` | `1` to `395`: days the `p202vid` cookie lasts, `90` unless set | Personal settings |
 | `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
 | `user_consent_policy_url` | the privacy policy the banner links to: an `http://` or `https://` address of at most 255 characters, or `""` for no link | Personal settings |
 | `user_pref_same_ip_fallback` | `1` (a pixel that names no click credits your latest click from the visitor's IP address), `0` (it credits none); see [Same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below | Personal settings |

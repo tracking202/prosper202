@@ -85,7 +85,8 @@ final class ConsentBannerUpgradeIntegrationTest extends TestCase
         $present = array_column(self::columns(), 'COLUMN_NAME');
         // 1.9.83's columns too: no install has them without the consent ones.
         $drop = array_values(array_intersect(
-            [...self::consentColumns(), ...\Prosper202\Http\PrivacyPurpose::columns()],
+            [...self::consentColumns(), ...\Prosper202\Http\PrivacyPurpose::columns(),
+                'user_pref_consent_signals', 'user_pref_visitor_cookie_days'],
             $present
         ));
         if ($drop !== []) {

@@ -56,6 +56,8 @@ var prefFlags = []prefFlag{
 	{name: "user_pref_privacy_consent", desc: "Who is linked only after a yes, and never sent to destinations: disabled (nobody), eu or all", values: privacySettings},
 	{name: "user_pref_consent_banner", desc: "Landing pages show a consent banner to visitors the privacy mode holds back: 1 on, 0 off (they stay unlinked unless your own consent tool or p202.consent(true) says yes)", values: binaryValues},
 	{name: "user_pref_consent_tools", desc: "Landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool: 1 on, 0 off", values: binaryValues},
+	{name: "user_pref_consent_signals", desc: "Consent cookies (TCF, GPP, US Privacy) on clicks: restricted (for visitors who must be asked), all (everyone; Europe is asked first) or off", values: []string{"off", "restricted", "all"}},
+	{name: "user_pref_visitor_cookie_days", desc: "Days the p202vid visitor cookie lasts, 1 to 395 (90 unless set); each visit that may set it starts it again"},
 	{name: "user_consent_title", desc: "Consent banner title, at most 80 characters (\"\" the default wording)", clear: true},
 	{name: "user_consent_text", desc: "Consent banner text, at most 600 characters (\"\" the default wording)", clear: true},
 	{name: "user_consent_accept", desc: "Consent banner Accept button, at most 40 characters (\"\" the default)", clear: true},

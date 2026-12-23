@@ -188,6 +188,7 @@ $lpClickId = \Prosper202\Click\ClickId::parse(
 // from this link's query, under the setting of the page's account.
 if ($lpClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($vars) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
+    $vars = p202WithConsentCookies($vars);
     if (\Prosper202\Click\LandingPageVisitorClick::mayName($vars, $_SERVER, !p202CookiesAllowed([]))) {
         try {
             $lpClickId = \Prosper202\Click\LandingPageVisitorClick::find(

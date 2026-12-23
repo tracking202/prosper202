@@ -224,7 +224,9 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
             '$recognised=p202MayRecogniseVisitor($get,$campaignAllows);'
             . 'return\\Prosper202\\Identity\\ClickIdentity::fromRequest('
             . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
-            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!p202CookiesAllowed([]));',
+            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!p202CookiesAllowed([]),'
+            . '($GLOBALS[\'p202PrivacyRules\']??null)?->cookieDays'
+            . '??\Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS);',
             $identity
         );
     }

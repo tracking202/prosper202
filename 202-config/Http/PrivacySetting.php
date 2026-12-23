@@ -88,6 +88,24 @@ final class PrivacySetting
     /** switches(), but a failed read throws (forAccountOrFail()). */
     public static function switchesOrFail(Connection $conn, ?int $ownerId, bool $current = false): PrivacySwitches
     {
+        return self::rulesOrFail($conn, $ownerId, $current)->switches;
+    }
+
+    /** Every rule for an account's visitors, holding everyone back when they cannot be read. */
+    public static function rules(Connection $conn, ?int $ownerId): PrivacyRules
+    {
+        try {
+            return self::rulesOrFail($conn, $ownerId);
+        } catch (\Throwable $e) {
+            error_log('p202 privacy: user_pref_privacy could not be read (' . $e->getMessage() . '); holding back');
+
+            return PrivacyRules::unreadable();
+        }
+    }
+
+    /** rules(), but a failed read throws. */
+    public static function rulesOrFail(Connection $conn, ?int $ownerId, bool $current = false): PrivacyRules
+    {
         $ids = [self::INSTALL_USER_ID];
         if ($ownerId !== null && $ownerId > 0 && $ownerId !== self::INSTALL_USER_ID) {
             $ids[] = $ownerId;
@@ -102,7 +120,7 @@ final class PrivacySetting
         $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
         $rows = $conn->fetchAll($stmt);
 
-        $switches = PrivacySwitches::uniform(self::SETTINGS[0]);
+        $rules = [];
         foreach ($rows as $row) {
             foreach (['user_pref_privacy', ...PrivacyPurpose::columns()] as $column) {
                 $value = $row[$column] ?? null;
@@ -112,10 +130,11 @@ final class PrivacySetting
                 error_log('p202 privacy: user ' . (string) ($row['user_id'] ?? '?') . '\'s ' . $column . ' is '
                     . var_export($value, true) . ', not one of ' . implode(', ', self::SETTINGS) . '; holding back');
             }
-            $switches = $switches->with(PrivacySwitches::fromRow($row));
+            $rules[(int) $row['user_id']] = PrivacyRules::fromRow($row);
         }
+        $install = $rules[self::INSTALL_USER_ID] ?? PrivacyRules::unset();
 
-        return $switches;
+        return ($rules[end($ids)] ?? PrivacyRules::unset())->under($install);
     }
 
     /**

@@ -71,6 +71,38 @@ In order of precedence:
 A yes is kept in the visitor's browser for 13 months (395 days) and then
 asked again. A refusal is kept until the visitor changes it.
 
+## Consent cookies on clicks
+
+A tracking link has no page script to ask a consent tool. Where the tracking
+domain shares a parent domain with your site (`track.example.com` and
+`www.example.com`) and the tool stores its cookies for the parent domain, the
+click reads them:
+
+| Cookie | What counts |
+| --- | --- |
+| `euconsent-v2` (IAB TCF v2) | a yes is consent to purposes 1 and 7; anything else is a refusal |
+| `__gpp`, with `__gpp_sid` (IAB GPP) | the TCF section as above; a US section that opts out of sale, sharing or targeted advertising, or carries GPC, is a refusal |
+| `usprivacy`, `us_privacy` (US Privacy) | `Y` in the third place is a refusal |
+
+`user_pref_consent_signals` (Personal settings › Visitor consent › Advanced)
+says whose are read:
+
+- `restricted`: only visitors your *Ask for consent first* switch holds back.
+  Their yes lets them through as a yes on the page would, and their no is
+  recorded as a refusal. Nobody else is treated differently, so with that
+  switch disabled nothing changes.
+- `all`: everyone. A visitor who may be in Europe, or whose location is
+  unknown, is asked first whatever the switch says; a visitor elsewhere is
+  tracked until they opt out. An opt-out that cannot be read counts as one.
+- `off`: none.
+
+Until you choose, it is `restricted`, or `off` where *Use my consent tool's
+answer* is off. An upgrade never turns `all` on. When two cookies disagree,
+or a cookie and the link's own `p202_consent`, the refusal wins.
+
+GPP section versions read: `usnat` 1 to 3, and version 1 of each state
+section. A string of another version is not guessed at: it is never a yes.
+
 ## Changing a choice
 
 `p202.consentSettings()` opens the banner again. Any element marked

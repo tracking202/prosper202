@@ -17,7 +17,7 @@ use Api\V3\Support\StatementHelpers;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Http\PrivacySetting;
-use Prosper202\Http\PrivacySwitches;
+use Prosper202\Http\PrivacyRules;
 use Prosper202\Report\AccountZone;
 use Prosper202\User\ApiKeyStore;
 use Prosper202\User\CurrencyChange;
@@ -1033,7 +1033,7 @@ class UsersController
      */
     private function servedPreferences(array $row, int $userId): array
     {
-        $served = ServedPreferences::serve(PrivacySwitches::effective($row));
+        $served = ServedPreferences::serve(PrivacyRules::effective($row));
         $store = new IntegrationSecretStore(new Connection($this->db));
         foreach (ServedPreferences::SEALED as $name) {
             $served[$name] = ['stored' => $store->marker($userId, $name, time()) !== null];

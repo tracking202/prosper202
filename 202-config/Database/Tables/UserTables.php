@@ -99,6 +99,11 @@ final class UserTables
      * setting split by purpose, NULL following user_pref_privacy, which is
      * kept as the strictest of the three (Prosper202\Http\PrivacySwitches).
      *
+     * user_pref_consent_signals (1.9.83) is what the click path does with a
+     * visitor's consent cookies, NULL following user_pref_consent_tools
+     * (Prosper202\Consent\Signals\SignalPolicy); user_pref_visitor_cookie_days
+     * is how long p202vid lasts (Prosper202\Identity\VisitorCookieLifetime).
+     *
      * user_pref_same_ip_fallback's DEFAULT, off, is a new account's: an
      * account made from 1.9.79 on credits no conversion by address until it
      * turns the guess on (Prosper202\Conversion\SameIpFallback). The 1.9.78
@@ -162,6 +167,8 @@ final class UserTables
                 `user_pref_privacy_masking` varchar(8) DEFAULT NULL,
                 `user_pref_privacy_cookies` varchar(8) DEFAULT NULL,
                 `user_pref_privacy_consent` varchar(8) DEFAULT NULL,
+                `user_pref_consent_signals` varchar(10) DEFAULT NULL,
+                `user_pref_visitor_cookie_days` smallint(5) unsigned NOT NULL DEFAULT '90',
                 `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '1',
                 `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1',
                 `user_consent_title` varchar(80) NOT NULL DEFAULT '',

@@ -63,6 +63,12 @@ final class PrivacySwitches
         );
     }
 
+    /** These switches, asking at least every visitor who may be in Europe for consent first. */
+    public function askingEurope(): self
+    {
+        return $this->with(new self('disabled', 'disabled', 'eu'));
+    }
+
     public function of(PrivacyPurpose $purpose): string
     {
         return match ($purpose) {

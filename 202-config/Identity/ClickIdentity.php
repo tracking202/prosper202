@@ -49,6 +49,7 @@ final class ClickIdentity
          * switched off withholds the visitor's data, not the conversion.
          */
         public readonly bool $refused = false,
+        private readonly int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
     ) {
     }
 
@@ -75,7 +76,8 @@ final class ClickIdentity
         array $cookies,
         bool $campaignAllows,
         bool $mayMint = true,
-        bool $askFirst = false
+        bool $askFirst = false,
+        int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS
     ): self {
         if (!RequestSignals::consentGiven($get, $campaignAllows)) {
             return new self([], [], null, true, !RequestSignals::consentGiven($get));
@@ -90,7 +92,7 @@ final class ClickIdentity
             $signals[] = new IdentitySignal(SignalType::LANDING_PAGE, $lpid);
         }
 
-        return new self($signals, self::customerParams($get), $vid);
+        return new self($signals, self::customerParams($get), $vid, cookieDays: $cookieDays);
     }
 
     /**
@@ -206,7 +208,11 @@ final class ClickIdentity
     public function sendCookie(array $server): void
     {
         if ($this->cookieValue !== null) {
-            RequestSignals::setVisitorCookie($this->cookieValue, RequestSignals::requestIsHttps($server));
+            RequestSignals::setVisitorCookie(
+                $this->cookieValue,
+                RequestSignals::requestIsHttps($server),
+                $this->cookieDays
+            );
         }
     }
 

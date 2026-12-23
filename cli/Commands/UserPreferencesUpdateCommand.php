@@ -70,6 +70,19 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 'Landing pages take the answer of the page\'s IAB TCF v2 or Google Consent Mode tool: 1 on, 0 off'
             )
             ->addOption(
+                'user-pref-consent-signals',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Consent cookies (TCF, GPP, US Privacy) on clicks: restricted (for visitors who must be asked),'
+                . ' all (everyone; Europe is asked first) or off'
+            )
+            ->addOption(
+                'user-pref-visitor-cookie-days',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Days the p202vid visitor cookie lasts, 1 to 395 (90 unless set)'
+            )
+            ->addOption(
                 'user-consent-title',
                 null,
                 InputOption::VALUE_REQUIRED,
@@ -119,7 +132,7 @@ class UserPreferencesUpdateCommand extends BaseCommand
     {
         $body = $this->collectOptions($input, ['user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email', 'ipqs_api_key', 'user_pref_same_ip_fallback', 'user_pref_click_id_params',
             'user_pref_privacy', 'user_pref_privacy_masking', 'user_pref_privacy_cookies', 'user_pref_privacy_consent',
-            'user_pref_consent_banner', 'user_pref_consent_tools', 'user_consent_title', 'user_consent_text',
+            'user_pref_consent_banner', 'user_pref_consent_tools', 'user_pref_consent_signals', 'user_pref_visitor_cookie_days', 'user_consent_title', 'user_consent_text',
             'user_consent_accept', 'user_consent_reject', 'user_consent_link', 'user_consent_policy_url']);
         if (empty($body)) {
             $output->writeln('<error>Provide at least one preference to update</error>');

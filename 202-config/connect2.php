@@ -352,6 +352,7 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
     if ($owner <= 0) {
         error_log('p202 privacy: the click names no account (' . var_export($ownerId, true) . '); holding back');
         $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::uniform('all');
+        $GLOBALS['p202PrivacyRules'] = \Prosper202\Http\PrivacyRules::unreadable();
 
         return;
     }
@@ -360,13 +361,50 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
         if (!$db instanceof \mysqli) {
             error_log('p202 privacy: no database to read user ' . $owner . '\'s setting from; holding back');
             $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::uniform('all');
+            $GLOBALS['p202PrivacyRules'] = \Prosper202\Http\PrivacyRules::unreadable();
 
             return;
         }
         $conn = new \Prosper202\Database\Connection($db);
     }
-    $GLOBALS['p202PrivacyInForce'] = p202InstallPrivacy()->with(
-        \Prosper202\Http\PrivacySetting::switches($conn, $owner)
+    $rules = \Prosper202\Http\PrivacySetting::rules($conn, $owner);
+    $GLOBALS['p202PrivacyInForce'] = p202InstallPrivacy()->with($rules->switches);
+    $GLOBALS['p202PrivacyRules'] = $rules;
+    // From here on every consent reader takes this request's answer from
+    // p202_consent, the consent cookies' included.
+    $param = \Prosper202\Identity\RequestSignals::CONSENT_PARAM;
+    $sent = $GLOBALS['p202ConsentAsSent'] ??= array_intersect_key($_GET, [$param => true]);
+    if ($sent === []) {
+        unset($_GET[$param]); // an earlier owner's rules may have answered
+    } else {
+        $_GET[$param] = $sent[$param];
+    }
+    $_GET = p202WithConsentCookies($_GET);
+}
+
+/**
+ * $get with the answer the visitor's consent cookies give under the rules in
+ * force (SignalPolicy). For a copy of the query taken before
+ * p202ApplyOwnerPrivacy(), which does it to $_GET.
+ *
+ * @param array<array-key, mixed> $get
+ * @return array<array-key, mixed>
+ */
+function p202WithConsentCookies(array $get): array
+{
+    $rules = $GLOBALS['p202PrivacyRules'] ?? null;
+    if (!$rules instanceof \Prosper202\Http\PrivacyRules) {
+        return $get;
+    }
+
+    return \Prosper202\Consent\Signals\SignalPolicy::apply(
+        $get,
+        \Prosper202\Consent\Signals\ConsentSignals::fromCookies($_COOKIE),
+        $rules->signals,
+        static fn (): bool => p202PrivacySwitches()->holdsBack(
+            \Prosper202\Http\PrivacyPurpose::Consent,
+            p202VisitorMayBeInEu(...)
+        )
     );
 }
 
@@ -513,7 +551,8 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
         $recognised ? $_COOKIE : [],
         $campaignAllows,
         $mayMint && $recognised,
-        !p202CookiesAllowed([])
+        !p202CookiesAllowed([]),
+        ($GLOBALS['p202PrivacyRules'] ?? null)?->cookieDays ?? \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS
     );
 }
 

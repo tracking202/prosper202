@@ -32,6 +32,7 @@ final class OwnerPrivacyTest extends TestCase
         'p202StoredVisitorIp', 'p202ApplyOwnerPrivacy', 'p202PrivacyInForce', 'trackingEnabled',
         'p202MayRecogniseVisitor', 'p202ClickIdentity', 'p202ClickCookieJs', 'p202VisitorMayBeInEu',
         'p202DcsClickJs', 'p202InstallPrivacy', 'p202PrivacySwitches', 'p202AddressMasked', 'p202CookiesAllowed',
+        'p202WithConsentCookies',
     ];
 
     private const VISITOR = '203.0.113.77';
@@ -186,5 +187,88 @@ final class OwnerPrivacyTest extends TestCase
         self::assertFalse(trackingEnabled());
         p202ApplyOwnerPrivacy(1, $this->conn([1 => 'disabled']));
         self::assertTrue(trackingEnabled());
+    }
+
+    private const TCF_YES = 'CQvrpYAQvrpYAAfAAAENAAFgAMIAAAAAAAAAF5wAwABAAGAXmAAAAAAA.IAAA.YAAAAAAAAAAA';
+
+    /** Account 2 asks first and sets cookies after a yes; the visitor cannot be placed. */
+    private function connAsking(array $columns = []): Connection
+    {
+        return new Connection($this->capturingDb(['FROM 202_users_pref' => [
+            ['user_id' => 1, 'user_pref_privacy' => 'disabled'],
+            $columns + ['user_id' => 2, 'user_pref_privacy' => 'eu', 'user_pref_privacy_masking' => 'disabled',
+                'user_pref_privacy_cookies' => 'disabled', 'user_pref_privacy_consent' => 'eu'],
+        ]]));
+    }
+
+    public function testAConsentCookieAnswersForAVisitorWhoIsAskedFirst(): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        $_GET = ['t202id' => '7'];
+        p202ApplyOwnerPrivacy(2, $this->connAsking());
+        self::assertNull(p202ClickIdentity($_GET, true)->cookieValue, 'no answer: not linked');
+
+        $_COOKIE['euconsent-v2'] = self::TCF_YES;
+        p202ApplyOwnerPrivacy(2, $this->connAsking());
+        self::assertSame(['t202id' => '7', 'p202_consent' => '1'], $_GET);
+        self::assertSame(str_repeat('a', 32), p202ClickIdentity($_GET, true)->cookieValue);
+
+        p202ApplyOwnerPrivacy(2, $this->connAsking(['user_pref_consent_signals' => 'off']));
+        self::assertSame(['t202id' => '7'], $_GET, 'the answer an earlier owner\'s rules gave is taken back');
+
+        $_COOKIE['euconsent-v2'] = strtr(self::TCF_YES, ['AMIAAA' => 'AAAAAA']);
+        p202ApplyOwnerPrivacy(2, $this->connAsking());
+        self::assertSame('0', $_GET['p202_consent']);
+        self::assertTrue(p202ClickIdentity($_GET, true)->refused);
+
+        // An account that asks no one: restricted reads nothing for them, all does.
+        p202ApplyOwnerPrivacy(2, $this->conn([1 => 'disabled', 2 => 'disabled']));
+        self::assertSame(['t202id' => '7'], $_GET);
+        $all = ['user_pref_privacy' => 'disabled', 'user_pref_privacy_consent' => 'disabled', 'user_pref_consent_signals' => 'all'];
+        p202ApplyOwnerPrivacy(2, $this->connAsking($all));
+        self::assertSame('0', $_GET['p202_consent']);
+    }
+
+    public function testReadingCookiesForEveryoneAsksWhoeverMayBeInEurope(): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        $_GET = [];
+        $all = ['user_pref_privacy' => 'disabled', 'user_pref_privacy_consent' => 'disabled', 'user_pref_consent_signals' => 'all'];
+        p202ApplyOwnerPrivacy(2, $this->connAsking($all));
+        self::assertNull(p202ClickIdentity($_GET, true)->cookieValue, 'an address nobody can place, no cookie: asked first');
+        $_COOKIE['euconsent-v2'] = self::TCF_YES;
+        p202ApplyOwnerPrivacy(2, $this->connAsking($all));
+        self::assertNotNull(p202ClickIdentity($_GET, true)->cookieValue);
+        $_SERVER['HTTP_SEC_GPC'] = '1';
+        self::assertNull(p202ClickIdentity($_GET, true)->cookieValue, 'Global Privacy Control wins over a yes');
+    }
+
+    public function testTheRequestsOwnRefusalStandsOverACookiesYes(): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        $_GET = ['p202_consent' => '0'];
+        $_COOKIE['euconsent-v2'] = self::TCF_YES;
+        p202ApplyOwnerPrivacy(2, $this->connAsking());
+        self::assertSame('0', $_GET['p202_consent']);
+    }
+
+    public function testTheShorterCookieLifetimeApplies(): void
+    {
+        $_SESSION = ['privacy' => 'disabled'];
+        $lifetime = function (mixed $install, mixed $owner): int {
+            p202ApplyOwnerPrivacy(2, new Connection($this->capturingDb(['FROM 202_users_pref' => [
+                ['user_id' => 1, 'user_pref_privacy' => 'disabled', 'user_pref_visitor_cookie_days' => $install],
+                ['user_id' => 2, 'user_pref_privacy' => 'disabled', 'user_pref_visitor_cookie_days' => $owner],
+            ]])));
+            $identity = p202ClickIdentity([], true);
+
+            return (new \ReflectionProperty($identity, 'cookieDays'))->getValue($identity);
+        };
+        self::assertSame(30, $lifetime(90, '30'));
+        self::assertSame(90, $lifetime('90', 395));
+        self::assertSame(395, $lifetime(395, 395));
+        self::assertSame(90, $lifetime(395, 396), 'longer than 13 months is no setting');
+        self::assertSame(90, $lifetime(395, 0));
+        self::assertSame(90, $lifetime(null, null), 'before the upgrade the row has no such column');
     }
 }
