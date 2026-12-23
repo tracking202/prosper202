@@ -127,17 +127,7 @@ if (is_installed() == true) {
 // The first account is the install's owner: made by whoever set it up, not by
 // the first visitor.
 if (!InstallOwner::holds($_SESSION ?? [], ROOT_PATH)) {
-	if ($isAjax) {
-		install_json([
-			'success'   => false,
-			'retryable' => false,
-			'errors'    => [
-				'general' => '<div class="error">This install is waiting for its owner, and your session no longer shows that is you. <a href="' . get_absolute_url() . '202-config/claim.php">Claim it again</a>.</div>',
-			],
-		]);
-	}
-	header('Location: ' . get_absolute_url() . '202-config/claim.php');
-	exit;
+	install_send_to_claim($isAjax);
 }
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
@@ -242,7 +232,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			// gets an actionable message pointing at the manual fallbacks.
 			if ($e instanceof \Prosper202\Install\InstallProblem && $e->step === 'account') {
 				$retryable = false;
-				$error['general'] = '<div class="error">Prosper202 is already installed. <a href="' . get_absolute_url() . '202-login.php">Log in to continue</a>.</div>';
+				$error['general'] = '<div class="error">Prosper202 is already installed. <a href="'
+					. get_absolute_url() . '202-login.php">Log in to continue</a>.</div>';
 			} elseif (\Prosper202\User\InstallAccount::isTransient($e)) {
 				$retryable = true;
 				$error['general'] = '<div class="error">The database was briefly unavailable while creating your account. This is usually temporary — please try again.</div>';

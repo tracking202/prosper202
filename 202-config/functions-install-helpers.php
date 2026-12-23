@@ -307,3 +307,23 @@ if (!function_exists('render_install_success')) {
         <?php
     }
 }
+
+if (!function_exists('install_send_to_claim')) {
+    /** Whoever has not shown that the install is theirs is sent to do so; a posted form is told in its answer. */
+    function install_send_to_claim(bool $isAjax): never
+    {
+        $claim = get_absolute_url() . '202-config/claim.php';
+        if ($isAjax) {
+            install_json([
+                'success' => false,
+                'retryable' => false,
+                'errors' => [
+                    'general' => '<div class="error">This install is waiting for its owner, and your session no longer'
+                        . ' shows that is you. <a href="' . $claim . '">Claim it again</a>.</div>',
+                ],
+            ]);
+        }
+        header('Location: ' . $claim);
+        exit;
+    }
+}

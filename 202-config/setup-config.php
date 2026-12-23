@@ -89,8 +89,7 @@ $config_locked = p202_setup_config_locked(
 
 // A database is configured and nobody has an account: whoever set it up may
 // change it, not the first visitor, and the form below holds its password.
-$config_owner = $config_source === false
-	|| \Prosper202\Install\InstallOwner::holds($_SESSION ?? [], dirname(__DIR__));
+$config_owner = $config_source === false || \Prosper202\Install\InstallOwner::holds($_SESSION ?? [], dirname(__DIR__));
 
 if (isset($_GET['step'])) {
 	$step = $_GET['step'];
@@ -274,12 +273,11 @@ switch ($step) {
 		$dbhostro  = trim((string) ($_POST['dbhostro'] ?? ''));
 		$mchost  = trim((string) ($_POST['mchost'] ?? ''));
 
-		// The engine every way of installing shares: it tells "host/credentials
-		// wrong" from "database not created yet" and creates a missing one.
+		// Tells wrong credentials from a missing database, which it creates.
 		$target = new \Prosper202\Install\DatabaseTarget($dbhost, $dbname, $dbuser, $dbpass, $dbhostro, $mchost);
-		$database_problem = null;
 		try {
 			(new \Prosper202\Install\ExistingProvisioner())->apply($target);
+			$database_problem = null;
 		} catch (\Prosper202\Install\InstallProblem $e) {
 			$database_problem = $e;
 		}
@@ -319,11 +317,10 @@ switch ($step) {
 		");
 		}
 
-		// A first configuration never replaces one that appeared meanwhile.
-		if ($config_source === false) {
+		if ($config_source === false) { // never replaces one that appeared meanwhile
 			try {
-				(new \Prosper202\Install\ConfigFile(dirname(__DIR__)))
-					->create($target, \Prosper202\Install\WebUser::none());
+				$config_file = new \Prosper202\Install\ConfigFile(dirname(__DIR__));
+				$config_file->create($target, \Prosper202\Install\WebUser::none());
 				$written = true;
 			} catch (\Prosper202\Install\InstallProblem $e) {
 				error_log('Prosper202 install: ' . $e->getMessage());

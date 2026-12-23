@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
-require_once __DIR__ . '/../functions-setup-config.php';
-
 /**
  * An install's 202-config.php. create() never replaces one: the file is put
  * in place with link(), which fails when the name is taken, so two installs
@@ -18,6 +16,7 @@ final readonly class ConfigFile
 
     public function __construct(string $root)
     {
+        require_once __DIR__ . '/../functions-setup-config.php';
         $this->root = rtrim($root, '/');
         $this->path = $this->root . '/202-config.php';
     }
