@@ -11,6 +11,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Delivery\DeliveryLog;
 use Prosper202\Delivery\Outbox;
 use Prosper202\Delivery\RetryPolicy;
+use Prosper202\Notifications\OldSlackNotices;
 use Prosper202\Notifications\SlackNoticeQueue;
 use Prosper202\Notifications\SlackWebhook;
 
@@ -41,6 +42,9 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
     /** What the fake transport's answers ask to wait, and what it runs while a notice is being sent. */
     private ?string $retryAfter = null;
     private ?\Closure $onSend = null;
+    /** Whether an answer of 0 takes all the time the notice is given, and what an answer says. */
+    private bool $hangs = false;
+    private ?string $says = null;
 
     private int $now = self::NOW;
     private string $log = '';
@@ -100,13 +104,14 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
             [$run, $this->onSend] = [$this->onSend, null];
             $run === null || $run();
             $status = array_shift($this->answers) ?? 200;
+            $this->now += $this->hangs && $status === 0 ? $options[CURLOPT_TIMEOUT] : 0;
 
             return ['status' => $status, 'error' => $status === 0 ? 'Operation timed out' : null, 'retry_after' => $this->retryAfter,
-                'primary_ip' => null, 'location' => null, 'body' => $status === 404 ? 'no_service' : 'ok'];
+                'primary_ip' => null, 'location' => null, 'body' => $this->says ?? ($status === 404 ? 'no_service' : 'ok')];
         };
         $resolve = static fn (string $host): array => match ($host) {
             'hooks.slack.com' => ['93.184.216.34'],
-            'other.slack.example' => ['93.184.216.35'],
+            'other.slack.example', 'third.slack.example' => ['93.184.216.35'],
             default => [],
         };
 
@@ -188,6 +193,88 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
         self::assertSame('delivered', $this->stored($id)['status'] ?? null);
     }
 
+    /** One changed, and then removed, while a run is under way: no more of the run's notices go to the old one. */
+    public function testAWebhookChangedDuringARunGetsNoMoreOfIt(): void
+    {
+        $ids = array_map(fn (string $n): int => $this->queue()->queue(self::ACCOUNT, $n, 'payload={}'), ['a', 'b', 'c']);
+        $save = static fn (string $url) => self::q('UPDATE 202_users_pref SET user_slack_incoming_webhook = ' . self::str($url) . ' WHERE user_id = ' . self::ACCOUNT);
+        $this->onSend = function () use ($save): void {
+            $save(self::OTHER_HOOK);
+            $this->onSend = static fn () => $save('');
+        };
+
+        self::assertSame(['sent' => 2, 'failed' => 1, 'retrying' => 0], $this->queue()->sendDue(10));
+        self::assertSame([self::HOOK, self::OTHER_HOOK], array_column($this->sent, CURLOPT_URL));
+        self::assertSame(SlackNoticeQueue::NO_WEBHOOK, $this->stored($ids[2])['last_response_body'] ?? null);
+    }
+
+    /** An endpoint that repeats what it was sent, or where, tells the log nothing but its status. */
+    public function testTheLogNeverRepeatsWhatTheWebhookSaid(): void
+    {
+        $said = 'got {"text":"Buyer Smith"} at team path T0/B0/queue-secret-path';
+        $ids = [];
+        foreach ([500, 400] as $status) {
+            $ids[$status] = $this->queue()->queue(self::ACCOUNT, 'failed_login', 'payload={"text":"Buyer Smith"}');
+            [$this->answers, $this->says] = [[$status], $said];
+            $this->queue()->sendDue(10);
+        }
+        // As the old queue kept it.
+        self::row('202_slack_notices', ['user_id' => self::OTHER, 'notice' => 'failed_login', 'body' => 'payload={}', 'attempts' => 2,
+            'next_attempt_at' => self::NOW, 'created_at' => self::NOW, 'last_error' => 'the webhook answered 503: ' . $said]);
+        self::q("UPDATE 202_users_pref SET user_slack_incoming_webhook = 'https://nowhere.slack.example/x' WHERE user_id = " . self::OTHER);
+        $this->queue()->sendDue(10, []);
+        (new OldSlackNotices(new Connection(self::requireScratch())))->takeDue(self::NOW);
+
+        $rows = [...(new DeliveryLog(self::requireScratch()))->page(self::ACCOUNT, DeliveryLog::CHANNELS, null, 10)['rows'],
+            ...(new DeliveryLog(self::requireScratch()))->page(self::OTHER, DeliveryLog::CHANNELS, null, 10)['rows']];
+        self::q('UPDATE 202_users_pref SET user_slack_incoming_webhook = ' . self::str(self::OTHER_HOOK) . ' WHERE user_id = ' . self::OTHER);
+        self::assertSame(['the webhook answered 400', 'the webhook answered 500', 'the webhook answered 503'], array_column($rows, 'reason'));
+        self::assertStringContainsString('was not sent: the webhook answered 400', $this->logged());
+        foreach ([json_encode($rows, JSON_THROW_ON_ERROR), $this->logged(), (string) json_encode([$this->stored($ids[500])['last_response_body'] ?? '', $this->stored($ids[400])['last_response_body'] ?? ''])] as $text) {
+            self::assertDoesNotMatchRegularExpression('/Smith|secret-path|T0/', $text);
+        }
+    }
+
+    /** A run ends in its time, whatever hangs in it, and an account whose webhook hung waits behind the others. */
+    public function testWebhooksThatHangHoldNoRunPastItsTime(): void
+    {
+        $third = self::NONE;
+        self::q("UPDATE 202_users_pref SET user_slack_incoming_webhook = 'https://third.slack.example/x' WHERE user_id = $third");
+        try {
+            $this->hangs = true;
+            foreach ([self::ACCOUNT, self::OTHER, $third] as $user) {
+                $this->queue()->queue($user, 'a', 'payload={}');
+            }
+            $this->answers = [0, 0, 0];
+            $this->queue()->sendDue(10);
+            self::assertSame(self::NOW + 20, $this->now);
+            self::assertSame([10, 10], array_column($this->sent, CURLOPT_TIMEOUT), 'the third has no time left to be asked in');
+
+            $this->now = self::NOW + 90;
+            [$this->sent, $this->answers] = [[], [200, 0, 0]];
+            $this->queue()->sendDue(10);
+            self::assertSame(['https://third.slack.example/x', self::HOOK], array_slice(array_column($this->sent, CURLOPT_URL), 0, 2));
+            self::assertLessThanOrEqual(self::NOW + 110, $this->now);
+
+            // The try a webhook known to hang is owed is kept room for, and does not lengthen the run.
+            self::q("DELETE FROM 202_outbox WHERE channel = 'slack'");
+            self::q("DELETE FROM 202_delivery_receivers WHERE channel = 'slack'");
+            self::q("INSERT INTO 202_delivery_receivers SET channel = 'slack', receiver_id = " . self::OTHER . ', user_id = ' . self::OTHER
+                . ', standing = 2, tried_at = 1, failing_since = 1, failures = 1');
+            $this->now = self::NOW + 300;
+            foreach ([self::OTHER, self::ACCOUNT, $third] as $user) {
+                $this->queue()->queue($user, 'a', 'payload={}');
+            }
+            [$this->sent, $this->answers] = [[], [0, 0, 0]];
+            $this->queue()->sendDue(10);
+            self::assertSame([10, 6, 4], array_column($this->sent, CURLOPT_TIMEOUT));
+            self::assertSame(self::OTHER_HOOK, $this->sent[2][CURLOPT_URL]);
+            self::assertSame(self::NOW + 320, $this->now);
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_slack_incoming_webhook = '' WHERE user_id = $third");
+        }
+    }
+
     public function testANoticeThatGetsAnErrorIsRetriedByTheSharedRulesThenGivenUpOn(): void
     {
         $id = $this->queue()->queue(self::ACCOUNT, 'click_data_deleted', 'payload={}');
@@ -264,7 +351,19 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
         self::assertSame(['failed', SlackNoticeQueue::EXPIRED], [$this->stored($id)['status'] ?? null, $this->stored($id)['last_response_body'] ?? null]);
         self::assertStringContainsString('expired', $this->logged());
 
-        // Sent again on purpose it does go, though it is older than that.
+        // One tried again since is as old: it is not sent either.
+        $retried = $this->queue()->queue(self::ACCOUNT, 'failed_login', 'payload={}');
+        self::q('UPDATE 202_outbox SET attempts = 3, created_at = ' . self::NOW . " WHERE delivery_id = $retried");
+        self::assertSame(['sent' => 0, 'failed' => 1, 'retrying' => 0], $this->queue()->sendDue(10));
+        self::assertSame([], $this->sent);
+
+        // Sent again on purpose it does go, though it is older than that; and waits if a run does not reach it.
+        $first = $this->queue()->queue(self::ACCOUNT, 'b', 'payload={}');
+        self::q("UPDATE 202_outbox SET next_attempt_at = next_attempt_at - 1 WHERE delivery_id = $first");
+        self::assertNull((new DeliveryLog(self::requireScratch()))->replay(self::ACCOUNT, self::shown($retried), $this->now));
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $this->queue()->sendDue(1));
+        self::assertSame(['delivered', 'pending'], [$this->stored($first)['status'] ?? null, $this->stored($retried)['status'] ?? null]);
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $this->queue()->sendDue(10));
         self::assertNull((new DeliveryLog(self::requireScratch()))->replay(self::ACCOUNT, self::shown($id), $this->now));
         self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $this->queue()->sendDue(10));
     }
@@ -280,6 +379,7 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
             $this->stored($id)['last_response_body'] ?? null, (string) ($this->stored($id)['attempts'] ?? '')]);
         self::assertStringContainsString('notice for account ' . self::ACCOUNT . ' was not sent: ' . SlackNoticeQueue::NO_WEBHOOK, $this->logged());
         $shown = self::shown($id);
+        self::assertSame($this->now, $shown['first_failed_at']);
         self::assertFalse($shown['can_replay']);
         self::assertStringContainsString('no Slack webhook now', (string) $shown['replay_note']);
         self::assertStringContainsString('no Slack webhook now', (string) (new DeliveryLog(self::requireScratch()))->replay(self::ACCOUNT, $shown, $this->now));
@@ -299,6 +399,13 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
             'event_name' => 'x', 'message_id' => 'msg_' . bin2hex(random_bytes(8)), 'payload' => '{}'], self::NOW);
         self::q("UPDATE 202_outbox SET status = 'delivered' WHERE delivery_id = $webhook");
 
+        // Queued with them, and given up on a day later.
+        $later = $this->queue()->queue(self::ACCOUNT, 'd', 'payload={}');
+        $this->now += 86400;
+        $this->answers = [404];
+        $this->queue()->sendDue(10);
+        $this->now -= 86400;
+
         $this->now += SlackNoticeQueue::KEEP_SECONDS;
         $waiting = $this->queue()->queue(self::ACCOUNT, 'c', 'payload={}');
         $this->queue()->sendDue(10, []);
@@ -310,6 +417,7 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
         $this->queue()->sendDue(10);
         self::assertNull($this->stored($sent));
         self::assertNull($this->stored($failed));
+        self::assertNotNull($this->stored($later), 'thirty days from when it settled, not from when it was queued');
         self::assertNotNull($this->stored($waiting));
         self::assertSame(1, self::requireScratch()->query("SELECT 1 FROM 202_outbox WHERE delivery_id = $webhook")->num_rows, 'other channels keep theirs');
     }

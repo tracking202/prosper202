@@ -45,6 +45,8 @@ final class FailingReceiversDelayNoOtherIntegrationTest extends TestCase
     /** @var array<int, int> event => when it was queued, the healthy receiver's not yet delivered */
     private array $owed = [];
     private int $worst = 0;
+    /** How many of the first receivers the first account owns; the next is then the second's. 0: each its own account's. */
+    private int $ofFirst = 0;
     private int $arrived = 0;
     /** @var array<string, int> tries by receiver host */
     private array $tries = [];
@@ -131,7 +133,7 @@ final class FailingReceiversDelayNoOtherIntegrationTest extends TestCase
         $turns = new ReceiverTurns($this->conn, 'webhook', fn (): float => $this->time, $this->time + $seconds, $limit);
         $row = 0;
         $given = [1 => 0, 2 => 0, 3 => 0];
-        $rows = $turns->rows([1 => 1, 2 => 1, 3 => 1], static function (int $id, array $after, int $count) use (&$row): array {
+        $rows = $turns->rows(array_fill(1, 3, ['user_id' => 1, 'due' => 1]), static function (int $id, array $after, int $count) use (&$row): array {
             return array_map(static function () use (&$row, $id): array {
                 return ['turn_id' => ++$row, 'next_attempt_at' => 1, 'user_id' => 1, 'receiver' => $id];
             }, range(1, $count));
@@ -145,13 +147,165 @@ final class FailingReceiversDelayNoOtherIntegrationTest extends TestCase
         self::assertTrue($turns->leftMore());
     }
 
+    /**
+     * An account with many receivers that hang, new ones each, takes no other
+     * account's turn: what the other has due arrives in the next run, however
+     * many of the first's are still to be found hanging.
+     *
+     * @dataProvider queueNames
+     */
+    public function testOneAccountsHangingReceiversHoldUpNoOtherAccount(string $queue): void
+    {
+        $this->healthy = 'r9.example';
+        $this->ofFirst = 8;
+        $this->receivers($queue, 9);
+        $event = 0;
+        $this->queue($queue, self::START, 9, 1, $event);
+        $this->time = self::START + 1;
+        for ($run = 1; $this->arrived === 0 && $run < 12; $run++) {
+            $this->time = max($this->time, self::START + 60 * $run);
+            $this->runner($queue, 'hangs')();
+        }
+        self::assertLessThanOrEqual(2, $run - 1);
+        self::assertGreaterThanOrEqual(1, array_sum($this->tries) - 1, 'the first account had its turn');
+    }
+
+    /**
+     * Of what failed before, too, each account has its turn: one with a single
+     * receiver that is back does not wait for another's eight.
+     */
+    public function testTheFailingReceiversOfAnAccountShareItsTurn(): void
+    {
+        for ($receiver = 1; $receiver <= 9; $receiver++) {
+            $user = $receiver === 9 ? 2 : 1;
+            self::fixture("INSERT INTO 202_delivery_receivers SET channel = 'webhook', receiver_id = $receiver, user_id = $user,
+                standing = 2, tried_at = $receiver, failing_since = 1, failures = 1");
+        }
+        $tried = [];
+        for ($run = 0; $run < 4; $run++) {
+            $this->time += 60;
+            $tried[] = $this->given(array_fill(1, 8, 1) + [9 => 2], 15, 15)[0];
+        }
+        self::assertSame([1, 9, 2, 9], $tried);
+    }
+
+    /**
+     * An account whose receiver began to hang waits behind the others that
+     * have work, for a few runs and not for good.
+     */
+    public function testAnAccountThatHungLatelyIsLastOnlyForAWhile(): void
+    {
+        self::fixture("INSERT INTO 202_delivery_receivers SET channel = 'webhook', receiver_id = 7, user_id = 1,
+            standing = 2, tried_at = " . self::START . ', failing_since = ' . self::START . ', failures = 1');
+        $busy = array_fill(0, 10, 2);
+        $this->time = self::START + ReceiverTurns::HUNG_LATELY - 20;
+        self::assertSame($busy, $this->given([1 => 1, 2 => 2], 10, 1));
+        $this->time = self::START + ReceiverTurns::HUNG_LATELY;
+        self::assertSame([1, 2, 1, 2, 1, 2, 1, 2, 1, 2], $this->given([1 => 1, 2 => 2], 10, 1), 'then each account has half');
+    }
+
+    /** The accounts share the time, not their receivers: one with three gets no more of it than one with one. */
+    public function testTheRunIsSharedByAccount(): void
+    {
+        self::assertSame([1, 4, 2, 4, 3, 4, 1, 4], $this->given([1 => 1, 2 => 1, 3 => 1, 4 => 2], 8, 1));
+    }
+
+    /**
+     * A hard run ends when it should, whatever hangs in it: each send is given
+     * no more than what is left, and what failed before still has its try.
+     */
+    public function testAHardRunEndsInTime(): void
+    {
+        foreach ([2 => 1, 3 => 2] as $receiver => $standing) {
+            self::fixture("INSERT INTO 202_delivery_receivers SET channel = 'webhook', receiver_id = $receiver, user_id = $receiver,
+                standing = $standing, tried_at = 5, failing_since = 5, failures = 1");
+        }
+        $owners = [1 => 1, 2 => 2, 3 => 3];
+        // A new receiver hangs: 15 seconds less a fifth for each of the two behind it.
+        self::assertSame([[1, 9], [2, 3], [3, 3]], $this->hardRun($owners, 15, 15));
+        self::assertSame(self::START + 15.0, $this->time);
+        // A busy one that answers in a second: the others' shares are kept.
+        self::fixture('DELETE FROM 202_delivery_receivers WHERE receiver_id = 1');
+        self::fixture('UPDATE 202_delivery_receivers SET standing = receiver_id - 1');
+        $this->time = self::START + 1000.0;
+        $busy = $this->hardRun($owners, 15, 15, [1 => 1.0]);
+        self::assertSame([1, 1, 1, 1, 1, 1, 1, 1, 2, 3], array_column($busy, 0));
+        self::assertSame([9, 8, 7, 6, 5, 4, 3, 2, 4, 3], array_column($busy, 1), 'and none begins with less than a good one takes');
+        self::assertLessThanOrEqual(self::START + 1015.0, $this->time);
+        // With no one behind it a send has all it may take, and not more.
+        $this->time = self::START + 2000.0;
+        self::assertSame([[1, 10]], $this->hardRun([1 => 1], 15, 10, [1 => 14.0]));
+    }
+
+    /**
+     * The receivers a run of $seconds gives a row to, in order, when each send
+     * takes $takes and those with a standing go on failing.
+     *
+     * @param array<int, int> $owners receiver => account
+     * @return list<int>
+     */
+    private function given(array $owners, int $seconds, float $takes): array
+    {
+        $turns = new ReceiverTurns($this->conn, 'webhook', fn (): float => $this->time, $this->time + $seconds, extraSeconds: 0);
+        $given = [];
+        foreach ($this->endless($turns, $owners) as $row) {
+            $given[] = $row['receiver'];
+            $this->time += $takes;
+            $turns->tried($takes < ReceiverTurns::SLOW_SECONDS);
+        }
+
+        return $given;
+    }
+
+    /**
+     * @param array<int, int> $owners receiver => account
+     * @param array<int, float> $answers what a receiver takes to answer; one not named hangs for as long as it is given
+     * @return list<array{int, int}> each receiver given a row, and the seconds for it
+     */
+    private function hardRun(array $owners, int $seconds, int $most, array $answers = []): array
+    {
+        $turns = new ReceiverTurns($this->conn, 'webhook', fn (): float => $this->time, $this->time + $seconds, hard: true);
+        $given = [];
+        foreach ($this->endless($turns, $owners) as $row) {
+            $timeout = $turns->seconds($most);
+            $given[] = [$row['receiver'], $timeout];
+            $answer = $answers[$row['receiver']] ?? INF;
+            $this->time += min($answer, $timeout);
+            $turns->tried($answer <= $timeout);
+            $answer <= $timeout || $turns->rest();
+        }
+
+        return $given;
+    }
+
+    /**
+     * @param array<int, int> $owners receiver => account
+     * @return \Generator<int, array<string, mixed>>
+     */
+    private function endless(ReceiverTurns $turns, array $owners): \Generator
+    {
+        $row = 0;
+
+        return $turns->rows(
+            array_map(static fn (int $user): array => ['user_id' => $user, 'due' => 1], $owners),
+            static function (int $id, array $after, int $count) use (&$row): array {
+                $found = [];
+                for ($i = 0; $i < $count; $i++) {
+                    $found[] = ['turn_id' => ++$row, 'next_attempt_at' => 1, 'receiver' => $id];
+                }
+
+                return $found;
+            }
+        );
+    }
+
     /** A row its own send queued again waits for the next run, and one queued behind it does not. */
     public function testARowIsGivenOnceARun(): void
     {
         $turns = new ReceiverTurns($this->conn, 'webhook', fn (): float => $this->time, $this->time + 10);
         $due = [7 => 1, 8 => 1];
         $given = [];
-        $rows = $turns->rows([1 => 1], static function (int $id, array $after, int $count) use (&$due): array {
+        $rows = $turns->rows([1 => ['user_id' => 1, 'due' => 1]], static function (int $id, array $after, int $count) use (&$due): array {
             $found = [];
             foreach ($due as $turn => $at) {
                 if ([$at, $turn] > $after) {
@@ -251,16 +405,22 @@ final class FailingReceiversDelayNoOtherIntegrationTest extends TestCase
         return array_sum(array_map(static fn (array $row): int => (int) $row['Value'], $rows));
     }
 
+    private function owner(int $receiver): int
+    {
+        return $this->ofFirst === 0 ? $receiver : ($receiver <= $this->ofFirst ? 1 : 2);
+    }
+
     private function receivers(string $queue, int $count): void
     {
         for ($i = 1; $i <= $count; $i++) {
+            $user = $this->owner($i);
             $host = "r$i.example";
             if ($queue === 'webhooks') {
-                self::fixture("INSERT INTO 202_ltv_webhooks SET webhook_id = $i, user_id = $i, webhook_url = 'https://$host/in', webhook_secret = 's',
+                self::fixture("INSERT INTO 202_ltv_webhooks SET webhook_id = $i, user_id = $user, webhook_url = 'https://$host/in', webhook_secret = 's',
                     subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
             } elseif ($queue === 'destinations') {
                 (new DestinationStore($this->conn, ['stub' => $this->platform()]))
-                    ->create($i, 'stub', $host, ['host' => $host], ['key' => 'k'], self::START);
+                    ->create($user, 'stub', $host, ['host' => $host], ['key' => 'k'], self::START);
             }
         }
     }
@@ -270,17 +430,18 @@ final class FailingReceiversDelayNoOtherIntegrationTest extends TestCase
     {
         $clicks = $conversions = $rows = [];
         for ($i = 1; $i <= $healthy; $i++) {
+            $user = $this->owner($i);
             for ($n = 0; $n < ($i === $healthy ? 1 : $rate); $n++) {
                 $id = ++$event;
                 if ($i === $healthy) {
                     $this->owed[$id] = $at;
                 }
-                $conversions[] = "($id, $id, 30, $i, 4, 1, $at, 'api', 'tx:$id', 1, 'click_id', 'USD')";
-                $clicks[] = "($id, $i, 30, 70, $at)";
+                $conversions[] = "($id, $id, 30, $user, 4, 1, $at, 'api', 'tx:$id', 1, 'click_id', 'USD')";
+                $clicks[] = "($id, $user, 30, 70, $at)";
                 $rows[] = match ($queue) {
-                    'webhooks' => "('webhook', $i, $i, 'revenue.recorded', UUID(), '$id', 'pending', $at, $at, $at)",
-                    'postbacks' => "($i, $id, $i, 'reached', 'pending', 'https://r$i.example/p?e=$id', $at, $at)",
-                    'destinations' => "($i, $i, $id, 'conversion', 'pending', $at, $at)",
+                    'webhooks' => "('webhook', $i, $user, 'revenue.recorded', UUID(), '$id', 'pending', $at, $at, $at)",
+                    'postbacks' => "($user, $id, $i, 'reached', 'pending', 'https://r$i.example/p?e=$id', $at, $at)",
+                    'destinations' => "($user, $i, $id, 'conversion', 'pending', $at, $at)",
                 };
             }
         }

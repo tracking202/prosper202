@@ -677,19 +677,19 @@ final class MysqlWebhookRepository
      * webhook, however many wait: none is due before it was queued, and the
      * order names the whole index, or MySQL reads every one of them.
      *
-     * @return array<int, int> webhook id => unix seconds
+     * @return array<int, array{user_id: int, due: int}> by webhook id
      */
     public function waitingSince(int $now): array
     {
         $stmt = $this->conn->prepareWrite(
-            "SELECT w.webhook_id, (SELECT d.next_attempt_at FROM 202_outbox d FORCE INDEX (endpoint_due)
+            "SELECT w.webhook_id, w.user_id, (SELECT d.next_attempt_at FROM 202_outbox d FORCE INDEX (endpoint_due)
                  WHERE d.channel = 'webhook' AND d.endpoint_id = w.webhook_id AND d.user_id = w.user_id AND d.status = 'pending'
                    AND d.next_attempt_at >= ? ORDER BY d.channel, d.endpoint_id, d.status, d.next_attempt_at LIMIT 1) AS due
              FROM 202_ltv_webhooks w"
         );
         $this->conn->bind($stmt, 'i', [$now - WebhookDispatcher::MAX_AGE_SECONDS]);
 
-        return ReceiverTurns::due(array_column($this->conn->fetchAll($stmt), 'due', 'webhook_id'), $now);
+        return ReceiverTurns::due($this->conn->fetchAll($stmt), 'webhook_id', $now);
     }
 
     /**

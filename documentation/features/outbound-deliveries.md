@@ -33,9 +33,12 @@ To see how each receiver is doing instead of each delivery, open
   its events are still queued and held for 7 days, and reviving it sends them.
   LTV Settings and `p202 ltv webhooks list` say why it is off (`status_reason`).
 - Receivers take turns. One that does not answer, or answers errors, is sent to
-  after the ones that work, and still tried regularly, so it delays no other.
+  after the ones that work, and still tried regularly. Accounts take turns too:
+  one whose receiver just stopped answering waits behind the others.
 - What still fails stays `failed` with the last answer until you send it
-  again. Status `withheld` was never sent (consent, privacy, or a traffic
+  again. For Slack notices and exports that is the status and this server's own
+  words (or the word Slack refuses with, such as `no_service`): the rest of an
+  answer can repeat the notice or the webhook's address, so it is not kept. Status `withheld` was never sent (consent, privacy, or a traffic
   source with no correction URL), and `cancelled` was overtaken.
 - A Slack notice or an export that still waits after 7 days is failed, not sent.
 - A failed delivery says when it first failed (`first_failed_at`; webhooks,

@@ -108,8 +108,8 @@ final class SlackNoticeQueue
     }
 
     /**
-     * Send the notices that are due, at most $limit of them and for about
-     * $seconds; with $ids, only those. A host that gave no answer is not
+     * Send the notices that are due, at most $limit of them and for $seconds
+     * at most; with $ids, only those. A host that gave no answer is not
      * asked again in the same run.
      *
      * @param list<int>|null $ids
@@ -131,20 +131,16 @@ final class SlackNoticeQueue
                 $took = $this->old->takeDue($now);
             } while ($took === OldSlackNotices::ROWS && ($this->clock)() < $stopAt - $seconds / 2);
         }
-        $turns = new ReceiverTurns($this->conn, Outbox::SLACK, $this->clock, $stopAt, $limit, $seconds / $limit, 0);
+        $turns = new ReceiverTurns($this->conn, Outbox::SLACK, $this->clock, $stopAt, $limit, $seconds / $limit, hard: true);
         /** @var array<string, true> $unanswered */
         $unanswered = [];
-        /** @var array<int, string|null> $webhooks */
-        $webhooks = [];
         $page = fn (int $accountId, array $after, int $rows): array => $this->due($accountId, $now, $after, $rows, $ids);
 
         foreach ($turns->rows($this->waiting($now, $ids), $page) as $row) {
             $id = (int) $row['delivery_id'];
             $accountId = (int) $row['user_id'];
-            if (!array_key_exists($accountId, $webhooks)) {
-                $webhooks[$accountId] = SlackWebhook::ofAccount($this->conn, $accountId);
-            }
-            $url = $webhooks[$accountId];
+            // Read for each notice: one changed or removed while the run goes on gets no more of them.
+            $url = SlackWebhook::ofAccount($this->conn, $accountId);
             $origin = $url === null ? '' : PostbackSender::origin($url);
             if (isset($unanswered[$origin])) {
                 $turns->rest(true);
@@ -160,7 +156,7 @@ final class SlackNoticeQueue
                 $out['failed']++;
                 continue;
             }
-            $result = $this->webhook->deliver($url, (string) $row['payload'], self::SEND_TIMEOUT);
+            $result = $this->webhook->deliver($url, (string) $row['payload'], $turns->seconds(self::SEND_TIMEOUT));
             $turns->tried($result->isDelivered());
             if ($result->isDelivered()) {
                 $this->outbox->delivered($accountId, $id, $result->status, '', $this->now());
@@ -201,24 +197,24 @@ final class SlackNoticeQueue
      * account, or the named notices'.
      *
      * @param non-empty-list<int>|null $ids
-     * @return array<int, int>
+     * @return array<int, array{user_id: int, due: int}>
      */
     private function waiting(int $now, ?array $ids): array
     {
         if ($ids !== null) {
-            $stmt = $this->conn->prepareWrite("SELECT endpoint_id, MIN(next_attempt_at) AS due FROM 202_outbox
-                WHERE channel = 'slack' AND status = 'pending' AND delivery_id IN (" . self::marks($ids) . ') GROUP BY endpoint_id');
+            $stmt = $this->conn->prepareWrite("SELECT user_id, MIN(next_attempt_at) AS due FROM 202_outbox
+                WHERE channel = 'slack' AND status = 'pending' AND delivery_id IN (" . self::marks($ids) . ') GROUP BY user_id');
             $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
         } else {
             // The order names the whole index, or MySQL reads every notice that waits.
-            $stmt = $this->conn->prepareWrite("SELECT u.user_id AS endpoint_id, (SELECT d.next_attempt_at FROM 202_outbox d FORCE INDEX (endpoint_due)
+            $stmt = $this->conn->prepareWrite("SELECT u.user_id, (SELECT d.next_attempt_at FROM 202_outbox d FORCE INDEX (endpoint_due)
                     WHERE d.channel = 'slack' AND d.endpoint_id = u.user_id AND d.user_id = u.user_id AND d.status = 'pending'
                       AND d.next_attempt_at >= ? ORDER BY d.channel, d.endpoint_id, d.status, d.next_attempt_at LIMIT 1) AS due
                 FROM 202_users u");
             $this->conn->bind($stmt, 'i', [$now - RetryPolicy::MAX_AGE_SECONDS]);
         }
 
-        return ReceiverTurns::due(array_column($this->conn->fetchAll($stmt), 'due', 'endpoint_id'), $now);
+        return ReceiverTurns::due($this->conn->fetchAll($stmt), 'user_id', $now);
     }
 
     /**

@@ -6,7 +6,6 @@ namespace Prosper202\Attribution;
 
 use Prosper202\Database\Connection;
 use Prosper202\Delivery\Outbox;
-use Prosper202\Delivery\ReceiverTurns;
 
 /**
  * Rows of 202_attribution_exports: one export job each.
@@ -21,6 +20,9 @@ use Prosper202\Delivery\ReceiverTurns;
 final class ExportStore
 {
     public const STATUSES = ['pending', 'running', 'completed', 'failed'];
+
+    /** last_error of a job whose every run stopped without ending it. */
+    public const STOPPED = 'The run that took this export stopped before finishing, too many times.';
 
     private const COLUMNS = 'export_id, user_id, model_id, compare_model_id, group_by, range_start, range_end, status,
         file_path, rows_exported, webhook_url, webhook_secret, webhook_status_code, attempts, last_error,
@@ -113,7 +115,9 @@ final class ExportStore
 
     /**
      * Jobs left `running` by a runner that died: back to pending while they
-     * have attempts left, failed after that. Returns how many were touched.
+     * have attempts left, failed after that; one whose file is written is
+     * then sent (ExportDeliveries::takeFailedJobs()). Returns how many were
+     * touched.
      */
     public function reclaimStale(int $now, int $staleAfter, int $maxAttempts): int
     {
@@ -121,11 +125,11 @@ final class ExportStore
         $stmt = $this->conn->prepareWrite(
             "UPDATE 202_attribution_exports
              SET status = IF(attempts >= ?, 'failed', 'pending'),
-                 last_error = IF(attempts >= ?, 'The run that took this export stopped before finishing, too many times.', 'The run that took this export stopped before finishing; it will be tried again.'),
+                 last_error = IF(attempts >= ?, ?, 'The run that took this export stopped before finishing; it will be tried again.'),
                  queued_at = ?, updated_at = ?
              WHERE status = 'running' AND started_at < ?"
         );
-        $this->conn->bind($stmt, 'iiiii', [$maxAttempts, $maxAttempts, $now, $now, $cutoff]);
+        $this->conn->bind($stmt, 'iisiii', [$maxAttempts, $maxAttempts, self::STOPPED, $now, $now, $cutoff]);
 
         return $this->conn->executeUpdate($stmt);
     }
@@ -256,7 +260,6 @@ final class ExportStore
                 throw $e;
             }
         }
-        ReceiverTurns::forget($this->conn, Outbox::EXPORT, $userId, $exportId);
     }
 
     /**

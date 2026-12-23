@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Delivery;
 
-use Prosper202\Attribution\ExportDeliveries;
 use Prosper202\Attribution\ExportFiles;
-use Prosper202\Attribution\ExportStore;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
@@ -213,14 +211,8 @@ final class DeliveryLog
         }
         if ($row['channel'] === self::SLACK || $row['channel'] === self::EXPORT) {
             $why = $row['replay_note'] ?? null;
-            if ($row['channel'] === self::EXPORT) {
-                // Asked of the disk: it may be back.
-                $export = (new ExportStore($this->conn))->row($userId, $endpoint);
-                $why = $export === null ? 'its export was deleted'
-                    : ((new ExportFiles())->isThere((string) $export['file_path']) ? null : self::NO_FILE);
-            }
 
-            return $why ?? ((new Outbox($this->conn))->replay($userId, $row['channel'], $id, $now) ? null : 'its status changed; read the log again');
+            return $why ?? ($row['endpoint'] === null ? 'its export was deleted' : null) ?? ((new Outbox($this->conn))->replay($userId, $row['channel'], $id, $now) ? null : 'its status changed; read the log again');
         }
         $webhook = (new MysqlWebhookRepository($this->conn))->get($userId, $endpoint)['status'] ?? null;
         if ($webhook !== 'active') {
@@ -277,7 +269,7 @@ final class DeliveryLog
                 WHERE d.channel = 'slack' AND d.user_id = ?", 'd.delivery_id'],
             self::EXPORT => ["SELECT d.delivery_id, d.endpoint_id, d.event_name AS event, NULL AS conversion_id, d.status, d.attempts,
                     d.next_attempt_at, d.last_status_code, d.last_response_body AS reason, d.created_at,
-                    IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, d.first_failed_at, e.webhook_url AS endpoint, NULL AS last_try, 1 AS live
+                    IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, d.first_failed_at, e.webhook_url AS endpoint, e.file_path, NULL AS last_try, 1 AS live
                 FROM 202_outbox d $index LEFT JOIN 202_attribution_exports e ON e.export_id = d.endpoint_id AND e.user_id = d.user_id
                 WHERE d.channel = 'export' AND d.user_id = ?", 'd.delivery_id'],
             self::POSTBACK => ["SELECT d.notification_id AS delivery_id, d.pixel_id AS endpoint_id, d.kind AS event, d.conv_id AS conversion_id,
@@ -368,7 +360,8 @@ final class DeliveryLog
         $note = match (true) {
             $replayable && $off !== null => self::reviveFirst($off, (int) $row['endpoint_id']),
             $channel === self::SLACK && $status === 'failed' && $endpoint === null => self::NO_SLACK,
-            $replayable && $channel === self::EXPORT && str_starts_with((string) $row['reason'], ExportDeliveries::FILE_GONE) => self::NO_FILE,
+            // Asked of the disk: a file can go, or come back, after the delivery failed.
+            $replayable && $channel === self::EXPORT && !(new ExportFiles())->isThere((string) $row['file_path']) => self::NO_FILE,
             default => null,
         };
 

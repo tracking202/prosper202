@@ -69,7 +69,7 @@ final class SlackWebhookDeliverTest extends TestCase
                 ['status' => 400, 'body' => 'bad https://hooks.slack.com' . self::SECRET],
                 PostbackResult::REFUSED,
                 400,
-                'bad https://hooks.slack.com/…',
+                'the webhook answered 400',
             ],
             'landed elsewhere' => [['primary_ip' => '10.9.9.9'], PostbackResult::REFUSED, null, 'went to 10.9.9.9'],
         ];
@@ -91,6 +91,7 @@ final class SlackWebhookDeliverTest extends TestCase
         self::assertSame($status, $result->status);
         self::assertStringContainsString($why, $result->reason);
         self::assertStringNotContainsString('deliverSecretPath', $result->reason);
+        self::assertStringNotContainsString('bad https', $result->reason, 'nothing of the answer but a word Slack refuses in');
         self::assertSame(10, $this->sent[0][CURLOPT_TIMEOUT]);
         self::assertSame(
             $outcome === PostbackResult::DELIVERED ? null : $result->reason,

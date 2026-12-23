@@ -72,7 +72,7 @@ final class OldSlackNotices
                     'next_attempt_at' => (int) $row['next_attempt_at'],
                     // Its first try was within the minute it was queued.
                     'first_failed_at' => $row['last_error'] === null ? 0 : $created,
-                    'last_status_code' => null, 'last_response_body' => $row['last_error'],
+                    'last_status_code' => null, 'last_response_body' => $row['last_error'] === null ? null : SlackWebhook::answered((string) $row['last_error']),
                     'created_at' => $created, 'updated_at' => $now,
                 ]);
                 $stmt = $this->conn->prepareWrite('DELETE FROM 202_slack_notices WHERE notice_id = ? AND user_id = ?');

@@ -34556,7 +34556,7 @@ components:
         max_attempts: {type: integer}
         next_attempt_at: {type: integer, nullable: true, description: "Unix time, while it is pending"}
         last_status_code: {type: integer, nullable: true}
-        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed"}
+        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed. For `slack` and `export` an answer is its status alone (and the word Slack refuses with), never the receiver's text"}
         created_at: {type: integer}
         first_failed_at: {type: integer, nullable: true, description: "Unix time of its first failed try, kept through retries and replays; null when none failed, or for a channel that does not keep it (`postback`, `destination`)"}
         settled_at: {type: integer, nullable: true}

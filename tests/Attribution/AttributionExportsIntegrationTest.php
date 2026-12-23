@@ -9,6 +9,7 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionReports;
+use Prosper202\Attribution\ExportDeliveries;
 use Prosper202\Attribution\ExportFiles;
 use Prosper202\Attribution\ExportRunner;
 use Prosper202\Attribution\ExportStore;
@@ -66,11 +67,18 @@ final class AttributionExportsIntegrationTest extends TestCase
     {
         $guard = new WebhookGuard(fn (string $host): array => $host === 'flaky.example.com'
             ? (array_shift($this->flaky) ?? [])
-            : (['hooks.example.com' => ['93.184.216.34'], 'rebind.example.com' => ['10.0.0.9']][$host] ?? []), '');
+            : (['hooks.example.com' => ['93.184.216.34'], 'rebind.example.com' => ['10.0.0.9']][$host]
+                ?? (str_starts_with($host, 'hang') ? ['93.184.216.34'] : [])), '');
         $sender = new WebhookSender($guard, function (array $options): array {
             $this->deliveries[] = ['options' => $options];
             if ($this->onDeliver !== null) {
                 ($this->onDeliver)();
+            }
+            if (str_starts_with((string) parse_url((string) $options[CURLOPT_URL], PHP_URL_HOST), 'hang')) {
+                // It takes all the time it is given.
+                $this->now += $options[CURLOPT_TIMEOUT];
+
+                return ['status' => 0, 'error' => 'Operation timed out', 'primary_ip' => null, 'location' => null, 'body' => ''];
             }
             $answer = array_shift($this->answers) ?? ['status' => 200];
 
@@ -120,6 +128,24 @@ final class AttributionExportsIntegrationTest extends TestCase
             $d['options'][CURLOPT_HTTPHEADER],
             static fn (string $h): bool => str_starts_with(strtolower($h), strtolower($name) . ':')
         ))[0] ?? '', $this->deliveries);
+    }
+
+    /** An export of the account's whose file is written and queued for this URL. */
+    private function fileFor(int $user, string $url): int
+    {
+        $store = new ExportStore($this->conn);
+        $id = $store->insert($user, $this->defaultModelId(), null, 'campaign', $this->now - 86400, $this->now, $url, 'secretsecretsecret', $this->now);
+        self::$db->query("UPDATE 202_attribution_exports SET status = 'completed', file_path = '"
+            . (new ExportFiles(self::$dir))->write($user, $id, "file,of,$id\n") . "' WHERE export_id = $id");
+        ExportDeliveries::queue($this->conn, self::row($id), $this->now);
+
+        return $id;
+    }
+
+    /** @return list<string> the host of each delivery */
+    private function hosts(): array
+    {
+        return array_map(static fn (array $d): string => (string) parse_url((string) $d['options'][CURLOPT_URL], PHP_URL_HOST), $this->deliveries);
     }
 
     /** A job as 1.9.81 left it: its file written, its webhook not having taken it. */
@@ -288,6 +314,11 @@ final class AttributionExportsIntegrationTest extends TestCase
         $shown = $this->api()->getExport($id)['data']['webhook_delivery'];
         self::assertSame(['failed', false], [$shown['status'], $shown['can_replay']]);
         self::assertStringContainsString("the export's file is gone from this server", $shown['reason']);
+        $new = $this->fileFor(1, 'https://hooks.example.com/in');
+        unlink(self::$dir . '/' . self::row($new)['file_path']);
+        $this->runner()->run(10);
+        self::assertSame(['failed', 0, $this->now], array_values(array_intersect_key(
+            $this->api()->getExport($new)['data']['webhook_delivery'], ['status' => 1, 'attempts' => 1, 'first_failed_at' => 1])), 'its first failure, and no try');
         self::assertStringContainsString('make the export again', $shown['replay_note']);
         try {
             $this->api()->retryExport($id);
@@ -306,10 +337,23 @@ final class AttributionExportsIntegrationTest extends TestCase
         $id = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
         $this->answers = [['status' => 400]];
         self::assertSame(1, $this->runner()->run(10)['undelivered']);
-        unlink(self::$dir . '/' . self::row($id)['file_path']);
-        $this->expectException(ConflictException::class);
-        $this->expectExceptionMessage('its file is gone');
-        $this->api()->retryExport($id);
+        $path = self::$dir . '/' . self::row($id)['file_path'];
+        $shown = fn (): array => array_values(array_intersect_key($this->api()->getExport($id)['data']['webhook_delivery'], ['can_replay' => 1, 'replay_note' => 1]));
+        self::assertSame([true, null], $shown());
+        rename($path, $path . '.away');
+        $note = 'its file is gone from this server, so make the export again';
+        self::assertSame([false, $note], $shown(), 'what is offered is what is done');
+        self::assertFalse((new DeliveryLog(self::$db))->page(1, [DeliveryLog::EXPORT], null, 1)['rows'][0]['can_replay']);
+        try {
+            $this->api()->retryExport($id);
+            $refused = '';
+        } catch (ConflictException $e) {
+            $refused = $e->getMessage();
+        }
+        self::assertStringContainsString($note, $refused);
+        rename($path . '.away', $path);
+        self::assertSame([true, null], $shown());
+        self::assertSame('pending', $this->api()->retryExport($id)['data']['webhook_delivery']['status']);
     }
 
     /**
@@ -335,22 +379,239 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertSame(['flaky.example.com:443:93.184.216.34'], $this->deliveries[0]['options'][CURLOPT_RESOLVE]);
     }
 
-    /** A receiver that hangs costs one try a run, and the others' files go first the next time. */
-    public function testAReceiverThatHangsDelaysNoOther(): void
+    /** @return array<string, array{int}> */
+    public static function hosted(): array
+    {
+        return ['eight hosts' => [8], 'one host' => [1]];
+    }
+
+    /**
+     * Eight exports of one account to webhooks that hang, waiting before
+     * another account's: each hang takes a whole run, and the other's file
+     * still goes in the next one.
+     *
+     * @dataProvider hosted
+     */
+    public function testAnAccountsReceiversThatHangDelayNoOtherAccount(int $hosts): void
     {
         $this->scenario();
+        $start = $this->now;
         $hung = [];
-        foreach ([0, 1, 2] as $i) {
-            $hung[] = $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/hang' . $i])['data']['export_id'];
+        for ($i = 0; $i < 8; $i++) {
+            $hung[] = $this->fileFor(1, 'https://hang' . ($i % $hosts) . '.example.com/in/' . $i);
+            $this->now++;
         }
-        $good = $this->api()->createExport(['webhook_url' => 'https://93.184.216.35/good'])['data']['export_id'];
-        $this->answers = [['status' => 0, 'error' => 'Operation timed out'], ['primary_ip' => '93.184.216.35']];
+        $good = $this->fileFor(2, 'https://hooks.example.com/good');
+
+        for ($run = 0; $run < 2; $run++) {
+            $began = $this->now = max($this->now, $start + 60 * $run + 8);
+            $this->runner()->run(15);
+            self::assertLessThanOrEqual($began + 15, $this->now, 'a run of 15 seconds takes no longer');
+        }
+        self::assertSame(['hang0.example.com', 'hooks.example.com', $hosts === 1 ? 'hang0.example.com' : 'hang1.example.com'], $this->hosts());
+        self::assertSame('delivered', self::queued($good)['status']);
+        self::assertSame($hosts === 1 ? 1 : 2, (int) self::scalar("SELECT COUNT(*) FROM 202_delivery_receivers WHERE channel = 'export' AND user_id = 1 AND standing = 2"));
+        // The next export to a host that hung is known by it: another of the account's own does not wait for it.
+        $this->deliveries = [];
+        $this->now = $start + 180;
+        $this->fileFor(1, 'https://hang0.example.com/new');
+        $own = $this->fileFor(1, 'https://hooks.example.com/own');
+        if ($hosts === 1) {
+            $this->runner()->run(15);
+            self::assertSame('hooks.example.com', $this->hosts()[0]);
+            self::assertSame('delivered', self::queued($own)['status']);
+        }
+        self::assertCount(8, array_filter($hung, static fn (int $id): bool => self::queued($id)['status'] === 'pending'), 'none is given up on');
+    }
+
+    /** A host that gave no answer, however fast, is asked once a run, whoever's exports go to it. */
+    public function testAHostThatGaveNoAnswerIsAskedOnceARun(): void
+    {
+        $this->scenario();
+        $ids = array_map(fn (int $user): int => $this->fileFor($user, 'https://hooks.example.com/in'), [1, 1, 2]);
+        $this->answers = [['status' => 0, 'error' => 'Connection refused']];
+        self::assertSame(['delivered' => 0, 'undelivered' => 0, 'retrying' => 1], array_slice($this->runner()->run(15), -3, null, true));
+        self::assertSame(['hooks.example.com'], $this->hosts());
+        self::assertSame(1, array_sum(array_map(static fn (int $id): int => (int) self::queued($id)['attempts'], $ids)));
+        $this->now += 60;
+        self::assertSame(3, $this->runner()->run(15)['delivered']);
+    }
+
+    /** The try a failing host is owed is kept room for in the run, and does not lengthen it. */
+    public function testFailingHostsAreTriedWithinTheRun(): void
+    {
+        $this->scenario();
+        foreach (['hang0' => 2, 'hooks' => 1] as $host => $standing) {
+            self::$db->query('INSERT INTO 202_delivery_receivers SET channel = \'export\', user_id = 1, tried_at = 1, failing_since = 1, failures = 1,
+                standing = ' . $standing . ', receiver_id = ' . ExportDeliveries::receiver(1, "https://$host.example.com"));
+            $this->fileFor(1, "https://$host.example.com/in");
+        }
+        $this->fileFor(2, 'https://hang1.example.com/in');
+        $this->answers = [['status' => 500]];
+        $start = $this->now;
+        $this->runner()->run(15);
+        self::assertSame(['hang1.example.com', 'hooks.example.com', 'hang0.example.com'], $this->hosts());
+        self::assertSame([9, 3, 6], array_map(static fn (array $d): int => $d['options'][CURLOPT_TIMEOUT], $this->deliveries));
+        self::assertSame($start + 15, $this->now);
+    }
+
+    /** What is known of a host goes a week after it was last tried: no export names it any more. */
+    public function testAHostNotTriedForAWeekIsForgotten(): void
+    {
+        $this->scenario();
+        $id = $this->fileFor(1, 'https://hang0.example.com/in');
+        $known = static fn (): string => (string) self::scalar("SELECT COUNT(*) FROM 202_delivery_receivers WHERE channel = 'export'");
+        // Deleted while it is being sent: the send ends after the export is gone.
+        $this->onDeliver = function () use ($id): void {
+            $this->onDeliver = null;
+            $this->api()->deleteExport($id);
+        };
+        $this->runner()->run(15);
+        self::assertNull(self::queued($id));
+        self::assertSame('1', $known());
+        self::$db->query("INSERT INTO 202_delivery_receivers SET channel = 'webhook', receiver_id = 1, user_id = 1, standing = 2, tried_at = 1");
+        $this->now += RetryPolicy::MAX_AGE_SECONDS;
+        $this->runner()->run(15);
+        self::assertSame('1', $known());
+        $this->now++;
+        $this->runner()->run(15);
+        self::assertSame('0', $known());
+        self::assertSame('1', (string) self::scalar("SELECT COUNT(*) FROM 202_delivery_receivers WHERE channel = 'webhook'"), 'another queue keeps its own');
+    }
+
+    /** The upgrade makes the queue before the table of its receivers: a run between the two still sends. */
+    public function testARunBeforeTheReceiversTableIsMadeSends(): void
+    {
+        $this->scenario();
+        $id = $this->fileFor(1, 'https://hooks.example.com/in');
+        self::$db->query('RENAME TABLE 202_delivery_receivers TO 202_delivery_receivers_away');
+        try {
+            self::assertSame(1, $this->runner()->run(15)['delivered']);
+        } finally {
+            self::$db->query('RENAME TABLE 202_delivery_receivers_away TO 202_delivery_receivers');
+        }
+        self::assertSame('delivered', self::queued($id)['status']);
+    }
+
+    /** A receiver is an account and a host, however the URL spells it. */
+    public function testAReceiverIsAnAccountsHost(): void
+    {
+        $receiver = ExportDeliveries::receiver(1, 'https://hooks.example.com/a');
+        self::assertGreaterThan(0, $receiver);
+        self::assertSame($receiver, ExportDeliveries::receiver(1, 'https://HOOKS.example.com/b?c'));
+        foreach ([[2, 'https://hooks.example.com/a'], [1, 'https://hooks.example.com:8443/a'], [1, 'https://other.example.com/a']] as [$user, $url]) {
+            self::assertNotSame($receiver, ExportDeliveries::receiver($user, $url));
+        }
+    }
+
+    /** Jobs leave a third of the run to the files, and one that takes longer than the run does not take it from them. */
+    public function testJobsLeaveTimeToSend(): void
+    {
+        $this->scenario();
+        for ($i = 0; $i < 12; $i++) {
+            $this->api()->createExport([]);
+        }
+        $waiting = $this->fileFor(1, 'https://hooks.example.com/in');
+        $start = $this->now;
+        $began = null;
+        $this->onDeliver = function () use (&$began): void {
+            $began ??= $this->now;
+        };
+        $perJob = 3;
+        // Each job that is running takes its seconds as the clock is next read.
+        $clock = function () use (&$perJob): int {
+            $running = (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_exports WHERE status = 'running' AND file_path IS NULL");
+            $this->now += $running * $perJob;
+
+            return $this->now;
+        };
+        $report = $this->runner($clock)->run(15);
+        self::assertSame('delivered', self::queued($waiting)['status']);
+        self::assertLessThanOrEqual($start + 13, $began, 'the last job began in the first ten seconds');
+        self::assertGreaterThan(0, $report['completed']);
+        self::assertLessThan(12, $report['completed'], 'the rest wait for the next run');
+
+        $this->deliveries = [];
+        $late = $this->fileFor(1, 'https://hooks.example.com/late');
+        $perJob = 60;
+        $this->runner($clock)->run(15);
+        self::assertSame('delivered', self::queued($late)['status']);
+        self::assertSame(5, $this->deliveries[0]['options'][CURLOPT_TIMEOUT], 'a third of the run');
+    }
+
+    /** What a receiver says can repeat the URL's path, which is a secret, or the file: the log has its status and this server's words. */
+    public function testTheLogNeverRepeatsWhatAReceiverSaid(): void
+    {
+        $this->scenario();
+        $said = [];
+        foreach ([
+            [['status' => 301, 'location' => '/hook/PATHSECRET/'], 'The receiver answered 301 (a redirect). Redirects are not followed; point the webhook at the final URL.'],
+            [['status' => 404, 'body' => 'no route for /hook/PATHSECRET'], 'The receiver answered 404.'],
+            [['status' => 500, 'body' => 'could not parse: campaign,PATHSECRET'], 'The receiver answered 500.'],
+        ] as [$answer, $reason]) {
+            $this->answers = [$answer];
+            $said[$this->fileFor(1, 'https://hooks.example.com/hook/PATHSECRET')] = [$answer['status'], $reason];
+            $this->runner()->run(10);
+            self::$db->query('DELETE FROM 202_delivery_receivers');
+        }
+        // As 1.9.81 kept it on the job.
+        $old = $this->oldJob('failed', 3);
+        self::$db->query("UPDATE 202_attribution_exports SET last_error = 'The receiver answered 503: PATHSECRET.' WHERE export_id = $old");
+        $said[$old] = [503, 'The receiver answered 503.'];
+        // With no answer the words were the server's own; the secret it signs with is taken out all the same.
+        $unanswered = $this->oldJob('failed', 3);
+        self::$db->query("UPDATE 202_attribution_exports SET webhook_status_code = NULL, last_error = 'Not delivered: secretsecretsecret timed out' WHERE export_id = $unanswered");
+        $said[$unanswered] = [null, 'Not delivered: [removed] timed out'];
+        $this->runner()->run(10);
+
+        $log = (new DeliveryLog(self::$db))->page(1, [DeliveryLog::EXPORT], null, 10)['rows'];
+        self::assertEquals($said, array_combine(array_column($log, 'endpoint_id'),
+            array_map(static fn (array $r): array => [$r['last_status_code'], $r['reason']], $log)));
+        self::assertStringNotContainsString('PATHSECRET', json_encode([$log,
+            array_column($this->api()->listExports([])['data'], 'webhook_delivery')], JSON_THROW_ON_ERROR));
+        self::assertSame([], self::all("SELECT delivery_id FROM 202_outbox WHERE last_response_body REGEXP 'PATHSECRET|secretsecret'"));
+    }
+
+    /** A job whose every run stopped, the last after its file was written, has only to be sent. */
+    public function testAFileWhoseRunStoppedForTheLastTimeIsSent(): void
+    {
+        $this->scenario();
+        $running = $this->oldJob('running', ExportRunner::MAX_ATTEMPTS);
+        self::$db->query("UPDATE 202_attribution_exports SET webhook_status_code = NULL, last_error = NULL, started_at = 1 WHERE export_id = $running");
+        // The old code's reclaim had failed these: one just now, and one long ago, whose file is not news.
+        $failed = $this->oldJob('failed', 3);
+        $long = $this->oldJob('failed', 3);
+        self::$db->query("UPDATE 202_attribution_exports SET completed_at = NULL, last_error = '" . ExportStore::STOPPED . "' WHERE export_id IN ($failed, $long)");
+        self::$db->query('UPDATE 202_attribution_exports SET updated_at = ' . ($this->now - 8 * 86400) . " WHERE export_id = $long");
+        // With no webhook, or no file, there is nothing to send: it failed.
+        $plain = $this->oldJob('running', ExportRunner::MAX_ATTEMPTS);
+        $empty = $this->oldJob('running', ExportRunner::MAX_ATTEMPTS);
+        self::$db->query("UPDATE 202_attribution_exports SET started_at = 1, webhook_url = IF(export_id = $plain, NULL, webhook_url),
+            file_path = IF(export_id = $empty, NULL, file_path) WHERE export_id IN ($plain, $empty)");
 
         $report = $this->runner()->run(10);
-        self::assertSame([4, 1, 1], [$report['completed'], $report['delivered'], $report['retrying']]);
-        self::assertSame('delivered', self::queued($good)['status']);
-        self::assertCount(2, $this->deliveries, 'the host that gave no answer is asked once a run');
-        self::assertSame([1, 0, 0], array_map(static fn (int $id): int => (int) self::queued($id)['attempts'], $hung));
+        self::assertSame([3, 2, 1], [$report['reclaimed'], $report['delivered'], $report['undelivered']]);
+        foreach ([$running, $failed] as $id) {
+            $shown = $this->api()->getExport($id)['data'];
+            self::assertSame(['completed', null, 'delivered', 1, null], [$shown['status'], $shown['last_error'],
+                $shown['webhook_delivery']['status'], $shown['webhook_delivery']['attempts'], $shown['webhook_delivery']['first_failed_at']]);
+        }
+        self::assertSame(['failed', 0, ExportDeliveries::EXPIRED], [self::queued($long)['status'], (int) self::queued($long)['attempts'], self::queued($long)['last_response_body']]);
+        foreach ([$plain, $empty] as $id) {
+            self::assertSame(['failed', ExportStore::STOPPED], [self::row($id)['status'], self::row($id)['last_error']]);
+        }
+    }
+
+    /** A job with no webhook whose run stopped after its file was written keeps that file. */
+    public function testAWrittenFileIsNotWrittenAgain(): void
+    {
+        $this->scenario();
+        $id = $this->oldJob('pending', 1);
+        $gone = $this->oldJob('pending', 1, false);
+        self::$db->query("UPDATE 202_attribution_exports SET webhook_url = NULL WHERE export_id IN ($id, $gone)");
+        self::assertSame(2, $this->runner()->run(10)['completed']);
+        self::assertSame("as,written,then\n", $this->api()->downloadExport($id)['_file']['body']);
+        self::assertStringStartsWith('key,name,clicks', $this->api()->downloadExport($gone)['_file']['body'], 'and one whose file is gone is made anew');
     }
 
     public function testTwoRunsAtOnceSendAFileOnce(): void
@@ -428,7 +689,7 @@ final class AttributionExportsIntegrationTest extends TestCase
         $shown = $this->api()->getExport($failed)['data'];
         self::assertSame(['completed', null, 'failed', 3, 503, $this->now - 60, true], [$shown['status'], $shown['last_error'], $shown['webhook_delivery']['status'],
             $shown['webhook_delivery']['attempts'], $shown['webhook_status_code'], $shown['webhook_delivery']['first_failed_at'], $shown['webhook_delivery']['can_replay']]);
-        self::assertSame('The webhook answered 503', $shown['webhook_delivery']['reason']);
+        self::assertSame('The receiver answered 503.', $shown['webhook_delivery']['reason']);
         $this->api()->retryExport($failed);
         self::assertSame(1, $this->runner()->run(10)['delivered']);
         self::assertSame(0, array_sum($this->runner()->run(10)));
@@ -627,7 +888,6 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertFileDoesNotExist($files[$asModel]);
         self::assertSame('0', (string) self::scalar('SELECT COUNT(*) FROM 202_attribution_exports'));
         self::assertNull(self::queued($asCompare));
-        self::assertSame('0', (string) self::scalar("SELECT COUNT(*) FROM 202_delivery_receivers WHERE channel = 'export'"));
     }
 
     public function testARunningExportCannotBeDeleted(): void

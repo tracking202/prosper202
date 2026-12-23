@@ -131,8 +131,9 @@ final class MiscTables
     /**
      * How the receivers of the three delivery queues have answered lately
      * (Prosper202\Delivery\ReceiverTurns), a row only for one that was ever
-     * in trouble. receiver_id is the channel's own: a webhook, an export, an
-     * account's Slack webhook, a destination, a traffic source pixel's URL
+     * in trouble. receiver_id is the channel's own: a webhook, an export's
+     * account and host (ExportDeliveries::receiver()), an account's
+     * Slack webhook, a destination, a traffic source pixel's URL
      * (NotificationOutbox::receiver()).
      * standing is ReceiverTurns' by the last try (0 good, 1 poor, 2 hanging),
      * tried_at when that was, for one not in good standing; failing_since and

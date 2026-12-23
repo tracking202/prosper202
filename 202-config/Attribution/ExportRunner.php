@@ -60,8 +60,9 @@ final class ExportRunner
 
     /**
      * Run the jobs that are due, then send the files that are, within a time
-     * budget. completed, failed and lost count jobs; delivered, undelivered
-     * and retrying their files' deliveries.
+     * budget, which only a job begun in time may overrun. completed, failed
+     * and lost count jobs; delivered, undelivered and retrying their files'
+     * deliveries.
      *
      * @return array{completed: int, failed: int, lost: int, reclaimed: int, delivered: int, undelivered: int, retrying: int}
      */
@@ -69,7 +70,8 @@ final class ExportRunner
     {
         $report = ['completed' => 0, 'failed' => 0, 'lost' => 0, 'reclaimed' => 0];
         $end = ($this->clock)() + max(1, $timeBudgetSeconds);
-        $deadline = $end - intdiv($timeBudgetSeconds, 3);
+        $forSending = intdiv($timeBudgetSeconds, 3);
+        $deadline = $end - $forSending;
         // Between a deploy and its upgrade a file has no queue to be delivered from: its job waits.
         $canDeliver = (new Outbox($this->conn))->isReady();
         $report['reclaimed'] = $this->store->reclaimStale(($this->clock)(), self::STALE_AFTER, self::MAX_ATTEMPTS);
@@ -95,7 +97,7 @@ final class ExportRunner
             }
         }
 
-        return $report + $this->deliveries->sendDue($end - ($this->clock)());
+        return $report + $this->deliveries->sendDue(max($forSending, $end - ($this->clock)()));
     }
 
     /** @param array<string, int> $report run()'s */

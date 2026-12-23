@@ -239,7 +239,8 @@ connection, a timeout, 5xx, 408 or 429, a host that does not resolve, or a
 over about three days, by the rules of every
 [outbound delivery](../features/outbound-deliveries.md); a redirect, another
 4xx or a refused address fails the delivery at once. Each try sends the same
-file: the export does not run again. A failed delivery is sent again by
+file: the export does not run again. `reason` has the status the receiver
+answered, never its text or where it redirects to. A failed delivery is sent again by
 `POST /attribution/exports/{id}/retry` or `POST /deliveries/export/{id}/replay`,
 unless its file is gone.
 

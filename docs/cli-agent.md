@@ -1310,7 +1310,7 @@ p202 attribution export create   [--group-by D] [--model ID] [--compare-model ID
 p202 attribution export list     [--status pending|running|completed|failed] [--limit 1-200] [--json]
 p202 attribution export get      <id> [--json]
 p202 attribution export download <id> [--output FILE]
-p202 attribution export retry    <id> [--json]        (failed exports only)
+p202 attribution export retry    <id> [--json]        (a failed export, or a file its webhook did not take)
 p202 attribution export delete   <id> [--force] [--dry-run] [--json]   (not while running)
 ```
 
@@ -1320,7 +1320,9 @@ is in the create response only. A webhook aimed at a private, loopback,
 link-local or metadata address — or a name resolving to one — is refused with
 `Error [validation]`, the address in `field_errors.webhook_url`, and a hint.
 `download` exits non-zero with nothing written when the file is not ready (409:
-check `export get`, `export retry` a failed one).
+check `export get`, `export retry` a failed one). An export is `completed` once
+its file is written; `webhook_delivery` in `export get` says whether the webhook
+took it, and `export retry` sends the same file again when its status is `failed`.
 
 Model types: last_touch, first_touch, linear, time_decay
 (`{"half_life_hours":48}`), position_based (`{"first_weight":0.4,"last_weight":0.4}`).
