@@ -42,6 +42,7 @@ mysql_data_staging
 mysql_data_test_install
 dist
 docs
+schemas
 .ax-session
 202-cronjobs/cron.lock
 202-cronjobs/cron-run.lock
