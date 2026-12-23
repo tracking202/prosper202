@@ -9,6 +9,7 @@ use Prosper202\Attribution\WebhookRefused;
 use Prosper202\Attribution\WebhookTarget;
 use Prosper202\Attribution\WebhookUnresolved;
 use Prosper202\Http\EgressProxy;
+use Prosper202\Http\RetryAfter;
 
 /**
  * The one sender of server-to-server traffic-source postbacks: the
@@ -38,7 +39,7 @@ use Prosper202\Http\EgressProxy;
  * The answer says whether the network heard it (PostbackResult): delivered
  * on a 2xx or 3xx status, refused when a check said no, failed otherwise.
  *
- * @phpstan-type Answer array{status: int, error: string|null, primary_ip: string|null, redirect_url: string|null, not_dispatched?: true}
+ * @phpstan-type Answer array{status: int, error: string|null, primary_ip: string|null, redirect_url: string|null, retry_after?: string|null, not_dispatched?: true}
  */
 final class PostbackSender
 {
@@ -141,7 +142,8 @@ final class PostbackSender
 
             // A direct 422 explicitly rejects the submitted payload. An earlier
             // hop may already have acted, regardless of the final response.
-            return PostbackResult::failed(self::origin($hop) . ' answered ' . $status, $status, $redirects === 0 && $status === 422);
+            return PostbackResult::failed(self::origin($hop) . ' answered ' . $status, $status, $redirects === 0 && $status === 422,
+                RetryAfter::seconds($response['retry_after'] ?? null, time()));
         }
     }
 
@@ -193,6 +195,14 @@ final class PostbackSender
 
             return $read > self::MAX_RESPONSE_BYTES ? 0 : strlen($chunk);
         };
+        $retryAfter = null;
+        $options[CURLOPT_HEADERFUNCTION] = static function ($handle, string $line) use (&$retryAfter): int {
+            if (stripos($line, 'retry-after:') === 0) {
+                $retryAfter = mb_substr(trim(substr($line, 12)), 0, 100);
+            }
+
+            return strlen($line);
+        };
         try {
             \Prosper202\Http\CurlOptions::set($ch, $options);
         } catch (\Prosper202\Http\CurlOptionRefused $e) {
@@ -210,6 +220,7 @@ final class PostbackSender
             'error' => $error,
             'primary_ip' => is_string($primary) && $primary !== '' ? $primary : null,
             'redirect_url' => is_string($redirect) && $redirect !== '' ? $redirect : null,
+            'retry_after' => $retryAfter,
         ];
     }
 

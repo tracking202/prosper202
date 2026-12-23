@@ -8,6 +8,7 @@ use Prosper202\Conversion\AdPlatformConsent;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\RetryPolicy;
 
 /**
  * The traffic-source notification outbox (plan §5.2 step 6, §5.5, §5.10):
@@ -78,8 +79,9 @@ use Prosper202\Database\Connection;
  * Sending (sendDue()) is the worker's: never on the request path, which
  * makes no external calls (plan §7.3). Each row is claimed with a
  * compare-and-set on its attempt count before the send, so two workers
- * never send one row concurrently; a row whose attempts run out is `failed`
- * with its last error. The transport lease records an outstanding request
+ * never send one row concurrently; one that fails is tried again by
+ * RetryPolicy's rules, and a row whose attempts run out, or whose receiver
+ * answers 410, is `failed` with its last error. The transport lease records an outstanding request
  * separately from retry backoff. Retractions wait for that lease to end.
  * A late success on a cancelled row may require another retraction.
  * A row whose URL the sender refuses (PostbackSender:
@@ -97,7 +99,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
 {
     private const ATTEMPT_RESULT_SQL = ', attempt_evidence = JSON_SET(attempt_evidence, ?, JSON_ARRAY(?, ?))';
 
-    public const MAX_ATTEMPTS = 8;
+    public const MAX_ATTEMPTS = RetryPolicy::MAX_ATTEMPTS;
+    /** A row is not replayed past this many attempts: each keeps its evidence in the row. */
+    private const REPLAY_CEILING = 500;
     private const TRANSPORT_LEASE_SECONDS = PostbackSender::TIMEOUT + 5;
     public const KIND_REACHED = 'reached';
     public const KIND_CORRECTION = 'correction';
@@ -955,16 +959,17 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $stopAt = microtime(true) + max(1, $seconds);
         $unanswered = [];
         $now = $this->now();
+        $tracksTransport = $this->hasNotificationColumn('transport_lease_until');
+        $tracksEvidence = $tracksTransport && $this->hasNotificationColumn('attempt_evidence');
         // The refusal is read beside each row; the ledger row is the account's own.
         $select = static fn (string $parts): string => 'SELECT n.notification_id, n.user_id, n.conv_id, cl.click_id, n.pixel_id,
                 n.created_at, n.next_attempt_at,
-                n.destination, n.url, n.attempts, n.kind, ' . $parts
+                n.destination, n.url, n.attempts, n.kind, '
+            . ($tracksEvidence ? 'n.attempt_evidence, ' : 'NULL AS attempt_evidence, ') . $parts
             . " FROM 202_notification_pending AS n
                 LEFT JOIN 202_conversion_logs AS cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
                 WHERE n.status = 'pending' AND n.next_attempt_at <= ?
                   AND (n.kind = 'retraction' OR cl.deleted = 0)";
-        $tracksTransport = $this->hasNotificationColumn('transport_lease_until');
-        $tracksEvidence = $tracksTransport && $this->hasNotificationColumn('attempt_evidence');
         $sql = '';
         $types = 'i';
         $binds = [$now];
@@ -1048,7 +1053,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     continue;
                 }
                 $attempts = (int) $row['attempts'] + 1;
-                $recordsAttempt = $tracksEvidence && $row['kind'] !== self::KIND_RETRACTION && $attempts <= self::MAX_ATTEMPTS;
+                $lastTry = NotificationAttemptEvidence::lastTry($row['attempt_evidence']);
+                $recordsAttempt = $tracksEvidence && $row['kind'] !== self::KIND_RETRACTION && $attempts <= $lastTry;
                 // Claim: only the worker that moves the attempt count sends.
                 $claimedAt = $this->now();
                 $leaseSet = $tracksTransport ? ', n.transport_lease_until = ?' : '';
@@ -1075,7 +1081,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
                              AND cl.user_id = n.user_id AND cl.deleted = 0
                        ))"
                 );
-                $next = $claimedAt + self::backoff($attempts);
+                // A replayed row's waits start over with its tries.
+                $try = $attempts - ($lastTry - self::MAX_ATTEMPTS);
+                $next = $claimedAt + self::backoff($try);
                 $claimValues = $waitForZero ? [$claimedAt, $attempts, $next] : [$attempts, $next];
                 if ($tracksTransport) {
                     $claimValues[] = $claimedAt + self::TRANSPORT_LEASE_SECONDS;
@@ -1107,9 +1115,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     $out['sent'] += $sent;
                     continue;
                 }
-                // Only a host that gave no answer (a timeout, no connection) waits
-                // for the next run; one that answered, even with an error, is not slow.
-                if (!$result->isRefused() && $result->status === null) {
+                // A host that gave no answer (a timeout, no connection) or asked to be
+                // left alone waits for the next run; one that only answered an error is not slow.
+                if (!$result->isRefused() && ($result->status === null || ($result->retryAfter ?? 0) > 0)) {
                     $unanswered[$origin] = true;
                 }
                 $error = mb_strimwidth($result->reason, 0, 255, '…', 'UTF-8');
@@ -1118,20 +1126,23 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     error_log('traffic source postback refused for pixel ' . (int) $row['pixel_id']
                         . ' (notification ' . $id . ', ' . PostbackSender::origin($url) . '): ' . $result->reason);
                 }
-                $status = $result->isRefused() || $attempts >= self::MAX_ATTEMPTS ? 'failed' : 'pending';
+                $status = $result->isRefused() || $result->status === RetryPolicy::GONE || $attempts >= $lastTry ? 'failed' : 'pending';
                 $release = $tracksTransport ? ', transport_lease_until = NULL' : '';
                 $outcome = $result->definitiveNonDelivery ? NotificationAttemptEvidence::REJECTED : NotificationAttemptEvidence::UNCERTAIN;
                 $finishedAt = $recordsAttempt ? $this->now() : null;
                 $evidenceSet = $recordsAttempt ? self::ATTEMPT_RESULT_SQL : '';
+                // Before the evidence column, a claim's time is read back from its unshortened wait (legacyClaimTime()).
+                $waitSet = $tracksEvidence ? ', next_attempt_at = ?' : '';
+                $wait = $tracksEvidence ? [$this->now() + RetryPolicy::delay($try, $result->retryAfter)] : [];
                 $mark = $this->conn->prepareWrite(
                     // An older attempt's receipt can land while this one runs.
                     "UPDATE 202_notification_pending SET status = IF(sent_at IS NULL, ?, 'sent'),
-                        last_error = IF(sent_at IS NULL, ?, NULL)$release$evidenceSet
+                        last_error = IF(sent_at IS NULL, ?, NULL)$waitSet$release$evidenceSet
                      WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                 );
                 $evidenceValues = $recordsAttempt ? [NotificationAttemptEvidence::path($attempts), $outcome, $finishedAt] : [];
-                $this->conn->bind($mark, 'ss' . ($recordsAttempt ? 'ssi' : '') . 'iii',
-                    [$status, $error, ...$evidenceValues, $id, $userId, $attempts]);
+                $this->conn->bind($mark, 'ss' . ($wait === [] ? '' : 'i') . ($recordsAttempt ? 'ssi' : '') . 'iii',
+                    [$status, $error, ...$wait, ...$evidenceValues, $id, $userId, $attempts]);
                 $changed = $this->conn->executeUpdate($mark);
                 if ($changed === 0 && $recordsAttempt) {
                     $this->recordLateFailure($row, $attempts, $outcome, $finishedAt);
@@ -1158,6 +1169,68 @@ final class NotificationOutbox implements OutcomeNotificationSink
         }
 
         return $out;
+    }
+
+    /**
+     * Put a failed row back in the queue with all its tries, once what it says
+     * still stands: its conversion lives (a retraction's was retired) and no
+     * later message about it went to the same destination. The attempts go on
+     * counting, since retiring the conversion reads what each may have told
+     * the traffic source (NotificationAttemptEvidence). Null when it is
+     * queued, else why it is not.
+     */
+    public function replay(int $userId, int $id): ?string
+    {
+        if (!$this->hasNotificationColumn('attempt_evidence')) {
+            return 'the database upgrade has not finished';
+        }
+        $find = $this->conn->prepareWrite(
+            'SELECT n.conv_id, n.pixel_id, n.destination, n.kind, cl.click_id FROM 202_notification_pending n
+             JOIN 202_conversion_logs cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
+             WHERE n.notification_id = ? AND n.user_id = ?'
+        );
+        $this->conn->bind($find, 'ii', [$id, $userId]);
+        $row = $this->conn->fetchOne($find);
+        if ($row === null) {
+            return 'its conversion is no longer on file';
+        }
+        $convId = (int) $row['conv_id'];
+        $retraction = $row['kind'] === self::KIND_RETRACTION;
+
+        return $this->conn->transaction(function () use ($userId, $id, $row, $convId, $retraction): ?string {
+            $conversions = array_column($this->lockClickConversions($userId, (int) $row['click_id']), null, 'conv_id');
+            $retired = !isset($conversions[$convId]) || (int) $conversions[$convId]['deleted'] === 1;
+            if ($retired !== $retraction) {
+                return $retraction ? 'its conversion counts again' : 'its conversion was deleted or replaced';
+            }
+            $rows = $this->lockOutcomeNotifications($userId, $retraction ? array_keys($conversions) : [$convId],
+                (int) $row['pixel_id'], (int) $row['destination'], true);
+            $failed = $rows[$id] ?? null;
+            if ($failed === null || $failed['status'] !== 'failed') {
+                return 'its status changed; read the log again';
+            }
+            foreach ($rows as $other => $later) {
+                if ($other > $id && $later['status'] !== 'cancelled') {
+                    return 'a later message about the same conversion follows it';
+                }
+            }
+            $attempts = (int) $failed['attempts'];
+            if ($attempts >= self::REPLAY_CEILING) {
+                return 'it was tried ' . $attempts . ' times already';
+            }
+            $queue = $this->conn->prepareWrite(
+                "UPDATE 202_notification_pending SET attempt_evidence = JSON_SET(IF(JSON_VALID(attempt_evidence), attempt_evidence,
+                        JSON_OBJECT('legacy_through', attempts, 'legacy_at', ?)), ?, ?), status = 'pending', next_attempt_at = ?
+                 WHERE notification_id = ? AND user_id = ? AND status = 'failed'"
+            );
+            $this->conn->bind($queue, 'isiiii', [NotificationAttemptEvidence::legacyClaimTime($failed), '$' . '.' . NotificationAttemptEvidence::LAST_TRY,
+                $attempts + self::MAX_ATTEMPTS, $this->now(), $id, $userId]);
+            if ($this->conn->executeUpdate($queue) !== 1) {
+                throw new \RuntimeException('notification ' . $id . ' could not be queued again');
+            }
+
+            return null;
+        });
     }
 
     private function hasNotificationColumn(string $column): bool
@@ -1505,10 +1578,10 @@ final class NotificationOutbox implements OutcomeNotificationSink
         return array_filter($notifications, static fn (array $row): bool => isset($chain[(int) $row['conv_id']]));
     }
 
-    /** Seconds to wait after attempt $n fails: 1 min doubling, at most 6 h. */
+    /** The longest wait after attempt $n fails, and what a claim holds the row for. */
     public static function backoff(int $attempt): int
     {
-        return min(21600, 60 * (2 ** max(0, $attempt - 1)));
+        return RetryPolicy::backoff($attempt);
     }
 
     /**

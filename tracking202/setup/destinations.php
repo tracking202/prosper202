@@ -752,7 +752,7 @@ if ($logDestination !== null) {
                     <?php } ?>
                 </div>
                 <?php } ?>
-                <div class="form-text">Google Ads takes a conversion 6 hours after its click, so those wait until then, uncounted as tries. Conversions go out within a minute or two, sent by the minutely cron job and retried with backoff (8 tries over about a day). A conversion whose click was guessed is never sent (withheld). <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?> Change the setting in <?php echo p202_destination_privacy_link($base); ?>. The same from a script: <code>p202 destination</code> or <code>/api/v3/destinations</code>.</div>
+                <div class="form-text">Google Ads takes a conversion 6 hours after its click, so those wait until then, uncounted as tries. Conversions go out within a minute or two, sent by the minutely cron job and retried with backoff (<?php echo \Prosper202\Delivery\RetryPolicy::MAX_ATTEMPTS; ?> tries over about three days). A conversion whose click was guessed is never sent (withheld). <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?> Change the setting in <?php echo p202_destination_privacy_link($base); ?>. The same from a script: <code>p202 destination</code> or <code>/api/v3/destinations</code>.</div>
             </div>
         </section>
     </div>

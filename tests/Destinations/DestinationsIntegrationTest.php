@@ -165,7 +165,9 @@ final class DestinationsIntegrationTest extends TestCase
         $this->answers = [['status' => 503, 'body' => 'busy']];
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['retrying']);
         $row = self::deliveries($id)[0];
-        self::assertSame(['pending', '1', '503', (string) ($now + 60)], [$row['status'], $row['attempts'], $row['last_status_code'], $row['next_attempt_at']]);
+        self::assertSame(['pending', '1', '503'], [$row['status'], $row['attempts'], $row['last_status_code']]);
+        self::assertGreaterThanOrEqual($now + 48, (int) $row['next_attempt_at']);
+        self::assertLessThanOrEqual($now + 60, (int) $row['next_attempt_at']);
         self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 30)), 'not due again before its backoff');
 
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 61)['sent']);
@@ -177,6 +179,25 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('p202.100', $this->bodies[1]['client_id']);
         self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 9999)), 'a sent row is never sent again');
         self::assertSame((string) $convId, self::deliveries($id)[0]['conv_id']);
+    }
+
+    public function testAPlatformThatAsksForQuietIsAskedNothingUntilItIsOver(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->click(101);
+        $this->record(100, 'ORD-1');
+        $this->record(101, 'ORD-2');
+        $now = time() + 1;
+
+        $this->answers = [['status' => 429, 'body' => 'slow down', 'retry_after' => '900']];
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies, 'the rest of the run leaves the platform alone');
+        $rows = self::deliveries($id);
+        self::assertSame(['1', '0'], array_column($rows, 'attempts'), 'waiting uses none of the other\'s tries');
+        self::assertSame([(string) ($now + 900)], array_values(array_unique(array_column($rows, 'next_attempt_at'))));
+        self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 899)));
+        self::assertSame(2, $this->worker()->sendDue(10, 5, $now + 900)['sent']);
     }
 
     /**

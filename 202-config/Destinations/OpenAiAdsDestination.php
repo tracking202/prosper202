@@ -228,7 +228,8 @@ final class OpenAiAdsDestination implements DestinationType
             return new SendResult(false, false, null, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], $summary);
         }
 
-        return self::answer((int) $sent['status'], (string) $sent['body'], $sent['error'] ?? null, $test, $summary, $redact);
+        return self::answer((int) $sent['status'], (string) $sent['body'], $sent['error'] ?? null, $test, $summary, $redact)
+            ->askedToWait($sent['retry_after'], $now);
     }
 
     /**

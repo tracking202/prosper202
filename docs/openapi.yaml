@@ -14718,7 +14718,7 @@ paths:
       summary: A destination's delivery log
       description: |
         Newest first. `status` is `pending` (waiting, or backing off after
-        a failed attempt; 8 attempts in all, 1 minute doubling to 6 hours
+        a failed attempt; 21 attempts in all, 1 minute doubling to 6 hours
         apart), `sent`, `failed` (attempts ran out, the platform refused it,
         or the request was refused before it was sent), `withheld` (nothing
         was sent, for example because the click was guessed rather than named, the privacy

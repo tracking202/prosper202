@@ -26,6 +26,7 @@ use Prosper202\Http\EuropeanVisitor;
 use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Learning\LearnedSettings;
 use Prosper202\Learning\LearnedSettingsFactory;
 use Prosper202\Learning\Subject;
@@ -37,10 +38,10 @@ use Prosper202\Report\AccountZone;
  * Queued as the traffic-source outbox is (NotificationOutbox): inside the
  * conversion's transaction, by its one writer, so a conversion and the
  * promise to send it commit together. Sent by the worker under the outbox's
- * rules: claimed by a compare-and-set on attempts, NotificationOutbox::
- * backoff() between tries and MAX_ATTEMPTS in all, a refusal failed at once,
- * no row claimed after the run's seconds, and a host that gave no answer
- * skipped for the rest of the run. The body is built at send time from the
+ * rules: claimed by a compare-and-set on attempts, RetryPolicy's waits and
+ * tries, a refusal failed at once, no row claimed after the run's seconds,
+ * and a host that gave no answer skipped for the rest of the run. A platform
+ * that names a Retry-After is asked nothing more before it is over. The body is built at send time from the
  * ledger, so no secret and no identifier is ever stored in a row.
  *
  * Before a send (owner, 2026-11-04): a conversion whose click was guessed
@@ -381,7 +382,7 @@ final class DestinationQueue
                 $attempts = (int) $row['attempts'] + 1;
                 $claim = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
                     . "` SET attempts = ?, next_attempt_at = ? WHERE delivery_id = ? AND status = 'pending' AND attempts = ?");
-                $this->conn->bind($claim, 'iiii', [$attempts, $now + NotificationOutbox::backoff($attempts), $after, $attempts - 1]);
+                $this->conn->bind($claim, 'iiii', [$attempts, $now + RetryPolicy::backoff($attempts), $after, $attempts - 1]);
                 if ($this->conn->executeUpdate($claim) !== 1) {
                     continue;
                 }
@@ -450,7 +451,7 @@ final class DestinationQueue
                     $out['retrying']++;
                     continue;
                 }
-                if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
+                if ($status === 'pending' && $attempts >= RetryPolicy::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
                 if ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
@@ -460,8 +461,17 @@ final class DestinationQueue
                 } elseif ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
                     $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
                 } else {
+                    $next = null;
+                    if ($status === 'pending') {
+                        $next = $now + RetryPolicy::delay($attempts, $result?->retryAfter);
+                        if (!$threw && ($result?->retryAfter ?? 0) > 0) {
+                            $waiting[$key] = true;
+                            $this->waitDestination((int) $row['user_id'], (int) $row['destination_id'],
+                                $now + min(RetryPolicy::LONGEST_WAIT, $result->retryAfter));
+                        }
+                    }
                     $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
-                        $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                        $ga4Refund ? $attempts : null, $result?->handedOff ?? false, $next);
                 }
                 if ($ga4Refund && !$finished) {
                     continue;
@@ -2286,7 +2296,7 @@ final class DestinationQueue
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    /** Every pending conversion and correction of a destination that needs its operator waits until $until, so no run reads them before. */
+    /** Every pending conversion and correction of a destination that needs its operator, or whose platform asked for quiet, waits until $until, so no run reads them before. */
     private function waitDestination(int $userId, int $destinationId, int $until): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
@@ -2368,13 +2378,14 @@ final class DestinationQueue
     }
 
     /** @param array<string, mixed>|null $summary */
-    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now, ?int $claimedAttempts = null, bool $handedOff = false): bool
+    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now, ?int $claimedAttempts = null, bool $handedOff = false, ?int $next = null): bool
     {
         $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ? WHERE delivery_id = ?';
-        $types = 'sissii';
+            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ?,
+                next_attempt_at = COALESCE(?, next_attempt_at) WHERE delivery_id = ?';
+        $types = 'sissiii';
         $values = [$status, $code, $reason === '' ? null : self::clip($reason, 255),
-            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $deliveryId];
+            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $next, $deliveryId];
         if ($claimedAttempts !== null) {
             $sql .= $handedOff ? " AND attempts = ? AND status = 'failed' AND last_error = ?" : " AND attempts = ? AND status = 'pending'";
             $types .= $handedOff ? 'is' : 'i';
