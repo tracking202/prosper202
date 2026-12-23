@@ -36,7 +36,7 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
     private const PUBLIC = 100000;
     private const CLICK_TABLES = ['202_click_consent_refusals', '202_conversion_logs', '202_clicks_record', '202_clicks_site',
         '202_clicks_advance', '202_clicks_tracking', '202_clicks_variable', '202_clicks_rotator', '202_google',
-        '202_click_latest_visits', '202_clicks_visitor'];
+        '202_click_latest_visits', '202_clicks_visitor', '202_click_request_flags', '202_clicks_filter_reason'];
 
     /** @var resource|null */
     private static $server = null;
