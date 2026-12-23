@@ -377,7 +377,7 @@ final class IntegrityVerifier
             ];
         };
         try {
-            $done = $this->conn->transaction($work);
+            $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
         } catch (Throwable $e) {
             if (!Connection::isRetryableLockError($e)) {
                 throw $e;

@@ -180,7 +180,7 @@ final class MysqlCustomerCrmRepository
         // freshly created customer/alias back with it instead of leaving a
         // committed partial record. Connection::transaction() refuses to
         // nest, so every step below runs in this one.
-        return $this->conn->transaction(function () use ($userId, $payload, $now): int {
+        return Connection::retrying(fn (): int => $this->conn->transaction(function () use ($userId, $payload, $now): int {
             $customerId = $this->resolveTarget($userId, $payload, $now);
 
             $this->applyCrmFields($userId, $customerId, $payload, $now);
@@ -221,7 +221,7 @@ final class MysqlCustomerCrmRepository
             $this->applyCustomFields($userId, $customerId, $payload, $now);
 
             return $customerId;
-        });
+        }));
     }
 
     /**

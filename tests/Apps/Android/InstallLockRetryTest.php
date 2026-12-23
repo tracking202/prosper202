@@ -7,12 +7,12 @@ namespace Tests\Apps\Android;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A device request that loses its lock twice is told to retry.
+ * A device request that keeps losing its lock is told to retry.
  *
- * The install and events intakes retry a deadlock or lock-wait timeout
- * once. The second one used to escape as an exception — a bare 500 — for a
- * transaction that had rolled back, so nothing said the retry was safe. A
- * trigger here raises errno 1213 on every attempt, so both attempts lose.
+ * The install and events intakes run a deadlocked transaction again. One
+ * that never stops losing used to escape as an exception — a bare 500 — for
+ * a transaction that had rolled back, so nothing said the retry was safe. A
+ * trigger here raises errno 1213.
  *
  * @group integration
  */
@@ -22,16 +22,36 @@ final class InstallLockRetryTest extends TestCase
 
     private const U1 = '11111111-1111-4111-8111-111111111111';
 
-    private static function deadlockOn(string $table): void
+    /** Every insert into $table, or the first $times, loses a deadlock. */
+    private static function deadlockOn(string $table, ?int $times = null): void
     {
         self::$db->query('DROP TRIGGER IF EXISTS p202_plant');
+        self::assertTrue(self::$db->query('SET @p202_lost = 0'));
         self::assertTrue(self::$db->query(
-            "CREATE TRIGGER p202_plant BEFORE INSERT ON $table FOR EACH ROW
-             SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213, MESSAGE_TEXT = 'Deadlock found when trying to get lock (planted)'"
+            "CREATE TRIGGER p202_plant BEFORE INSERT ON $table FOR EACH ROW BEGIN
+             SET @p202_lost = @p202_lost + 1;
+             IF @p202_lost <= " . ($times ?? 1000) . " THEN
+             SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213, MESSAGE_TEXT = 'Deadlock found when trying to get lock (planted)';
+             END IF; END"
         ));
     }
 
-    public function testAnInstallThatLosesItsLockTwiceIsA503WithRetryAfterAndStoresNothing(): void
+    /** Installs and events that arrive together can lose more than once. */
+    public function testAnInstallAndItsEventsThatLoseALockThreeTimesAreStored(): void
+    {
+        $this->click(100);
+        $events = [['event_id' => 'e1', 'name' => 'level_reached', 'occurred_at' => self::CLICK_TIME + 100]];
+        foreach ([
+            '202_app_installs' => fn (): array => $this->install(self::body(self::U1, 'p202=' . self::tokenFor(100))),
+            '202_goal_events' => fn (): array => $this->events(self::U1, $events),
+        ] as $table => $send) {
+            self::deadlockOn($table, 3);
+            self::assertSame(200, $send()['status'], $table);
+            self::assertSame(1, self::rows($table));
+        }
+    }
+
+    public function testAnInstallThatKeepsLosingItsLockIsA503WithRetryAfterAndStoresNothing(): void
     {
         $this->click(100);
         self::deadlockOn('202_app_installs');
@@ -51,7 +71,7 @@ final class InstallLockRetryTest extends TestCase
         self::assertSame(1, self::rows('202_app_installs'));
     }
 
-    public function testEventsThatLoseTheirLockTwiceAreA503WithRetryAfterAndStoreNothing(): void
+    public function testEventsThatKeepLosingTheirLockAreA503WithRetryAfterAndStoreNothing(): void
     {
         $this->click(100);
         self::assertSame(200, $this->install(self::body(self::U1, 'p202=' . self::tokenFor(100)))['status']);

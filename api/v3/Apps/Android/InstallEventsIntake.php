@@ -201,9 +201,9 @@ final class InstallEventsIntake
                 if (!\Prosper202\Database\Connection::isRetryableLockError($e)) {
                     throw $e;
                 }
-                // The engine retried once and lost the lock again; the batch
+                // The engine lost the lock every time it tried; the batch
                 // rolled back, so the SDK's retry is safe and is told to make it.
-                error_log('p202 android events: install ' . $installUuid . ' lost a lock twice; answered 503: ' . $e->getMessage());
+                error_log('p202 android events: install ' . $installUuid . ' kept losing its lock; answered 503: ' . $e->getMessage());
                 $stored = 0;
 
                 return InstallIntake::error(503, 'The server is busy with this install; retry shortly.', [], ['Retry-After' => '5']);

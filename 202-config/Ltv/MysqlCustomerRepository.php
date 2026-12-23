@@ -153,7 +153,8 @@ final class MysqlCustomerRepository
         // Lost the race: adopt the winner's customer and drop our orphan row.
         $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
         if ($winner === null) {
-            throw new RuntimeException('Customer alias claim failed and winner not found');
+            // Committed after this transaction's snapshot: seen when it runs again.
+            throw new RetryTransactionException('The customer was created by another request at the same moment. Send it again.');
         }
         $del = $this->conn->prepareWrite('DELETE FROM 202_customers WHERE customer_id = ? AND user_id = ?');
         $this->conn->bind($del, 'ii', [$newCustomerId, $userId]);
@@ -188,10 +189,17 @@ final class MysqlCustomerRepository
         // 1 inserted; 0 when the alias was there already, this customer's or another's.
         if ($this->conn->executeUpdate($stmt) === 1) {
             $this->stampCustomer($userId, $customerId, $now);
+
+            return $this->followMergePointer($customerId);
         }
 
         $owner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
-        return $owner !== null ? $this->followMergePointer($owner) : $customerId;
+        if ($owner === null) {
+            // Committed after this transaction's snapshot: seen when it runs again.
+            throw new RetryTransactionException('The alias was added by another request at the same moment. Send it again.');
+        }
+
+        return $this->followMergePointer($owner);
     }
 
     /**

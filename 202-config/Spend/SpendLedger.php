@@ -25,9 +25,6 @@ use Prosper202\Report\LocalTime;
  */
 final class SpendLedger
 {
-    /** How many times write() runs a transaction that a deadlock rolled back. */
-    public const DEADLOCK_ATTEMPTS = 4;
-
     /** @var \Closure(): int */
     private \Closure $clock;
 
@@ -93,7 +90,7 @@ final class SpendLedger
             $parsed[] = $row;
         }
         if ($errors === []) {
-            $errors = $this->ownerErrors($userId, $parsed, false);
+            [$errors] = $this->ownerErrors($userId, $parsed);
         }
 
         return [$errors === [] ? $parsed : [], $errors];
@@ -103,40 +100,81 @@ final class SpendLedger
      * The rows whose ad the ledger already holds under another platform or
      * ad account. Clicks are matched to the ledger by the ad id alone (they
      * carry no platform), so one id must name one ad, or its clicks would
-     * be costed at two platforms' spend. $lock reads with FOR UPDATE, inside
-     * write()'s transaction, so two writers cannot both pass.
+     * be costed at two platforms' spend.
      *
      * @param array<int, SpendRow> $rows keyed by their position in the request
-     * @return array<string, string>
+     * @return array{0: array<string, string>, 1: array<int, SpendRow>} the
+     *     errors, and one row of each ad the ledger does not hold yet
      */
-    private function ownerErrors(int $userId, array $rows, bool $lock): array
+    private function ownerErrors(int $userId, array $rows): array
     {
         $refs = [];
         foreach ($rows as $i => $row) {
             $refs[$row->adRef] ??= [$row->platform, $row->accountRef, $i];
         }
         $errors = [];
+        $held = [];
         foreach (array_chunk(array_keys($refs), 500, false) as $chunk) {
             $chunk = array_map('strval', $chunk);
-            // Locking, the rows themselves (and the gaps of their ad index, so
-            // no other writer adds the ad meanwhile); otherwise one per owner.
             $stmt = $this->conn->prepareWrite(
-                ($lock ? 'SELECT ad_ref, platform, account_ref' : 'SELECT DISTINCT ad_ref, platform, account_ref')
-                . ' FROM 202_spend_ledger WHERE user_id = ? AND ad_ref IN ('
-                . implode(', ', array_fill(0, count($chunk), '?')) . ')' . ($lock ? ' FOR UPDATE' : '')
+                'SELECT DISTINCT ad_ref, platform, account_ref FROM 202_spend_ledger WHERE user_id = ? AND ad_ref IN ('
+                . implode(', ', array_fill(0, count($chunk), '?')) . ')'
             );
             $this->conn->bind($stmt, 'i' . str_repeat('s', count($chunk)), [$userId, ...$chunk]);
-            foreach ($this->conn->fetchAll($stmt) as $held) {
-                [$platform, $account, $i] = $refs[(string) $held['ad_ref']] ?? [null, null, null];
-                if ($i === null || ($platform === (string) $held['platform'] && $account === (string) $held['account_ref'])) {
+            foreach ($this->conn->fetchAll($stmt) as $owner) {
+                $ad = (string) $owner['ad_ref'];
+                [$platform, $account, $i] = $refs[$ad] ?? [null, null, null];
+                if ($i === null) {
                     continue;
                 }
-                $errors["rows.$i.ad_ref"] = 'ad ' . $held['ad_ref'] . ' is already recorded for ' . $held['platform']
-                    . ' ad account ' . $held['account_ref'] . '; an ad id names one ad, whose clicks carry it';
+                $held[$ad] = true;
+                if ($platform !== (string) $owner['platform'] || $account !== (string) $owner['account_ref']) {
+                    $errors["rows.$i.ad_ref"] = self::heldElsewhere($ad, $owner);
+                }
             }
         }
+        $new = [];
+        foreach (array_diff_key($refs, $held) as [, , $i]) {
+            $new[$i] = $rows[$i];
+        }
 
-        return $errors;
+        return [$errors, $new];
+    }
+
+    /** @param array<string, mixed> $owner */
+    private static function heldElsewhere(string $ad, array $owner): string
+    {
+        return 'ad ' . $ad . ' is already recorded for ' . $owner['platform']
+            . ' ad account ' . $owner['account_ref'] . '; an ad id names one ad, whose clicks carry it';
+    }
+
+    /**
+     * Refuse an ad that another writer added under another platform or ad
+     * account since ownerErrors() found none. Asked after this one's own rows
+     * are in, so two writers cannot both pass: whichever asks last finds the
+     * other's row, and two asking at once deadlock and one runs again. Asked
+     * before, the lock would be on a gap, where writers of other new ads
+     * deadlock (CLAUDE.md #36).
+     *
+     * @param array<int, SpendRow> $new one row of each new ad
+     */
+    private function refuseTakenAds(int $userId, array $new): void
+    {
+        $errors = [];
+        foreach ($new as $i => $row) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT platform, account_ref FROM 202_spend_ledger FORCE INDEX (user_ad_hour)'
+                . ' WHERE user_id = ? AND ad_ref = ? AND (platform <> ? OR account_ref <> ?) LIMIT 1 FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'isss', [$userId, $row->adRef, $row->platform, $row->accountRef]);
+            $owner = $this->conn->fetchOne($stmt);
+            if ($owner !== null) {
+                $errors["rows.$i.ad_ref"] = self::heldElsewhere($row->adRef, $owner);
+            }
+        }
+        if ($errors !== []) {
+            throw new SpendLedgerRefused($errors);
+        }
     }
 
     /**
@@ -156,21 +194,9 @@ final class SpendLedger
         // (CLAUDE.md #34).
         uasort($rows, static fn (SpendRow $a, SpendRow $b): int => strcmp($a->key(), $b->key()));
 
-        // Two writers adding the same new ad still deadlock: each one's
-        // locking read takes the gap the other inserts into. MySQL rolls the
-        // loser back whole, so it runs again from the start, when it reads
-        // the winner's rows (CLAUDE.md #34: a deadlock, never a lock wait
-        // timeout, by its errno).
-        for ($attempt = 1; ; $attempt++) {
-            try {
-                return $this->writeOnce($userId, $rows, $now);
-            } catch (\Throwable $e) {
-                if ($attempt >= self::DEADLOCK_ATTEMPTS || !Connection::isMysqlError($e, 1213, 'Deadlock found')) {
-                    throw $e;
-                }
-                usleep(random_int(5_000, 25_000) * $attempt);
-            }
-        }
+        // Two writers adding the same new ad still deadlock: the loser runs
+        // again and reads the winner's rows.
+        return Connection::retrying(fn (): array => $this->writeOnce($userId, $rows, $now));
     }
 
     /**
@@ -182,7 +208,7 @@ final class SpendLedger
     private function writeOnce(int $userId, array $rows, int $now): array
     {
         return $this->conn->transaction(function () use ($userId, $rows, $now): array {
-            $errors = $this->ownerErrors($userId, $rows, true);
+            [$errors, $new] = $this->ownerErrors($userId, $rows);
             if ($errors !== []) {
                 throw new SpendLedgerRefused($errors);
             }
@@ -216,6 +242,7 @@ final class SpendLedger
                     default => throw new \RuntimeException("A spend ledger write affected $affected rows for one row"),
                 };
             }
+            $this->refuseTakenAds($userId, $new);
 
             return $counts;
         });
