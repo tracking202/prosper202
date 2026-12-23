@@ -1382,7 +1382,7 @@ var crudEntities = []crudEntity{
 			{Name: "aff_campaign_url_5", Desc: "Offer URL 5", Clearable: true},
 			{Name: "aff_campaign_payout", Desc: "What a conversion pays by default: a number with up to 2 decimals (12.50), no currency sign, in the account's currency", Required: true},
 			{Name: "aff_campaign_currency", Desc: "The currency the campaign pays in (e.g. USD; default: the account's)"},
-			{Name: "aff_campaign_foreign_payout", Desc: "For a campaign paid in another currency than the account's: the payout in --aff-campaign-currency (12.50). Send --aff-campaign-payout too, the same amount in the account's currency; the CLI converts neither. 0 (default) for a campaign in the account's currency"},
+			{Name: "aff_campaign_foreign_payout", Desc: "The payout in --aff-campaign-currency when that is not the account's; send --aff-campaign-payout too, in the account's currency (neither is converted). Default 0: paid in the account's currency"},
 			{Name: "aff_network_id", Desc: "Category id, from `p202 aff-network list`", Required: true},
 			{Name: "aff_campaign_cloaking", Desc: "Enable cloaking (1) or not (0)", Enum: binaryValues},
 			{Name: "aff_campaign_rotate", Desc: "Enable rotation (1) or not (0)", Enum: binaryValues},
