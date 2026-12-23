@@ -103,6 +103,35 @@ final class OfferPoolEngineTest extends TestCase
         self::assertNull($this->engine($policy)->rank(['one'], self::FACTS, [], [], 100)['one']['offer']);
     }
 
+    public function testComparisonRetainsWinnerTotalsAndFirstEightExclusions(): void
+    {
+        $campaigns = [];
+        foreach (range(16, 1) as $id) {
+            $campaigns[$id] = ['category' => $id === 1 ? 10 : 20, 'name' => "Plan $id", 'url' => "https://studio.example/$id"];
+        }
+        $policy = OfferPoolPolicy::validate(['pools' => [
+            ['id' => 'entry', 'name' => 'Entry', 'categories' => [10], 'allow' => ['closed', 'workshops']],
+            ['id' => 'closed', 'name' => 'Closed', 'categories' => [20], 'paused' => true],
+            ['id' => 'workshops', 'name' => 'Workshops', 'categories' => [20]],
+        ], 'offers' => []], ['campaigns' => $campaigns, 'categories' => [10 => true, 20 => true], 'products' => []]);
+        $engine = new OfferPoolEngine($policy, $campaigns);
+        $sale = ['buyers' => 1, 'orders' => 1, 'net' => 20, 'currency' => 'USD'];
+        $sales = [1 => $sale, 2 => $sale, 3 => $sale];
+        $facts = ['owned' => ['campaign:1' => 'purchased']] + self::FACTS;
+        $full = $engine->rank(['entry'], $facts, $sales, [], 100)['entry'];
+        $compact = $engine->rank(['entry'], $facts, $sales, [], 100, comparison: true)['entry'];
+
+        self::assertSame(2, $full['offer']['campaign_id']);
+        self::assertSame('workshops', $full['offer']['why']['destination']);
+        self::assertSame([3], array_column($full['alternatives'], 'campaign_id'));
+        self::assertSame(14, $full['excluded_total']);
+        self::assertSame($full['offer'], $compact['offer']);
+        self::assertSame($full['alternatives_total'], $compact['alternatives_total']);
+        self::assertSame($full['excluded_total'], $compact['excluded_total']);
+        self::assertSame(array_slice($full['excluded'], 0, 8), $compact['excluded']);
+        self::assertSame([], $compact['alternatives']);
+    }
+
     public function testNoGlobalPopularityOrUnrelatedTransitionsCanLeakThrough(): void
     {
         $draft = self::DRAFT;
