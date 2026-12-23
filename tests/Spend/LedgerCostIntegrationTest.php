@@ -325,6 +325,107 @@ final class LedgerCostIntegrationTest extends TestCase
         });
     }
 
+    /**
+     * A ledger object is good for as long as it is held: what is rolled back
+     * around it takes none of the rows its join names, however the
+     * transaction ended.
+     *
+     * @testWith ["the snapshot it was made in"]
+     *           ["a caller's transaction"]
+     *           ["a savepoint of one"]
+     *           ["a commit the server refused"]
+     *           ["a transaction this class did not begin"]
+     */
+    public function testARollbackLeavesALedgerObjectTheRowsItNames(string $rolledBack): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public bool $refuseCommit = false;
+
+            public function commit(int $flags = 0, ?string $name = null): bool
+            {
+                return !$this->refuseCommit && parent::commit($flags, $name);
+            }
+        };
+        $conn = new Connection($db);
+        $ledger = null;
+        $make = static function () use ($conn, &$ledger): void {
+            $ledger = LedgerCost::forReport($conn, self::USER, self::$hour, self::$hour + 7199, 'USD');
+        };
+        $makeAndFail = static function () use ($make): never {
+            $make();
+            throw new \DomainException('the report failed');
+        };
+        try {
+            match ($rolledBack) {
+                'the snapshot it was made in' => $conn->atOneMoment($makeAndFail),
+                'a caller\'s transaction' => $conn->transaction($makeAndFail),
+                'a savepoint of one' => $conn->transaction(static fn () => $conn->withSavepoint($makeAndFail)),
+                'a commit the server refused' => (static function () use ($db, $conn, $make): void {
+                    $db->refuseCommit = true;
+                    $conn->atOneMoment($make);
+                })(),
+                'a transaction this class did not begin' => (static function () use ($db, $makeAndFail): void {
+                    $db->begin_transaction();
+                    try {
+                        $makeAndFail();
+                    } finally {
+                        $db->rollback();
+                    }
+                })(),
+            };
+            self::fail('nothing was rolled back');
+        } catch (\DomainException | \Prosper202\Database\Exceptions\QueryException $e) {
+            self::assertStringContainsString($rolledBack === 'a commit the server refused' ? 'Unable to commit' : 'the report failed', $e->getMessage());
+        }
+        self::assertInstanceOf(LedgerCost::class, $ledger);
+        self::assertStringContainsString('p202_ledger_sets', $ledger->join);
+        $cost = static function () use ($conn, &$ledger): float {
+            $stmt = $conn->prepareRead('SELECT SUM(' . $ledger->costSql() . ") AS cost FROM 202_dataengine de $ledger->join WHERE de.user_id = ?"
+                . ' AND de.click_time >= ? AND de.click_time <= ?');
+            $conn->bind($stmt, $ledger->types . 'iii', [...$ledger->binds, self::USER, self::$hour, self::$hour + 7199]);
+
+            return (float) $conn->fetchOne($stmt)['cost'];
+        };
+        // Ad A's 3.00, then ad B 0.5, no ad 0.2, ambiguous 0.3, campaign_id 0.4, another account's source 0.6.
+        self::assertEqualsWithDelta(5.0, $cost(), 1e-9);
+        // And they go with the object.
+        unset($cost);
+        $ledger = null;
+        self::assertSame('0', (string) $db->query('SELECT COUNT(*) FROM p202_ledger_sets')->fetch_row()[0]);
+        $db->close();
+    }
+
+    /**
+     * A server may make a table in another engine than the one asked for and
+     * only warn. Rows a rollback removes are not used: the report joins
+     * derived tables, and the log says so.
+     */
+    public function testTablesOfAnotherEngineAreNotUsed(): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                return parent::prepare(str_replace('ENGINE=MyISAM', 'ENGINE=InnoDB', $query));
+            }
+        };
+        $log = (string) tempnam(sys_get_temp_dir(), 'p202lc');
+        $was = ini_set('error_log', $log);
+        try {
+            for ($i = 0; $i < 2; $i++) {
+                $ledger = LedgerCost::forReport(new Connection($db), self::USER, self::$hour, self::$hour + 7199, 'USD');
+                self::assertNotNull($ledger);
+                self::assertStringNotContainsString('p202_ledger_', $ledger->join);
+            }
+            self::assertStringContainsString('an engine whose rows a rollback removes', (string) file_get_contents($log));
+        } finally {
+            ini_set('error_log', (string) $was);
+            unlink($log);
+            $db->close();
+        }
+    }
+
     /** Runs $fn on a connection of a user that may not create temporary tables. */
     private static function withoutTemporaryTables(\Closure $fn): void
     {

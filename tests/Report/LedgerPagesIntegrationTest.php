@@ -48,6 +48,9 @@ final class LedgerPagesIntegrationTest extends TestCase
     /** @var list<string> every statement the logging connection was handed */
     public static array $log = [];
 
+    /** What a statement holds that the server refuses (error 1054), '' for none. */
+    public static string $refused = '';
+
     public static function setUpBeforeClass(): void
     {
         $root = dirname(__DIR__, 2);
@@ -94,8 +97,9 @@ final class LedgerPagesIntegrationTest extends TestCase
                     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
                     {
                         \Tests\Report\LedgerPagesIntegrationTest::$log[] = $query;
+                        $refused = \Tests\Report\LedgerPagesIntegrationTest::$refused;
 
-                        return parent::query($query, $result_mode);
+                        return parent::query($refused !== '' && str_contains($query, $refused) ? 'SELECT no_such_column FROM 202_dataengine' : $query, $result_mode);
                     }
 
                     public function prepare(string $query): mysqli_stmt|false
@@ -407,6 +411,39 @@ final class LedgerPagesIntegrationTest extends TestCase
         $kolkata = self::pages('Asia/Kolkata')['pages'];
         foreach (['breakdown', 'hourly', 'weekly'] as $page) {
             self::assertSame($money, self::totalCost($kolkata[$page]), "$page in Asia/Kolkata");
+        }
+    }
+
+    /**
+     * Account Overview goes on after a chart that failed. The rollback of the
+     * chart's snapshot took the staged spend with it, so every table read its
+     * clicks at their CPC ($2.20) under the note that says the spend is in.
+     */
+    public function testAFailedChartLeavesTheTablesBesideItTheirSpend(): void
+    {
+        self::write(self::USER, 'ad_A', self::$hour, '3.00');
+        self::signIn();
+        [$from, $to] = self::window();
+        $range = returnRanges(new \DateTime('@' . $from), new \DateTime('@' . $to), 'hours');
+        foreach ([false, true] as $prepared) {
+            $engine = new \DataEngine();
+            self::$refused = 'date_range';
+            $said = null;
+            try {
+                $engine->getChart($from, $to, [['campaign_id' => '0', 'value_type' => 'cost']], 'hours', 'M d h:iA', $range);
+            } catch (\RuntimeException $e) {
+                $said = $e->getMessage();
+            } finally {
+                self::$refused = '';
+            }
+            self::assertSame('DataEngine chart query failed', $said, 'the chart was not drawn');
+            if ($prepared) {
+                $engine->prepareAccountOverview($from, $to);
+            }
+            foreach (['LpOverview', 'campaignOverview'] as $table) {
+                self::assertSame('$5.00', self::totalCost($engine->getReportData($table, (string) $from, (string) $to, false)), $table);
+            }
+            self::assertStringContainsString('Spend data reaches', (string) ($engine->spendLedger()['note'] ?? ''));
         }
     }
 
