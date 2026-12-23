@@ -2,6 +2,12 @@
 
 declare(strict_types=1);
 
+// Only as installed in cPanel's theme, never from a checkout a web server serves.
+if (strpos(__DIR__, '/usr/local/cpanel/') !== 0) {
+    http_response_code(404);
+    exit;
+}
+
 require_once '/usr/local/cpanel/php/cpanel.php';
 require_once __DIR__ . '/PanelInstall.php';
 
@@ -70,7 +76,7 @@ if ($answer !== null) {
 <?php } ?>
 <form method="post">
     <input type="hidden" name="act" value="install">
-    <div class="form-group">
+    <div>
         <label for="p202-domain">Domain</label>
         <select id="p202-domain" name="domain" class="form-control">
             <?php foreach (array_keys($domains) as $each) { ?>
@@ -78,7 +84,7 @@ if ($answer !== null) {
             <?php } ?>
         </select>
     </div>
-    <div class="form-group">
+    <div>
         <label for="p202-folder">Folder (leave empty to use the whole domain)</label>
         <input id="p202-folder" name="folder" class="form-control" maxlength="63" pattern="[a-z0-9][a-z0-9-]*" value="<?php echo $text($folder); ?>">
     </div>

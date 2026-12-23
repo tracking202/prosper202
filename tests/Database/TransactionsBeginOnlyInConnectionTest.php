@@ -67,6 +67,7 @@ final class TransactionsBeginOnlyInConnectionTest extends TestCase
         ],
         // The name of a privilege, in the GRANT the install gives its database user.
         '202-config/Install/AdminProvisioner.php' => ['SQL LOCK TABLES'],
+        'build/cpanel/plugin/PanelInstall.php' => ['SQL LOCK TABLES', 'SQL LOCK TABLES'],
         // The rule that checks these calls' results names them.
         '202-config/PHPStan/Rules/UncheckedTransactionBoundaryRule.php' => [
             "'autocommit'", "'begin_transaction'", "'commit'",
