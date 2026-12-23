@@ -203,6 +203,27 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         self::assertSame([], $this->queued(), 'granted nothing is sent nothing');
     }
 
+    public function testAnExtensionIsNotSentTheInstallsHostedIdentity(): void
+    {
+        $this->activate();
+        self::q("UPDATE 202_users SET install_hash = 'hosted-identity' WHERE user_id = " . self::OWNER);
+        $conn = new Connection(self::$db);
+        (new MysqlWebhookRepository($conn))->create(self::OWNER, 'https://plain.example.com/hook', []);
+        EventBridge::emit($conn, self::OWNER, 'conversion.recorded', ['click_id' => 5]);
+
+        $data = [];
+        $rows = self::$db->query('SELECT w.extension_id, d.payload FROM 202_ltv_webhook_deliveries d
+            JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id WHERE d.user_id = ' . self::OWNER);
+        self::assertInstanceOf(\mysqli_result::class, $rows);
+        foreach ($rows->fetch_all(MYSQLI_ASSOC) as $row) {
+            $data[$row['extension_id'] === null ? 'account' : 'extension'] = json_decode((string) $row['payload'], true)['data'];
+        }
+        self::assertSame('hosted-identity', $data['account']['install']['install_hash']);
+        self::assertArrayNotHasKey('install_hash', $data['extension']['install']);
+        self::assertSame(self::OWNER, $data['extension']['install']['user_id']);
+        self::assertSame(['click_id' => 5], $data['extension']['payload']);
+    }
+
     public function testAnEventOffForTheHostedBridgeStillReachesAnExtensionGrantedIt(): void
     {
         $this->install([

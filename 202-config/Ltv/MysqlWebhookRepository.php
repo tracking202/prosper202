@@ -349,8 +349,12 @@ final class MysqlWebhookRepository
         }
 
         $now = time();
-        $body = json_encode(self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId()));
-        if ($body === false) {
+        $envelope = self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId());
+        $body = json_encode($envelope);
+        // The install hash is this install's name to the hosted services, which an extension is not one of.
+        unset($envelope['data']['install']['install_hash']);
+        $extensionBody = json_encode($envelope);
+        if ($body === false || $extensionBody === false) {
             throw new RuntimeException('Failed to encode webhook payload for ' . $eventName);
         }
 
@@ -364,7 +368,7 @@ final class MysqlWebhookRepository
                 (int) $webhook['webhook_id'],
                 $userId,
                 $eventName,
-                $body,
+                ($webhook['extension_id'] ?? null) === null ? $body : $extensionBody,
                 $now,
                 $now,
                 $now,
@@ -518,7 +522,8 @@ final class MysqlWebhookRepository
     private function subscribers(int $userId, array $subscribedToAny, bool $extensionsOnly = false): array
     {
         $stmt = $this->conn->prepareWrite(
-            "SELECT webhook_id FROM 202_ltv_webhooks
+            // Read whole: extension_id arrives with 1.9.83's upgrade.
+            "SELECT * FROM 202_ltv_webhooks
              WHERE user_id = ? AND status IN ('active', 'dead')"
             . ($extensionsOnly ? ' AND extension_id IS NOT NULL' : '') . "
                AND (subscribed_events = ''"
