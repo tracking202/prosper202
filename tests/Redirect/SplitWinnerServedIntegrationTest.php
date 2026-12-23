@@ -418,6 +418,34 @@ final class SplitWinnerServedIntegrationTest extends TestCase
         self::assertSame([$this->t['to'][self::A] => '0', $this->t['to'][self::B] => '100'], self::weights($this->t['rule']));
     }
 
+    /** Whoever approves it reads what it would do, and nobody records one that would be refused. */
+    public function testAProposalShowsWhoGetsEveryoneAndTheWeights(): void
+    {
+        [$status, $answer] = $this->api('POST', $this->path() . '?staged=1', $this->shown(), 'rotators:stage,reports:read');
+        self::assertSame(202, $status, (string) json_encode($answer));
+        [, $read] = $this->api('GET', '/staged-changes/' . $answer['data']['change_id']);
+        foreach ([$answer, $read] as $seen) {
+            $preview = $seen['data']['preview'];
+            self::assertSame([true, 'b.example', $this->t['to'][self::B]], [$preview['dry_run'], $preview['winner'], $preview['winner_id']]);
+            self::assertSame([['a.example', 50, 0], ['b.example', 50, 100]],
+                array_map(static fn (array $w): array => [$w['name'], $w['from'], $w['to']], $preview['weights']));
+        }
+
+        $page = $this->pageTest();
+        $offer = $this->api('GET', "/landing-pages/$page/split-test")[1]['data']['send_to_winner'];
+        [$status, $answer] = $this->api('POST', "/landing-pages/$page/split-test/winner?staged=1", ['winner' => $offer['winner'], 'state' => $offer['state']]);
+        self::assertSame(202, $status, (string) json_encode($answer));
+        self::assertSame([['name' => 'swf-served-a', 'from' => 50, 'to' => 100], ['name' => 'swf-served-b', 'from' => 50, 'to' => 0]], $answer['data']['preview']['weights']);
+
+        $recorded = count($this->api('GET', '/staged-changes')[1]['data']);
+        [$status, $answer] = $this->api('POST', $this->path() . '?staged=1', $this->shown(), 'rotators:write');
+        self::assertSame(403, $status);
+        self::assertStringContainsString('reports:read', $answer['message']);
+        [$status, $answer] = $this->api('POST', $this->path() . '?staged=1', ['winner' => $this->t['to'][self::A], 'state' => $this->shown()['state']]);
+        self::assertSame([409, 'other_winner'], [$status, $answer['details']['reason']]);
+        self::assertCount($recorded, $this->api('GET', '/staged-changes')[1]['data']);
+    }
+
     /** The proposer's role sees no figures, and the admin who applies it is told what the versions earned. */
     public function testARefusedProposalKeepsWhatItsProposerMayRead(): void
     {

@@ -2741,6 +2741,17 @@ try {
                 $stagePreview = null;
             }
         }
+        if ($method === 'POST' && preg_match('#^/(?:landing-pages/([^/]+)|rotators/([^/]+)/rules/([^/]+))/split-test/winner$#', $path) === 1) {
+            // Who approves it sees which version gets everyone, and each weight before and after. It is read as
+            // the write reads it, so what the write would refuse now is refused here, and no proposal is recorded.
+            $auth->requireScope('reports:read');
+            $winner = new \Api\V3\Controllers\SplitTestWinnerController($db, $userId);
+            $figures = $auth->hasPermission($db, 'access_to_campaign_data');
+            $ids = $match['pathParams'];
+            $stagePreview = (isset($ids['ruleId'])
+                ? $winner->rotatorRule(PathId::of($ids), PathId::of($ids, 'ruleId'), $payload, true, $figures)
+                : $winner->landingPage(PathId::of($ids), $payload, true, $figures))['data'];
+        }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
