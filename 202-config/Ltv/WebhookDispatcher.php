@@ -308,14 +308,14 @@ final class WebhookDispatcher
         }
         $envelope = json_decode((string) $delivery['payload'], true);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
-        $refundedSale = is_array($payload) ? MaxxRefund::saleOf($payload) : null;
-        if ($refundedSale === false) {
-            return 'refund suppressed: its reverses_conv_id names no sale';
+        $refund = is_array($payload) ? MaxxRefund::rowsOf($payload) : null;
+        if (is_string($refund)) {
+            return $refund;
         }
         if (!$delivery['maxx_paired_conversion']) {
             return match (true) {
                 $delivery['event_name'] === PaidConfirmation::EVENT => 'paid confirmation suppressed: this webhook is no longer paired with Maxx',
-                $refundedSale !== null => 'refund suppressed: this webhook is no longer paired with Maxx',
+                $refund !== null => 'refund suppressed: this webhook is no longer paired with Maxx',
                 default => $this->transport($delivery),
             };
         }
@@ -333,12 +333,13 @@ final class WebhookDispatcher
         if (!is_int($clickId) || $clickId <= 0 || !is_int($convId) || $convId <= 0) {
             throw new \RuntimeException('The Maxx conversion delivery has no valid click_id and conv_id');
         }
+        $convId = $refund['reversal'] ?? $convId; // a refund's conv_id may be an earlier row of it
         $delivery['payload'] = self::withoutFieldsMaxxNeverReads((string) $delivery['payload']);
 
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
             $userId,
-            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload, $refundedSale): array|string {
+            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload, $refund): array|string {
                 if ($click === null) {
                     return 'Maxx conversion suppressed: its click is no longer available';
                 }
@@ -346,15 +347,15 @@ final class WebhookDispatcher
                 return ConsentRefusal::whileLocked(
                     $this->conn,
                     $clickId,
-                    function () use ($delivery, $userId, $clickId, $convId, $payload, $refundedSale): array|string {
+                    function () use ($delivery, $userId, $clickId, $convId, $payload, $refund): array|string {
                         if (
                             ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
                             || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
-                            || ($refundedSale !== null && ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $refundedSale))
+                            || ($refund !== null && ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $refund['sale']))
                         ) {
                             return self::CONSENT_WITHHELD;
                         }
-                        if ($refundedSale !== null && MaxxRefund::undone($this->conn, $userId, $convId)) {
+                        if ($refund !== null && MaxxRefund::undone($this->conn, $userId, $convId)) {
                             return 'refund suppressed: it was deleted, so its sale credits the money again';
                         }
 

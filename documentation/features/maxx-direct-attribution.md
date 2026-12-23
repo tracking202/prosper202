@@ -36,7 +36,8 @@ A refund, chargeback or other reversal is sent to the paired Maxx webhook alone,
 | --- | --- |
 | `transaction_id`, `click_id`, `campaign_id`, `currency` | The sale's, whatever the notice stated |
 | `payout` | Minus what the ledger took back. A payment notification takes at most what is left of its sale. A postback or `POST /conversions` refund larger than its sale is recorded, and sent, as stated, and Maxx stops at the sale |
-| `conv_id` | The refund's own conversion, so two partial refunds of the same amount stay two |
+| `conv_id` | What Maxx knows the refund by: it takes one `conv_id` off an order once. It is the refund's own conversion, so two partial refunds of the same amount stay two. A refund recorded twice under one transaction id and one reference, off a goal's conversion and then off the payment's, has the first one's both times |
+| `reversal_conv_id` | The refund's own conversion, always. The dispatcher rechecks it before sending |
 | `reverses_conv_id` | The sale's conversion |
 | `idempotency_key` | `<click_id>:<transaction_id>:refund:<conv_id>`, never the sale's key |
 | `paid_order` | Always `false` |
@@ -57,7 +58,9 @@ Only a refund or chargeback of a recorded sale is sent. Maxx can take money off 
 | A refund of a sale whose visitor refused consent | No. It is withheld because of the refusal, so Maxx may keep a sale it was sent before it |
 | A refund of the second of two payment platforms' sales under one transaction id on a click | No. Maxx knows only the first |
 | A refund of an order that a goal reports under the same transaction id on the click | Yes, once, whichever of the goal and the payment came first. Maxx counts the two as one order, at the amount of the one it was sent first, and takes the refund off it. The ledger takes it off the payment, and keeps what the goal's conversion counts: always in `accumulate` mode, and in `replace` mode when the goal came after the payment |
-| A refund taken off the goal's conversion before the payment arrived, and sent again after it | Not again. The ledger takes it off the payment as well, and Maxx is sent only what the second notice takes back beyond the first |
+| A refund taken off the goal's conversion before the payment arrived, and sent again after it | Both times, each with what the ledger took back and under the same `conv_id`. Maxx takes off whichever reaches it first, so one that never reached it is made up for, and a different amount the second time changes nothing |
+| Two refunds without a reference, one of the goal's conversion and then one of its payment | Both, and Maxx counts them as one. Give each refund a `reversal_id` of its own to have both counted |
+| One refund reported under two references: by a postback off the goal's conversion, then by ClickBank's own notice off the payment's | Both, and Maxx takes both off. The ledger records two refunds as well. References are compared exactly, so `r1` and `R1` are two |
 | A goal's conversion withdrawn when goals are evaluated again | No, because the goal can restore it |
 | A click deleted with its conversions | No |
 | A negative amount recorded as a correction of its own because it names no recorded sale, a refund of 0, or a refund of a sale of 0, of a conversion that is only tracked, or of the value carried from before the ledger | No. Maxx has no order to take it off |
@@ -65,7 +68,7 @@ Only a refund or chargeback of a recorded sale is sent. Maxx can take money off 
 
 Of two orders on one click Maxx counts the first. A refund of that one leaves no revenue there although the second order stands, and a refund of the second changes nothing.
 
-Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. For a refund it rechecks the sale as well. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
+Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. For a refund it rechecks the sale as well. A refund that does not name both by id is set aside with a `refund suppressed:` reason. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
 
 The delivery to the paired Maxx webhook leaves out `data.payload.ip`, the visitor's IP address, and `data.payload.pixel_type`. Maxx uses neither. The rest of the body is sent as it was queued, and the signature covers the body that is sent. A delivery queued before the upgrade is sent without them too. Other webhook endpoints subscribed to `conversion.recorded` still receive every field.
 
