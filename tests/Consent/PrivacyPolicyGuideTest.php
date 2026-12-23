@@ -85,6 +85,7 @@ final class PrivacyPolicyGuideTest extends TestCase
         '202_users_pref' => null,
         '202_inbound_log' => 'log of requests',
         '202_held_payment_notifications' => 'A payment notification',
+        '202_provider_receipt_claims' => 'a hash of its receipt number',
         '202_shopify_pending_refunds' => null,
     ];
 
@@ -434,7 +435,7 @@ final class PrivacyPolicyGuideTest extends TestCase
             }
         }
         // Ways to a cookie or a store that name neither as a property.
-        $others = '/\bdocument\s*\[|\bReflect\s*\.\s*set\s*\(\s*document\b|\bObject\s*\.\s*assign\s*\(\s*document\b'
+        $others = '/(?<!\$)\bdocument\s*\[|\bReflect\s*\.\s*set\s*\(\s*document\b|\bObject\s*\.\s*assign\s*\(\s*document\b'
             . '|\bStorage\s*\.\s*prototype\b|\bcaches\s*[.\[]|\bserviceWorker\b|\bopenDatabase\b|\bwindow\s*\.\s*name\s*=(?!=)/';
         preg_match_all($others, $source, $reached, PREG_OFFSET_CAPTURE);
         foreach ($reached[0] as [, $at]) {

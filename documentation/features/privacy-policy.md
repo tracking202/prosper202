@@ -134,7 +134,8 @@ days" is wrong about them:
 
 - **Conversions**, each with the click's number, its transaction id, and the
   IP address and browser of the request that reported it, and the ads credited
-  with it.
+  with it. A sale from a payment platform also keeps a hash of its receipt
+  number.
 - **Customers**, with their orders, subscriptions and what they did on your
   pages.
 - **App installs**. One that could not be matched to a real click is removed
@@ -156,7 +157,11 @@ A customer who asks to be forgotten is erased with
 `p202 ltv customer erase <id>` or `DELETE /ltv/customers/{id}`. That removes
 their name, contact details, address, identifiers and custom fields. Their
 orders, subscriptions, clicks, conversions and page activity stay, no longer
-under a name. A single click cannot be deleted by itself.
+under a name.
+
+`p202 click delete <id>` or `POST /clicks/delete` deletes single clicks, unless
+an app install was matched to one. Its goal outcomes go with it. Its conversions
+stay, marked deleted, with the details above, and no report counts them.
 
 ## The IP address
 
