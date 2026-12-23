@@ -258,6 +258,36 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         self::assertSame([null, 12.5], [$plan(self::EURO)['aov'], $plan(self::PLAIN)['aov']]);
     }
 
+    /** The profile the messaging sync sends has no currency beside its figures, so it sends none that adds two. */
+    public function testTheSyncedProfileAddsNoCurrencyToAnother(): void
+    {
+        require_once dirname(__DIR__, 2) . '/202-config/Messaging/OfferProfile.class.php';
+        $of = static function (int $user): array {
+            $mode = (string) (self::$db->query('SELECT @@SESSION.sql_mode')->fetch_row()[0] ?? '');
+            self::q("SET SESSION sql_mode = ''"); // as the app's connection has it
+            try {
+                $profile = \OfferProfile::compute(self::$db, $user, self::TO);
+            } finally {
+                self::q("SET SESSION sql_mode = '$mode'");
+            }
+            self::assertNull(\OfferProfile::lastComputeFailed());
+
+            return $profile;
+        };
+        $split = $of(self::EURO);
+        // The 30 days hold the click before the window too.
+        self::assertSame([9, 8, null, null, 9.0], [$split['clicks_30d'], $split['conversions_30d'], $split['income_30d'], $split['net_30d'], $split['cost_30d']]);
+        $offers = array_column($split['offers'], null, 'name');
+        self::assertSame(['Alpha', 'Beta', 'Gamma'], array_keys($offers));
+        self::assertArrayNotHasKey('epc', $offers['Alpha']);
+        self::assertSame(0.0, $offers['Beta']['epc'], 'a refunded sale leaves nothing unconverted');
+        self::assertArrayNotHasKey('epc', $offers['Gamma']);
+
+        $plain = $of(self::PLAIN);
+        self::assertSame([12.5, 10.5], [$plain['income_30d'], $plain['net_30d']]);
+        self::assertSame(12.5, array_column($plain['offers'], 'epc', 'name')['Alpha']);
+    }
+
     public function testAnAccountWithOneCurrencyIsAnsweredAsBefore(): void
     {
         $conn = new Connection(self::$db);

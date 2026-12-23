@@ -162,6 +162,14 @@ since the upgrade, is never changed, and you can say it again if you got
 it wrong. If you changed currency more than once, record each period: open
 **Advanced** and give the date it starts in **From**.
 
+Reports read the same record (from 1.9.82). A click that last converted
+before the conversion ledger holds its income under the currency of its
+newest conversion's row: the upgrade's, or the one you recorded for the
+period. Where no row was left, the income is in the currency your account
+counted in at the click, or listed with no currency recorded while the
+account has conversions with none. A later conversion on the click does not
+move it.
+
 From 1.9.80 each change of the account's currency is recorded when it is
 made (when, from and to), and Personal settings lists them. That history,
 with what you record above and where it begins at the upgrade, decides the

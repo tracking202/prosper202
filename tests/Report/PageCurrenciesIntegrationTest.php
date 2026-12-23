@@ -325,8 +325,61 @@ final class PageCurrenciesIntegrationTest extends TestCase
         $rows = self::rows(self::request(self::EURO, 'tracking202/ajax/sort_rotator.php'));
         $rotator = self::named($rows, 'Rotator ' . self::EURO)[0];
         // Clicks, leads, S/U, payout, EPC, CPC, income, cost, net, ROI.
-        self::assertSame(['4', '4', '100%', '–', '–', '$1.00', '$15.00 GBP 3.00 USD 27.00 4.00 (no currency recorded)', '($4.00)', '–', '–'], array_slice($rotator, 1));
-        self::assertSame(['$15.00', 'GBP 3.00', 'USD 27.00', '4.00 (no currency recorded)'], array_column(self::named($rows, 'Totals for report'), 7));
+        self::assertSame(['4', '4', '100%', '–', '–', '€1.00', '€15.00 GBP 3.00 USD 27.00 4.00 (no currency recorded)', '(€4.00)', '–', '–'], array_slice($rotator, 1));
+        self::assertSame(['€15.00', 'GBP 3.00', 'USD 27.00', '4.00 (no currency recorded)'], array_column(self::named($rows, 'Totals for report'), 7));
+    }
+
+    /**
+     * An account that counts in euros and nothing else sees them as euros:
+     * these two pages wrote every account's money as dollars.
+     */
+    public function testAnAccountWithOneCurrencySeesItsOwnSymbol(): void
+    {
+        $user = self::PLAIN;
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR', user_pref_group_1 = 4, user_pref_group_2 = 0, user_pref_group_3 = 0, user_pref_group_4 = 0 WHERE user_id = $user");
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = $user");
+        self::row('202_clicks_rotator', ['click_id' => self::FIRST + 20, 'rotator_id' => $user, 'rule_id' => 0, 'rule_redirect_id' => 0]);
+        try {
+            foreach (['cpc' => ['€1.00', '€12.50', '(€1.00)', '€11.50'], 'cpv' => ['€1.00000', '€12.50000', '(€1.00000)', '€11.50000']] as $pays => $money) {
+                self::q("UPDATE 202_users_pref SET user_cpc_or_cpv = '$pays' WHERE user_id = $user");
+                $rows = self::rows(self::request($user, 'tracking202/ajax/sort_rotator.php'));
+                self::assertSame(['€12.50', '€12.50', ...$money], array_slice(self::named($rows, "Rotator $user")[0], 4, 6), $pays);
+            }
+            $rows = self::rows(self::request($user, 'tracking202/ajax/group_overview.php'));
+            self::assertSame(['€6.25', '€1.00', '€12.50', '€2.00', '€10.50'], array_slice(self::named($rows, 'Totals for report')[0], 7, 5));
+            $file = self::request($user, 'tracking202/overview/group_overview_download.php');
+            self::assertStringContainsString("\t€12.50\t", $file);
+            self::assertStringNotContainsString('$', $file);
+            self::assertStringNotContainsString("\tCurrency\t", $file);
+        } finally {
+            self::q('DELETE FROM 202_clicks_rotator WHERE rotator_id = ' . $user);
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD', user_cpc_or_cpv = 'cpc' WHERE user_id = $user");
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD' WHERE user_id = $user");
+        }
+    }
+
+    /** A dollar sale from before the ledger, on an account that has since moved to euros, on every grouping and its download. */
+    public function testAnOldSaleIsSplitOnThePagesToo(): void
+    {
+        $user = self::PLAIN;
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = $user");
+        self::q("UPDATE 202_conversion_logs SET superseded_reason = 'pre_ledger' WHERE user_id = $user");
+        try {
+            foreach (self::groupings() as $name => [$level]) {
+                self::q("UPDATE 202_users_pref SET user_pref_group_1 = $level, user_pref_group_2 = 0, user_pref_group_3 = 0, user_pref_group_4 = 0 WHERE user_id = $user");
+                $totals = self::named(self::rows(self::request($user, 'tracking202/ajax/group_overview.php')), 'Totals for report');
+                self::assertSame(['€0.00', 'USD 12.50'], array_column($totals, 9), $name);
+                self::assertSame(['2', '1', '–', '–'], [$totals[0][1], $totals[0][4], $totals[0][6], $totals[0][7]], $name);
+                $page = 'tracking202/overview/group_overview_download.php';
+                self::assertSums(['EUR' => [2, 0.0], 'USD' => [0, 12.5]], self::byCurrency(self::request($user, $page), $page), $name);
+            }
+            $page = 'tracking202/analyze/landing_pages_download.php';
+            self::assertSums(['EUR' => [2, 0.0], 'USD' => [0, 12.5]], self::byCurrency(self::request($user, $page), $page), $page);
+            self::assertStringContainsString('USD 12.50', self::text(self::request($user, 'tracking202/ajax/account_overview.php')));
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = $user");
+            self::q("UPDATE 202_conversion_logs SET superseded_reason = NULL WHERE user_id = $user");
+        }
     }
 
     public function testTheAnalyzePageAndTheReportJsonNameEachCurrency(): void

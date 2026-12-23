@@ -62,7 +62,7 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
  * @return array<string, array{html?: string, text?: string, sort?: float|int|null}>
  */
 $currencies = $summary_form->getSpendLedgerClicks()?->currencies;
-$currency = $currencies === null ? null : $summary_form->getSpendLedgerClicks()->currency;
+$currency = \Prosper202\Conversion\Ledger\RowCurrency::ofAccount(new \Prosper202\Database\Connection($db), \Prosper202\DataEngine\DataScope::userId() ?? 0);
 $figures = static function (object $row, bool $isTotal = false) use ($masked, $e, $currencies, $currency): array {
 	// No payout, EPC, net or ROI where some of the income is in another currency.
 	$money = static fn ($v): string => $v === null ? '–' : (string) dollar_format($v, $currency);

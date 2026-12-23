@@ -94,7 +94,7 @@ final class FacebookPixelAssistantScriptTest extends TestCase
         $settings = self::settings(FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 9001, true, $cache, 1_700_000_000));
 
         self::assertSame(1.2, $settings['value']);
-        self::assertSame(['p202-fbpa-epv-7-3-' . ((intdiv(1_700_000_000, 3600) - 168) * 3600)], $keys);
+        self::assertSame(['p202-fbpa-epv-7-3-' . ((intdiv(1_700_000_000, 3600) - 168) * 3600) . '-GBP'], $keys);
         self::assertSame([], $db->statementsContaining(self::EPV), 'a cached EPV is not read again');
     }
 
