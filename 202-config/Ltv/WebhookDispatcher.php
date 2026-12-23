@@ -68,6 +68,12 @@ final class WebhookDispatcher
 
     private const SETTLEMENT_PENDING = 'Shopify refund settlement is awaiting a ledger write.';
     private const CONSENT_WITHHELD = 'consent withheld: the Maxx conversion was not sent';
+    private const ENGAGEMENT_WITHHELD = 'consent withheld: the Maxx engagement was not sent';
+
+    private const ENGAGEMENT_EVENT = 'engagement.recorded';
+
+    /** Events that carry a visitor's click: held back from the paired Maxx webhook once the visitor refused. */
+    private const VISITOR_EVENTS = ['conversion.recorded', PaidConfirmation::EVENT, self::ENGAGEMENT_EVENT];
 
     /** @var callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string} */
     private $send;
@@ -226,7 +232,7 @@ final class WebhookDispatcher
                     $report['deferred']++;
                     continue;
                 }
-                if (in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
+                if (in_array($delivery['event_name'], self::VISITOR_EVENTS, true)) {
                     try {
                         $pairedWebhook = $repo->pairingWebhookOf((int) $delivery['user_id'], true);
                         if ($pairedWebhook === false) {
@@ -298,12 +304,12 @@ final class WebhookDispatcher
     /** @return array{0:bool, 1:?int, 2:string}|string transport outcome or local deferral or suppression reason */
     private function sendDelivery(array $delivery): array|string
     {
-        if (!in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
+        if (!in_array($delivery['event_name'], self::VISITOR_EVENTS, true)) {
             return $this->transport($delivery);
         }
         $userId = (int) $delivery['user_id'];
         if (!array_key_exists('maxx_paired_conversion', $delivery) || !is_bool($delivery['maxx_paired_conversion'])) {
-            throw new \RuntimeException('The conversion delivery has no known Maxx pairing classification');
+            throw new \RuntimeException('The delivery has no known Maxx pairing classification');
         }
         if (!$delivery['maxx_paired_conversion']) {
             return $delivery['event_name'] === PaidConfirmation::EVENT
@@ -313,7 +319,10 @@ final class WebhookDispatcher
         $envelope = json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
         if (!is_array($payload)) {
-            throw new \RuntimeException('The Maxx conversion delivery has no bridge payload');
+            throw new \RuntimeException('The Maxx delivery has no bridge payload');
+        }
+        if ($delivery['event_name'] === self::ENGAGEMENT_EVENT) {
+            return $this->sendEngagement($delivery, $payload);
         }
         if (array_key_exists('consent_withheld', $payload) && !is_bool($payload['consent_withheld'])) {
             throw new \RuntimeException('The Maxx conversion consent_withheld marker is not a boolean');
@@ -384,6 +393,33 @@ final class WebhookDispatcher
         } catch (\Throwable $e) {
             return [false, null, 'error: ' . $e->getMessage()];
         }
+    }
+
+    /**
+     * An engagement event for Maxx, unless the click it names refused. One
+     * without a click names no visitor, only a customer number.
+     *
+     * @param array<string, mixed> $delivery
+     * @param array<array-key, mixed> $payload
+     * @return array{0: bool, 1: ?int, 2: string}|string
+     */
+    private function sendEngagement(array $delivery, array $payload): array|string
+    {
+        $clickId = $payload['click_id'] ?? null;
+        if ($clickId === null) {
+            return $this->transport($delivery);
+        }
+        if (!is_int($clickId) || $clickId <= 0) {
+            throw new \RuntimeException('The Maxx engagement delivery has no valid click_id');
+        }
+
+        return ConsentRefusal::whileLocked(
+            $this->conn,
+            $clickId,
+            fn (): array|string => ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
+                ? self::ENGAGEMENT_WITHHELD
+                : $this->transport($delivery)
+        );
     }
 
     /** Conversion fields Maxx never reads: left out of its delivery, kept for every other webhook. */

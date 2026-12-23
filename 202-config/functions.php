@@ -571,39 +571,6 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		return $value;
 	}
 
-	function getAdsFromS3($user, $key)
-	{
-		$ch = curl_init();
-		$results = \Prosper202\Http\FixedHostRoute::exec($ch, [
-			CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/get-ads/' . $user . '/' . $key,
-			CURLOPT_RETURNTRANSFER => true,
-		] + \Prosper202\Http\OutboundTimeouts::options());
-		curl_close($ch);
-		return json_decode($results, true);
-	}
-
-	function deleteAdFromS3($user, $key, $ad)
-	{
-
-		$fields = [
-			'ad' => $ad
-		];
-
-		$fields = http_build_query($fields);
-
-		$ch = curl_init();
-		$results = \Prosper202\Http\FixedHostRoute::exec($ch, [
-			CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/delete-ad/' . $user . '/' . $key,
-			CURLOPT_SSL_VERIFYPEER => true,
-			CURLOPT_SSL_VERIFYHOST => 2,
-			CURLOPT_RETURNTRANSFER => true,
-			CURLOPT_POST => true,
-			CURLOPT_POSTFIELDS => $fields,
-		] + \Prosper202\Http\OutboundTimeouts::options());
-		curl_close($ch);
-		echo $results;
-	}
-
 	function getMYSQLVersion($db)
 	{
 		$mysql_version = mysqli_get_server_info($db);

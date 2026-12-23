@@ -901,7 +901,7 @@ template_top('Administration');
 	<div class="p202-page-header__icon"><i class="bi bi-gear"></i></div>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Settings</h1>
-		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in.</p>
+		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in. <a href="<?php echo $e(get_absolute_url()); ?>202-account/disclosure.php">What Prosper202 sends</a></p>
 	</div>
 </div>
 

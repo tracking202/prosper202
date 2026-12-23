@@ -1614,7 +1614,7 @@ echo p202_account_render_flashes($extraFlashes);
 									revenue and cost; your network, traffic source and campaign names, payouts and the shape of their links;
 									Customer LTV account totals; and which pages and features you use. Never sent: your visitors' or your
 									customers' details. Tracking202 does not share it with third parties.
-									<a href="<?php echo get_absolute_url(); ?>202-account/disclosure.php" target="_blank" rel="noopener">Full details</a>.</span></label>
+									<a href="<?php echo get_absolute_url(); ?>202-account/disclosure.php#usage-data" target="_blank" rel="noopener">Full details</a>.</span></label>
 							</div>
 							<div class="form-check">
 								<input class="form-check-input" type="checkbox" name="email_marketing_consent" id="email_marketing_consent" value="1"<?php echo $emailChecked; ?>>

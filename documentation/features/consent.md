@@ -181,7 +181,9 @@ on a sale from before 1.9.83. It is a record, not the gate: every
 destination, traffic source pixel, postback and offline file asks again at
 each send, so a refusal made after the sale holds that person's sale back
 and nobody else's. Your own webhooks are not ad platforms and still get the
-event, with `consent_withheld: true`.
+event, with `consent_withheld: true`. The landing page
+optimizer is an exception: it gets neither the conversion nor an engagement event
+of a click that refused.
 
 ## For your counsel to check
 

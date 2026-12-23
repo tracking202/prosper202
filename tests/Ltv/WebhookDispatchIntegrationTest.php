@@ -220,6 +220,42 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::assertCount(1, self::receiver()->requests(), 'a delivered event is not sent again');
     }
 
+    /** RF6P: the optimizer's webhook is not told what a visitor did on a click that refused. */
+    public function testMaxxIsNotSentTheEngagementOfAClickThatRefused(): void
+    {
+        $maxx = self::repo()->create(self::USER, 'https://maxx.example/hook', ['engagement.recorded']);
+        $own = self::repo()->create(self::USER, 'https://own.example/hook', ['engagement.recorded']);
+        self::q("INSERT INTO 202_users_pref (user_id, lpo_bridge_config) VALUES (" . self::USER . ", '"
+            . json_encode(['webhook_id' => $maxx['webhookId']]) . "') ON DUPLICATE KEY UPDATE lpo_bridge_config = VALUES(lpo_bridge_config)");
+        self::q('REPLACE INTO 202_click_consent_refusals (click_id, refused_at) VALUES (8801, ' . time() . ')');
+        try {
+            foreach ([8801, 8802, null] as $click) {
+                self::repo()->enqueue(self::USER, 'engagement.recorded', ['payload' => ['event_name' => 'demo', 'click_id' => $click]]);
+            }
+            $sent = [];
+            self::dispatch(static function (array $d) use (&$sent): array {
+                $body = json_decode((string) $d['payload'], true);
+                $sent[] = [(int) $d['webhook_id'], $body['data']['payload']['click_id']];
+
+                return [true, 200, 'ok'];
+            });
+        } finally {
+            self::q('UPDATE 202_users_pref SET lpo_bridge_config = NULL WHERE user_id = ' . self::USER);
+            self::q('DELETE FROM 202_click_consent_refusals WHERE click_id = 8801');
+        }
+
+        sort($sent);
+        $expected = [
+            [$maxx['webhookId'], null], [$maxx['webhookId'], 8802],
+            [$own['webhookId'], null], [$own['webhookId'], 8801], [$own['webhookId'], 8802],
+        ];
+        sort($expected);
+        self::assertSame($expected, $sent);
+        $held = array_values(array_filter(self::deliveries(), static fn (array $d): bool => $d['status'] === 'failed'));
+        self::assertCount(1, $held);
+        self::assertSame('consent withheld: the Maxx engagement was not sent', $held[0]['last_response_body']);
+    }
+
     public function testAReceiverFailureIsRecordedWithItsRetryAndRetried(): void
     {
         self::hook(LocalWebhookReceiver::url(200));
