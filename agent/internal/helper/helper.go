@@ -44,12 +44,11 @@ type Outcome struct {
 	Error     string    `json:"error,omitempty"`
 	Retryable bool      `json:"retryable,omitempty"`
 
-	did string // for root's audit log
+	did  string // for root's audit log
+	code string // the owner's, for the job that answers it
 }
 
-// Evidence is what an operation found. The owner's claim link is left out, for
-// whoever holds it owns the install, except of provision: there the control
-// plane asked for the install and is the one to send its customer the link.
+// Evidence is what an operation found.
 type Evidence struct {
 	Complete     bool   `json:"complete"`
 	Already      bool   `json:"already,omitempty"`
@@ -57,6 +56,10 @@ type Evidence struct {
 	Version      string `json:"version,omitempty"`
 	Installed    *bool  `json:"installed,omitempty"`
 	FirstClickAt string `json:"first_click_at,omitempty"`
+
+	// ClaimCode makes whoever holds it the install's owner. A database job on
+	// a site with no owner answers one; it is in no log.
+	ClaimCode string `json:"claim_code,omitempty"`
 
 	// provision's own
 	URL        string `json:"url,omitempty"`

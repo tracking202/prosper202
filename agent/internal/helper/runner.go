@@ -130,6 +130,15 @@ func (r *runner) installer(ctx context.Context, env []string, command string, op
 	return outcome
 }
 
+// install is a database job's installer: its answer has the owner's code, while there is no owner.
+func (r *runner) install(ctx context.Context, env []string, options ...string) Outcome {
+	outcome := r.installer(ctx, env, "install", options...)
+	if outcome.Status == "succeeded" {
+		outcome.Evidence.ClaimCode = outcome.code
+	}
+	return outcome
+}
+
 // ask is installer with the owner's claim link, and with whether the program
 // answered: when it did not, what it did is not known.
 func (r *runner) ask(ctx context.Context, env []string, command string, options ...string) (outcome Outcome, claim string, answered bool) {
@@ -148,6 +157,7 @@ func (r *runner) ask(ctx context.Context, env []string, command string, options 
 		Installed *bool  `json:"installed"`
 		First     string `json:"first_click_at"`
 		Claim     string `json:"claim_url"`
+		Code      string `json:"claim_code"`
 		Error     *struct {
 			Step    string `json:"step"`
 			Message string `json:"message"`
@@ -172,7 +182,7 @@ func (r *runner) ask(ctx context.Context, env []string, command string, options 
 		outcome.Evidence = evidence
 		return outcome, "", true
 	}
-	return Outcome{Status: "succeeded", Evidence: evidence}, answer.Claim, true
+	return Outcome{Status: "succeeded", Evidence: evidence, code: clip(answer.Code)}, answer.Claim, true
 }
 
 var versionLine = regexp.MustCompile(`(?m)^\$version_string\s*=\s*'([0-9]+\.[0-9]+\.[0-9]+)';`)
@@ -280,7 +290,7 @@ const Privileges = "SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, 
 // write its configuration and tables.
 func (r *runner) database(ctx context.Context, kept, site string) Outcome {
 	if _, err := os.Lstat(filepath.Join(r.site.Path, "202-config.php")); err == nil {
-		return r.installer(ctx, nil, "install") // finishes or confirms what is there
+		return r.install(ctx, nil) // finishes or confirms what is there
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Failed(false, "%v", err)
 	}
@@ -317,7 +327,7 @@ func (r *runner) database(ctx context.Context, kept, site string) Outcome {
 	if err != nil || code != 0 {
 		return Failed(true, "the database was not made: %s%v", problem, orNothing(err))
 	}
-	outcome := r.installer(ctx, []string{"P202_DB_PASS=" + string(password)}, "install",
+	outcome := r.install(ctx, []string{"P202_DB_PASS=" + string(password)},
 		"--db-host=localhost", "--db-name="+r.site.Database, "--db-user="+r.site.Database)
 	if outcome.Status == "succeeded" {
 		if err := os.Remove(filepath.Join(kept, site)); err != nil {

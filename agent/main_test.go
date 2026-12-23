@@ -211,8 +211,8 @@ func TestEachOperationRunsItsOneProgram(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(answer), "p202own_") {
-			t.Errorf("%s sent the owner's claim link away: %s", c.operation, answer)
+		if strings.Contains(string(answer), "p202own_") != (c.operation == "database") {
+			t.Errorf("only database answers with the owner's code; %s: %s", c.operation, answer)
 		}
 	}
 	work, err := os.ReadDir(b.paths.Boundary + "/work")

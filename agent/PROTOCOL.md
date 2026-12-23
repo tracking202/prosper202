@@ -23,10 +23,12 @@ directory when pairing; the control plane never learns or sends the directory.
 does not make or check one. `sha256` is the release zip's, as GitHub publishes
 it. Releases carry no signature yet, so none is checked.
 
-Answers leave out the owner's claim link and every message's detail; only
-`provision` answers with the link. The owner
-gets a link with `php bin/p202-install invite` on the server. A `database` job
-run again on a site with no owner ends an earlier link.
+Answers leave out every message's detail. Only `provision` answers with the
+owner's link, and `database`, on a site with no owner, with its code as
+`claim_code` (`https://<domain>/202-config/claim.php#code=<claim_code>`, once, for
+72 hours). Whoever has it owns the install, so give it to the customer alone and
+do not log it. The `database` job run again makes a new code and ends the earlier
+one; `php bin/p202-install invite` does the same on the server.
 
 ## cPanel servers
 
