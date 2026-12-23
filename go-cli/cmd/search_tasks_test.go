@@ -356,6 +356,8 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{
 		"redirector":                       "p202 rotator list",
+		"show my redirectors":              "p202 rotator list",
+		"redirector with destinations":     "p202 rotator create",
 		"add redirector":                   "p202 rotator create",
 		"rename a redirector":              "p202 rotator update",
 		"set the redirector default":       "p202 rotator update",
@@ -390,6 +392,7 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 		"remove a condition from a redirect rule": "p202 rotator rule-update",
 		// A destination that belongs to no rotator.
 		"rename a destination": "p202 destination update",
+		"change a destination": "p202 destination update",
 		"remove a destination": "p202 destination delete",
 	} {
 		words := strings.Fields(query)
@@ -399,6 +402,14 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 		}
 		if stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, words...)...); err == nil && stdout != want+"\n" {
 			t.Errorf("%s --quiet: want %s or no answer, got %q", query, want, stdout)
+		}
+	}
+	for query, want := range map[string]string{
+		"modify a redirect rule":   "p202 rotator rule-update",
+		"remove a redirector rule": "p202 rotator rule-delete",
+	} {
+		if stdout, _, err := executeCommand("search", "--quiet", query); err != nil || stdout != want+"\n" {
+			t.Errorf("%s --quiet: want %s, got %q, %v", query, want, stdout, err)
 		}
 	}
 	// The words that say more than "add a redirector": create is among those
@@ -626,7 +637,7 @@ func TestARemovalIsAskedForInItsOwnWords(t *testing.T) {
 		}
 	}
 	for _, query := range []string{
-		"conversions by category", "subids by category", "category conversions", "archived experiments",
+		"conversions by category", "subids by category", "preview a test click", "schedule click data", "category conversions", "archived experiments",
 		"experiments without deleting", "do not delete campaign", "don't delete the campaign", "never delete old clicks",
 	} {
 		if got, err := quiet(query); err == nil && removesSomething(got) {
@@ -680,6 +691,10 @@ func TestSearchAnswersANewThingWithItsCreateCommand(t *testing.T) {
 		"add a campaign on redirector 5":                                          "",
 		"create a campaign report":                                                "",
 		"new conversions today":                                                   "",
+		"new conversions by country":                                              "",
+		"new users in may":                                                        "",
+		"i need conversions by country":                                           "",
+		"create two campaigns":                                                    "p202 campaign create",
 		"list my redirectors, then create a report":                               "",
 		"This offer loses money. Set up a redirector to the one that earns":       "",
 		"which redirector makes a profit":                                         "",
@@ -709,6 +724,7 @@ func TestSearchForARedirectorTakesNothingFromTheRest(t *testing.T) {
 		"get a redirector and its routing rules by id":   "p202 rotator get",
 		"list redirectors":                               "p202 rotator list",
 		"what build is this":                             "p202 system info",
+		"remove a criterion from a rule":                 "p202 rotator rule-update",
 		"clear a campaign's economics":                   "p202 campaign economics set",
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {

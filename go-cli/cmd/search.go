@@ -311,6 +311,7 @@ func withoutLeading(words []string, drop map[string]bool) []string {
 // It returns the command that makes the thing, or "", and the words to search
 // for: "make a" and "I need a" read as "create". The verb comes first, but for
 // words that carry no meaning; then the thing, after at most one other word.
+// "New conversions by country" are ones there are.
 // Several sentences tell what the thing is for, which can be another command's
 // task ("this offer loses money. Set up a redirector to the one that earns").
 func newThingAsked(words []string, things []creatable) (string, []string) {
@@ -336,11 +337,18 @@ func newThingAsked(words []string, things []creatable) (string, []string) {
 		if needs && len(named) == len(rest) {
 			continue
 		}
+		several := func(thing creatable) bool {
+			return slices.ContainsFunc(strings.Fields(plainWords(part)), func(w string) bool {
+				t := searchTokens(w)
+				return stemWord(w) != w && t[0] == thing.words[len(thing.words)-1]
+			})
+		}
 		for _, thing := range things {
 			for skip := 0; skip <= 1 && skip+len(thing.words) <= len(named); skip++ {
 				after := named[skip+len(thing.words):]
 				if !slices.Equal(named[skip:skip+len(thing.words)], thing.words) || (len(after) > 0 && !thingEnds[after[0]]) ||
-					(tokens[verb] == "add" && len(after) > 0 && into[after[0]]) {
+					(tokens[verb] == "add" && len(after) > 0 && into[after[0]]) ||
+					(tokens[verb] == "new" && several(thing)) {
 					continue
 				}
 				if needs || makeVerbs[tokens[verb]] {
@@ -428,8 +436,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		fused = withFirst(fused, fused[i].key, nil, len(terms))
 	}
 	// So is the command that makes the new thing asked for, whatever the rest of
-	// the query says about it, unless the query is another task word for word.
-	if creates != "" && len(fused) > 0 && !commandNamed(fused[0].key) && !namesAGroupExactly(fused[0].doc, termSetOf(terms)) {
+	// the query says about it.
+	if creates != "" && len(fused) > 0 && !commandNamed(fused[0].key) {
 		fused = withFirst(fused, creates, slices.Concat(byBM25F, bySummed), len(terms))
 	}
 	for _, f := range fused {
@@ -474,9 +482,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 
 var (
 	// removalNames are the words by which a command's name says that it takes
-	// something away; keptByName are the commands that have one and do not.
+	// something away.
 	removalNames = termSetOf([]string{"delete", "remove", "erase", "revoke", "discard", "clear", "archive", "reset", "merge", "undo"})
-	keptByName   = map[string]bool{"p202 agent-guard reset": true}
 	// removalStems are how a query asks for any removal ("delete", "deleting").
 	removalStems = []string{"delet", "remov", "eras", "revok", "discard", "clear", "archiv", "drop", "purg", "wip", "forget", "cancel"}
 	// notRemovalVerbs open a removal's help or phrases and ask for none.
@@ -489,7 +496,7 @@ var (
 // has the words of a harmless ask (what --dry-run previews, how many --ids
 // takes): "preview my rotator rules" matched `rotator rule-delete` in full.
 func removesSomething(path string) bool {
-	return !keptByName[path] && slices.ContainsFunc(lastPathWords(path), func(t string) bool { return removalNames[t] })
+	return slices.ContainsFunc(lastPathWords(path), func(t string) bool { return removalNames[t] })
 }
 
 func lastPathWords(path string) []string {
