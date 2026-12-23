@@ -642,7 +642,7 @@ try {
 			//set the cookie
 			setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
 		} else {
-			p202ForgetClickCookiesIfRefused($reClick === null ? $mysql['click_id'] : 0, 0, $_GET);
+			p202ForgetClickCookiesIfRefused(0, 0, $_GET);
 		}
 		$rtrIdentity->sendCookie($_SERVER);
 	}

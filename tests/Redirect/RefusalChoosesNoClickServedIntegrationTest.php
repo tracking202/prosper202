@@ -495,4 +495,35 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
             self::q('DELETE FROM 202_goal_events WHERE user_id = ' . self::OWNER);
         }
     }
+
+    /** @return iterable<string, array{string, string}> each link that names its click by cookie alone, and its offer */
+    public static function linksThatReadTheClickCookie(): iterable
+    {
+        foreach (self::linksThatNameNoClick() as $name => $link) {
+            if ($name !== 'go.php of a simple page') { // lp.php, once its outbound cookie is gone
+                yield $name => $link;
+            }
+        }
+    }
+
+    /**
+     * A click its own cookie names was refused earlier, and the link says
+     * nothing: the visitor's cookies go, and the offer is told as before.
+     *
+     * @dataProvider linksThatReadTheClickCookie
+     */
+    public function testAStoredRefusalOfTheCookiesClickRemovesTheCookies(string $link, string $offer): void
+    {
+        $click = $this->pageview();
+        self::q('UPDATE 202_clicks SET aff_campaign_id = ' . self::CAMPAIGN . " WHERE click_id = $click");
+        $held = ['tracking202subid' => $click, 'tracking202subid_a_' . self::CAMPAIGN => $click, 'tracking202itok' => 'x'];
+        self::assertNotContains(null, $this->visit('redirect/' . $link, $held)['set'], 'before it');
+
+        self::q("INSERT INTO 202_click_consent_refusals SET click_id = $click, refused_at = 1");
+        $answer = $this->visit('redirect/' . $link, $held);
+        self::assertSame("https://shop.example/$offer?s=$click", self::destination($answer));
+        ksort($held);
+        ksort($answer['set']);
+        self::assertSame(array_fill_keys(array_keys($held), null), $answer['set']);
+    }
 }
