@@ -9,8 +9,8 @@ use Prosper202\Database\Connection;
 /**
  * The key registry: whose keys a referrer id names. An install that opens
  * its own answers from here; any install can ask another's through
- * resolve(). An id belongs to the first key it was made from, so nobody else
- * can register or change it.
+ * resolve(). An id belongs to the first key it was made from, and only the
+ * holder of its newest key can list it or move it to another domain.
  */
 final class Registry
 {
@@ -38,38 +38,33 @@ final class Registry
     }
 
     /**
-     * Read a domain's key document and list it, or bring its entry up to
-     * date; the referrer id. Another domain takes an id over only by
-     * publishing the very first key it was made from.
+     * List the keys of whoever signed $said at the domain it names; the
+     * referrer id. A key document is public, so without that signature a copy
+     * on another domain would do.
      *
      * @throws KeysUnavailable
-     * @throws InvalidDocument when the id is another key's
+     * @throws InvalidDocument when the id stays as it is
      */
-    public function register(string $domain, int $now): string
+    public function register(Registration $said, int $now): string
     {
-        $read = $this->remote->keysOf($domain);
-        $id = $read['document']->referrerId;
+        $id = $said->referrerId;
+        $read = $this->remote->keysOf($said->domain);
+        if (!$said->isSignedBy($read['document'])) {
+            throw new InvalidDocument('domain', 'publishes no key document of ' . $id . ' whose newest key signed this registration');
+        }
+        // A key replaced after it leaked still signs: the domain left behind may already publish its successor.
+        $before = $this->find($id)['domain'] ?? null;
+        $there = $before === null || $before === $said->domain ? null : $this->publishedAt($before);
 
-        return $this->conn->transaction(function () use ($read, $id, $domain, $now): string {
-            $stmt = $this->conn->prepareWrite('SELECT document FROM 202_referral_registry WHERE referrer_id = ? FOR UPDATE');
-            $this->conn->bind($stmt, 's', [$id]);
-            $row = $this->conn->fetchOne($stmt);
-            if ($row !== null) {
-                $listed = KeyDocument::parse(json_decode((string) $row['document'], true));
-                if (!hash_equals($listed->firstKey(), $read['document']->firstKey())) {
-                    throw new InvalidDocument('domain', 'publishes a key whose id ' . $id . ' is registered to another key');
-                }
-                if (!$read['document']->continues($listed)) {
-                    throw new InvalidDocument('domain', 'publishes a key document older than the one registered for ' . $id);
+        return $this->conn->transaction(function () use ($said, $id, $read, $before, $there, $now): string {
+            $listed = $this->locked($id);
+            if ($listed !== null) {
+                $why = self::refusal($listed, $said, $read['document'], $before, $there);
+                if ($why !== null) {
+                    throw new InvalidDocument('domain', $why);
                 }
             }
-            $stmt = $this->conn->prepareWrite(
-                'INSERT INTO 202_referral_registry (referrer_id, domain, document, registered_at, checked_at, refresh_at)'
-                . ' VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE domain = VALUES(domain), document = VALUES(document),'
-                . ' checked_at = VALUES(checked_at), refresh_at = VALUES(refresh_at)'
-            );
-            $this->conn->bind($stmt, 'sssiii', [$id, $domain, $read['text'], $now, $now, $now + self::REFRESH_AFTER]);
-            $this->conn->executeUpdate($stmt);
+            $this->write($id, $said->domain, $read['text'], $now, max($said->at, $listed['signed_at'] ?? 0));
 
             return $id;
         });
@@ -87,15 +82,11 @@ final class Registry
             if (time() >= $deadline) {
                 break;
             }
-            $id = null;
-            try {
-                $id = $this->register((string) $row['domain'], $now);
+            if ($this->reread((string) $row['referrer_id'], (string) $row['domain'], $now)) {
                 $read++;
-            } catch (KeysUnavailable | InvalidDocument) {
-                // Unreachable now, or not its keys any more: the entry stays, its checked_at says since when.
-            }
-            if ($id !== (string) $row['referrer_id']) {
-                // Out of the next batch's way until tomorrow (CLAUDE.md #37).
+            } else {
+                // Unreachable now, or not its keys any more: the entry stays, its checked_at says since when, and
+                // it is out of the next batch's way until tomorrow (CLAUDE.md #37).
                 $this->postpone((string) $row['referrer_id'], $now);
             }
         }
@@ -143,11 +134,91 @@ final class Registry
         ];
     }
 
+    /**
+     * Why the entry stays as it is; null when $said may change it.
+     *
+     * @param array{domain: string, document: KeyDocument, signed_at: int} $listed
+     */
+    private static function refusal(array $listed, Registration $said, KeyDocument $read, ?string $before, ?KeyDocument $there): ?string
+    {
+        $id = $said->referrerId;
+        if (!hash_equals($listed['document']->firstKey(), $read->firstKey())) {
+            return 'publishes a key whose id ' . $id . ' is registered to another key';
+        }
+        $moves = $listed['domain'] !== $said->domain;
+        if ($moves && $listed['domain'] !== $before) {
+            return 'was registered at the same moment as another domain for ' . $id . '; register again';
+        }
+        if ($moves && $said->at <= $listed['signed_at']) {
+            return 'has a registration signed before the one listed for ' . $id . '; register again';
+        }
+        // "revoked" is not signed. After a move the domain left behind, which may be anyone's now, has no say in it.
+        $holds = $moves ? $read->keeps($listed['document']) : $read->continues($listed['document']);
+        if (!$holds || ($there !== null && $there->keeps($listed['document']) && !$read->keeps($there))) {
+            return 'publishes a key document older than the one registered for ' . $id;
+        }
+
+        return null;
+    }
+
+    private function publishedAt(string $domain): ?KeyDocument
+    {
+        try {
+            return $this->remote->keysOf($domain)['document'];
+        } catch (KeysUnavailable) {
+            return null;
+        }
+    }
+
+    /** Bring an entry up to date from the domain it is listed at; whether that worked. */
+    private function reread(string $id, string $domain, int $now): bool
+    {
+        try {
+            $read = $this->remote->keysOf($domain);
+        } catch (KeysUnavailable) {
+            return false;
+        }
+
+        return $this->conn->transaction(function () use ($id, $domain, $read, $now): bool {
+            $listed = $this->locked($id);
+            if ($listed === null || $listed['domain'] !== $domain || !$read['document']->continues($listed['document'])) {
+                return false;
+            }
+            $this->write($id, $domain, $read['text'], $now, $listed['signed_at']);
+
+            return true;
+        });
+    }
+
+    /** @return array{domain: string, document: KeyDocument, signed_at: int}|null */
+    private function locked(string $id): ?array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT domain, document, signed_at FROM 202_referral_registry WHERE referrer_id = ? FOR UPDATE');
+        $this->conn->bind($stmt, 's', [$id]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row === null ? null : [
+            'domain' => (string) $row['domain'], 'signed_at' => (int) $row['signed_at'],
+            'document' => KeyDocument::parse(json_decode((string) $row['document'], true)),
+        ];
+    }
+
+    private function write(string $id, string $domain, string $document, int $now, int $signedAt): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_referral_registry (referrer_id, domain, document, signed_at, registered_at, checked_at, refresh_at)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE domain = VALUES(domain), document = VALUES(document),'
+            . ' signed_at = VALUES(signed_at), checked_at = VALUES(checked_at), refresh_at = VALUES(refresh_at)'
+        );
+        $this->conn->bind($stmt, 'sssiiii', [$id, $domain, $document, $signedAt, $now, $now, $now + self::REFRESH_AFTER]);
+        $this->conn->executeUpdate($stmt);
+    }
+
     private function postpone(string $referrerId, int $now): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_referral_registry (referrer_id, domain, document, registered_at, checked_at, refresh_at)'
-            . ' SELECT referrer_id, domain, document, registered_at, checked_at, refresh_at FROM 202_referral_registry WHERE referrer_id = ?'
+            'INSERT INTO 202_referral_registry (referrer_id, domain, document, signed_at, registered_at, checked_at, refresh_at)'
+            . ' SELECT referrer_id, domain, document, signed_at, registered_at, checked_at, refresh_at FROM 202_referral_registry WHERE referrer_id = ?'
             . ' ON DUPLICATE KEY UPDATE refresh_at = ?'
         );
         $this->conn->bind($stmt, 'si', [$referrerId, $now + self::REFRESH_AFTER]);

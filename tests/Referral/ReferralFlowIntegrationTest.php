@@ -16,6 +16,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Referral\ClickCommitment;
 use Prosper202\Referral\Envelope;
 use Prosper202\Referral\EventLedger;
+use Prosper202\Referral\InvalidDocument;
 use Prosper202\Referral\KeyDocument;
 use Prosper202\Referral\LinkTokens;
 use Prosper202\Referral\MerchantDocuments;
@@ -25,9 +26,11 @@ use Prosper202\Referral\ReferralIdentity;
 use Prosper202\Referral\ReferralKeys;
 use Prosper202\Referral\ReferralSettings;
 use Prosper202\Referral\ReferralToken;
+use Prosper202\Referral\Registration;
 use Prosper202\Referral\Registry;
 use Prosper202\Referral\RemoteJson;
 use Prosper202\Referral\Witness;
+use Prosper202\Security\IntegrationSecretStore;
 
 /** @group integration */
 final class ReferralFlowIntegrationTest extends TestCase
@@ -46,6 +49,8 @@ final class ReferralFlowIntegrationTest extends TestCase
     private array $web = [];
     /** @var list<string> */
     private array $asked = [];
+    private string $sent = '';
+    private ?\Closure $onAsk = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -74,6 +79,7 @@ final class ReferralFlowIntegrationTest extends TestCase
         ReferralIdentity::readFrom($this->keys->referrerId(...));
         $this->web = [];
         $this->asked = [];
+        $this->onAsk = null;
     }
 
     public function testALinkCarriesTheTokenOnlyWhereItIsAskedForOrSwitchedOn(): void
@@ -330,36 +336,36 @@ final class ReferralFlowIntegrationTest extends TestCase
         self::assertCount($asked, $this->asked);
     }
 
-    public function testTheRegistryAnswersByReferrerIdAndKeepsTheFirstKeysOwner(): void
+    public function testTheRegistryAnswersByReferrerIdAndFollowsTheKeys(): void
     {
         $registry = new Registry($this->conn, $this->remote());
-        $published = fn (): string => (string) json_encode($this->keys->document(null));
-        $this->web['https://track.example/.well-known/referral-keys/'] = ['status' => 200, 'body' => $published()];
-        self::assertSame($this->referrer, $registry->register('track.example', self::NOW));
+        $this->serve('track.example', $this->keys->document(null));
+        self::assertSame($this->referrer, $registry->register($this->registration('track.example', self::NOW), self::NOW));
         $entry = $registry->find($this->referrer);
         self::assertSame(['track.example', $this->referrer], [$entry['domain'] ?? null, $entry['document']['referrer'] ?? null]);
         self::assertNull($registry->find('ffffffffffff'));
 
-        $before = $published();
+        $before = $this->keys->document(null);
         $this->keys->rotate(true, null, 'api', self::NOW + 10);
-        $this->web['https://track.example/.well-known/referral-keys/'] = ['status' => 200, 'body' => $published()];
+        $this->serve('track.example', $this->keys->document(null));
         self::assertSame(0, $registry->refresh(self::NOW + 3600, PHP_INT_MAX), 'not due yet');
         self::assertSame(1, $registry->refresh(self::NOW + 90000, PHP_INT_MAX));
-        self::assertTrue($registry->find($this->referrer)['document']['keys'][0]['revoked'] ?? null);
+        $rotated = [true, false];
+        self::assertSame(['track.example', $rotated], $this->listed($registry));
 
-        // The document from before the revocation, served again.
-        $this->web['https://track.example/.well-known/referral-keys/'] = ['status' => 200, 'body' => $before];
-        try {
-            $registry->register('track.example', self::NOW + 90001);
-            self::fail('a revoked key was trusted again');
-        } catch (\Prosper202\Referral\InvalidDocument $e) {
-            self::assertStringContainsString('older than the one registered', $e->getMessage());
-        }
+        // The document from before the revocation, served again, to a refresh and to the new key's registration.
+        $this->serve('track.example', $before);
+        self::assertSame(0, $registry->refresh(self::NOW + 180000, PHP_INT_MAX));
+        $forgot = $this->keys->document(null) ?? [];
+        $forgot['keys'][0]['revoked'] = false;
+        $this->serve('track.example', $forgot);
+        self::assertSame('publishes a key document older than the one registered for ' . $this->referrer, $this->refused($registry, 'track.example', self::NOW + 180001));
+        self::assertSame(['track.example', $rotated], $this->listed($registry));
 
         // Another install, asking this registry.
         $url = 'https://registry.example/api/v3/referral/registry';
         self::q('DELETE FROM 202_referral_registry');
-        $this->web[$url . '/' . $this->referrer] = ['status' => 200, 'body' => (string) json_encode(['data' => ['domain' => 'track.example', 'document' => json_decode($published())]])];
+        $this->web[$url . '/' . $this->referrer] = ['status' => 200, 'body' => (string) json_encode(['data' => ['domain' => 'track.example', 'document' => $this->keys->document(null)]])];
         self::assertSame(['registry.example', 'track.example'], array_values(array_intersect_key(
             $registry->resolve($this->referrer, $url) ?? [],
             ['source' => 1, 'domain' => 1]
@@ -367,6 +373,165 @@ final class ReferralFlowIntegrationTest extends TestCase
         $this->web[$url . '/ffffffffffff'] = $this->web[$url . '/' . $this->referrer];
         $this->expectExceptionMessage('the registry answered with the keys of ' . $this->referrer);
         $registry->resolve('ffffffffffff', $url);
+    }
+
+    public function testACopyOfTheKeysIsRefusedWhoeverComesFirst(): void
+    {
+        $registry = new Registry($this->conn, $this->remote());
+        $own = $this->keys->document(null) ?? [];
+        $revoked = $own;
+        $revoked['keys'][0]['revoked'] = true;
+        $this->serve('track.example', $own);
+        $owners = $this->envelope('track.example', self::NOW);
+        $payload = Registration::payload($this->referrer, 'copy.example', self::NOW);
+        $stranger = sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair());
+        $forged = Envelope::sign(Envelope::REGISTRATION, $payload, $stranger);
+        $tries = [
+            'a key of their own' => $forged,
+            'their key under the owner\'s key id' => ['signatures' => [['keyid' => $owners['signatures'][0]['keyid']] + $forged['signatures'][0]]] + $forged,
+            'the owner\'s signature for its own domain' => ['payload' => base64_encode($payload)] + $owners,
+            'the owner\'s signature under a claim' => ['payload' => base64_encode($payload)] + $this->keys->sign(Envelope::CLAIM, $payload, self::NOW),
+        ];
+        $tries['the owner\'s signature under a claim']['payloadType'] = Envelope::REGISTRATION;
+        foreach ([null, ['track.example', [false]]] as $listed) {
+            if ($listed !== null) {
+                $registry->register($this->registration('track.example', self::NOW), self::NOW);
+            }
+            foreach (['as it is' => $own, 'marked revoked' => $revoked] as $how => $copy) {
+                $this->serve('copy.example', $copy);
+                foreach ($tries as $what => $envelope) {
+                    try {
+                        $registry->register(Registration::parse($envelope, self::NOW), self::NOW);
+                        self::fail("$what, $how");
+                    } catch (InvalidDocument $e) {
+                        self::assertStringContainsString('whose newest key signed this registration', $e->problem, "$what, $how");
+                    }
+                    self::assertSame($listed, $this->listed($registry), "$what, $how");
+                }
+            }
+        }
+    }
+
+    public function testAnInstallThatMovedTakesItsIdAlongAndNobodyMovesItBack(): void
+    {
+        $registry = new Registry($this->conn, $this->remote());
+        $this->serve('old.example', $this->keys->document(null));
+        $first = $this->registration('old.example', self::NOW);
+        $registry->register($first, self::NOW);
+
+        // Both domains lead to the install.
+        $this->serve('new.example', $this->keys->document(null));
+        $registry->register($this->registration('new.example', self::NOW + 5), self::NOW + 5);
+        self::assertSame(['new.example', [false]], $this->listed($registry));
+
+        // The registration for the domain it left, sent again by whoever kept it.
+        $why = 'has a registration signed before the one listed for ' . $this->referrer . '; register again';
+        self::assertSame($why, $this->refused($registry, 'old.example', self::NOW));
+        self::assertSame($why, $this->refused($registry, 'old.example', self::NOW + 5), 'signed in the same second');
+        try {
+            Registration::parse($this->envelope('old.example', self::NOW), self::NOW + Registration::MAX_AGE + 1);
+            self::fail('a registration was taken after its time');
+        } catch (InvalidDocument $e) {
+            self::assertSame('at', $e->field);
+        }
+
+        // The listed domain is lost, and its next owner marks the keys revoked. The install moves on with the same keys.
+        $lost = $this->keys->document(null) ?? [];
+        $lost['keys'][0]['revoked'] = true;
+        $this->serve('new.example', $lost);
+        self::assertSame(1, $registry->refresh(self::NOW + 90000, PHP_INT_MAX));
+        self::assertSame(['new.example', [true]], $this->listed($registry));
+        self::assertSame($why, $this->refused($registry, 'old.example', self::NOW), 'also after a refresh');
+        $this->serve('third.example', $this->keys->document(null));
+        $registry->register($this->registration('third.example', self::NOW + 90001), self::NOW + 90001);
+        self::assertSame(['third.example', [false]], $this->listed($registry));
+
+        // Another party's keys at the domain left behind, or none, have no veto.
+        $this->publish('third.example', sodium_crypto_sign_keypair(), 'third.example');
+        $this->serve('fourth.example', $this->keys->document(null));
+        $registry->register($this->registration('fourth.example', self::NOW + 90002), self::NOW + 90002);
+        self::assertSame(['fourth.example', [false]], $this->listed($registry));
+        unset($this->web['https://fourth.example/.well-known/referral-keys/']);
+        $this->serve('new.example', $this->keys->document(null));
+        $registry->register($this->registration('new.example', self::NOW + 90003), self::NOW + 90003);
+        self::assertSame(['new.example', [false]], $this->listed($registry));
+    }
+
+    public function testAnIdIsNotFiledUnderAnotherPartysKeys(): void
+    {
+        $registry = new Registry($this->conn, $this->remote());
+        $own = $this->keys->document(null) ?? [];
+        // A stranger "hands over" to the install's key, so the newest key in their document is the install's.
+        $pair = sodium_crypto_sign_keypair();
+        $this->publish('track.example', $pair, 'track.example');
+        $theirs = json_decode($this->web['https://track.example/.well-known/referral-keys/']['body'], true);
+        $handover = KeyDocument::handoverPayload((string) base64_decode($own['keys'][0]['public'], true), $own['keys'][0]['from']);
+        $mixed = ['keys' => [$theirs['keys'][0], ['handover' => Envelope::sign(Envelope::HANDOVER, $handover, sodium_crypto_sign_secretkey($pair))] + $own['keys'][0]]] + $theirs;
+        self::assertSame(array_column($mixed['keys'], 'id')[1], KeyDocument::parse($mixed)->newestKeyId());
+        $this->serve('track.example', $mixed);
+        self::assertStringContainsString('no key document of ' . $this->referrer, $this->refused($registry, 'track.example', self::NOW));
+
+        // Two first keys with one id, which takes about 2^48 tries: the first to be listed keeps it.
+        $this->serve('track.example', $own);
+        $registry->register($this->registration('track.example', self::NOW), self::NOW);
+        self::q("UPDATE 202_referral_registry SET document = '" . json_encode($theirs) . "'");
+        self::assertStringContainsString('is registered to another key', $this->refused($registry, 'track.example', self::NOW));
+    }
+
+    public function testOnlyTheNewestKeyRegisters(): void
+    {
+        $registry = new Registry($this->conn, $this->remote());
+        $before = $this->keys->document(null);
+        $this->serve('track.example', $before);
+        $registry->register($this->registration('track.example', self::NOW), self::NOW);
+        // What somebody with the first key can sign, also after it was replaced.
+        $leaked = $this->registration('thief.example', self::NOW + 20);
+        $firstKey = (string) base64_decode((string) (new IntegrationSecretStore($this->conn))->open(0, 'referral_signing_key', self::NOW)?->current, true);
+
+        foreach ([false, true] as $n => $revoke) {
+            $this->keys->rotate($revoke, null, 'api', self::NOW + 10 + $n);
+            $this->serve('track.example', $this->keys->document(null));
+            $this->serve('thief.example', $this->keys->document(null));
+            self::assertStringContainsString('whose newest key signed', $this->refused($registry, $leaked, self::NOW + 20));
+            // Not read again since the rotation, so only the listed domain itself knows of the new key.
+            $this->serve('thief.example', $before);
+            self::assertStringContainsString('older than the one registered', $this->refused($registry, $leaked, self::NOW + 20));
+            self::assertSame(['track.example', [false]], $this->listed($registry));
+        }
+
+        $registry->register($this->registration('track.example', self::NOW + 30), self::NOW + 30);
+        self::assertSame(['track.example', [false, true, false]], $this->listed($registry));
+        unset($this->web['https://track.example/.well-known/referral-keys/']);
+        $late = Registration::parse(Envelope::sign(Envelope::REGISTRATION, Registration::payload($this->referrer, 'thief.example', self::NOW + 31), $firstKey), self::NOW + 31);
+        self::assertStringContainsString('older than the one registered', $this->refused($registry, $late, self::NOW + 31), 'nor when the listed domain is down');
+        $this->serve('new.example', $this->keys->document(null));
+        $registry->register($this->registration('new.example', self::NOW + 31), self::NOW + 31);
+        self::assertSame(['new.example', [false, true, false]], $this->listed($registry));
+    }
+
+    public function testADomainListedMeanwhileIsNotOverwritten(): void
+    {
+        $registry = new Registry($this->conn, $this->remote());
+        foreach (['track.example', 'other.example', 'new.example'] as $domain) {
+            $this->serve($domain, $this->keys->document(null));
+        }
+        $registry->register($this->registration('track.example', self::NOW), self::NOW);
+        $this->onAsk = function (string $url) use ($registry): void {
+            if (str_starts_with($url, 'https://track.example/')) {
+                $this->onAsk = null;
+                $registry->register($this->registration('other.example', self::NOW + 1), self::NOW + 1);
+            }
+        };
+        self::assertStringContainsString('at the same moment', $this->refused($registry, 'new.example', self::NOW + 2));
+        self::assertSame('other.example', $this->listed($registry)[0] ?? null);
+
+        // A refresh that read the domain it was listed at before.
+        $this->onAsk = function () use ($registry): void {
+            $this->onAsk = null;
+            $registry->register($this->registration('new.example', self::NOW + 90000), self::NOW + 90000);
+        };
+        self::assertSame(0, $registry->refresh(self::NOW + 90000, PHP_INT_MAX));
+        self::assertSame('new.example', $this->listed($registry)[0] ?? null);
     }
 
     public function testRegisteringSaysWhatTheRegistryAnswered(): void
@@ -377,6 +542,9 @@ final class ReferralFlowIntegrationTest extends TestCase
         $api->updateSettings(['registry_url' => $url], static fn () => null, static fn () => null);
         $this->web[$url] = ['status' => 200, 'body' => (string) json_encode(['data' => ['referrer' => $this->referrer]])];
         self::assertSame($this->referrer, $api->register([])['data']['referrer']);
+        $said = Registration::parse(json_decode($this->sent, true), time());
+        self::assertSame([$this->referrer, 'track.example'], [$said->referrerId, $said->domain]);
+        self::assertTrue($said->isSignedBy(KeyDocument::parse($this->keys->document(null))));
 
         $statuses = [];
         foreach (['refused' => ['status' => 409, 'body' => '{"message":"keys is not valid"}'], 'not reached' => ['status' => 0, 'body' => '', 'error' => 'timed out']] as $answer) {
@@ -413,6 +581,41 @@ final class ReferralFlowIntegrationTest extends TestCase
                 'from' => self::START, 'until' => null, 'handover' => null,
             ]],
         ])];
+    }
+
+    /** @param array<string, mixed>|null $document */
+    private function serve(string $domain, ?array $document): void
+    {
+        $this->web['https://' . $domain . '/.well-known/referral-keys/'] = ['status' => 200, 'body' => (string) json_encode($document)];
+    }
+
+    /** @return array<string, mixed> signed by the install's current key */
+    private function envelope(string $domain, int $at): array
+    {
+        return $this->keys->sign(Envelope::REGISTRATION, Registration::payload($this->referrer, $domain, $at), $at);
+    }
+
+    private function registration(string $domain, int $at): Registration
+    {
+        return Registration::parse($this->envelope($domain, $at), $at);
+    }
+
+    private function refused(Registry $registry, string|Registration $said, int $at): string
+    {
+        try {
+            $registry->register(is_string($said) ? $this->registration($said, $at) : $said, $at);
+        } catch (InvalidDocument $e) {
+            return $e->problem;
+        }
+        self::fail('it was listed');
+    }
+
+    /** @return array{string, list<bool>}|null the domain, and which keys are revoked */
+    private function listed(Registry $registry): ?array
+    {
+        $entry = $registry->find($this->referrer);
+
+        return $entry === null ? null : [$entry['domain'], array_column($entry['document']['keys'], 'revoked')];
     }
 
     /** @param array<string, mixed> $change */
@@ -453,6 +656,8 @@ final class ReferralFlowIntegrationTest extends TestCase
             function (array $options): array {
                 $url = (string) $options[CURLOPT_URL];
                 $this->asked[] = $url;
+                $this->sent = (string) ($options[CURLOPT_POSTFIELDS] ?? '');
+                ($this->onAsk ?? static fn () => null)($url);
 
                 return ($this->web[$url] ?? ['status' => 404, 'body' => '{}'])
                     + ['error' => null, 'primary_ip' => '93.184.216.34', 'location' => null];

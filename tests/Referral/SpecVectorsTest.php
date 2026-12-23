@@ -13,6 +13,7 @@ use Prosper202\Referral\LedgerChain;
 use Prosper202\Referral\MerchantStatement;
 use Prosper202\Referral\ReferralHash;
 use Prosper202\Referral\ReferralToken;
+use Prosper202\Referral\Registration;
 use Prosper202\Referral\Witness;
 
 /** The vectors were computed by another implementation, in Python, from the spec's text. */
@@ -101,6 +102,55 @@ final class SpecVectorsTest extends TestCase
         $key = base64_encode($this->public('witness'));
         self::assertSame(1792573401, Witness::dated($this->v['witness_statement'], $key, $text));
         self::assertNull(Witness::dated($this->v['witness_statement'], $key, $text . ' '));
+    }
+
+    public function testARegistrationHoldsForTheDomainTheNewestKeySigned(): void
+    {
+        $keys = KeyDocument::parse($this->v['referrer_keys']);
+        $at = 1792630000;
+        self::assertSame(base64_decode($this->v['registration']['payload'], true), Registration::payload($keys->referrerId, 'track.example', $at));
+        $said = Registration::parse($this->v['registration'], $at + Registration::MAX_AGE);
+        self::assertSame([$keys->referrerId, 'track.example', $at], [$said->referrerId, $said->domain, $said->at]);
+        self::assertTrue($said->isSignedBy($keys));
+        self::assertTrue($said->isSignedBy(KeyDocument::parse($this->v['referrer_keys_first_revoked'])));
+        self::assertFalse($said->isSignedBy(KeyDocument::parse($this->v['merchant_keys'])));
+        foreach (['registration_for_another_domain', 'registration_by_a_replaced_key'] as $name) {
+            self::assertFalse(Registration::parse($this->v['refused'][$name], $at)->isSignedBy($keys), $name);
+        }
+        $defaced = $this->v['referrer_keys'];
+        $defaced['keys'][1]['revoked'] = true;
+        self::assertFalse($said->isSignedBy(KeyDocument::parse($defaced)));
+    }
+
+    public function testWhatIsNotARegistrationIsRefusedNamingTheField(): void
+    {
+        $at = 1792630000;
+        $good = ['v' => 1, 'referrer' => $this->v['referrer_id'], 'domain' => 'track.example', 'at' => $at];
+        $cases = [
+            ['v', ['v' => '1']], ['referrer', ['referrer' => 'ABCDEF012345']], ['referrer', ['referrer' => null]],
+            ['domain', ['domain' => 'Track.example']], ['domain', ['domain' => '127.0.0.1']], ['domain', ['domain' => ['track.example']]],
+            ['at', ['at' => (string) $at]], ['at', ['at' => $at - Registration::MAX_AGE - 1]], ['at', ['at' => $at + Registration::MAX_AGE + 1]],
+            ['note', ['note' => 1]],
+        ];
+        foreach ($cases as [$field, $change]) {
+            $payload = base64_encode((string) json_encode($change + $good));
+            self::assertSame($field, self::refusedField(['payload' => $payload] + $this->v['registration'], $at), (string) json_encode($change));
+        }
+        self::assertSame('v', self::refusedField(['payload' => base64_encode('"text"')] + $this->v['registration'], $at));
+        foreach ([null, ['domain' => 'track.example'], $this->v['claim'], ['more' => 1] + $this->v['registration']] as $envelope) {
+            self::assertSame('payloadType', self::refusedField($envelope, $at));
+        }
+    }
+
+    private static function refusedField(mixed $envelope, int $now): ?string
+    {
+        try {
+            Registration::parse($envelope, $now);
+        } catch (InvalidDocument $e) {
+            return $e->field;
+        }
+
+        return null;
     }
 
     private function public(string $name): string

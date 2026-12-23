@@ -180,6 +180,16 @@
       }
     ]
   },
+  "registration": {
+    "payloadType": "application/vnd.prosper202.registration.v1+json",
+    "payload": "eyJ2IjoxLCJyZWZlcnJlciI6IjAxMDdjOTMwNDQ4OSIsImRvbWFpbiI6InRyYWNrLmV4YW1wbGUiLCJhdCI6MTc5MjYzMDAwMH0=",
+    "signatures": [
+      {
+        "keyid": "0f93d819319fec7a",
+        "sig": "zPgR5HzzgDVv5ddG7H5Z3HbjbxINI7ODihFAqLpLR0nmEg3qtLmberEHlbt80xp95fE+Dufrh5oFVe0jkuORDQ=="
+      }
+    ]
+  },
   "refused": {
     "receipt_with_a_changed_amount": {
       "payloadType": "application/vnd.prosper202.receipt.v1+json",
@@ -218,6 +228,26 @@
         {
           "keyid": "bc7deb5d1fe2d61a",
           "sig": "jI62Znn4QMW49eXcIVowNRe0sVfOqfRCjOM2IrMgweWKURtKMzNkyNJog2cRYA6QOIb/L6225hHaiuxfpC2PCg=="
+        }
+      ]
+    },
+    "registration_for_another_domain": {
+      "payloadType": "application/vnd.prosper202.registration.v1+json",
+      "payload": "eyJ2IjoxLCJyZWZlcnJlciI6IjAxMDdjOTMwNDQ4OSIsImRvbWFpbiI6ImNvcHkuZXhhbXBsZSIsImF0IjoxNzkyNjMwMDAwfQ==",
+      "signatures": [
+        {
+          "keyid": "0f93d819319fec7a",
+          "sig": "zPgR5HzzgDVv5ddG7H5Z3HbjbxINI7ODihFAqLpLR0nmEg3qtLmberEHlbt80xp95fE+Dufrh5oFVe0jkuORDQ=="
+        }
+      ]
+    },
+    "registration_by_a_replaced_key": {
+      "payloadType": "application/vnd.prosper202.registration.v1+json",
+      "payload": "eyJ2IjoxLCJyZWZlcnJlciI6IjAxMDdjOTMwNDQ4OSIsImRvbWFpbiI6InRyYWNrLmV4YW1wbGUiLCJhdCI6MTc5MjYzMDAwMH0=",
+      "signatures": [
+        {
+          "keyid": "904d406f3ca30fb8",
+          "sig": "Boh2xPGgFWrrUVqJdGprQ7taNAk70yHvxGAXd+RBhsV6bSymqEQSnFboYLoF+IMTB3S8n69hc/HDg4Ml0ZHBCw=="
         }
       ]
     },

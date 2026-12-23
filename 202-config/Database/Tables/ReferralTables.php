@@ -148,6 +148,7 @@ final class ReferralTables
                 `referrer_id` char(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `domain` varchar(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `document` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `signed_at` int(10) unsigned NOT NULL COMMENT 'When its owner signed the newest registration; an older one cannot move it',
                 `registered_at` int(10) unsigned NOT NULL,
                 `checked_at` int(10) unsigned NOT NULL,
                 `refresh_at` int(10) unsigned NOT NULL,

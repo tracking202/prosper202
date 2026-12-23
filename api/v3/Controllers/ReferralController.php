@@ -17,6 +17,7 @@ use Prosper202\Click\ClickRef;
 use Prosper202\Click\TrackingDomain;
 use Prosper202\Database\Connection;
 use Prosper202\Referral\Claims;
+use Prosper202\Referral\Envelope;
 use Prosper202\Referral\EventLedger;
 use Prosper202\Referral\InvalidDocument;
 use Prosper202\Referral\KeysUnavailable;
@@ -26,6 +27,7 @@ use Prosper202\Referral\MerchantKeys;
 use Prosper202\Referral\ReferralKeys;
 use Prosper202\Referral\ReferralSettings;
 use Prosper202\Referral\ReferralToken;
+use Prosper202\Referral\Registration;
 use Prosper202\Referral\Registry;
 use Prosper202\Referral\RemoteJson;
 
@@ -327,9 +329,10 @@ final class ReferralController
             throw new ValidationException('No domain to register', ['domain' => 'the install\'s tracking domain (Account > Personal Settings of user 1) is '
                 . ($domain === '' ? 'not set' : '"' . $domain . '", not a plain domain name') . '; a registry reads your keys from it']);
         }
-        $this->keys->ensure('api', time());
+        $now = time();
+        $signed = $this->keys->sign(Envelope::REGISTRATION, Registration::payload($this->keys->ensure('api', $now), $domain, $now), $now);
         try {
-            $answer = $this->remote->ask($url, json_encode(['domain' => $domain], JSON_THROW_ON_ERROR));
+            $answer = $this->remote->ask($url, json_encode($signed, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
         } catch (KeysUnavailable $e) {
             throw new UpstreamUnavailableException($e->getMessage(), UpstreamUnavailableException::RETRY_AFTER, self::UPSTREAM, $e);
         }

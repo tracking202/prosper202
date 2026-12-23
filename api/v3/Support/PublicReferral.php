@@ -12,10 +12,10 @@ use Prosper202\Database\Connection;
 use Prosper202\Referral\InvalidDocument;
 use Prosper202\Referral\KeysUnavailable;
 use Prosper202\Referral\MerchantDocuments;
-use Prosper202\Referral\MerchantDomain;
 use Prosper202\Referral\MerchantKeys;
 use Prosper202\Referral\ReferralKeys;
 use Prosper202\Referral\ReferralSettings;
+use Prosper202\Referral\Registration;
 use Prosper202\Referral\Registry;
 
 /**
@@ -83,16 +83,18 @@ final class PublicReferral
                 return $entry === null ? self::problem(404, 'No referrer ' . $id . ' is registered here')
                     : ['status' => 200, 'body' => ['data' => $entry], 'cache' => 'public, max-age=300'];
             }
-            $body = json_decode(PublicIntake::readBody(self::REGISTER_MAX_BYTES), true, 4);
-            if (!is_array($body) || array_keys($body) !== ['domain'] || !is_string($body['domain']) || !MerchantDomain::isOne($body['domain'])) {
-                return self::problem(400, 'Send {"domain": "track.example"}: the lower-case domain your keys are published on');
+            $now = time();
+            try {
+                $said = Registration::parse(json_decode(PublicIntake::readBody(self::REGISTER_MAX_BYTES), true, 8), $now);
+            } catch (InvalidDocument $e) {
+                return self::problem(400, 'Not a signed registration: ' . $e->getMessage(), ['field' => $e->field]);
             }
             try {
-                return ['status' => 200, 'body' => ['data' => $registry->find($registry->register($body['domain'], time()))]];
+                return ['status' => 200, 'body' => ['data' => $registry->find($registry->register($said, $now))]];
             } catch (KeysUnavailable $e) {
                 return self::problem(422, $e->getMessage());
             } catch (InvalidDocument $e) {
-                return self::problem(409, $body['domain'] . ' ' . $e->getMessage());
+                return self::problem(409, $said->domain . ' ' . $e->problem);
             }
         });
     }

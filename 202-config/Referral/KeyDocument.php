@@ -102,20 +102,30 @@ final readonly class KeyDocument
         return isset($this->keys[$keyId]);
     }
 
+    /** Whether this begins with the keys of $earlier. */
+    public function keeps(self $earlier): bool
+    {
+        return array_column(array_slice($this->keys, 0, count($earlier->keys)), 'public') === array_column($earlier->keys, 'public');
+    }
+
     /** Whether this is $earlier or a later state of it: no key dropped, none that was revoked trusted again. */
     public function continues(self $earlier): bool
     {
-        $now = array_slice($this->keys, 0, count($earlier->keys), true);
-        if (array_keys($now) !== array_keys($earlier->keys)) {
+        if (!$this->keeps($earlier)) {
             return false;
         }
         foreach ($earlier->keys as $id => $key) {
-            if ($key['revoked'] && !$now[$id]['revoked']) {
+            if ($key['revoked'] && !$this->keys[$id]['revoked']) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    public function newestKeyId(): string
+    {
+        return (string) array_key_last($this->keys);
     }
 
     /** The key the referrer id is made from, which rotation never changes. */

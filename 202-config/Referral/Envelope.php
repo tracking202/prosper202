@@ -18,6 +18,7 @@ final class Envelope
     public const RECEIPT = 'application/vnd.prosper202.receipt.v1+json';
     public const CHECKPOINT = 'application/vnd.prosper202.checkpoint.v1+json';
     public const WITNESS = 'application/vnd.prosper202.witness.v1+json';
+    public const REGISTRATION = 'application/vnd.prosper202.registration.v1+json';
 
     /** @return array{payloadType: string, payload: string, signatures: list<array{keyid: string, sig: string}>} */
     public static function sign(string $type, string $payload, #[\SensitiveParameter] string $secretKey): array

@@ -8938,8 +8938,10 @@ paths:
       tags: [Referral]
       summary: List this install's keys at a registry
       description: >-
-        Admin only. Asks registry_url to read the keys from the install's
-        tracking domain. Takes no fields.
+        Admin only. Signs a registration for the install's tracking domain with
+        its newest key and sends it to registry_url, which reads the keys from
+        that domain. Takes no fields. Call it again after a change of tracking
+        domain.
       operationId: registerReferrer
       responses:
         "200":
@@ -8962,10 +8964,16 @@ paths:
   /referral/registry:
     post:
       tags: [Referral]
-      summary: List a domain's keys in this registry
+      summary: List a referrer's keys in this registry
       description: >-
-        Public, while registry_open is true. Reads the key document from the
-        domain and files it under its referrer id.
+        Public, while registry_open is true. The body is a DSSE envelope of type
+        application/vnd.prosper202.registration.v1+json. Its payload is the JSON
+        object v (1), referrer (the referrer id), domain (where the keys are
+        published) and at (the Unix time it was signed, within 600 seconds of
+        this server's clock), signed by the newest key that domain publishes.
+        Reads the key document from the domain and files it under the referrer
+        id. A registration signed before the one listed cannot move an id to
+        another domain.
       operationId: registerAtRegistry
       security: []
       requestBody:
@@ -8973,7 +8981,7 @@ paths:
         content:
           application/json:
             schema:
-              {type: object, additionalProperties: false, required: [domain], properties: {domain: {type: string}}}
+              $ref: "#/components/schemas/ReferralEnvelope"
       responses:
         "200":
           description: The entry
@@ -8986,11 +8994,11 @@ paths:
                   data:
                     $ref: "#/components/schemas/ReferrerEntry"
         "400":
-          description: Not a domain
+          description: Not a signed registration, or one dated too far from this server's clock. `field` names what is wrong
         "404":
           description: This install serves no registry
         "409":
-          description: The document is not valid, or its id belongs to another key
+          description: The keys published there did not sign the registration, or the id stays as it is listed
         "422":
           description: The keys could not be read from the domain
         "429":
@@ -26742,6 +26750,19 @@ components:
         witness_public_key: {type: string, nullable: true}
         registry_open: {type: boolean}
         registry_url: {type: string, nullable: true}
+    ReferralEnvelope:
+      type: object
+      description: A DSSE v1 envelope with one Ed25519 signature
+      additionalProperties: false
+      required: [payloadType, payload, signatures]
+      properties:
+        payloadType: {type: string}
+        payload: {type: string, description: The document's bytes in base64}
+        signatures:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items: {type: object, required: [keyid, sig], properties: {keyid: {type: string}, sig: {type: string}}}
     ReferralKeyDocument:
       type: object
       properties:

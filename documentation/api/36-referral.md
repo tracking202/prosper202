@@ -73,7 +73,7 @@ Public, with no key:
 | `GET` | `/.well-known/referral-keys/` (below the install's own directory) | The key document |
 | `POST` | `/tracking202/static/receipt.php` | File a merchant's receipt or acknowledgement |
 | `GET` | `/referral/registry/{referrer}` | The registry's entry, while `registry_open` is true |
-| `POST` | `/referral/registry` | `{"domain": "track.example"}`: list the keys that domain publishes |
+| `POST` | `/referral/registry` | A signed registration: list the keys the domain it names publishes. `POST /referral/register` makes and sends one |
 
 ## Settings
 
@@ -158,9 +158,14 @@ leaked, and sign the claims you still need again.
 ## The registry
 
 An install with `registry_open` true serves a registry: it reads the keys from the
-domain it is given and answers by referrer id. The first key that took an id keeps
-it. Entries are read again once a day.
+domain a registration names and answers by referrer id. The registration is signed
+by the referrer's newest key, so a copy of a key document on another domain is
+refused, whoever registers first. It is good for 10 minutes. Entries are read again
+once a day.
 
 To be listed somewhere, set `registry_url` and call `POST /referral/register`. The
 domain listed is the install's tracking domain (My Account › Personal Settings of
 the first user), which must serve the install from its top directory over HTTPS.
+The install signs the registration itself. After a change of tracking domain or a
+key rotation, call it again: the id moves to the new domain at once. The server's
+clock has to be within 10 minutes of the registry's.

@@ -330,7 +330,7 @@ var referralResolveCmd = &cobra.Command{
 var referralRegisterCmd = &cobra.Command{
 	Use:   "register",
 	Short: "List your keys at the registry",
-	Long:  "Asks the registry in the settings (--registry-url) to read your keys from your tracking domain and list them.",
+	Long:  "Signs a registration for your tracking domain and sends it to the registry in the settings (--registry-url), which reads your keys there and lists them. Run it again after a change of tracking domain.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
