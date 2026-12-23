@@ -583,4 +583,8 @@ func TestDiscoveryGrammarKnowsWhatWrites(t *testing.T) {
 			t.Errorf("p202 %s: the grader says it writes without its last flag", line)
 		}
 	}
+	// No MCP tool runs this one.
+	if g.Writes([]string{"destination", "campaigns", "2"}) {
+		t.Error("p202 destination campaigns 2: the grader says it writes")
+	}
 }

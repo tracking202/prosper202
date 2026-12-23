@@ -9,9 +9,9 @@ import (
 // readVerbs are the last words of the commands that change nothing. Every
 // other command counts as a write, so that a new one is not let past unseen.
 var readVerbs = strings.Fields(`
-	abm account-health accounts analytics bids bot-clicks breakdown breakeven budget bulk-urls changes
+	abm account-health accounts analytics bids bot-clicks breakdown breakeven budget bulk-urls campaigns changes
 	channel-mix check check-copy check-links check-payload check-urls claims client code cohorts commands
-	companies conversion-actions conversions criteria-values cron crosstab curves customers dashboard
+	companies compare conversion-actions conversions criteria-values cron crosstab curves customers dashboard
 	dataengine daypart db-stats deliveries diff discover download engagement errors evaluate exec export
 	fatigue forecast geo get get-default get-url groups hash-match health history hour-by-day inbound-log
 	info insights integrations journey journeys late-sales ledger link list list-profiles live log
