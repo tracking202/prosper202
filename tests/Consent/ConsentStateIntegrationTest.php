@@ -142,10 +142,13 @@ final class ConsentStateIntegrationTest extends TestCase
             // An upgrade that added the column and could not make the table, then none at all.
             self::assertNull(self::state(self::convert(self::click(13, ['p202_consent' => '1'], true), 'half')));
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN consent_state');
-            self::assertGreaterThan(0, self::convert(self::click(14, ['p202_consent' => '1'], true), 'early'));
+            try {
+                self::assertGreaterThan(0, self::convert(self::click(14, ['p202_consent' => '1'], true), 'early'));
+            } finally {
+                self::q('ALTER TABLE 202_conversion_logs ADD COLUMN consent_state varchar(8) DEFAULT NULL');
+            }
         } finally {
             self::q('RENAME TABLE 202_click_consent_states_away TO 202_click_consent_states');
-            self::q('ALTER TABLE 202_conversion_logs ADD COLUMN IF NOT EXISTS consent_state varchar(8) DEFAULT NULL');
             self::$db->close();
             self::$db = $db;
         }
