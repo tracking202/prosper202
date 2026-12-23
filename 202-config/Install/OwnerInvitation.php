@@ -62,7 +62,7 @@ final readonly class OwnerInvitation
     /** Whether $code is the outstanding invitation. False for one that is absent, expired or unreadable. */
     public function accepts(#[\SensitiveParameter] string $code, int $now): bool
     {
-        $record = $this->record();
+        $record = $this->stored();
 
         return $record !== null
             && $now < $record['expires']
@@ -72,7 +72,7 @@ final readonly class OwnerInvitation
 
     public function isOutstanding(int $now): bool
     {
-        $record = $this->record();
+        $record = $this->stored();
 
         return $record !== null && $now < $record['expires'];
     }
@@ -88,7 +88,7 @@ final readonly class OwnerInvitation
     }
 
     /** @return array{hash: string, expires: int}|null */
-    private function record(): ?array
+    private function stored(): ?array
     {
         $source = is_file($this->path) ? @file_get_contents($this->path) : false;
         if (!is_string($source) || !str_starts_with($source, self::GUARD)) {

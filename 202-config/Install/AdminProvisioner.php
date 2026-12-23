@@ -13,8 +13,9 @@ namespace Prosper202\Install;
 final class AdminProvisioner implements DatabaseProvisioner
 {
     /**
-     * What the install, its upgrades and its cron jobs use. No GRANT OPTION,
-     * nothing global, no FILE, PROCESS, SUPER, EVENT, TRIGGER or routines.
+     * What the install, its upgrades and its cron jobs use, and LOCK TABLES
+     * for the mysqldump an upgrade asks for. No GRANT OPTION, nothing global,
+     * no FILE, PROCESS, SUPER, EVENT, TRIGGER or routines.
      */
     public const array PRIVILEGES = [
         'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'INDEX', 'REFERENCES',

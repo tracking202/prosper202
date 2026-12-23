@@ -210,7 +210,7 @@ final class InstallEngineIntegrationTest extends TestCase
         $unused = $this->cli(['verify', '--cron-wait=0'], [])['json'];
         self::assertArrayHasKey('first_click_at', $unused);
         self::assertNull($unused['first_click_at']);
-        foreach ([7 => 1700003600, 3 => 1700000000] as $id => $time) {
+        foreach ([3 => 1700003600, 7 => 1700000000] as $id => $time) {
             self::assertTrue($this->admin->query(
                 "INSERT INTO `{$this->name}`.`202_clicks` (click_id, click_time) VALUES ({$id}, {$time})"
             ), $this->admin->error);

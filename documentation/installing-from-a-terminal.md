@@ -148,7 +148,7 @@ With `--json`, stdout holds one line, whatever happens:
 ```
 
 - `status` is `done`, `already`, `skipped`, `unconfirmed` or `failed`.
-- `verify` also answers `first_click_at`: null until the install tracks a click.
+- `verify` also answers `first_click_at`, the earliest click kept: null until the install tracks one.
 - `complete` is false when something failed or is `unconfirmed`.
 - A failure adds `error` with `step`, `message` and `hint`.
 - `claim_url` and `claim_code` let whoever holds them create the owner's

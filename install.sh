@@ -1177,8 +1177,8 @@ show_summary() {
         lines+=("     Give 202-config/claim.php the invitation printed above, or the")
         lines+=("     database password, then create your admin account")
         lines+=("")
-        lines+=("  3. Keep background jobs running — add them to your crontab")
-        lines+=("     and see it run:")
+        lines+=("  3. Keep background jobs running — add")
+        lines+=("     202-cronjobs/index.php to your crontab and see it run:")
         lines+=("     ${BOLD}php bin/p202-install cron${RESET}")
         lines+=("")
         if [ -f "$SCRIPT_DIR/202-config.php" ]; then

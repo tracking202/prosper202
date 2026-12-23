@@ -43,8 +43,11 @@ final class EveryCronRunTakesTheLockTest extends TestCase
     private const INDEX = '202-cronjobs/index.php';
     private const BOOTSTRAP = "require_once__DIR__.'/../202-config/connect.php';"
         . "require_once__DIR__.'/../202-config/class-dataengine.php';";
+    /** Writes down that a crontab line ran, which the installer waits for; it touches no job's work. */
+    private const SIGHTING = "if(PHP_SAPI==='cli'){\\Prosper202\\Install\\CronSighting::record(ROOT_PATH,"
+        . 'getenv(\Prosper202\Install\CronSighting::VARIABLE),time());}';
     /**
-     * The one statement allowed between the bootstrap and the lock: a run
+     * The one other statement allowed between the bootstrap and the lock: a run
      * before the install has made its tables stops there, takes nothing and
      * runs nothing (it logged a missing-table error per job, every minute).
      * It names its own text, so nothing else can slip in beside it.
@@ -108,7 +111,7 @@ final class EveryCronRunTakesTheLockTest extends TestCase
         $code = self::index();
         self::assertSame(1, substr_count($code, 'CronLock::take('), 'index.php takes the cron lock, once');
         self::assertStringContainsString(
-            'try{' . self::BOOTSTRAP . self::NOT_INSTALLED . self::TAKE . self::BUSY,
+            'try{' . self::BOOTSTRAP . self::SIGHTING . self::NOT_INSTALLED . self::TAKE . self::BUSY,
             $code,
             'the lock is the first thing the run does after its bootstrap and its check that the install exists,'
                 . ' in the try every run goes through, and the next statement asks whether it was held'
