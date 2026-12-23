@@ -17,7 +17,7 @@ var listStatsFields = []string{"total_clicks", "total_leads", "total_income", "t
 const breakdownPageSize = 500
 
 func registerListStatsFlags(cmd *cobra.Command, entity crudEntity) {
-	cmd.Flags().Bool("with-stats", false, fmt.Sprintf("Add each %s's traffic in the window: %s (0 when none; needs the reports:read scope)", entity.Name, strings.Join(listStatsFields, ", ")))
+	cmd.Flags().Bool("with-stats", false, fmt.Sprintf("Add each %s's traffic in the window: %s (0 when none; total_net null when it earned in more than one currency, with other_currencies; needs the reports:read scope)", entity.Name, strings.Join(listStatsFields, ", ")))
 	cmd.Flags().String("period", "", "Stats window for --with-stats (default last30): {values}")
 	enumFlag(cmd, "period", newEnum(reportPeriods, enumHint("For any other window use --days N (e.g. --days 60).")))
 	cmd.Flags().Int("days", 0, "Stats window for --with-stats in days, ending now (ignored when --period is given)")
@@ -84,6 +84,11 @@ func addListStats(c *api.Client, entity crudEntity, rows []map[string]interface{
 			s = byID[id]
 		}
 		for _, f := range listStatsFields {
+			if raw, present := s[f]; f == "total_net" && present && raw == nil && s["total_income"] != nil {
+				// It earned in two currencies too: there is no profit, and 0 is not it.
+				row[f] = nil
+				continue
+			}
 			v := 0.0
 			// A present null is SQL's SUM over no non-null rows: zero. An absent
 			// field, NaN or a non-number is an error.
@@ -95,6 +100,9 @@ func addListStats(c *api.Client, entity crudEntity, rows []map[string]interface{
 				}
 			}
 			row[f] = v
+		}
+		if others, _ := s[summaryOtherCurrenciesField].([]interface{}); len(others) > 0 {
+			row[summaryOtherCurrenciesField] = others
 		}
 		if minClicks > 0 && row["total_clicks"].(float64) < float64(minClicks) {
 			continue

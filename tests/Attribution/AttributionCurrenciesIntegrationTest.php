@@ -11,6 +11,7 @@ use Prosper202\Attribution\ExportCsv;
 use Prosper202\Attribution\ModelType;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Database\Connection;
 use Tests\Attribution\Support\AttributionDatabase;
 
 /**
@@ -122,14 +123,122 @@ final class AttributionCurrenciesIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The sale moved to another account is in no figure: not in its own
+     * currency's list, not in the account's, not in the totals, whether the
+     * credits are read or were rolled.
+     */
     public function testAnotherAccountsSalesAreNoPartOfIt(): void
     {
+        $figures = function (array $all): array {
+            $rows = array_column($all['rows'], null, 'key');
+
+            return [$rows[1]['attributed_revenue'], $rows[1]['attributed_conversions'], array_column($rows[1]['other_currencies'] ?? [], 'attributed_revenue'),
+                $rows[1]['compare_attributed_revenue'], $all['totals']['attributed_revenue'], $all['totals']['conversions'],
+                array_column($all['totals']['other_currencies'] ?? [], 'attributed_revenue'), $all['totals']['compare_attributed_revenue']];
+        };
         $this->scenario();
-        $before = $this->breakdown(false);
+        self::assertSame(['8.00000', '1.33333334', ['20.00000'], '12.00000', '15.00000', 4, ['30.00000', '5.00000'], '15.00000'], $figures($this->breakdown(false)));
+
         self::fixture("UPDATE 202_conversion_logs SET user_id = 2 WHERE transaction_id = 'B'");
-        $rows = array_column($this->breakdown(false)['rows'], null, 'key');
-        self::assertArrayNotHasKey('other_currencies', $rows[1]);
-        self::assertNotSame($before['rows'], array_values($rows));
+        $without = ['8.00000', '0.66666667', [], '12.00000', '15.00000', 3, ['5.00000'], '15.00000'];
+        self::assertSame($without, $figures($this->breakdown(false)));
+        self::assertSame($without, $figures($this->breakdown(false, AttributionReports::COHORT_CLICK)));
+
+        // One currency, so the rolled sums answer; made again, they leave the sale out too.
+        self::fixture("UPDATE 202_conversion_logs SET currency = 'EUR'");
+        self::fixture('INSERT INTO 202_attribution_rollup_dirty (user_id, hour_from, hour_to) VALUES (1, 0, 4000000)');
+        $this->work();
+        $one = ['8.00000', '0.66666667', [], '12.00000', '20.00000', 3, [], '20.00000'];
+        self::assertSame($one, $figures($this->breakdown(false)));
+        self::assertSame($one, $figures($this->breakdown(true)));
+
+        // A click that is another account's credits no row; its credit stays in the totals, as a removed click's does.
+        self::fixture('UPDATE 202_clicks SET user_id = 2 WHERE click_id IN (1, 3)');
+        self::assertSame(['0.00000', '20.00000'], [array_column($this->breakdown(false)['rows'], 'attributed_revenue', 'key')[1], $this->breakdown(false)['totals']['attributed_revenue']]);
+    }
+
+    /** @return array<string, array{0: string, 1: bool}> */
+    public static function writesMadeMeanwhile(): array
+    {
+        $cases = [];
+        foreach (['the first sale in another currency', 'one more sale in another currency', 'a refund in another currency'] as $write) {
+            foreach (['read' => false, 'rolled' => true] as $how => $rollup) {
+                $cases["$write, $how"] = [$write, $rollup];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * A sale or a refund credited between two statements of one report is in
+     * every figure of a model or in none: the write is made before each
+     * statement in turn, and the answer is always the one before it or the
+     * one after it.
+     *
+     * @dataProvider writesMadeMeanwhile
+     */
+    public function testAWriteBetweenTheReadsIsInEveryFigureOrInNone(string $write, bool $rollup): void
+    {
+        $figures = static function (array $all): array {
+            $out = [];
+            foreach ([...$all['rows'], ['key' => 'all'] + $all['totals']] as $row) {
+                foreach (['', 'compare_'] as $model) {
+                    $out[$model][$row['key']] = [$row[$model . 'attributed_conversions'], $row[$model . 'attributed_revenue'], $row[$model . 'other_currencies'] ?? []];
+                }
+            }
+            ksort($out['']);
+            ksort($out['compare_']);
+
+            return $out;
+        };
+        $seen = [];
+        for ($n = 1, $made = true; $made; $n++) {
+            $this->setUp();
+            $this->scenario();
+            if ($write === 'the first sale in another currency') {
+                self::fixture("UPDATE 202_conversion_logs SET currency = 'EUR'");
+            }
+            $before = $figures($this->breakdown(false));
+
+            $made = false;
+            $db = new class (function () use ($write, &$made): void {
+                $made = true;
+                if ($write === 'a refund in another currency') {
+                    $this->ledger->record(1, ['click_id' => 3, 'source' => 'postback', 'transaction_id' => 'B', 'payout' => '30', 'currency' => 'USD',
+                        'reversal' => true, 'conv_time' => self::BASE + 40000], MatchMethod::CLICK_ID);
+                } else {
+                    $this->sale(3, 'M', '500', 'USD');
+                }
+                $this->work();
+            }, $n) extends \mysqli {
+                public function __construct(private \Closure $write, private int $before)
+                {
+                    parent::__construct((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                        (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+                }
+
+                public function prepare(string $query): \mysqli_stmt|false
+                {
+                    if (--$this->before === 0) {
+                        ($this->write)();
+                    }
+
+                    return parent::prepare($query);
+                }
+            };
+            $answer = $figures((new AttributionReports(new Connection($db), $rollup))->breakdownAll(1, $this->linear, $this->defaultModelId(), $this->defaultModelId(),
+                'campaign', self::BASE - 86400, self::BASE + 864000));
+            $db->close();
+            $after = $figures($this->breakdown(false));
+            foreach ($answer as $model => $sums) {
+                self::assertContains($sums, [$before[$model], $after[$model]], "$write before statement $n: {$model}figures of two moments");
+                $seen[$model][$made ? ($sums === $after[$model] ? 'after' : 'before') : 'end'] = true;
+            }
+        }
+        self::assertGreaterThan(5, $n, 'the report was read in a few statements, each with the write made before it');
+        self::assertEqualsCanonicalizing(['before', 'after', 'end'], array_keys($seen['']), 'the write was made on both sides of the credits');
     }
 
     /** Click 3 with an earlier visit too: its sales' credits are read once, in the account's currency and in the other. */

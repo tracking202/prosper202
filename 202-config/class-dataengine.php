@@ -53,6 +53,8 @@ class DataEngine
 
     /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to" */
     private array $ledgers = [];
+    /** @var array<string, ?LedgerClicks> what a report before this one read there (atOneMoment()) */
+    private array $earlier = [];
     private ?LedgerClicks $ledgerShown = null;
 
     public function isDatabaseConnected(): bool
@@ -114,12 +116,40 @@ class DataEngine
         $key = $from . '-' . $to;
         if (!array_key_exists($key, $this->ledgers)) {
             $this->ledgers[$key] = self::$db instanceof mysqli
-                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to)
+                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to, $this->earlier[$key] ?? null)
                 : null;
         }
         $this->ledgerShown = $this->ledgers[$key] ?? $this->ledgerShown;
 
         return $this->ledgers[$key];
+    }
+
+    /**
+     * One report's reads at one moment, its clicks() with them: what a report
+     * before it found is of an earlier one. The Account Overview's reports
+     * read a table made at a moment, and that moment's clicks() with it.
+     *
+     * @template T
+     * @param callable(): T $read
+     * @return T
+     */
+    private function atOneMoment(callable $read): mixed
+    {
+        if (!self::$db instanceof mysqli) {
+            return $read();
+        }
+        if ($this->overviewTable === null) {
+            $this->forgetClicks();
+        }
+
+        return (new \Prosper202\Database\Connection(self::$db))->atOneMoment($read);
+    }
+
+    /** clicks() reads the currencies again; the spend ledger's costs are kept. */
+    private function forgetClicks(): void
+    {
+        $this->earlier = $this->ledgers + $this->earlier;
+        $this->ledgers = [];
     }
 
     /** What the reports over [$from, $to] read in their FROM. */
@@ -163,13 +193,40 @@ class DataEngine
      * exactly for a converted group, so the existing show-filter and S/U math
      * both keep their meanings. The table is connection-local, never persistent.
      * If temporary tables are unavailable, each reader uses its normal query.
+     *
+     * A CREATE ... SELECT reads the rows as they are, not a transaction's
+     * snapshot (CLAUDE.md #36). So the currencies are read again after it:
+     * the same ones, and the table held no income in another.
      */
     public function prepareAccountOverview(int $from, int $to): void
     {
         if ($this->overviewTable !== null || !self::$db instanceof mysqli) {
             return;
         }
-        $db = self::$db;
+        $this->forgetClicks();
+        for ($try = 0; $try < 3; $try++) {
+            $columns = LedgerClicks::otherColumns($this->clicks($from, $to));
+            $table = $this->overviewTableOf(self::$db, $from, $to);
+            if ($table === null) {
+                return;
+            }
+            $read = $this->ledgers;
+            $this->forgetClicks();
+            if (LedgerClicks::otherColumns($this->clicks($from, $to)) === $columns) {
+                $this->ledgers = $read;
+                $this->overviewTable = $table;
+                $this->overviewDb = self::$db;
+                $this->overviewWindow = [$from, $to];
+
+                return;
+            }
+            self::dropOverviewTable(self::$db, $table);
+        }
+    }
+
+    /** The table's name, or null when the server made none. */
+    private function overviewTableOf(mysqli $db, int $from, int $to): ?string
+    {
         $table = 'p202_overview_' . bin2hex(random_bytes(8));
         $sql = "CREATE TEMPORARY TABLE `$table` ENGINE=InnoDB AS SELECT"
             . ' 2st.user_id, 2st.aff_campaign_id, 2st.landing_page_id, 2st.ppc_account_id,'
@@ -186,19 +243,25 @@ class DataEngine
             if ($db->query($sql) === false) {
                 throw new RuntimeException($db->error);
             }
-            $this->overviewTable = $table;
-            $this->overviewDb = self::$db;
-            $this->overviewWindow = [$from, $to];
+
+            return $table;
         } catch (\mysqli_sql_exception | RuntimeException $error) {
             error_log('Account Overview temporary aggregation unavailable: ' . $error->getMessage());
             // CREATE ... SELECT can leave a temporary table when insertion fails.
-            try {
-                if ($db->query("DROP TEMPORARY TABLE IF EXISTS `$table`") === false) {
-                    error_log('Account Overview temporary-table cleanup failed: ' . $db->error);
-                }
-            } catch (\mysqli_sql_exception $cleanup) {
-                error_log('Account Overview temporary-table cleanup failed: ' . $cleanup->getMessage());
+            self::dropOverviewTable($db, $table);
+
+            return null;
+        }
+    }
+
+    private static function dropOverviewTable(mysqli $db, string $table): void
+    {
+        try {
+            if ($db->query("DROP TEMPORARY TABLE IF EXISTS `$table`") === false) {
+                error_log('Account Overview temporary-table cleanup failed: ' . $db->error);
             }
+        } catch (\mysqli_sql_exception $cleanup) {
+            error_log('Account Overview temporary-table cleanup failed: ' . $cleanup->getMessage());
         }
     }
 
@@ -343,6 +406,11 @@ class DataEngine
     }
 
     public function getReportData($reportType, $clickFrom, $clickTo, $cpv): mixed
+    {
+        return $this->atOneMoment(fn (): mixed => $this->reportDataNow($reportType, $clickFrom, $clickTo, $cpv));
+    }
+
+    private function reportDataNow($reportType, $clickFrom, $clickTo, $cpv): mixed
     {
         // Fix #9: grouped dimension reports dispatch through GroupedReportRegistry
         // directly, eliminating the 12 one-line wrapper methods that were the
@@ -1283,6 +1351,12 @@ ORDER BY 2st.ppc_network_id, name,
      * earned in one has no payout, EPC, net or ROI: nothing converts it.
      */
     public function getChart($from, $to, $user_chart_data, $time_range, $rangeOutputFormat, $rangePeriod)
+    {
+        return $this->atOneMoment(fn (): array => $this->chartNow($from, $to, $user_chart_data, $time_range, $rangePeriod));
+    }
+
+    /** @return array{series: list<array{name: string, data: list<mixed>}>} */
+    private function chartNow($from, $to, $user_chart_data, $time_range, $rangePeriod): array
     {
         $chart = [];
         $series = [];

@@ -276,6 +276,22 @@ final class LedgerCostIntegrationTest extends TestCase
      * (LedgerCost::stage()); a connection that may not create one joins
      * derived tables instead, and every report answers the same.
      */
+    /** A report is read at one moment, in a transaction that still lets the ledger's figures be staged. */
+    public function testAReportStagesTheLedgerInItsOwnTransaction(): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = mysqli_connect((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        (new ReportsController($db, self::USER))->summary(self::window(self::$hour, self::$hour + 7199));
+        try {
+            $made = $db->query('SELECT COUNT(*) FROM p202_ledger_sets');
+        } catch (\mysqli_sql_exception) {
+            $made = false;
+        }
+        self::assertNotFalse($made, 'the report joined derived tables: it could not make its temporary ones');
+        $db->close();
+    }
+
     public function testAConnectionWithoutTemporaryTablesAnswersTheSame(): void
     {
         self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00'), self::ledgerRow('ad_B', self::$hour + 3600, '1.10'),

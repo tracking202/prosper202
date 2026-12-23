@@ -7,7 +7,9 @@ namespace Tests\Report;
 use Api\V3\Controllers\PlatformClaimsController;
 use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Report\ReviewPlan\AccountReports;
@@ -45,6 +47,11 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
     public static function setUpBeforeClass(): void
     {
+        // Before connectScratch(), whose stand-in for _mysqli_query() it would meet.
+        if (!function_exists('_mysqli_query')) {
+            require_once dirname(__DIR__, 2) . '/202-config/functions.php';
+            require_once dirname(__DIR__, 2) . '/202-config/functions-tracking202.php';
+        }
         if (self::connectScratch()) {
             self::seedCurrencies();
         }
@@ -299,6 +306,201 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         self::assertArrayNotHasKey('other_currencies', $row);
         self::assertSame([], self::reports(self::PLAIN)->summary(self::WINDOW)['other_currencies']);
         self::assertArrayNotHasKey('other_refund_amounts', self::reports(self::PLAIN)->summary(self::WINDOW)['data']);
+    }
+
+    /** @return array<string, array{0: string, 1: \Closure(ReportsController): array<string, mixed>}> */
+    public static function reportsReadInParts(): array
+    {
+        $now = self::TO + 86400;
+        $all = [];
+        foreach (['another currency' => 'GBP', 'the account\'s first other currency' => 'EUR'] as $which => $currency) {
+            foreach ([
+                'summary' => static fn (ReportsController $r): array => $r->summary(self::WINDOW),
+                'breakdown' => static fn (ReportsController $r): array => $r->breakdown(self::WINDOW + ['breakdown' => 'campaign']),
+                'groups' => static fn (ReportsController $r): array => $r->groups(self::WINDOW + ['by' => 'campaign']),
+                'timeseries' => static fn (ReportsController $r): array => $r->timeseries(self::WINDOW + ['interval' => 'day']),
+                'daypart' => static fn (ReportsController $r): array => $r->daypart(self::WINDOW),
+                'client report' => static fn (ReportsController $r): array => $r->clientReport(self::WINDOW, $now),
+                'late sales' => static fn (ReportsController $r): array => $r->lateSales(['days' => '7'], $now),
+            ] as $name => $report) {
+                $all["$name, $which"] = [$currency, $report];
+            }
+        }
+
+        return $all;
+    }
+
+    /**
+     * A sale recorded between two statements of one report is in none of its
+     * figures: read on its own, the split did not know the sale's currency
+     * and the sum after it added the sale as the account's money.
+     *
+     * @dataProvider reportsReadInParts
+     * @param \Closure(ReportsController): array<string, mixed> $report
+     */
+    public function testASaleRecordedWhileAReportIsReadIsInNoneOfIt(string $currency, \Closure $report): void
+    {
+        $user = $currency === 'EUR' ? self::PLAIN : self::EURO;
+        self::assertASaleMeanwhileIsNoPartOf($user, $currency, static fn (\mysqli $db): array => $report(new ReportsController($db, $user)));
+    }
+
+    /**
+     * The same of what reads the clicks without the API: the usage profile,
+     * the pixel's value, the rotators and the v1/v2 reports.
+     *
+     * @testWith ["usage profile"]
+     *           ["pixel value"]
+     *           ["rotators"]
+     *           ["legacy report"]
+     *           ["report page"]
+     *           ["account overview"]
+     *           ["chart"]
+     *           ["group overview"]
+     */
+    public function testASaleRecordedMeanwhileIsInNoFigureReadOutsideTheApi(string $reader): void
+    {
+        require_once dirname(__DIR__, 2) . '/api/legacy/functions.php';
+        require_once dirname(__DIR__, 2) . '/202-config/Messaging/OfferProfile.class.php';
+        require_once dirname(__DIR__, 2) . '/202-config/class-dataengine.php';
+        require_once dirname(__DIR__, 2) . '/202-config/ReportSummaryForm.class.php';
+        if (!class_exists('DB', false)) {
+            eval('class DB { public static $conn; public static function getInstance() { return new self(); } public function getConnection() { return self::$conn; } }');
+        }
+        $user = self::PLAIN;
+        $_SESSION = ['user_own_id' => $user, 'user_id' => $user, 'publisher' => true];
+        $page = static fn (\Closure $read): \Closure => static function (\mysqli $db) use ($read): array {
+            $db->query("SET SESSION sql_mode = ''");
+            \DB::$conn = $GLOBALS['db'] = $db;
+
+            return $read($db);
+        };
+        self::row('202_rotators', ['id' => $user, 'user_id' => $user, 'name' => 'R', 'public_id' => $user, 'default_url' => 'https://x.example']);
+        foreach ([20, 21] as $n) {
+            self::row('202_clicks_rotator', ['click_id' => self::FIRST + $n, 'rotator_id' => $user, 'rule_id' => 0, 'rule_redirect_id' => 0]);
+        }
+        try {
+            self::assertASaleMeanwhileIsNoPartOf($user, 'EUR', match ($reader) {
+                'usage profile' => static function (\mysqli $db) use ($user): array {
+                    $db->query("SET SESSION sql_mode = ''");
+                    $profile = array_diff_key(\OfferProfile::compute($db, $user, self::TO), ['ltv' => 1]);
+
+                    return $profile + ['failed' => \OfferProfile::lastComputeFailed()];
+                },
+                'pixel value' => static fn (\mysqli $db): array => (new \ReflectionMethod(\Prosper202\Click\FacebookPixelAssistantScript::class, 'dynamicEpv'))
+                    ->invoke(null, new Connection($db), $user, 0, null, self::TO),
+                'rotators' => static fn (\mysqli $db): array => (new \Tracking202\Report\RotatorBreakdown($db))->rotators($user, self::FROM, self::TO, 'all'),
+                'legacy report' => $page(static fn (\mysqli $db): array => legacy_api_report($db, 'landing_pages', 'landing_page_id', 'landing_page', $user, self::FROM, self::TO)),
+                'report page' => $page(static fn (): array => (new \DataEngine())->getReportData('breakdown', self::FROM, self::TO, false)),
+                'account overview' => $page(static function (): array {
+                    $engine = new \DataEngine();
+                    $engine->prepareAccountOverview(self::FROM, self::TO);
+
+                    return $engine->getReportData('campaignOverview', self::FROM, self::TO, false);
+                }),
+                'chart' => $page(static fn (): array => (new \DataEngine())->getChart(self::FROM, self::TO, [
+                    ['campaign_id' => '0', 'value_type' => 'income'], ['campaign_id' => '0', 'value_type' => 'net'],
+                ], 'days', 'M d', returnRanges(new \DateTime('@' . self::FROM), new \DateTime('@' . self::TO), 'days'))),
+                'group overview' => $page(static function () use ($user): array {
+                    $form = new \ReportSummaryForm();
+                    $form->setDetails([\ReportBasicForm::DETAIL_LEVEL_CAMPAIGN]);
+                    $form->setStartTime(self::FROM);
+                    $form->setEndTime(self::TO);
+
+                    $none = array_fill_keys(['user_pref_ppc_network_id', 'user_pref_ppc_account_id', 'user_pref_aff_network_id', 'user_pref_aff_campaign_id',
+                        'user_pref_text_ad_id', 'user_pref_method_of_promotion', 'user_pref_landing_page_id', 'user_pref_country_id', 'user_pref_region_id',
+                        'user_pref_isp_id', 'user_pref_device_id', 'user_pref_browser_id', 'user_pref_platform_id', 'user_pref_publisher_id', 'user_pref_referer',
+                        'user_pref_keyword', 'user_pref_ip', 'user_pref_subid'], '');
+
+                    return $form->runQuery($user, ['user_pref_show' => 'all'] + $none)->fetch_all(MYSQLI_ASSOC);
+                }),
+            }, $reader === 'pixel value' ? 2 : 1, // The pixel reads the account's currency code first, on its own.
+                $reader === 'account overview');
+        } finally {
+            self::q("DELETE FROM 202_rotators WHERE id = $user");
+            self::q("DELETE FROM 202_clicks_rotator WHERE rotator_id = $user");
+        }
+    }
+
+    /** A transaction begun on the handle itself is joined: beginning another would commit it. */
+    public function testAReportInsideACallersOwnTransactionLeavesItOpen(): void
+    {
+        $before = self::reports()->summary(self::WINDOW);
+        $click = self::FIRST + 4;
+        self::$db->begin_transaction();
+        try {
+            self::q("UPDATE 202_dataengine SET cost = cost + 7 WHERE click_id = $click");
+            $inside = self::reports()->summary(self::WINDOW);
+        } finally {
+            self::$db->rollback();
+        }
+        self::assertSame($before['data']['total_cost'] + 7.0, $inside['data']['total_cost']);
+        self::assertSame($before, self::reports()->summary(self::WINDOW), 'the rollback undid the write');
+    }
+
+    /**
+     * @param \Closure(\mysqli): array<mixed> $read
+     * @param int $first the statement the snapshot is taken at: a sale before it is in the answer
+     * @param bool $orWhole the reader's own table takes rows as they are: the sale is in none of it or in all of it, as its own currency
+     */
+    private static function assertASaleMeanwhileIsNoPartOf(int $user, string $currency, \Closure $read, int $first = 1, bool $orWhole = false): void
+    {
+        $click = self::FIRST + ($currency === 'EUR' ? 21 : 4);
+        $before = $read(self::$db);
+        $sold = false;
+        for ($n = 1; $n === 1 || $sold; $n++) {
+            $sold = false;
+            $db = new class (function () use ($user, $click, $currency, &$sold): void {
+                $sold = true;
+                (new MysqlConversionRepository(new Connection(self::$db)))->record($user, ['click_id' => $click, 'source' => 'postback',
+                    'transaction_id' => 'mid', 'payout' => '500', 'currency' => $currency], MatchMethod::CLICK_ID);
+                self::roll($click);
+            }, $n) extends \mysqli {
+                public function __construct(private \Closure $write, private int $before)
+                {
+                    parent::__construct((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                        (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+                }
+
+                public function prepare(string $query): \mysqli_stmt|false
+                {
+                    $this->reads();
+
+                    return parent::prepare($query);
+                }
+
+                public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): \mysqli_result|bool
+                {
+                    if (preg_match('/^\s*(SELECT|CREATE)\b/i', $query) === 1) {
+                        $this->reads();
+                    }
+
+                    return parent::query($query, $result_mode);
+                }
+
+                private function reads(): void
+                {
+                    if (--$this->before === 0) {
+                        ($this->write)();
+                    }
+                }
+            };
+            try {
+                $answer = $read($db);
+                $after = $orWhole && $sold ? $read(self::$db) : $before;
+            } finally {
+                $db->close();
+                if ($sold) {
+                    self::q("DELETE FROM 202_conversion_logs WHERE click_id = $click");
+                    self::q("UPDATE 202_clicks SET click_lead = 0, click_payout = 0 WHERE click_id = $click");
+                    self::roll($click);
+                }
+            }
+            if ($n > $first) {
+                self::assertSame($answer === $after ? $after : $before, $answer, "$currency sale before statement $n");
+            }
+        }
+        self::assertGreaterThan(4, $n, 'the report was read in several statements');
+        self::assertSame($before, $read(self::$db));
     }
 
     /** The split adds up to what the ledger says of the period, currency by currency. */

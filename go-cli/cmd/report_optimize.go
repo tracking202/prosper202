@@ -376,6 +376,15 @@ var reportBreakevenCmd = &cobra.Command{
 		if resp.Offset != nil {
 			page["offset"] = *resp.Offset
 		}
+		var money map[string]interface{}
+		if err := json.Unmarshal(data, &money); err != nil {
+			return fmt.Errorf("parsing the breakdown: %w", err)
+		}
+		for _, f := range []string{summaryCurrencyField, summaryOtherCurrenciesField} {
+			if v, ok := money[f]; ok {
+				page[f] = v
+			}
+		}
 		out, err := pageJSON(rows, page)
 		if err != nil {
 			return withHint(err, "%s", breakdownFiguresHint)
@@ -409,6 +418,7 @@ type starterCheck struct {
 	partial    bool    // only the first rows could be read (a server without offset paging)
 	payout     float64 // --payout: values each attributed conversion at this instead of its recorded revenue
 	salesModel string  // the Last touch model whose credits (compare_attributed_conversions) count each row's sales
+	unread     int     // rows whose first-touch ROI is not known, their credited revenue being in two currencies
 }
 
 // salesNote is printed when --payout could only value each converted click as one sale.
@@ -442,7 +452,7 @@ func activeModelOfType(c *api.Client, modelType string) (id, name, pending strin
 
 // firstTouchROI is a row's ROI under the first-touch model, in percent: the server's (recorded revenue against cost),
 // or with --payout, attributed conversions × payout against cost, so it values a sale as the classic rows do. ok is
-// false when the row had no cost in the range (the server sends roi null).
+// false when the server sends roi null: the row had no cost in the range, or its revenue is in two currencies.
 func (c *starterCheck) firstTouchROI(a map[string]interface{}) (roi float64, ok bool) {
 	if c.payout > 0 {
 		cost := toFloat(a["cost"])
@@ -455,6 +465,29 @@ func (c *starterCheck) firstTouchROI(a map[string]interface{}) (roi float64, ok 
 		return 0, false
 	}
 	return toFloat(a["roi"]), true
+}
+
+// roiInTwoCurrencies says whether the row's first-touch ROI is null because part of the revenue credited to it is in
+// another currency, which is no answer to whether it pays; null without cost is not that. --payout needs no revenue.
+func (c *starterCheck) roiInTwoCurrencies(a map[string]interface{}) bool {
+	if c.model == "" || c.payout > 0 || a["roi"] != nil {
+		return false
+	}
+	others, _ := a["other_currencies"].([]interface{})
+	for _, o := range others {
+		if other, ok := o.(map[string]interface{}); ok && toFloat(other["attributed_revenue"]) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// markUnchecked is what a row says when its ROI could not be read from revenue in two currencies.
+func (c *starterCheck) markUnchecked(row map[string]interface{}) {
+	c.unread++
+	row["attribution_checked"] = false
+	row["reason"] = fmt.Sprintf("%s (attribution not checked: part of the revenue %s credits it with is in another currency, so its ROI is not known)",
+		row["reason"], c.model)
 }
 
 // filterDimension is the breakdown each report filter (reportFilterFlags) narrows to, "" for none. The attribution report
@@ -785,6 +818,9 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 		row["reason"] = fmt.Sprintf("%s, but starts sales (%s). Test a cut on part of the traffic before making it",
 			row["reason"], strings.Join(why, ", "))
 	}
+	if check.roiInTwoCurrencies(a) {
+		check.markUnchecked(row)
+	}
 }
 
 // overrideModel is a validated --first-touch-model: an active first_touch model, possibly still being recomputed.
@@ -838,6 +874,9 @@ func applyCloserCheck(row map[string]interface{}, check *starterCheck) {
 	row["assisted_conversions"] = int64(toFloat(a["assisted_conversions"]))
 	roi, ok := check.firstTouchROI(a)
 	if !ok {
+		if check.roiInTwoCurrencies(a) {
+			check.markUnchecked(row)
+		}
 		return
 	}
 	row["first_touch_roi"] = roi
@@ -993,7 +1032,9 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					}
 				}
 				var check *starterCheck
-				check, notes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				var checkNotes []string
+				check, checkNotes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				notes = append(notes, checkNotes...)
 				if check != nil {
 					check.payout = payoutFlag
 					if check.salesModel != "" {
@@ -1011,6 +1052,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					} else {
 						applyStarterCheck(t.row, check)
 					}
+				}
+				if check != nil && check.unread > 0 {
+					notes = append(notes, fmt.Sprintf("%d row(s) could not be checked on first-touch ROI: part of the revenue credited to them is in "+
+						"another currency and nothing converts it (`p202 attribution breakdown --model <id>` lists it; --payout values each conversion instead)", check.unread))
 				}
 				if payoutFlag > 0 && (check == nil || check.salesModel == "") && !hasPrefix(notes, salesNote) {
 					notes = append(notes, salesNote)
@@ -1213,7 +1258,8 @@ func init() {
 		"A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off: the\n" +
 		"attribution report is account-wide.\n" +
 		"On a server that can't page the attribution report, rows past the first page are marked attribution_checked:\n" +
-		"false. --no-attribution-check turns it off.\n\n" +
+		"false, and so are rows whose credited revenue is not all in one money (dollars and euros, say): nothing converts\n" +
+		"it, so the first-touch ROI is not known (--payout judges them). --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +

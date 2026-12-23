@@ -11520,7 +11520,7 @@ paths:
         - name: offset
           in: query
           description: >-
-            Rows to skip in the report's order (attributed revenue, then key), to read past
+            Rows to skip in the report's order (attributed revenue in the account's currency, then key), to read past
             the first `limit` rows. A whole number written without leading zeros; an offset
             past the end returns `data: []`. Page while offset + rows < meta.groups.
           schema:
@@ -11554,7 +11554,7 @@ paths:
             type: string
       responses:
         "200":
-          description: One row per dimension value, sorted by attributed revenue
+          description: One row per dimension value, sorted by attributed revenue in the account's currency
           content:
             application/json:
               schema:

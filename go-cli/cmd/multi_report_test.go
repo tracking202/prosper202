@@ -774,8 +774,8 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 		}
 		return body
 	}
-	publicSummary := functionBody("public function summary(")
-	if !strings.Contains(publicSummary, "return $this->readSummary($params, includeDetails: true);") {
+	if !strings.Contains(functionBody("public function summary("), "$this->summaryNow($params)") ||
+		!strings.Contains(functionBody("private function summaryNow("), "return $this->readSummary($params, includeDetails: true);") {
 		t.Fatal("summary() does not return the shared reader with details")
 	}
 	body := functionBody("private function readSummary(")

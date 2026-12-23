@@ -48,9 +48,7 @@ $reportView = p202_report_view_begin(array_keys(p202_overview_groupings()));
 
 	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 
-	$info_sql = $summary_form->getQuery($mysql['user_id'],$user_row);
-	$info_result = _mysqli_query($info_sql);
-	if (!$info_result) { record_mysql_error($info_sql); }
+	$info_result = $summary_form->runQuery($mysql['user_id'], $user_row);
 	while ($row = $info_result->fetch_assoc()) {
 		$summary_form->addReportData($row);
 	}

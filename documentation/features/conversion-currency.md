@@ -68,11 +68,13 @@ the period is in it.
   in two.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
-  every report answer lists `other_currencies` beside the account's
-  `currency`: empty when everything is in one currency. No total includes
-  what it lists ([Reports API](../api/11-reports.md)).
-- **`p202`** prints a note under a report that has revenue in another
-  currency, and `p202 report summary --profiles` adds several accounts' money
+  every answer under `/reports/` lists `other_currencies` beside the
+  account's `currency`: empty when everything is in one currency. The
+  attribution breakdown lists them on each row and in its `totals`, and
+  leaves the list out where there is none. No total includes what it lists
+  ([Reports API](../api/11-reports.md)).
+- **`p202`** prints a note under a report, or an attribution breakdown,
+  that has revenue in another currency, shows a row's own beside it, and `p202 report summary --profiles` adds several accounts' money
   within each currency.
 - **Offline conversion files** and **destinations** (GA4, Google Ads) send
   each conversion with the currency it recorded. A conversion with no

@@ -477,7 +477,7 @@ p202 campaign list --with-stats --period last90 --min-clicks 1
 
 | Flag | Description |
 |------|-------------|
-| `--with-stats` | Add `total_clicks`, `total_leads`, `total_income`, `total_cost` and `total_net` (Clicks, Conversions, Revenue, Cost, Profit in tables) to every row; a campaign with no traffic in the window gets `0`s |
+| `--with-stats` | Add `total_clicks`, `total_leads`, `total_income`, `total_cost` and `total_net` (Clicks, Conversions, Revenue, Cost, Profit in tables) to every row; a campaign with no traffic in the window gets `0`s, and one that earned in another currency too gets `total_net` `null` with its `other_currencies` |
 | `--period <p>` | Window: `today`, `yesterday`, `last7`, `last14`, `last30`, `last90`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` (default `last30`) |
 | `--days <n>` | Window of the last N days instead; `--period` wins when both are given (as in `analytics`) |
 | `--min-clicks <n>` | Only campaigns with at least N clicks in the window; searches every page, so no `--page/--limit/--offset` |
@@ -1386,7 +1386,7 @@ The commands built on a breakdown say the same:
 
 - `report breakeven` reads one page as `report breakdown` does (`-l, --limit`, default 50, at most 500; `-o, --offset`), most clicks first, and ranks that page by margin; `--json` carries `truncated`, `limit` and `offset`, and a table's note names the next `--offset`.
 - `report losers`, `report winners` and `campaign optimize` classify or rank every row: they read page after page, 500 rows a request, up to the 5000 with the most clicks (`campaign optimize`: the most revenue). Their `--json` always has `truncated`; `true` means the answer covers only those 5000, and a table's note says so.
-- `report crosstab` asks the server for the `--limit-rows` (default 20; `0` for up to 5000) row values with the highest `--metric`, ranked over every row, and reads every column value of each, up to 5000. `"truncated": true` means rows remain past `--limit-rows` or a row's columns past 5000; the note says which.
+- `report crosstab` asks the server for the `--limit-rows` (default 20; `0` for up to 5000) row values with the highest `--metric`, ranked over every row, and reads every column value of each, up to 5000. `"truncated": true` means rows remain past `--limit-rows` or a row's columns past 5000; the note says which. A cell with revenue in another currency too is `null` for profit, EPC and ROI, and `cells_in_other_currencies` lists it.
 
 `report losers`, `report winners`, `report crosstab` and `campaign optimize` (its offers' `epc`) read these rows, and
 a figure they list under a breakdown column's name (`total_cost`, `avg_cpc`, `total_net`, `epc`, …) is the breakdown's
@@ -1432,6 +1432,8 @@ so the server's row cap drops nothing) and returns one row per value:
 The sides are rarely the same length, so compare the `_per_day` columns: 6,500 clicks over 63.5 days
 against 2,080 over 26.5 days is −68% in total but −23% per day. The table shows the clicks columns and
 the percent changes; `--json` and `--csv` carry every column, and `--fields` picks any of them.
+A value that earned in another currency than the account's on either side has `null` revenue changes and,
+under `--json`, `other_currencies_before` and `other_currencies_after`: its revenue leaves them out.
 
 - **Window**: `--days N` (the last N×24 hours, ending now), or `--time-from <unix>` with an optional
   `--time-to <unix>` (default now); with none of them, `--days 90`. Every `--period` is refused: each

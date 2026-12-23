@@ -189,6 +189,10 @@ func TestReportBudgetNoteForEachVerdict(t *testing.T) {
 	if n := budgetSummaryNote(few); !strings.HasPrefix(n, "Not enough to read a curve yet") || !strings.Contains(n, "plans conversions") {
 		t.Errorf("not_enough: %q", n)
 	}
+	few.OtherCurrencies = []json.RawMessage{json.RawMessage(`{"currency":"EUR"}`)}
+	if n := budgetSummaryNote(few); strings.Contains(n, "Nothing had revenue") || !strings.Contains(n, "Revenue is in more than one currency") {
+		t.Errorf("revenue in two currencies is not none: %q", n)
+	}
 	gain := json.Number("2.5")
 	conv := base
 	conv.Verdict, conv.Goal, conv.GoalAsked, conv.Gain = "move", "conversions", "conversions", &gain

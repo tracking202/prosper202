@@ -457,17 +457,16 @@ final class AttributionRollup
         foreach (self::DIMENSION_CODES as $dimension => $code) {
             [$key, $joins] = self::keySql($dimension, 'cr.conv_time');
             if ($modelIds !== []) {
-                $in = self::intList($modelIds);
+                [$source, $where] = self::modelSource($userId, $modelIds, "cr.conv_time BETWEEN $from AND $to");
                 $stmt = $this->conn->prepareWrite(
                     "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
                             COUNT(*) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
-                     FROM 202_attribution_credits cr
-                     JOIN 202_clicks c ON c.click_id = cr.click_id
+                     FROM $source
+                     JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
                      $joins
-                     WHERE cr.model_id IN ($in) AND cr.conv_time >= ? AND cr.conv_time <= ? AND {$latest}
+                     WHERE $where AND {$latest}
                      GROUP BY m, b, k"
                 );
-                $this->conn->bind($stmt, 'ii', [$from, $to]);
                 foreach ($this->conn->fetchAll($stmt) as $r) {
                     $rows[] = [self::PART_CREDITS, $code, (int) $r['m'], (int) $r['b'], (int) $r['kn'], (string) $r['k'], (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
                 }
@@ -478,7 +477,7 @@ final class AttributionRollup
                     "SELECT cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
                             COUNT(*) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
                      FROM $source
-                     JOIN 202_clicks c ON c.click_id = cr.click_id
+                     JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
                      $joins
                      WHERE $where AND {$latest}
                      GROUP BY b, k"
@@ -520,15 +519,13 @@ final class AttributionRollup
         }
 
         if ($modelIds !== []) {
-            $in = self::intList($modelIds);
+            [$source, $where] = self::modelSource($userId, $modelIds, "cr.conv_time BETWEEN $from AND $to");
             $stmt = $this->conn->prepareWrite(
                 "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, COUNT(DISTINCT cr.conv_id) AS n,
                         SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
-                 FROM 202_attribution_credits cr
-                 WHERE cr.model_id IN ($in) AND cr.conv_time >= ? AND cr.conv_time <= ?
+                 FROM $source WHERE $where
                  GROUP BY m, b"
             );
-            $this->conn->bind($stmt, 'ii', [$from, $to]);
             foreach ($this->conn->fetchAll($stmt) as $r) {
                 $rows[] = [self::PART_TOTALS, 0, (int) $r['m'], (int) $r['b'], 0, '0', (int) $r['n'], (string) $r['credit'], (string) $r['revenue'], '0'];
             }
@@ -756,6 +753,21 @@ final class AttributionRollup
         [$key, $joins] = self::keySql($dimension, $timeColumn);
 
         return [$key, null, $joins];
+    }
+
+    /**
+     * The credits of the given models of the account, each a credit of the
+     * account's own conversion.
+     *
+     * @param list<int> $modelIds
+     * @return array{0: string, 1: string}
+     */
+    public static function modelSource(int $userId, array $modelIds, string $timePredicate): array
+    {
+        return [
+            '202_attribution_credits cr JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = ' . $userId,
+            'cr.model_id IN (' . self::intList($modelIds) . ') AND ' . $timePredicate,
+        ];
     }
 
     /**

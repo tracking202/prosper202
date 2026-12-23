@@ -358,6 +358,59 @@ final class PageCurrenciesIntegrationTest extends TestCase
         }
     }
 
+    /** A page of the attribution report is its first groups by revenue in one currency, and says which. */
+    public function testACutAttributionPageNamesTheCurrencyItsGroupsAreOrderedBy(): void
+    {
+        [$user, $first] = [self::PLAIN, self::FIRST + 60];
+        $more = range(0, 26);
+        try {
+            self::row('202_attribution_models', ['user_id' => $user, 'model_name' => 'Last touch', 'model_slug' => 'last-touch', 'model_type' => 'last_touch',
+                'weighting_config' => '{}', 'status' => 'active', 'is_default' => 1, 'created_at' => 1, 'updated_at' => 1]);
+            foreach ($more as $i) {
+                self::row('202_aff_campaigns', ['aff_campaign_id' => $user * 100 + $i, 'user_id' => $user, 'aff_network_id' => 0, 'aff_campaign_name' => "More $i",
+                    'aff_campaign_url' => 'https://x.example', 'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => 0]);
+                self::visit($user, $first + $i, $user * 100 + $i, self::FROM + 100);
+            }
+            $page = self::text(self::request($user, '202-account/attribution.php', ['P202_SU_AJAX' => '', 'P202_SU_GET' => (string) json_encode(
+                ['view' => 'report', 'limit' => '25', 'range' => 'custom', 'from' => gmdate('Y-m-d', self::FROM), 'to' => gmdate('Y-m-d', self::TO)])]));
+            self::assertStringContainsString('The 25 groups with the most attributed revenue in USD, of 29.', $page);
+        } finally {
+            foreach (['202_clicks', '202_clicks_record', '202_clicks_spy', '202_dataengine'] as $table) {
+                self::q("DELETE FROM $table WHERE click_id BETWEEN $first AND " . ($first + 26));
+            }
+            self::q("DELETE FROM 202_attribution_models WHERE user_id = $user");
+            self::q('DELETE FROM 202_aff_campaigns WHERE aff_campaign_id BETWEEN ' . $user * 100 . ' AND ' . ($user * 100 + 26));
+        }
+    }
+
+    /** The pages that judge spend name the revenue their figures leave out, beside the row and over the report. */
+    public function testThePagesThatJudgeSpendNameTheRevenueTheyLeaveOut(): void
+    {
+        $get = static fn (string $page, array $query): string => self::text(self::request(self::EURO, $page, ['P202_SU_AJAX' => '', 'P202_SU_GET' => (string) json_encode($query)]));
+        $waste = $get('tracking202/analyze/wasted_spend.php', ['breakdown' => 'campaign', 'target_cpa' => '1', 'range' => 'custom',
+            'from' => gmdate('Y-m-d', self::FROM), 'to' => gmdate('Y-m-d', self::TO)]);
+        self::assertStringContainsString('USD 27.00', $waste);
+
+        // These two read the days up to today.
+        $shift = (intdiv(time(), 86400) - 1) * 86400 - self::FROM - 5 * 86400;
+        $move = static function (int $by): void {
+            foreach (['202_dataengine', '202_conversion_logs', '202_clicks', '202_click_latest_visits'] as $table) {
+                $where = $table === '202_click_latest_visits' ? 'click_id BETWEEN ' . self::FIRST . ' AND ' . (self::FIRST + 99) : 'user_id = ' . self::EURO;
+                self::q("UPDATE $table SET click_time = click_time + $by WHERE $where");
+            }
+        };
+        $move($shift);
+        try {
+            $late = $get('tracking202/overview/late-sales.php', []);
+            self::assertStringContainsString('Not all revenue in this period is in EUR. Your account also recorded', $late);
+            $budget = $get('tracking202/analyze/budget_curves.php', ['group_by' => 'campaign']);
+            self::assertStringNotContainsString('Nothing had revenue', $budget);
+            self::assertStringContainsString('Revenue is in more than one currency', $budget);
+        } finally {
+            $move(-$shift);
+        }
+    }
+
     /** A dollar sale from before the ledger, on an account that has since moved to euros, on every grouping and its download. */
     public function testAnOldSaleIsSplitOnThePagesToo(): void
     {

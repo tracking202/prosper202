@@ -59,12 +59,14 @@ use Prosper202\Report\LocalTime;
  * The journey metrics' counts are read the same way, from the rollup's
  * journey part.
  *
- * Revenue is never added across currencies. The credits (and so the rollup)
- * sum a conversion's amount whatever its currency; where the range credits a
- * conversion recorded in another than the account's, those credits are read
- * apart, by currency, and taken from the sums (splitCurrencies()). A credit
+ * Revenue is never added across currencies. The full computation groups the
+ * credits by the currency their conversion recorded, in the statement that
+ * reads the totals too (creditsOf()). The rollup holds one sum for every
+ * currency, so its credits are read only for an account whose ledger is all
+ * in its own currency, asked in the same statement (oneCurrencySql()); for
+ * any other account it serves the clicks, cost and assists alone. A credit
  * itself, the conversions it adds up to, clicks, cost and assists are counted
- * once, in the row. An account with one currency runs one more lookup.
+ * once, in the row.
  */
 final class AttributionReports
 {
@@ -246,24 +248,15 @@ final class AttributionReports
         $zone = $groupBy === 'day' ? ($timezone ?? AccountZone::read($this->conn, $userId)) : null;
 
         $this->servedHours = 0;
-        $parts = $this->useRollup && !$byClick ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone) : null;
-        if ($parts !== null) {
-            ['primary' => $primary, 'compare' => $compare, 'cost' => $cost, 'assists' => $assists,
-                'totals' => $totals, 'compareTotals' => $compareTotals] = $parts;
-        } else {
-            $primary = $this->creditsBy($userId, $modelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone);
-            $compare = $compareModelId !== null ? $this->creditsBy($userId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone) : null;
-            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone);
-            $assists = $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone);
-            $totals = $this->totals($userId, $modelId, $defaultModelId, $from, $to, $byClick);
-            $compareTotals = $compareModelId !== null ? $this->totals($userId, $compareModelId, $defaultModelId, $from, $to, $byClick) : null;
-        }
-
-        [$currency, $stored] = $this->currencies($userId);
-        $split = fn (?int $model): array => $stored === [] ? [[], []]
-            : $this->otherCredits($userId, $model, $defaultModelId, $groupBy, $from, $to, $byClick, $zone, $stored);
-        [$others, $otherTotals] = $split($modelId);
-        [$compareOthers, $compareOtherTotals] = $compareModelId !== null ? $split($compareModelId) : [[], []];
+        $own = $this->ownCurrencies($userId);
+        $parts = $this->useRollup && !$byClick ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone, $own) : null;
+        ['cost' => $cost, 'assists' => $assists] = $parts ?? [
+            'cost' => $this->costBy($userId, $groupBy, $from, $to, $zone),
+            'assists' => $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone),
+        ];
+        $credits = fn (?int $model): array => $this->creditsOf($userId, $model, $defaultModelId, $groupBy, $from, $to, $byClick, $zone, $own);
+        [$primary, $totals] = $parts['primary'] ?? $credits($modelId);
+        [$compare, $compareTotals] = $compareModelId === null ? [null, null] : ($parts['compare'] ?? $credits($compareModelId));
 
         $keys = array_unique(array_merge(array_keys($primary), array_keys($cost), array_keys($assists), array_keys($compare ?? [])));
         $rows = [];
@@ -280,18 +273,18 @@ final class AttributionReports
                 'cost' => $costValue,
                 'attributed_conversions' => $p['conversions'] ?? '0.00000000',
                 'attributed_revenue' => $p['revenue'] ?? '0.00000',
-                'roi' => self::roi($p['revenue'] ?? '0', $costValue),
+                'roi' => self::roi($p, $costValue),
                 'assisted_conversions' => (int) ($assists[$k]['assists'] ?? 0),
-                'currency' => $currency,
+                'currency' => $own[0],
             ];
             if ($compare !== null) {
                 $c = $compare[$k] ?? null;
                 $row['compare_attributed_conversions'] = $c['conversions'] ?? '0.00000000';
                 $row['compare_attributed_revenue'] = $c['revenue'] ?? '0.00000';
-                $row['compare_roi'] = self::roi($c['revenue'] ?? '0', $costValue);
-                $row = self::splitCurrencies($row, $compareOthers[$k] ?? [], 'compare_');
+                $row['compare_roi'] = self::roi($c, $costValue);
+                $row += self::listed($c, 'compare_');
             }
-            $rows[] = self::splitCurrencies($row, $others[$k] ?? []);
+            $rows[] = $row + self::listed($p);
         }
 
         usort($rows, static function (array $a, array $b): int {
@@ -299,145 +292,132 @@ final class AttributionReports
             return $byRevenue !== 0 ? $byRevenue : strcmp((string) $a['key'], (string) $b['key']);
         });
 
+        $sums = ['conversions' => $totals['count'], 'attributed_conversions' => $totals['conversions'], 'attributed_revenue' => $totals['revenue']];
         if ($compareTotals !== null) {
-            $totals['compare_attributed_conversions'] = $compareTotals['attributed_conversions'];
-            $totals['compare_attributed_revenue'] = $compareTotals['attributed_revenue'];
-            $totals = self::splitCurrencies($totals, $compareOtherTotals, 'compare_');
+            $sums['compare_attributed_conversions'] = $compareTotals['conversions'];
+            $sums['compare_attributed_revenue'] = $compareTotals['revenue'];
+            $sums += self::listed($compareTotals, 'compare_');
         }
-        $totals = self::splitCurrencies($totals, $otherTotals) + ['currency' => $currency];
 
-        return ['rows' => $rows, 'totals' => $totals];
+        return ['rows' => $rows, 'totals' => $sums + self::listed($totals) + ['currency' => $own[0]]];
     }
 
     /**
-     * @return array<string, array{name: string|null, conversions: string, revenue: string}>
+     * One model's credits by group, and over the whole report, each currency
+     * apart. One statement reads all of it: the account's currency, the
+     * others and the totals are of one moment, so a sale or a refund written
+     * meanwhile is in all of them or in none. The totals hold one thing no
+     * group does: in the conversion cohort, a credit whose click is gone, and
+     * its dimensions with it.
+     *
+     * @param list<string> $own ownCurrencies()
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, mixed>} groups by key, and the totals
      */
-    private function creditsBy(int $userId, ?int $modelId, int $defaultModelId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone): array
+    private function creditsOf(int $userId, ?int $modelId, int $defaultModelId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone, array $own): array
     {
         $time = $byClick ? 'c.click_time' : 'cr.conv_time';
         [$key, $name, $joins] = self::dimensionSql($groupBy, $time, $timezone);
         [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $time);
-        $latest = LatestVisit::isLatest('c');
+        $counted = $byClick ? 'JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id' : '';
+        $andLatest = $byClick ? ' AND ' . LatestVisit::isLatest('c') : '';
 
         $stmt = $this->conn->prepareRead(
-            "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue
+            "SELECT c.click_id IS NULL AS gone, COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, cl.currency AS currency,
+                    SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue, NULL AS cnt
              FROM $source
-             JOIN 202_clicks c ON c.click_id = cr.click_id
+             LEFT JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
              $joins
-             WHERE $where AND $latest
-             GROUP BY k"
+             WHERE $where AND " . LatestVisit::isLatest('c') . "
+             GROUP BY gone, k, cl.currency
+             UNION ALL
+             SELECT NULL, NULL, NULL, NULL, NULL, NULL, COUNT(DISTINCT cr.conv_id)
+             FROM $source $counted
+             WHERE $where$andLatest"
         );
-        $this->conn->bind($stmt, $types, $binds);
+        $this->conn->bind($stmt, $types . $types, [...$binds, ...$binds]);
 
-        $out = [];
+        $groups = [];
+        $totals = self::NO_CREDITS;
         foreach ($this->conn->fetchAll($stmt) as $r) {
-            $out[(string) $r['k']] = ['name' => self::nameOf($key, $name, $r), 'conversions' => (string) $r['conversions'], 'revenue' => (string) $r['revenue']];
-        }
-
-        return $out;
-    }
-
-    /**
-     * The account's currency, and the values its conversions recorded other
-     * than it: none for nearly every account, read off the ledger's key.
-     *
-     * @return array{0: string, 1: list<string>}
-     */
-    private function currencies(int $userId): array
-    {
-        $known = RowCurrency::ofAccount($this->conn, $userId);
-        $currency = UsersController::normalizeCurrency($known);
-        $stmt = $this->conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $stored = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $code = RowCurrency::read($row['currency']);
-            // An account with no preferences row has its rows stored with none: those are its own.
-            if ($code !== $currency && $code !== $known) {
-                $stored[] = (string) $row['currency'];
+            if ($r['cnt'] !== null) {
+                $totals['count'] = (int) $r['cnt'];
+                continue;
+            }
+            $totals = self::withCredits($totals, $r, $own);
+            if ((int) $r['gone'] === 0) {
+                $k = (string) $r['k'];
+                $groups[$k] = self::withCredits($groups[$k] ?? ['name' => self::nameOf($key, $name, $r)] + self::NO_CREDITS, $r, $own);
             }
         }
 
-        return [$currency, $stored];
+        return [$groups, $totals];
     }
 
+    private const NO_CREDITS = ['conversions' => '0.00000000', 'revenue' => '0.00000', 'others' => []];
+
     /**
-     * What the credits of conversions recorded as $stored come to, by group
-     * and currency, and over the whole report: the same rows creditsBy() and
-     * totals() read, so what is taken from their sums is what is in them.
+     * $sum with one currency's sum added: to its revenue where the currency
+     * is the account's, to that currency's own line where it is another.
+     * Conversions are counted over every currency.
      *
-     * @param list<string> $stored
-     * @return array{0: array<string, array<string, array{0: string, 1: int}>>, 1: array<string, array{0: string, 1: int}>}
-     *         group => currency ('' unrecorded) => [Σ credit, revenue in units]
+     * @param array<string, mixed> $sum
+     * @param array<string, mixed> $r conversions, revenue, currency
+     * @param list<string> $own
+     * @return array<string, mixed>
      */
-    private function otherCredits(int $userId, ?int $modelId, int $defaultModelId, string $groupBy, int $from, int $to, bool $byClick, ?string $timezone, array $stored): array
+    private static function withCredits(array $sum, array $r, array $own): array
     {
-        $time = $byClick ? 'c.click_time' : 'cr.conv_time';
-        [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $time);
-        if ($modelId !== null) {
-            $source .= ' JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = ?';
-            $types = 'i' . $types;
-            $binds = [$userId, ...$binds];
+        $credit = (string) $r['conversions'];
+        $units = Amount::toUnits((string) $r['revenue']);
+        $sum['conversions'] = self::addCredit((string) $sum['conversions'], $credit);
+        // Two stored spellings of one currency are one currency.
+        $code = RowCurrency::read($r['currency']);
+        if (in_array($code, $own, true)) {
+            $sum['revenue'] = Amount::fromUnits(Amount::toUnits((string) $sum['revenue']) + $units);
+        } else {
+            [$c, $u] = $sum['others'][$code] ?? ['0', 0];
+            $sum['others'][$code] = [self::addCredit($c, $credit), $u + $units];
         }
-        $where .= ' AND cl.currency IN (' . implode(', ', array_fill(0, count($stored), '?')) . ')';
-        $types .= str_repeat('s', count($stored));
-        $binds = [...$binds, ...$stored];
-        [$key, , $joins] = self::dimensionSql($groupBy, $time, $timezone);
 
-        $groups = [];
-        foreach ($this->creditSums(
-            "SELECT COALESCE($key, 0) AS k, cl.currency, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue
-             FROM $source
-             JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id
-             $joins
-             WHERE $where AND " . LatestVisit::isLatest('c') . '
-             GROUP BY k, cl.currency',
-            $types,
-            $binds
-        ) as $r) {
-            $groups[(string) $r['k']][] = $r;
-        }
-        // Apart from the groups, as totals() is: a credit whose click is gone is in no group.
-        $clicks = $byClick ? 'JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id' : '';
-        $latest = $byClick ? ' AND ' . LatestVisit::isLatest('c') : '';
-        $all = $this->creditSums(
-            "SELECT cl.currency, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue
-             FROM $source $clicks WHERE $where$latest GROUP BY cl.currency",
-            $types,
-            $binds
-        );
-
-        return [array_map(self::byCurrency(...), $groups), self::byCurrency($all)];
+        return $sum;
     }
 
     /**
-     * @param list<int|string> $binds
-     * @return list<array<string, mixed>>
+     * The currencies whose rows are the account's own: its currency first,
+     * and for an account with no preferences row also "not recorded", which
+     * is how its rows are stored.
+     *
+     * @return non-empty-list<string>
      */
-    private function creditSums(string $sql, string $types, array $binds): array
+    private function ownCurrencies(int $userId): array
     {
-        $stmt = $this->conn->prepareRead($sql);
-        $this->conn->bind($stmt, $types, $binds);
+        $known = RowCurrency::ofAccount($this->conn, $userId);
+        $currency = UsersController::normalizeCurrency($known);
 
-        return $this->conn->fetchAll($stmt);
+        return $known === $currency ? [$currency] : [$currency, $known];
     }
 
     /**
-     * @param list<array<string, mixed>> $sums
-     * @return array<string, array{0: string, 1: int}>
+     * Whether every ledger row of the account is in its own currency, as
+     * SQL: an index range of user_currency_click_time that is empty for
+     * nearly every account. A rolled sum holds every currency in one, so it
+     * is only read where this is true in the same statement.
+     *
+     * @param list<string> $own ownCurrencies()
      */
-    private static function byCurrency(array $sums): array
+    private function oneCurrencySql(int $userId, array $own): string
     {
-        $out = [];
-        foreach ($sums as $r) {
-            // Two stored spellings of one currency are one currency.
-            $code = RowCurrency::read($r['currency']);
-            [$credit, $units] = $out[$code] ?? ['0', 0];
-            $out[$code] = [self::addCredit($credit, (string) $r['conversions']), $units + Amount::toUnits((string) $r['revenue'])];
-        }
-        uksort($out, static fn (string $a, string $b): int => [$a === '', $a] <=> [$b === '', $b]);
+        $codes = implode(', ', array_map(static fn (string $c): string => "'" . $c . "'", array_map(RowCurrency::read(...), $own)));
 
-        return $out;
+        return "NOT EXISTS (SELECT 1 FROM 202_conversion_logs f WHERE f.user_id = $userId AND f.currency NOT IN ($codes))";
+    }
+
+    /** @param list<string> $own */
+    private function hasOneCurrency(int $userId, array $own): bool
+    {
+        $stmt = $this->conn->prepareRead('SELECT ' . $this->oneCurrencySql($userId, $own) . ' AS one');
+
+        return (int) ($this->conn->fetchOne($stmt)['one'] ?? 0) === 1;
     }
 
     /** The sum of two Σ credit values, exact at their eight decimals. */
@@ -453,32 +433,25 @@ final class AttributionReports
     }
 
     /**
-     * A row (or the totals) with its revenue in the account's currency alone:
-     * the other currencies' taken off and listed. ROI is null while one is an
-     * amount, since nothing converts it.
+     * The credits a group (or the totals) has in other currencies, as the
+     * answer lists them: nothing when it has none.
      *
-     * @param array<string, mixed> $row
-     * @param array<string, array{0: string, 1: int}> $others
-     * @return array<string, mixed>
+     * @param array<string, mixed>|null $sum
+     * @return array<string, list<array{currency: string|null, attributed_conversions: string, attributed_revenue: string}>>
      */
-    private static function splitCurrencies(array $row, array $others, string $prefix = ''): array
+    private static function listed(?array $sum, string $prefix = ''): array
     {
+        $others = $sum['others'] ?? [];
         if ($others === []) {
-            return $row;
+            return [];
         }
-        $units = Amount::toUnits((string) $row[$prefix . 'attributed_revenue']);
+        uksort($others, static fn (string $a, string $b): int => [$a === '', $a] <=> [$b === '', $b]);
         $list = [];
-        foreach ($others as $code => [$credit, $amount]) {
-            $units -= $amount;
-            $list[] = ['currency' => RowCurrency::forAnswer($code), 'attributed_conversions' => $credit, 'attributed_revenue' => Amount::fromUnits($amount)];
-            if ($amount !== 0 && array_key_exists($prefix . 'roi', $row)) {
-                $row[$prefix . 'roi'] = null;
-            }
+        foreach ($others as $code => [$credit, $units]) {
+            $list[] = ['currency' => RowCurrency::forAnswer($code), 'attributed_conversions' => $credit, 'attributed_revenue' => Amount::fromUnits($units)];
         }
-        $row[$prefix . 'attributed_revenue'] = Amount::fromUnits($units);
-        $row[$prefix . 'other_currencies'] = $list;
 
-        return $row;
+        return [$prefix . 'other_currencies' => $list];
     }
 
     /**
@@ -517,11 +490,12 @@ final class AttributionReports
             // Ownership is part of the query, not only the caller's check: a
             // model id of another account matches no credit row here.
             return [
-                '202_attribution_credits cr',
+                // Tied to the account's own conversions, as the rollup's sums are (AttributionRollup::modelSource()).
+                '202_attribution_credits cr JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = ?',
                 "cr.model_id = (SELECT om.model_id FROM 202_attribution_models om WHERE om.model_id = ? AND om.user_id = ?)
                  AND $time >= ? AND $time <= ?",
-                'iiii',
-                [$modelId, $userId, $from, $to],
+                'iiiii',
+                [$userId, $modelId, $userId, $from, $to],
             ];
         }
 
@@ -588,31 +562,6 @@ final class AttributionReports
         }
 
         return $out;
-    }
-
-    /**
-     * In the click cohort `conversions` counts the conversions with credit on
-     * a click in range, each once.
-     *
-     * @return array{conversions: int, attributed_conversions: string, attributed_revenue: string}
-     */
-    private function totals(int $userId, ?int $modelId, int $defaultModelId, int $from, int $to, bool $byClick = false): array
-    {
-        [$source, $where, $types, $binds] = $this->creditSource($userId, $modelId, $defaultModelId, $from, $to, $byClick ? 'c.click_time' : 'cr.conv_time');
-        $clicks = $byClick ? 'JOIN 202_clicks c ON c.click_id = cr.click_id' : '';
-        $latest = $byClick ? ' AND ' . LatestVisit::isLatest('c') : '';
-        $stmt = $this->conn->prepareRead(
-            "SELECT COUNT(DISTINCT cr.conv_id) AS conversions, COALESCE(SUM(cr.credit), 0) AS credit, COALESCE(SUM(cr.revenue), 0) AS revenue
-             FROM $source $clicks WHERE $where$latest"
-        );
-        $this->conn->bind($stmt, $types, $binds);
-        $r = $this->conn->fetchOne($stmt) ?? [];
-
-        return [
-            'conversions' => (int) ($r['conversions'] ?? 0),
-            'attributed_conversions' => (string) ($r['credit'] ?? '0'),
-            'attributed_revenue' => (string) ($r['revenue'] ?? '0'),
-        ];
     }
 
     /**
@@ -1143,53 +1092,46 @@ final class AttributionReports
     }
 
     /**
-     * The breakdown's six reads through the rollup, or null when the
-     * rollup can serve none of the range (the caller then computes it in
-     * full). Each read is one statement that unions the rollup rows of the
-     * planned hours with the exact rows of everything else and carries the
-     * plan's guard; a guard that fails means the rollup moved between the
-     * plan and the read, and the whole breakdown is planned again.
+     * The breakdown's reads through the rollup, or null when the rollup can
+     * serve none of the range (the caller then computes it in full). Each
+     * read is one statement that unions the rollup rows of the planned hours
+     * with the exact rows of everything else and carries the plan's guard; a
+     * guard that fails means the rollup moved between the plan and the read,
+     * and the whole breakdown is planned again.
      *
-     * @return array{primary: array<string, array{name: string|null, conversions: string, revenue: string}>,
-     *               compare: array<string, array{name: string|null, conversions: string, revenue: string}>|null,
+     * The credits are left out (`primary` and `compare` null) for an account
+     * with money in another currency: the rolled sums do not tell them apart.
+     *
+     * @param list<string> $own ownCurrencies()
+     * @return array{primary: array{0: array<string, array<string, mixed>>, 1: array<string, mixed>}|null,
+     *               compare: array{0: array<string, array<string, mixed>>, 1: array<string, mixed>}|null,
      *               cost: array<string, array{name: string|null, clicks: int, cost: string}>,
-     *               assists: array<string, array{name: string|null, assists: int}>,
-     *               totals: array{conversions: int, attributed_conversions: string, attributed_revenue: string},
-     *               compareTotals: array{conversions: int, attributed_conversions: string, attributed_revenue: string}|null}|null
+     *               assists: array<string, array{name: string|null, assists: int}>}|null
      */
-    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone): ?array
+    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone, array $own): ?array
     {
         for ($attempt = 0; $attempt < self::ROLLUP_ATTEMPTS; $attempt++) {
+            $one = $this->hasOneCurrency($userId, $own);
             $models = [AttributionRollup::EFFECTIVE];
-            foreach ([$modelId, $compareModelId] as $m) {
+            foreach ($one ? [$modelId, $compareModelId] : [] as $m) {
                 if ($m !== null) {
                     $models[] = $m;
                 }
             }
-            $plan = $this->rollupPlan($userId, $modelId === null, $models, $defaultModelId, $groupBy, $from, $to, $timezone);
+            $plan = $this->rollupPlan($userId, $one && $modelId === null, $models, $defaultModelId, $groupBy, $from, $to, $timezone);
             if ($plan === null) {
                 return null;
             }
-            $primary = $this->rolledCredits($plan, $modelId);
-            $compare = $compareModelId !== null ? $this->rolledCredits($plan, $compareModelId) : null;
+            $primary = $one ? $this->rolledCredits($plan, $modelId, $own) : null;
+            $compare = $one && $compareModelId !== null ? $this->rolledCredits($plan, $compareModelId, $own) : null;
             $cost = $this->rolledCost($plan);
             $assists = $this->rolledAssists($plan);
-            $totals = $this->rolledTotals($plan, $modelId);
-            $compareTotals = $compareModelId !== null ? $this->rolledTotals($plan, $compareModelId) : null;
-            if ($primary === null || $cost === null || $assists === null || $totals === null
-                || ($compareModelId !== null && ($compare === null || $compareTotals === null))) {
+            if ($cost === null || $assists === null || ($one && ($primary === null || ($compareModelId !== null && $compare === null)))) {
                 continue;
             }
             $this->servedHours = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
 
-            return [
-                'primary' => $primary,
-                'compare' => $compare,
-                'cost' => $cost,
-                'assists' => $assists,
-                'totals' => $totals,
-                'compareTotals' => $compareTotals,
-            ];
+            return ['primary' => $primary, 'compare' => $compare, 'cost' => $cost, 'assists' => $assists];
         }
 
         return null;
@@ -1434,38 +1376,51 @@ final class AttributionReports
     }
 
     /**
+     * creditsOf() through the rollup, in one statement too: the groups, the
+     * totals, and whether the account still has one currency.
+     *
      * @param array<string, mixed> $plan
-     * @return array<string, array{name: string|null, conversions: string, revenue: string}>|null null: guard failed
+     * @param list<string> $own ownCurrencies()
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, mixed>}|null null: guard failed
      */
-    private function rolledCredits(array $plan, ?int $modelId): ?array
+    private function rolledCredits(array $plan, ?int $modelId, array $own): ?array
     {
         $groupBy = (string) $plan['groupBy'];
+        $model = $modelId ?? AttributionRollup::EFFECTIVE;
         [$rk, $rnamed] = self::rolledKey($plan);
         [$key, , $joins] = AttributionRollup::keySqlWithTime($groupBy, 'cr.conv_time', $plan['zone']);
         [$source, $where] = $this->exactCreditSource($plan, $modelId, self::rangesSql('cr.conv_time', $plan['exact']));
-        $branches = self::rollupBranches($plan, AttributionRollup::PART_CREDITS, AttributionRollup::DIMENSION_CODES[$groupBy],
-            $modelId ?? AttributionRollup::EFFECTIVE, ["$rk AS k", "$rnamed AS named", 'r.credit AS credit', 'r.revenue AS revenue', 'NULL AS guard']);
-        $branches[] = "SELECT COALESCE($key, 0), " . self::exactNamed($plan, $key) . ", cr.credit, cr.revenue, NULL
-                       FROM $source JOIN 202_clicks c ON c.click_id = cr.click_id $joins
+        $branches = self::rollupBranches($plan, AttributionRollup::PART_CREDITS, AttributionRollup::DIMENSION_CODES[$groupBy], $model,
+            ["$rk AS k", "$rnamed AS named", 'r.credit AS credit', 'r.revenue AS revenue']);
+        $branches[] = "SELECT COALESCE($key, 0), " . self::exactNamed($plan, $key) . ", cr.credit, cr.revenue
+                       FROM $source JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = cl.user_id $joins
                        WHERE $where AND " . LatestVisit::isLatest('c');
-        $branches[] = 'SELECT NULL, 0, NULL, NULL, ' . self::guardSql($plan, $modelId === null);
+        $all = self::rollupBranches($plan, AttributionRollup::PART_TOTALS, 0, $model,
+            ['r.n AS n', 'NULL AS conv_id', 'r.credit AS credit', 'r.revenue AS revenue', 'NULL AS guard']);
+        $all[] = "SELECT NULL, cr.conv_id, cr.credit, cr.revenue, NULL FROM $source WHERE $where";
+        $all[] = 'SELECT NULL, NULL, NULL, NULL, (' . self::guardSql($plan, $modelId === null) . ' AND ' . $this->oneCurrencySql((int) $plan['user'], $own) . ')';
 
         $stmt = $this->conn->prepareRead(
-            'SELECT g.k AS k, ' . self::nameSql($groupBy, (int) $plan['user']) . ' AS n, g.conversions, g.revenue, g.guard FROM (
-                SELECT u.k, MAX(u.named) AS named, SUM(u.credit) AS conversions, SUM(u.revenue) AS revenue, MAX(u.guard) AS guard
-                FROM (' . implode("\n UNION ALL ", $branches) . ') u GROUP BY u.k) g'
+            'SELECT g.k AS k, ' . self::nameSql($groupBy, (int) $plan['user']) . ' AS n, g.conversions, g.revenue, NULL AS cnt, NULL AS guard FROM (
+                SELECT u.k, MAX(u.named) AS named, SUM(u.credit) AS conversions, SUM(u.revenue) AS revenue
+                FROM (' . implode("\n UNION ALL ", $branches) . ') u GROUP BY u.k) g
+             UNION ALL
+             SELECT NULL, NULL, COALESCE(SUM(t.credit), 0), COALESCE(SUM(t.revenue), 0),
+                    COUNT(DISTINCT t.conv_id) + COALESCE(SUM(t.n), 0), MAX(t.guard)
+             FROM (' . implode("\n UNION ALL ", $all) . ') t'
         );
-        $out = [];
-        $guard = null;
+        $groups = [];
+        $totals = null;
         foreach ($this->conn->fetchAll($stmt) as $r) {
-            if ($r['k'] === null) {
-                $guard = (int) $r['guard'];
-                continue;
+            $sum = self::withCredits(self::NO_CREDITS, ['currency' => $own[0]] + $r, $own);
+            if ($r['guard'] === null) {
+                $groups[(string) $r['k']] = ['name' => $r['n'] !== null ? (string) $r['n'] : null] + $sum;
+            } elseif ((int) $r['guard'] === 1) {
+                $totals = $sum + ['count' => (int) $r['cnt']];
             }
-            $out[(string) $r['k']] = ['name' => $r['n'] !== null ? (string) $r['n'] : null, 'conversions' => (string) $r['conversions'], 'revenue' => (string) $r['revenue']];
         }
 
-        return $guard === 1 ? $out : null;
+        return $totals === null ? null : [$groups, $totals];
     }
 
     /**
@@ -1545,35 +1500,6 @@ final class AttributionReports
     }
 
     /**
-     * @param array<string, mixed> $plan
-     * @return array{conversions: int, attributed_conversions: string, attributed_revenue: string}|null
-     */
-    private function rolledTotals(array $plan, ?int $modelId): ?array
-    {
-        [$source, $where] = $this->exactCreditSource($plan, $modelId, self::rangesSql('cr.conv_time', $plan['exact']));
-        $branches = self::rollupBranches($plan, AttributionRollup::PART_TOTALS, 0, $modelId ?? AttributionRollup::EFFECTIVE,
-            ['r.n AS n', 'NULL AS conv_id', 'r.credit AS credit', 'r.revenue AS revenue', 'NULL AS guard']);
-        $branches[] = "SELECT NULL, cr.conv_id, cr.credit, cr.revenue, NULL FROM $source WHERE $where";
-        $branches[] = 'SELECT NULL, NULL, NULL, NULL, ' . self::guardSql($plan, $modelId === null);
-
-        $stmt = $this->conn->prepareRead(
-            'SELECT COUNT(DISTINCT u.conv_id) + COALESCE(SUM(u.n), 0) AS conversions, COALESCE(SUM(u.credit), 0) AS credit,
-                    COALESCE(SUM(u.revenue), 0) AS revenue, MAX(u.guard) AS guard
-             FROM (' . implode("\n UNION ALL ", $branches) . ') u'
-        );
-        $r = $this->conn->fetchOne($stmt);
-        if ($r === null || (int) $r['guard'] !== 1) {
-            return null;
-        }
-
-        return [
-            'conversions' => (int) $r['conversions'],
-            'attributed_conversions' => (string) $r['credit'],
-            'attributed_revenue' => (string) $r['revenue'],
-        ];
-    }
-
-    /**
      * The credit rows of the exact ranges: one model's, or the effective
      * ones (the account's models and the default, the set the guard holds
      * fixed).
@@ -1584,7 +1510,7 @@ final class AttributionReports
     private function exactCreditSource(array $plan, ?int $modelId, string $timePredicate): array
     {
         if ($modelId !== null) {
-            return ['202_attribution_credits cr', 'cr.model_id = ' . $modelId . ' AND ' . $timePredicate];
+            return AttributionRollup::modelSource((int) $plan['user'], [$modelId], $timePredicate);
         }
 
         return AttributionRollup::effectiveSource((int) $plan['user'], (int) $plan['default'], $plan['modelIds'], $timePredicate);
@@ -1672,14 +1598,20 @@ final class AttributionReports
         ];
     }
 
-    private static function roi(string $revenue, string $cost): ?float
+    /**
+     * Null without cost, and where part of the revenue is an amount in
+     * another currency, since nothing converts it.
+     *
+     * @param array<string, mixed>|null $sum
+     */
+    private static function roi(?array $sum, string $cost): ?float
     {
         $c = (float) $cost;
-        if ($c <= 0.0) {
+        if ($c <= 0.0 || array_filter($sum['others'] ?? [], static fn (array $other): bool => $other[1] !== 0) !== []) {
             return null;
         }
 
-        return round(((float) $revenue - $c) / $c * 100, 2);
+        return round(((float) ($sum['revenue'] ?? '0') - $c) / $c * 100, 2);
     }
 
     /**
