@@ -311,6 +311,13 @@ final class TableRegistry
     public const string AGENT_GUARD = '202_agent_guard';
     public const string AGENT_GUARD_LOG = '202_agent_guard_log';
 
+    // Referral signing keys and the signed event ledger (ReferralTables)
+    public const string REFERRAL_KEYS = '202_referral_keys';
+    public const string LEDGER_STATE = '202_ledger_state';
+    public const string LEDGER_RECORDS = '202_ledger_records';
+    public const string LEDGER_ENTRIES = '202_ledger_entries';
+    public const string LEDGER_CHECKPOINTS = '202_ledger_checkpoints';
+
     /**
      * Get all table names as an array.
      *

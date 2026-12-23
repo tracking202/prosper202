@@ -110,6 +110,8 @@ final class ClickRetention
         '202_click_openai_refs',
         '202_click_request_flags',
         '202_click_latest_visits',
+        // The records behind the event ledger's commitments; the chain itself names no click.
+        '202_ledger_records',
         '202_clicks',
     ];
 

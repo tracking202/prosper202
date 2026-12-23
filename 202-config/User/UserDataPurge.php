@@ -236,6 +236,8 @@ final class UserDataPurge
         'DELETE FROM 202_learned_settings WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
+        // The event ledger's records; the chain's commitments stay and say nothing without them.
+        'DELETE FROM 202_ledger_records WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
         // links credit the user lose their grants by removeGrantsOfUser()).
         'DELETE FROM 202_publisher_grants WHERE user_id = ?',
