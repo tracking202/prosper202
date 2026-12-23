@@ -82,10 +82,14 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' preview\'s table: which are shown means nothing about when they were made.'],
         '202-config/Fraud/FraudVerdictUndo.php::scoredClicksFrom' => [1, 'A batch of the clicks from one address:'
             . ' each one counted again leaves the selection, and the answer says more remain.'],
-        '202-config/PaymentNotification/Processor.php::clickOfSale' => [1, 'LIMIT 2 asks whether there is one click'
-            . ' or several; two are refused, so neither is chosen.'],
-        '202-config/PaymentNotification/Shopify/RefundsToSettle.php::clicksByOrder' => [1, self::SET],
-        '202-config/PaymentNotification/Shopify/SettlementCoordinator.php::clicksOf' => [1, self::SET],
+        '202-config/Click/ClickDeletion.php::owned' => [1, self::SET],
+        '202-config/Click/ClickDeletion.php::visitOwners' => [1, self::SET],
+        '202-config/Click/ClickDeletion.php::namedByInstalls' => [1, self::SET],
+        'api/v3/Controllers/ClicksController.php::filterIds' => [1, self::SET . ' One more than may be deleted is a'
+            . ' refusal, not a choice.'],
+        'api/v3/Controllers/ClicksController.php::bounded' => [1, 'The highest id a preview listed. A click that came'
+            . ' since with a lower one is let in here and changes selection_hash, which delete() compares: nothing is'
+            . ' deleted, and the preview is asked for again.'],
         '202-config/Update/SubidBatch.php::resetClicks' => [2, self::SET . ' The earliest is read from click_time.'],
 
         // A stretch of the index, not of time.
