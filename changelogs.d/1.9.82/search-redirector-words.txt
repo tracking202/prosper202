@@ -1,2 +1,2 @@
--- Fixed: p202 search finds the rotator command for what the Redirector page offers in its own words: naming the first redirector, renaming one, its default destination, removing one, and editing or removing a redirect rule. Removing a redirect rule finds rotator rule-delete ahead of rotator delete.
+-- Fixed: p202 search finds the rotator command for what the Redirector page offers in its own words: renaming one, its default destination, removing one, and editing or removing a redirect rule, and seeing which rule a visitor matches. Removing a redirect rule finds rotator rule-delete ahead of rotator delete.
 app: Fixed: p202 search finds the commands for renaming, editing and removing a redirector and its rules.

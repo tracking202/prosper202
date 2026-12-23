@@ -358,20 +358,30 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 	for query, want := range map[string]string{
 		"redirector":                                "p202 rotator list",
 		"add redirector":                            "p202 rotator create",
-		"name your first redirector":                "p202 rotator create",
 		"rename a redirector":                       "p202 rotator update",
 		"redirector default destination":            "p202 rotator update",
 		"where a visitor goes when no rule matches": "p202 rotator update",
 		"remove the redirector":                     "p202 rotator delete",
+		"delete a rotator":                          "p202 rotator delete",
 		"add a redirect rule":                       "p202 rotator rule-create",
 		"edit the redirect rule":                    "p202 rotator rule-update",
+		"edit a redirector rule":                    "p202 rotator rule-update",
+		"which rule would a visitor match":          "p202 rotator test",
 		// Never the command that removes the whole redirector.
-		"remove the redirect rule": "p202 rotator rule-delete",
+		"remove the redirect rule":   "p202 rotator rule-delete",
+		"remove a redirector rule":   "p202 rotator rule-delete",
+		"delete the redirector rule": "p202 rotator rule-delete",
+		"delete a redirect rule":     "p202 rotator rule-delete",
+		"delete a rotator rule":      "p202 rotator rule-delete",
 	} {
 		a := searchJSON(t, strings.Fields(query)...)
 		if len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
 		}
+	}
+	// "Your first" names no command: a rotator phrase holding it came ahead here.
+	if a := searchJSON(t, "create", "your", "first", "campaign"); len(a.Results) == 0 || a.Results[0].Command != "p202 campaign create" {
+		t.Errorf("create your first campaign: want p202 campaign create first, got %+v", a.Results)
 	}
 }
 
