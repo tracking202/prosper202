@@ -421,6 +421,22 @@ final class ReportCurrenciesIntegrationTest extends TestCase
         }
     }
 
+    /** A transaction begun on the handle itself is joined: beginning another would commit it. */
+    public function testAReportInsideACallersOwnTransactionLeavesItOpen(): void
+    {
+        $before = self::reports()->summary(self::WINDOW);
+        $click = self::FIRST + 4;
+        self::$db->begin_transaction();
+        try {
+            self::q("UPDATE 202_dataengine SET cost = cost + 7 WHERE click_id = $click");
+            $inside = self::reports()->summary(self::WINDOW);
+        } finally {
+            self::$db->rollback();
+        }
+        self::assertSame($before['data']['total_cost'] + 7.0, $inside['data']['total_cost']);
+        self::assertSame($before, self::reports()->summary(self::WINDOW), 'the rollback undid the write');
+    }
+
     /**
      * @param \Closure(\mysqli): array<mixed> $read
      * @param int $first the statement the snapshot is taken at: a sale before it is in the answer
