@@ -6,6 +6,7 @@ namespace Tests\Referral;
 
 use Api\V3\Controllers\ConversionsController;
 use Api\V3\Controllers\ReferralController;
+use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
@@ -344,6 +345,31 @@ final class ReferralFlowIntegrationTest extends TestCase
         $registry->resolve('ffffffffffff', $url);
     }
 
+    public function testRegisteringSaysWhatTheRegistryAnswered(): void
+    {
+        $url = 'https://registry.example/api/v3/referral/registry';
+        self::q("REPLACE INTO 202_users_pref SET user_id = 1, user_tracking_domain = 'track.example'");
+        $api = new ReferralController(self::$db, self::USER, $this->remote());
+        $api->updateSettings(['registry_url' => $url], static fn () => null, static fn () => null);
+        $this->web[$url] = ['status' => 200, 'body' => (string) json_encode(['data' => ['referrer' => $this->referrer]])];
+        self::assertSame($this->referrer, $api->register([])['data']['referrer']);
+
+        $statuses = [];
+        foreach (['refused' => ['status' => 409, 'body' => '{"message":"keys is not valid"}'], 'not reached' => ['status' => 0, 'body' => '', 'error' => 'timed out']] as $answer) {
+            $this->web[$url] = $answer;
+            try {
+                $api->register([]);
+                self::fail('a registry that did not list the domain was believed');
+            } catch (UpstreamUnavailableException $e) {
+                $statuses[] = [$e->getCode(), $e->retryAfter, $e->getMessage()];
+            }
+        }
+        self::assertSame([
+            [502, null, 'The registry did not list track.example (HTTP 409): keys is not valid'],
+            [503, 60, 'registry.example could not be asked: timed out'],
+        ], $statuses);
+    }
+
     /** @return array{string, string} a token of click 201 and the keypair shop.example publishes */
     private function tokenAndMerchant(): array
     {
@@ -439,6 +465,7 @@ final class ReferralFlowIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
         self::q('DELETE FROM 202_integration_secrets WHERE user_id = 0');
+        self::q('DELETE FROM 202_users_pref WHERE user_id = 1');
         foreach (['keys', 'settings', 'install', 'claims', 'documents', 'merchant_keys', 'registry'] as $table) {
             self::q("DELETE FROM 202_referral_$table");
         }

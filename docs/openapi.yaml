@@ -8436,8 +8436,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
-        "503":
-          description: The registry could not be asked, or its answer could not be used. Ask again later
+        "502":
+          description: The registry could not be asked, or its answer could not be used
 
   /referral/register:
     post:
@@ -8460,8 +8460,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "502":
+          description: The registry did not list the domain; the message says why
         "503":
-          description: The registry could not be asked, or its answer could not be used. Ask again later
+          description: The registry could not be reached. Try again after Retry-After
 
   /referral/registry:
     post:

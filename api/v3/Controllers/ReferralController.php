@@ -44,12 +44,13 @@ final class ReferralController
     private const INSTALL_KEYS = ['ledger_enabled', 'witness_url', 'witness_public_key', 'registry_open', 'registry_url'];
     private const CLAIM_KEYS = ['merchant', 'time_from', 'time_to', 'campaign_ids', 'include_excluded'];
     private const MAX_CAMPAIGNS = 100;
+    private const UPSTREAM = ['upstream' => 'registry'];
 
     private readonly Connection $conn;
     private readonly ReferralKeys $keys;
     private readonly ReferralSettings $settings;
 
-    public function __construct(private readonly \mysqli $db, private readonly int $userId)
+    public function __construct(private readonly \mysqli $db, private readonly int $userId, private readonly RemoteJson $remote = new RemoteJson())
     {
         $this->conn = new Connection($db);
         $this->keys = new ReferralKeys($this->conn);
@@ -294,9 +295,9 @@ final class ReferralController
         }
         $url = $this->settings->install()['registry_url'];
         try {
-            $found = (new Registry($this->conn))->resolve($referrerId, $url);
+            $found = (new Registry($this->conn, $this->remote))->resolve($referrerId, $url);
         } catch (KeysUnavailable $e) {
-            throw new UpstreamUnavailableException($e->getMessage(), null, [], $e);
+            throw new UpstreamUnavailableException($e->getMessage(), null, self::UPSTREAM, $e);
         }
 
         return ['data' => $found ?? throw new NotFoundException('No referrer ' . $referrerId . ' is registered'
@@ -322,14 +323,14 @@ final class ReferralController
         }
         $this->keys->ensure('api', time());
         try {
-            $answer = (new RemoteJson())->ask($url, json_encode(['domain' => $domain], JSON_THROW_ON_ERROR));
+            $answer = $this->remote->ask($url, json_encode(['domain' => $domain], JSON_THROW_ON_ERROR));
         } catch (KeysUnavailable $e) {
-            throw new UpstreamUnavailableException($e->getMessage(), null, [], $e);
+            throw new UpstreamUnavailableException($e->getMessage(), UpstreamUnavailableException::RETRY_AFTER, self::UPSTREAM, $e);
         }
         $entry = is_array($answer['body']) ? ($answer['body']['data'] ?? null) : null;
         if ($answer['status'] !== 200 || !is_array($entry) || ($entry['referrer'] ?? null) !== $this->keys->referrerId()) {
             $said = is_array($answer['body']) && is_string($answer['body']['message'] ?? null) ? ': ' . $answer['body']['message'] : '';
-            throw new UpstreamUnavailableException('The registry did not list ' . $domain . ' (HTTP ' . $answer['status'] . ')' . mb_substr($said, 0, 300));
+            throw new UpstreamUnavailableException('The registry did not list ' . $domain . ' (HTTP ' . $answer['status'] . ')' . mb_substr($said, 0, 300), null, self::UPSTREAM);
         }
 
         return ['data' => ['referrer' => $entry['referrer'], 'domain' => $domain, 'registry' => $url]];
