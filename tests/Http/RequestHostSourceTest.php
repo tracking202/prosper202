@@ -48,7 +48,6 @@ final class RequestHostSourceTest extends TestCase
         ],
         '202-config/connect.php' => [3, "maps nginx's catch-all server name `_` to the request's host"],
         '202-config/connect2.php' => [3, "the same `_` mapping"],
-        '202-config/functions-tracking202.php' => [2, "the license service's click-server id, the Host header as sent"],
         '202-config/functions-shared.php' => [1, 'the install fingerprint hash (systemHash())'],
         // getTrackingDomain() (both copies, then) read SERVER_NAME and SERVER_PORT
         // as its fallback, the address the server listens on rather than the

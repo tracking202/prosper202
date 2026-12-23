@@ -240,7 +240,7 @@ final class OutboundFlows
         'one_click_upgrade' => [
             'title' => 'One-click upgrade',
             'to' => self::TRACKING202,
-            'sends' => 'This install\'s id and your customer API key, to download the release.',
+            'sends' => 'Nothing about you or this install.',
             'when' => 'When you press Upgrade.',
             'group' => self::IN_USE,
         ],
@@ -292,7 +292,7 @@ final class OutboundFlows
         'licence' => [
             'title' => 'Licence check',
             'to' => self::TRACKING202,
-            'sends' => 'Your customer API key. Saving or managing a ClickServer key also sends that key and this install\'s host name.',
+            'sends' => 'Your customer API key. Managing the servers of a ClickServer key sends that key and the server\'s name.',
             'when' => 'When you sign in or save a key, and when the API or command line is used; the answer is remembered between.',
             'group' => self::ALWAYS,
         ],

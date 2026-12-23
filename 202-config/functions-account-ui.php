@@ -120,7 +120,7 @@ function p202_status_body(int $status, string $message): string
  */
 function p202_check_clickserver_key(string $key): ?string
 {
-    return $key === '' ? null : p202_clickserver_key_error(clickserver_api_key_validate($key));
+    return $key === '' ? null : p202_clickserver_key_error(clickserver_api_key_validate());
 }
 
 /** The account page's customer key form: p202_customer_key_error() for the key itself. */
