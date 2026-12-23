@@ -64,7 +64,8 @@ async function show(token) {
         count.textContent = data.count;
         out.append(count, ' ' + data.label + (data.campaign_id ? ' for campaign ' + data.campaign_id : ''));
     }
-    send({ type: 'p202.resize', height: document.documentElement.scrollHeight });
+    // The body with its margins: the document itself is never shorter than the frame.
+    send({ type: 'p202.resize', height: Math.ceil(document.body.getBoundingClientRect().height) + 24 });
 }
 
 window.addEventListener('message', (event) => {
@@ -181,7 +182,7 @@ class Service(BaseHTTPRequestHandler):
             return
         message = json.loads(body)
         if self.path == "/events" and message["type"] == "conversion.recorded.v1":
-            self.count(self.headers["webhook-id"], message["data"])
+            self.count(self.headers["webhook-id"], message["data"]["payload"]["campaign_id"])
             self.answer(200, {"received": True})
         elif self.path == "/migrate" and message["type"] == "extension.migrate.v1":
             # The records' layout has not changed yet, in either direction. A
@@ -199,7 +200,7 @@ class Service(BaseHTTPRequestHandler):
         else:
             self.answer(404, {"error": "Not found"})
 
-    def count(self, message_id, data):
+    def count(self, message_id, campaign_id):
         """Once per event: a delivery is sent again with the same id when its answer was lost."""
         db = database()
         with db:
@@ -207,7 +208,7 @@ class Service(BaseHTTPRequestHandler):
                 db.execute(
                     "INSERT INTO counts (campaign_id, conversions) VALUES (?, 1)"
                     " ON CONFLICT (campaign_id) DO UPDATE SET conversions = conversions + 1",
-                    (int(data.get("campaign_id") or 0),),
+                    (campaign_id,),
                 )
         db.close()
 
