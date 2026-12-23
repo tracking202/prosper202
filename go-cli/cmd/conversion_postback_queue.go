@@ -115,7 +115,7 @@ var conversionPostbackQueueRetryCmd = &cobra.Command{
 }
 
 func init() {
-	conversionPostbackQueueRetryCmd.Flags().String("receipt-id", "", "Only this failed postback (default: every failed one)")
+	conversionPostbackQueueRetryCmd.Flags().String("receipt-id", "", "Only this failed postback (from `p202 conversion postback-queue`; default: every failed one)")
 	conversionPostbackQueueCmd.AddCommand(conversionPostbackQueueRetryCmd)
 	conversionCmd.AddCommand(conversionPostbackQueueCmd)
 }

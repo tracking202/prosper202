@@ -35,6 +35,7 @@ final class RootAbsoluteUrlTest extends TestCase
     private const EXCEPTIONS = [
         '202-account/administration.php' => ['/202-config/geo', 'names a directory of the install in a message'],
         '202-config/Fraud/IpqsClient.php' => ['/api/json/ip/', 'a path of the IPQS service'],
+        '202-config/License/Entitlement/CurlLicencePortal.php' => ['/api/v2/entitlements/', 'a path of the licence portal'],
         '202-config/Links/TrackerLinkCheck.php' => ['/tracking202/redirect/', 'looked for anywhere in a pasted link\'s path'],
         '202-config/Lpo/MaxxClient.php' => ['/api/', 'a path of the hosted service'],
         '202-config/Lpo/PairingClient.php' => ['/api/', 'a path of the hosted service'],

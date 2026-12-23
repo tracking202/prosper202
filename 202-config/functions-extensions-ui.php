@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Prosper202\Database\Connection;
 use Prosper202\Extension\UiSlots;
+use Prosper202\Report\CampaignDataMask;
 
 /**
  * Where an extension's pages appear. Each is an iframe of
@@ -27,7 +28,7 @@ function p202_extension_slots(string $slot): array
 
     $userId = (int) ($_SESSION['user_id'] ?? 0);
     if ($userId < 1 || isset($_SESSION['publisher']) || !$db instanceof \mysqli
-        || !is_object($userObj) || !$userObj->hasPermission('access_to_campaign_data')) {
+        || !is_object($userObj) || CampaignDataMask::hidden()) {
         return [];
     }
     if (!isset($read[$userId])) {

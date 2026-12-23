@@ -312,14 +312,14 @@ var auditRetentionSetCmd = &cobra.Command{
 
 func init() {
 	auditListCmd.Flags().String("entity", "", "Only this kind of record, by its API name, e.g. campaigns or api-keys (a wrong name lists them all)")
-	auditListCmd.Flags().String("entity_id", "", "Only the record with this id")
+	auditListCmd.Flags().String("entity_id", "", "Only the record with this id (from that kind's own list, e.g. `p202 campaign list`)")
 	auditListCmd.Flags().String("action", "", "Only this action, e.g. create, update or delete")
 	auditListCmd.Flags().String("surface", "", "Only writes made from here ({values})")
 	enumFlag(auditListCmd, "surface", newEnum([]string{"ui", "api_v3", "api_v1", "cron", "cli"}))
-	auditListCmd.Flags().String("actor_user_id", "", "Only changes this user made")
+	auditListCmd.Flags().String("actor_user_id", "", "Only changes this user made (from `p202 user list`)")
 	auditListCmd.Flags().String("time_from", "", "Changes made from this time on: YYYY-MM-DD, an ISO 8601 time or a Unix time")
 	auditListCmd.Flags().String("time_to", "", "Changes made up to this time; a date takes in the whole day")
-	auditListCmd.Flags().String("user_id", "", "Another account's entries, or all (Admin only; default: your own account's)")
+	auditListCmd.Flags().String("user_id", "", "Another account's entries (from `p202 user list`), or all (Admin only; default: your own account's)")
 	auditListCmd.Flags().String("order", "", "Oldest or newest first ({values}; default desc)")
 	enumFlag(auditListCmd, "order", newEnum([]string{"asc", "desc"}))
 	auditListCmd.Flags().String("cursor", "", "Continue after the entry with this seq")
