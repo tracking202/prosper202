@@ -50,7 +50,7 @@ func readLicenceFile(name string) (map[string]interface{}, error) {
 		if err != nil {
 			return nil, validationError("the licence file could not be opened: %v", err).WithHint("%s", licenceFileHint)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		in = f
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, licenceFileMax+1))

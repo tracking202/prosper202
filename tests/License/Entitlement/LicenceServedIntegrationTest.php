@@ -426,8 +426,15 @@ final class LicenceServedIntegrationTest extends TestCase
      */
     private static function api(string $method, string $path, ?array $body = null): array
     {
-        return self::call($method, '/api/v3' . $path, '', ['Authorization: Bearer ' . self::$key, 'Content-Type: application/json'],
-            $body === null ? null : ($body === [] ? '{}' : json_encode($body, JSON_THROW_ON_ERROR)), null, self::GO_CLI);
+        return self::call(
+            $method,
+            '/api/v3' . $path,
+            '',
+            ['Authorization: Bearer ' . self::$key, 'Content-Type: application/json'],
+            $body === null ? null : ($body === [] ? '{}' : json_encode($body, JSON_THROW_ON_ERROR)),
+            null,
+            self::GO_CLI
+        );
     }
 
     /**

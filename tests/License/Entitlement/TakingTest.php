@@ -226,7 +226,8 @@ final class TakingTest extends TestCase
         self::assertSame(['a', 'b', null], [$bundle->entitlement, $bundle->keyDocument, $bundle->revocations]);
 
         $secret = 'eyJhbGciOiJFZERTQSJ9.SECRET.SIGNATURE';
-        foreach ([
+        foreach (
+            [
             '' => 'Paste the licence file first',
             $secret => 'is not a licence file',
             '[]' => 'is not a licence file',
@@ -235,7 +236,8 @@ final class TakingTest extends TestCase
             json_encode($file + ['extra' => $secret]) => 'extra is not a field',
             json_encode(array_diff_key($file, ['revocations' => 1])) => 'revocations must be',
             str_repeat('x', Bundle::MAX_FILE_BYTES + 1) => 'too long',
-        ] as $text => $why) {
+            ] as $text => $why
+        ) {
             try {
                 Bundle::fromText((string) $text);
                 self::fail("taken: $why");
@@ -248,11 +250,13 @@ final class TakingTest extends TestCase
 
     public function testTheDomainIsTheStoredHostAlone(): void
     {
-        foreach ([
+        foreach (
+            [
             'Track.Example.com' => 'track.example.com',
             'https://track.example.com:8443/tracking202/' => 'track.example.com',
             'track.example.com.' => 'track.example.com',
-        ] as $stored => $host) {
+            ] as $stored => $host
+        ) {
             self::assertSame([$host, null], Identity::domain($stored), $stored);
         }
         foreach (['' => Identity::NO_DOMAIN, 'localhost' => Identity::NOT_A_DOMAIN, '10.0.0.4' => Identity::NOT_A_DOMAIN, '[::1]:80' => Identity::NOT_A_DOMAIN] as $stored => $why) {
