@@ -436,6 +436,9 @@ look up a tracking link by id
 tracking link details
 details of tracking link 12
 open tracking link 7
+tracker 8
+tracker 120
+tracker number 6
 
 [tracker get-url]
 chatgpt tracking template

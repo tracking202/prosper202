@@ -381,6 +381,15 @@ text ads that have had at least 1,000 clicks, by profit
 ISPs with cost but no leads this month
 campaigns with over $1,000 spend, ranked by return
 the boss only cares about rows that cost over $50, so list keywords above that with their profit
+download report
+download the report
+export the report as csv
+get the report out to the client
+report csv
+why did clicks drop on mobile
+traffic dropped, which source was it
+get the numbers by country out before lunch
+which campaign had the drop
 
 [report breakdown | analytics]
 stats by campaign
@@ -2255,6 +2264,13 @@ utm_medium values that should be cut at a 30 dollar payout
 utm_term losers for lastmonth, only human clicks
 c3 values wasting money, need at least 3 assisted sales before you spare one
 c4 subids to drop, looking only at direct link clicks
+worst performing campaigns this month
+which campaigns perform worst
+campaigns losing money
+sources losing money this month
+keywords that are losing money
+ads that lose money
+offers that are losing money
 
 [report losers | report breakeven]
 where am I overbidding by country
@@ -2672,6 +2688,9 @@ sales by week
 sales per month
 daily sales
 sales over time
+clicks dropped off last week, show me the days
+revenue drop day by day
+did conversions stop on monday
 
 [report waste]
 wasted spend
@@ -2978,6 +2997,11 @@ scale candidates counting only genuine clicks
 countries that turned a profit this year and can take a bigger budget
 who are the stars in my account right now
 which converting search terms can i safely raise bids on
+best performing campaigns this month
+top performing campaigns
+which campaigns perform best
+my strongest offers
+best performing traffic sources
 
 [report winners | report breakeven]
 how high can i bid on the rows that already make money

@@ -199,6 +199,12 @@ contractor's machine shouldn't have prod creds saved, strip it
 we lost the roofing account, remove their url and key from this cli, leave their server alone
 migrated off the hetzner box last month so that named connection is useless, get rid of it
 two entries point to the same tracker, delete the one called old-main
+log out
+sign out
+log out of this server
+forget this server's key
+log out of p202
+log me out
 
 [config rename-profile]
 give a saved connection another name
@@ -349,6 +355,12 @@ admin gave me a fresh key, store it
 old buyer's key was still saved here, overwrite it with mine but keep the server address
 screen sharing with a client, so prompt me for the token instead of echoing it
 last thing left after pointing at the server is auth, save this 64 character key
+login
+log in
+log me in
+log in with my key
+sign in to my tracker from the terminal
+connect this terminal to my account
 
 [config set-url]
 instance url

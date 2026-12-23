@@ -19,7 +19,6 @@ a note says so when that is all that ran.
 From 1.9.80 a note also says when conversion postbacks queued for your traffic sources have gone unsent because no cron run has taken them (traffic_source_postbacks under --json).
 --raw prints every row as the server returns it;
 under --json it adds the server's jobs and recent_logs arrays to the summary object.
-is cron running
 cron job status
 scheduled tasks alive?
 did my scheduled stuff stop working overnight
@@ -31,7 +30,6 @@ show me each job type and its last run
 i set up the crontab line on the new server an hour ago, is it actually getting picked up
 nothing nightly seems to happen anymore, exports, cleanup, none of it, are the timed tasks even going
 print all the raw cronjob rows too, i want to see if the per minute one is skipping
-is cron running?
 last scheduled run
 background work seems to have stopped on our server
 check when the hourly tasks last fired
@@ -760,6 +758,9 @@ schedule a single cleanup of pre-rebrand traffic
 taking over a seasoned install from another agency, erase every click recorded before our start date of April 15
 GDPR request from legal: last year's visitor data has to be gone, show the row counts first, then queue it
 drive is at 95 percent, one-off chop of all traffic from before 2025-10-01 without changing the nightly setting
+clear all clicks from before june
+clear all the old click data
+clear out last year's clicks for good
 
 [system retention set]
 change the retention setting

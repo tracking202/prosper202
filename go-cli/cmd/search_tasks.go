@@ -553,7 +553,7 @@ var searchTasks = []searchTask{
 	{Phrases: []string{"refresh the geoip database", "maxmind license key"},
 		Instead: "the GeoIP refresh is set up and run in the web UI, under Account › Settings › GeoIP database",
 		Hint:    "`p202 system info` shows the database's build date and age (geoip_database) and how its last refresh ended (geoip_refresh)."},
-	{Phrases: []string{"upgrade", "1-click upgrade", "upgrade prosper202", "install upgrade"},
+	{Phrases: []string{"upgrade", "1-click upgrade", "upgrade prosper202", "install upgrade", "upgrade version"},
 		Instead: "upgrades run from the web UI's upgrade page",
 		Hint:    "`p202 system info` says which version is installed and whether an upgrade is needed."},
 }

@@ -1115,6 +1115,8 @@ how many clicks would lose leads, category 7
 someone marked the entire dating vertical converted by accident, take every conversion off that category in one go
 soft launch data is junk, strip all conversions from campaign 12 in category 2, clicks and cost stay put
 need the whole network's conversions blanked so I can reupload the corrected month, count first then go
+clear the conversions of one campaign so i can upload them again
+start the subid upload over for this category
 
 [conversion shopify-refunds close]
 dismiss a shopify refund

@@ -49,4 +49,8 @@ offline copy of our campaign setup, one file
 nuking and rebuilding the VPS tonight, get my offers and trackers saved off as a file I can load back
 integrator wants our campaign configuration in machine readable form, write it to disk so I can send it
 version controlling the account, so every Friday I want the setup written out as JSON to diff
+export entities
+export everything to json
+export my campaigns and trackers
+export all entities of one kind
 

@@ -409,7 +409,7 @@ clear the domain on organization 11
 business 5 should now pick up everyone from example.com
 firm is listed as "Gloabl Corp", correct the spelling
 swap the email domain a business account matches on
-new signups from hooli.xyz aren't landing under Hooli because its record still has the old example.com address ending, change it
+new signups from hooli.example.org aren't landing under Hooli because its record still has the old example.com address ending, change it
 contractors keep getting grouped into the client's organization by their address ending, so blank out that setting on business 9
 after the acquisition, organization 23 should be called Tyrell Group everywhere; keep its people and revenue exactly where they are
 business changed its name
@@ -2199,6 +2199,10 @@ all products with sku and list price
 AOV looks weird, let me see every catalog item and its price to find the one that's wrong
 did last night's cart sync bring in the new bundles, show me the most recent catalog rows
 devs need our internal product numbers next to the skus for mapping, print 500 of them
+why did product 12 drop
+look at product 4
+product sales dropped, which product
+sales by product
 
 [ltv revenue record]
 add a sale without a click
@@ -2626,6 +2630,8 @@ remove a webhook
 get rid of a webhook
 delete webhook 5
 erase a webhook
+switch off the webhook
+stop sending the webhook
 
 [ltv webhooks deliveries]
 why did my webhook fail

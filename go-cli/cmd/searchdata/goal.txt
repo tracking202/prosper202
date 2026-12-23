@@ -404,6 +404,11 @@ look up a goal by id
 goal details
 details of goal 12
 open goal 7
+goal 1
+goal 4
+goal number 9
+open goal 3
+what is goal 17
 
 [goal list]
 show all my goals
@@ -462,6 +467,8 @@ show my goals
 what goals do i have
 which goals are there
 all my goals
+get the goals out so i can check them
+print out the goals
 
 [goal outcomes]
 who reached this goal

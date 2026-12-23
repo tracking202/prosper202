@@ -203,6 +203,13 @@ clear the pause-only state on our automation
 kill tripped because sales came in late, numbers look fine now so put the agents back to work
 back at my desk and watching, take the freeze off so the bot can resume raising budgets
 postbacks were down for two hours and it halted everything, that's sorted, turn the halt off
+resume the agent
+let the agent work again
+turn the agent back on
+lift the kill switch
+the kill switch is on, take it off
+unfreeze the ai
+clear the emergency stop so it runs again
 
 [agent-guard set]
 daily spend cap

@@ -243,6 +243,8 @@ remove an offer
 get rid of an offer
 delete offer 5
 erase an offer
+nuke campaign 12
+bin campaign 8
 
 [campaign economics get]
 what margin did i enter
@@ -424,6 +426,10 @@ look up an offer by id
 offer details
 details of offer 12
 open offer 7
+campaign 7
+campaign 41
+campaign number 3
+open campaign 12
 
 [campaign list]
 all campaigns
@@ -732,3 +738,4 @@ update an offer
 change an offer
 modify an offer
 rename an offer
+upgrade the payout on campaign 6

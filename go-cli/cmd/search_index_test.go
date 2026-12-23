@@ -157,3 +157,81 @@ func TestSearchChecksAreNotExamples(t *testing.T) {
 		}
 	}
 }
+
+// "Goal 1" and "goal 2" ask the same thing, and "campaign 7" is one campaign,
+// not the Campaigns page.
+func TestSearchReadsEveryNumberAsANumber(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, thing := range []string{"campaign", "goal", "tracker"} {
+		for _, n := range []string{"1", "2", "7", "90417"} {
+			if a := runSearch(tree, []string{thing, n}, 1); len(a.Results) == 0 || a.Results[0].Command != "p202 "+thing+" get" || len(a.UnknownTerms) > 0 {
+				t.Errorf("%s %s: %+v, unknown %v", thing, n, a.Results, a.UnknownTerms)
+			}
+		}
+	}
+}
+
+// Every command's own words are in the table, so its name finds it.
+func TestSearchKnowsEveryCommandsName(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	ix := loadedSearchIndex()
+	for _, c := range searchIndexCommands() {
+		for _, w := range searchWords(c) {
+			if _, ok := foldTerm(ix, w); !ok {
+				t.Errorf("%s: %q is an unknown word", c, w)
+			}
+		}
+		name := strings.Fields(strings.TrimPrefix(c, "p202 "))
+		found := false
+		for _, r := range runSearch(tree, name, 5).Results {
+			found = found || r.Command == c
+		}
+		if !found {
+			t.Errorf("%s is not among the first five for its own name", c)
+		}
+	}
+}
+
+// A page no command does is refused by its name, not by a word it shares.
+func TestSearchRefusesAPageOnlyByItsName(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"help", "Home", "the help page", "upgrade", "upgrade prosper202"} {
+		if a := runSearch(tree, strings.Fields(q), 1); a.notInCLI == nil {
+			t.Errorf("%q names a page no command does: %+v", q, a.Results)
+		}
+	}
+	for _, q := range []string{"help me find losing keywords", "home page stats", "how do i upgrade a customer's plan"} {
+		if a := runSearch(tree, strings.Fields(q), 1); a.notInCLI != nil || len(a.Results) == 0 {
+			t.Errorf("%q was refused as a page", q)
+		}
+	}
+	if a := runSearch(tree, []string{"Test", "Planner"}, 1); !a.named || len(a.UnknownTerms) > 0 || quietRefusal(a) != "" {
+		t.Errorf("a page's own name: named %v, unknown %v, %q", a.named, a.UnknownTerms, quietRefusal(a))
+	}
+}
+
+// The example requests hold no copy of a request the tests judge search by.
+func TestSearchExamplesAreNotTheTests(t *testing.T) {
+	plain := func(s string) string { return strings.Join(searchTokens(s), " ") }
+	in := map[string]string{}
+	for _, e := range readSearchExamples(t) {
+		if strings.HasPrefix(e.text, "#") {
+			t.Errorf("%s: a comment would be learned as a request", e.where)
+		}
+		in[plain(e.text)] = e.where
+	}
+	var judged []string
+	for _, c := range searchHeldOutTasks {
+		judged = append(judged, c.query)
+	}
+	b, err := os.ReadFile(filepath.Join("testdata", "search_no_command.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged = append(judged, strings.Split(string(b), "\n")...)
+	for _, q := range judged {
+		if where, ok := in[plain(q)]; ok && plain(q) != "" {
+			t.Errorf("%s: %q is a test's own request", where, q)
+		}
+	}
+}

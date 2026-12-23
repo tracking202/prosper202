@@ -107,6 +107,11 @@ create a redirector
 set up a redirector
 make a new redirector
 i need another redirector
+rotate offers
+rotate between two offers
+rotate my offers evenly
+send visitors to different offers in turn
+i want to rotate landing pages
 
 [rotator criteria-values]
 how to spell country in rule
@@ -278,6 +283,8 @@ look up a redirector by id
 redirector details
 details of redirector 12
 open redirector 7
+rotator 3
+rotator number 2
 
 [rotator list]
 rotators
@@ -653,6 +660,10 @@ dry run this full rule set against redirector 30
 we keep the geo routing in git, deploy that file to rotator 6 as the complete set, atomically
 rule order is wrong and catch-all fires before the geos, send back the full list resequenced
 rebuilding the nutra splitter from a spreadsheet, twenty rules, all or nothing, old ones should go
+replace a rotator's rules
+replace all the rules of my rotator
+replace the rule set on the redirector
+swap the rotator's rules for new ones
 
 [rotator split-test]
 rotator split test results

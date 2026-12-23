@@ -68,8 +68,7 @@ var searchSynonymGroups = [][]string{
 	// "set up" is the compound below: setting a thing up is making one.
 	{"create", "add", "new", "set up"},
 	// "change my timezone", "edit a campaign": the words people use for an
-	// update. "change" is also the staged-changes command's name, which a
-	// direct match still ranks above a synonym.
+	// update.
 	{"update", "edit", "modify", "change", "set"},
 	{"server", "instance", "install"},
 	{"breakdown", "group", "dimension"},
@@ -95,7 +94,7 @@ var searchSynonyms = func() map[string][]string {
 
 // searchCompounds join two words people write apart, or with a hyphen,
 // into one: "real time", "real-time" and "realtime" are one word, where
-// "time" alone matched every command with a --time-from flag. The pair is
+// "time" alone means a period. The pair is
 // read after stemming ("sub ids" is "subid"), in the query and in every
 // indexed text alike.
 var searchCompounds = map[[2]string]string{
@@ -159,7 +158,7 @@ func meaningfulTokens(text string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, t := range searchTokens(text) {
-		if len(t) < 2 || searchStopwordSet[t] || seen[t] {
+		if len(t) < 2 || searchStopwordSet[t] || courtesies[t] || seen[t] {
 			continue
 		}
 		seen[t] = true
@@ -253,6 +252,9 @@ func inflectedBases(w string) []string {
 // does. Only a word the index has is an answer, so a suffix rule never
 // invents a match; an irregular form stays unknown.
 func foldTerm(ix *searchIndex, w string) (string, bool) {
+	if isNumber(w) {
+		return w, true
+	}
 	if ix.has(w) {
 		return w, true
 	}
@@ -270,7 +272,15 @@ func foldTerm(ix *searchIndex, w string) (string, bool) {
 // too, by:campaign: "per campaign" is a breakdown, where "cost per click" is
 // a price.
 func searchWords(text string) []string {
-	tokens := searchTokens(text)
+	var tokens []string
+	for _, t := range searchTokens(text) {
+		switch {
+		case isNumber(t):
+			tokens = append(tokens, numberWord)
+		case !courtesies[t]:
+			tokens = append(tokens, t)
+		}
+	}
 	out := append([]string{}, tokens...)
 	for i, t := range tokens {
 		if !groupingCues[t] {
@@ -284,6 +294,16 @@ func searchWords(text string) []string {
 		}
 	}
 	return out
+}
+
+// numberWord stands for every number: "goal 1" and "goal 2" ask the same.
+const numberWord = "#"
+
+// courtesies say nothing about the task, and as words would only thin it.
+var courtesies = map[string]bool{"please": true, "pls": true, "kindly": true, "thank": true, "hey": true, "hi": true, "hello": true}
+
+func isNumber(w string) bool {
+	return strings.Trim(w, "0123456789") == ""
 }
 
 var groupingCues = map[string]bool{"per": true, "by": true, "each": true, "grouped": true}
@@ -338,10 +358,16 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	}
 	said := statedActions(requestWords(query))
 	keepActionInCharge(ranked, said)
-	answer.named = putNamedTaskFirst(tree, &ranked, terms, said)
+	// "Campaign 7" is one campaign, not the Campaigns page.
+	if !containsString(asked, numberWord) {
+		answer.named = putNamedTaskFirst(tree, &ranked, terms, said)
+	}
+	if answer.named {
+		answer.UnknownTerms = []string{}
+	}
 	if len(ranked) > 0 {
 		answer.share = likelihoodShare(ranked)
-		answer.GoodMatch = answer.named || ranked[0].score >= goodScore && said.asksFor(ranked[0].command)
+		answer.GoodMatch = (answer.named || ranked[0].score >= goodScore) && said.asksFor(ranked[0].command)
 	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full and has no confident answer.
@@ -427,15 +453,19 @@ func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string, s
 	return true
 }
 
-// namedNotInCLI is the page or task no command does that the query names in
-// full, nil when it names none.
+// namedNotInCLI is the page or task no command does that the query names,
+// nil when it names none. A name of one word is named only by that word
+// alone: "help me find losing keywords" is not about the Help page.
 func namedNotInCLI(tree commandTree, terms []string) *taskInfo {
 	set := termSetOf(terms)
+	delete(set, "page")
 	for i := range tree.NotInCLI {
 		text := &commandText{}
 		taskFieldsOf(text, tree.NotInCLI[i:i+1])
-		if text.namesAGroup(set) {
-			return &tree.NotInCLI[i]
+		for _, g := range text.groups {
+			if coveredBy(g.tokens, set) && (len(g.tokens) > 1 || len(set) == 1) {
+				return &tree.NotInCLI[i]
+			}
 		}
 	}
 	return nil
@@ -499,7 +529,7 @@ func quietWeakError(a searchAnswer, why string) error {
 
 var searchCmd = &cobra.Command{
 	Use:   "search <what you want to do>",
-	Short: "Find the command for a task: ranks commands, flags, flag values and UI pages by your words (offline)",
+	Short: "Find the command for a task: ranks commands by your words, or by a UI page's name (offline)",
 	Long: "Ranks every command for your words with a small table built into this program:\n" +
 		"for each word people use, how strongly it speaks for or against each command,\n" +
 		"learned from thousands of ways of asking. A web UI page's own name (\"Spy\",\n" +
@@ -509,9 +539,9 @@ var searchCmd = &cobra.Command{
 		"\"who are my best customers\" finds ltv customers. No server is contacted and\n" +
 		"nothing you type is kept.\n\n" +
 		"The action you ask for counts: a request that only adds a thing, or says\n" +
-		"not to delete one, never finds a delete first, and a command that takes something\n" +
-		"away is never a confident answer to words that do not ask for that, or that ask to\n" +
-		"add one thing and take another away.\n\n" +
+		"not to delete one, never finds a delete first, and a command that deletes, stops\n" +
+		"or replaces something is a confident answer only to one plain order for that\n" +
+		"(\"delete tracker 9\", not \"should I delete it\").\n\n" +
 		"good_match says whether the first is a confident answer; a table says so above the\n" +
 		"list when it is not. Words no command knows are listed above the results\n" +
 		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +
@@ -521,10 +551,10 @@ var searchCmd = &cobra.Command{
 		"candidates in its hint. Without --quiet it fails (exit 1) only when nothing\n" +
 		"matches, or when the words name a web UI page no command does, and then it says\n" +
 		"where that is done instead.\n\n" +
-		"On 154 tasks two writers phrased without seeing how search works, the first\n" +
-		"result was right for 119 and the first three held the right command for 138; it was\n" +
-		"sure of 86 first results and right about 78 of them. Of 67 tasks no command does it\n" +
-		"was sure of 3. An agent that can afford the catalog still does well to read\n" +
+		"On 145 tasks two writers phrased without seeing how search works, the first\n" +
+		"result was right for 106 and the first three held the right command for 132; it was\n" +
+		"sure of 81 first results and right about 72 of them. Of 75 tasks no command does it\n" +
+		"was sure of 4. An agent that can afford the catalog still does well to read\n" +
 		"`p202 commands --brief`.",
 	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",
 	Args: func(cmd *cobra.Command, args []string) error {

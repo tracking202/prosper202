@@ -256,8 +256,7 @@ func (d *commandText) taskLine(terms []string) string {
 	return run
 }
 
-// searchable leaves out groups, which run nothing, and search itself, whose
-// help quotes the synonyms and so would match every query that uses one.
+// searchable leaves out groups, which run nothing, and search itself.
 func searchable(c *commandInfo) bool {
 	return c.Runnable && c.Path != "p202 search"
 }
@@ -401,17 +400,6 @@ func namesAGroupExactly(d *commandText, terms map[string]bool) bool {
 	}
 	for _, g := range d.groups {
 		if same(g.tokens) || (len(g.section) > 0 && same(append(append([]string{}, g.tokens...), g.section...))) {
-			return true
-		}
-	}
-	return false
-}
-
-// namesAGroup reports whether the query names one of the pages or phrases in
-// full.
-func (d *commandText) namesAGroup(terms map[string]bool) bool {
-	for _, g := range d.groups {
-		if coveredBy(g.tokens, terms) {
 			return true
 		}
 	}

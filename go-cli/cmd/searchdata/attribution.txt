@@ -798,6 +798,12 @@ change an attribution model
 modify an attribution model
 edit attribution model settings
 rename an attribution model
+make the model inactive but keep it
+the model should stay, only switch it to inactive
+set a model inactive
+do not remove the model, just make it inactive
+keep the model, just make it inactive
+don't delete the attribution model, switch it to inactive
 
 [attribution queue]
 attribution worker backlog

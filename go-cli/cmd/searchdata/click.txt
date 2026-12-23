@@ -149,6 +149,13 @@ remove a click
 get rid of a click
 delete click 5
 erase a click
+clear clicks
+clear all my test clicks
+clear out the clicks i made while testing
+wipe the junk clicks
+clear all clicks
+clear every click i made today
+delete all clicks from my own ip
 
 [click get]
 look up a single visitor click
@@ -212,6 +219,9 @@ look up a click by id
 click details
 details of click 12
 open click 7
+click 8812
+look at click 90417
+click number 5
 
 [click list]
 realtime traffic
@@ -318,6 +328,16 @@ show my clicks
 what clicks do i have
 which clicks are there
 all my clicks
+download clicks
+download my clicks
+download the clicks as csv
+export clicks
+export the click log
+save clicks to a file
+get the clicks out into a spreadsheet
+get this week's click list out to my analyst
+pull the raw clicks for tuesday
+clicks csv
 
 [click not-fraud]
 unmark a click as fraud

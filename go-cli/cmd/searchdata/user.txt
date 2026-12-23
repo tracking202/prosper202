@@ -401,6 +401,8 @@ look up a team member by id
 team member details
 details of team member 12
 open team member 7
+user 2
+user number 4
 
 [user identity-key get]
 secret for signing customer ids
@@ -562,6 +564,9 @@ show my team members
 what team members do i have
 which team members are there
 all my team members
+list the users
+get the users out for the audit
+export the user list
 
 [user prefs get]
 show my account settings

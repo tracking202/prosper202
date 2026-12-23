@@ -100,8 +100,8 @@ all 30 and for 34 of 36.
 
 `p202 search <what you want to do>` ranks commands offline by your words, with a
 small table built into the program: for each word people use, how strongly it
-speaks for or against each command. The table was learned from about 20,000 ways of
-asking, so "who are my best customers" finds `p202 ltv customers`. The name of a web
+speaks for or against each command. The table was learned from about 26,000 lines, most of
+them ways of asking and the rest from the commands' own help, so "who are my best customers" finds `p202 ltv customers`. The name of a web
 UI page ("Spy", "Update CPC") or one of a task's listed phrases ("realtime traffic")
 finds the command that does it. Search calls no AI model and no server, and keeps
 nothing you type.
@@ -111,29 +111,32 @@ command line to try (`p202 search spy` offers `p202 click list --follow`); `--js
 returns `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming
 the catalog, only when `good_match` is false), each result with `coverage`, the
 share of the query's words it matched. An inflected word the table does not have
-matches its base (`imported` = `import`). There is no typo correction. A word the
+matches its base (`confirming` = `confirm`), and every number is one word
+(`campaign 7` is `p202 campaign get`). There is no typo correction. A word the
 table does not have is listed in `unknown_terms` (and above a table as "No command
 mentions") and makes the match weaker.
 
 The action asked for is checked after the ranking. A request that only adds or turns
 on a thing ("add", "connect", "turn on") never gets a command that takes something
-away first; nor does one that says not to delete ("don't", "shouldn't", "nobody
-can") get a delete. A command that takes something away is never a confident answer
-to words that do not ask for that, nor to a request that opens by adding one thing
-and also takes another away ("add an API key and revoke the old one"): ask for each
-on its own.
+away first; nor does one that says not to do a thing ("don't", "shouldn't", "nobody
+can", "before I apply it") get the command that does it. A command that takes
+something away, or replaces something for good (a token rotation, a customer merge,
+`change apply`), is a confident answer only to one plain order ("delete tracker 9",
+"how do I revoke an API key"). A question ("should I delete it"), a part of a thing
+("remove the payout from campaign 4") or two tasks at once ("add an API key and
+revoke the old one") get candidates and no confident answer: ask for each on its own.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No
-confident match" above the list when it does not. On 154 tasks two writers phrased
-without seeing how search works, the first result was right for 119 and the first
-three held the right command for 138; 86 first results were confident, 78 of them
-right. Of 67 tasks no command does, 3 got a confident answer. `--quiet` prints the
+confident match" above the list when it does not. On 145 tasks two writers phrased
+without seeing how search works, the first result was right for 106 and the first
+three held the right command for 132; 81 first results were confident, 72 of them
+right. Of 75 tasks no command does, 4 got a confident answer. `--quiet` prints the
 first path alone, for a script to run, and asks more than `good_match` before it
 does: no word in `unknown_terms`, and no other command as likely, unless the words
 are a page's or a task's own name. Otherwise it exits 1 with the reason and, in its
 hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
-on stdout) only when nothing matches, or when the query names, in full, a UI page
+on stdout) only when nothing matches, or when the query is the name of a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
 
@@ -154,7 +157,9 @@ requests there fails `TestEveryCommandHasSearchExamples`.
 
 1. In `searchdata/<group>.txt`, add `[<command path>]` and under it one request a
    line: 20 or more ways a person or an agent would ask, short and long, with and
-   without the command's own words. `[a | b]` is for requests two commands answer
+   without the command's own words. A command that takes something away or replaces it
+   also needs its verb known to `search_action.go`
+   (`TestEveryCommandThatTakesAwayIsKnownAsOne` says when it is not). `[a | b]` is for requests two commands answer
    equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
    new command does one of them, move it.
 2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`. An IP

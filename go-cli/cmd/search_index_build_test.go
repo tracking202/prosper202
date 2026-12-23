@@ -134,9 +134,15 @@ func buildSearchIndex(commands []string, examples []searchExample) ([]byte, erro
 			count[w]++
 		}
 	}
+	named := map[string]bool{} // a command's own name counts from its first use
+	for _, c := range commands {
+		for _, w := range searchWords(c) {
+			named[w] = true
+		}
+	}
 	var words []string
 	for w, n := range count {
-		if n >= trainMinCount {
+		if n >= trainMinCount || named[w] {
 			words = append(words, w)
 		}
 	}

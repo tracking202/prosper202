@@ -208,6 +208,9 @@ remove a maxx experiment
 get rid of a maxx experiment
 delete maxx experiment 5
 erase a maxx experiment
+delete experiment 9
+get rid of experiment 14 for good
+delete that split test in maxx for good
 
 [maxx experiment edit-link]
 open the visual editor
@@ -1208,6 +1211,8 @@ quarterly secret rotation for the Maxx conversion endpoint
 someone is stuffing bogus sales into the hero test through the postback, give me a fresh one and kill that
 fired a freelancer who had the Maxx conversion URL, so the one he knows should stop counting today
 security audit wants the token in our Maxx postback changed, I will paste the replacement into the network after
+rotate the ingest key
+new ingest key for my site
 
 [maxx site seen]
 is the maxx snippet installed
