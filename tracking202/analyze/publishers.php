@@ -143,7 +143,7 @@ template_top('Analyze Your Publishers');
     <?php } ?>
 <?php } else { ?>
     <?php // The period's money in other currencies than the account's, said above the figures. ?>
-    <?php echo \Prosper202\Conversion\Ledger\RevenueCurrencies::notice($db, $accountId, (int) $time['from'], (int) $time['to']); ?>
+    <?php echo $report['notice']; ?>
     <div class="p202-table-wrap">
         <table class="table table-hover p202-table" id="publisher-table">
             <caption class="visually-hidden">Publishers, each with their links and the campaign each link sent clicks to</caption>

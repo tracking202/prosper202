@@ -103,3 +103,19 @@ func TestAnAttributionTableSaysWhatWasCreditedInOtherCurrencies(t *testing.T) {
 		t.Errorf("--json carries the list itself: %v %s", err, stderr)
 	}
 }
+
+func TestACreditedSaleRefundedInFullIsNotNoted(t *testing.T) {
+	answer := func(others, compared string) []byte {
+		return []byte(`{"data":[],"totals":{"currency":"EUR","other_currencies":[` + others + `],"compare_other_currencies":[` + compared + `]}}`)
+	}
+	refunded := `{"currency":"USD","attributed_conversions":"1.00000000","attributed_revenue":"0.00000"}`
+	earned := `{"currency":"GBP","attributed_conversions":"1.00000000","attributed_revenue":"0.50000"}`
+	if note := otherCurrenciesNote(answer(refunded, refunded)); note != "" {
+		t.Errorf("a sale refunded in full is noted: %s", note)
+	}
+	for _, data := range [][]byte{answer(refunded+","+earned, ""), answer(refunded, earned)} {
+		if note := otherCurrenciesNote(data); !strings.Contains(note, "GBP 0.5 (1 conversions)") || strings.Contains(note, "USD") {
+			t.Errorf("the note names what was earned and nothing else: %s", note)
+		}
+	}
+}

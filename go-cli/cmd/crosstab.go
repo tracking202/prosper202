@@ -108,7 +108,7 @@ var reportCrosstabCmd = &cobra.Command{
 				colSet[colName] = true
 				// The breakdown's figure as the server sent it: rounded to 2 decimals, a $0.00125 avg_cpc read 0.
 				out[colName] = cr[metric]
-				if others, _ := cr[summaryOtherCurrenciesField].([]interface{}); len(others) > 0 {
+				if others := cr[summaryOtherCurrenciesField]; hasOtherMoney(others) {
 					mixed = append(mixed, map[string]interface{}{"row": rr["name"], "col": cr["name"], summaryOtherCurrenciesField: others})
 				}
 			}

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ClickCurrencies;
 
 /**
  * The revenue of a period that is not in the account's currency, by the
@@ -223,15 +224,16 @@ final class RevenueCurrencies
 
     /**
      * What a reader is told beside a total, or '' when there is nothing to
-     * tell.
+     * tell: no amount in another currency, or only sales refunded in full.
      *
      * @param list<array{currency: ?string, conversions: int, amount: string}> $others
      */
     public static function sentence(array $others, string $accountCurrency): string
     {
-        if ($others === []) {
+        if (!ClickCurrencies::hasMoney($others)) {
             return '';
         }
+
         return 'Not all revenue in this period is in ' . $accountCurrency . '. Your account also recorded '
             . str_replace('; ', ', ', self::list($others)) . '. Nothing converts these amounts to ' . $accountCurrency
             . ', so they are never added to it, and profit is not worked out from income in two currencies.'
@@ -291,13 +293,17 @@ final class RevenueCurrencies
         }
         $conn = new Connection($db);
         $currency = RowCurrency::ofAccount($conn, $userId);
+        $others = self::others($conn, $userId, $currency, $from, $to);
+        if (!ClickCurrencies::hasMoney($others)) {
+            return '';
+        }
         $parts = [];
-        foreach (self::others($conn, $userId, $currency, $from, $to) as $o) {
+        foreach ($others as $o) {
             $amount = number_format((float) $o['amount'], 2);
             $parts[] = $o['currency'] !== null ? $o['currency'] . ' ' . $amount : $amount . ' unrecorded';
         }
 
-        return $parts === [] ? '' : 'Money lines are in ' . $currency . '. Not in them, and unconverted: ' . implode('; ', $parts);
+        return 'Money lines are in ' . $currency . '. Not in them, and unconverted: ' . implode('; ', $parts);
     }
 
     /**

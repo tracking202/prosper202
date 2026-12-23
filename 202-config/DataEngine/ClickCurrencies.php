@@ -398,14 +398,18 @@ final class ClickCurrencies
     }
 
     /**
-     * Whether others() holds an amount, not only conversions of 0.
+     * Whether an `other_currencies` list (others(), or an answer's) holds an
+     * amount that is not 0: what leaves a profit or a return unknown. A sale
+     * in another currency that was refunded in full is in the list at 0, and
+     * an empty list is not the question to ask of it
+     * (OtherCurrenciesAreAskedForMoneyTest).
      *
-     * @param list<array{currency: ?string, conversions: int, amount: string}> $others
+     * @param array<array{amount: float|int|string|null, ...}> $others null under a campaign-data mask
      */
     public static function hasMoney(array $others): bool
     {
         foreach ($others as $other) {
-            if (Amount::toUnits($other['amount']) !== 0) {
+            if (Amount::toUnits($other['amount'] ?? 0) !== 0) {
                 return true;
             }
         }

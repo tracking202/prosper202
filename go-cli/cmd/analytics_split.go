@@ -256,10 +256,10 @@ func (o *otherSums) add(row map[string]interface{}) {
 	list, _ := row[summaryOtherCurrenciesField].([]interface{})
 	for _, item := range list {
 		entry, _ := item.(map[string]interface{})
-		amount := toFloat(entry["amount"])
-		if amount == 0 {
+		if !hasOtherMoney([]interface{}{item}) {
 			continue
 		}
+		amount := toFloat(entry["amount"])
 		if *o == nil {
 			*o = otherSums{}
 		}
@@ -404,10 +404,11 @@ func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *
 		return fmt.Errorf("encoding the comparison: %w", err)
 	}
 	if !jsonOutput {
-		printSplitSummary(os.Stderr, plan, totals, len(aggs), len(rows), now)
+		// Before the totals, whose revenue is the account's currency's alone.
 		if mixed > 0 {
 			fmt.Fprintf(os.Stderr, "Note: "+splitCurrencyNote+"\n", mixed)
 		}
+		printSplitSummary(os.Stderr, plan, totals, len(aggs), len(rows), now)
 	}
 	return renderWithColumns(payload, splitTableColumns(), splitAllColumns())
 }

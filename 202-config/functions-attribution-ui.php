@@ -197,6 +197,24 @@ function p202_attr_others(array $row, string $prefix = ''): array
     ], $row[$prefix . 'other_currencies'] ?? []);
 }
 
+/**
+ * Whether a row or the totals was credited an amount in another currency,
+ * by the model or the one compared: a sale refunded in full is listed at 0,
+ * and the ROI beside it is known.
+ */
+function p202_attr_mixes_currencies(array $row): bool
+{
+    foreach (['other_currencies', 'compare_other_currencies'] as $list) {
+        foreach ($row[$list] ?? [] as $other) {
+            if ((float) $other['attributed_revenue'] !== 0.0) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 /** A credit sum (attributed conversions) to two places: 2.67. */
 function p202_attr_credit(string $value): string
 {

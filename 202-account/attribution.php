@@ -726,7 +726,7 @@ $modelSettings = static function (array $m): string {
 			<?php } ?>
 		</div>
 
-		<?php if (($totals['other_currencies'] ?? $totals['compare_other_currencies'] ?? []) !== []) { ?>
+		<?php if (p202_attr_mixes_currencies($totals)) { ?>
 			<div class="p202-decided mb-3" id="attribution-currencies">Part of this revenue was recorded in other currencies. Nothing converts it to <?php echo $h($currency); ?>, so each currency has its own line and total, and ROI is not worked out from two.</div>
 		<?php } ?>
 

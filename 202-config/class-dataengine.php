@@ -142,13 +142,13 @@ class DataEngine
             $this->forgetClicks();
         }
 
-        $held = [$this->ledgers, $this->earlier, $this->ledgerShown];
+        $shown = $this->ledgerShown;
         try {
             return (new \Prosper202\Database\Connection(self::$db))->atOneMoment($read);
         } catch (\Throwable $e) {
-            // The rollback took the costs this report staged (LedgerCost), and a
-            // join to staged rows that are gone reads each click's CPC.
-            [$this->ledgers, $this->earlier, $this->ledgerShown] = $held;
+            // It showed nothing, so spendLedger() has nothing to say of it. The
+            // costs it staged outlive the rollback (LedgerCost::stage()).
+            $this->ledgerShown = $shown;
             throw $e;
         }
     }

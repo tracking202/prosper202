@@ -76,13 +76,15 @@ $currency = 'USD';
 if ($fieldErrors === []) {
     try {
         $reports = new ReportsController($db, $accountId);
-        $currency = $reports->accountCurrency();
-        $report = $reports->waste(array_filter([
-            'breakdown' => $breakdown,
-            'time_from' => (string) $time['from'],
-            'time_to' => (string) $time['to'],
-            'limit' => '100',
-        ] + $targets, static fn (string $v): bool => $v !== ''));
+        [$currency, $report] = (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => [
+            $reports->accountCurrency(),
+            $reports->waste(array_filter([
+                'breakdown' => $breakdown,
+                'time_from' => (string) $time['from'],
+                'time_to' => (string) $time['to'],
+                'limit' => '100',
+            ] + $targets, static fn (string $v): bool => $v !== '')),
+        ]);
     } catch (ValidationException $invalid) {
         $fieldErrors = $invalid->getFieldErrors() ?: ['breakdown' => $invalid->getMessage()];
     } catch (\Throwable $failure) {

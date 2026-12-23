@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\ReviewPlan;
 
+use Prosper202\DataEngine\ClickCurrencies;
+
 /**
  * Runs one review check over the account's own reports and answers what it
  * found: the rows past the plan's action points, the month's pacing, or,
@@ -131,7 +133,7 @@ final class CheckRunner
         foreach ($rows as $row) {
             $read++;
             $values[] = [self::float($row, 'total_cost'), self::int($row, 'total_leads'), self::float($row, 'total_income')];
-            if ($points->mode === 'roas' && ($row['other_currencies'] ?? []) !== []) {
+            if ($points->mode === 'roas' && ClickCurrencies::hasMoney($row['other_currencies'] ?? [])) {
                 // Part of what it earned is in another currency, which
                 // nothing converts: its return is not known.
                 $otherCurrency[count($values) - 1] = true;

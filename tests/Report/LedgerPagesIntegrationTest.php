@@ -378,13 +378,13 @@ final class LedgerPagesIntegrationTest extends TestCase
             $engine->prepareAccountOverview($from, $to);
         }
         self::$refuse = $failed === 'chart' ? 'date_range' : 'ORDER BY 2ac.aff_campaign_id';
-        $threw = false;
+        $refused = false;
         try {
             $failed === 'chart' ? $chart($engine) : $table($engine, 'campaignOverview');
         } catch (\RuntimeException) {
-            $threw = true;
+            $refused = true;
         }
-        self::assertTrue($threw, 'The report did not fail');
+        self::assertTrue($refused, 'The report did not fail');
         self::assertNull(self::$refuse, 'the refused statement was sent');
         $noteAfterFailure = $engine->spendLedger();
         if ($failed === 'chart' && $prepared) {

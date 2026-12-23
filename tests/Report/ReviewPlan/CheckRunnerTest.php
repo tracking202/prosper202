@@ -273,6 +273,8 @@ final class CheckRunnerTest extends TestCase
         $alone = $run('roas', 3.0, $rows);
         self::assertEquals(['rows_read' => 4, 'rows_in_other_currencies' => 1] + $alone, $run('roas', 3.0, [$mixed, ...$rows]));
         self::assertArrayNotHasKey('rows_in_other_currencies', $alone);
+        $refunded = ['other_currencies' => [['currency' => 'USD', 'conversions' => 1, 'amount' => 0.0]]];
+        self::assertEquals($alone, $run('roas', 3.0, [$rows[0] + $refunded, $rows[1], $rows[2]]), 'refunded in full, it is no revenue');
         self::assertSame(4, $run('cpa', 40.0, [$mixed, ...$rows])['rows_judged'], 'a cost per sale reads no revenue');
     }
 

@@ -8,6 +8,8 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\Database\Connection;
 use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
 
@@ -146,29 +148,33 @@ final class BudgetCurvesController
         $filters['time_to'] = $last->format('Y-m-d');
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
 
-        [$picked, $leftOut] = $this->costliest($reports, $filters, $groupBy);
-        $series = [];
-        $meta = ['timezone' => $timezone, 'currency' => $reports->accountCurrency(), 'other_currencies' => []];
-        if ($picked !== []) {
-            // The picked ids replace an id filter the request gave for this
-            // dimension: they came from the breakdown under that filter.
-            $answer = $reports->timeseries([
-                self::GROUPS[$groupBy] => implode(',', array_keys($picked)),
-                'interval' => 'day',
-                'group_by' => $groupBy,
-            ] + $filters);
-            if ($answer['truncated'] === true) {
-                // MAX_GROUPS sources over MAX_DAYS days fit in one answer, so
-                // a cut means the rows are not what this assumed: refuse
-                // rather than plan on a window missing its last days.
-                throw new \RuntimeException('Budget curves: the daily series came back truncated');
+        [$picked, $leftOut, $series, $meta] = (new Connection($this->db))->atOneMoment(function () use ($reports, $filters, $groupBy, $timezone): array {
+            [$picked, $leftOut] = $this->costliest($reports, $filters, $groupBy);
+            $series = [];
+            $meta = ['timezone' => $timezone, 'currency' => $reports->accountCurrency(), 'other_currencies' => []];
+            if ($picked !== []) {
+                // The picked ids replace an id filter the request gave for this
+                // dimension: they came from the breakdown under that filter.
+                $answer = $reports->timeseries([
+                    self::GROUPS[$groupBy] => implode(',', array_keys($picked)),
+                    'interval' => 'day',
+                    'group_by' => $groupBy,
+                ] + $filters);
+                if ($answer['truncated'] === true) {
+                    // MAX_GROUPS sources over MAX_DAYS days fit in one answer, so
+                    // a cut means the rows are not what this assumed: refuse
+                    // rather than plan on a window missing its last days.
+                    throw new \RuntimeException('Budget curves: the daily series came back truncated');
+                }
+                $series = $answer['data'];
+                $meta = array_intersect_key(
+                    $answer,
+                    array_flip(['timezone', 'currency', 'other_currencies', 'spend_ledger'])
+                );
             }
-            $series = $answer['data'];
-            $meta = array_intersect_key(
-                $answer,
-                array_flip(['timezone', 'currency', 'other_currencies', 'spend_ledger'])
-            );
-        }
+
+            return [$picked, $leftOut, $series, $meta];
+        });
 
         $dayOf = static fn (string $date): int => intdiv(
             \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'))->getTimestamp(),
@@ -181,7 +187,7 @@ final class BudgetCurvesController
             if ($id === null || !isset($picked[$id])) {
                 continue;
             }
-            $otherCurrency = $otherCurrency || ($row['other_currencies'] ?? []) !== [];
+            $otherCurrency = $otherCurrency || ClickCurrencies::hasMoney($row['other_currencies'] ?? []);
             $byId[$id][] = [
                 'd' => $dayOf((string) $row['period']),
                 'spend' => (float) $row['total_cost'],
