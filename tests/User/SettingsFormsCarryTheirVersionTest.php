@@ -136,11 +136,11 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
 
     /**
      * Forms whose name is an expression, each with where its names come from:
-     * the api-integrations key cards render one form per $keyIntegrations
-     * entry and save one per $keyCards entry.
+     * the api-integrations key cards render one form, and save one, per
+     * $keyIntegrations entry, named for its secret.
      */
     private const DYNAMIC = [
-        '202-account/api-integrations.php' => ['field' => '$integration[\'field\']', 'guard' => '$keyField'],
+        '202-account/api-integrations.php' => ['field' => '$secret->name', 'guard' => '$keySecret->name'],
     ];
 
     private static function root(): string
@@ -411,32 +411,44 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
     }
 
     /**
-     * The key cards are one form per $keyIntegrations entry and one save per
-     * $keyCards entry, the form named by 'field' and the save by the first
-     * element: the two lists must name the same flags and fields, and each
-     * field must be a form ShownSettings knows the columns of.
+     * The key cards are one form and one save per $keyIntegrations entry:
+     * both loops run over that list, the flag each reads is named for the
+     * secret, and both take the version from AccountSecret::shown().
      */
     public function testTheKeyCardFormsAndTheirSavesNameTheSameFields(): void
     {
         $source = self::read('202-account/api-integrations.php');
-        preg_match_all("/'flag' => '([a-z_]+)', 'field' => '([a-z_]+)'/", $source, $rendered, PREG_SET_ORDER);
-        preg_match_all("/'(change_[a-z_]+)' => \\['([a-z_]+)', /", $source, $saved, PREG_SET_ORDER);
-        $pairs = static function (array $matches): array {
-            $out = [];
-            foreach ($matches as $m) {
-                $out[$m[1]] = $m[2];
-            }
-            ksort($out);
+        self::assertSame(1, substr_count($source, '$keyIntegrations = '), 'the list is made once');
+        $save = self::between(
+            $source,
+            'foreach ($keyIntegrations as $keyAnchor => $integration) {',
+            "if (isset(\$_POST['change_jvzoo_secret_key'])"
+        );
+        $form = self::between($source, 'foreach ($keyIntegrations as $anchor => $integration) {', '$jvzooColumn = ');
 
-            return $out;
-        };
-
-        self::assertCount(4, $pairs($rendered), 'The key cards are not where this test reads them.');
-        self::assertSame($pairs($rendered), $pairs($saved));
-        foreach ($pairs($rendered) as $field) {
-            $listed = "/\\\$apiintShownColumns = \\[[^;]*'" . $field . "' => \\[/s";
-            self::assertMatchesRegularExpression($listed, $source);
+        foreach ([
+            '$keySecret = $integration->secret;', "\$_POST['change_' . \$keySecret->name]",
+            '$keyStored = $apiintSecret($keySecret);', '$keyStored->shown($keyRow)',
+        ] as $part) {
+            self::assertSame(1, substr_count($save, $part), 'the save reads: ' . $part);
         }
+        foreach ([
+            '$secret = $integration->secret;', "\$e('change_' . \$secret->name)",
+            '$keyStored = $apiintSecret($secret);', '$keyShown = $keyStored->shown($user_row);',
+            'p202_account_shown_field($secret->name, $keyShown)',
+        ] as $part) {
+            self::assertSame(1, substr_count($form, $part), 'the form renders: ' . $part);
+        }
+    }
+
+    private static function between(string $source, string $from, string $to): string
+    {
+        self::assertSame(1, substr_count($source, $from), 'not where this test reads it: ' . $from);
+        $rest = substr($source, (int) strpos($source, $from));
+        $end = strpos($rest, $to);
+        self::assertIsInt($end, 'not where this test reads it: ' . $to);
+
+        return substr($rest, 0, $end);
     }
 
     public function testTheRolelessNoticeIsPassedItsVersion(): void

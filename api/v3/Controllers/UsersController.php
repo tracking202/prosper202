@@ -16,13 +16,15 @@ use Api\V3\Support\ListQuery;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Registry;
+use Prosper202\Integrations\SecretStorage;
 use Prosper202\Report\AccountZone;
 use Prosper202\User\ApiKeyStore;
 use Prosper202\User\CurrencyChange;
 use Prosper202\User\ExchangeRates;
 use Prosper202\User\PreferenceRules;
 use Prosper202\User\ServedPreferences;
-use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Security\IntegrationSecretStore;
 
 class UsersController
@@ -1023,7 +1025,7 @@ class UsersController
 
     /**
      * ServedPreferences::serve(), with the secrets kept in the sealed store
-     * (the Shopify webhook secret) answered as the row's columns are: only
+     * answered as the row's columns are: only
      * whether one is stored, read without opening it.
      *
      * @param array<string, mixed> $row
@@ -1033,7 +1035,7 @@ class UsersController
     {
         $served = ServedPreferences::serve($row);
         $store = new IntegrationSecretStore(new Connection($this->db));
-        foreach (ServedPreferences::SEALED as $name) {
+        foreach (ServedPreferences::sealed() as $name) {
             $served[$name] = ['stored' => $store->marker($userId, $name, time()) !== null];
         }
 
@@ -1140,7 +1142,8 @@ class UsersController
      *   new currency (Personal settings does; the API used to relabel them);
      *   the rates are fetched first, and the currency, the payouts and every
      *   other preference in the request land in one transaction;
-     * - changing `cb_key` resets `cb_verified`, as Integrations does;
+     * - changing a secret its integration's test verifies (`cb_key`) resets
+     *   the flag (`cb_verified`), as Integrations does;
      * - `chart_time_range` is the Overview chart's resolution, which lives in
      *   202_charts — the column of that name in 202_users_pref is read by
      *   nothing, so writing it changed nothing.
@@ -1204,9 +1207,9 @@ class UsersController
         $conn = new Connection($this->db);
         $chartRange = $clean['chart_time_range'] ?? null;
         unset($clean['chart_time_range']);
-        // Not a column: the sealed store's, written in the same transaction ("" removes it).
-        $shopifySecret = array_key_exists(ShopifyWebhookSecret::NAME, $clean) ? (string) $clean[ShopifyWebhookSecret::NAME] : null;
-        unset($clean[ShopifyWebhookSecret::NAME]);
+        // Not columns: the sealed store's, written in the same transaction ("" removes one).
+        $sealed = array_intersect_key($clean, Registry::secrets(SecretStorage::SEALED));
+        $clean = array_diff_key($clean, $sealed);
 
         $currencyUpdates = [];
         // The live service, unless a caller passed its own: the rate refresh
@@ -1231,19 +1234,16 @@ class UsersController
                 );
             }
         }
-        if (array_key_exists('cb_key', $clean) && $clean['cb_key'] !== (string) ($current['cb_key'] ?? '')) {
-            $clean['cb_verified'] = 0;
+        foreach (array_intersect_key(Registry::secrets(SecretStorage::COLUMN), $clean) as $name => $secret) {
+            if ($secret->verifiedColumn !== null && $clean[$name] !== (string) ($current[$name] ?? '')) {
+                $clean[$secret->verifiedColumn] = 0;
+            }
         }
 
         $storedCurrency = (string) ($current['user_account_currency'] ?? '');
-        $conn->transaction(function () use ($conn, $userId, $clean, $chartRange, $currencyUpdates, $storedCurrency, $shopifySecret, $actorUserId): void {
-            if ($shopifySecret !== null) {
-                $secrets = new IntegrationSecretStore($conn);
-                if ($shopifySecret === '') {
-                    $secrets->clear($userId, ShopifyWebhookSecret::NAME, $actorUserId, 'api', time());
-                } else {
-                    $secrets->put($userId, ShopifyWebhookSecret::NAME, $shopifySecret, 0, $actorUserId, 'api', time());
-                }
+        $conn->transaction(function () use ($conn, $userId, $clean, $chartRange, $currencyUpdates, $storedCurrency, $sealed, $actorUserId): void {
+            foreach ($sealed as $name => $value) {
+                (new AccountSecret($conn, $userId, Registry::secrets()[$name]))->save((string) $value, $actorUserId, 'api');
             }
             if ($clean !== []) {
                 $sets = [];

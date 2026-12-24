@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\User;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Registry;
 use Tests\Support\ScratchDir;
 
 /**
@@ -392,8 +393,11 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             preg_match_all("/p202_account_shown_field\\(\\s*'([a-z0-9_]+)'/", $source, $m);
             $names = array_merge($names, $m[1]);
             if (str_ends_with($file, '/api-integrations.php')) {
-                preg_match_all("/'field' => '([a-z0-9_]+)'/", $source, $m);
-                $names = array_merge($names, $m[1]);
+                foreach (Registry::all() as $integration) {
+                    if ($integration->card !== null) {
+                        $names[] = $integration->secret->name;
+                    }
+                }
             }
         }
         $names = array_values(array_unique($names));

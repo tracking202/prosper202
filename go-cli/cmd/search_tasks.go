@@ -561,7 +561,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 system info", Pages: []string{"Settings"},
 		Phrases: []string{"install settings", "versions", "database size", "geoip database age", "geolite build date"}},
 	{Run: "p202 system integrations", Pages: []string{"3rd Party API Integrations"},
-		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
+		Phrases: append([]string{"instant notification url"}, integrationURLPhrases...)},
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
 	// The CLI's own setting: the docs call it the install's base URL, and

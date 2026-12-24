@@ -161,6 +161,11 @@ jobs:
       - name: No tracked text spells a flag in snake_case
         run: python3 -I scripts/check-flag-spelling.py
 
+      # The Go CLI's and the docs' lists of integrations are written from
+      # their manifests (202-config/Integrations/Providers).
+      - name: The integrations' lists say what their manifests do
+        run: php scripts/generate-integrations.php --check
+
       # Last, so a syntax error does not hide what the checks above found.
       - name: Fail when lint errors detected
         if: ${{ steps.php_lint.outputs.exit_code != '0' || steps.shell_lint.outputs.exit_code != '0' }}

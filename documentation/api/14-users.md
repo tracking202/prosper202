@@ -175,10 +175,9 @@ the rule of the settings page that owns it, before anything is written; a key
 not in this table is refused with `422` naming it rather than dropped, and a
 free-text value given as `""` clears it. `GET` returns the whole preferences
 row, and never an integration secret: each one is answered as whether one is
-stored, `"cb_key": {"stored": true}` (or `false`). Those are the ClickBank,
-JVZoo, Zaxaa and IPQS keys, the Slack webhook, the Landing Page Optimizer's
-`lpo_site_key` and `lpo_bridge_config`, and the PayKickstart IPN secret keys
-(`GET /system/integrations` says how many). A
+stored, `"cb_key": {"stored": true}` (or `false`). Those are the fields set on
+Integrations below (`GET /system/integrations` says how many PayKickstart keys),
+and the Landing Page Optimizer's `lpo_site_key` and `lpo_bridge_config`. A
 column is served as stored only once it is on the list of columns that hold
 no credential (`Prosper202\User\ServedPreferences`), so a new one is a secret
 until someone decides otherwise.
@@ -212,11 +211,13 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_limit` | `10`, `25`, `50`, `75`, `100`, `150`, `200` | report pages |
 | `user_cpc_or_cpv` | `cpc`, `cpv` | report pages |
 | `chart_time_range` | `hours`, `days` | Overview chart (kept in `202_charts`, where the chart reads it) |
-| `user_slack_incoming_webhook` | an `https://` URL at a public address, or `""`: the URL Integrations saves, refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent and gives up after 2 seconds | Integrations |
-| `ipqs_api_key`, `cb_key`, `zaxaa_api_signature` | up to 250 characters, or `""`; changing `cb_key` resets `cb_verified` | Integrations |
-| `jvzoo_ipn_secret_key` | the JVZIPN secret key both JVZoo URLs are verified with, stored trimmed: up to 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them), or `""` | Integrations |
-| `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all; `""` removes them. A key that is not one is refused by its place in the list (`Key 2 is 5 characters long; …`), never by its text | Integrations |
-| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation, or `""` | Integrations |
+| `cb_key` | at most 250 characters (changing it resets `cb_verified`). `""` removes it | Integrations |
+| `ipqs_api_key` | at most 250 characters. `""` removes it | Integrations |
+| `jvzoo_ipn_secret_key` | the JVZIPN secret key (JVZoo, My Account › Account Details › Seller Settings) both JVZoo URLs are verified with, stored trimmed: at most 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them). `""` removes it | Integrations |
+| `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all. A key that is not one is refused by its place in the list, never by its text. `""` removes it | Integrations |
+| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation. `""` removes it | Integrations |
+| `user_slack_incoming_webhook` | an `https://` URL at a public address: refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent and gives up after 2 seconds. `""` removes it | Integrations |
+| `zaxaa_api_signature` | at most 250 characters, none a line break or a control character. `""` removes it | Integrations |
 | `user_ltv_customer_cparam` | `0` (off), `1`-`4` (c1-c4) | LTV › Settings |
 | `user_ltv_personalization_fields` | comma list of `first_name`, `last_name`, `company`, `city`, `country`, `cf:<field_key>`, `rec:next_offer` | LTV › Settings |
 | `user_ltv_score_weights` | `volume:N,time:N,scroll:N,video:N,recency:N` summing to 100, or `""` for the defaults | LTV › Settings |

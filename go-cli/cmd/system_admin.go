@@ -215,7 +215,7 @@ var systemMetricsCmd = &cobra.Command{
 
 var systemIntegrationsCmd = &cobra.Command{
 	Use:   "integrations",
-	Short: "The URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart and Shopify for this install",
+	Short: "The URLs to paste into " + integrationNames + " for this install",
 	Long: "Each integration's notification URL (INS, IPN, ZPN, webhook) on this install's tracking base,\n" +
 		"and whether its secret is stored (secret_stored; set it with `p202 user prefs update <user_id>`). The\n" +
 		"secrets themselves are never shown. --json adds base_url; --wide shows the URLs in full.\n\n" +
@@ -254,21 +254,17 @@ var systemIntegrationsCmd = &cobra.Command{
 	},
 }
 
-// systemHeldIntegrations are the integrations that hold a notification
-// stated in another currency than the account counts in.
-var systemHeldIntegrations = []string{"paykickstart", "shopify", "zaxaa"}
-
 var systemIntegrationsRecordHeldCmd = &cobra.Command{
 	Use:   "record-held <integration>",
 	Short: "Record the notifications an integration holds because they stated another currency",
-	Long: "A PayKickstart, Shopify or Zaxaa notification that states another currency than the account\n" +
-		"counts in records nothing and is held (`p202 system integrations --json` counts them as\n" +
+	Long: "A notification that states another currency than the account counts in records nothing\n" +
+		"and, from an integration below, is held (`p202 system integrations --json` counts them as\n" +
 		"held_notifications). Once the account counts in that currency (`p202 user prefs update <user_id>\n" +
 		"--user-account-currency EUR`), this records the held ones: each goes through the checks a\n" +
 		"notification arriving now goes through, at most 200 a run. Run it again while `left` is above 0;\n" +
-		"run twice, each is recorded once. <integration> is paykickstart, shopify or zaxaa.\n\n" +
+		"run twice, each is recorded once. <integration> is one of " + strings.Join(systemHeldIntegrations, ", ") + ".\n\n" +
 		"Cannot be staged. " + systemIntegrationsNeeds + ", and system:write.",
-	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held paykickstart --json",
+	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held shopify --json",
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return validationError("record-held takes one integration: %s", strings.Join(systemHeldIntegrations, ", ")).

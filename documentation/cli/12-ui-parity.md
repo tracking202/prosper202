@@ -120,7 +120,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Settings: AutoCron | `/system/autocron` | `p202 system autocron show/enable/disable` | ✅ |
 | Settings: "update available" | — | — | — hosted service |
 | 3rd Party API Integrations: JVZoo's affiliate server-to-server postback URL | `GET /conversions/postback-code?amount={affiliate_amount}&subid={tid}` | `p202 conversion postback-url --amount '{affiliate_amount}' --subid '{tid}'` | ◐ add `&txid={transaction_id}&status={transaction_type}` to it by hand; the page's URL has them |
-| 3rd Party API Integrations: secrets (IPQS, ClickBank, JVZoo, Zaxaa, Slack, PayKickstart's IPN keys) | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
+| 3rd Party API Integrations: each integration's secret | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
 | 3rd Party API Integrations: the URLs to paste into each network | `/system/integrations` | `p202 system integrations` | ✅ |
 | 3rd Party API Integrations: record the notifications held for their currency | `/system/integrations/record-held` | `p202 system integrations record-held <integration>` | ✅ |
 | 3rd Party API Integrations: Postback authentication | `GET`/`PUT /conversions/postback-auth`, `GET /conversions/postback-auth/readiness`, `POST /conversions/postback-auth/rotate` | `p202 conversion postback-auth get`, `readiness`, `set --mode`, `rotate --credential --grace-hours` | ✅ |

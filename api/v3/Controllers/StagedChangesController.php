@@ -13,6 +13,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\ServerStateStore;
+use Prosper202\Integrations\Registry;
 
 /**
  * Staged writes: the model (or any caller) proposes an operator-surface
@@ -101,7 +102,9 @@ final class StagedChangesController
      * only ever redact that column whole — parsing someone else's JSON to
      * redact a member is not something this class should be doing.
      * PreferenceSecretCoverageTest fails when a `202_users_pref` column
-     * ServedPreferences does not serve is not matched here.
+     * ServedPreferences does not serve is not matched here. An integration's
+     * secret is matched by its name too, whatever its shape
+     * (Prosper202\Integrations\Registry).
      */
     private const SECRET_KEY_SUBSTRINGS = [
         'api_key', 'apikey', 'password', 'passwd', 'secret',
@@ -630,7 +633,7 @@ final class StagedChangesController
     private static function isSecretKeyName(string $key): bool
     {
         $name = strtolower(trim($key));
-        if (in_array($name, self::SECRET_PAYLOAD_KEYS, true)) {
+        if (in_array($name, self::SECRET_PAYLOAD_KEYS, true) || isset(Registry::secrets()[$name])) {
             return true;
         }
         foreach (self::SECRET_KEY_SUBSTRINGS as $needle) {
