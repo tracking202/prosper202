@@ -21,6 +21,9 @@
 const http = require('http');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { goOffline, chromiumArgs } = require('../browser/lib/offline');
+
+goOffline();
 
 function arg(name, fallback) {
   const at = process.argv.indexOf('--' + name);
@@ -194,7 +197,7 @@ const accepted = (status) => status === 200 || status === 202;
   await new Promise((r) => lp.listen(0, '127.0.0.1', r));
   const origin = 'http://localhost:' + lp.address().port;
 
-  const browser = await playwright.chromium.launch({ executablePath: arg('chromium') || process.env.P202_CHROMIUM || undefined });
+  const browser = await playwright.chromium.launch({ executablePath: arg('chromium') || process.env.P202_CHROMIUM || undefined, args: chromiumArgs(BASE) });
   const context = await browser.newContext();
   const offers = [];
   const pixels = [];
@@ -630,6 +633,7 @@ const accepted = (status) => status === 200 || status === 202;
       // Playwright switches the back/forward cache off by default.
       const headed = await playwright.chromium.launch({
         headless: false, executablePath: arg('chromium-headed') || process.env.P202_CHROMIUM_HEADED || undefined,
+        args: chromiumArgs(BASE),
         ignoreDefaultArgs: ['--disable-back-forward-cache'],
       });
       try {

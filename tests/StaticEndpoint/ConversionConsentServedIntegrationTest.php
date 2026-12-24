@@ -201,7 +201,7 @@ final class ConversionConsentServedIntegrationTest extends TestCase
 
     /**
      * A refusing request whose conversion is refused (an amount no row can
-     * hold) records nothing, and its click is refused all the same; a
+     * hold, or one that cannot be read) records nothing, and its click is refused all the same; a
      * consenting one refused the same way refuses nothing.
      */
     public function testARefusingRequestWhoseConversionFailsStillRefusesItsClick(): void
@@ -214,14 +214,16 @@ final class ConversionConsentServedIntegrationTest extends TestCase
             'upx' => 'subid=' . self::CLICK,
         ];
         foreach ($naming as $endpoint => $query) {
-            foreach (['&p202_consent=1' => 0, '&p202_consent=0' => 1] as $consent => $refused) {
-                self::unconvert();
-                self::q('DELETE FROM 202_click_consent_refusals WHERE click_id = ' . self::CLICK);
-                $request = $query . '&txid=' . $this->tx() . '&amount=99999999999999' . $consent;
-                [, $body] = self::runQuery($endpoint, $request);
-                self::assertSame(0, self::conversions(), "$endpoint '$consent': the amount is refused: $body");
-                $what = "$endpoint '$consent': the click refused only by a refusal";
-                self::assertSame($refused, self::refusals(), $what);
+            foreach (['1234567', '99999999999999', '12,50'] as $amount) {
+                foreach (['&p202_consent=1' => 0, '&p202_consent=0' => 1] as $consent => $refused) {
+                    self::unconvert();
+                    self::q('DELETE FROM 202_click_consent_refusals WHERE click_id = ' . self::CLICK);
+                    $request = $query . '&txid=' . $this->tx() . '&amount=' . $amount . $consent;
+                    [, $body] = self::runQuery($endpoint, $request);
+                    self::assertSame(0, self::conversions(), "$endpoint $amount '$consent': the amount is refused: $body");
+                    $what = "$endpoint $amount '$consent': the click refused only by a refusal";
+                    self::assertSame($refused, self::refusals(), $what);
+                }
             }
         }
     }

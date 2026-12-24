@@ -18,7 +18,7 @@ Once the Landing Page Optimizer is connected, its card no longer shows the site 
 <script async src="https://…/b.js" data-site="p202_…"></script>
 ```
 
-The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored.
+The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored. What the snippet stores in a visitor's browser and sends to the optimizer is in [What to put in your privacy policy](../features/privacy-policy.md#maxx-the-landing-page-optimizer).
 
 ## IPQualityScore
 
@@ -69,7 +69,7 @@ What is sent, and what is not:
 
 IPQualityScore is a company in the USA, and the addresses go there for fraud
 prevention; name it in your own privacy policy as a processor of your
-visitors' IP addresses. Prosper202 keeps only the score of each address, for
+visitors' IP addresses ([sample wording](../features/privacy-policy.md#preventing-fraud)). Prosper202 keeps only the score of each address, for
 24 hours, after which it is deleted, and why each click was filtered.
 Deleting a user deletes the account's scores.
 
@@ -190,7 +190,7 @@ What each IPN does, and what PayKickstart's IPN log shows for it:
 | a hash no stored key verifies | nothing | `403` |
 | a malformed field (an amount such as `1,000`, `custom_subid=[[subid]]`, a `transaction_time` that is not a Unix time) | nothing | `400`, naming the field |
 | an IPN that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
-| an IPN that could not be recorded just now | nothing that a retry would double: a transaction id is recorded once | `500` |
+| an IPN that could not be recorded, or held for its currency, just now | nothing that a retry would double: a transaction id is recorded once, and held once | `500` |
 
 A sale or refund is dated by its `transaction_time`, so one PayKickstart sends
 again days later still falls on the day it happened; without one, it is
@@ -304,6 +304,44 @@ Each notification is logged in the server's error log in one line: the
 outcome, the type, the click, the receipt and the account, never the key or
 the buyer's details.
 
+### JVZoo's affiliate server-to-server postback
+
+An affiliate can use JVZoo's server-to-server (S2S) postback instead of the
+Affiliate IPN. One URL covers every product you promote, where the Affiliate
+IPN is set product by product.
+
+**Use one of the two for a product, not both.** A sale both report is counted
+once only when both give it the same transaction id, and JVZoo's help pages do
+not say that the postback's `{transaction_id}` is JVZIPN's `ctransreceipt`. If
+they differ, the sale is recorded twice.
+
+| | Affiliate IPN (JVZIPN) | S2S postback |
+| --- | --- | --- |
+| Set in JVZoo | on each product | once, for all products or the ones you choose |
+| Shown to be JVZoo's by | a signature made with your JVZIPN secret key | the token in the URL; JVZoo documents no signature |
+| Refunds | refunds and chargebacks | refunds, but none for CPA campaigns |
+
+1. Make the campaign's offer URL your JVZoo affiliate link with
+   `?tid=[[subid]]` added, as for the Affiliate IPN.
+2. In JVZoo, open **My Account › Account Details › Affiliate Settings ›
+   Manage S2S Postbacks** and choose **Add New Postback**.
+3. Set **Type** to **Purchase**. *Initiated* fires when a visitor opens the
+   checkout, and each would be recorded as a sale.
+4. Paste the **Affiliate postback URL** from **Account › API integrations ›
+   JVZoo** (under *Use JVZoo's server-to-server postback instead*):
+   `https://<your tracking domain>/tracking202/static/gpb.php?amount={affiliate_amount}&subid={tid}&txid={transaction_id}&status={transaction_type}&p202_token=<your token>`.
+   Leave **Exclude refunded transactions** off, and set it to **Active**.
+
+`{transaction_type}` is `SALE` or `RFND`. A sale is recorded at your
+commission, in the campaign's currency, under JVZoo's transaction id, and a
+repeat of it changes nothing. `status=RFND` takes back the sale with that
+transaction id, once: the amount sent, or the whole sale when the amount is
+empty or 0. One that names no sale on the click is answered `404` and shows as
+*Failed* in JVZoo's postback log.
+
+An account that accepts **signed postbacks only** refuses this URL, since JVZoo
+documents no way to sign it: use the Affiliate IPN there.
+
 ## A sale in another currency than the account's
 
 PayKickstart, Shopify and Zaxaa state each amount's currency, and Prosper202
@@ -326,8 +364,15 @@ and `POST /system/integrations/record-held` (`p202 system integrations
 record-held shopify`) is the same button.
 A notification is held for 90 days, and only in a currency an account can
 count in; a refund is recorded after the sale it takes back, and waits while
-that sale is still held. ClickBank is different: its amounts are always USD
-and are recorded as stated.
+that sale is still held in the refund's currency. One the database could not
+hold just then is answered `500`, as any other failure is, so that it can be
+sent again: it is held once however often it arrives. A refund that arrives while its sale is held is held
+with it, also when the account already counts in that currency and the sale has
+not been recorded yet, or when the refund names no click (a Shopify refund of
+an amount alone): the held sale says which click. One in another currency than
+its held sale's is refused and not held, since the two would never net; a
+Shopify one is then listed on Setup › Inbound Log to settle by hand. ClickBank
+is different: its amounts are always USD and are recorded as stated.
 
 ## Shopify
 

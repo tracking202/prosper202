@@ -21,9 +21,10 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
         $this->ids = new IdQuery($conn);
     }
 
+    /** A user agent is bytes the visitor chose: one that is no UTF-8 is '?'. */
     public static function storedName(string $name): string
     {
-        return StoredText::chars($name, self::NAME_CHARS);
+        return StoredText::chars(mb_scrub($name, 'UTF-8'), self::NAME_CHARS);
     }
 
     #[\Override]

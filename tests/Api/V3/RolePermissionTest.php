@@ -101,6 +101,20 @@ final class RolePermissionTest extends TestCase
         ['#^/apps/\{id\}/install-token$#', 'tracking plumbing a landing page\'s server fetches (AppsRoutePermissionTest)'],
     ];
 
+    /**
+     * What each seeded role may do with a traffic source's custom variables:
+     * [read, add and change; remove]. SourceVariablesRolesServedIntegrationTest
+     * asks the served page and API for every row.
+     */
+    public const SOURCE_VARIABLES = [
+        1 => ['Super user', true, true],
+        2 => ['Admin', true, true],
+        3 => ['Campaign manager', true, false],
+        4 => ['Campaign optimizer', false, false],
+        5 => ['Campaign viewer', false, false],
+        6 => ['Publisher', false, false],
+    ];
+
     /** @return list<array<string, mixed>> */
     private function mainRoutes(): array
     {
@@ -359,6 +373,35 @@ final class RolePermissionTest extends TestCase
         preg_match('/\$setupRemove = \[(.*?)\n        \];/s', $src, $remove);
         preg_match_all("/'([a-z\-]+)'\s*=>/", $remove[1] ?? '', $setup);
         self::assertSame(['forecast-events'], array_values(array_diff($crud[1], $setup[1])), 'only forecast events (no page) go ungated');
+    }
+
+    /** The routes' permissions and the seeded roles' give the table above, a row for every role. */
+    public function testEveryRoleHasARowForASourcesVariables(): void
+    {
+        $seeder = (string) file_get_contents(dirname(__DIR__, 3) . '/202-config/Database/DataSeeder.php');
+        $from = (int) strpos($seeder, 'function seedRoles()');
+        $list = substr($seeder, $from, (int) strpos($seeder, ';', $from) - $from);
+        self::assertGreaterThan(0, preg_match_all("/\((\d+), '([^']+)'\)/", $list, $roles, PREG_SET_ORDER), 'the seeded roles were read');
+        preg_match_all("/\((\d+), '([a-z_]+)'\)/", $seeder, $permissions);
+        $ids = array_combine($permissions[2], $permissions[1]);
+        $holds = static fn (string $role, string $permission): bool => str_contains($seeder, "($role, {$ids[$permission]})");
+
+        $asks = [];
+        foreach ($this->mainRoutes() as $route) {
+            if (str_starts_with($route['path'], '/ppc-networks/{id}/variables')) {
+                $asks[$route['method']] = $route['middleware'];
+            }
+        }
+        $section = ['$setupSection'];
+        ksort($asks);
+        self::assertSame(['DELETE' => ["\$setupRemove['ppc-networks']", '$setupSection'], 'GET' => $section, 'POST' => $section, 'PUT' => $section], $asks);
+
+        $table = [];
+        foreach ($roles as [, $id, $name]) {
+            $setup = $holds($id, 'access_to_setup_section');
+            $table[(int) $id] = [$name, $setup, $setup && $holds($id, 'remove_traffic_source')];
+        }
+        self::assertSame($table, self::SOURCE_VARIABLES);
     }
 
     /** The permissions this change added, pinned to the routes that answer. */

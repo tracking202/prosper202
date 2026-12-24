@@ -57,7 +57,7 @@ final class PostbackAuthNotice
             $since = max($switchedAt, $now - PostbackAuthReadiness::WINDOW_DAYS * 86400);
             try {
                 $stmt = $conn->prepareRead('SELECT COUNT(*) AS refused FROM ' . TableRegistry::INBOUND_LOG
-                    . " WHERE user_id = ? AND outcome = 'unauthenticated' AND received_at >= ?");
+                    . " WHERE user_id = ? AND outcome = 'unauthenticated' AND postback_id IS NULL AND received_at >= ?");
                 $conn->bind($stmt, 'ii', [$userId, $since]);
                 $refused = (int) ($conn->fetchOne($stmt)['refused'] ?? 0);
             } catch (\Throwable $e) {

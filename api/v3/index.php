@@ -261,13 +261,15 @@ try {
     // exchanging a one-time approval for the connection's key, so it has no
     // key to present yet: the code and its verifier are the credential.
     // POST /connect/revoke (after authentication, below) is a connection's
-    // key removing itself. Neither write previews or proposes, so ?dry_run
-    // and ?staged are refused rather than ignored (CLAUDE.md #14).
+    // key removing itself, and POST /connect/licence-proof (there too) this
+    // install confirming its ClickServer API key for a connection. None
+    // previews or proposes, so ?dry_run and ?staged are refused rather than
+    // ignored (CLAUDE.md #14).
     if ($path === '/connect' && $method === 'GET') {
         Bootstrap::jsonResponse(['data' => ['connect' => 1]]);
         exit;
     }
-    if ($path === '/connect/token' || $path === '/connect/revoke') {
+    if ($path === '/connect/token' || $path === '/connect/revoke' || $path === '/connect/licence-proof') {
         $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
         if ($withheld !== null) {
             Bootstrap::errorResponse(
@@ -382,6 +384,22 @@ try {
         exit;
     }
 
+    // Any connection's key asks, whatever its scope: LicenceProof answers
+    // for what that key may do.
+    if ($path === '/connect/licence-proof' && $method === 'POST') {
+        if ($signedInBySession) {
+            Bootstrap::errorResponse('This request is signed in by its session. Send the connection\'s key in the Authorization header.', 400);
+            exit;
+        }
+        [$connectStatus, $connectBody] = (new \Api\V3\Controllers\ConnectController($db, ServerStateStore::forInstall($db)))->licenceProof(
+            $auth,
+            Auth::bearerKey($headers),
+            $_SERVER,
+            $payload
+        );
+        Bootstrap::jsonResponse($connectBody, $connectStatus);
+        exit;
+    }
     // Built by the first route that uses it: building it reads the install's
     // id from the database, which a route that keeps no API state need not.
     $stateStoreBuilt = null;
@@ -582,6 +600,19 @@ try {
             $r->patch('/{id}/economics', fn($ctx) => $crud($cls)->updateEconomics(PathId::of($ctx), $payload));
         }, [$setupSection]);
 
+        // A copy of a campaign, read and written in one transaction. ?dry_run=1
+        // answers the copy as it would be stored; it spends no Idempotency-Key.
+        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams) {
+            $r->post('/{id}/clone', function ($ctx) use ($crud, $idempotent, $payload, $queryParams): array {
+                $id = PathId::of($ctx);
+                $clone = fn(bool $dryRun): array => $crud(\Api\V3\Controllers\CampaignsController::class)->cloneCampaign($id, $payload, $dryRun);
+
+                return writeDryRunRequested($queryParams)
+                    ? $clone(true)
+                    : ['_status' => 201] + $idempotent("campaigns/$id/clone", $payload, fn() => $clone(false));
+            });
+        }, [$setupSection]);
+
         // Setup › Check Ad Copy: pasted copy or saved text ads checked against
         // the platforms' limits and rules. Stores nothing (a read scope suffices,
         // below), no preview and nothing to stage.
@@ -607,11 +638,10 @@ try {
         // (Prosper202\Setup\LandingPageCode, PostbackCode) and held to the
         // pages' rules. Every route asks for access_to_setup_section
         // ($setupSection, above), reads included: these pages are the only
-        // place the code, the variables and the pixels are shown. The
-        // variables dialog opens only for a role with remove_traffic_source
-        // as well (ppc_accounts.php renders its button, and the variables it
-        // edits, inside that check), so the variables routes ask for both,
-        // the narrower first, as the deletes above do. Registered before the
+        // place the code, the variables and the pixels are shown. Removing
+        // a traffic source's variable asks for remove_traffic_source as well,
+        // the narrower first, as the deletes above do: the variables dialog
+        // refuses a save that leaves one out without it. Registered before the
         // /conversions routes, whose GET /conversions/{id} would otherwise
         // answer GET /conversions/postback-code. SetupRoutesPermissionTest
         // holds all of this.
@@ -646,6 +676,25 @@ try {
             $auth->requireScope('conversions:write');
             $auth->requirePermission($db, 'access_to_api_integrations');
         }]);
+        // Saved postbacks: the same access, reads included, for the same reason.
+        // apply-mode previews with ?dry_run=1; none is stageable (a create and a
+        // rotation answer with credentials, which no stored change may hold).
+        $router->group('/conversions/postbacks', function (Router $r) use ($crud, $idempotent, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\SavedPostbacksController::class;
+            $r->get('', fn() => $crud($cls)->list());
+            $r->post('', fn() => ['_status' => 201] + $crud($cls)->withCredentials($idempotent('conversions/postbacks', $payload,
+                fn() => $cls::withoutCredentials($crud($cls)->create($payload)))));
+            $r->post('/apply-mode', fn() => $crud($cls)->applyMode($payload, writeDryRunRequested($queryParams)));
+            $r->get('/{id}', fn($ctx) => $crud($cls)->get(PathId::of($ctx)));
+            $r->put('/{id}', fn($ctx) => $crud($cls)->update(PathId::of($ctx), $payload));
+            $r->delete('/{id}', fn($ctx) => tap($crud($cls), fn($c) => $c->delete(PathId::of($ctx))));
+            $r->get('/{id}/readiness', fn($ctx) => $crud($cls)->readiness(PathId::of($ctx)));
+            $r->post('/{id}/rotate', fn($ctx) => $crud($cls)->withCredentials($idempotent('conversions/postbacks/' . PathId::of($ctx) . '/rotate', $payload,
+                fn() => $cls::withoutCredentials($crud($cls)->rotate(PathId::of($ctx), $payload)))));
+        }, [static function () use ($auth, $db): void {
+            $auth->requireScope('conversions:write');
+            $auth->requirePermission($db, 'access_to_api_integrations');
+        }]);
         // Setup › Traffic Sources' "Add ChatGPT Ads": the source, an account
         // and its two variables, or what an existing ChatGPT Ads source lacks
         // (Prosper202\Setup\ChatGptAdsSource). Idempotent by itself: 201 when
@@ -665,6 +714,9 @@ try {
             $r->get('', fn($ctx) => $crud($vars)->list(PathId::of($ctx)));
             $r->post('', fn($ctx) => ['_status' => 201] + $idempotent('ppc-networks/' . PathId::of($ctx) . '/variables', $payload, fn() => $crud($vars)->create(PathId::of($ctx), $payload)));
             $r->put('/{variableId}', fn($ctx) => $crud($vars)->update(PathId::of($ctx), PathId::of($ctx, 'variableId'), $payload));
+        }, [$setupSection]);
+        $router->group('/ppc-networks/{id}/variables', function (Router $r) use ($crud) {
+            $vars = \Api\V3\Controllers\PpcNetworkVariablesController::class;
             $r->delete('/{variableId}', fn($ctx) => tap($crud($vars), fn($c) => $c->delete(PathId::of($ctx), PathId::of($ctx, 'variableId'))));
         }, [$setupRemove['ppc-networks'], $setupSection]);
         $router->group('/ppc-accounts/{id}/pixels', function (Router $r) use ($crud, $idempotent, $payload) {
@@ -2114,12 +2166,19 @@ try {
         $router->group('/system', function (Router $r) use ($crud, $payload, $queryParams) {
             $cls = \Api\V3\Controllers\AdministrationController::class;
             $r->get('/info',                     fn() => $crud($cls)->info(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
+            $r->get('/release-notes',            fn() => $crud($cls)->releaseNotes($queryParams));
             $r->get('/login-log',                fn() => $crud($cls)->loginLog($queryParams));
             $r->get('/retention',                fn() => $crud($cls)->retention());
             $r->put('/retention',                fn() => $crud($cls)->setRetention($payload));
             $r->post('/retention/delete-before', fn() => $crud($cls)->scheduleDeletion($payload, writeDryRunRequested($queryParams)));
             $r->get('/isp-lookup',               fn() => $crud($cls)->ispLookup());
             $r->put('/isp-lookup',               fn() => $crud($cls)->setIspLookup($payload));
+        }, [$auth->requireAdmin(...), $settingsPage]);
+        // AutoCron asks the hosted service before it saves, so it has a controller of its own.
+        $router->group('/system', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\AutoCronController::class;
+            $r->get('/autocron', fn() => $crud($cls)->show());
+            $r->put('/autocron', fn() => $crud($cls)->set($payload));
         }, [$auth->requireAdmin(...), $settingsPage]);
         $router->group('/system', function (Router $r) use ($crud, $payload) {
             $cls = \Api\V3\Controllers\AdministrationController::class;
@@ -2147,13 +2206,13 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns[/{id}[/economics]]',
+                'campaigns'     => '/campaigns[/{id}[/economics|/clone]]',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
                 'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
-                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
+                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /conversions/postbacks[/{id}[/readiness|/rotate]|/apply-mode], /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',
@@ -2177,7 +2236,7 @@ try {
                 'events'        => '/events',
                 'users'         => '/users[/{id}[/alert-settings|/alerts]]',
                 'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|autocron|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',
@@ -2203,6 +2262,7 @@ try {
         $previewRouter->delete('/destinations/{id}', fn($ctx) => $crud(\Api\V3\Controllers\DestinationsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/maxx/experiments/{key}', fn($ctx) => $crud(\Api\V3\Controllers\MaxxController::class)->deleteExperiment((string) $ctx['key'], [], true));
+        $previewRouter->delete('/conversions/postbacks/{id}', fn($ctx) => $crud(\Api\V3\Controllers\SavedPostbacksController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/conversions/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ConversionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}/rules/{ruleId}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deleteRulePreview(PathId::of($ctx), PathId::of($ctx, 'ruleId')));
@@ -2319,6 +2379,7 @@ try {
     // DryRunRoutesTest holds this list to the handlers that read the flag.
     $writePreviewRouter = new Router();
     $writePreview = static fn() => true;
+    $writePreviewRouter->post('/campaigns/{id}/clone', $writePreview);
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
     $writePreviewRouter->post('/clicks/delete', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
@@ -2326,6 +2387,7 @@ try {
         $r->post('/subids', $writePreview);
         $r->post('/subids/delete', $writePreview);
         $r->post('/subids/reset', $writePreview);
+        $r->post('/postbacks/apply-mode', $writePreview);
         $r->post('/uploads', $writePreview);
         $r->post('/uploads/{id}/undo', $writePreview);
     });
@@ -2375,6 +2437,7 @@ try {
             $r->delete('/{id}', $stageable);
         });
     }
+    $stageableRouter->post('/campaigns/{id}/clone', $stageable);
     $stageableRouter->group('/conversions', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->delete('/{id}', $stageable);
@@ -2382,7 +2445,7 @@ try {
     // A traffic source's variables and an account's pixels are Setup records
     // like the CRUD entities they hang off: stageable, and applied through
     // the real route, whose permission middleware (access_to_setup_section,
-    // and remove_traffic_source for the variables) runs against the applier.
+    // and remove_traffic_source to remove a variable) runs against the applier.
     $stageableRouter->group('/ppc-networks/{id}/variables', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->put('/{variableId}', $stageable);
@@ -2732,6 +2795,7 @@ try {
             $mw();
         }
         $stagePreview = null;
+        $answeredPayload = null;
         if ($method === 'DELETE') {
             $previewMatch = $previewRouter->match('DELETE', $path);
             if ($previewMatch !== null) {
@@ -2774,11 +2838,33 @@ try {
                 $stagePreview = null;
             }
         }
+        if ($method === 'POST' && preg_match('#^/campaigns/[^/]+/clone$#', $path) === 1) {
+            // The approver sees the copy as the dry run answers it, and the
+            // proposal names the source's version, so applying it makes that
+            // copy or none. One that names no campaign, or a field there is
+            // not, is refused now. A key that may not read campaigns stages
+            // it without the preview.
+            $campaigns = new \Api\V3\Controllers\CampaignsController($db, $userId);
+            $sourceId = PathId::of($match['pathParams']);
+            $sentPayload = $payload;
+            $payload = $campaigns->pinnedClone($sourceId, $payload);
+            try {
+                $auth->requireScope('campaigns:read');
+                $stagePreview = $campaigns->cloneCampaign($sourceId, $payload, true)['data'];
+            } catch (AuthException) {
+                $stagePreview = null;
+                $answeredPayload = $sentPayload;
+            }
+        }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
+        if ($answeredPayload !== null) {
+            // The version added is a read of the campaign, which this key may not make.
+            $response['data']['payload'] = $answeredPayload;
+        }
     } else {
         // Run middleware stack
         foreach ($match['middleware'] as $mw) {

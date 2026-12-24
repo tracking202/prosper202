@@ -30,6 +30,8 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
             "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         'api/v3/Support/RemoteApiClient.php' => 'curlOptions(): CONNECT_TIMEOUT and REQUEST_TIMEOUT',
         '202-config/Setup/LandingPageCheck.php' => "curlOptions(): PostbackSender::curlOptions()'s limits, capped at TIMEOUT",
+        '202-config/Setup/PreflightProbe.php' =>
+            "fetchProof(): PostbackSender::curlOptions()'s limits, at FETCH_SECONDS",
         '202-cronjobs/process_dataengine_job.php' => 'DataEngine\\SelfCall::curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Http/VendorFetch.php' => "fetch(): the caller's connect limit and what is left of its total",
     ];
@@ -79,7 +81,11 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
             self::assertMatchesRegularExpression('/CURLOPT_CONNECTTIMEOUT\s*=>/', $sources[$path], $path);
             self::assertMatchesRegularExpression('/CURLOPT_TIMEOUT\s*=>/', $sources[$path], $path);
         }
-        foreach (['202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php'] as $path) {
+        $throughPostbackSender = [
+            '202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php',
+            '202-config/Setup/PreflightProbe.php',
+        ];
+        foreach ($throughPostbackSender as $path) {
             self::assertStringContainsString('PostbackSender::curlOptions(', $sources[$path], $path);
         }
     }

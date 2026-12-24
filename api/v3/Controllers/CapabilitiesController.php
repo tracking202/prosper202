@@ -168,7 +168,7 @@ class CapabilitiesController
                     'update_section' => true,
                     // The UI's Setup section's code and per-source settings
                     // as REST, behind its role permissions
-                    // (access_to_setup_section; for the variables,
+                    // (access_to_setup_section; to remove a variable,
                     // remove_traffic_source too): GET /landing-pages/{id}/code
                     // (Get LP Code), GET /conversions/postback-code
                     // (Postback / Pixel), and a traffic source's custom
@@ -183,9 +183,11 @@ class CapabilitiesController
                     // URLs for this install, behind Admin and the pages'
                     // permissions (access_to_settings,
                     // access_to_api_integrations): GET /system/info,
+                    // /system/release-notes (from 1.9.82),
                     // /system/login-log, /system/retention (+ PUT, and
                     // POST /system/retention/delete-before with ?dry_run=1),
-                    // /system/isp-lookup (+ PUT), /system/integrations
+                    // /system/isp-lookup (+ PUT), /system/autocron
+                    // (+ PUT, from 1.9.82), /system/integrations
                     // (+ POST /system/integrations/record-held).
                     // Not stageable.
                     'administration' => true,
@@ -274,6 +276,9 @@ class CapabilitiesController
                     // owner gives it (BidReport). `report breakeven` stays
                     // payout-based: lifetime value is this report's.
                     'report_bids' => true,
+                    // POST /campaigns/{id}/clone: a copy of a campaign's own
+                    // settings in one transaction, with ?dry_run=1.
+                    'campaign_clone' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

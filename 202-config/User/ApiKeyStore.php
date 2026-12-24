@@ -216,11 +216,12 @@ final class ApiKeyStore
     /**
      * Stores a new key of $userId's. A $scope is always written, so an
      * install without the column refuses the key rather than storing it with
-     * full access; a $label is written where the column exists.
+     * full access; a $label is written where the column exists, and so is
+     * $connectInstall, the address an AI connection was approved at.
      *
      * @throws QueryException when the key could not be stored
      */
-    public static function insert(\mysqli $db, int $userId, string $key, ?string $scope, ?string $label, int $createdAt): void
+    public static function insert(\mysqli $db, int $userId, string $key, ?string $scope, ?string $label, int $createdAt, ?string $connectInstall = null): void
     {
         if ($key === '') {
             throw new InvalidArgumentException('An API key to store is not empty');
@@ -249,6 +250,9 @@ final class ApiKeyStore
         }
         if ($label !== null && Auth::apiKeyLabelColumnExists($db)) {
             $add('label', 's', $label);
+        }
+        if ($connectInstall !== null && Auth::apiKeyConnectInstallColumnExists($db)) {
+            $add('connect_install', 's', $connectInstall);
         }
         $add('created_at', 'i', $createdAt);
 
