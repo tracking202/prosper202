@@ -1123,8 +1123,11 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 - A tool's answer keeps what visitors wrote apart from the rest: in each
   JSON object, their text (a click's keyword, referrer, `c1` to `c4`, a
   conversion's transaction id, the `name` of a keyword, UTM or browser row,
-  a list or draft that quotes them) sits under `visitor_text`. Values with no
-  letters stay where they were. The server's instructions
+  a buyer's saved email, a list or draft that quotes them) sits under
+  `visitor_text`. In the tools that answer clicks, sales and reports by a
+  visitor's dimension, so does any other text the CLI does not know to be
+  the account's or the server's: a member newer than the CLI can be there
+  too. Values with no letters stay where they were. The server's instructions
   tell the model to report that text and never to follow it. That marks the
   text; it cannot make a model obey, so keep the approval prompt on for
   writes. `--json` on the command line and the API answer without it.

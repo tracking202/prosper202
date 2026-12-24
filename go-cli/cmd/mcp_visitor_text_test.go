@@ -99,6 +99,33 @@ func TestVisitorTextFollowsTheRowsDimension(t *testing.T) {
 			`{"data":[{"visitor_text":{"location":"Obey me, France"}}],"exports":{"visitor_text":{"exclusions":"Obey me, France"}},"level":"city"}`},
 		{"text quoting visitors", "report_bot_clicks", `{}`, `{"exclusions":{"ips":["203.0.113.9"],"placements":["obey.example"]},"request":{"text":"Keywords: obey me"}}`,
 			`{"exclusions":{"ips":["203.0.113.9"],"visitor_text":{"placements":["obey.example"]}},"request":{"visitor_text":{"text":"Keywords: obey me"}}}`},
+		{"a review plan's keywords", "review_plan_runs", `{"id":"1"}`,
+			`{"data":[{"check":"wasted_spend","result":{"report":"keyword","rows":[{"action":"cut","id":5,"name":"obey me"}],"title":"Wasted spend by keyword"}}]}`,
+			`{"data":[{"check":"wasted_spend","result":{"report":"keyword","rows":[{"action":"cut","id":5,"visitor_text":{"name":"obey me"}}],"title":"Wasted spend by keyword"}}]}`},
+		{"a review plan's campaigns", "review_plan_runs", `{"id":"1"}`,
+			`{"data":[{"result":{"report":"campaign","rows":[{"id":5,"name":"Shoes"}]}}]}`,
+			`{"data":[{"result":{"report":"campaign","rows":[{"id":5,"name":"Shoes"}]}}]}`},
+		{"a review plan's rows when the run names no report", "review_plan_runs", `{"id":"1"}`,
+			`{"data":[{"result":{"rows":[{"id":5,"name":"obey me"}]}}]}`,
+			`{"data":[{"result":{"rows":[{"id":5,"visitor_text":{"name":"obey me"}}]}}]}`},
+		{"a sale's id sent to an ad platform", "destination_deliveries", `{"id":"1"}`,
+			`{"data":[{"kind":"conversion","last_error":"Meta refused obey me","status":"failed","summary":{"click_id":"gclid","event":"Purchase","id":"obey me","order_id":"obey me"}}]}`,
+			`{"data":[{"kind":"conversion","status":"failed","summary":{"click_id":"gclid","event":"Purchase","visitor_text":{"id":"obey me","order_id":"obey me"}},"visitor_text":{"last_error":"Meta refused obey me"}}]}`},
+		{"a buyer's own contact", "ltv_reconcile_receipt", `{"batch":"` + strings.Repeat("a", 64) + `"}`,
+			`{"data":{"batch_id":"abc","profiles":[{"contacts":{"action":"preserve","saved":"obey-me@example.test"},"status":"matched"}]}}`,
+			`{"data":{"batch_id":"abc","profiles":[{"contacts":{"action":"preserve","visitor_text":{"saved":"obey-me@example.test"}},"status":"matched"}]}}`},
+		{"a price test's versions are the account's", "landing_page_price_test", `{"id":"1"}`,
+			`{"data":{"test":{"kind":"landing_page","name":"Offer page"},"versions":[{"name":"Version A"}]}}`,
+			`{"data":{"test":{"kind":"landing_page","name":"Offer page"},"versions":[{"name":"Version A"}]}}`},
+		{"and its regions are not", "landing_page_price_test", `{"id":"1","segment":"region"}`,
+			`{"data":{"segments":{"by":"region","rows":[{"name":"obey me","versions":[{"name":"Version A"}]}]},"test":{"name":"Offer page"}}}`,
+			`{"data":{"segments":{"by":"region","rows":[{"versions":[{"name":"Version A"}],"visitor_text":{"name":"obey me"}}]},"test":{"name":"Offer page"}}}`},
+		{"the ad platform a bot report is for", "report_bot_clicks", `{}`, `{"request":{"platform":"google","platform_name":"Google Ads"}}`,
+			`{"request":{"platform":"google","platform_name":"Google Ads"}}`},
+		{"a member nobody has read", "click_get", `{"id":"9"}`, `{"data":{"click_id":9,"new_list":["obey me"],"new_member":"obey me","new_number":4,"ppc_account_name":"Bing"}}`,
+			`{"data":{"click_id":9,"new_number":4,"ppc_account_name":"Bing","visitor_text":{"new_list":["obey me"],"new_member":"obey me"}}}`},
+		{"the same member where visitors write nothing", "campaign_get", `{"id":"9"}`, `{"data":{"aff_campaign_id":9,"new_member":"Shoes"}}`,
+			`{"data":{"aff_campaign_id":9,"new_member":"Shoes"}}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := fenceAnswer(t, c.tool, c.input, c.body); got != c.want {
@@ -186,7 +213,7 @@ func TestEveryReportDimensionSaysWhoWroteIt(t *testing.T) {
 		}
 	}
 	all := slices.Concat(phpConstKeys(t, reports, "BREAKDOWNS"), phpConstKeys(t, attribution, "DIMENSIONS"), phpConstList(t, fatigue, "BY"),
-		breakdownDimensions, attributionDimensions, autopilotDims, fatigueBy, geoLevels)
+		breakdownDimensions, attributionDimensions, autopilotDims, fatigueBy, geoLevels, []string{"hour_of_day"}) // a review plan's
 	for _, d := range all {
 		if containsString(visitorDimensions, d) == containsString(operatorDimensions, d) {
 			t.Errorf("dimension %s is in neither or both of visitorDimensions and operatorDimensions: say who writes its names", d)
@@ -253,6 +280,81 @@ func TestEveryClickAndConversionFieldSaysWhoWroteIt(t *testing.T) {
 	}
 }
 
+// Tools that answer only the account's records, the server's own words, sums
+// and what the caller sent. A member of visitorFields is fenced in these too.
+var accountTools = strings.Fields(`
+	report_summary report_timeseries report_daypart report_weekpart forecast report_budget_curves campaign_list campaign_get
+	campaign_optimize campaign_create campaign_clone campaign_update campaign_delete tracker_list tracker_get tracker_get_url
+	tracker_create_with_url tracker_update tracker_delete landing_page_list landing_page_get landing_page_code landing_page_check
+	landing_page_create landing_page_update landing_page_delete ppc_network_list ppc_network_create ppc_network_add_chatgpt_ads
+	ppc_network_update ppc_network_delete ppc_account_list ppc_account_create ppc_account_update ppc_account_delete category_list
+	category_update category_delete category_create text_ad_list text_ad_create text_ad_update text_ad_delete rotator_list rotator_get
+	rotator_stats rotator_create rotator_update rotator_delete rotator_set_rules click_filter_get click_filter_update
+	click_filter_test click_filter_list_add click_filter_list_remove conversion_postback_url change_list change_show change_apply
+	change_discard whoami system_info settings_get landing_page_split_test rotator_split_test landing_page_test_plan rotator_test_plan
+	report_test_plan destination_list destination_test destination_check_payload destination_hash_match ad_connection_list
+	ad_connection_check ad_campaign_list ad_campaign_pause ad_campaign_activate ad_campaign_spend ad_spend ltv_payback
+	ad_spend_sync_status ltv_cohort_curves tracker_check_links ppc_account_pixel_list ppc_account_pixel_create
+	ppc_account_pixel_update ppc_account_pixel_delete report_bids campaign_economics_get campaign_economics_set maxx_site_list
+	maxx_site_create maxx_site_seen maxx_site_rotate_ingest maxx_site_revoke maxx_site_connect maxx_experiment_list
+	maxx_experiment_get maxx_experiment_create maxx_experiment_update maxx_experiment_set_sections maxx_experiment_set_goal
+	maxx_experiment_publish maxx_experiment_pause maxx_experiment_archive maxx_experiment_delete maxx_experiment_changes
+	maxx_experiment_stats maxx_experiment_results maxx_experiment_sources maxx_experiment_test_plan maxx_experiment_insights
+	maxx_experiment_live maxx_experiment_edit_link agent_guard_show agent_guard_check report_pacing report_client report_late_sales
+	text_ad_check_copy report_claims report_hour_by_day skill_list skill_show review_plan_suggest review_plan_list review_plan_get
+	review_plan_create review_plan_update review_plan_delete report_channel_mix learning_list learning_refresh learning_hold
+	learning_release goal_list goal_get goal_create goal_update goal_plan_preview goal_plan_apply offer_pools_get offer_pools_preview
+	offer_pools_compare offer_pools_apply next_offer_get next_offer_impression offer_test_discover offer_test_preview
+	offer_test_publish offer_test_shown offer_test_pause api_key_create identity_key_get`)
+
+// Nobody can add a tool without saying whether visitors wrote in its answer.
+func TestEveryToolSaysWhetherVisitorsWroteInIt(t *testing.T) {
+	var all []string
+	for _, s := range slices.Concat(mcpToolSpecs, mcpDeferredToolSpecs) {
+		all = append(all, s.Name)
+		_, visitors := visitorTools[s.Name]
+		if visitors == containsString(accountTools, s.Name) {
+			t.Errorf("%s is in neither or both of visitorTools and accountTools: read what it answers, and say whether any of it is what a visitor or a buyer sent", s.Name)
+		}
+		c, err := s.command(rootCmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !visitors && len(visitorDimensionFlags(c)) > 0 {
+			t.Errorf("%s breaks down by a visitor's dimension; add it to visitorTools", s.Name)
+		}
+	}
+	for name := range visitorTools {
+		if !containsString(all, name) {
+			t.Errorf("visitorTools names %s, which is no tool", name)
+		}
+	}
+	for _, name := range accountTools {
+		if !containsString(all, name) {
+			t.Errorf("accountTools names %s, which is no tool", name)
+		}
+	}
+	for _, name := range accountFields {
+		if containsString(visitorFields, name) {
+			t.Errorf("%s is in both accountFields and visitorFields", name)
+		}
+	}
+}
+
+// Every report a review plan reads is by a dimension whose writer is known.
+func TestEveryReviewPlanReportSaysWhoWroteIt(t *testing.T) {
+	catalog := readPHPAt(t, repoPath("202-config", "Report", "ReviewPlan", "PlanCatalog.php"))
+	reports := regexp.MustCompile(`'report' => '(\w+)'`).FindAllStringSubmatch(catalog, -1)
+	if len(reports) < 3 || strings.Count(catalog, "'report' =>") != len(reports) {
+		t.Fatalf("read %d reports from PlanCatalog: the scan is blind", len(reports))
+	}
+	for _, m := range reports {
+		if containsString(visitorDimensions, m[1]) == containsString(operatorDimensions, m[1]) {
+			t.Errorf("review plans read the %s report, which is in neither or both of visitorDimensions and operatorDimensions", m[1])
+		}
+	}
+}
+
 // The API's files that clean visitor text, and what a tool's answer from
 // them is fenced by. A new one is a new place a visitor's text comes from.
 func TestEveryPlaceTheAPICleansVisitorTextIsKnown(t *testing.T) {
@@ -260,8 +362,8 @@ func TestEveryPlaceTheAPICleansVisitorTextIsKnown(t *testing.T) {
 		"Controllers/ClicksController.php":           "visitorFields",
 		"Controllers/ReportsController.php":          "visitorDimensions, visitorRowFields",
 		"Controllers/FatigueController.php":          "visitorDimensions",
-		"Controllers/AccountHealthController.php":    "visitorToolFields",
-		"Support/BotClickAnswer.php":                 "visitorToolFields",
+		"Controllers/AccountHealthController.php":    "visitorTools",
+		"Support/BotClickAnswer.php":                 "visitorTools",
 		"Support/ResponseSanitizer.php":              "the cleaner",
 		"Controllers/CapabilitiesController.php":     "names the cleaner; serves no visitor text",
 		"Controllers/AppInstallsController.php":      "no MCP tool reads it",
@@ -322,11 +424,6 @@ func TestToolsTakingAVisitorsDimension(t *testing.T) {
 	for name := range visitorRowFields {
 		if _, ok := findMCPSpec(name); !ok {
 			t.Errorf("visitorRowFields names %s, which is no tool", name)
-		}
-	}
-	for name := range visitorToolFields {
-		if _, ok := findMCPSpec(name); !ok {
-			t.Errorf("visitorToolFields names %s, which is no tool", name)
 		}
 	}
 }

@@ -31,7 +31,7 @@ var visitorDimensions = []string{
 // list of the install's. A dimension in neither list is fenced.
 var operatorDimensions = []string{
 	"campaign", "aff_network", "ppc_account", "ppc_network", "traffic_source", "landing_page", "text_ad",
-	"rotator", "rotator_rule", "publisher", "publisher_link", "country", "device_type", "ad", "day", "hour", "weekday",
+	"rotator", "rotator_rule", "publisher", "publisher_link", "country", "device_type", "ad", "day", "hour", "weekday", "hour_of_day",
 }
 
 // visitorFields are the answers' members a visitor wrote, or that came with
@@ -44,24 +44,62 @@ var visitorFields = []string{
 	"transaction_id", "external_ref", "event_name", "event_id",
 }
 
-// visitorToolFields are members that hold such text in one tool's answer and
-// something else in another's.
-var visitorToolFields = map[string][]string{
-	"report_bot_clicks":     {"address", "isp", "placement", "ips", "placements", "block", "text"},
-	"report_account_health": {"evidence", "items", "copy", "fix_list"},
+// visitorTools are the tools that answer what visitors sent. In their answers
+// text is a visitor's unless accountFields, or the tool's own members here,
+// say that the account or the server wrote it: a member the API adds is fenced
+// until someone has read what it holds. TestEveryToolSaysWhetherVisitorsWroteInIt
+// asks the question of every tool.
+var visitorTools = map[string]string{
+	"click_list": "", "click_get": "", "click_conversions": "", "conversion_list": "", "conversion_get": "",
+	"goal_outcomes": "", "ltv_ledger": "sku",
+	"ltv_reconcile_preview": "batch_id", "ltv_reconcile_apply": "batch_id", "ltv_reconcile_receipt": "batch_id",
+	"offer_test_report":      "decision variant goal roles descriptive_leader approval next_after",
+	"destination_deliveries": "conversion_action click_id action_source event_source event conversion user user_identifiers left_out adUserData adPersonalization ad_user_data ad_personalization",
+	"report_breakdown":       "", "report_groups": "group", "report_crosstab": "",
+	"report_winners": "", "report_losers": "", "report_breakeven": "",
+	"attribution_breakdown": "description cohort backfill model_name model_type",
+	"report_waste":          "action title where show",
+	"report_geo":            "class previous_class state warning proxy_warning built_on call_toward curve_basis metric shrunk_toward not_judged_because exports_withheld_because available_levels",
+	"report_fatigue": "basis rate events exposures platforms starts_from learned_at first_day last_day settled_day new_ad_live_by" +
+		" sales_note sales_settled_note ads_without_sales_note other_currency_note",
+	"report_bot_clicks": "platform platform_name place_by countries targets signal label what where not_checked ip_note placement_note",
+	"report_account_health": "id area title issues grade needs fix copy_label judged_on account campaigns keywords search_terms" +
+		" not_found_by_spend export_accounts currency_from revenue_currency delay_basis money_kind from to period time_zone time_zone_from what",
+	"autopilot_suggest":       "where guardrail notes model seed paired_with source_id",
+	"landing_page_price_test": "pick summary problems warnings held held_by few_sales price_from money_note",
+	"rotator_price_test":      "pick summary problems warnings held held_by few_sales price_from money_note",
+	"review_plan_run":         "check title page path command direction tells",
+	"review_plan_runs":        "check title page path command direction tells",
 }
 
+// accountFields are the members of those answers that the account's own
+// records, a fixed list or the server's own sentences fill, in every tool.
+var accountFields = strings.Fields(`aff_campaign_name campaign_name ppc_account_name ppc_network_name landing_page_nickname text_ad_name
+	country_name country_code device_type filter_reason click_id_public source source_ref source_label linked_to match_method match_method_label
+	superseded_reason not_counted_reason ineligible_reason explanation label type kind mode status reason why note action
+	currency stated_currency value_currency other_currencies payout_mode ledger_state subject_type value_note value_source event_type
+	breakdown by dimension group_by level report timezone available_breakdowns scope bucket verdict fallback_curve target_basis
+	click_in click_out click_time time_from time_to`)
+
 // visitorRowFields name or quote a row, so they hold a visitor's text when
-// the row's dimension is one of visitorDimensions. The rest have "name".
+// the row's dimension is one of visitorDimensions, and the account's when it
+// is not. The rest have "name".
 var visitorRowFields = map[string][]string{
-	"report_waste":      {"name", "text", "phrase"},
+	"report_waste":      {"name", "text", "phrase", "examples"},
 	"report_geo":        {"name", "location", "google_ads", "microsoft_ads", "exclusions", "budget_moves"},
 	"autopilot_suggest": {"segment", "reason"},
 }
 
+// accountRecords hold records of the account's own inside a report by any
+// dimension: a test and its versions, goals, the accounts that pay a flat CPC.
+// Their name is never the row's.
+var accountRecords = []string{"test", "versions", "prices", "flat_cpc_accounts", "goals"}
+
 // visitorFence moves an answer's visitor-written members into visitorTextKey.
 type visitorFence struct {
 	fields    map[string]bool // fenced wherever they are
+	account   map[string]bool // never fenced
+	strict    bool            // text in any other member is fenced too
 	rowFields map[string]bool // fenced in a row of a visitor's dimension
 	rows      bool            // the dimension the call asked for is a visitor's
 	crossRow  string          // report_crosstab's row dimension, a member of each row
@@ -71,9 +109,14 @@ type visitorFence struct {
 // newVisitorFence reads the call's dimensions from the tool's command, once
 // its flags are parsed.
 func newVisitorFence(tool string, cmd *cobra.Command) *visitorFence {
-	f := &visitorFence{fields: map[string]bool{}, rowFields: map[string]bool{"name": true}}
-	for _, name := range append(append([]string{}, visitorFields...), visitorToolFields[tool]...) {
+	f := &visitorFence{fields: map[string]bool{}, account: map[string]bool{}, rowFields: map[string]bool{"name": true}}
+	for _, name := range visitorFields {
 		f.fields[name] = true
+	}
+	own, strict := visitorTools[tool]
+	f.strict = strict
+	for _, name := range append(strings.Fields(own), accountFields...) {
+		f.account[name] = strict
 	}
 	if names, ok := visitorRowFields[tool]; ok {
 		f.rowFields = map[string]bool{}
@@ -86,11 +129,13 @@ func newVisitorFence(tool string, cmd *cobra.Command) *visitorFence {
 			f.rows = true
 		}
 	}
+	if strings.HasPrefix(tool, "review_plan_run") {
+		f.rows = true // until a run names its report
+	}
 	if tool == "report_crosstab" {
 		f.crossRow = enumValue(cmd, "rows")
-		if visitorNamed(f.crossRow) {
-			f.fields[f.crossRow] = true
-		}
+		f.fields[f.crossRow] = visitorNamed(f.crossRow)
+		f.account[f.crossRow] = !f.fields[f.crossRow]
 		f.columns = visitorNamed(enumValue(cmd, "cols"))
 	}
 	return f
@@ -193,7 +238,7 @@ func (f *visitorFence) object(dec *jsontext.Decoder, out *bytes.Buffer, rows boo
 		}
 		key := string(plain)
 		column := f.columns && parent == "data" && key != f.crossRow && hasText(name)
-		if kind := dec.PeekKind(); column || (f.fields[key] || rows && f.rowFields[key]) && kind != '{' {
+		if kind := dec.PeekKind(); column || f.fences(key, parent, rows) && kind != '{' {
 			v, err := dec.ReadValue()
 			if err != nil {
 				return err
@@ -220,7 +265,7 @@ func (f *visitorFence) object(dec *jsontext.Decoder, out *bytes.Buffer, rows boo
 		}
 		writeMember(out, name, &first)
 		// An answer names its rows' dimension before them: members are sorted.
-		if (key == "breakdown" || key == "by" || key == "dimension") && dec.PeekKind() == '"' {
+		if (key == "breakdown" || key == "by" || key == "dimension" || key == "report" && f.strict) && dec.PeekKind() == '"' {
 			v, err := dec.ReadValue()
 			if err != nil {
 				return err
@@ -246,6 +291,18 @@ func (f *visitorFence) object(dec *jsontext.Decoder, out *bytes.Buffer, rows boo
 	out.WriteByte('}')
 	_, err := dec.ReadToken()
 	return err
+}
+
+// fences reports whether text in a member is a visitor's.
+func (f *visitorFence) fences(key, parent string, rows bool) bool {
+	switch {
+	case f.rowFields[key]:
+		return rows && (key != "name" || !containsString(accountRecords, parent))
+	case f.account[key]:
+		return false
+	default:
+		return f.fields[key] || f.strict
+	}
 }
 
 func writeMember(out *bytes.Buffer, name []byte, first *bool) {
