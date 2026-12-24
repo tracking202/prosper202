@@ -45,6 +45,8 @@ final class AiConnect
         'maxx',
         // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
         'agent-guard',
+        // What needs attention (GET /dashboard/attention): the alerts, the postback problems, the losing campaigns.
+        'dashboard',
     ];
     public const WRITE_AREAS = [
         'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts', 'aff-networks', 'text-ads', 'rotators',
@@ -69,9 +71,7 @@ final class AiConnect
     public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
 
     /**
-     * Preselected on the approval page unless the link asks for more, when nothing is. Read only, until proposals can be
-     * applied from a web page: today only `p202 change apply` and the API
-     * can, so "propose" would strand a person without the CLI.
+     * Preselected on the approval page unless the link asks for more, when nothing is: the least of the three.
      */
     public const DEFAULT_ACCESS = 'read';
 
@@ -423,13 +423,21 @@ final class AiConnect
 
     public const WATCHER_TOKEN_INFO = 'p202-mcp watchers v1';
 
-    /** Records an approval and returns its one-time code. */
+    /** The longest install address the MCP server accepts, and connect_install holds. */
+    public const INSTALL_MAX = 255;
+
+    /**
+     * Records an approval and returns its one-time code. $install is this
+     * install as the approving person's browser reached it; the connection's
+     * key keeps it (LicenceProof).
+     */
     public static function approve(
         ServerStateStore $store,
         int $userId,
         string $scope,
         string $challenge,
-        string $clientName
+        string $clientName,
+        string $install
     ): string {
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $store->issueConnectCode(hash('sha256', $code), [
@@ -437,6 +445,7 @@ final class AiConnect
             'scope' => $scope,
             'code_challenge' => $challenge,
             'client_name' => $clientName,
+            'install' => $install,
         ], self::CODE_TTL);
         return $code;
     }
@@ -533,6 +542,7 @@ final class AiConnect
             // Probed now too, so the key's insert (ApiKeyStore) asks nothing new.
             Auth::apiKeyHashColumnExists($db);
             Auth::apiKeyScopeColumnExists($db);
+            Auth::apiKeyConnectInstallColumnExists($db);
         } catch (AuthException $e) {
             return $refuse(500, 'server_error', 'The install could not read its API key table.' . $again);
         }
@@ -580,10 +590,14 @@ final class AiConnect
         $licenceKey = CapabilitiesController::licenceKeyFor($db, $userId);
 
         $label = self::label((string) $grant['client_name']);
+        // An approval given before 1.9.81's files landed has no address, and
+        // one longer than INSTALL_MAX can never be asked about.
+        $install = $grant['install'] ?? null;
+        $install = is_string($install) && strlen($install) <= self::INSTALL_MAX ? $install : null;
         $apiKey = bin2hex(random_bytes(32));
         try {
             // Stored hashed, with the watcher token its label calls for.
-            \Prosper202\User\ApiKeyStore::insert($db, $userId, $apiKey, $scope, $withLabel ? $label : null, time());
+            \Prosper202\User\ApiKeyStore::insert($db, $userId, $apiKey, $scope, $withLabel ? $label : null, time(), $install);
         } catch (QueryException $e) {
             error_log('p202: AI connect: ' . $e->getMessage());
             return $refuse(500, 'server_error', 'The key could not be created; nothing was connected.' . $again);

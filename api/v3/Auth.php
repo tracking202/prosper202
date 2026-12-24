@@ -263,6 +263,8 @@ final readonly class Auth
         'sync',
         'staged-changes',
         'agent-guard',
+        'setup',
+        'dashboard',
     ];
 
     /**
@@ -740,6 +742,21 @@ final readonly class Auth
         $cache ??= new \WeakMap();
         if (!isset($cache[$db])) {
             $cache[$db] = self::probeApiKeyColumn($db, "SHOW COLUMNS FROM 202_api_keys LIKE 'ends_at'");
+        }
+        return $cache[$db];
+    }
+
+    /**
+     * Whether 202_api_keys has connect_install, the address an AI connection
+     * was approved at (1.9.81). Cached and failing as
+     * apiKeyLabelColumnExists() does.
+     */
+    public static function apiKeyConnectInstallColumnExists(\mysqli $db): bool
+    {
+        static $cache = null;
+        $cache ??= new \WeakMap();
+        if (!isset($cache[$db])) {
+            $cache[$db] = self::probeApiKeyColumn($db, "SHOW COLUMNS FROM 202_api_keys LIKE 'connect_install'");
         }
         return $cache[$db];
     }

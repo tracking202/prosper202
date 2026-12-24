@@ -191,6 +191,7 @@ class LtvController
                 $this->ltv->breakdown($this->query($params), $by, PageRows::fetchLimit($limit), $offset),
                 $limit
             );
+            $spendLedger = $this->ltv->spendLedger($this->accountTimezone());
 
             return [
                 'data' => $rows,
@@ -198,7 +199,7 @@ class LtvController
                 'truncated' => $truncated,
                 'limit' => $limit,
                 'offset' => $offset,
-            ];
+            ] + ($spendLedger === null ? [] : ['spend_ledger' => $spendLedger]);
         });
     }
 
@@ -773,6 +774,62 @@ class LtvController
         )]);
     }
 
+    private function referenceRepair(): \Prosper202\Ltv\RevenueReferenceRepair
+    {
+        return new \Prosper202\Ltv\RevenueReferenceRepair($this->conn, $this->userId);
+    }
+
+    /** Ledger events recorded without a transaction_id, and money sent back without its payment. */
+    public function missingReferences(array $params): array
+    {
+        self::refuseUnknownParams($params, ['after', 'limit', 'customer_id', 'source']);
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $customer = array_key_exists('customer_id', $params)
+            ? QueryInt::required($params, 'customer_id', 1, PHP_INT_MAX, 'an LTV customer id (see `p202 ltv customers`)')
+            : null;
+        $source = self::choices($params, ['source' => ['conversion', 'subscription', 'api', 'import']])['source'];
+        if ($customer !== null) {
+            $this->requireCustomer($customer);
+        }
+
+        return $this->wrap(fn (): array => ['data' => $this->referenceRepair()->missing($after, $limit, $customer, $source)]);
+    }
+
+    public function revenueReferences(int $eventId, array $params = []): array
+    {
+        self::refuseUnknownParams($params, []);
+
+        return $this->wrap(fn (): array => ['data' => $this->referenceRepair()->show($eventId)]);
+    }
+
+    /**
+     * Fill an event's empty transaction_id or external_ref. The body states
+     * the event as it was read, and nothing is written when it differs.
+     */
+    public function fillReferences(int $eventId, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, [
+            ...\Prosper202\Ltv\RevenueReferenceRepair::VERIFIED, 'transaction_id', 'external_ref', 'reason',
+        ], 'a reference repair');
+        $errors = LtvBody::revenueReferences($payload) + LtvBody::referenceRepair($payload);
+        PayloadKeys::refuse($errors);
+        $references = array_filter(
+            ['transaction_id' => $payload['transaction_id'] ?? null, 'external_ref' => $payload['external_ref'] ?? null],
+            static fn (mixed $value): bool => $value !== null
+        );
+        $stated = array_intersect_key($payload, array_flip(\Prosper202\Ltv\RevenueReferenceRepair::VERIFIED));
+        $stated['idempotency_key'] = isset($payload['idempotency_key']) ? (string) $payload['idempotency_key'] : null;
+
+        return $this->wrap(fn (): array => ['data' => ['dry_run' => $dryRun] + $this->referenceRepair()->fill(
+            $eventId,
+            $stated,
+            array_map(strval(...), $references),
+            trim((string) $payload['reason']),
+            $dryRun
+        )]);
+    }
+
     // ── Inbound integration writes ───────────────────────────────────
 
     /**
@@ -962,17 +1019,9 @@ class LtvController
                 };
 
                 // The import lookup can lock a gap and deadlock with another
-                // delivery's insert. Retry the whole transaction once so both
-                // idempotency checks run again; a lock wait timeout is not
-                // retried (#34).
-                try {
-                    $result = $this->conn->transaction($write);
-                } catch (\Throwable $e) {
-                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
-                        throw $e;
-                    }
-                    $result = $this->conn->transaction($write);
-                }
+                // delivery's insert. The whole transaction runs again, so both
+                // idempotency checks do; a lock wait timeout is not retried (#34).
+                $result = Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.

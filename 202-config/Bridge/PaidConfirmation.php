@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\ConsentRefusal;
+use Prosper202\Integrations\Registry;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\PaymentNotification\ProviderReceipt;
 use Prosper202\PaymentNotification\ProviderReceiptConflict;
@@ -104,7 +105,7 @@ final class PaidConfirmation
     {
         $sources = $confirmed
             ? "'postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel'"
-            : "'clickbank','paykickstart','jvzoo','shopify','zaxaa','goal'";
+            : "'" . implode("','", [...array_keys(Registry::inbound()), 'goal']) . "'";
         $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
                 c.conv_time, c.click_time, c.maxx_paid_confirmed, c.consent_withheld, c.currency_basis, c.stated_amount, c.stated_currency
             FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?

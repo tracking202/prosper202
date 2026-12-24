@@ -56,6 +56,7 @@ p202 commands --brief             # every command on one line, with the UI page 
 p202 search breakdown by browser   # rank commands for a task (offline)
 p202 commands                      # the whole command tree, indented
 p202 commands --json               # every command and flag, with allowed values
+p202 commands --json report losers # and what that report prints (output_fields)
 ```
 
 `p202 commands --brief` is the catalog to read when choosing a command: each command
@@ -70,25 +71,27 @@ web UI page that does the same ("Spy") and the words people use for it ("realtim
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
 undo/revert, link/url, create/add/new/set up, delete/remove/get rid), the web UI's
-"redirector" reads as `rotator`, a query that asks for a new thing ("create a", "make a", "I need
-a") gets the command that makes it first, and "per"/"by" ask for a breakdown. Misspellings are not
+"redirector" reads as `rotator`, a command's own words and nothing more
+find it, in any order or opening with another word for the verb ("remove a goal" is `goal delete`),
+one sentence that asks for a new thing by its name, alone or with "for", "with" or "that" next
+("create a campaign for ...", "I need a goal"), finds the one command ending in `create` that makes it (a tracker has two), and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
 JSON: it matched under three quarters of your words, it deletes something your words do not
-ask to delete, or it removes or renames something else than you asked); `--quiet` prints the first path
+ask to delete, or it removes, renames, replaces or undoes something else than you asked); `--quiet` prints the first path
 alone, and only for a confident match with no unknown word whose first result scores at
-least 1.25 times the next (or whose words are a page's or a task's own name); otherwise it
+least 1.25 times the next (or whose words are a page's, a task's or a command's own, or ask for a new thing); otherwise it
 exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
 
 `p202 commands [command...]` lists the tree, or one subtree (`p202 commands report`).
 With `--json` each command carries its flags' name, shorthand, type, default, usage,
-`required`, and for fixed-set flags `allowed_values` and `value_aliases`. Global flags
-appear once. `--ndjson` prints one command per line and `--quiet` prints paths only;
+`required`, `aliases` when the parser takes other names for it, and for fixed-set flags
+`allowed_values` and `value_aliases`. Global flags appear once. `--ndjson` prints one command per line and `--quiet` prints paths only;
 `--brief` is the one-line-per-command catalog above.
 
 Every flag that takes a fixed set of values lists the set in `--help`. A value outside
@@ -284,7 +287,7 @@ p202 campaign list --aff-network-id 5
 | `--resolve-names` | Resolve foreign key IDs to human-readable names |
 | Entity-specific filter flags (for example `--aff-network-id`) | Filter by related entity |
 
-When the response contains more rows than shown, a truncation warning appears on stderr: `Warning: Showing N of M results. Use --all to fetch all.` This warning is suppressed in `--json` mode.
+When the response contains more rows than shown, a truncation warning appears on stderr: `Warning: Showing N of M results. Use --all to fetch all.` A command without `--all` names the next `--offset` instead. This warning is suppressed in `--json` mode.
 
 `--resolve-names` adds companion fields (for example `campaign_name`) without removing original ID fields. If a lookup fails, the fallback value is `id:<n>`.
 
@@ -351,6 +354,34 @@ Bulk delete (`--ids`) processes each ID individually and reports a summary. If a
 | `--identity-signals` | No | Link this campaign's clicks into multi-touch journeys (1, default) or not (0) |
 | `--app-registration-id` | No | The Android app registration the campaign's store links install (0 unlinks) |
 | `--attribution-model-id` | No | The attribution model its conversions are credited with, overriding the account default (`p202 attribution model list`; 0 returns it to the default) |
+
+Create a campaign with everything its link needs, in one request (`POST /campaigns/setup`,
+servers from 1.9.82):
+
+```bash
+p202 campaign setup --aff-network-id 3 --ppc-account-id 7 \
+  --aff-campaign-name "Offer" --aff-campaign-url "https://offer.example/?s=[[subid]]" --aff-campaign-payout 12 \
+  --landing-page-nickname "Page A" --landing-page-url https://lp.example/a \
+  --click-cpc 0.25 --dry-run
+```
+
+Each part is the id of one there is or a new one's fields, never both: `--aff-network-id` or
+`--aff-network-name`; `--ppc-account-id`, or `--ppc-account-name` with `--ppc-network-id` or
+`--ppc-network-name`;
+`--aff-campaign-id` or the three campaign flags; `--landing-page-id` or the two landing page flags.
+Only the campaign is required, and a new one needs its category. If any part is refused or fails,
+nothing is created. The answer's `link.direct_url` is the tracking link.
+
+Start from an ad platform and a network to have their values filled in:
+
+```bash
+p202 campaign templates
+p202 campaign setup --source-template taboola --network-template clickbank \
+  --aff-campaign-name "Offer" --aff-campaign-url "https://hop.clickbank.net/?affiliate=me&vendor=them" --aff-campaign-payout 40
+```
+
+This makes the traffic source with the platform's tokens, an account on it and the category, or uses
+the ones of that name you have, and prints the tracking link and the postback URL to give the network.
 
 Campaign utility subcommand:
 
@@ -481,6 +512,18 @@ warns and asks first (`--force` skips the question). Tokens are sent as `p202che
 
 Like `p202 rotator check`, it exits 5 (`partial_failure`) when any row's `status` is not `ok`, with
 every row still on stdout. Exit 0 means every URL in scope passed.
+
+Every campaign with its figures for a period, the ones with no clicks included, in one request
+(`GET /campaigns/overview`, servers from 1.9.82):
+
+```bash
+p202 campaign overview --period last7 --sort total_net
+p202 campaign overview --search spring --show real
+```
+
+`--period` defaults to `last30`. A figure sorts highest first and a campaign field lowest first unless
+`--sort-dir` says otherwise. `--search` and `--aff-network-id` choose the campaigns; `--limit` (500 at
+most) and `--offset` page. It needs a key with read scope on `campaigns` and `reports`.
 
 Put each campaign's recent traffic next to its URLs:
 
@@ -816,7 +859,7 @@ p202 conversion list --all
 | `--time-from`   |         | Start: unix seconds, a date (`2026-10-01`, account timezone) or a time with offset |
 | `--time-to`     |         | End, inclusive: the same forms |
 | `--click-id`    |         | Only this click's conversions |
-| `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
+| `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
 | `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown` |
 | `--goal`        |         | Only this goal's outcomes (every version) |
 | `--all`         | false   | Fetch all rows across pages |
@@ -874,6 +917,26 @@ default) or the signing secret; the old one keeps working for
 `--grace-hours` (0 stops it at once). `conversion simulate` sends the token
 with its postback, or signs it when the account accepts only signed ones.
 
+### Saved postbacks: one per network
+
+```bash
+p202 conversion saved-postback create --name "MaxBounty"
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}' --amount '{payout}'
+p202 conversion saved-postback rotate 3 --grace-hours 0
+p202 conversion saved-postback apply-mode --dry-run
+```
+
+A saved postback has an id its URLs carry (`p202_postback`) and its own mode,
+token and signing secret, so one network's can be required, replaced or
+stopped without touching the others. A request naming one is checked against
+that one alone, and a deleted or unknown id is refused. Without `--mode` a new
+one takes the account's mode; `--mode account` makes one take it again.
+`apply-mode` puts the account's mode on every one not set individually and
+lists the ones it leaves alone; name those with `--override-ids` to change
+them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
+`conversion inbound-log --postback-id 3` lists the requests that named it. See
+the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
+
 ### Inbound log: postbacks, pixels and payment notifications received
 
 ```bash
@@ -884,7 +947,7 @@ p202 conversion inbound-log record 4812
 ```
 
 Every request the postback (`pb`, `gpb`), pixel (`px`, `gpx`, `upx`) and
-payment notification (`clickbank`, `jvzoo`, `paykickstart`) endpoints
+payment notification endpoints (`--help` lists `--endpoint`'s values)
 answered, newest first: the HTTP status the sender got, the outcome
 (`recorded`, `duplicate`, `unknown_click`, `unverified`, `no_click`, ...)
 and why. `--outcome refused` lists only the requests that recorded
@@ -1291,6 +1354,8 @@ All report commands (`report summary|breakdown|timeseries|daypart|weekpart|cross
 | `--ip`              | One IPv4 or IPv6 address, exactly |
 | `--referer`         | Referring URL contains this text (case-insensitive) |
 | `--publisher-id`    | Clicks a publisher link credited to this publisher (the id of a `--breakdown publisher` row), or `none` for clicks on no publisher link |
+| `--agent-id`        | Clicks from this AI agent (the id of a `--breakdown agent` row), or `none` for clicks from no AI agent |
+| `--agent-kind`      | Clicks from AI agents of a kind: `person` (acting for a person), `crawler`, `unknown`; several separated by commas |
 
 A filter the server does not know, or a malformed value (`--ip 999.1.1.1`), is a
 validation error naming it; `--show`, `--method-of-promotion` and `--period` are
@@ -1384,9 +1449,11 @@ p202 report groups --by ppc_network,campaign,keyword --period last7   # the Grou
 | `-o, --offset`     | 0             | Pagination offset          |
 | `--goals`          |               | Goal ids in funnel order, comma separated (up to 10): each row's goal funnel |
 
-**Breakdown dimensions:** campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer (the referring domain), referer_url (the whole URL), device_type (Desktop/Mobile/Tablet/Bot), c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, publisher (the publisher a publisher link credited the click to), publisher_link (the link such a click came on, by its t202id) (aliases: lp, source, network, offer, geo, referrer, referrer_url, rule). The server advertises its own list as `features.report_breakdowns` in `/capabilities`; a value missing from the CLI's list is sent when the server lists it.
+**Breakdown dimensions:** campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer (the referring domain), referer_url (the whole URL), device_type (Desktop/Mobile/Tablet/Bot), c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, rotator_rule_redirect, publisher (the publisher a publisher link credited the click to), publisher_link (the link such a click came on, by its t202id), agent (the AI agent a click came from), agent_kind (person, crawler or unknown), agent_proof (declared or verified), goal, match_method, transaction, or var:<parameter> for a traffic source's custom variable (var:ad_id, spelled as its URL parameter; the answer's `available_variables` lists yours) (aliases: lp, source, network, offer, geo, referrer, referrer_url, rule). The server advertises its own list as `features.report_breakdowns` in `/capabilities`; a value missing from the CLI's list is sent when the server lists it.
 
-A row is one stored value; clicks with no value for the dimension (no referer, no c1, no rotator rule) are in `report summary` only. A rotator's default is not a rule: `p202 rotator stats <id>` shows it.
+goal (the goal, or the source of a conversion no goal recorded), match_method and transaction split a click by its conversions, as the Group Overview's levels do: a row's income is its own conversions', and the click, its lead and its cost are counted once, in the row of its latest conversion. They need a key that may read conversions, and `report waste`, `losers`, `winners` and `breakeven` refuse them.
+
+A row is one stored value; clicks with no value for the dimension (no referer, no c1, no rotator rule, no conversion) are in `report summary` only. A rotator's default is not a rule: `p202 rotator stats <id>` shows it.
 
 **Sort columns:** total_clicks, total_click_throughs, total_leads, total_income, total_cost, total_net, epc, avg_cpc, conv_rate, roi, cpa (aliases: clicks, conversions, revenue, profit, cost, …). An unknown sort is refused by name; older servers ranked it by clicks.
 
@@ -1974,7 +2041,7 @@ p202 user apikey delete 1 <old-key>   # End the old key now
 
 The full API key is displayed only once at creation time. Store it securely.
 
-`rotate` creates a replacement key and can optionally delete the old key and update local CLI config.
+`rotate` prints the replacement key (`--quiet` prints it alone); `--update-config` also saves it to the CLI's profile when that holds the old key. If a step after the replacement fails, such as saving the config, the new key is still printed, with `config_updated: false` and `error`, and the command exits 5.
 
 ### Identity linking key
 
@@ -2016,9 +2083,12 @@ request. A free-text flag given `""` clears it.
 | `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address (a guess, `same_ip`); `0`: none. New accounts start at `0` |
 | `--user-pref-click-id-params` | The postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`): read when a global postback's SubID is empty or unfilled, and matched among your clicks (`ad_click_id`). `""` for none |
 | `--user-pref-time-predefined`, `--user-pref-limit`, `--user-cpc-or-cpv`, `--chart-time-range` | report and chart defaults |
-| `--user-slack-incoming-webhook`, `--ipqs-api-key`, `--cb-key`, `--zaxaa-api-signature`, `--jvzoo-ipn-secret-key` | Integrations (a value here stays in shell history) |
-| `--paykickstart-ipn-secret-keys` | PayKickstart's IPN secret keys, one for each PayKickstart campaign, separated by commas. The list replaces every stored key, so send them all; `""` removes them. `user prefs get` shows only whether any is stored (`{"stored": true}`) and `system integrations` how many, never the keys |
+| `--cb-key`, `--ipqs-api-key`, `--jvzoo-ipn-secret-key`, `--paykickstart-ipn-secret-keys`, `--shopify-webhook-secret`, `--user-slack-incoming-webhook`, `--zaxaa-api-signature` | Integrations: each one's secret (a value here stays in shell history) |
 | `--user-ltv-customer-cparam`, `--user-ltv-personalization-fields`, `--user-ltv-score-weights`, `--user-ltv-rec-fatigue` | LTV › Settings |
+
+`--paykickstart-ipn-secret-keys` takes one key for each PayKickstart campaign,
+separated by commas. The list replaces every stored key, so send them all;
+`system integrations` shows how many are stored.
 
 An integration secret is never read back: `prefs get` (and the answer `prefs update`
 prints) shows each one as `cb_key: (stored)` or `(not stored)`, and as
@@ -2137,7 +2207,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `autocron …`, `host-survey …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 
@@ -2159,12 +2229,12 @@ p202 system info                    # versions (and database_upgrade_needed), PH
 p202 system login-log --limit 100   # sign-in attempts: user name, time, IP, status (default 50)
 p202 system login-log --status not_completed  # right password, but a database failure stopped the
                                     # sign-in (the throttle counts failed attempts alone)
-p202 system integrations --wide     # the INS/IPN/ZPN URLs to paste into ClickBank, JVZoo,
-                                    # Zaxaa, PayKickstart; secret_stored, never the secret
+p202 system integrations --wide     # the notification URLs to paste into each provider;
+                                    # secret_stored, never the secret
 p202 system integrations --json     # also held_notifications: sales held because they state
                                     # another currency than the account counts in
 p202 system integrations record-held shopify   # record the held ones now stated in the account's
-                                    # currency (paykickstart, shopify or zaxaa); safe to run twice
+                                    # currency (--help names the integrations); safe to run twice
 
 p202 system retention show          # auto_delete_days, request_headers_days, and any scheduled one-off deletion
 p202 system retention set --days 180          # asks when it keeps less than now; --force skips
@@ -2172,10 +2242,24 @@ p202 system retention set --request-headers-days 30   # days to keep clicks' req
 p202 system retention delete-before --date 2026-01-01 --dry-run   # what would go, per table
 p202 system retention delete-before --date 2026-01-01             # previews, then asks
 
+p202 system host-survey show        # whether Tracking202 learns what this server runs, and the values
+p202 system host-survey share       # say yes: shows the values and asks; --panel / --container fill in an unknown one
+p202 system host-survey decline     # say no
 p202 system isp-lookup show         # on/off, and whether the MaxMind ISP database is in place
 p202 system isp-lookup enable       # refused while GeoIP2-ISP.mmdb / GeoIPISP.dat is missing
 p202 system isp-lookup disable
+
+p202 system autocron show           # on/off, and when a cron job or AutoCron last ran the cron
+p202 system autocron enable         # left off when a cron job ran here in the last five minutes
+p202 system autocron enable --no-own-cron-job   # that run was not your own cron job's: turn it on
+p202 system autocron disable
 ```
+
+The AutoCron switch asks the hosted AutoCron service first and saves the
+setting here only once the service has taken the change. A refusal names which
+of the two stopped it and what to do next; when the service switched and the
+setting could not be saved, it says so, and running the command again puts the
+two back in line.
 
 Retention applies to every account's clicks on the install (the cron job
 reads it from user 1's preferences). `delete-before` deletes nothing itself:
@@ -2187,8 +2271,8 @@ always previews first (counts per table) and asks before scheduling;
 `--force` skips the question, never the preview, and the write carries the
 cutoff time the preview named, so it never schedules a different cutoff than
 was shown. None of these writes can be staged: `--staged` is refused before any
-request. AutoCron and "update available" are not here: the page reaches a
-remote Prosper202 service for both.
+request. "update available" is not here: the page asks a remote Prosper202
+service for it.
 
 `retention set --days N` makes the cron job delete every click recorded
 before midnight that began the day N days ago (server time), from every

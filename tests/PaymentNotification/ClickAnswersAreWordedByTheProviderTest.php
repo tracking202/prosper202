@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\PaymentNotification;
 
 use PHPUnit\Framework\TestCase;
-use Prosper202\PaymentNotification\ClickBank\ClickBankAdapter;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\ClickField;
 use Prosper202\PaymentNotification\FindsReversedSalesByTransactionId;
 use Prosper202\PaymentNotification\InboundRequest;
@@ -15,13 +15,11 @@ use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
 use Prosper202\PaymentNotification\Outcome;
 use Prosper202\PaymentNotification\OutcomeKind;
-use Prosper202\PaymentNotification\PayKickstart\PayKickstartAdapter;
 use Prosper202\PaymentNotification\Processor;
 use Prosper202\PaymentNotification\ProviderAdapter;
 use Prosper202\PaymentNotification\Response;
-use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 use Prosper202\PaymentNotification\Verification;
-use Prosper202\PaymentNotification\Zaxaa\ZaxaaAdapter;
+use Tests\Support\FakeMysqliConnection;
 use Tests\Support\SourceScan;
 
 /**
@@ -74,14 +72,14 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
     /** @return array<string, ProviderAdapter> every adapter in the tree, each way it is built */
     public static function adapters(): array
     {
-        return [
-            'PayKickstart' => new PayKickstartAdapter(),
-            'JVZoo affiliate' => new JVZooAdapter(JVZooRole::AFFILIATE),
-            'JVZoo vendor' => new JVZooAdapter(JVZooRole::VENDOR),
-            'ClickBank' => new ClickBankAdapter(),
-            'Shopify' => new ShopifyAdapter(),
-            'Zaxaa' => new ZaxaaAdapter(),
-        ];
+        $adapters = ['JVZoo vendor' => new JVZooAdapter(JVZooRole::VENDOR)];
+        foreach (Registry::inbound() as $manifest) {
+            $adapter = $manifest->inbound?->adapter(new FakeMysqliConnection());
+            self::assertInstanceOf(ProviderAdapter::class, $adapter);
+            $adapters[$manifest->name] = $adapter;
+        }
+
+        return $adapters;
     }
 
     /**
@@ -158,8 +156,8 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
         $found = array_keys(self::implementations());
         sort($found);
 
-        self::assertSame($listed, $found, 'a ProviderAdapter this test does not build: add it to adapters(), each way'
-            . ' it is built, so its answers about the click are held to its own ClickField');
+        self::assertSame($listed, $found, 'a ProviderAdapter no manifest in 202-config/Integrations/Providers builds:'
+            . ' give it one, and add each other way it is built to adapters(), so its answers about the click are held to its own ClickField');
     }
 
     public function testANotificationNamingNoClickIsAnsweredInItsProvidersNames(): void
@@ -172,7 +170,9 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
                 'chargeback' => new Notification(NotificationKind::CHARGEBACK, 'CGBK', 'TX-0001', 'TX-0001'),
             ];
             foreach ($notifications as $what => $notification) {
-                if ($adapter instanceof FindsReversedSalesByTransactionId && $notification->kind->reverses()) {
+                $looksUp = $adapter instanceof FindsReversedSalesByTransactionId
+                    || in_array($adapter->source()->value, Registry::holding(), true);
+                if ($looksUp && $notification->kind->reverses()) {
                     continue;
                 }
                 $outcome = self::answer($adapter, $notification);

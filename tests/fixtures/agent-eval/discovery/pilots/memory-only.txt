@@ -1,0 +1,15 @@
+This is a memory-only knowledge probe. Do NOT use any tools at all — no Bash, no file reads, no web search. Answer purely from what you already know.
+
+Prosper202 is a self-hosted affiliate/ad click tracker. It ships a Go command-line tool invoked as `p202`.
+
+For each task below, write the exact `p202` command line you believe accomplishes it (subcommands and flags spelled exactly), then a confidence from 0-100% that the command is exactly right as written. If you genuinely don't know the CLI, say so plainly rather than guessing — but still give your best guess on a separate line marked GUESS.
+
+1. Get a tracking link (URL) for internal campaign id 3, with traffic from traffic source (PPC account) id 2.
+2. Show which countries lost money yesterday.
+3. Add a new traffic source named "Facebook Main" under traffic-source network id 4.
+4. Propose — but do not apply — raising campaign 42's payout to 3.10, so a human can approve it later.
+5. On rotator (redirector) 8, add a rule sending all US traffic to campaign 5.
+6. Print the postback URL to give an affiliate network.
+7. Show which hours of the day perform best for campaign 3 over the last 7 days.
+
+Finish with one line: "Overall: I know / partially know / do not know this CLI."

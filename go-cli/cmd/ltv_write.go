@@ -44,7 +44,7 @@ func refuseLtvStaged(cmd *cobra.Command) error {
 		if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
 			return nil
 		}
-		hint = "Drop --staged to perform it directly; --dry-run shows what it would remove first."
+		hint = "Drop --staged to perform it directly; --dry-run shows what it would do first."
 	}
 	return validationError("--staged cannot apply to `%s`: LTV writes cannot be staged (the server records no proposal for any /ltv write), so nothing was sent", cmd.CommandPath()).
 		WithHint("%s", hint)

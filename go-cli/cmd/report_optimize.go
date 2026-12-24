@@ -466,6 +466,7 @@ var filterDimension = map[string]string{
 	"country_id": "country", "aff_network_id": "", "ppc_network_id": "",
 	"text_ad_id": "", "region_id": "", "isp_id": "", "browser_id": "", "platform_id": "", "device_type": "",
 	"method_of_promotion": "", "show": "", "keyword": "", "ip": "", "referer": "", "publisher_id": "",
+	"agent_id": "", "agent_kind": "",
 }
 
 // loadAttributionCheck fetches the attribution breakdown rows for keys (the ids of the classic rows being checked) over
@@ -1180,7 +1181,7 @@ var triageReadNote = fmt.Sprintf("It reads up to the %d rows with the most click
 func init() {
 	addReportFilters(reportBreakevenCmd)
 	reportBreakevenCmd.Flags().StringP("breakdown", "b", "keyword", "Dimension")
-	enumFlag(reportBreakevenCmd, "breakdown", dimensionEnum(breakdownDimensions))
+	enumFlag(reportBreakevenCmd, "breakdown", rankedDimensionEnum())
 	reportBreakevenCmd.Flags().Float64("max-cpc", 0, "Override the payout-derived break-even CPC target")
 	reportBreakevenCmd.Flags().StringP("limit", "l", "", "Rows per page (default 50, max 500)")
 	reportBreakevenCmd.Flags().StringP("offset", "o", "", "Rows to skip")
@@ -1237,12 +1238,13 @@ func init() {
 	for _, c := range []*cobra.Command{losers, winners} {
 		addReportFilters(c)
 		c.Flags().StringP("breakdown", "b", "keyword", "Dimension to triage")
-		enumFlag(c, "breakdown", dimensionEnum(breakdownDimensions))
+		enumFlag(c, "breakdown", rankedDimensionEnum())
 		c.Flags().Float64("min-clicks", 1, "Ignore rows with fewer than N clicks (significance floor)")
 		c.Flags().Float64("max-cpc", 0, "Break-even CPC target (else payout × each row's conversions per click, from --payout or the campaign)")
 		c.Flags().Float64("payout", 0, "Revenue per conversion, e.g. your average order value: each row's break-even CPC is this × its conversions per click, and its profit at this payout (payout_net; total_net stays the breakdown's) and first-touch ROI value each sale at this. Unlike --aff-campaign-id it doesn't filter the report, so the attribution check still runs")
 		reportCmd.AddCommand(c)
 	}
+	addOutputHelp(losers, winners)
 	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (default: the first active First touch model)")
 	losers.Flags().Bool("no-attribution-check", false, "List classic last-click losers only, without the first-touch starter check")
 	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")

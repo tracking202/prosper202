@@ -246,6 +246,9 @@ var attrBreakdownCmd = &cobra.Command{
 dimension of the credited clicks; clicks and cost from the dimension's own clicks; and assisted
 conversions (journeys where the dimension had a touch before the converting click).
 
+Cost is what the ad platform billed for the clicks the spend ledger has, and their CPC otherwise,
+as in the reports; spend_ledger in the JSON answer says how far the spend data reaches.
+
 Without --model the report is "effective": each conversion under its campaign's model override
 when that model is active, otherwise the account default.
 
@@ -425,7 +428,10 @@ row carries last_error. Fix what it names, then run this.`,
 		}
 		data, err := c.Post("attribution/queue/retry", map[string]interface{}{})
 		if err != nil {
-			return withHint(err, "Nothing was run again. See what is failing and why with `p202 attribution queue`; if the server itself is failing, check `p202 system health`.")
+			if api.MayHaveRun(err) {
+				return withHint(err, "The failed work may have been run again: `p202 attribution queue` shows what still fails and why. Look there before running this again; if the server itself is failing, check `p202 system health`.")
+			}
+			return withHint(err, "%s", strings.TrimSpace("Nothing was run again. "+api.HintFor(err)))
 		}
 		return render(data)
 	},
@@ -479,4 +485,5 @@ func init() {
 
 	attributionCmd.AddCommand(attrModelCmd, attrBreakdownCmd, attrJourneysCmd, attrJourneyCmd, attrQueueCmd, attrRetryCmd)
 	rootCmd.AddCommand(attributionCmd)
+	addOutputHelp(attrBreakdownCmd, attrJourneysCmd, attrJourneyCmd)
 }

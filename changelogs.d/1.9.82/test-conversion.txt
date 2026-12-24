@@ -1,0 +1,2 @@
+-- New: "Send a test conversion" on Setup › Postback / Pixel. Paste the postback or pixel URL you gave your network: Prosper202 records a test click, fills in the URL as the network would, and shows the conversion it made, or the step that failed (a missing SubID macro, an old postback token). Your reports leave the test out. Also url on POST /setup/tracking-check and p202 setup check --url.
+app: New: Send a test conversion through your network's postback or pixel URL, from Setup › Postback / Pixel.

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\Integrations\Registry;
+
 /**
  * What produced a ledger row. The one list; the API, the breakdown and the
  * reports all read it from here.
@@ -50,10 +52,7 @@ enum ConversionSource: string
      */
     public function isPaymentProvider(): bool
     {
-        return match ($this) {
-            self::CLICKBANK, self::PAYKICKSTART, self::JVZOO, self::SHOPIFY, self::ZAXAA => true,
-            default => false,
-        };
+        return Registry::ofSource($this) !== null;
     }
 
     /** A short human label for the breakdown and the reports. */
@@ -67,14 +66,10 @@ enum ConversionSource: string
             self::SUBID_UPLOAD => 'Subid upload',
             self::REVENUE_UPLOAD => 'Revenue upload',
             self::LEGACY_PIXEL => 'Campaign pixel',
-            self::CLICKBANK => 'ClickBank',
-            self::PAYKICKSTART => 'PayKickstart',
-            self::JVZOO => 'JVZoo',
-            self::SHOPIFY => 'Shopify',
-            self::ZAXAA => 'Zaxaa',
             self::APP_INSTALL => 'App install',
             self::GOAL => 'Goal',
             self::LEGACY_BASELINE => 'Value before the ledger',
+            default => Registry::get($this->value)->name,
         };
     }
 }

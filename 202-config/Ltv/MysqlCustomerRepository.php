@@ -150,7 +150,9 @@ final class MysqlCustomerRepository
         }
 
         // Lost the race: adopt the winner's customer and drop our orphan row.
-        $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
+        // Read with a lock: a plain read answers from the snapshot, taken
+        // before the winner committed, and finds no alias.
+        $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash, true);
         if ($winner === null) {
             throw new RuntimeException('Customer alias claim failed and winner not found');
         }
@@ -283,6 +285,18 @@ final class MysqlCustomerRepository
             'external_ref' => $row['external_ref'] !== null ? (string) $row['external_ref'] : null,
             'transaction_id' => $row['transaction_id'] !== null ? (string) $row['transaction_id'] : null,
         ];
+    }
+
+    /** Whether RevenueReferenceRepair gave this event its external_ref or transaction_id after it was recorded. */
+    public function referenceWasFilled(int $userId, int $eventId, string $reference): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 AS filled FROM 202_revenue_reference_repairs WHERE user_id = ? AND event_id = ? AND '
+                . ($reference === 'external_ref' ? 'external_ref' : 'transaction_id') . ' IS NOT NULL LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $eventId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -746,11 +760,11 @@ final class MysqlCustomerRepository
         return $ref !== '' ? $ref : null;
     }
 
-    private function aliasCustomerId(int $userId, string $aliasType, string $aliasHash): ?int
+    private function aliasCustomerId(int $userId, string $aliasType, string $aliasHash, bool $lock = false): ?int
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT customer_id FROM 202_customer_aliases
-             WHERE user_id = ? AND alias_type = ? AND alias_hash = ? LIMIT 1'
+             WHERE user_id = ? AND alias_type = ? AND alias_hash = ? LIMIT 1' . ($lock ? ' FOR UPDATE' : '')
         );
         $this->conn->bind($stmt, 'iss', [$userId, $aliasType, $aliasHash]);
         $row = $this->conn->fetchOne($stmt);

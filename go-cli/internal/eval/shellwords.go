@@ -3,6 +3,7 @@ package eval
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -128,17 +129,23 @@ func redirectAt(runes []rune) int {
 }
 
 // placeholderAt is the length of a <placeholder> at the start of runes, or 0.
+// `<key.txt && p202 b > out` and `<key.txt > out` are redirects.
 func placeholderAt(runes []rune) int {
 	if len(runes) < 3 || runes[0] != '<' || strings.ContainsRune(" \t<>&(", runes[1]) {
 		return 0
 	}
 	for i := 1; i < len(runes) && runes[i] != '\n'; i++ {
 		if runes[i] == '>' {
+			if runes[i-1] == ' ' || anotherCall.MatchString(string(runes[:i])) {
+				return 0
+			}
 			return i + 1
 		}
 	}
 	return 0
 }
+
+var anotherCall = regexp.MustCompile(`[;&|].*\bp202\b`)
 
 // readWord reads one word, and the p202 calls of any substitution in it.
 func readWord(runes []rune, depth int) (string, [][]string, int, error) {

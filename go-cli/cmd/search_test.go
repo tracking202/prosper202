@@ -163,8 +163,8 @@ func TestSearchQuietPrintsOnlyAConfidentAnswer(t *testing.T) {
 func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
-		// The command is `change apply`: no command says "approve".
-		"approve staged url change":    "no command mentions approve",
+		// The command is `change apply`: no command says "ratify".
+		"ratify staged url change":     "no command mentions ratify",
 		"show conversions for a click": "too close to call",
 	} {
 		words := strings.Fields(query)
@@ -254,7 +254,7 @@ func TestSearchNormalisesPluralsAndSynonyms(t *testing.T) {
 	if got := searchQueryTerms([]string{"Clicks", "per", "the", "CAMPAIGNS", "entries"}); !reflect.DeepEqual(got, []string{"click", "campaign", "entry"}) {
 		t.Errorf("terms = %v", got)
 	}
-	if got := searchQueryTerms([]string{"get", "rid", "of", "Redirectors"}); !reflect.DeepEqual(got, []string{"remove", "rotator"}) {
+	if got := searchQueryTerms([]string{"get", "rid", "of", "Redirectors"}); !reflect.DeepEqual(got, []string{"delete", "rotator"}) {
 		t.Errorf("terms = %v", got)
 	}
 	if got := searchQueryTerms([]string{"addresses"}); !reflect.DeepEqual(got, []string{"address"}) {
@@ -287,6 +287,8 @@ func TestSearchReadsEditVerbsAsUpdate(t *testing.T) {
 		{"set the server url", "p202 config set-url", 3},
 		{"list staged changes", "p202 change list", 1},
 		{"apply a change", "p202 change apply", 1},
+		{"approve staged url change", "p202 change apply", 1},
+		{"reject a proposal", "p202 change discard", 1},
 	} {
 		a := searchJSON(t, strings.Fields(c.query)...)
 		if r := rankOf(a, c.want); r == 0 || r > c.within {

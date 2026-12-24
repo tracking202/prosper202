@@ -1,0 +1,151 @@
+name: Hot Path
+
+# What a pull request changes for a visitor or a sale: the same requests sent
+# to its base and to it, compared field by field, and PHP killed in the middle
+# of its writes (tests/live/hot-path.sh; tests/live/README.md, "The hot path").
+#
+# A short run: a maintainer's is 10,000 requests. No latency here: a hosted
+# runner's own noise is wider than the budget. The planted defects run only
+# when the harness itself changes.
+#
+# Not on a version branch's merge into master, which carries every difference
+# its pull requests each declared.
+
+on:
+  pull_request:
+    branches-ignore:
+      - master
+    paths:
+      - 'tracking202/redirect/**'
+      - 'tracking202/static/record*.php'
+      - 'tracking202/static/g*.php'
+      - 'tracking202/static/p*.php'
+      - 'tracking202/static/upx.php'
+      - '202-config/connect2.php'
+      - '202-config/functions-shared.php'
+      - '202-config/functions-tracking202api.php'
+      - '202-config/static-endpoint-helpers.php'
+      - '202-config/class-dataengine-slim.php'
+      - '202-config/Click/**'
+      - '202-config/Conversion/**'
+      - '202-config/Database/**'
+      - '202-config/Repository/**'
+      - '202-config/Rotator/**'
+      - 'tests/live/guard.sh'
+      - 'tests/live/hot-path.sh'
+      - 'tests/live/hot-path/**'
+      - '.github/workflows/hot-path.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that PR's older run, which no longer
+# describes its head and would hold runners the newer run is queued for.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hot-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      # Full history: the base is unpacked from its commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.3'
+          # See php-unit.yml for why the procedural `memcache` extension is disabled.
+          extensions: mysqli, pdo, pdo_mysql, :memcache, mbstring, curl, zip, dom, xml, gd, zlib, opcache
+          coverage: none
+
+      - name: Cache Composer downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.composer/cache
+            ~/.cache/composer
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Configure Composer authentication
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "${GITHUB_TOKEN}" ]; then
+            composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
+          fi
+
+      - name: Install dependencies
+        env:
+          COMPOSER_ALLOW_SUPERUSER: 1
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Wait for MySQL
+        run: |
+          for _ in $(seq 1 30); do
+            if mysqladmin ping -h 127.0.0.1 -P 3306 -uroot -proot --silent; then
+              echo "MySQL is up"; exit 0
+            fi
+            sleep 2
+          done
+          echo "MySQL did not become ready in time" >&2
+          exit 1
+
+      - name: Replay requests on the base and on this change, and kill PHP while it writes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          P202_DB_USER: root
+          P202_DB_PASS: root
+          P202_HOTPATH_WORK: ${{ runner.temp }}/hot-path
+        run: |
+          base=()
+          if [ -n "$BASE_REF" ]; then base=(--base "origin/$BASE_REF"); fi
+          bash tests/live/hot-path.sh replay kill --requests 1500 --random 1 "${base[@]}"
+
+      - name: Did the harness itself change?
+        id: harness
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -z "$BASE_REF" ] || ! git diff --quiet "origin/$BASE_REF...HEAD" -- tests/live/hot-path tests/live/hot-path.sh .github/workflows/hot-path.yml; then
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prove the harness finds what is planted
+        if: steps.harness.outputs.changed == 'yes'
+        env:
+          P202_DB_USER: root
+          P202_DB_PASS: root
+          P202_HOTPATH_WORK: ${{ runner.temp }}/hot-path-proof
+        run: bash tests/live/hot-path.sh prove --base HEAD
+
+      - name: Upload the differences and the servers' logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hot-path
+          path: |
+            ${{ runner.temp }}/hot-path*/*.ndjson
+            ${{ runner.temp }}/hot-path*/*.log
+          if-no-files-found: ignore

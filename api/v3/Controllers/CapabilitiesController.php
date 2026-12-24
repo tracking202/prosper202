@@ -175,6 +175,13 @@ class CapabilitiesController
                     // variables and an account's pixels under
                     // /ppc-networks/{id}/variables and /ppc-accounts/{id}/pixels.
                     'setup_section' => true,
+                    // GET and POST /setup/tracking-check: whether tracking
+                    // works, and a test click and conversion that show it.
+                    // Not stageable.
+                    'tracking_check' => true,
+                    // GET /setup/progress: how far the account is from its
+                    // first conversion, as Home's "Get started" shows it.
+                    'setup_progress' => true,
                     // POST /trackers/check-links: Setup › Check Links, links
                     // checked as an ad platform is handed them and held to
                     // the caller's trackers. Reads only (trackers:read).
@@ -186,7 +193,8 @@ class CapabilitiesController
                     // /system/release-notes (from 1.9.82),
                     // /system/login-log, /system/retention (+ PUT, and
                     // POST /system/retention/delete-before with ?dry_run=1),
-                    // /system/isp-lookup (+ PUT), /system/integrations
+                    // /system/isp-lookup (+ PUT), /system/autocron
+                    // (+ PUT, from 1.9.82), /system/integrations
                     // (+ POST /system/integrations/record-held).
                     // Not stageable.
                     'administration' => true,
@@ -234,6 +242,11 @@ class CapabilitiesController
                     // sends is refused with 403 guard_ask, guard_denied or
                     // guard_dry_run when they do not allow it. Not stageable.
                     'agent_guard' => true,
+                    // GET /dashboard/attention: the alerts, postback problems
+                    // and losing campaigns in one list, dismissed and
+                    // restored by item id; GET and PUT
+                    // /users/{id}/alert-settings, and GET /users/{id}/alerts.
+                    'attention' => true,
                     // GET /reports/geo: each country's, region's or city's
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).
@@ -270,9 +283,20 @@ class CapabilitiesController
                     // owner gives it (BidReport). `report breakeven` stays
                     // payout-based: lifetime value is this report's.
                     'report_bids' => true,
+                    // GET /campaigns/overview: every campaign with its figures
+                    // for a window, the ones with no clicks included.
+                    'campaign_overview' => true,
                     // POST /campaigns/{id}/clone: a copy of a campaign's own
                     // settings in one transaction, with ?dry_run=1.
                     'campaign_clone' => true,
+                    // POST /campaigns/setup: a campaign's category, traffic source
+                    // account, offer, landing page and tracker in one
+                    // transaction, with its link; ?dry_run=1.
+                    'campaign_setup' => true,
+                    // GET /setup/templates, and `template` and `ppc_network` of
+                    // POST /campaigns/setup: a traffic source with its tokens
+                    // and the network's postback URL.
+                    'setup_templates' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

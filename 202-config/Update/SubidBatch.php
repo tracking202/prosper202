@@ -469,13 +469,19 @@ final class SubidBatch
      * @param list<mixed> $items
      * @param string|null $defaultPayout payoutError() must have accepted it
      * @param \DateTimeZone|null $zone the zone the lines' times are in
+     * @param string|null $defaultCurrency the currency $defaultPayout was written with the sign of, null when with none:
+     *        an amount that names its currency is in it, whatever the account counted in at the line's time
      * @return array{marked: int, lines: list<array<string, mixed>>}
      * @throws SubidLinesRefused when a line cannot be read; nothing is written
      * @throws BatchInterrupted when a click's write fails; the clicks before it stay marked
      */
-    public function mark(int $userId, array $items, ?string $defaultPayout = null, ?\DateTimeZone $zone = null): array
+    public function mark(int $userId, array $items, ?string $defaultPayout = null, ?\DateTimeZone $zone = null, ?string $defaultCurrency = null): array
     {
         $entries = $this->readForWrite($userId, $items, $defaultPayout, $zone);
+        // The sign a line may carry is the account's (withoutCurrencySign()).
+        $signed = array_filter($entries, static fn (array $entry): bool => isset($entry['payout_written'])) !== []
+            ? self::accountCurrency($this->conn, $userId)
+            : null;
         $marked = 0;
         foreach ($entries as $i => $entry) {
             if ($entry['status'] !== null) {
@@ -497,6 +503,10 @@ final class SubidBatch
             $payout = $entry['payout'] ?? $defaultPayout;
             if ($payout !== null) {
                 $data['payout'] = $payout;
+                $currency = isset($entry['payout']) ? (isset($entry['payout_written']) ? $signed : null) : $defaultCurrency;
+                if ($currency !== null) {
+                    $data['currency'] = $currency;
+                }
             }
             if (isset($entry['conv_time'])) {
                 $data['conv_time'] = $entry['conv_time'];

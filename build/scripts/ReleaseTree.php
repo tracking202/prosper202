@@ -212,22 +212,48 @@ final class ReleaseTree
         $problems = array_merge($problems, self::verifyVendor($stage), self::verifyPermissions($stage));
 
         $result = self::resolveInChild($stage);
-        if (is_string($result)) {
-            $problems[] = $result;
-        } else {
-            $known = $this->manifest['known_unresolved'];
-            foreach ($result as $name => $site) {
-                if (!array_key_exists($name, $known)) {
-                    $problems[] = "'{$name}' (referenced at {$site}) is not declared in the shipped code and"
-                        . ' does not resolve through the shipped vendor/autoload.php; a runtime dependency is'
-                        . ' missing from composer.json "require", or shipped code depends on a dev-only class';
-                }
+
+        return array_merge($problems, is_string($result) ? [$result] : $this->referenceProblems($result));
+    }
+
+    /**
+     * verify()'s reference check on a checkout, before there is a release:
+     * the files the manifest ships, against a vendor/ installed with
+     * --no-dev. Loads that vendor/autoload.php into this process.
+     *
+     * @param list<string> $tracked the commit's tracked files
+     * @return list<string> problems
+     */
+    public function checkReferences(string $repoRoot, array $tracked): array
+    {
+        if (!is_file("{$repoRoot}/vendor/autoload.php")) {
+            return ['vendor/autoload.php is missing; run composer install --no-dev first'];
+        }
+
+        return $this->referenceProblems(
+            self::unresolvedReferences($repoRoot, array_values(array_filter($tracked, $this->ships(...))))
+        );
+    }
+
+    /**
+     * @param array<string, string> $unresolved name => first site
+     * @return list<string> problems
+     */
+    private function referenceProblems(array $unresolved): array
+    {
+        $problems = [];
+        $known = $this->manifest['known_unresolved'];
+        foreach ($unresolved as $name => $site) {
+            if (!array_key_exists($name, $known)) {
+                $problems[] = "'{$name}' (referenced at {$site}) is not declared in the shipped code and"
+                    . ' does not resolve through the shipped vendor/autoload.php; the name is wrong, a runtime'
+                    . ' dependency is missing from composer.json "require", or shipped code depends on a dev-only class';
             }
-            foreach (array_keys($known) as $name) {
-                if (!array_key_exists($name, $result)) {
-                    $problems[] = "'known_unresolved' lists '{$name}', which no longer fails to resolve;"
-                        . ' remove the entry';
-                }
+        }
+        foreach (array_keys($known) as $name) {
+            if (!array_key_exists($name, $unresolved)) {
+                $problems[] = "'known_unresolved' lists '{$name}', which no longer fails to resolve;"
+                    . ' remove the entry';
             }
         }
 
@@ -475,9 +501,12 @@ final class ReleaseTree
      * Functions and constants from Composer's "files" entries are defined by
      * requiring autoload.php, which has no other side effect.
      *
+     * @param list<string>|null $files the files that ship, when $root is a
+     *                                 checkout holding others too; a class in
+     *                                 one of those others does not resolve
      * @return array<string, string> unresolved name => first site
      */
-    public static function unresolvedReferences(string $root): array
+    public static function unresolvedReferences(string $root, ?array $files = null): array
     {
         self::$listings = [];
         $loader = require $root . '/vendor/autoload.php';
@@ -491,7 +520,7 @@ final class ReleaseTree
         // explicit require_once, which no autoloader lookup can see.
         $declared = [];
         $references = [];
-        foreach (self::shippedPhpFiles($root) as $relative) {
+        foreach (self::phpFiles($root, $files) as $relative) {
             $code = file_get_contents("{$root}/{$relative}");
             if ($code === false) {
                 throw new \RuntimeException("cannot read {$relative}");
@@ -502,7 +531,9 @@ final class ReleaseTree
             $references[$relative] = self::referencesIn($code);
         }
 
-        $classResolves = static function (string $name) use ($loader, $declared): bool {
+        $shipped = $files === null ? null : array_fill_keys($files, true);
+        $real = (string) realpath($root);
+        $classResolves = static function (string $name) use ($loader, $declared, $shipped, $real): bool {
             if (
                 class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false)
                 || enum_exists($name, false)
@@ -514,7 +545,12 @@ final class ReleaseTree
             }
             $file = $loader->findFile($name);
 
-            return is_string($file) && self::existsWithExactCase($file);
+            if (!is_string($file) || !self::existsWithExactCase($file)) {
+                return false;
+            }
+            $relative = substr((string) realpath($file), strlen($real) + 1);
+
+            return $shipped === null || str_starts_with($relative, 'vendor/') || isset($shipped[$relative]);
         };
 
         // `use A\B;` may import a namespace rather than a class (B\C::run()
@@ -610,9 +646,18 @@ final class ReleaseTree
         return true;
     }
 
-    /** @return list<string> root-relative paths, vendor/ excluded */
-    private static function shippedPhpFiles(string $root): array
+    /**
+     * @param list<string>|null $of the files to choose from, or null for every one under $root
+     * @return list<string> root-relative paths, vendor/ excluded
+     */
+    private static function phpFiles(string $root, ?array $of): array
     {
+        if ($of !== null) {
+            $files = array_values(array_filter($of, static fn (string $path): bool => self::isPhp("{$root}/{$path}")));
+            sort($files);
+
+            return $files;
+        }
         $files = [];
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveCallbackFilterIterator(
@@ -623,23 +668,31 @@ final class ReleaseTree
         foreach ($iterator as $file) {
             /** @var \SplFileInfo $file */
             $path = $file->getPathname();
-            $isPhp = str_ends_with($path, '.php');
-            if (!$isPhp && $file->getExtension() === '' && $file->isFile()) {
-                // Extensionless scripts such as bin/p202. An unreadable file
-                // is a problem, not a non-PHP file.
-                $head = file_get_contents($path, false, null, 0, 64);
-                if ($head === false) {
-                    throw new \RuntimeException("cannot read {$path}");
-                }
-                $isPhp = str_starts_with($head, '#!') && str_contains(strtok($head, "\n") ?: '', 'php');
-            }
-            if ($isPhp) {
+            if (self::isPhp($path)) {
                 $files[] = substr($path, strlen($root) + 1);
             }
         }
         sort($files);
 
         return $files;
+    }
+
+    private static function isPhp(string $path): bool
+    {
+        if (str_ends_with($path, '.php')) {
+            return true;
+        }
+        if (pathinfo($path, PATHINFO_EXTENSION) !== '' || !is_file($path)) {
+            return false;
+        }
+        // Extensionless scripts such as bin/p202. An unreadable file
+        // is a problem, not a non-PHP file.
+        $head = file_get_contents($path, false, null, 0, 64);
+        if ($head === false) {
+            throw new \RuntimeException("cannot read {$path}");
+        }
+
+        return str_starts_with($head, '#!') && str_contains(strtok($head, "\n") ?: '', 'php');
     }
 
     /**
@@ -970,6 +1023,9 @@ final class ReleaseTree
                 case 'check-manifest':
                     $problems = $tree->checkTracked(self::trackedFiles($repoRoot));
                     break;
+                case 'check-refs':
+                    $problems = $tree->checkReferences($repoRoot, self::trackedFiles($repoRoot));
+                    break;
                 case 'prune':
                 case 'verify':
                     $stage = rtrim($argv[2] ?? '', '/');
@@ -999,7 +1055,7 @@ final class ReleaseTree
                 default:
                     fwrite(
                         STDERR,
-                        "usage: release-tree.php check-manifest | prune <stage> | verify <stage>"
+                        "usage: release-tree.php check-manifest | check-refs | prune <stage> | verify <stage>"
                         . " | vendor <app directory> <lock file>\n"
                     );
                     return 2;

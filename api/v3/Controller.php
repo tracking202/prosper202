@@ -10,6 +10,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\NothingToUpdateException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\IdempotentCreate;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\LibraryUsage;
@@ -48,8 +49,11 @@ abstract class Controller
      */
     private bool $holdingChanges = false;
 
-    /** @var list<array{string, array<string, mixed>}> operation and record */
+    /** @var list<array{string, array<string, mixed>, self}> operation, record and the controller whose it is */
     private array $heldChanges = [];
+
+    /** The controller whose transaction this one's writes are part of (allOrNothing()); it holds their change records. */
+    private ?self $partOf = null;
 
     /**
      * How many more times a bulk-upsert chunk a deadlock rolled back is run,
@@ -767,25 +771,15 @@ abstract class Controller
         return null;
     }
 
-    public function list(array $params): array
+    /**
+     * The records a list answers, before its time filters: the caller's own
+     * live ones that `filter[...]` and `q` select.
+     *
+     * @param array<string, mixed> $params
+     * @return array{list<string>, list<mixed>, string} WHERE terms, binds, bind types
+     */
+    protected function listConditions(array $params): array
     {
-        $library = $this->libraryResource();
-        $with = $library === null ? [] : LibraryUsage::withOf($library, $params);
-        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
-        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
-        // Absent and '' are no cursor; anything else is decoded or refused.
-        // This was !empty(), and empty('0') is true, so cursor=0 was no
-        // cursor and answered page one, where every other malformed cursor
-        // is a 422 — a pager handed it would restart instead of stopping.
-        $cursor = $params['cursor'] ?? '';
-        if ($cursor !== '') {
-            $offset = $this->decodeOffsetCursor(is_string($cursor) ? $cursor : '');
-        }
-        $cursorTtl = QueryInt::param($params, 'cursor_ttl', 3600, 60, 86400, 'seconds the next_cursor stays valid');
-        $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
-        $deletedSince = QueryInt::param($params, 'deleted_since', -1, 0, PHP_INT_MAX, 'a unix time');
-        $selectExpr = implode(', ', $this->selectColumns());
-
         $where = [];
         $binds = [];
         $types = '';
@@ -823,6 +817,30 @@ abstract class Controller
             array_push($binds, ...$searchBinds);
             $types .= $searchTypes;
         }
+
+        return [$where, $binds, $types];
+    }
+
+    public function list(array $params): array
+    {
+        $library = $this->libraryResource();
+        $with = $library === null ? [] : LibraryUsage::withOf($library, $params);
+        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
+        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        // Absent and '' are no cursor; anything else is decoded or refused.
+        // This was !empty(), and empty('0') is true, so cursor=0 was no
+        // cursor and answered page one, where every other malformed cursor
+        // is a 422 — a pager handed it would restart instead of stopping.
+        $cursor = $params['cursor'] ?? '';
+        if ($cursor !== '') {
+            $offset = $this->decodeOffsetCursor(is_string($cursor) ? $cursor : '');
+        }
+        $cursorTtl = QueryInt::param($params, 'cursor_ttl', 3600, 60, 86400, 'seconds the next_cursor stays valid');
+        $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
+        $deletedSince = QueryInt::param($params, 'deleted_since', -1, 0, PHP_INT_MAX, 'a unix time');
+        $selectExpr = implode(', ', $this->selectColumns());
+
+        [$where, $binds, $types] = $this->listConditions($params);
         $orderBy = ListQuery::orderBy($params, $this->listSortFields(), $this->primaryKey()) ?? $this->listOrderBy();
 
         // A time filter applies where the records keep that time, or it is
@@ -958,6 +976,42 @@ abstract class Controller
         }
 
         return ['data' => $row];
+    }
+
+    /**
+     * What create() ($id null) or update() would store for this body: checked
+     * as they check it, each value as its column holds it, nothing written.
+     * What the write itself makes (an id, a token, a time) is not in it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $fields = $this->resolveFields();
+        $current = $id === null ? null : (array) $this->get($id)['data'];
+        $clean = $this->validatePayload($payload, $id === null, $current);
+        $this->assertLinksOwned($clean, $current);
+        $extras = $id === null ? $this->beforeCreate($clean) : $this->beforeUpdate($id, $clean);
+        if ($clean === []) {
+            throw new NothingToUpdateException('No valid fields to update');
+        }
+        $planned = [];
+        foreach ($fields as $col => $def) {
+            $made = ($def['readonly'] ?? false) && !in_array($col, $this->handledKeys(), true);
+            if (array_key_exists($col, $extras) && !$made) {
+                $planned[$col] = $extras[$col]['value'];
+            } elseif (array_key_exists($col, $clean)) {
+                $planned[$col] = $clean[$col];
+            } elseif ($id === null && !$made && array_key_exists('default', $def)) {
+                $planned[$col] = $def['default'];
+            }
+            if (isset($planned[$col], $def['scale'])) {
+                $planned[$col] = round((float) $planned[$col], $def['scale']);
+            }
+        }
+
+        return $planned;
     }
 
     /**
@@ -1247,8 +1301,8 @@ abstract class Controller
             $this->heldChanges = [];
         }
         try {
-            foreach ($held as [$operation, $record]) {
-                $this->writeChange($operation, $record);
+            foreach ($held as [$operation, $record, $writer]) {
+                $writer->writeChange($operation, $record);
             }
         } catch (\Throwable $e) {
             throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e);
@@ -1264,16 +1318,21 @@ abstract class Controller
      * (WriteCommittedException); here the row was rolled back with it, so
      * the failure is answered as itself. When the rollback failed too, what
      * is stored is not known, and that is the answer (CLAUDE.md #13, #34).
+     * $parts are the other controllers $write writes through: their change
+     * records wait for the same commit, in the order the writes were made.
      *
      * @template T
      * @param callable(): T $write
      * @return T
      */
-    protected function allOrNothing(callable $write): mixed
+    protected function allOrNothing(callable $write, self ...$parts): mixed
     {
         $conn = new Connection($this->db);
 
-        return $this->recordingChangesAfter(function () use ($conn, $write): mixed {
+        return $this->recordingChangesAfter(function () use ($conn, $write, $parts): mixed {
+            foreach ($parts as $part) {
+                $part->partOf = $this;
+            }
             try {
                 return $conn->transaction($write);
             } catch (\Throwable $e) {
@@ -1283,8 +1342,18 @@ abstract class Controller
                         . 'will create a second one.');
                 }
                 throw $e instanceof WriteCommittedException ? ($e->getPrevious() ?? $e) : $e;
+            } finally {
+                foreach ($parts as $part) {
+                    $part->partOf = null;
+                }
             }
         });
+    }
+
+    /** Whether another controller's transaction is open around this one's writes (allOrNothing()). */
+    protected function isPartOfAnotherWrite(): bool
+    {
+        return $this->partOf !== null;
     }
 
     /**
@@ -1368,29 +1437,69 @@ abstract class Controller
         // the duplicate the key was sent to prevent.
         $requestHash = ServerStateStore::idempotencyFingerprint('bulk-upsert:' . $this->tableName(), ['rows' => $rows]);
         $scope = ServerStateStore::idempotencyScopeForUser($this->userId);
-        $lookup = $this->stateStore()->lookupIdempotent($scope, $idempotencyKey, $requestHash);
-        if ($lookup['state'] === 'mismatch') {
-            throw (new ValidationException(
-                'This Idempotency-Key was already used for a different request. Resend the original '
-                . 'rows to this same endpoint to replay the recorded response, or send a new '
-                . 'Idempotency-Key for a different batch.',
-                ['idempotency_key' => 'Already used for a different request']
-            ))->coded(ErrorCode::IDEMPOTENCY_KEY_REUSED);
-        }
-        if ($lookup['state'] === 'replay' && is_array($lookup['response'])) {
-            $existing = $lookup['response'];
-            $existing['idempotent_replay'] = true;
-            return $existing;
+        $store = $this->stateStore();
+        $replay = IdempotentCreate::claimOrReplay(
+            $store,
+            $scope,
+            $idempotencyKey,
+            $requestHash,
+            'This Idempotency-Key was already used for a different request. Resend the original '
+            . 'rows to this same endpoint to replay the recorded response, or send a new '
+            . 'Idempotency-Key for a different batch.',
+            'A previous bulk-upsert with this Idempotency-Key did not finish, so which of its rows are '
+            . 'stored is unknown and this key can be neither replayed nor reused. Read the records, then '
+            . 'send the rows that are missing under a new Idempotency-Key.'
+        );
+        if ($replay !== null) {
+            return $replay;
         }
 
+        $mayStand = false;
+        try {
+            $response = $this->upsertRows($rows, max(1, min(100, $maxRows)), $mayStand);
+            $store->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
+        } catch (\Throwable $e) {
+            if (!$mayStand) {
+                $store->releaseIdempotent($scope, $idempotencyKey);
+                throw $e;
+            }
+            try {
+                $store->markIdempotentIndeterminate($scope, $idempotencyKey);
+            } catch (\Throwable $unmarked) {
+                // The claim stands unmarked, and reads as unfinished once it ages out.
+                self::logBulkFailure('key not marked spent', $unmarked);
+            }
+            throw new WriteCommittedException(
+                $this->changeEntityName() ?? 'record',
+                $e,
+                'Rows of this bulk-upsert were stored, but its answer could not be recorded under its '
+                . 'Idempotency-Key. Read the records, then send the rows that are missing under a new '
+                . 'Idempotency-Key.'
+            );
+        }
+        foreach (['created' => 'created', 'updated' => 'updated', 'skipped' => 'skipped', 'errors' => 'error'] as $metric => $status) {
+            $store->incrementMetric('bulk_upsert_' . $metric, $response['summary'][$status]);
+        }
+
+        return $response;
+    }
+
+    /**
+     * bulkUpsert()'s rows, written a chunk at a time: its answer, or a throw
+     * when nothing was stored.
+     *
+     * @param array<int|string, mixed> $rows
+     * @param int<1, max> $chunkSize
+     * @param bool $mayStand set once a chunk has stored a row, or may have
+     * @return array{data: list<array<string, mixed>>, summary: array<string, int>, idempotent_replay: false}
+     */
+    private function upsertRows(array $rows, int $chunkSize, bool &$mayStand): array
+    {
         $results = [];
         $summary = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'error' => 0, 'retryable' => 0, 'unconfirmed' => 0];
-        $chunkSize = max(1, min(100, $maxRows));
         // Once a chunk has stored a row, every row is answered and the answer
-        // recorded under the key, whatever fails after: a 500 would leave the
-        // key unspent, and the same rows sent again under it would be written
-        // a second time.
-        $mayStand = false;
+        // recorded under the key, whatever fails after: a 500 would not say
+        // which rows are stored.
         $stoppedBecause = null;
         foreach (array_chunk($rows, $chunkSize, true) as $chunk) {
             if ($stoppedBecause !== null) {
@@ -1412,7 +1521,7 @@ abstract class Controller
                 // A chunk that stored nothing (deadlocked, or every row
                 // skipped or refused) leaves nothing to stand, and every other
                 // outcome stops the chunks after it.
-                $mayStand = $mayStand || $outcome === 'stored';
+                $mayStand = $mayStand || $outcome === 'stored' || $outcome === 'unconfirmed';
                 $stoppedBecause = match ($outcome) {
                     'lock_wait' => 'rows before it waited out the server\'s lock wait timeout',
                     'unconfirmed' => 'the database did not confirm that rows before it were stored',
@@ -1432,18 +1541,11 @@ abstract class Controller
             }
         }
 
-        $response = [
+        return [
             'data' => $results,
             'summary' => $summary,
             'idempotent_replay' => false,
         ];
-        $this->stateStore()->incrementMetric('bulk_upsert_created', (int)$summary['created']);
-        $this->stateStore()->incrementMetric('bulk_upsert_updated', (int)$summary['updated']);
-        $this->stateStore()->incrementMetric('bulk_upsert_skipped', (int)$summary['skipped']);
-        $this->stateStore()->incrementMetric('bulk_upsert_errors', (int)$summary['error']);
-        $this->stateStore()->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
-
-        return $response;
     }
 
     /**
@@ -1897,8 +1999,9 @@ abstract class Controller
 
     protected function recordChange(string $operation, array $record): void
     {
-        if ($this->holdingChanges) {
-            $this->heldChanges[] = [$operation, $record];
+        $holder = $this->partOf ?? $this;
+        if ($holder->holdingChanges) {
+            $holder->heldChanges[] = [$operation, $record, $this];
             return;
         }
         $this->writeChange($operation, $record);

@@ -37,6 +37,7 @@ final class SecretTables
             self::licenceAnswers(),
             self::egressProxy(),
             self::signInPage(),
+            self::hostSurvey(),
             self::integrationSecrets(),
             self::integrationSecretEvents(),
             self::backupSettings(),
@@ -86,6 +87,35 @@ final class SecretTables
                 PRIMARY KEY (`page_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The sign-in page settings: whether a paid install hides its ad'"
+        );
+    }
+
+    /**
+     * The hosting survey's answer (Prosper202\HostSurvey\HostSurvey), given
+     * at setup or on Account › Settings. One row, survey_id 1; none is not
+     * answered. The four values are the ones agreed to, NULL after a no. No
+     * secret, but the install's, as the egress proxy is. From 1.9.82, added
+     * by its rung.
+     */
+    public static function hostSurvey(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::HOST_SURVEY,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::HOST_SURVEY . "` (
+                `survey_id` tinyint(3) unsigned NOT NULL,
+                `answer` varchar(3) NOT NULL,
+                `panel` varchar(20) DEFAULT NULL,
+                `container` varchar(10) DEFAULT NULL,
+                `php` varchar(10) DEFAULT NULL,
+                `db_server` varchar(20) DEFAULT NULL,
+                `answered_at` int(10) unsigned NOT NULL,
+                `answered_by` int(10) unsigned DEFAULT NULL,
+                `tries` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `tried_at` int(10) unsigned DEFAULT NULL,
+                `sent_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`survey_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The hosting survey: whether an administrator shares what this server is, and the values'"
         );
     }
 

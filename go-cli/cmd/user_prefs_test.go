@@ -20,7 +20,10 @@ func phpStringList(literal string) []string {
 
 // The server checks every preference against PreferenceRules; this table
 // is what the CLI offers. Read from the PHP so a column or a choice added
-// on one side and not the other fails here, in either direction.
+// on one side and not the other fails here, in either direction. The
+// integrations' secrets are in neither: their flags are generated from the
+// server's registry, and PR checks hold integrations_gen.go to it
+// (scripts/generate-integrations.php --check).
 func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 	src, err := os.ReadFile(repoPath("202-config", "User", "PreferenceRules.php"))
 	if err != nil {
@@ -36,10 +39,9 @@ func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 		consts["self::"+name] = phpStringList(m[1])
 	}
 	choicesBlock := regexp.MustCompile(`(?s)const CHOICES = \[(.*?)\n    \];`).FindStringSubmatch(php)
-	textBlock := regexp.MustCompile(`(?s)const TEXT = \[(.*?)\n    \];`).FindStringSubmatch(php)
 	specialBlock := regexp.MustCompile(`(?s)const SPECIAL = \[(.*?)\];`).FindStringSubmatch(php)
-	if choicesBlock == nil || textBlock == nil || specialBlock == nil {
-		t.Fatal("PreferenceRules' CHOICES, TEXT or SPECIAL could not be read: the scan is blind, not the lists empty")
+	if choicesBlock == nil || specialBlock == nil {
+		t.Fatal("PreferenceRules' CHOICES or SPECIAL could not be read: the scan is blind, not the lists empty")
 	}
 
 	server := map[string][]string{} // column -> choices; nil: free text
@@ -57,11 +59,17 @@ func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 			server[m[1]] = phpStringList(m[2])
 		}
 	}
-	for _, m := range regexp.MustCompile(`'(\w+)' => \d+`).FindAllStringSubmatch(textBlock[1], -1) {
-		server[m[1]] = nil
-	}
 	for _, name := range phpStringList(specialBlock[1]) {
 		server[name] = nil
+	}
+	if len(integrationPrefFlags) == 0 || !strings.Contains(php, "Registry::secrets()[$column]") {
+		t.Fatal("PreferenceRules does not take the integrations' secrets from the registry this test leaves them to")
+	}
+	for _, f := range integrationPrefFlags {
+		if _, ok := server[f.name]; ok {
+			t.Errorf("PreferenceRules names %s, an integration's secret", f.name)
+		}
+		server[f.name] = nil
 	}
 	if len(server) < 20 {
 		t.Fatalf("read %d preference columns from PreferenceRules, expected the full set", len(server))

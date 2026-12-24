@@ -68,6 +68,7 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
             . ' except run_ltv_backfill.php\'s soft-deleted conversion, a sale and its void that net to nothing'],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [3, 'upsert() and recordEvent() end in'
             . ' refreshCustomerSubscriptionRollups(), which stamps'],
+        '202-config/Ltv/RevenueReferenceRepair.php' => [1, 'fillLocked() stamps the customer of the event it fills'],
         '202-config/User/UserDataPurge.php' => [10, 'the account\'s customers are deleted with them'],
     ];
 
