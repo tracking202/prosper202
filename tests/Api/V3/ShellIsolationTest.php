@@ -69,7 +69,6 @@ final class ShellIsolationTest extends TestCase
      * are out of its scope.
      */
     private const EXTERNAL_SERVICE_LOADERS = [
-        '//www.googletagservices.com/tag/js/gpt.js' => 'Google Publisher Tag on the sign-in page (info_top([\'ads\' => true]))',
         'https://connect.facebook.net/en_US/fbevents.js' => 'Meta Pixel base code, loaded on an advertiser\'s landing page by the Bot202 Facebook Pixel Assistant (202-js/p202-fb-pixel-assistant.js), never by the app shell',
         'https://bzrcdn.openai.com/sdk/oaiq.min.js' => 'OpenAI\'s ChatGPT Ads pixel, loaded on an advertiser\'s simple landing page with its switch on (tracking202/static/landing.php, Click\\OpenAiPixelScript), never by the app shell',
     ];
