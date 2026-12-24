@@ -359,7 +359,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $holds($plan);
         $this->refused(ConflictException::class, null, fn () => $this->api()->planned('install', null, $package));
         $this->refused(ConflictException::class, null, fn () => $this->api()->planned('deactivate', $id, []));
-        $this->refused(ConflictException::class, null, fn () => $this->api()->planned('rollback', $id, []));
+        $this->refused(ConflictException::class, null, fn () => $this->api()->planned('previous', $id, []));
 
         $this->setToken();
         $this->api()->activate($id, []);
@@ -375,7 +375,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $holds($plan);
 
         $this->sent = [];
-        $plan = $this->api()->planned('rollback', $id, []);
+        $plan = $this->api()->planned('previous', $id, []);
         self::assertSame(['1.0.0', self::GRANT['grant']], [$plan['version'], $plan['granted']]);
         self::assertSame([], $this->sent);
         $this->api()->returnToPrevious($id, []);

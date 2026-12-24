@@ -278,7 +278,7 @@ final class ExtensionsController
     /**
      * How the extension would stand after a proposed write (StagedChangeRecord).
      *
-     * @param 'install'|'upgrade'|'deactivate'|'rollback' $write
+     * @param 'install'|'upgrade'|'deactivate'|'previous' $write previous is the rollback
      * @param array<array-key, mixed> $payload
      * @return array<string, mixed>
      */

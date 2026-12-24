@@ -2669,7 +2669,7 @@ try {
             $r->post('', fn() => $plan($extensions()->planned('install', null, $payload)));
             $r->post('/{key}/upgrade', fn($ctx) => $plan($extensions()->planned('upgrade', (string) $ctx['key'], $payload)));
             $r->post('/{key}/deactivate', fn($ctx) => $plan($extensions()->planned('deactivate', (string) $ctx['key'], $payload)));
-            $r->post('/{key}/rollback', fn($ctx) => $plan($extensions()->planned('rollback', (string) $ctx['key'], $payload)));
+            $r->post('/{key}/rollback', fn($ctx) => $plan($extensions()->planned('previous', (string) $ctx['key'], $payload)));
         });
 
         return ['router' => $router, 'preview' => $previewRouter, 'plan' => $planRouter];

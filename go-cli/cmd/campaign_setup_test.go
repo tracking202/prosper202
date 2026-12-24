@@ -124,7 +124,7 @@ func TestCampaignSetupFromATemplateShowsBothURLs(t *testing.T) {
 		t.Errorf("sent %v, want %v", *got, want)
 	}
 	for _, line := range []string{
-		"Created: traffic source 4, account 6, campaign 9, tracker 5\n", "Used, not changed: category 3\n",
+		"Created: traffic source 4, traffic source account 6, campaign 9, tracker 5\n", "Used, not changed: category 3\n",
 		"\n  https://t.example/dl.php?t202id=7\n", "Postback URL, for clickbank:\n  https://t.example/gpb.php?subid={tid}\n", "- a note\n",
 	} {
 		if !strings.Contains(stdout, line) {

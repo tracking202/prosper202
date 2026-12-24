@@ -244,7 +244,7 @@ final class ExtensionLifecycle
 
             return ['status' => ExtensionStore::INACTIVE];
         }
-        if ($write === 'rollback') {
+        if ($write === 'previous') {
             [$seen, , $manifest, $grant] = $this->toGoBack((string) $key);
             $previous = $this->store->version($this->userId, (int) $seen['installation_id'], $manifest->version);
 
