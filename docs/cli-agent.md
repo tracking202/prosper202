@@ -51,7 +51,7 @@ Deliberately **not** markers: `TERM_PROGRAM`, `VSCODE_*` and `CURSOR_TRACE_ID` (
 
 Twelve rules for an agent that answers questions with numbers. Each says what to do and which command does it.
 
-1. **Never do arithmetic in your head.** A number that is not in a command's answer comes from code you run on the answer (`jq`, `awk`, a script), simple sums and percentages included.
+1. **Never do arithmetic in your head.** A number that is not in a command's answer comes from `p202 calc`, or from code you run on the answer (`jq`, `awk`, a script), simple sums and percentages included.
 2. **Ask a report for the figure before computing it from rows.** `p202 report summary`, `p202 report groups`, `p202 report breakdown`, `p202 analytics` and `p202 dashboard` total clicks on the server; do not pull `p202 click list` and add it up.
 3. **Read JSON, and check that the answer is whole.** Pass `--json` (a detected agent gets JSON anyway) and read `meta` where there is one. `"truncated": true` means rows are missing. A series is cut at its newest end: narrow the window or use a coarser `--interval`, or say it is cut. A breakdown answers 50 rows unless told otherwise: page with `--limit 500 --offset N` until `truncated` is `false`, or take the total from `p202 report summary`; never total one page. A server from before the flag says nothing, so read a full page as cut.
 4. **Compare before and after with `p202 analytics --split-at`**, not two reports and a subtraction. Give it `--days N` or `--time-from`/`--time-to`; it refuses `--period`. The two sides differ in length, so compare the `_per_day` figures.
