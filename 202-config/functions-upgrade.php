@@ -6045,6 +6045,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
                 \Prosper202\Database\Tables\ConversionTables::conversionUploads(),
                 \Prosper202\Database\Tables\UserTables::publisherGrants(),
+                // An AI connection's key gains the address it was approved at
+                // (connect_install), NULL on the keys already there.
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
                 // 202_ppc_network_variables.ppc_network_id unsigned, as wide
                 // as the source id it names (_upgrade_ppc_variable_network_width()).
                 \Prosper202\Database\Tables\TrackingTables::ppcNetworkVariables(),
