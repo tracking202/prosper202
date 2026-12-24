@@ -160,7 +160,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,900 when both merged, bringing it to 38,819.
 // Offer Pools, MCP install, Maxx experiments, geographic bids, cohort
 // next-offer comparisons and click deletion use 39,845 bytes.
-const briefCatalogBudget = 39880
+// Saved postbacks' eight commands bring it to 40,623.
+const briefCatalogBudget = 40660
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

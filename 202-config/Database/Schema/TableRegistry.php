@@ -139,6 +139,7 @@ final class TableRegistry
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';
     public const string LEGACY_GOOGLE_FEED_FETCHES = '202_legacy_google_feed_fetches';
     public const string POSTBACK_AUTH = '202_postback_auth';
+    public const string SAVED_POSTBACKS = '202_saved_postbacks';
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';

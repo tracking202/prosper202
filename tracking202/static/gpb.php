@@ -106,7 +106,7 @@ if (!$cvar_sql_row || $notTheListingAccounts || $notThePurLinksAccount) {
 }
 
 // Postback authentication: the click's account's token or signature, before anything is written.
-p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
+p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb', $request);
 
 // The traffic source and cost, whose pixels announce it: the first visit's,
 // when it is the same account's (p202ClickSourceSql()).
