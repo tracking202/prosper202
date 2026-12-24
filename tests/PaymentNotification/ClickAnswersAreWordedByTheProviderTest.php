@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\PaymentNotification\ClickBank\ClickBankAdapter;
 use Prosper202\PaymentNotification\ClickField;
 use Prosper202\PaymentNotification\FindsReversedSalesByTransactionId;
+use Prosper202\PaymentNotification\HeldReplay;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
@@ -172,7 +173,9 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
                 'chargeback' => new Notification(NotificationKind::CHARGEBACK, 'CGBK', 'TX-0001', 'TX-0001'),
             ];
             foreach ($notifications as $what => $notification) {
-                if ($adapter instanceof FindsReversedSalesByTransactionId && $notification->kind->reverses()) {
+                $looksUp = $adapter instanceof FindsReversedSalesByTransactionId
+                    || in_array($adapter->source()->value, HeldReplay::SOURCES, true);
+                if ($looksUp && $notification->kind->reverses()) {
                     continue;
                 }
                 $outcome = self::answer($adapter, $notification);

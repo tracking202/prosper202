@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Database\Connection;
+use Prosper202\Identity\ConsentRefusal;
 
 /**
  * "This visitor's last click": the fallback a pixel or redirect uses when the
@@ -32,6 +33,9 @@ use Prosper202\Database\Connection;
  * nobody's to choose between, and the miss is logged (CLAUDE.md #17, #30).
  * The conversion pixels no longer ask for a visitor held back
  * (p202SameIpFallbackClick()); off.php and rtr.php still do.
+ *
+ * Nor is one answered at an address the account's visitor refused from since
+ * $since (ConsentRefusal::standsAtAddress()): whoever asks may be that visitor.
  */
 final class LastClickFromAddress
 {
@@ -41,8 +45,9 @@ final class LastClickFromAddress
 
     /**
      * The visitor's most recent click for $userId since $since (a unix time),
-     * or null when there is none: the one visited last, whatever its id (an
-     * edge click's is above every id the install allocates). $masked says
+     * or null when there is none or a visitor there refused: the one visited
+     * last, whatever its id (an edge click's is above every id the install
+     * allocates). $masked says
      * $address is a masked one (p202StoredVisitorIp() under privacy: pass
      * !trackingEnabled()); then a click is answered only when it is the one click in the window. Its
      * ppc_account_id is its first visit's (FirstVisit), the traffic source a
@@ -70,7 +75,8 @@ final class LastClickFromAddress
         );
         $conn->bind($stmt, str_repeat('i', count($ipIds)) . 'ii', [...$ipIds, $userId, $since]);
         $rows = $conn->fetchAll($stmt);
-        if ($rows === []) {
+        // Asked after the click is chosen, so a refusal stored meanwhile is seen.
+        if ($rows === [] || ConsentRefusal::standsAtAddress($conn, $address, $userId, $since)) {
             return null;
         }
         if ($masked && count($rows) > 1) {

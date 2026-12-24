@@ -271,6 +271,9 @@ final class PurLinkCarryOverUpgradeIntegrationTest extends TestCase
                 ->fetch_row()
         );
         self::assertSame('0', self::value("SELECT sequence FROM 202_purlink_exit_order WHERE click_id = $carried"));
+        self::assertSame('1', self::value('SELECT COUNT(*) FROM 202_dirty_hours d JOIN 202_clicks c ON c.user_id = d.user_id'
+            . ' AND c.click_time BETWEEN d.click_time_from AND d.click_time_to'
+            . " WHERE d.processed = 0 AND c.click_id = $carried"), 'the cron job rolls the carried click up again');
         self::assertSame('2', self::value('SELECT COUNT(*) FROM 202_purlink_exit_order WHERE click_id BETWEEN '
             . self::FIRST . ' AND ' . (self::FIRST + 99)));
 

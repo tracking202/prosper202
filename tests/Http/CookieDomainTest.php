@@ -84,6 +84,23 @@ final class CookieDomainTest extends TestCase
         self::assertSame('', CookieDomain::fromServer(['HTTP_HOST' => ['track.example.com']]));
     }
 
+    /** Every Domain a cookie sent to this host can have; none for a host given no Domain. */
+    public function testAboveClimbsToTheLastDot(): void
+    {
+        $of = static function (string $host): array {
+            for ($all = [], $up = 0; ($domain = CookieDomain::above(['HTTP_HOST' => $host], $up)) !== null; $up++) {
+                $all[] = $domain;
+            }
+
+            return $all;
+        };
+        self::assertSame(['a.b.example.com', 'b.example.com', 'example.com'], $of('a.b.example.com:8443'));
+        self::assertSame(['example.com'], $of('example.com'));
+        foreach (['localhost', '127.0.0.1', '[::1]:80', ''] as $host) {
+            self::assertSame([''], $of($host), $host);
+        }
+    }
+
     public function testRememberMeCookieUsesTheSameRule(): void
     {
         require_once dirname(__DIR__, 2) . '/202-config/functions-auth.php';

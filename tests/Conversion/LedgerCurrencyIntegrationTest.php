@@ -418,6 +418,72 @@ final class LedgerCurrencyIntegrationTest extends TestCase
             'its network still reports in USD: converted, and what was sent is kept');
     }
 
+    public function testARevenueReportInAnotherCurrencyIsSkippedAndSaysWhy(): void
+    {
+        $this->account('EUR');
+        $this->campaign(7);
+        $this->click(100, 7, '10.00');
+        $this->click(101, 7, '10.00');
+        $importer = new \Prosper202\Conversion\RevenueUploadImporter($this->conn, $this->repo);
+        $csv = static function () {
+            $handle = fopen('php://memory', 'r+');
+            fwrite($handle, "Sub ID,Commission\n100,\$12.50\n101,\u{20AC}7.25\n");
+            rewind($handle);
+
+            return $handle;
+        };
+
+        $preview = $importer->preview(self::USER, $csv(), 0, 1);
+        self::assertSame([1, 1], [$preview['would_record'], $preview['skipped']]);
+        $import = $importer->import(self::USER, 'march.csv', $csv(), 0, 1);
+        self::assertSame([1, 1, [101 => '7.25000']], [$import['recorded'], $import['skipped'], $import['totals']]);
+        self::assertSame(["the commission has characters beside the number that are not read as your account's currency (EUR)" => 1], $import['reasons']);
+        self::assertSame($preview['reasons'], $import['reasons'], 'the preview says the same');
+    }
+
+    /** The account moves from USD to EUR at 1700000500, as Personal settings moves it. */
+    private function moveToEuros(): void
+    {
+        $updates = \Prosper202\User\CurrencyChange::plan($this->conn, self::USER, 'EUR', 'USD', static fn (): array => ['exchange_payout' => 7]);
+        $this->conn->transaction(function () use ($updates): void {
+            $this->account('EUR');
+            \Prosper202\User\CurrencyChange::apply($this->conn, $updates);
+        });
+        $this->history(1700000500, 'USD', 'EUR');
+    }
+
+    /**
+     * A postback recorded later for a time before the account's currency
+     * changed states its amount in what its campaign's network paid in then.
+     */
+    public function testAPostbackFromBeforeAChangeOfCurrencyIsReadInItsCampaignsCurrency(): void
+    {
+        $this->campaign(7, 'accumulate', 'EUR');
+        $this->campaign(8, 'accumulate');
+        $this->campaign(9, 'accumulate', 'GBP');
+        foreach ([7 => 100, 8 => 101, 9 => 102] as $campaign => $click) {
+            $this->click($click, $campaign);
+        }
+        $this->moveToEuros();
+        $this->rate('EUR', 'USD', '1.1000000000');
+        $this->rate('GBP', 'USD', '1.3000000000');
+        $before = ['transaction_id' => 'A', 'payout' => '20.00', 'conv_time' => 1700000100];
+
+        $euros = $this->row((int) $this->record(100, $before)['convId']);
+        self::assertSame(['22.00000', 'USD', '20.00000', 'EUR'], array_values(array_slice($euros, 0, 4)),
+            'a campaign paid in euros, which are the account\'s now and were not then');
+        $dollars = $this->row((int) $this->record(101, $before)['convId']);
+        self::assertSame(['20.00000', 'USD', null, null], array_values(array_slice($dollars, 0, 4)), 'one paid in what the account counted in');
+        $pounds = $this->row((int) $this->record(102, $before)['convId']);
+        self::assertSame(['26.00000', 'USD', '20.00000', 'GBP'], array_values(array_slice($pounds, 0, 4)), 'one paid in neither');
+
+        // The same postbacks today: the account counts in euros.
+        $this->rate('USD', 'EUR', '0.9000000000');
+        $now = ['transaction_id' => 'B', 'payout' => '20.00'];
+        self::assertSame(['20.00000', 'EUR', null], array_values(array_slice($this->row((int) $this->record(100, $now)['convId']), 0, 3)));
+        self::assertSame(['18.00000', 'EUR', '20.00000'], array_values(array_slice($this->row((int) $this->record(101, $now)['convId']), 0, 3)));
+    }
+
     public function testAConversionThatTakesTheClicksPayoutIsInTheCurrencyOfTheClicksTime(): void
     {
         // The click (at 1700000000) carried 10.00 while the account counted in USD; it changed to EUR since.
