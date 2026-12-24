@@ -99,6 +99,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         '202-account/connect-ai.php' => [
             'name="decision"' => 'answers a consent request; rewrites no setting',
         ],
+        '202-account/connect-app.php' => [
+            'name="decision"' => 'answers an app\'s sign-in; rewrites no setting',
+        ],
         '202-account/user-management.php' => [
             'name="delete_user_id"' => 'deletes the user it names',
         ],

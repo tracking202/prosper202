@@ -6323,6 +6323,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\GoalTables::goalEvents(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+                // device_name, on the keys apps sign in for (AppSignIn).
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
             ]) && $dropped_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

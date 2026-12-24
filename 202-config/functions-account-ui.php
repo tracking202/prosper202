@@ -566,7 +566,8 @@ function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $edi
  * @return list<array<string, mixed>>  ref, prefix, created_at, scope (null
  *   when the install has no scope column), label, watcher_token for an AI
  *   connection's key (null otherwise), and the key's last use and ending
- *   (use_recorded false, and each null, before the upgrade adds the columns)
+ *   (use_recorded false, and each null, before the upgrade adds the columns),
+ *   and device_name for a key an app signed in for (null otherwise)
  * @throws Throwable when the keys cannot be read
  */
 function p202_account_api_keys(mysqli $db, int $userId): array
@@ -577,7 +578,7 @@ function p202_account_api_keys(mysqli $db, int $userId): array
     $conn = new \Prosper202\Database\Connection($db);
     $columns = \Prosper202\User\ApiKeyStore::columns($db) . ', created_at'
         . ($hasScope ? ', scope' : '') . ($hasLabel ? ', label' : '')
-        . \Prosper202\User\ApiKeyStore::useColumns($db);
+        . \Prosper202\User\ApiKeyStore::useColumns($db) . \Prosper202\User\ApiKeyStore::deviceColumn($db);
     $hasUse = \Api\V3\Auth::apiKeyUseColumnsExist($db);
     $stmt = $conn->prepareRead('SELECT ' . $columns
         . ' FROM 202_api_keys WHERE user_id = ?' . \Prosper202\User\ApiKeyStore::listedCondition($db, time())
@@ -600,6 +601,7 @@ function p202_account_api_keys(mysqli $db, int $userId): array
             'last_used_api' => isset($row['last_used_api']) ? (string) $row['last_used_api'] : null,
             'last_used_client' => isset($row['last_used_client']) ? (string) $row['last_used_client'] : null,
             'ends_at' => isset($row['ends_at']) ? (int) $row['ends_at'] : null,
+            'device_name' => isset($row['device_name']) ? (string) $row['device_name'] : null,
         ];
     }
     return $keys;
@@ -608,7 +610,8 @@ function p202_account_api_keys(mysqli $db, int $userId): array
 /**
  * What a key's row says of its last use and its ending, as text, and whether
  * Replace is offered: not before the upgrade adds the columns, not for a key
- * already replaced, and not for an AI app's key (its app connects again).
+ * already replaced, and not for an AI app's or a signed-in device's key (its
+ * app connects or signs in again).
  * The client is the request's own User-Agent, so it is shown as its words.
  *
  * @param array<string, mixed> $key one of p202_account_api_keys()
@@ -642,7 +645,31 @@ function p202_account_key_use(array $key, int $now): array
         'ending' => $ending,
         'ended' => $ended,
         'replaceable' => $key['ends_at'] === null
+            && !isset($key['device_name'])
             && !\Api\V3\Support\AiConnect::isConnectionLabel($key['label'] ?? null),
+    ];
+}
+
+/**
+ * How a key's row ends it: a signed-in device's reads "Sign out this device…".
+ * Both post remove_rest_api_key, which deletes the key.
+ *
+ * @param array<string, mixed> $key one of p202_account_api_keys()
+ * @return array{button: string, confirm: string}
+ */
+function p202_account_key_ending_words(array $key): array
+{
+    if (isset($key['device_name'])) {
+        return [
+            'button' => 'Sign out this device…',
+            'confirm' => 'Sign out ' . (string) $key['device_name'] . '? The app there is refused from its next request'
+                . ' and has to sign in again. A key that app made for something else is not removed: check this list for it.',
+        ];
+    }
+    return [
+        'button' => 'Revoke…',
+        'confirm' => 'Revoke this API key? Anything still using it is refused from the next request.'
+            . ' Your other keys keep working.',
     ];
 }
 

@@ -747,6 +747,20 @@ final readonly class Auth
     }
 
     /**
+     * Whether 202_api_keys has device_name, set on a key an app signed in for
+     * (AppSignIn, 1.9.82). Cached and failing as apiKeyLabelColumnExists() does.
+     */
+    public static function apiKeyDeviceColumnExists(\mysqli $db): bool
+    {
+        static $cache = null;
+        $cache ??= new \WeakMap();
+        if (!isset($cache[$db])) {
+            $cache[$db] = self::probeApiKeyColumn($db, "SHOW COLUMNS FROM 202_api_keys LIKE 'device_name'");
+        }
+        return $cache[$db];
+    }
+
+    /**
      * Whether 202_api_keys has connect_install, the address an AI connection
      * was approved at (1.9.81). Cached and failing as
      * apiKeyLabelColumnExists() does.

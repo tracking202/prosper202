@@ -67,6 +67,8 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
+From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+
 ## Preference Endpoints
 
 | Method | Path | Auth | Description |

@@ -32,3 +32,4 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_setup_checks -- a new table: the results of the tracking check
 (at the end) 202_rotator_rules -- a new column, split_set_at: when a rule's split last changed
 (at the end) 202_schema_repairs -- the revision changes again with that column and the redirector tables' indexes
+(at the end) 202_schema_repairs -- the revision changes again with 202_api_keys.device_name

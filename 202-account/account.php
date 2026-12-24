@@ -1821,6 +1821,7 @@ echo p202_account_render_flashes($extraFlashes);
 							[$scopeLabel, $scopeTone] = $keyScope($apiKey['scope'] ?? null);
 							$keyId = 'api-key-' . $index;
                             $keyUse = p202_account_key_use($apiKey, time());
+                            $keyEnding = p202_account_key_ending_words($apiKey);
                             $keyUseHtml = '';
                             if ($keyUse['ending'] !== '') {
                                 $keyUseHtml .= ' · <span class="p202-pill '
@@ -1832,7 +1833,7 @@ echo p202_account_render_flashes($extraFlashes);
                             }
 							?>
 							<div class="mb-3" data-api-key-row>
-                                <div class="form-text mt-0 mb-1"><?php echo (string)($apiKey['label'] ?? '') !== '' ? '<strong>' . $e((string)$apiKey['label']) . '</strong> · ' : ''; ?>Created <?php echo $e(date('M j, Y', (int)$apiKey['created_at'])); ?> · <span class="p202-pill<?php echo $scopeTone; ?>"><?php echo $e($scopeLabel); ?></span><?php echo $keyUseHtml; ?></div>
+                                <div class="form-text mt-0 mb-1"><?php echo (string)($apiKey['label'] ?? '') !== '' ? '<strong><bdi>' . $e((string)$apiKey['label']) . '</bdi></strong> · ' : ''; ?>Created <?php echo $e(date('M j, Y', (int)$apiKey['created_at'])); ?> · <span class="p202-pill<?php echo $scopeTone; ?>"><?php echo $e($scopeLabel); ?></span><?php echo isset($apiKey['device_name']) ? ' · <span class="p202-pill" data-api-key-device>signed-in device</span>' : ''; ?><?php echo $keyUseHtml; ?></div>
 								<div class="p202-code">
 									<pre class="p202-code__value p202-code__value--masked" id="<?php echo $keyId; ?>"><?php echo $e($maskKey((string)$apiKey['prefix'])); ?></pre>
                                     <?php if ($keyUse['replaceable']) { ?>
@@ -1844,11 +1845,11 @@ echo p202_account_render_flashes($extraFlashes);
                                         <button class="btn btn-secondary btn-sm" type="submit">Replace…</button>
                                     </form>
                                     <?php } ?>
-									<form method="post" action="<?php echo $e(get_absolute_url() . '202-account/account.php#api-keys'); ?>" class="d-inline" data-p202-confirm="Revoke this API key? Anything still using it is refused from the next request. Your other keys keep working.">
+									<form method="post" action="<?php echo $e(get_absolute_url() . '202-account/account.php#api-keys'); ?>" class="d-inline" data-p202-confirm="<?php echo $e($keyEnding['confirm']); ?>">
 										<input type="hidden" name="remove_rest_api_key" value="1">
 										<input type="hidden" name="api_key_ref" value="<?php echo $e($keyRef); ?>">
 										<?php echo p202_account_token_field(); ?>
-										<button class="btn btn-outline-danger btn-sm" type="submit">Revoke…</button>
+										<button class="btn btn-outline-danger btn-sm" type="submit"><?php echo $e($keyEnding['button']); ?></button>
 									</form>
 								</div>
                                 <?php if (array_key_exists($keyRef, $aiWatchers)) {
