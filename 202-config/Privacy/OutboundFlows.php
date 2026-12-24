@@ -308,7 +308,7 @@ final class OutboundFlows
         'licence' => [
             'title' => 'Licence check',
             'to' => self::TRACKING202,
-            'sends' => 'Your customer API key. Managing the servers of a ClickServer key sends that key and the server\'s name.',
+            'sends' => 'Your customer API key.',
             'when' => 'When you sign in or save a key, and when the API or command line is used; the answer is remembered between.',
             'group' => self::ALWAYS,
         ],

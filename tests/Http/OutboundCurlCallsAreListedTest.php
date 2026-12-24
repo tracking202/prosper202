@@ -153,7 +153,6 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             self::FIXED_ROUTE,
         ],
         '202-config/functions.php' => [1, self::FIXED, self::FIXED_ROUTE],
-        '202-config/clickserver_api_management.php' => [3, self::FIXED, self::FIXED_ROUTE],
         '202-appstore/index.php' => [1, self::FIXED, self::FIXED_ROUTE],
         '202-resources/index.php' => [1, self::FIXED, self::FIXED_ROUTE],
         'api/v3/Support/AiWatchers.php' => [

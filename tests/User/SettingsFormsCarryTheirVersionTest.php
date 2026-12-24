@@ -143,11 +143,6 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         ],
     ];
 
-    /** A versioned form posts to another page, whose guard answers for it. */
-    private const HANDLED_BY = [
-        '202-account/clickservers.php' => '202-account/account.php',
-    ];
-
     /**
      * Forms whose name is an expression, each with where its names come from:
      * the api-integrations key cards render one form per $keyIntegrations
@@ -379,9 +374,8 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         $guards = [];
         foreach (self::files() as $file) {
             $names = self::names($file);
-            $handler = self::HANDLED_BY[$file] ?? $file;
             foreach ($names['fields'] as $name) {
-                $fields[$handler][$name] = $file;
+                $fields[$file][$name] = true;
             }
             foreach ($names['guards'] as $name) {
                 $guards[$file][$name] = true;
@@ -391,15 +385,15 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         $names = array_sum(array_map('count', $fields));
         self::assertGreaterThanOrEqual(15, $names, 'Too few versioned form names found.');
         $problems = [];
-        foreach ($fields as $handler => $names) {
-            foreach ($names as $name => $file) {
+        foreach ($fields as $file => $names) {
+            foreach (array_keys($names) as $name) {
                 if (self::literal($name) === null && (self::DYNAMIC[$file]['field'] ?? null) !== $name) {
                     $problems[] = $file . ': field name ' . $name . ' is neither a literal nor listed in DYNAMIC';
                     continue;
                 }
                 $guard = self::literal($name) !== null ? $name : (self::DYNAMIC[$file]['guard'] ?? '');
-                if (!isset($guards[$handler][$guard])) {
-                    $problems[] = $file . ': form ' . $name . ' has no guard in ' . $handler;
+                if (!isset($guards[$file][$guard])) {
+                    $problems[] = $file . ': form ' . $name . ' has no guard';
                 }
             }
         }

@@ -7,7 +7,7 @@ parameters:
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 45
+			count: 43
 			path: '202-account/account.php'
 
 		-
@@ -84,11 +84,6 @@ parameters:
 			identifier: prosper202.stringCastOfRequestParam
 			count: 2
 			path: '202-config/class-dataengine.php'
-
-		-
-			identifier: prosper202.stringCastOfRequestParam
-			count: 4
-			path: '202-config/clickserver_api_management.php'
 
 		-
 			identifier: prosper202.numericCastOfRequestParam

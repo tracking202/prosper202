@@ -356,7 +356,6 @@ const ACCOUNT_PAGES = [
   { name: 'Help', path: '/202-account/help.php' },
   { name: 'Document', path: '/202-account/docs.php?doc=ui-standard' },
   { name: 'VIP Perks', path: '/202-account/vip-perks.php', banned: ['radio-inline'] },
-  { name: 'ClickServers', path: '/202-account/clickservers.php' },
   { name: 'Safe mode', path: '/202-account/disable-safe-mode.php', banned: ['big-alert'] },
   { name: 'API key required', path: '/202-account/api-key-required.php', banned: ['big-alert'] },
   { name: 'App key required', path: '/202-account/app-key-required.php', banned: ['big-alert'] },

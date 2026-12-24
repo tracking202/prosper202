@@ -1,0 +1,2 @@
+-- Changed: The ClickServers page is removed (202-account/clickservers.php). It listed, activated and deactivated the domains of an old ClickServer key, through three calls to my.tracking202.com that sent the key in the address. The page's address leads to My Account. The key itself, where one is saved, stays on the App Store page
+app: Changed: The old ClickServers page is removed; its requests sent your ClickServer key in a web address

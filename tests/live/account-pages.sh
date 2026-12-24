@@ -115,7 +115,7 @@ printf '    owner=%s prefs=%s\n' "$OWNER" "$ORIG_PREFS"
 say "every Account page renders on the v2 shell, with no PHP noise"
 for page in 202-account/ 202-account/account.php 202-account/user-management.php \
             202-account/api-integrations.php 202-account/administration.php 202-account/licence.php 202-account/help.php \
-            "202-account/docs.php?doc=ui-standard" "202-account/docs.php?doc=privacy-policy" 202-account/vip-perks.php 202-account/clickservers.php \
+            "202-account/docs.php?doc=ui-standard" "202-account/docs.php?doc=privacy-policy" 202-account/vip-perks.php \
             202-account/disable-safe-mode.php 202-account/api-key-required.php 202-account/app-key-required.php \
             202-account/auto-upgrade.php 202-account/auto-upgrade-premium.php; do
   f="$OUT/render-$(echo "$page" | tr '/?=' '___').html"
@@ -559,24 +559,12 @@ for page in auto-upgrade.php auto-upgrade-premium.php; do
 done
 mysql_q "$DB" -e "INSERT IGNORE INTO 202_role_permission (role_id, permission_id) VALUES ($ROLE, $PERM)"
 
-say "the ClickServer switch asks for the permission, and uses this account's own key"
-get "202-account/api-integrations.php" "$OUT/ai.html"
-TOK=$(python3 "$HERE/form-body.py" "$OUT/ai.html" change_ipqs_api_key | tr '&' '\n' | grep '^token=' | cut -d= -f2-)
-CS="$BASE/202-config/clickserver_api_management.php"
-CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs-tok.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate&token=forged" "$CS")
-eq "$CODE" "403" "a forged token: 403"
-CSPERM=$(Q "SELECT permission_id FROM 202_permissions WHERE permission_description='access_to_clickservers'")
-mysql_q "$DB" -e "DELETE FROM 202_role_permission WHERE role_id=$ROLE AND permission_id=$CSPERM"
-CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs-perm.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate&token=$TOK" "$CS")
-mysql_q "$DB" -e "INSERT IGNORE INTO 202_role_permission (role_id, permission_id) VALUES ($ROLE, $CSPERM)"
-eq "$CODE" "403" "without access_to_clickservers: 403"
-has "$OUT/cs-perm.txt" 'You do not have access to ClickServers.' "with the refusal's sentence"
-CSKEY=$(Q "SELECT IFNULL(clickserver_api_key,'') FROM 202_users WHERE user_id=$OWNER")
-mysql_q "$DB" -e "UPDATE 202_users SET clickserver_api_key='' WHERE user_id=$OWNER"
-CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs-key.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate&token=$TOK&api_key=$(printf 'someone-elses-key' | base64)" "$CS")
-mysql_q "$DB" -e "UPDATE 202_users SET clickserver_api_key='$CSKEY' WHERE user_id=$OWNER"
-eq "$CODE" "409" "with no key of its own, a posted key is not used: 409"
-has "$OUT/cs-key.txt" 'There is no ClickServer API key on file for this account.' "and it says so"
+say "the ClickServers page is gone, and a copy an upgrade left behind is replaced"
+CODE=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/202-account/clickservers.php")
+eq "$CODE" "302 $BASE/202-account/" "the page leads to the account"
+CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate" "$BASE/202-config/clickserver_api_management.php")
+eq "$CODE" "410" "its switch answers 410"
+eq "$(wc -c < "$OUT/cs.txt" | tr -d ' ')" "0" "and nothing else"
 
 # ─────────────────────────────────────────────────────────────────────
 say "VIP Perks: a bad token is refused before anything leaves this install"

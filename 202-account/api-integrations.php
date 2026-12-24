@@ -19,7 +19,6 @@ use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Setup\SavedSecret;
 
 include_once(str_repeat("../", 1) . '202-config/connect.php');
-include_once(str_repeat("../", 1) . '202-config/clickserver_api_management.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
 require_once __DIR__ . '/../202-config/Messaging/Analytics.class.php';
 

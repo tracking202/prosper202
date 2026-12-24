@@ -15,9 +15,6 @@ use Tests\Support\SourceScan;
  */
 final class VendorUrlsCarryNoKeyTest extends TestCase
 {
-    /** The ClickServer management calls take the key no other way. */
-    private const LISTED = ['202-config/clickserver_api_management.php' => 3];
-
     public function testNoVendorAddressCarriesAKey(): void
     {
         $found = [];
@@ -32,7 +29,7 @@ final class VendorUrlsCarryNoKeyTest extends TestCase
             }
         }
         self::assertGreaterThan(20, $read);
-        self::assertSame(self::LISTED, array_map(count(...), $found), (string) json_encode($found));
+        self::assertSame([], $found);
     }
 
     public function testEachShapeIsSeen(): void

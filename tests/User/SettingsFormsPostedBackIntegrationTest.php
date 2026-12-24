@@ -39,7 +39,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
     ];
 
     private const PERMISSIONS = [
-        'access_to_api_integrations', 'access_to_personal_settings', 'access_to_settings', 'access_to_clickservers',
+        'access_to_api_integrations', 'access_to_personal_settings', 'access_to_settings',
         'view_attribution_reports', 'manage_attribution_models', 'add_users',
         'access_to_campaign_data', 'access_to_setup_section',
     ];
@@ -371,7 +371,6 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             ['202-account/account.php', []],
             ['202-account/api-integrations.php', []],
             ['202-account/administration.php', []],
-            ['202-account/clickservers.php', []],
             ['202-account/attribution.php', ['view' => 'models', 'edit' => (string) $model]],
             ['202-account/benchmarks.php', []],
             ['202-account/user-management.php', ['edit_user_id' => (string) self::EDITED]],

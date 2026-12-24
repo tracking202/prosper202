@@ -96,7 +96,6 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Slack.class.php' => ['slack'],
         '202-config/Update/ReleaseSignature.php' => ['one_click_upgrade'],
         '202-config/User/ExchangeRates.php' => ['exchange_rates'],
-        '202-config/clickserver_api_management.php' => ['licence'],
         '202-config/functions-alerts-ui.php' => ['slack'],
         '202-config/functions-tracking202.php' => [
             'licence', 'survey_status', 'vip_perks', 'redirector_suggestions', 'updates', 'offer_import', 'exchange_rates',
