@@ -55,7 +55,7 @@ func groupLevelEnum() *enumSpec {
 
 var reportGroupsCmd = &cobra.Command{
 	Use:   "groups",
-	Short: "Traffic grouped by up to four dimensions, nested, each group with its totals (Group Overview)",
+	Short: "Traffic grouped by up to four dimensions, nested, each group with its totals",
 	Long: "The Overview's Group Overview: traffic grouped by up to four dimensions, one inside\n" +
 		"the other, every group with its clicks, leads, income, cost, net and ratios. A group\n" +
 		"is the sum of its children: the clicks a level has no value for (no keyword, no\n" +
@@ -133,7 +133,11 @@ var reportGroupsCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = reportGroupsColumns
 		}
-		return output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
+		noteTableMoney(cmd, data, encoded)
+		return nil
 	},
 }
 

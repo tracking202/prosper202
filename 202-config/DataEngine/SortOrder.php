@@ -60,10 +60,17 @@ final class SortOrder
         'sort_breakdown_roi desc' => ' ORDER BY `roi` DESC',
     ];
 
-    /** @param string $timezone the account's zone, whose clock the hour keys read */
-    public static function orderByClause(string $sortKey, string $timezone): string
+    /**
+     * @param string $timezone the account's zone, whose clock the hour keys read
+     * @param bool $mixed the rows carry MetricsSql::MIXED: one that says so
+     *   has no payout, EPC, net or ROI, and is last in either order of them
+     */
+    public static function orderByClause(string $sortKey, string $timezone, bool $mixed = false): string
     {
         $clause = self::ORDER_MAP[$sortKey] ?? self::DEFAULT_ORDER;
+        if ($mixed && preg_match('/^sort_breakdown_(?:payout|epc|net|roi) /', $sortKey) === 1) {
+            $clause = str_replace(' ORDER BY ', ' ORDER BY ' . MetricsSql::MIXED . ' ASC, ', $clause);
+        }
 
         return str_contains($clause, '{local}')
             ? str_replace('{local}', LocalTime::datetimeSql('click_time', $timezone), $clause)

@@ -119,6 +119,8 @@ final class RollupWritersAreMarkedTest extends TestCase
         'api/v3/Controller.php' => 'unread: creates, updates and deletes the table a controller names in tableName(), and every subclass names a setup or app table (networks, traffic sources and accounts, campaigns, landing pages, text ads, trackers, forecast events, app registrations and SKAN encodings)',
         '202-config/Repository/Mysql/MysqlTrackingRepository.php' => 'unread: inserts a c1-c4 or UTM value, when it is absent, into the dictionary table its kind names (202_tracking_c*, 202_utm_*); names are looked up when a report runs, never summed',
         '202-config/DataEngine/ClickRollupSql.php' => 'unread: builds the dataengine\'s insert into the table its caller names (202_dataengine or its _new copy), reading the clicks',
+        '202-config/Backup/DatabaseDump.php' => 'unread: writes INSERTs into a backup file as text and runs none'
+            . ' (LookupTablesWrittenOnlyByRepositoriesTest reads what it runs)',
         '202-config/class-dataengine.php' => 'unread: writes 202_dataengine or its _new copy, the Overview\'s aggregate',
         'api/v3/Apps/AppRetention.php' => 'unread: prunes the app measurement tables its retention classes name',
     ];

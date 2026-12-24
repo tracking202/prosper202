@@ -364,6 +364,11 @@ final class ClientReportTest extends TestCase
         self::assertSame('cpa', $r['goal']);
         self::assertArrayNotHasKey('value', array_column($r['figures'], null, 'metric'));
         self::assertSame([], self::build(self::t(1000, 4000, 40, 3000), null, ['previous' => null])['worth_knowing']);
+
+        // A sale in euros refunded in full: the revenue is all in dollars.
+        $refunded = [['currency' => 'EUR', 'conversions' => 1, 'amount' => 0.0]];
+        $period = [self::t(1000, 4000, 40, 3000), self::t(1000, 4000, 40, 3000)];
+        self::assertSame(self::build(...$period), self::build(...[...$period, ['other_currencies' => $refunded, 'previous_other_currencies' => $refunded]]));
     }
 
     public function testACostPerClickUnderACentIsWrittenWithTheDigitsThatTellTheTwoApart(): void

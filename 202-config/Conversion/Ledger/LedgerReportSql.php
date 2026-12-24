@@ -66,9 +66,10 @@ final class LedgerReportSql
      * match_method, goal_id (0 unless a goal row), goal_name, primary_part.
      *
      * `$clickScope` is inlined: callers pass SQL they built from integers
-     * and fixed text only.
+     * and fixed text only. $withCurrency adds each part's currency and
+     * reverses_conv_id, for a report that splits its amounts by currency.
      */
-    public static function partsTable(string $clickScope): string
+    public static function partsTable(string $clickScope, bool $withCurrency = false): string
     {
         $later = "NOT EXISTS (SELECT 1 FROM 202_conversion_logs lx WHERE lx.click_id = lp.click_id AND lx.user_id = lp.user_id AND lx.conv_id > lp.conv_id"
             . " AND lx.reverses_conv_id IS NULL AND lx.deleted = 0 AND lx.payable = 1"
@@ -79,6 +80,7 @@ final class LedgerReportSql
         return '(SELECT lp.conv_id, lp.click_id, lp.user_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
             . " $goalId AS goal_id, lg.name AS goal_name,"
             . " IF(lp.reverses_conv_id IS NULL AND $later, 1, 0) AS primary_part"
+            . ($withCurrency ? ', lp.currency, lp.reverses_conv_id' : '')
             . ' FROM 202_conversion_logs lp'
             . " LEFT JOIN 202_goals lg ON lg.goal_id = $goalId AND lg.user_id = lp.user_id"
             . ' WHERE lp.click_id IN (SELECT s.click_id FROM 202_dataengine s WHERE ' . $clickScope . ')'

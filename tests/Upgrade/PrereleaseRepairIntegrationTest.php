@@ -24,7 +24,8 @@ final class PrereleaseRepairIntegrationTest extends TestCase
     private const VERSION = '1.9.82';
 
     private const FIRST_BUILD = [
-        'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_assistant_ranges, 202_benchmark_reads,'
+        'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_api_key_activity, 202_api_key_revocations,'
+            . ' 202_assistant_ranges, 202_backup_runs, 202_backup_settings, 202_benchmark_reads,'
             . ' 202_benchmark_sends, 202_benchmark_settings, 202_benchmark_source_kinds, 202_benchmark_tools,'
             . ' 202_campaign_economics, 202_click_openai_refs, 202_click_request_flags, 202_consent_notices,'
             . ' 202_consent_records, 202_egress_proxy, 202_fatigue_learning, 202_google_ads_geo_receipts,'
@@ -36,6 +37,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_review_plan_checks, 202_review_plan_runs, 202_review_plans, 202_sign_in_page, 202_slack_notices,'
             . ' 202_offer_decisions, 202_offer_tests, 202_revenue_receipts, 202_click_agents, 202_host_survey,'
             . ' 202_proposal_notices, 202_revenue_reference_repairs, 202_setup_checks',
+        'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',
         'ALTER TABLE 202_conversion_logs DROP KEY provider_receipt, DROP COLUMN explicit_zero_payout, DROP COLUMN reversal_cap,'
             . ' DROP COLUMN reversal_requested, DROP COLUMN ingested_at, DROP COLUMN maxx_paid_confirmed, DROP COLUMN confirmed_by',
@@ -52,6 +54,10 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         'ALTER TABLE 202_ppc_network_variables MODIFY ppc_network_id mediumint(8) NOT NULL',
         'ALTER TABLE 202_reclick_backfill DROP COLUMN stopped_at',
         'ALTER TABLE 202_revenue_events DROP KEY user_transaction, DROP KEY user_customer_event',
+        'ALTER TABLE 202_rotators DROP KEY user_id',
+        'ALTER TABLE 202_rotator_rules DROP KEY rotator_id, DROP COLUMN split_set_at',
+        'ALTER TABLE 202_rotator_rules_criteria DROP KEY rule_id',
+        'ALTER TABLE 202_rotator_rules_redirects DROP KEY rule_id',
         'ALTER TABLE 202_subscriptions DROP COLUMN status_before_cancel',
         'ALTER TABLE 202_users_pref ADD COLUMN shopify_webhook_secret varchar(250) DEFAULT NULL,'
             . ' ADD COLUMN revcontent_user_id varchar(250) DEFAULT NULL, ADD COLUMN revcontent_user_secret varchar(250) DEFAULT NULL,'

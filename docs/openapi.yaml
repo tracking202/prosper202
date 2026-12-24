@@ -4131,8 +4131,10 @@ paths:
 
         Per campaign and method, `conversions` counts the conversions that
         are not reversals, `counted` those that count toward their click's
-        value, and `income` what the counting rows add up to, reversals
-        netted; a reversal is under the method of its own request. `totals`
+        value, and `income` what the counting rows in the account's
+        currency add up to, reversals netted (from 1.9.82 another currency's
+        are in the row's `other_currencies`, not in it); a reversal is under
+        the method of its own request. `totals`
         is the same per method over the campaigns `data` covers (every
         campaign, or the one `campaign_id` names), every method listed.
         The window is the conversion time's, as `GET /conversions` reads
@@ -4173,13 +4175,13 @@ paths:
                       $ref: "#/components/schemas/MatchMethod"
                   currency:
                     type: string
-                    description: The account's currency, which `income` is in unless `other_currencies` lists more.
+                    description: The account's currency, which every `income` is in.
                   other_currencies:
                     type: array
                     description: >-
                       Of the conversions the filters select, those the ledger
-                      recorded in another currency than `currency`: `income`
-                      adds their amounts as recorded.
+                      recorded in another currency than `currency`. No
+                      `income` includes them.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   masked:
@@ -5763,11 +5765,15 @@ paths:
                       The period's revenue that the ledger recorded in another
                       currency than `data.currency` (the account's currency was
                       changed, or an amount was recorded as sent in another).
-                      The summary's money adds these amounts as recorded; empty
-                      when all of it is in `data.currency`. The account's for
-                      the period (by click time), whatever else the report
-                      filters by. Every other report answer carries it too,
-                      beside `currency`.
+                      Empty when all of it is in `data.currency`. From 1.9.82
+                      `total_income` leaves these amounts out, `total_net`,
+                      `epc` and `roi` are null while one is not 0 (nothing
+                      converts them), and the list is that of the clicks the
+                      report's filters select; before, the totals added them
+                      as recorded and the list was the account's for the
+                      period. Every other report answer carries it too,
+                      beside `currency`, and a row with any of its own
+                      carries its own `other_currencies`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   spend_ledger:
@@ -5894,8 +5900,9 @@ paths:
                   other_currencies:
                     type: array
                     description: >-
-                      Conversions recorded in another currency, whose amounts the money adds as
-                      recorded; empty when all of it is in `currency`.
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   spend_ledger:
@@ -6473,14 +6480,17 @@ paths:
                           type: number
                         total_net:
                           type: number
+                          nullable: true
                         epc:
                           type: number
+                          nullable: true
                         avg_cpc:
                           type: number
                         conv_rate:
                           type: number
                         roi:
                           type: number
+                          nullable: true
                         cpa:
                           type: number
                         class:
@@ -6989,6 +6999,7 @@ paths:
                         revenue_over_claim:
                           type: number
                           nullable: true
+                          description: Null when the source earned in another currency too, as roas_tracked is
                         cost:
                           type: number
                         cpa_claimed:
@@ -7882,7 +7893,7 @@ paths:
                   other_currencies:
                     type: array
                     items:
-                      type: string
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
                   masked:
                     type: boolean
         "401":
@@ -8038,14 +8049,17 @@ paths:
                           type: number
                         total_net:
                           type: number
+                          nullable: true
                         epc:
                           type: number
+                          nullable: true
                         avg_cpc:
                           type: number
                         conv_rate:
                           type: number
                         roi:
                           type: number
+                          nullable: true
                         cpa:
                           type: number
                         raw:
@@ -9009,9 +9023,9 @@ paths:
         conversion at that amount instead of the recorded revenue.
         `target_cpa` judges by cost per conversion alone and takes neither.
         With no recorded revenue and neither `payout` nor `target_cpa`, the
-        answer is a 422 naming `target_cpa`. When the period's revenue was
-        recorded in more than one currency (`other_currencies`), it is a 422
-        naming `payout`: the recorded revenue cannot value a conversion.
+        answer is a 422 naming `target_cpa`. When `other_currencies` holds an
+        amount that is not 0, it is a 422 naming `payout`: the recorded
+        revenue cannot value a conversion.
 
 
         Each row carries `sure_over_target` (the chance, in whole percent up
@@ -10769,8 +10783,9 @@ paths:
                   other_currencies:
                     type: array
                     description: >-
-                      Conversions recorded in another currency, whose amounts the money adds as
-                      recorded; empty when all of it is in `currency`.
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   spend_ledger:
@@ -10900,14 +10915,17 @@ paths:
                           type: number
                         total_net:
                           type: number
+                          nullable: true
                         epc:
                           type: number
+                          nullable: true
                         avg_cpc:
                           type: number
                         conv_rate:
                           type: number
                         roi:
                           type: number
+                          nullable: true
                         cpa:
                           type: number
                   interval:
@@ -10938,8 +10956,9 @@ paths:
                   other_currencies:
                     type: array
                     description: >-
-                      Conversions recorded in another currency, whose amounts the money adds as
-                      recorded; empty when all of it is in `currency`.
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   spend_ledger:
@@ -11271,8 +11290,9 @@ paths:
                   other_currencies:
                     type: array
                     description: >-
-                      Conversions recorded in another currency, whose amounts the money adds as
-                      recorded; empty when all of it is in `currency`.
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   spend_ledger:
@@ -11879,6 +11899,88 @@ paths:
           description: The key lacks `rotators:read` or `reports:read`.
         "404":
           description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /rotators/{id}/rules/{ruleId}/split-test/winner:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Rotators, Reports]
+      summary: Send every visitor of a rule to the destination that won
+      description: >-
+        Sets the winning destination's weight to 100 and the rule's others to 0,
+        once the rule's split test is certain (`send_to_winner.available`).
+        Nothing is removed: the answer lists each weight as it was (`from`),
+        and setting those again brings the weights back; the results count
+        from each change on. When every visitor goes to that winner already,
+        nothing is written and the answer says `changed: false`. The body says what its sender
+        was shown (`send_to_winner` of the GET). The test is worked out again
+        from the clicks as they are now, and a `409` changes nothing and
+        says why in its message and `details.reason`: `split_changed` (the
+        split is not the one shown, compared once more under its lock),
+        `other_winner`, or the `reason_code` the test's `send_to_winner` has
+        now. `?dry_run=1` answers what the weights would become and writes
+        nothing. Stageable (`?staged=1`): the proposal's `preview` is that
+        answer, a request that would be refused now is refused and not
+        recorded, and the proposal is decided again when it is applied. A
+        refusal kept in the proposal's `last_error` is the one a role
+        without campaign data reads. Needs write scope on
+        `rotators`, read scope on `reports`, and a role that may use Setup.
+      operationId: sendRotatorRuleToWinner
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [winner, state]
+              properties:
+                winner: {type: integer, description: "The destination's id (send_to_winner.winner_id)"}
+                time_from:
+                  oneOf: [{type: integer}, {type: string}]
+                  description: The time_from the test was read with, when it was read from a later day
+                state:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The send_to_winner.state the decision was made on
+      responses:
+        "200":
+          description: The weights as they were and as they are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestSent"
+        "403":
+          description: The key lacks a scope, or its role may not use Setup.
+        "404":
+          description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "409":
+          description: Nothing was changed; `details.reason` says why.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum: [split_changed, other_winner, filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings]
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -16455,6 +16557,13 @@ paths:
                           description: >-
                             The User-Agent that request sent, as the client
                             named itself; null when it sent none.
+                        device_name:
+                          type: string
+                          nullable: true
+                          description: >-
+                            The device an app signed in on
+                            (documentation/api/35-app-sign-in.md); null for any
+                            other key. Absent until the 1.9.82 upgrade has run.
                         ends_at:
                           type: integer
                           nullable: true
@@ -19095,6 +19204,116 @@ paths:
             The key could not be written; nothing was connected, and the
             approval is spent
 
+  /connect/app:
+    get:
+      tags:
+      - System
+      summary: Whether this install signs apps in
+      description: >-
+        Unauthenticated. An app on a person's computer asks it for the page to
+        open in their browser. See documentation/api/35-app-sign-in.md.
+      operationId: appSignInDiscovery
+      security: []
+      responses:
+        '200':
+          description: The install signs apps in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      app_sign_in:
+                        type: integer
+                        example: 1
+                      approval_path:
+                        type: string
+                        description: The approval page, relative to the install's address
+                        example: 202-account/connect-app.php
+
+  /connect/app/token:
+    post:
+      tags:
+      - System
+      summary: Exchange an app's approval for its device's API key
+      description: >-
+        Called by the app, with no API key: the one-time code the approval page
+        sent to its loopback address, the verifier whose S256 challenge went
+        with the person (RFC 7636), and that same redirect_uri. A code works
+        once and for two minutes, and ends with the session that approved it
+        (a new password, or the user switched off). The answer is a new API key
+        of the user who approved, with the access they chose. Codes of
+        /connect/token are not accepted here, nor these there. `?dry_run` and
+        `?staged` are refused. See documentation/api/35-app-sign-in.md.
+      operationId: appSignInToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, code_verifier, redirect_uri]
+              properties:
+                code:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
+                code_verifier:
+                  type: string
+                  pattern: '^[A-Za-z0-9._~-]{43,128}$'
+                redirect_uri:
+                  type: string
+                  description: The one the approval page was opened with
+                  example: http://127.0.0.1:49152/callback
+      responses:
+        '200':
+          description: The device's key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      api_key:
+                        type: string
+                        description: Shown this once
+                      access:
+                        type: string
+                        enum: [read, full]
+                        description: The access the person chose on the approval page
+                      scope:
+                        type: string
+                        enum: [read, '*']
+                      device_name:
+                        type: string
+                        description: The device as the install lists it, hidden characters written out
+                      user:
+                        type: object
+                        properties:
+                          user_id:
+                            type: integer
+                          user_name:
+                            type: string
+                      version:
+                        type: string
+        '400':
+          description: >-
+            `code` says which. `invalid_request`, a field is missing or malformed
+            and the code is still good; `invalid_grant`, the code was used, expired
+            or never given, does not belong to this verifier or redirect_uri, or
+            the user can no longer give it.
+        '409':
+          description: The database upgrade that adds what a device's key is stored with has not run; the code is still good
+        '422':
+          description: An unknown field, ?dry_run or ?staged
+        '429':
+          description: Too many failed exchanges from this address; wait Retry-After seconds
+
   /connect/revoke:
     post:
       tags:
@@ -19555,8 +19774,9 @@ paths:
                   other_currencies:
                     type: array
                     description: >-
-                      Conversions recorded in another currency, whose amounts the money adds as
-                      recorded; empty when all of it is in `currency`.
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
                     items:
                       $ref: '#/components/schemas/OtherCurrencyRevenue'
                   spend_ledger:
@@ -24248,6 +24468,80 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /landing-pages/{id}/split-test/winner:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Landing Pages, Reports]
+      summary: Show every visitor of a landing page the variant that won
+      description: >-
+        Sets the winning variant's weight to 100 and the page's others to 0,
+        once the page's split test is certain (`send_to_winner.available`).
+        Nothing is removed: the answer lists each weight as it was (`from`),
+        and setting those again brings the weights back; the results count
+        from each change on. When every visitor goes to that winner already,
+        nothing is written and the answer says `changed: false`. The body says what its sender
+        was shown (`send_to_winner` of the GET). The test is worked out again
+        from the clicks as they are now, and a `409` changes nothing and
+        says why in its message and `details.reason`: `split_changed` (the
+        split is not the one shown, compared once more under its lock),
+        `other_winner`, or the `reason_code` the test's `send_to_winner` has
+        now. `?dry_run=1` answers what the weights would become and writes
+        nothing. Stageable (`?staged=1`): the proposal's `preview` is that
+        answer, a request that would be refused now is refused and not
+        recorded, and the proposal is decided again when it is applied. A
+        refusal kept in the proposal's `last_error` is the one a role
+        without campaign data reads. Needs write scope on
+        `landing_pages`, read scope on `reports`, and a role that may use Setup.
+      operationId: sendLandingPageToWinner
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [winner, state]
+              properties:
+                winner: {type: string, description: "The variant's name (send_to_winner.winner)"}
+                state:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The send_to_winner.state the decision was made on
+      responses:
+        "200":
+          description: The weights as they were and as they are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestSent"
+        "403":
+          description: The key lacks a scope, or its role may not use Setup.
+        "404":
+          description: The account has no such landing page, or the page has no split test.
+        "409":
+          description: Nothing was changed; `details.reason` says why.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum: [split_changed, other_winner, filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings]
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/test-plan:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -27238,7 +27532,10 @@ components:
             conversions_expected once the rest are in, cpa and roas on
             those, and chance_if_on_target (how often a row exactly on
             target looks as far off; null for a return with no order value
-            to read). A pacing check: the pacing figures.
+            to read). rows_in_other_currencies, when there are any, counts
+            the rows a return target could not judge because part of what
+            they earned is in another currency. A pacing check: the pacing
+            figures.
         result_unreadable: {type: boolean, description: Present in the recorded list}
 
     SkillSettings:
@@ -27353,7 +27650,7 @@ components:
         roi_seen:
           type: number
           nullable: true
-          description: Percent
+          description: Percent. Null, as roi_expected is, for a row that earned in another currency too
         roi_expected:
           type: number
           nullable: true
@@ -30772,7 +31069,7 @@ components:
       type: object
       description: >-
         Revenue the ledger recorded in a currency other than the account's.
-        A total beside it adds these amounts as recorded; nothing converts them.
+        Nothing converts it, and no total beside it includes it.
       properties:
         currency:
           type: string
@@ -30833,7 +31130,12 @@ components:
         income:
           type: number
           nullable: true
-          description: What the rows that count add up to, reversals netted.
+          description: What the rows that count add up to in the account's currency, reversals netted.
+        other_currencies:
+          type: array
+          description: Only on a row or total with counting rows in another currency; those, by currency. From 1.9.82.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     OfflineConversionSummary:
       type: object
@@ -33373,6 +33675,27 @@ components:
             visitors_per_day: {type: string, enum: [measured, given]}
         plan: {$ref: "#/components/schemas/TestPlan"}
         notes: {type: array, items: {type: string}}
+    SplitTestSent:
+      type: object
+      properties:
+        dry_run: {type: boolean}
+        changed: {type: boolean, description: "False when every visitor went to this winner already, so nothing was written"}
+        test: {type: object, description: As SplitTestResult.test}
+        winner: {type: string}
+        winner_id: {type: integer, description: "The winning destination's id (rotator rules)"}
+        weights:
+          type: array
+          description: Every version, with its weight now (from) and after (to)
+          items:
+            type: object
+            properties:
+              id: {type: integer, description: "A destination's id (rotator rules)"}
+              name: {type: string}
+              from: {type: integer}
+              to: {type: integer}
+        result: {type: string, nullable: true, description: The verdict the change rests on; null when nothing was changed}
+        message: {type: string, description: "What was done, with the weights as they were"}
+
     SplitTestResult:
       type: object
       description: >-
@@ -33425,18 +33748,86 @@ components:
               visitors: {type: integer, nullable: true}
               conversions: {type: integer, nullable: true}
               revenue: {type: number, nullable: true}
+              cost: {type: number, nullable: true, description: "What its clicks cost, as the reports show it; null when a visitor's cost was never recorded or its currency is not known"}
+              profit_per_visitor: {type: number, nullable: true, description: "Revenue less cost, per visitor; null when either is not known or they are in different currencies"}
+        profit:
+          type: object
+          description: >-
+            Which version leads by profit per visitor so far. No certainty is
+            given for it: the verdict is about the conversion rate.
+          properties:
+            currency: {type: string, nullable: true}
+            leader: {type: string, nullable: true, description: The version that earns the most per visitor after its costs; null when a version's profit is not known or two are level}
+            ahead_by: {type: number, nullable: true, description: Its profit per visitor less the next version's}
+            note: {type: string, nullable: true, description: Why profit per visitor is not known}
+            summary: {type: string}
+        send_to_winner:
+          type: object
+          description: >-
+            Whether every visitor can be sent to the winner now (POST the
+            same path with /winner). Offered when the verdict is winner or
+            control for the test as it stands: read without filters,
+            confidence, mde, control or another window (a rotator rule may be
+            read from a later time_from). Not offered when another version
+            leads by profit per visitor, or by revenue per visitor where
+            profit is not known; when neither can be compared; when the
+            winner's campaign or landing page was removed; or when a rule's
+            split_set_at is null and no time_from was sent, or the visitors
+            since then did not split as its weights say now.
+          properties:
+            available: {type: boolean}
+            winner: {type: string, nullable: true}
+            winner_id: {type: integer, nullable: true, description: "The winning destination's id (rotator rules)"}
+            state: {type: string, description: "Which split this is; send it back with the winner"}
+            reason: {type: string, nullable: true, description: Why it is not offered}
+            reason_code:
+              type: string
+              nullable: true
+              enum: [filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings, null]
+              description: >-
+                The reason, for a program. filtered: read with a filter or a
+                setting of its own; changed: edited while it was read;
+                switched_off; already: every visitor goes to one version;
+                not_comparable: the numbers cannot be read (`problems`);
+                not_certain; split_time_unknown: a rule with a null
+                split_set_at, read without time_from; split_not_steady: one
+                whose visitors since time_from did not split as its weights
+                say now on some day (reason names the first day from which
+                they did); destination_gone: the winner's campaign or landing
+                page was removed. earnings covers another version
+                earning more and earnings that cannot be compared: a role
+                without campaign data is not told which
+            weights:
+              type: array
+              description: Every version, with its weight now, and what sending everyone to the winner would make it (to; absent when it is not offered)
+              items:
+                type: object
+                properties:
+                  id: {type: integer, description: "A destination's id (rotator rules)"}
+                  name: {type: string}
+                  from: {type: integer}
+                  to: {type: integer}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
         counted_from:
           type: integer
           nullable: true
           description: >-
-            A landing page's test: when its variants or their weights were
-            last set (unix time), when the window asked for starts before
-            that. Clicks before it are not counted, so a change of weights
-            does not read as uneven traffic. Null when the window is read as
-            asked, and always for a redirector rule, whose weight changes are
-            not recorded (its sample ratio summary says to read only the days
-            since a change).
+            Where the count starts, when the window asked for starts before
+            it (unix time): when a landing page's variants or their weights
+            were last set, or the second after a redirector rule's split was.
+            Clicks before it are not counted: they were split another way, or
+            sent somewhere else. Null when the window is read as asked.
+        split_set_at:
+          type: integer
+          nullable: true
+          description: >-
+            When the split was last set (unix time): a landing page's
+            variants or weights; a redirector rule's weights, destinations,
+            criteria or on/off state, or the URL of a campaign or landing
+            page it sends to. Null for a rule last changed before 1.9.82:
+            its results may mix visitors split another way. Until time_from
+            says from when to count, the verdict's summary says so and no
+            version is offered as the winner.
         currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
         revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
@@ -33581,11 +33972,16 @@ components:
                   type: boolean
                   description: >-
                     Whether the window starts at the test's last change of
-                    weights (a landing page's test); when false, the sample
+                    weights; when false, the sample
                     ratio summary says to read only the days since a change
             warnings:
               type: array
-              items: {type: string, enum: [short_run, few_conversions]}
+              items: {type: string, enum: [short_run, few_conversions, split_time_unknown]}
+              description: >-
+                split_time_unknown is a rule with a null split_set_at read
+                without time_from: verdict.kind and the figures are what the
+                clicks say taken together, and verdict.summary says they are
+                not certain
     PriceTestResult:
       type: object
       description: >-
@@ -33630,10 +34026,14 @@ components:
           type: integer
           nullable: true
           description: >-
-            A landing page's test: when its variants or their weights were
-            last set (unix time), when the window asked for starts before
-            that; clicks before it are not counted. Null when the window is
-            read as asked, and always for a redirector rule.
+            When a landing page's variants or their weights were last set, or
+            the second after a redirector rule's split was (unix time), when
+            the window asked for starts before that; clicks before it are not
+            counted. Null when the window is read as asked.
+        split_set_at:
+          type: integer
+          nullable: true
+          description: When the split was last set (unix time), as the split test's; null for a rule last changed before 1.9.82
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.
@@ -33739,12 +34139,19 @@ components:
                 more_days: {type: integer, nullable: true, description: "The same in days at the current traffic, for the slowest price"}
                 out_of_reach: {type: boolean, description: "Past a trillion visitors a price or ten years: no count is given"}
             few_sales: {type: array, items: {type: string}}
-            warnings: {type: array, items: {type: string, enum: [few_sales, uneven_traffic]}}
+            warnings:
+              type: array
+              items: {type: string, enum: [few_sales, uneven_traffic, split_time_unknown]}
+              description: split_time_unknown as in the split test (SplitTestResult)
             settings: {type: object, additionalProperties: true}
         problems:
           type: array
           items: {type: string}
-          description: Why there is no analysis yet, such as a version with no sale and no stated price.
+          description: >-
+            Why there is no analysis yet, such as a version with no sale and
+            no stated price; then also that a rule's visitors may have been
+            split several ways, when its split_set_at is null and no
+            time_from was sent.
         segments:
           type: object
           description: >-
@@ -33770,6 +34177,7 @@ components:
                   verdict: {type: object, nullable: true, additionalProperties: true}
                   differs: {type: boolean, description: "Whether a settled pick here is not the test's"}
                   problems: {type: array, items: {type: string}}
+                  warnings: {type: array, items: {type: string, enum: [split_time_unknown]}}
         masked: {type: boolean}
     GoalFunnelStep:
       type: object
@@ -33806,15 +34214,17 @@ components:
           description: "Clicks that converted, each counted once however many sales it had"
         total_income:
           type: number
-          description: Revenue, net of reversals
+          description: Revenue in the account's currency, net of reversals; what was recorded in another is in `other_currencies`
         total_cost:
           type: number
           description: "What the clicks cost: their CPCs, or the spend ledger's figures where the answer carries `spend_ledger`"
         total_net:
           type: number
-          description: "Profit, total_income less total_cost"
+          nullable: true
+          description: "Profit, total_income less total_cost. Null when part of the revenue is in another currency (from 1.9.82), as epc and roi are"
         epc:
           type: number
+          nullable: true
           description: >-
             Earnings per click, total_income / total_clicks (0 with no clicks).
             Every ratio is computed from the summed figures, never from other
@@ -33827,10 +34237,19 @@ components:
           description: Conversion rate (percentage), total_leads / total_click_throughs × 100 (0 with no click-throughs)
         roi:
           type: number
+          nullable: true
           description: Return on investment (percentage), total_net / total_cost × 100 (0 with no cost)
         cpa:
           type: number
           description: Cost per acquisition, total_cost / total_leads (0 with no leads)
+        currency:
+          type: string
+          description: The account's currency, which the money is in
+        other_currencies:
+          type: array
+          description: Only on a report row whose clicks earned in another currency; what they earned there. A summary lists its own beside `data`. From 1.9.82.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     ReportGroup:
       description: One group of `/reports/groups`, the groups inside it under `children`.

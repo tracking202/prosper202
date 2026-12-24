@@ -67,6 +67,23 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
+From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+
+### What a key did
+
+From 1.9.82, Account › **Key activity** lists each API key and AI connection of yours with the areas it read, changed and proposed in and when, its latest single changes and proposals, and a Revoke button that ends it as API keys' own does. An admin can pick another user they may manage.
+
+- A read or a proposal counts when the API answered it. A change counts when it was made or may have been made: the client hung up, the answer was an error after the write, or an ad platform did not confirm it. A refused request (4xx) does not count.
+- A repeat answered from an earlier request (`idempotent_replay` or `duplicate`) does not count: it changed nothing. Applying a staged change counts as a change by the key that applied it. A `dry_run` counts as a read.
+- A change that reached a second area shows there too when the change feed holds it. `POST /ppc-networks/chatgpt-ads`, for one, also makes a traffic source account.
+- Times are right to within five minutes: a key's further use of the same area inside five minutes is not written, so a busy key costs one write per area in that time.
+- The record is made as the request ends, after the answer is sent. Under PHP-FPM the client does not wait for it. Under other servers the client can wait for it, for about a second at most when another request holds the row. A record that cannot be made is logged. A PHP process that is killed outright records nothing.
+- Single changes come from the change feed: the newest 5,000 each of campaigns, categories, traffic sources, traffic source accounts, landing pages, text ads and tracking links, across the install. For other areas the page has only the time. A part of the feed, or the proposals, that cannot be read is named on the page.
+- Not there: changes made on the web pages (a person made them, not a key), anything before 1.9.82, and API v1 and v2 calls beyond the key's last use.
+- A revoked key stays on the page for 30 days, marked **Revoked**, with who revoked it and when, and what it did up to then. Kept of the key itself are its name and its first four characters: no key, no hash. The hourly cron job removes the record after 30 days. A request still running when its key is revoked may not be in it. A key that was replaced leaves the page a week after it ends, and is not kept.
+- Revoking a key leaves its proposed changes waiting. The page says how many still wait and links to Proposed changes.
+- A proposed delete is answered with the record it would delete, and it counts as a proposal, not as a read.
+
 ## Preference Endpoints
 
 | Method | Path | Auth | Description |

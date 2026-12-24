@@ -46,6 +46,8 @@ final class StagedChangeReview
         'PUT /rotators/{}/rules' => ['Replace every rule of', 'redirector', '/rotators/{1}'],
         'PUT /rotators/{}/rules/{}' => ['Change', 'redirector rule', '/rotators/{1}/rules', ['id', 2]],
         'DELETE /rotators/{}/rules/{}' => ['Delete', 'redirector rule', '/rotators/{1}/rules', ['id', 2]],
+        'POST /rotators/{}/rules/{}/split-test/winner' => ['Send everyone to the winner of', 'split test', '/rotators/{1}/rules/{2}/split-test'],
+        'POST /landing-pages/{}/split-test/winner' => ['Send everyone to the winner of', 'split test', '/landing-pages/{1}/split-test'],
         'POST /attribution/models' => ['Create', 'attribution model', null],
         'PUT /attribution/models/{}' => ['Change', 'attribution model', '/attribution/models/{1}'],
         'DELETE /attribution/models/{}' => ['Delete', 'attribution model', '/attribution/models/{1}'],

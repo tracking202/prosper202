@@ -37,6 +37,9 @@ final class ReportTotals
         'roi' => 0,
     ];
 
+    /** @var array<string, string|int> each other currency's sums, by ClickCurrencies' columns; [] with none */
+    private array $others = [];
+
     private int $rowCount = 0;
 
     /**
@@ -61,6 +64,9 @@ final class ReportTotals
         $totals['epc'] = self::ratio($totals['income'], $totals['clicks'], 5);
         $totals['net'] = $totals['income'] - $totals['cost'];
         $totals['roi'] = self::ratio($totals['net'] * 100, $totals['cost'], 0);
+        if (isset($row[MetricsSql::MIXED])) {
+            $this->others = ClickCurrencies::add($this->others, $row);
+        }
     }
 
     public function rowCount(): int
@@ -68,10 +74,21 @@ final class ReportTotals
         return $this->rowCount;
     }
 
-    /** @return array<string, int|float> */
+    /**
+     * The totals as a report row: with income in other currencies beside
+     * them, as MetricsSql::groupedSelect() gives a row's.
+     *
+     * @return array<string, int|float|string|null>
+     */
     public function toArray(): array
     {
-        return $this->totals;
+        if ($this->others === []) {
+            return $this->totals;
+        }
+        $mixed = ClickCurrencies::hasMoney(ClickCurrencies::others($this->others));
+
+        return ($mixed ? ['payout' => null, 'epc' => null, 'net' => null, 'roi' => null] : []) + $this->totals
+            + $this->others + [MetricsSql::MIXED => $mixed ? 1 : 0];
     }
 
     private static function ratio(float $numerator, float $denominator, int $precision): float

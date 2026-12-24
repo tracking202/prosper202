@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"p202/internal/api"
+	"p202/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -153,6 +154,12 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	// Root's persistent flags keep what this invocation parsed (nothing
 	// resets them between the two runs), so --profile and --staged carry
 	// over; TestMCPCallCarriesProfileAndStaged holds that.
+	run, err := spec.command(rootCmd)
+	if err != nil {
+		return err
+	}
+	output.SetJSONFilter(func(answer []byte) []byte { return newVisitorFence(spec.Name, run).apply(answer) })
+	defer output.SetJSONFilter(nil)
 	rootCmd.SetArgs(argv)
 	api.ForgetLastAnswer()
 	if err = flagAliasConflict(rootCmd, argv); err == nil {

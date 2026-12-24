@@ -95,6 +95,17 @@ function getDatabaseConnection(): mysqli
             'the record of this run'
         );
     }
+
+    // The database backup, when one is due or was asked for: after the run's
+    // record, and with the cron lock let go, since a big database takes longer
+    // than the minute until the next run. It has a lock of its own. A failure
+    // is recorded, shown on Settings and Home, and ends this run with status 1.
+    $cronLock = null;
+    $backup = \Prosper202\Backup\BackupRunner::forInstall()->runIfDue(time());
+    if ($backup !== null) {
+        echo 'Database backup: ' . htmlspecialchars($backup->line(), ENT_QUOTES) . '<br>';
+        flushOutput();
+    }
 } catch (Exception $e) {
     $errorMsg = date('Y-m-d H:i:s') . " - Cronjob Error: " . $e->getMessage() . "\n";
     echo "Error: " . $e->getMessage();
@@ -742,6 +753,13 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        \Prosper202\User\RevokedKeys::removeExpired($conn, time());
+        \Prosper202\User\ApiKeyActivity::removeOrphans($conn);
+    } catch (\Throwable $e) {
+        error_log('Removing the activity of deleted API keys failed: ' . $e->getMessage());
     }
 }
 

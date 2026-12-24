@@ -191,9 +191,11 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
  * as neutral information rather than throwing, because a flash exists to tell
  * the user something and swallowing the message would be the worse failure.
  *
- * $text is escaped here, so callers pass a plain string.
+ * $text is escaped here, so callers pass a plain string. $link follows it.
+ *
+ * @param array{href: string, text: string}|null $link
  */
-function p202_flash(string $kind, string $text): string
+function p202_flash(string $kind, string $text, ?array $link = null): string
 {
     [$variant, $icon] = [
         'ok' => ['alert-success', 'bi-check-circle'],
@@ -202,7 +204,9 @@ function p202_flash(string $kind, string $text): string
     ][$kind] ?? ['alert-info', 'bi-info-circle'];
 
     return '<div class="alert ' . $variant . ' p202-flash" role="status"><i class="bi ' . $icon . '"></i>'
-        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</div></div>';
+        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8')
+        . ($link === null ? '' : ' <a class="alert-link" href="' . htmlspecialchars($link['href'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($link['text'], ENT_QUOTES, 'UTF-8') . '</a>')
+        . '</div></div>';
 }
 
 /**
@@ -397,6 +401,26 @@ function p202_upgrade_backup_warning(string $fromVersion): string
         . ' This upgrade is one-way: it changes the database in place, and restoring that backup is the only way back.'
         . $why
         . '</div></div>';
+}
+
+/**
+ * What the 1-click pages say of the backup they make first
+ * (Prosper202\Backup\UpgradeBackup); after one failed, the way to go on without it.
+ */
+function p202_upgrade_backup_step(bool $failed): string
+{
+    if (!$failed) {
+        return '<p class="form-text" id="upgrade-backup-step">This page also makes its own encrypted backup before it'
+            . ' changes anything, and stops if that fails. On a big database this takes a while: leave the page'
+            . ' open.</p>';
+    }
+
+    return p202_flash('bad', 'The backup failed, so nothing was changed. The reason is above. Put it right and try'
+        . ' again, or go on without a backup if you have one of your own.')
+        . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" value="1"'
+        . ' id="upgrade_without_backup" name="' . \Prosper202\Backup\UpgradeBackup::WITHOUT . '">'
+        . '<label class="form-check-label" for="upgrade_without_backup">Upgrade without a backup. If the upgrade fails'
+        . ' I cannot go back.</label></div>';
 }
 
 /**

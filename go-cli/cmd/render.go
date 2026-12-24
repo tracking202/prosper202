@@ -9,6 +9,8 @@ import (
 
 	"p202/internal/api"
 	"p202/internal/output"
+
+	"github.com/spf13/cobra"
 )
 
 // renderOpts builds output.Opts from the global output flags.
@@ -72,6 +74,17 @@ func renderWithKinds(data []byte, kinds map[string]output.Kind) error {
 		}
 	}
 	return nil
+}
+
+// noteTableMoney says, under a table a command drew from data in a shape of
+// its own, what render says under data itself: the revenue its amounts leave out.
+func noteTableMoney(cmd *cobra.Command, data, table []byte) {
+	if quietOutput || bytes.Equal(data, table) {
+		return
+	}
+	if note := otherCurrenciesNote(data); note != "" {
+		noteForPeople(cmd, "Note: "+note)
+	}
 }
 
 // inMetricUnit gives each of fields the kind of metric.
@@ -145,8 +158,9 @@ func emptyAnswerError() *CLIError {
 // otherCurrenciesNote is what a table says under an answer whose money is
 // not all in one currency: the server lists, as `other_currencies`, the
 // revenue of the period that its ledger recorded in another currency than
-// the account's (`currency`), and the answer's totals add those amounts as
-// recorded. "" for any other answer. Under --json the list itself is there.
+// the account's (`currency`), and since 1.9.82 the answer's totals leave it
+// out. "" for any other answer, and for one whose only sales in another
+// currency were refunded in full. Under --json the list itself is there.
 func otherCurrenciesNote(data []byte) string {
 	var answer struct {
 		Currency string `json:"currency"`
@@ -157,7 +171,8 @@ func otherCurrenciesNote(data []byte) string {
 			Amount      json.Number `json:"amount"`
 		} `json:"other_currencies"`
 	}
-	if err := json.Unmarshal(data, &answer); err != nil || len(answer.Others) == 0 {
+	var whole map[string]interface{}
+	if json.Unmarshal(data, &answer) != nil || json.Unmarshal(data, &whole) != nil || !hasOtherMoney(whole[summaryOtherCurrenciesField]) {
 		return ""
 	}
 	account := answer.Currency
@@ -181,6 +196,6 @@ func otherCurrenciesNote(data []byte) string {
 			parts = append(parts, fmt.Sprintf("%s with no currency recorded (%s conversions)", o.Amount, o.Conversions))
 		}
 	}
-	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Totals add these amounts as recorded; nothing converts them. `p202 conversion list` shows each conversion's own currency.",
+	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Nothing converts them: a 1.9.82 server leaves them out of the figures, lists a row's own in its other_currencies and leaves its net, epc and roi empty (an older server adds them as recorded). `p202 conversion list` shows each conversion's own currency.",
 		account, strings.Join(parts, ", "))
 }

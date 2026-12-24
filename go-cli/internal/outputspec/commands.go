@@ -10,7 +10,8 @@ var Commands = []Command{
 	{Path: "p202 analytics", Operation: "reportBreakdown", Omit: []string{"goals"},
 		Beside: []string{"breakdown", "available_breakdowns", "truncated", "limit", "offset", "currency", "other_currencies", "spend_ledger"},
 		Note: "With --split-at, only meta is beside data, and a row has id, name and, for clicks, conversions and revenue alike, " +
-			"clicks_before, clicks_after, clicks_change and clicks_change_pct, and the same per day (clicks_per_day_before, …)."},
+			"clicks_before, clicks_after, clicks_change and clicks_change_pct, and the same per day (clicks_per_day_before, …). " +
+			"A row that also earned in another currency has other_currencies_before and other_currencies_after, and null revenue changes."},
 	{Path: "p202 attribution breakdown", Operation: "attributionBreakdown"},
 	{Path: "p202 attribution journey", Operation: "attributionConversionJourney"},
 	{Path: "p202 attribution journeys", Operation: "attributionJourneyMetrics"},
@@ -23,7 +24,7 @@ var Commands = []Command{
 	{Path: "p202 ltv summary", Operation: "ltvSummary"},
 	{Path: "p202 report breakdown", Operation: "reportBreakdown"},
 	{Path: "p202 report breakeven", Operation: "reportBreakdown", Omit: []string{"goals"},
-		Beside: []string{"truncated", "limit", "offset"},
+		Beside: []string{"truncated", "limit", "offset", "currency", "other_currencies"},
 		Add: []Field{
 			{Name: "click_conv_rate", Type: "number", Description: "Percentage, total_leads / total_clicks × 100: the rate breakeven_cpc uses"},
 			{Name: "breakeven_cpc", Type: "number", Description: "The most a click can cost without a loss: the payout × total_leads / total_clicks, or --max-cpc"},
@@ -34,7 +35,7 @@ var Commands = []Command{
 		Add: []Field{
 			{Name: "<--rows>", Type: "string", Nullable: true, Description: "The row's name, under the --rows dimension's own name (campaign, ppc_account, …)"},
 			{Name: "<--cols value>", Type: "number", Description: "One key for each value of the --cols dimension, by its name: the row's --metric there, absent where it has no traffic"},
-		}},
+		}, Note: "cells_in_other_currencies, beside data where there are any, lists the cells that also earned in another currency: row, col and other_currencies."},
 	{Path: "p202 report daypart", Operation: "reportDaypart"},
 	{Path: "p202 report groups", Operation: "reportGroups",
 		Note: "--ndjson, --csv and the table flatten the tree: a line per group with group, level and path in place of children, and the totals last."},
@@ -51,7 +52,7 @@ var Commands = []Command{
 }
 
 const multiProfileNote = "With --profiles, --group or --all-profiles, data[] has a row for each profile, named in profile, and a TOTAL row; " +
-	"beside it are profiles, aggregated (the total), errors and meta."
+	"beside it are profiles, aggregated (the total), errors, meta and, where the money is in several currencies, totals_by_currency."
 
 // triageFields are what `report losers` and `report winners` add to a row.
 func triageFields(buckets string) []Field {

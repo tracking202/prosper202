@@ -61,6 +61,7 @@ var friendlyHeaders = map[string]string{
 	"total_refunds":        "Refunds",
 	"total_refund_amount":  "Refunded",
 	"refund_rate":          "Refund %",
+	"other_currencies":     "Other currencies",
 }
 
 // metricOrder is the fixed business sequence for metric columns so the row
@@ -187,8 +188,7 @@ func decodeOutput(data []byte, dst *interface{}, exactNumbers bool) error {
 func renderJSON(data []byte, compact, exactNumbers bool) {
 	if compact && !exactNumbers {
 		if out, ok := canonicalCompact(data); ok {
-			// A closed stdout (piping to `head`) is not actionable here.
-			_, _ = os.Stdout.Write(out)
+			writeJSON(out)
 			return
 		}
 	}
@@ -201,15 +201,28 @@ func renderJSON(data []byte, compact, exactNumbers bool) {
 		pretty, err := json.MarshalIndent(parsed, "", "  ")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error formatting JSON:", err)
-			// A closed stdout (piping to `head`) is not actionable here.
-			_, _ = os.Stdout.Write(data)
+			writeJSON(data)
 			return
 		}
-		fmt.Println(string(pretty))
+		writeJSON(append(pretty, '\n'))
 		return
 	}
+	writeJSON(append(bytes.Clone(data), '\n'))
+}
+
+// jsonFilter changes a JSON answer on its way out (SetJSONFilter).
+var jsonFilter func([]byte) []byte
+
+// SetJSONFilter has every JSON answer pass through fn before it is printed;
+// nil prints it as it is, the default.
+func SetJSONFilter(fn func([]byte) []byte) { jsonFilter = fn }
+
+func writeJSON(data []byte) {
+	if jsonFilter != nil {
+		data = jsonFilter(data)
+	}
+	// A closed stdout (piping to `head`) is not actionable here.
 	_, _ = os.Stdout.Write(data)
-	fmt.Println()
 }
 
 // renderCompactJSON prints parsed as one line. It decodes and sorts exactly
@@ -221,11 +234,10 @@ func renderCompactJSON(data []byte, parsed interface{}) {
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(parsed); err != nil {
 		fmt.Fprintln(os.Stderr, "Error formatting JSON:", err)
-		_, _ = os.Stdout.Write(data)
+		writeJSON(data)
 		return
 	}
-	// A closed stdout (piping to `head`) is not actionable here.
-	_, _ = os.Stdout.Write(buf.Bytes())
+	writeJSON(buf.Bytes())
 }
 
 // renderQuiet prints one id per row (no header) for scripting pipelines.
@@ -483,8 +495,28 @@ func renderTable(items []interface{}, opts Opts) {
 	_ = w.Flush()
 }
 
-// tableCell is a value as its column shows it.
+// tableCell is a value as its column shows it, but a list of amounts by
+// currency (a row's other_currencies) as "EUR 720.00; 4.00 not recorded",
+// which the column's width cut off as JSON before either was said.
 func tableCell(v interface{}, kind Kind) string {
+	if list, ok := v.([]interface{}); ok && len(list) > 0 {
+		parts := make([]string, 0, len(list))
+		for _, item := range list {
+			o, _ := item.(map[string]interface{})
+			code, named := o["currency"]
+			amount, ok := o["amount"]
+			if !named || !ok {
+				return trimLongDecimal(formatKind(v, kind))
+			}
+			shown := trimLongDecimal(formatKind(amount, KindMoney))
+			if code == nil || code == "" {
+				parts = append(parts, shown+" not recorded")
+			} else {
+				parts = append(parts, formatValue(code)+" "+shown)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
 	return trimLongDecimal(formatKind(v, kind))
 }
 
@@ -535,7 +567,7 @@ func terminalCell(s string) string {
 				b.WriteRune(' ')
 				lastSpace = true
 			}
-		case isInvisibleRune(r):
+		case IsInvisible(r):
 			// dropped outright
 		case r == ' ':
 			// Ordinary spaces collapse too. lastSpace was tracked here but
@@ -554,11 +586,11 @@ func terminalCell(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// isInvisibleRune reports the zero-width, bidirectional, and format
+// IsInvisible reports the zero-width, bidirectional, and format
 // characters that hide or reorder rendered text (the same ranges the server
 // strips at serialization; this guards output from servers that predate
 // that, and any field the server does not cover).
-func isInvisibleRune(r rune) bool {
+func IsInvisible(r rune) bool {
 	switch {
 	case r == 0x00AD, // soft hyphen
 		r >= 0x200B && r <= 0x200F, // zero-width space/joiners, LRM/RLM
@@ -606,13 +638,18 @@ func RenderExactObject(doc map[string]any, opts Opts) error {
 	case opts.NDJSON:
 		return json.NewEncoder(os.Stdout).Encode(inner)
 	case opts.JSON:
-		enc := json.NewEncoder(os.Stdout)
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
 		if opts.Compact {
 			enc.SetEscapeHTML(false)
 		} else {
 			enc.SetIndent("", "  ")
 		}
-		return enc.Encode(doc)
+		if err := enc.Encode(doc); err != nil {
+			return err
+		}
+		writeJSON(buf.Bytes())
+		return nil
 	case opts.CSV:
 		renderObjectCSV(inner)
 	default:

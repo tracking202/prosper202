@@ -27,6 +27,8 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
         '202-config/Setup/TrackingCheck/InstallRequests.php' => "get(): CONNECT_TIMEOUT and TIMEOUT; byDomain(): PostbackSender::curlOptions()'s",
         '202-config/Attribution/WebhookSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Notifications/PostbackSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
+        '202-config/Backup/S3Client.php' =>
+            "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         '202-config/GeoIp/GuardedCurlTransport.php' =>
             "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         'api/v3/Support/RemoteApiClient.php' => 'curlOptions(): CONNECT_TIMEOUT and REQUEST_TIMEOUT',
@@ -85,6 +87,7 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
         }
         $throughPostbackSender = [
             '202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php',
+            '202-config/Backup/S3Client.php',
             '202-config/Setup/PreflightProbe.php', '202-config/Setup/TrackingCheck/InstallRequests.php',
         ];
         foreach ($throughPostbackSender as $path) {
