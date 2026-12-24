@@ -234,6 +234,11 @@ throwing before the outage fallback). Trace a bad value from the outermost
 entry point and confirm it reaches the check
 (`tests/live/outage-fallback.sh`).
 
+The redirect path runs no third-party code, waits for no other server and
+makes no unbounded read (`documentation/features/redirect-path.md`).
+`RedirectPathTest` works the path out from `tracking202/redirect/`; what
+still breaks the rule is listed there and only shrinks.
+
 ### 13. Retry seams must know whether the write landed
 An exception says nothing about whether the database changed. Handlers wrap
 post-write steps and rethrow `WriteCommittedException`; the retry seams
