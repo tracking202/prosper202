@@ -209,11 +209,10 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             'The wrapper itself: it logs a failure (p202LogFailedQuery()) and answers the false to its caller,'
             . ' whose test this check holds.',
         ],
-        '202-config/requirements.php::' => [
+        '202-config/Setup/PreflightProbe.php::partitions' => [
             1,
-            'The partitioning row is a recommendation on the server check: a check that fails is logged and shown'
-            . ' as "Could not be checked", and the required checks, which do not read the database, still decide'
-            . ' the page.',
+            'null is "the server did not say", which the report shows as a check that did not run, never as a pass;'
+            . ' the check is a recommendation and nothing is written.',
         ],
         '202-config/sessions.php::write' => [
             1,

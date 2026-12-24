@@ -15,28 +15,9 @@ import (
 // or {"cases": [...]}. Malformed input is an explicit error naming the file —
 // never silently skipped.
 func LoadCases(path string) ([]Case, error) {
-	info, err := os.Stat(path)
+	files, err := caseFiles(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading cases from %s: %w", path, err)
-	}
-
-	var files []string
-	if info.IsDir() {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return nil, fmt.Errorf("reading cases directory %s: %w", path, err)
-		}
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-				files = append(files, filepath.Join(path, e.Name()))
-			}
-		}
-		sort.Strings(files)
-		if len(files) == 0 {
-			return nil, fmt.Errorf("no *.json case files in %s", path)
-		}
-	} else {
-		files = []string{path}
+		return nil, err
 	}
 
 	var cases []Case
@@ -55,6 +36,32 @@ func LoadCases(path string) ([]Case, error) {
 		}
 	}
 	return cases, nil
+}
+
+// caseFiles is path itself, or the *.json files directly in it, by name.
+func caseFiles(path string) ([]string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading cases from %s: %w", path, err)
+	}
+	if !info.IsDir() {
+		return []string{path}, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading cases directory %s: %w", path, err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			files = append(files, filepath.Join(path, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no *.json case files in %s", path)
+	}
+	return files, nil
 }
 
 func loadCaseFile(file string) ([]Case, error) {

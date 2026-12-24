@@ -8,7 +8,8 @@ This page is the page's side; the account's settings are in
 
 This is a description of what the software does, not legal advice. Whether
 it is enough for your traffic, your wording and your consent tool is a
-question for your own counsel.
+question for your own counsel. What the software stores and sends, for your
+privacy policy, is listed in [What to put in your privacy policy](privacy-policy.md).
 
 ## Who is asked
 
