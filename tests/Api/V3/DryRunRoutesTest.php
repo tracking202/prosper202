@@ -82,6 +82,7 @@ final class DryRunRoutesTest extends TestCase
             'POST /conversions/uploads',
             'POST /conversions/uploads/{id}/undo',
             'POST /destinations/{id}/google-ads/geo-bids',
+            'POST /ltv/revenue/{id}/references',
             'POST /maxx/experiments',
             'POST /maxx/experiments/{key}/archive',
             'POST /maxx/experiments/{key}/pause',

@@ -1205,6 +1205,8 @@ try {
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->get('/customers/{id}/ledger', fn($ctx) => $crud($cls)->ledger(PathId::of($ctx), $queryParams));
+            $r->get('/revenue/missing-references', fn() => $crud($cls)->missingReferences($queryParams));
+            $r->get('/revenue/{id}/references', fn($ctx) => $crud($cls)->revenueReferences(PathId::of($ctx), $queryParams));
             $r->get('/revenue/receipts/{batch}', fn($ctx) => $crud($cls)->reconciliationReceipt((string) $ctx['batch']));
             $r->post('/revenue/reconcile/preview', fn() => $crud($cls)->previewReconciliation($payload));
             $r->get('/summary',        fn() => $crud($cls)->summary($queryParams));
@@ -1278,9 +1280,11 @@ try {
 
         // ── LTV: incoming data (ltv:write): revenue, events, subscriptions
         // an integration sends; it asks the read permission, not Setup's.
-        $router->group('/ltv', function (Router $r) use ($crud, $payload) {
+        $router->group('/ltv', function (Router $r) use ($crud, $payload, $queryParams) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->post('/customers/{id}/next-offer/impression', fn($ctx) => $crud($cls)->recordNextOfferImpression(PathId::of($ctx), $payload));
+            // ?dry_run=1 runs every check under the same locks and writes nothing.
+            $r->post('/revenue/{id}/references', fn($ctx) => $crud($cls)->fillReferences(PathId::of($ctx), $payload, writeDryRunRequested($queryParams)));
             $r->post('/revenue/reconcile/apply', fn() => $crud($cls)->applyReconciliation($payload));
             $r->post('/revenue',                  fn() => $crud($cls)->recordRevenue($payload));
             $r->post('/events',                   fn() => $crud($cls)->recordEngagementEvent($payload));
@@ -2445,6 +2449,7 @@ try {
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
     $writePreviewRouter->post('/clicks/delete', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
+    $writePreviewRouter->post('/ltv/revenue/{id}/references', $writePreview);
     $writePreviewRouter->group('/conversions', function (Router $r) use ($writePreview) {
         $r->post('/subids', $writePreview);
         $r->post('/subids/delete', $writePreview);

@@ -132,6 +132,7 @@ final class UserDataPurge
         'DELETE FROM 202_ltv_integrations WHERE user_id = ?',
         'DELETE FROM 202_revenue_line_items WHERE user_id = ?',
         'DELETE FROM 202_revenue_receipts WHERE user_id = ?',
+        'DELETE FROM 202_revenue_reference_repairs WHERE user_id = ?',
         'DELETE FROM 202_revenue_events WHERE user_id = ?',
         'DELETE FROM 202_subscriptions WHERE user_id = ?',
         'DELETE FROM 202_personalization_tokens WHERE user_id = ?',

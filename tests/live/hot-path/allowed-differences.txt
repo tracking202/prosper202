@@ -28,3 +28,4 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_schema_repairs -- the revision of this version's upgrade step is a hash of its table definitions, so a new table changes it
 (at the end) 202_host_survey -- a new table: the answer to the hosting survey, and what it shared
 (at the end) 202_proposal_notices -- a new table: the notices of changes waiting for approval
+(at the end) 202_revenue_reference_repairs -- a new table: the payment references filled on revenue events recorded without them

@@ -179,6 +179,7 @@ final class TableRegistry
     public const string CUSTOMER_FIELDS = '202_customer_fields';
     public const string CUSTOMER_FIELD_VALUES = '202_customer_field_values';
     public const string REVENUE_RECEIPTS = '202_revenue_receipts';
+    public const string REVENUE_REFERENCE_REPAIRS = '202_revenue_reference_repairs';
     public const string REVENUE_EVENTS = '202_revenue_events';
     public const string REVENUE_LINE_ITEMS = '202_revenue_line_items';
     public const string PRODUCTS = '202_products';

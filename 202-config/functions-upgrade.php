@@ -6300,6 +6300,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
                 // Notices of changes waiting for approval.
                 \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // References filled on events recorded without them (RevenueReferenceRepair).
+                \Prosper202\Database\Tables\LtvTables::revenueReferenceRepairs(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 // The AI agent a click came from (Prosper202\Click\ClickAgent).
                 // Starts empty: no old click names one.

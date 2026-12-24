@@ -20591,6 +20591,80 @@ paths:
                 properties:
                   data: {$ref: '#/components/schemas/LtvRevenueReviewData'}
         '404': {description: No accepted batch in this account}
+  /ltv/revenue/missing-references:
+    get:
+      tags: [LTV]
+      operationId: ltvMissingReferences
+      summary: List revenue events recorded without a transaction or payment ID
+      description: >-
+        Requires ltv:read and campaign data. A payment, refund or chargeback with no transaction_id, and a refund,
+        chargeback or negative adjustment with no external_ref (the payment it came from). Events of zero are left
+        out. An event is listed whether or not the customer's totals agree with the ledger.
+      parameters:
+        - {in: query, name: after, schema: {type: integer, minimum: 0}, description: Last event ID on the previous page}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {in: query, name: customer_id, schema: {type: integer, minimum: 1}}
+        - {in: query, name: source, schema: {type: string, enum: [conversion, subscription, api, import]}}
+      responses:
+        '200':
+          description: Follow data.next_after until null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvMissingReferences'}
+        '404': {description: Unknown customer}
+        '422': {description: Unknown or malformed filter}
+  /ltv/revenue/{id}/references:
+    get:
+      tags: [LTV]
+      operationId: ltvRevenueReferences
+      summary: One revenue event's references and the repairs made to it
+      description: Requires ltv:read and campaign data. The event's values are what a repair must state.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: integer, minimum: 1}, description: Revenue event ID}
+      responses:
+        '200':
+          description: The event and its repairs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvRevenueReferences'}
+        '404': {description: No such event on this account}
+    post:
+      tags: [LTV]
+      operationId: ltvFillRevenueReferences
+      summary: Fill a revenue event's empty transaction_id or external_ref
+      description: >-
+        Requires ltv:write and campaign data. The body states the event as it was read. The reference is written only
+        when every value is the event's own and the reference is empty. Amounts, counts, totals, MRR, attribution and
+        outbound webhooks are untouched. Sending it again answers unchanged and writes nothing. Cannot be staged.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: integer, minimum: 1}, description: Revenue event ID}
+        - {in: query, name: dry_run, schema: {type: string, enum: ['0', '1']}, description: 1 runs every check and writes nothing}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LtvReferenceRepair'}
+      responses:
+        '200':
+          description: What was filled, or would be
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvReferenceRepairResult'}
+        '404': {description: No such event on this account}
+        '409':
+          description: >-
+            The event is not the one described, already has another reference, takes its ID from a conversion, or the
+            reference names another event. Nothing was written.
+        '422': {description: A missing or malformed value}
   /ltv/customers/{id}/engagement:
     get:
       tags:
@@ -30693,6 +30767,76 @@ components:
         sku: {type: string, nullable: true}
         quantity: {type: number}
         amount: {type: number}
+    LtvReferenceEvent:
+      type: object
+      required: [event_id, customer_id, event_type, amount, currency, occurred_at, source, conv_id, subscription_id, external_ref, transaction_id, idempotency_key, created_at, missing, repairable]
+      properties:
+        event_id: {type: integer}
+        customer_id: {type: integer}
+        event_type: {type: string}
+        amount: {type: number, description: Negative for money sent back}
+        currency: {type: string}
+        occurred_at: {type: integer}
+        source: {type: string}
+        conv_id: {type: integer, nullable: true}
+        subscription_id: {type: integer, nullable: true}
+        external_ref: {type: string, nullable: true}
+        transaction_id: {type: string, nullable: true}
+        idempotency_key: {type: string, nullable: true, description: The invoice or delivery key it was recorded with}
+        created_at: {type: integer}
+        missing: {type: array, items: {type: string, enum: [transaction_id, external_ref]}}
+        repairable: {type: boolean, description: False when the event takes its ID from a conversion}
+        reason: {type: string, description: Why it is not repairable}
+    LtvMissingReferences:
+      type: object
+      required: [events, next_after]
+      properties:
+        events: {type: array, items: {$ref: '#/components/schemas/LtvReferenceEvent'}}
+        next_after: {type: integer, nullable: true}
+    LtvRevenueReferences:
+      type: object
+      required: [event, repairs]
+      properties:
+        event: {$ref: '#/components/schemas/LtvReferenceEvent'}
+        repairs: {type: array, items: {$ref: '#/components/schemas/LtvReferenceRepairRecord'}}
+    LtvReferenceRepairRecord:
+      type: object
+      required: [repair_id, transaction_id, external_ref, verified, reason, created_at]
+      properties:
+        repair_id: {type: integer}
+        transaction_id: {type: string, nullable: true, description: The transaction_id it filled}
+        external_ref: {type: string, nullable: true, description: The external_ref it filled}
+        verified: {type: object, description: The event's values the repair was checked against}
+        reason: {type: string}
+        created_at: {type: integer}
+    LtvReferenceRepair:
+      type: object
+      additionalProperties: false
+      required: [customer_id, event_type, amount, currency, occurred_at, reason]
+      description: Give transaction_id, external_ref or both.
+      properties:
+        customer_id: {type: integer, minimum: 1}
+        idempotency_key: {type: string, nullable: true, description: The event's; required when it has one}
+        event_type: {type: string, enum: [purchase, renewal, one_time, refund, chargeback, adjustment]}
+        amount:
+          description: As the event shows it; negative for money sent back
+          oneOf:
+            - {type: number}
+            - {type: string}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        occurred_at: {type: integer}
+        transaction_id: {type: string, maxLength: 255}
+        external_ref: {type: string, maxLength: 255, description: On money sent back, the payment's transaction_id}
+        reason: {type: string, maxLength: 255, description: Kept with the repair}
+    LtvReferenceRepairResult:
+      type: object
+      required: [dry_run, status, filled, repair_id, event]
+      properties:
+        dry_run: {type: boolean}
+        status: {type: string, enum: [filled, would_fill, unchanged]}
+        filled: {type: object, additionalProperties: {type: string}}
+        repair_id: {type: integer, nullable: true}
+        event: {$ref: '#/components/schemas/LtvReferenceEvent'}
     LtvRevenueReview:
       type: object
       properties:
