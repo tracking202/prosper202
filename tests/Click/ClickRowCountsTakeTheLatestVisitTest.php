@@ -66,12 +66,6 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
             . ' $spendWhere.'],
         'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
             . ' $latest, in a later statement.'],
-        'api/v3/Apps/Android/InstallReport.php::installGroups' => [2, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::goalGroups' => [1, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::totals' => [2, 'The WHERE is buildFilters()\' list, whose second'
-            . ' condition is isLatest(\'c\'), joined with AND.'],
         'api/v3/Controllers/AdministrationController.php::retentionState' => [1, 'COUNT(DISTINCT click_id): each'
             . ' click once.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, 'list() (a keyword, so read as {main}): GET /clicks'
@@ -79,7 +73,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 15;
+    private const CEILING = 12;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 

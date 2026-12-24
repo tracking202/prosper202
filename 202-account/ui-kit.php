@@ -168,6 +168,16 @@ $sections = [
 							</div>
 						</div>
 					</details>
+					<details class="p202-disclosure mb-3">
+						<summary>A long list <span class="p202-disclosure__hint">scrolls inside its section</span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="A long list">
+							<ul class="small mb-0">
+								<?php for ($i = 1; $i <= 20; $i++) { ?>
+									<li>Change <?php echo $i; ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
 					<div class="p202-form-actions">
 						<button type="button" class="btn btn-secondary">Cancel</button>
 						<button type="submit" class="btn btn-primary">Register app</button>
@@ -677,7 +687,7 @@ $sections = [
 
 <section class="p202-section" id="standalone">
 	<h2 class="p202-section__title">Standalone</h2>
-	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole.</p>
+	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole. The sign-in page puts its ad under the card with <code>p202_sign_in_banner()</code>, marked Ad.</p>
 	<div class="row g-4">
 		<div class="col-md-6">
 			<div class="p202-standalone__column mx-auto">

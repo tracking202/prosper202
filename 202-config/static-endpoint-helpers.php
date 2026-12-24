@@ -130,6 +130,8 @@ if (!function_exists('p202ApplyConversionClickSide')) {
             // unmarked cost change would be read from a stale hour for good.
             \Prosper202\Report\RollupDirty::clickCost($conn, $clickId);
         }
+        // The flag goes so reports count the conversion; what the filter decided stays (BotHold).
+        (new \Prosper202\Click\MysqlClickRepository($conn))->keepUnrecordedVerdict($clickId);
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
             $sql = $table === '202_clicks'
                 ? ($setCost
@@ -163,10 +165,11 @@ if (!function_exists('p202ExtractReversal')) {
      * Whether a postback reverses an earlier conversion, and the network's
      * reference for the reversal.
      *
-     * `status=reversed` marks one; the transaction id names the conversion it
-     * reverses. A negative `amount` with a transaction id already on file is
-     * a reversal too, decided by the writer, which is the one place that can
-     * see whether the id is on file. `reversal_id` is the network's own id
+     * `status=reversed` marks one, as does JVZoo's `status=RFND`
+     * (ReversalStatus); the transaction id names the conversion it reverses.
+     * A negative `amount` with a transaction id already on file is a reversal
+     * too, decided by the writer, which is the one place that can see whether
+     * the id is on file. `reversal_id` is the network's own id
      * for the reversal; without one, a sale can be reversed once.
      *
      * @param array<string,mixed> $source Typically $_GET.
@@ -174,10 +177,9 @@ if (!function_exists('p202ExtractReversal')) {
      */
     function p202ExtractReversal(array $source): array
     {
-        $status = isset($source['status']) && is_scalar($source['status']) ? strtolower(trim((string) $source['status'])) : '';
         $ref = isset($source['reversal_id']) && is_scalar($source['reversal_id']) ? trim((string) $source['reversal_id']) : '';
 
-        return ['reversal' => $status === 'reversed', 'reversal_ref' => $ref];
+        return ['reversal' => \Prosper202\Conversion\Ledger\ReversalStatus::reverses($source['status'] ?? null), 'reversal_ref' => $ref];
     }
 }
 
@@ -560,6 +562,20 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
     }
 }
 
+if (!function_exists('p202PostbackConfirmedBy')) {
+    /** What this gpb.php or pb.php request proved for the account, asked once per request, before it records anything. */
+    function p202PostbackConfirmedBy(mysqli $db, mixed $userId, string $endpoint): \Prosper202\Conversion\Ledger\ConfirmedBy
+    {
+        return \Prosper202\Conversion\Ledger\ConfirmedBy::ofPostbackRequest(
+            new \Prosper202\Database\Connection($db),
+            (int) $userId,
+            $endpoint,
+            (string) ($_SERVER['QUERY_STRING'] ?? ''),
+            time()
+        );
+    }
+}
+
 if (!function_exists('p202RecordConversion')) {
     /**
      * Record a conversion atomically and idempotently for the legacy static
@@ -580,7 +596,8 @@ if (!function_exists('p202RecordConversion')) {
      *        from pixel_type), reversal and reversal_ref (see
      *        p202ExtractReversal), consent_withheld (bool: the request
      *        withheld consent, !RequestSignals::consentGiven(); absent is
-     *        given), once_per_click_strict (bool: with once_per_click, the
+     *        given), confirmed_by (a ConfirmedBy: what the request proved;
+     *        absent is not recorded), once_per_click_strict (bool: with once_per_click, the
      *        click converts once whatever keyed its earlier rows, the gate
      *        px, pb and gpx apply before the writer; given for a request
      *        that refuses consent, which passes that gate to have its
@@ -728,6 +745,10 @@ if (!function_exists('p202RecordConversion')) {
             // The request's own refusal (RequestSignals::consentGiven()),
             // stored with the row: no destination is sent it.
             $data['consent_withheld'] = $log['consent_withheld'];
+        }
+        if (array_key_exists('confirmed_by', $log)) {
+            // What this request proved (ConfirmedBy), stored with the row.
+            $data['confirmed_by'] = $log['confirmed_by'];
         }
         if ($log['once_per_click']) {
             // The one-conversion-per-click rule for id-less hits, enforced by
@@ -1442,18 +1463,20 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     conv_time?: int,
      *     notify_traffic_source?: bool,
      *     items?: list<array<string, mixed>>,
-     *     consent_withheld?: bool
+     *     consent_withheld?: bool,
+     *     confirmed_by?: \Prosper202\Conversion\Ledger\ConfirmedBy
      * } $opts source is the ledger source the row is recorded under
      *     (legacy_pixel for px and pb, clickbank for cb202); event_name is
      *     a campaign-without-goals hit's `event=`, kept on the row; conv_time
      *     dates the row (a Unix time; now when it is left out);
      *     notify_traffic_source queues the click's traffic-source server
-     *     postbacks with the row, as gpb.php does (pb.php and the payment
-     *     notifications ask for it; px.php, a browser pixel like gpx.php,
-     *     does not). A reversal never announces anything. items are the
+     *     postbacks with the row, as gpb.php does (pb.php, px.php and the
+     *     payment notifications ask for it). A reversal never announces
+     *     anything. items are the
      *     product lines of a request that carried them (p202ExtractItems()).
      *     consent_withheld: the request withheld consent
      *     (!RequestSignals::consentGiven()); no destination is sent it.
+     *     confirmed_by: what the request proved, kept on the row (BotHold).
      *     $matchedBy is how the endpoint found the click (match_method).
      * @return array{recorded: bool, duplicate: bool, conv_id: int, reason: string}
      *         reason is '' when recorded; otherwise one of unknown_click,
@@ -1517,7 +1540,9 @@ if (!function_exists('p202RecordLegacyConversion')) {
         // away: a refusal is never skipped because the click is a lead.
         $transactionId = trim((string) ($opts['transaction_id'] ?? ''));
         $refusing = ($opts['consent_withheld'] ?? false) !== false;
-        $blocked = !empty($opts['reversal']) || $refusing
+        // So does one that confirms the sale: the writer notes it on the click's conversion.
+        $confirming = ($opts['confirmed_by'] ?? \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED)->authenticated();
+        $blocked = !empty($opts['reversal']) || $refusing || $confirming
             ? null
             : p202LegacyConversionGate((int) $click['click_lead'] === 1, $transactionId);
         if ($blocked !== null) {
@@ -1542,8 +1567,8 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'user_agent'      => (string) ($opts['user_agent'] ?? ''),
                 'click_payout'    => $payout,
                 'once_per_click'  => $transactionId === '' && empty($opts['reversal']),
-                // A refusing request passed the fast-path gate above; the writer applies it under the lock.
-                'once_per_click_strict' => $refusing && $transactionId === '' && empty($opts['reversal']),
+                // A refusing or confirming request passed the fast-path gate above; the writer applies it under the lock.
+                'once_per_click_strict' => ($refusing || $confirming) && $transactionId === '' && empty($opts['reversal']),
                 'source'          => (string) ($opts['source'] ?? \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL->value),
                 'reversal'        => !empty($opts['reversal']),
                 'reversal_ref'    => (string) ($opts['reversal_ref'] ?? ''),
@@ -1559,6 +1584,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'currency'        => (string) ($opts['currency'] ?? ''),
                 // Absent: a request that cannot carry p202_consent (a payment notification).
                 'consent_withheld' => $opts['consent_withheld'] ?? false,
+                'confirmed_by' => $opts['confirmed_by'] ?? \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED,
             ],
             $matchedBy,
             (string) ($click['click_cpa'] ?? ''),
@@ -1629,7 +1655,8 @@ if (!function_exists('p202RecordWebEvent')) {
      * @param \Prosper202\Conversion\Ledger\MatchMethod $matchedBy how the
      *        endpoint found the click, which the event and the ledger rows it
      *        reaches carry (GoalEngine::ingest())
-     * @param array{user_id?: int, campaign_id?: int, expected_campaign_id?: int, browser?: bool, trusted?: bool, at?: int} $opts
+     * @param array{user_id?: int, campaign_id?: int, expected_campaign_id?: int, browser?: bool, trusted?: bool, at?: int,
+     *     confirmed_by?: \Prosper202\Conversion\Ledger\ConfirmedBy} $opts
      *        user_id: the click must belong to that owner (px scope);
      *        campaign_id: some visit of it must be on that campaign (pb
      *        scope, p202ClickVisitedCampaign()). browser: a browser renders the
@@ -1639,6 +1666,8 @@ if (!function_exists('p202RecordWebEvent')) {
      *        at: when the request arrived (a Unix time; now when it is left
      *        out), which dates the event and what its goals record: an event
      *        recorded later from the inbound log counts when it happened.
+     *        confirmed_by: what the request proved, kept on the event and
+     *        the rows its goals write (BotHold).
      * @return array<string, mixed>|null
      */
     function p202RecordWebEvent(
@@ -1680,7 +1709,8 @@ if (!function_exists('p202RecordWebEvent')) {
         }
 
         try {
-            $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, (bool) ($opts['trusted'] ?? true));
+            $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, (bool) ($opts['trusted'] ?? true))
+                ->confirmedBy($opts['confirmed_by'] ?? \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED);
         } catch (\Prosper202\Goals\InvalidGoalDefinition $e) {
             return ['status' => 'invalid', 'errors' => $e->errors(), 'message' => $e->getMessage()];
         }
@@ -1761,7 +1791,13 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
      * @param array<string, mixed> $get
      * @return array<string, mixed>|null
      */
-    function p202RecordPurLinkWebEvent(mysqli $db, string $subid, string $key, array $get): ?array
+    function p202RecordPurLinkWebEvent(
+        mysqli $db,
+        string $subid,
+        string $key,
+        array $get,
+        \Prosper202\Conversion\Ledger\ConfirmedBy $confirmedBy = \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED,
+    ): ?array
     {
         if (!\Prosper202\Goals\WebEvents::requested($get)) {
             return null;
@@ -1781,14 +1817,14 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
             $done = (new \Prosper202\Click\PurLinkExit($conn))->convert(
                 $subid,
                 $key,
-                function (int $user, int $click, int $campaign, string $payout) use ($conn, $events, $engine, $claims, $get, $now, &$event, &$leftNoOutcome): array {
+                function (int $user, int $click, int $campaign, string $payout) use ($conn, $events, $engine, $claims, $get, $now, $confirmedBy, &$event, &$leftNoOutcome): array {
                     if (!$events->campaignEvaluatesEvent($user, $campaign, $now, $get)) {
                         throw new \Prosper202\Goals\PurLinkNoGoals();
                     }
                     if (p202ExtractReversal($get)['reversal']) {
                         throw new \Prosper202\Goals\PurLinkEventReversal();
                     }
-                    $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, true);
+                    $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, true)->confirmedBy($confirmedBy);
                     $subject = (new \Prosper202\Goals\PurLinkGoalSubjects($conn))->forRouteInTransaction(
                         $user, $click, $claims['landing_page_id'], $campaign
                     );
