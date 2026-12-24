@@ -48,9 +48,8 @@ final class EdgeController
         PayloadKeys::refuseUnknown($payload, [], 'an edge key');
         $now = time();
         $keys = new EdgeKeys($this->conn);
-        $key = $keys->issue($this->userId, $now);
 
-        return ['data' => ['key' => $key, 'keys' => $keys->working($now)]];
+        return ['data' => [...$keys->issue($this->userId, $now), 'keys' => $keys->working($now)]];
     }
 
     /** @return array{data: array{revoked: int}} */

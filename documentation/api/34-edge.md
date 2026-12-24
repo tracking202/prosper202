@@ -19,6 +19,11 @@ path, and v1 and v2, refuse it. An API key does not open `/edge/...`.
 | `DELETE` | `/system/edge/key` | Admin + `access_to_settings` | Revoke every key at once |
 | `GET` | `/system/edge/refusals` | Admin + `access_to_settings` | Clicks refused, the latest first (`limit` 1-500, `offset`) |
 
+`POST /system/edge/key` answers a second secret beside the key,
+`install_token_key`, which signs [app-install tokens](#app-installs). It
+stays the same when the key is replaced, and is deleted when the keys are
+revoked.
+
 The install stores the key's SHA-256, as it stores API keys, so a copy of
 the database does not hold a key that works. To rotate, make a new key and
 give it to the edge within the day. None of these is stageable or takes
@@ -145,3 +150,26 @@ keywords, addresses and URLs in nearly every click:
 The machine was busy with other work, so read them against each other. 2,000
 clicks took 11 to 13 seconds, inside PHP's 30-second limit, which is why a
 request takes no more.
+
+## App installs
+
+A Google Play link carries `referrer=p202%3D[[p202_install_token]]`, which
+names the click an app install came from ([Android installs](24-android-installs.md)).
+For a click it redirects, the edge fills the token itself:
+
+```
+<click id>.<mac>
+mac = base64url(first 12 bytes of HMAC-SHA256(key, "p202-install-v1|" + click id)), no padding
+```
+
+`key` is the 32 bytes `install_token_key` spells in hex. The edge also sets
+the token as the visitor's `tracking202itok` cookie, and as
+`tracking202itok_a_<campaign id>`, `HttpOnly`, `Secure` and `SameSite=None`,
+as the install's links do; that cookie is what lets a landing page's link to
+the store name the click. The edge never holds the install's own key, and
+the install takes the edge's for edge click ids only.
+
+An install that arrives before its click waits up to 24 hours for it, so an
+edge sends its clicks well within a day. After `DELETE /system/edge/key`
+every token the edge signed is a `bad_token`, one waiting for its click
+included; those the install signed still work.

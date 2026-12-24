@@ -1696,6 +1696,11 @@ paths:
                       key:
                         type: string
                         description: "`p202edge_` and 64 hex characters, shown this once"
+                      install_token_key:
+                        type: string
+                        description: >-
+                          64 hex characters, the 32 bytes the edge signs its clicks' install tokens with. The same
+                          until the keys are revoked, and then another
                       keys:
                         type: array
                         items:
@@ -1710,8 +1715,9 @@ paths:
       tags: [System]
       summary: Revoke every edge key
       description: |
-        The edge can send nothing more until it has a new key. Clicks stored
-        are kept.
+        Turns the edge off: it can send nothing more until it has a new key,
+        and the install tokens it signed stop working. Clicks stored are
+        kept.
 
         Admin (or Super user) with `access_to_settings`, and
         `system:write`. Not stageable, and no preview.

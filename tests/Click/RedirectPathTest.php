@@ -152,6 +152,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/functions-shared.php::p202WithHeldCacheWrites' => [1, self::OWN],
         'calls a value 202-config/mysql-error-args.php::p202RecordMysqlErrorRow' => [1, self::OWN],
         'calls a value api/v3/Apps/Android/InstallToken.php::expand' => [1, self::OWN],
+        'calls a value api/v3/Apps/Android/InstallTokenGrant.php::forRequest' => [1, self::OWN],
         'calls a value api/v3/Support/ServerStateStore.php::installIdFrom' => [1, self::OWN],
         'calls a value api/v3/Support/ServerStateStore.php::mutateJsonFile' => [1, self::OWN],
         'calls a value tracking202/redirect/offrtr.php::{main}' => [1, self::OWN],

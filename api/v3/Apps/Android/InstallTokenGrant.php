@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Api\V3\Apps\Android;
 
+use Prosper202\Click\ClickId;
+
 /**
  * Whether a request may be handed the install token for a click id, and the
  * token when it may.
@@ -24,7 +26,9 @@ namespace Api\V3\Apps\Android;
  *    (`tracking202itok`, `tracking202itok_a_<campaign>`), httponly, which
  *    only the request that recorded the click sets (setClickIdCookie()).
  *    It is the token itself: holding it is holding what it grants, and it
- *    cannot be computed for another click without the key.
+ *    cannot be computed for another click without the key. For a click an
+ *    edge in front of the install recorded, the edge sets it, signed with
+ *    the edge's own key (InstallTokenKey::EDGE_SECRET_NAME).
  *
  * Anything else — a forged click cookie, a proof for another click, a proof
  * with a wrong MAC, a missing or unreadable key — expands EMPTY, and the
@@ -45,8 +49,11 @@ final class InstallTokenGrant
      * @param array<array-key, mixed> $cookies the request's cookies ($_COOKIE)
      * @param callable(): ?string $key the 32-byte key, read on demand; read
      *        only when a token is actually granted or a proof is checked
+     * @param (callable(): ?string)|null $edgeKey the edge's key, null with no edge; read only
+     *        for a proof of an edge click that the install did not sign
+     * @return string signed with the install's key, whichever key signed the proof
      */
-    public static function forRequest(mixed $clickId, bool $recordedHere, array $cookies, callable $key): string
+    public static function forRequest(mixed $clickId, bool $recordedHere, array $cookies, callable $key, ?callable $edgeKey = null): string
     {
         $text = is_int($clickId) ? (string) $clickId : (is_string($clickId) ? $clickId : '');
         if (preg_match('/^[1-9][0-9]{0,18}$/D', $text) !== 1 || (string) (int) $text !== $text) {
@@ -72,6 +79,24 @@ final class InstallTokenGrant
         }
         foreach ($proofs as $proof) {
             if (hash_equals($expected, $proof)) {
+                return $expected;
+            }
+        }
+        if ($edgeKey === null || !ClickId::isEdge((int) $text)) {
+            return '';
+        }
+        try {
+            $edge = $edgeKey();
+        } catch (\Throwable $e) {
+            error_log('p202 install token: the edge\'s key could not be read, so the token expands empty: ' . $e->getMessage());
+
+            return '';
+        }
+        if ($edge === null) {
+            return '';
+        }
+        foreach ($proofs as $proof) {
+            if (InstallToken::verify($proof, $edge) !== null) {
                 return $expected;
             }
         }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Edge;
 
+use Api\V3\Apps\Android\InstallToken;
+use Api\V3\Apps\Android\InstallTokenKey;
 use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickDeletion;
@@ -1026,19 +1028,62 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** A landing page's link to the store names the edge's click by the proof cookie the edge set. */
+    public function testALandingPagesStoreLinkIsSignedForAVisitorWithTheEdgesProof(): void
+    {
+        $conn = new Connection(self::requireScratch());
+        self::row('202_aff_campaigns', [
+            'aff_campaign_id' => 5380, 'aff_campaign_id_public' => 5380, 'user_id' => self::OWNER, 'aff_network_id' => 0,
+            'aff_campaign_name' => 'app', 'aff_campaign_url' => 'https://play.example/?referrer=p202%3D[[p202_install_token]]',
+            'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => 1,
+        ]);
+        self::q('DELETE FROM 202_landing_pages WHERE landing_page_id = 5381');
+        self::row('202_landing_pages', [
+            'landing_page_id' => 5381, 'user_id' => self::OWNER, 'landing_page_id_public' => 105381, 'aff_campaign_id' => 5380,
+            'landing_page_nickname' => 'page', 'landing_page_url' => 'https://shop.example/', 'landing_page_type' => 0,
+            'landing_page_time' => 1,
+        ]);
+        $click = self::click(['campaign_id' => 5380]);
+        self::assertSame(['stored'], self::statuses([$click]));
+        $store = static function (string $proof) use ($click): string {
+            [, $headers] = self::request('GET', '/tracking202/redirect/lp.php?lpip=105381', [
+                'User-Agent: Mozilla/5.0 (Linux; Android 13) Chrome/120.0', 'Sec-Fetch-Dest: document',
+                "Cookie: tracking202subid_a_5380={$click['id']}; tracking202itok_a_5380=$proof",
+            ]);
+
+            return preg_match('/^location:\s*(\S+)/mi', $headers, $m) === 1 ? $m[1] : "none:\n$headers";
+        };
+        InstallTokenKey::ensure(self::requireScratch());
+        $edge = InstallTokenKey::ensureEdge($conn);
+        $signed = InstallToken::forClick($click['id'], (string) InstallTokenKey::load(self::requireScratch()));
+        try {
+            self::assertSame(
+                'https://play.example/?referrer=p202%3D' . $signed,
+                $store(InstallToken::forClick($click['id'], $edge)),
+                self::serverLog()
+            );
+            InstallTokenKey::deleteEdge($conn);
+            self::assertSame('https://play.example/?referrer=p202%3D', $store(InstallToken::forClick($click['id'], $edge)));
+            self::assertSame('https://play.example/?referrer=p202%3D' . $signed, $store($signed));
+        } finally {
+            InstallTokenKey::ensureEdge($conn);
+            self::q('DELETE FROM 202_landing_pages WHERE landing_page_id = 5381');
+        }
+    }
+
     public function testAKeyIsReplacedWithoutAGapAndRevokedAtOnce(): void
     {
         $db = self::requireScratch();
         $keys = new EdgeKeys(new Connection($db));
         $first = self::$key;
-        $second = $keys->issue(1, time());
+        $second = $keys->issue(1, time())['key'];
         self::assertSame(['active', 'replaced'], array_column($keys->working(time()), 'status'));
         foreach ([$first, $second] as $key) {
             self::assertSame(200, self::send([self::click()], true, $key)[0]);
         }
         self::assertNull($keys->authenticate($first, time() + EdgeKeys::REPLACED_KEY_GRACE), 'its day is over');
         self::assertNotNull($keys->authenticate($second, time() + EdgeKeys::REPLACED_KEY_GRACE));
-        $third = $keys->issue(1, time());
+        $third = $keys->issue(1, time())['key'];
         self::assertSame([401, 200, 200], array_map(
             static fn (string $key): int => self::send([self::click()], true, $key)[0],
             [$first, $second, $third]
@@ -1046,7 +1091,7 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame(2, $keys->revokeAll(time()));
         self::assertFalse($keys->anyWorking(time()));
         self::assertSame([401, 401], array_map(static fn (string $key): int => self::send([self::click()], true, $key)[0], [$second, $third]));
-        self::$key = $keys->issue(1, time());
+        self::$key = $keys->issue(1, time())['key'];
         self::assertSame(200, self::send([self::click()])[0]);
     }
 }
