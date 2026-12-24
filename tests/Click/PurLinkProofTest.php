@@ -40,6 +40,28 @@ final class PurLinkProofTest extends TestCase
         PurLinkProof::issue(PurLinkProof::EXIT, 42, 12, 3, self::NOW, 300, self::KEY);
     }
 
+    /** A click the server matched to a page view is that page's, of that account, and no token's. */
+    public function testAMatchedClickIsSignedOnlyForItsOwnPageAndAccount(): void
+    {
+        RecordedClicks::noteMatched(41, 12, 3);
+        self::assertFalse(RecordedClicks::has(41), 'this request did not allocate it');
+        self::assertNotNull(PurLinkProof::verify(
+            PurLinkProof::issue(PurLinkProof::EXIT, 41, 12, 3, self::NOW, 300, self::KEY),
+            PurLinkProof::EXIT,
+            self::NOW,
+            self::KEY
+        ));
+        foreach ([[42, 12, 3], [41, 13, 3], [41, 12, 4]] as [$click, $page, $user]) {
+            try {
+                PurLinkProof::issue(PurLinkProof::EXIT, $click, $page, $user, self::NOW, 300, self::KEY);
+                $refused = false;
+            } catch (InvalidArgumentException) {
+                $refused = true;
+            }
+            self::assertTrue($refused, "click $click, page $page, account $user");
+        }
+    }
+
     public function testChangingAnySignedFieldOrUsingANoncanonicalValueFails(): void
     {
         RecordedClicks::note(41);

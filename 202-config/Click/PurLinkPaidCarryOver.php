@@ -6,6 +6,7 @@ namespace Prosper202\Click;
 
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ClickRollupSql;
 
 /**
  * Paid 1.9.56 recorded a PurLink click-out in 202_clicks_purlink (purl.php:
@@ -73,6 +74,13 @@ final class PurLinkPaidCarryOver
                     (int) $row['acip'],
                     (int) $row['click_time']
                 );
+                if ($outcome === 'carried') {
+                    // Report rows are the cron job's: it runs once the upgrade is done.
+                    $queued = ClickRollupSql::queueRetry($this->conn, (int) $row['click_id']);
+                    if ($queued !== ClickRollupSql::QUEUED) {
+                        error_log('PurLink carry-over: click ' . (int) $row['click_id'] . ' carried; ' . $queued);
+                    }
+                }
                 $counts[$outcome] = ($counts[$outcome] ?? 0) + 1;
             }
         } while (count($rows) === self::BATCH);

@@ -447,7 +447,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
                     return $form->runQuery($user, ['user_pref_show' => 'all'] + $none)->fetch_all(MYSQLI_ASSOC);
                 }),
-            }, $reader === 'pixel value' ? 2 : 1, // The pixel reads the account's currency code first, on its own.
+            }, $reader === 'pixel value' ? 3 : 1, // The pixel reads the account's currency code on its own, then asks for the ledger's columns, which reads nothing.
                 $reader === 'account overview');
         } finally {
             self::q("DELETE FROM 202_rotators WHERE id = $user");

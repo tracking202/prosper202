@@ -124,7 +124,7 @@ final class OfflineConversionsController
             ]);
             return;
         }
-        $pending = Bootstrap::pendingUpgrade($db, false);
+        $pending = Bootstrap::pendingUpgrade($db);
         if ($pending !== null) {
             header('Retry-After: 300');
             Bootstrap::errorResponse($pending, 503, ['code' => ErrorCode::UPGRADE_PENDING]);
@@ -142,15 +142,7 @@ final class OfflineConversionsController
             [$handle, $summary] = OfflineFile::write($conn, $feed->userId, $feed->options($now));
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Offline conversion fetch URL answered 500', $e));
-            $pending = Bootstrap::pendingUpgrade($db);
-            if ($pending !== null) {
-                header('Retry-After: 300');
-            }
-            Bootstrap::errorResponse(
-                $pending ?? 'The file could not be written; try again later',
-                $pending !== null ? 503 : 500,
-                $pending !== null ? ['code' => ErrorCode::UPGRADE_PENDING] : []
-            );
+            Bootstrap::errorResponse('The file could not be written; try again later', 500);
             return;
         }
         // The Setup page's "last fetched"; the file is served whether or not it is noted.

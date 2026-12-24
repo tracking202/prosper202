@@ -40,7 +40,9 @@ var conversionPostbackAuthCmd = &cobra.Command{
 		"1.9.80 start here), token (the token or a signature; new accounts) or signed (a signature only:\n" +
 		"the token alone is refused, and so is a pixel that is not signed). Under token and\n" +
 		"signed a wrong token or signature is refused; off accepts any request for your account. Anyone who sees a page\n" +
-		"with your pixel can read its token, so for senders that can sign, signed is the stronger choice.",
+		"with your pixel can read its token, so for senders that can sign, signed is the stronger choice.\n\n" +
+		"This is the setting for URLs that name no saved postback. One saved for a network\n" +
+		"(`p202 conversion saved-postback`) has its own, which this changes only through its apply-mode.",
 }
 
 var conversionPostbackAuthGetCmd = &cobra.Command{
@@ -129,25 +131,41 @@ var conversionPostbackAuthRotateCmd = &cobra.Command{
 		"  p202 conversion postback-auth rotate --credential signing_secret --grace-hours 0",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		hours, _ := cmd.Flags().GetInt("grace_hours")
-		if hours < 0 || hours > postbackGraceMaxHours {
-			return validationError("--grace-hours must be from 0 to %d, not %d", postbackGraceMaxHours, hours).
-				WithHint("%s", "Use 0 to stop the old one at once, or the hours it should keep working (168 is a week).")
-		}
-		credential := "token"
-		if cmd.Flags().Changed("credential") {
-			credential = enumValue(cmd, "credential")
+		body, err := postbackRotation(cmd)
+		if err != nil {
+			return err
 		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
-		data, err := c.Post("conversions/postback-auth/rotate", map[string]interface{}{"credential": credential, "grace_hours": hours})
+		data, err := c.Post("conversions/postback-auth/rotate", body)
 		if err != nil {
 			return withHint(err, "%s", "Rotating it needs a role with access_to_api_integrations.")
 		}
 		return render(data)
 	},
+}
+
+// postbackRotation is the body a rotation sends, from --credential and
+// --grace-hours (registerPostbackRotationFlags).
+func postbackRotation(cmd *cobra.Command) (map[string]interface{}, error) {
+	hours, _ := cmd.Flags().GetInt("grace_hours")
+	if hours < 0 || hours > postbackGraceMaxHours {
+		return nil, validationError("--grace-hours must be from 0 to %d, not %d", postbackGraceMaxHours, hours).
+			WithHint("%s", "Use 0 to stop the old one at once, or the hours it should keep working (168 is a week).")
+	}
+	credential := "token"
+	if cmd.Flags().Changed("credential") {
+		credential = enumValue(cmd, "credential")
+	}
+	return map[string]interface{}{"credential": credential, "grace_hours": hours}, nil
+}
+
+func registerPostbackRotationFlags(cmd *cobra.Command) {
+	cmd.Flags().String("credential", "", "What to replace ({values}; default token)")
+	enumFlag(cmd, "credential", newEnum(postbackCredentials))
+	cmd.Flags().Int("grace_hours", 168, "Hours the old one keeps working (0 to 720; 0 stops it at once)")
 }
 
 // postbackAuth is what a postback this CLI sends itself (conversion
@@ -156,6 +174,21 @@ type postbackAuth struct {
 	Mode          string `json:"mode"`
 	Token         string `json:"token"`
 	SigningSecret string `json:"signing_secret"`
+	// Set by the one read that replaced what it could not open.
+	Recovered *struct {
+		Credentials []string `json:"credentials"`
+		Message     string   `json:"message"`
+	} `json:"recovered"`
+}
+
+// replaced is whether this read replaced the credential a simulated postback
+// presents under the mode, so that the networks still hold one now refused.
+func (a postbackAuth) replaced() bool {
+	if a.Recovered == nil {
+		return false
+	}
+	presented := map[string]string{"token": "token", "signed": "signing_secret"}[a.Mode]
+	return presented != "" && containsString(a.Recovered.Credentials, presented)
 }
 
 // postbackAuthFor reads the account's postback credentials. A key that may
@@ -234,9 +267,7 @@ func signedPostbackQuery(endpoint string, pairs [][2]string, secret string, now 
 func init() {
 	conversionPostbackAuthSetCmd.Flags().String("mode", "", "What postbacks and pixels must carry ({values})")
 	enumFlag(conversionPostbackAuthSetCmd, "mode", newEnum(postbackAuthModes))
-	conversionPostbackAuthRotateCmd.Flags().String("credential", "", "What to replace ({values}; default token)")
-	enumFlag(conversionPostbackAuthRotateCmd, "credential", newEnum(postbackCredentials))
-	conversionPostbackAuthRotateCmd.Flags().Int("grace_hours", 168, "Hours the old one keeps working (0 to 720; 0 stops it at once)")
+	registerPostbackRotationFlags(conversionPostbackAuthRotateCmd)
 	conversionPostbackAuthCmd.AddCommand(conversionPostbackAuthGetCmd, conversionPostbackAuthReadinessCmd, conversionPostbackAuthSetCmd, conversionPostbackAuthRotateCmd)
 	conversionCmd.AddCommand(conversionPostbackAuthCmd)
 }

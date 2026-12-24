@@ -1247,6 +1247,225 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    /** The account's currency changed as Personal settings changes it, its history included. */
+    private static function countIn(string $from, string $to): void
+    {
+        $conn = new Connection(self::requireScratch());
+        $conn->transaction(static function () use ($conn, $from, $to): void {
+            self::q("UPDATE 202_users_pref SET user_account_currency = '$to' WHERE user_id = " . self::ACCOUNT);
+            \Prosper202\User\CurrencyChange::record($conn, self::ACCOUNT, $from, $to, time());
+        });
+    }
+
+    private static function forgetHeld(): void
+    {
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = " . self::ACCOUNT);
+        self::q('DELETE FROM 202_currency_changes WHERE user_id = ' . self::ACCOUNT);
+        self::q('DELETE FROM 202_held_payment_notifications WHERE user_id IN (' . self::ACCOUNT . ', ' . self::OTHER . ')');
+    }
+
+    /** @param list<array<string, mixed>> $items */
+    private static function refundOf(array $items, ?string $currency = 'EUR'): array
+    {
+        return ShopifyAdapterTest::refund([
+            'transactions' => [
+                ['id' => 77001, 'kind' => 'refund', 'status' => 'success', 'amount' => '20.00', 'currency' => $currency],
+            ],
+            'refund_line_items' => array_map(static fn (array $item): array => ['id' => 1, 'line_item' => $item], $items),
+        ]);
+    }
+
+    /** @return iterable<string, array{list<array<string, mixed>>, ?string, bool}> */
+    public static function refundsOfAHeldOrder(): iterable
+    {
+        $property = static fn (int $click): array => [['name' => 't202subid', 'value' => (string) $click]];
+        foreach (['before' => false, 'after' => true] as $when => $switched) {
+            yield "an amount alone, $when the currency change" => [[], 'EUR', $switched];
+            yield "an item with no click, $when the currency change" => [[['id' => 13009, 'properties' => []]], 'EUR', $switched];
+            yield "the order's click, $when the currency change" => [
+                [['id' => 13001, 'properties' => $property(self::CLICK)]], 'EUR', $switched,
+            ];
+            yield "another item's click, $when the currency change" => [
+                [['id' => 13003, 'properties' => $property(self::CLICK + 1)]], 'EUR', $switched,
+            ];
+            yield "an item's click that is gone, $when the currency change" => [
+                [['id' => 13003, 'properties' => $property(self::CLICK + 9)]], 'EUR', $switched,
+            ];
+            yield "no currency stated, $when the currency change" => [[], null, $switched];
+        }
+    }
+
+    /**
+     * A refund of an order that is still held is held with it, whatever it
+     * names and whichever currency the account counts in by then, and is
+     * recorded once, after the order.
+     *
+     * @dataProvider refundsOfAHeldOrder
+     * @param list<array<string, mixed>> $items
+     */
+    public function testARefundOfAHeldOrderIsHeldWithItAndRecordedOnceAfterIt(array $items, ?string $currency, bool $switched): void
+    {
+        $db = self::requireScratch();
+        self::forgetHeld();
+        self::recordClick(self::CLICK + 1);
+        $refund = self::refundOf($items, $currency);
+        $held = new HeldNotifications($db);
+        try {
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $this->deliver('orders/paid', self::order(['currency' => 'EUR'])));
+            if ($switched) {
+                self::countIn('USD', 'EUR');
+            }
+            [$answer, $status] = $this->answer(ShopifyAdapterTest::webhook('refunds/create', $refund));
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertSame(200, $status);
+            self::assertStringContainsString('is held', $answer->message);
+            $this->deliver('refunds/create', $refund);
+            self::assertSame([], self::conversions());
+            self::assertSame(2, $held->counts(self::ACCOUNT)['shopify']['EUR']['count'], 'sent again, it is the row already held');
+            if (!$switched) {
+                self::countIn('USD', 'EUR');
+            }
+
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'shopify');
+            self::assertSame([2, 0, 0, 0, 0], [$done['recorded'], $done['on_file'], $done['refused'], $done['failed'], $done['left']],
+                $done['first_refusal']);
+            $rows = self::conversions();
+            self::assertSame([['59.00000', (string) self::CLICK], ['-20.00000', (string) self::CLICK]],
+                array_map(static fn (array $r): array => [$r['click_payout'], $r['click_id']], $rows));
+            self::assertNotNull($rows[1]['reverses_conv_id']);
+            self::assertSame([], $held->counts(self::ACCOUNT));
+
+            $again = (new HeldReplay($db))->replay(self::ACCOUNT, 'shopify');
+            self::assertSame([0, 0, 0, 0], [$again['recorded'], $again['on_file'], $again['refused'], $again['failed']]);
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create', $refund));
+            self::assertCount(2, self::conversions());
+            $settle = $db->query('SELECT COUNT(*) FROM 202_shopify_pending_refunds WHERE refused_reason IS NOT NULL AND user_id = '
+                . self::ACCOUNT);
+            self::assertInstanceOf(\mysqli_result::class, $settle);
+            self::assertSame('0', $settle->fetch_row()[0], 'nothing is left to settle by hand');
+        } finally {
+            self::forgetHeld();
+        }
+    }
+
+    /** A refund held before its order, naming another item's click, takes back the order's sale once that is recorded. */
+    public function testARefundHeldBeforeItsOrderIsRecordedOnTheOrdersClick(): void
+    {
+        $db = self::requireScratch();
+        self::forgetHeld();
+        self::recordClick(self::CLICK + 1);
+        $other = ['id' => 13003, 'properties' => [['name' => 't202subid', 'value' => (string) (self::CLICK + 1)]]];
+        try {
+            $this->deliver('refunds/create', self::refundOf([$other]));
+            $this->deliver('orders/paid', self::order(['currency' => 'EUR']));
+            self::countIn('USD', 'EUR');
+            $first = (new HeldReplay($db))->replay(self::ACCOUNT, 'shopify');
+            self::assertSame([1, 0, 1], [$first['recorded'], $first['refused'], $first['failed']], 'the refund waits for its order');
+            $second = (new HeldReplay($db))->replay(self::ACCOUNT, 'shopify');
+            self::assertSame([1, 0, 0], [$second['recorded'], $second['refused'], $second['failed']], $second['first_refusal']);
+            self::assertSame([[(string) self::CLICK, '59.00000'], [(string) self::CLICK, '-20.00000']],
+                array_map(static fn (array $r): array => [$r['click_id'], $r['click_payout']], self::conversions()));
+        } finally {
+            self::forgetHeld();
+        }
+    }
+
+    /**
+     * An order or a refund the database could not hold is answered 500, which
+     * Shopify sends again (a 422 is answered 200, and is not), and is listed
+     * nowhere as refused for good.
+     */
+    public function testWhatTheDatabaseCouldNotHoldIsSentAgainByShopify(): void
+    {
+        $db = self::requireScratch();
+        self::forgetHeld();
+        $order = ShopifyAdapterTest::webhook('orders/paid', self::order(['currency' => 'EUR']));
+        $refund = ShopifyAdapterTest::webhook('refunds/create', self::refundOf([]));
+        try {
+            foreach ([$order, $refund] as $webhook) {
+                self::q('CREATE TRIGGER fixture_shopify_nohold BEFORE INSERT ON 202_held_payment_notifications FOR EACH ROW'
+                    . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture: not held'");
+                [$failed, $status] = $this->answer($webhook);
+                self::assertSame([OutcomeKind::FAILED, 500], [$failed->kind, $status], $failed->message);
+                self::q('DROP TRIGGER fixture_shopify_nohold');
+                [$held, $status] = $this->answer($webhook);
+                self::assertSame([OutcomeKind::CURRENCY_MISMATCH, 200], [$held->kind, $status], $held->message);
+                if ($webhook === $order) {
+                    self::countIn('USD', 'EUR');
+                }
+            }
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'shopify');
+            self::assertSame([2, 0, 0], [$done['recorded'], $done['refused'], $done['failed']], $done['first_refusal']);
+            self::assertSame(['59.00000', '-20.00000'], array_column(self::conversions(), 'click_payout'));
+        } finally {
+            $db->query('DROP TRIGGER IF EXISTS fixture_shopify_nohold');
+            self::forgetHeld();
+        }
+    }
+
+    /** A refund of an order that is held nowhere, or for another account, is answered as before and holds nothing. */
+    public function testARefundNamingNoClickIsHeldOnlyWithItsOwnAccountsOrder(): void
+    {
+        $db = self::requireScratch();
+        self::forgetHeld();
+        try {
+            $none = $this->deliver('refunds/create', self::refundOf([]));
+            self::assertOutcome(OutcomeKind::NO_CLICK, 200, $none);
+            ClickAnswersAreWordedByTheProviderTest::assertNamesOnlyItsOwnField(new ShopifyAdapter(), $none->message);
+            $theirs = self::order(['currency' => 'EUR'], self::OTHER_CLICK);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $this->deliver('orders/paid', $theirs, self::OTHER_SECRET));
+            self::assertOutcome(OutcomeKind::NO_CLICK, 200, $this->deliver('refunds/create', self::refundOf([])));
+            self::assertSame([], (new HeldNotifications($db))->counts(self::ACCOUNT));
+            self::assertSame(1, (new HeldNotifications($db))->counts(self::OTHER)['shopify']['EUR']['count']);
+        } finally {
+            self::forgetHeld();
+        }
+    }
+
+    /** A refund in another currency than its held order's would never net with it: it is listed to settle by hand, not held. */
+    public function testARefundInAnotherCurrencyThanItsHeldOrderIsNotHeld(): void
+    {
+        $db = self::requireScratch();
+        self::forgetHeld();
+        try {
+            $this->deliver('orders/paid', self::order(['currency' => 'EUR']));
+            $refused = $this->deliver('refunds/create', self::refundOf([], 'USD'));
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $refused);
+            self::assertStringContainsString('the sale it takes back is held in EUR', $refused->message);
+            self::assertSame(['EUR' => 1], array_map(static fn (array $of): int => $of['count'],
+                (new HeldNotifications($db))->counts(self::ACCOUNT)['shopify']));
+            $kept = $db->query('SELECT refund_id FROM 202_shopify_pending_refunds WHERE refused_reason IS NOT NULL AND user_id = '
+                . self::ACCOUNT);
+            self::assertInstanceOf(\mysqli_result::class, $kept);
+            self::assertSame([['9100001']], $kept->fetch_all());
+        } finally {
+            self::forgetHeld();
+        }
+    }
+
+    /** What a refusal quotes of the request is stored and logged without an email address in it. */
+    public function testAnEmailWhereTheClickIdBelongsIsKeptNowhere(): void
+    {
+        $db = self::requireScratch();
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $item = self::order()['line_items'][0];
+        $item['properties'][0]['value'] = 'pat@contoso.example';
+        $this->deliver('orders/paid', self::order(['line_items' => [$item]]));
+        $refused = $this->deliver('refunds/create', self::refundOf([$item], 'USD'));
+
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+        self::assertStringContainsString('"pat@contoso.example"', $refused->message, 'the store that sent it is told what it sent');
+        $stored = $db->query('SELECT reason FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT
+            . ' UNION ALL SELECT refused_reason FROM 202_shopify_pending_refunds WHERE user_id = ' . self::ACCOUNT);
+        self::assertInstanceOf(\mysqli_result::class, $stored);
+        $reasons = array_column($stored->fetch_all(), 0);
+        self::assertCount(3, $reasons);
+        foreach ([...$reasons, (string) file_get_contents($this->log)] as $kept) {
+            self::assertStringContainsString('line item property is "[redacted]", which is not a click id', $kept);
+            self::assertStringNotContainsString('contoso', $kept);
+        }
+    }
+
     public function testAnOrderPaidAtAnotherTotalIsRefusedButAcceptedByShopify(): void
     {
         $this->deliver('orders/paid', self::order());

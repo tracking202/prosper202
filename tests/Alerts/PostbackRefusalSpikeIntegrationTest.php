@@ -12,6 +12,7 @@ use Prosper202\Alerts\AlertSettings;
 use Prosper202\Alerts\PostbackRefusalSpikeDetector;
 use Prosper202\Database\Connection;
 use Tests\Report\ScratchReportDatabase;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The postback-refusal jump (7V7K) read from a real 202_inbound_log: refused
@@ -86,6 +87,7 @@ final class PostbackRefusalSpikeIntegrationTest extends TestCase
         self::assertCount(1, $alerts);
         $alert = $alerts[0];
         self::assertSame(AlertKind::PostbackRefusalsSpiked, $alert->kind);
+        InterfaceSchemasMatchCodeTest::assertAlertAnswers($alert);
         self::assertSame(0, $alert->campaignId, 'about the account, not a campaign');
         self::assertSame(42, $alert->facts['refused_last_hour']);
         self::assertSame(1.0, $alert->facts['usual_refused_per_hour']);

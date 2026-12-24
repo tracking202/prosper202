@@ -11,6 +11,7 @@ use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Report\AccountZone;
 use Prosper202\Report\LocalTime;
+use Prosper202\Spend\ClickRowCost;
 
 /**
  * The multi-touch reads (plan §6.3 "Reports"): grouped credits joined to
@@ -30,6 +31,12 @@ use Prosper202\Report\LocalTime;
  * - assisted conversions: conversions in range whose journey has a touch in
  *   the dimension that is not the converting click. Journey-wide, so the
  *   same under every model.
+ *
+ * A click's cost is the reports' (ClickRowCost): its CPC, or its share of
+ * what the platform billed for its ad that hour where the spend ledger has
+ * it. The rollup keeps the CPCs only, since a bill arrives and settles after
+ * the hour is summed, so a range the ledger has a part in has its clicks and
+ * cost computed in full beside the rollup's credits and assists.
  *
  * A click is read at its latest visit (LatestVisit::isLatest()): a
  * redirector re-click gives it another 202_clicks row, and the click counts
@@ -160,6 +167,9 @@ final class AttributionReports
     /** How many hours the last breakdown or journey metrics read from the rollup (0: computed in full). */
     private int $servedHours = 0;
 
+    /** How the last breakdown costed its clicks. */
+    private ?ClickRowCost $cost = null;
+
     /**
      * @param bool $useRollup false computes every breakdown in full: the
      *                        reference the rollup is tested against
@@ -172,6 +182,18 @@ final class AttributionReports
     public function lastServedHours(): int
     {
         return $this->servedHours;
+    }
+
+    /**
+     * What the last breakdown's reader is told beside its cost when the
+     * spend ledger has a part in its range (LedgerCost::meta()); null when
+     * it has none and every cost is the CPC.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function spendLedger(string $timezone): ?array
+    {
+        return $this->cost?->meta($timezone);
     }
 
     /** @return list<string> */
@@ -254,11 +276,12 @@ final class AttributionReports
 
         $this->servedHours = 0;
         $own = $this->ownCurrencies($userId);
-        $parts = $this->useRollup && !$byClick ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone, $own) : null;
-        ['cost' => $cost, 'assists' => $assists] = $parts ?? [
-            'cost' => $this->costBy($userId, $groupBy, $from, $to, $zone),
-            'assists' => $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone),
-        ];
+        $clickCost = $this->cost = ClickRowCost::forWindow($this->conn, $userId, $from, $to);
+        $parts = $this->useRollup && !$byClick
+            ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone, $own, !$clickCost->readsLedger())
+            : null;
+        $cost = $parts['cost'] ?? $this->costBy($userId, $groupBy, $from, $to, $zone, $clickCost);
+        $assists = $parts['assists'] ?? $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone);
         $credits = fn (?int $model): array => $this->creditsOf($userId, $model, $defaultModelId, $groupBy, $from, $to, $byClick, $zone, $own);
         [$primary, $totals] = $parts['primary'] ?? $credits($modelId);
         [$compare, $compareTotals] = $compareModelId === null ? [null, null] : ($parts['compare'] ?? $credits($compareModelId));
@@ -515,18 +538,18 @@ final class AttributionReports
     }
 
     /** @return array<string, array{name: string|null, clicks: int, cost: string}> */
-    private function costBy(int $userId, string $groupBy, int $from, int $to, ?string $timezone): array
+    private function costBy(int $userId, string $groupBy, int $from, int $to, ?string $timezone, ClickRowCost $cost): array
     {
         [$key, $name, $joins] = self::dimensionSql($groupBy, 'c.click_time', $timezone);
         $stmt = $this->conn->prepareRead(
-            "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, COUNT(*) AS clicks, SUM(c.click_cpc) AS cost
-             FROM 202_clicks c
+            "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, COUNT(*) AS clicks, CAST(SUM(" . $cost->costSql() . ") AS DECIMAL(30,5)) AS cost
+             FROM 202_clicks c" . $cost->join() . "
              $joins
              WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ? AND c.click_bot = 0
                AND " . LatestVisit::isLatest('c') . "
              GROUP BY k"
         );
-        $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
+        $this->conn->bind($stmt, $cost->types() . 'iii', [...$cost->binds(), $userId, $from, $to]);
 
         $out = [];
         foreach ($this->conn->fetchAll($stmt) as $r) {
@@ -1130,12 +1153,13 @@ final class AttributionReports
      * rolled sums may hold several currencies in one (unlabelledCurrency()).
      *
      * @param list<string> $own ownCurrencies()
+     * @param bool $withCost false leaves the cost out (null): the spend ledger has a part in it
      * @return array{primary: array{0: array<string, array<string, mixed>>, 1: array<string, mixed>}|null,
      *               compare: array{0: array<string, array<string, mixed>>, 1: array<string, mixed>}|null,
-     *               cost: array<string, array{name: string|null, clicks: int, cost: string}>,
+     *               cost: array<string, array{name: string|null, clicks: int, cost: string}>|null,
      *               assists: array<string, array{name: string|null, assists: int}>}|null
      */
-    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone, array $own): ?array
+    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone, array $own, bool $withCost): ?array
     {
         for ($attempt = 0; $attempt < self::ROLLUP_ATTEMPTS; $attempt++) {
             $unlabelled = $this->unlabelledCurrency($userId, $own);
@@ -1152,9 +1176,10 @@ final class AttributionReports
             }
             $primary = $told ? $this->rolledCredits($plan, $modelId, $own, $unlabelled) : null;
             $compare = $told && $compareModelId !== null ? $this->rolledCredits($plan, $compareModelId, $own, $unlabelled) : null;
-            $cost = $this->rolledCost($plan);
+            $cost = $withCost ? $this->rolledCost($plan) : null;
             $assists = $this->rolledAssists($plan);
-            if ($cost === null || $assists === null || ($told && ($primary === null || ($compareModelId !== null && $compare === null)))) {
+            if (($withCost && $cost === null) || $assists === null
+                || ($told && ($primary === null || ($compareModelId !== null && $compare === null)))) {
                 continue;
             }
             $this->servedHours = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));

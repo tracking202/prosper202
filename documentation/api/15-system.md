@@ -14,10 +14,12 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/dataengine` | Admin | Data engine job status and pending work |
 | `GET` | `/system/metrics` | Admin | Comprehensive system metrics |
 | `GET` | `/system/info` | Admin + `access_to_settings` | What Account › Settings shows: versions, PHP limits, memcache, clicks, database size, cron, DataEngine, the GeoIP database and its refresh |
+| `GET` | `/system/release-notes` | Admin + `access_to_settings` | The installed version's release notes, or those since a version |
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
+| `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
@@ -147,12 +149,11 @@ page asks for: `access_to_settings` (`access_to_api_integrations` for
 required.`; an Admin whose role lacks the permission is answered `403 This
 account's role does not have the 'access_to_settings' permission.` Reads need
 `system:read`, writes `system:write`. No write here can be staged
-(`?staged=1` is a `422`), and none makes a network request.
+(`?staged=1` is a `422`), and only `PUT /system/autocron` makes a network
+request.
 
-Not available here, because the page reaches a remote Prosper202 service for
-them: AutoCron (the page registers the install with the hosted cron service
-before it stores the switch) and "update available" (a feed on
-my.tracking202.com).
+Not available here, because the page asks a remote Prosper202 service for it:
+"update available" (a feed on my.tracking202.com).
 
 ### Install details
 
@@ -209,7 +210,7 @@ my.tracking202.com).
 ```
 
 `version` is the code's version and `schema_version` is the database's version from `202_version`.
-`database_upgrade_needed` is true when the versions differ, or when the database has this version's number and lacks part of its schema (`202-config/upgrade.php` adds it).
+`database_upgrade_needed` is true when the versions differ, or when an earlier build of this version set the database up (`202-config/upgrade.php` finishes it).
 Open `202-config/upgrade.php` while signed in to run the upgrade. `memcache.running` is whether the server named
 by `$mchost` answers. `dataengine.minutes_left` counts one task a minute, as
 the page does. `keyword_preference` is the caller's.
@@ -259,6 +260,36 @@ again. It runs from the first one counted and is never reset except by
 deleting the file. A count waits for no other, so under contention it can come
 out low, never high. rtr.php, offrtr.php and a click answered 503 because no
 URL was kept for an outage lose their clicks without being counted.
+
+### Release notes
+
+`GET /system/release-notes`
+
+```json
+{
+  "data": {
+    "installed_version": "1.9.79",
+    "installed_version_has_notes": true,
+    "latest_version_with_notes": "1.9.79",
+    "since": null,
+    "releases": [
+      { "version": "1.9.79", "installed": true, "notes": ["New: …", "Fixed: …"] }
+    ]
+  }
+}
+```
+
+The notes come from the file this install ships (`202-config/changelogs.json`),
+so nothing newer than the installed version is in them and no network request
+is made. Without parameters, `releases` holds the installed version. When the
+file has no notes for it (a build made between releases),
+`installed_version_has_notes` is `false` and `releases` is empty;
+`latest_version_with_notes` is the newest version that has some.
+
+`?since=1.9.76` lists every version after that one, newest first, compared as
+versions (`1.9.10` is after `1.9.9`). A version is three or four numbers with
+dots and no `v`; anything else, and any other parameter, is a `422` naming it.
+A file that cannot be read is a `500`, never an empty list.
 
 ### Sign-in log
 
@@ -404,6 +435,56 @@ redirects read it for the trackers the caller owns), `database_file`
 a `422` naming the directory. Live traffic picks a change up within five
 minutes.
 
+### AutoCron
+
+`GET /system/autocron`
+
+```json
+{
+  "data": {
+    "enabled": false,
+    "cron_last_ran_at": 1797894000,
+    "cron_last_ran_seconds_ago": 42,
+    "own_cron_job_ran_recently": true
+  }
+}
+```
+
+`enabled` is the caller's switch, the one Account › Settings › AutoCron shows
+them. `cron_last_ran_at` is the last run a cron job or AutoCron made, or `null`;
+the ping a signed-in page sends is not one. `own_cron_job_ran_recently` is the
+page's five-minute check: `true` or `false` while AutoCron is off, and `null`
+while it is on and in the answer that turns it off, because the run recorded
+may be AutoCron's own. For five minutes after that, a `true` may still be
+AutoCron's last run. Anyone can open the cron's address, so a run is a sign of
+a cron job and not proof of one.
+
+`PUT /system/autocron` with `{"enabled": true}` or `{"enabled": false}` (JSON
+booleans only) answers the same fields and `warning`. It asks the hosted
+AutoCron service to add or remove this install's address (the install owner's
+tracking domain), and saves the switch only once the service has taken the
+change. It can take up to 20 seconds.
+
+Turning it on while a cron job ran in the last five minutes is a `409`, as
+the page leaves it off. If that run was not your own cron job's, send
+`{"enabled": true, "no_own_cron_job": true}`.
+
+| Answer | `details.reason` | What happened |
+| ------ | ---------------- | ------------- |
+| `409` | `cron_ran_recently` | Left off, and the service not asked |
+| `409` | `settings_busy` | Another save of the same user's settings held its lock; nothing changed |
+| `409` | `address_refused` | The service calls only public web addresses |
+| `409` | `switch_off_key_damaged`, `switch_off_key_refused` | The switch-off key stored here is damaged, or the service did not accept it: turn AutoCron on again for a new one, then off |
+| `503` | `switch_off_key_unreadable`, `address_unreadable` | The database could not be read; the service was not asked |
+| `503` | `turned_away` | The service refused the change for now |
+| `503` | `no_answer` | No usable answer. The setting here is unchanged; the service may have taken the change |
+| `500`, code `write_committed` | | The service switched, and the setting could not be saved here, so the two differ until the same request is sent again |
+
+`details.enabled` is the setting as it stands. The service takes a repeated
+request, so sending one again is always safe. `warning` on a `200` says the
+switch is on but the service's switch-off key could not be kept; turning
+AutoCron on again gets a new one.
+
 ### Integration URLs
 
 `GET /system/integrations`
@@ -457,7 +538,8 @@ days, and how the account reads that URL (`read_as`); `more` is true when
 the newest 499 JVZoo requests do not reach back that far, so the counts are
 at least these. Either key is left out when it cannot be read (before the
 upgrade has run), never served as zero. A notification is held for 90 days,
-and only in a currency an account can count in.
+and only in a currency an account can count in. A refund that arrives while
+its sale is held is held with it, whatever the account counts in by then.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
 (or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held
@@ -486,6 +568,9 @@ IPN**, where the click is the `tid=[[subid]]` on the affiliate link, and
 click is the `subid=[[subid]]` on the buy link. A sale or rebill is recorded,
 a refund or chargeback reverses it (see
 [3rd party integrations](../tutorials-and-guides/09-3rd-party-integrations.md#jvzoo)).
+The JVZoo card's other affiliate URL, for JVZoo's server-to-server postback, is
+the account's own postback URL and not in this answer: it carries the postback
+token.
 
 ## Traffic sources taken before 1.9.79
 

@@ -318,6 +318,64 @@ final class SameIpFallbackIntegrationTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{int, int, int, ?int}> click, its age, its refusal's (days), the guess */
+    public static function refusals(): iterable
+    {
+        yield 'the latest click from the address' => [980000, 0, 0, null];
+        yield 'an earlier click, refused now' => [980005, 40, 0, null];
+        yield 'a click of the window whose refusal is older' => [980005, 10, 40, null];
+        yield 'a click and a refusal before the window' => [980005, 40, 40, 980000];
+        yield 'a click from another address' => [980001, 0, 0, 980000];
+        yield 'another account\'s click from the address' => [980002, 0, 0, 980000];
+    }
+
+    /**
+     * The pixel says nothing of the refusal: any click of the account's from
+     * the address may be this visitor's.
+     *
+     * @dataProvider refusals
+     */
+    public function testAnAddressAVisitorRefusedFromIsGuessedNoClick(
+        int $click,
+        int $clickDays,
+        int $refusedDays,
+        ?int $guess
+    ): void {
+        $this->loadTheGuess();
+        self::$db->begin_transaction();
+        try {
+            if ($click === 980005) {
+                $made = time() - $clickDays * 86400;
+                self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = " . self::ON . ", click_time = $made");
+                self::q(sprintf('INSERT INTO 202_clicks_advance (click_id, ip_id, keyword_id)'
+                    . ' SELECT %d, ip_id, 0 FROM 202_clicks_advance WHERE click_id = 980000', $click));
+            }
+            $refused = time() - $refusedDays * 86400;
+            self::q("INSERT INTO 202_click_consent_refusals SET click_id = $click, refused_at = $refused");
+            $found = p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), []);
+            self::assertSame($guess, $found['click_id'] ?? null);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
+    public function testARefusalThatCannotBeReadGuessesNoneAndAMissingTableIsNoRefusal(): void
+    {
+        $this->loadTheGuess();
+        $pixel = self::pixelOf(self::ON);
+        $guess = static fn (): ?int => p202SameIpFallbackClick(self::$db, $pixel, [])['click_id'] ?? null;
+        self::q('RENAME TABLE 202_click_consent_refusals TO p202_test_refusals_aside');
+        try {
+            self::assertSame(980000, $guess(), 'before the upgrade makes the table');
+            self::q('CREATE TABLE 202_click_consent_refusals (another_column INT)');
+            self::assertNull($guess(), 'the read fails');
+            self::assertStringContainsString('address refused could not be read', $this->logged());
+        } finally {
+            self::q('DROP TABLE IF EXISTS 202_click_consent_refusals');
+            self::q('RENAME TABLE p202_test_refusals_aside TO 202_click_consent_refusals');
+        }
+    }
+
     private static function cleanUp(): void
     {
         $clicks = implode(',', self::CLICKS);

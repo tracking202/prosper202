@@ -103,13 +103,16 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Multi-touch Attribution Engine](features/advanced-attribution-engine.md)
 - [The Prosper202 UI Standard](features/ui-standard.md)
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
+- [The redirect path](features/redirect-path.md) — what may run while a visitor waits for a redirect: no third-party code, no call to another server, no unbounded read; how extensions work without it
 - [Visitor identity](features/visitor-identity.md) — how clicks are linked to one person, with first-party signals only
+- [What to put in your privacy policy](features/privacy-policy.md) — every cookie and stored id, the IP address under each privacy setting, what each ad platform and Maxx receive, and sample wording
 - [Visitor consent](features/consent.md) — asking before a visitor is linked: the built-in banner, your own consent tool (IAB TCF, Google Consent Mode, or one line of JavaScript), and the record of each choice
 - [Maxx direct-visit attribution](features/maxx-direct-attribution.md)
 - [Money-loss alerts](features/money-loss-alerts.md) — Slack, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
 - [PurLinks](features/purlinks.md) — landing page links straight to the offer with no tracker redirect, the click-out still recorded, and the deferred pixel
 - [Dynamic content](features/dynamic-content.md) — the visit's country, keyword, `c1` and other values in your page's text and form fields, and 1.9.56's `dcs` API
 - [Split tests](features/split-tests.md) — one variant per visitor on a landing page, picked by weight and recorded as the click's C4, so reports grouped by C4 compare the variants
+- [A question and matching wording for AI ad visitors](features/ai-ad-visitors.md) — up to three questions a landing page asks visitors from ChatGPT and other AI ads, recorded in C1 to C4, and the page's wording by the ad's theme
 - [Currencies](features/conversion-currency.md) — each conversion keeps the currency it was recorded in; postback amounts on a campaign paid in another currency are converted at a kept daily rate; what changing the account's currency does
 - [Offline conversions for Google Ads and Microsoft Advertising](features/offline-conversions.md) — the import files, which conversions they send, and fetch URLs the platforms read on a schedule
 - [Destinations: conversions to your ad platforms, from your server](features/destinations.md) — GA4 Measurement Protocol and Google Ads click conversions (developer token and OAuth client setup), the delivery log, privacy and hashed data, test fires

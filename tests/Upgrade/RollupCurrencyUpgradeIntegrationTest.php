@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
-use Prosper202\Attribution\RollupCurrencySchema;
+use Prosper202\Database\PrereleaseRepair;
 
 /**
  * The report rollup's currency on a database that was upgraded, or stamped
- * 1.9.82, before the column came: added with its place in the key, no row
- * touched, and nothing left for the ladder to ask for again.
+ * 1.9.82, before the column came: added by the step's list, its place in the
+ * key by RollupCurrencySchema, no row touched, and nothing left for the
+ * ladder to ask for again.
  *
  * @group integration
  */
@@ -55,9 +56,10 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         $fresh = self::shape();
         self::assertStringContainsString('`dim_key`,`currency`', $fresh);
-        self::assertFalse(RollupCurrencySchema::needsRepair($db));
+        self::assertFalse(PrereleaseRepair::needed($db, '1.9.82'));
         try {
             self::forget();
+            self::q('DELETE FROM 202_schema_repairs');
             foreach ($damage as $sql) {
                 self::q($sql);
             }
@@ -66,7 +68,6 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
             self::q('INSERT INTO 202_attribution_rollup (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost)
                 VALUES (' . self::USER . ', 1, 1, 7, 0, 472222, 0, 3, 0, 1.5, 12.5, 0)');
             self::q('INSERT INTO 202_attribution_rollup_state (user_id, built_through_hour, updated_at) VALUES (' . self::USER . ', 472223, 1)');
-            self::assertTrue(RollupCurrencySchema::needsRepair($db));
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
@@ -77,7 +78,7 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
             self::assertSame([['?', '12.50000', null]], $db->query('SELECT r.currency, r.revenue, s.unlabelled_currency FROM 202_attribution_rollup r
                 JOIN 202_attribution_rollup_state s ON s.user_id = r.user_id WHERE r.user_id = ' . self::USER)->fetch_all(MYSQLI_NUM), 'said to be in no known currency');
         } finally {
-            RollupCurrencySchema::needsRepair($db) && self::runLadder();
+            self::shape() === $fresh || self::runLadder();
             self::forget();
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {

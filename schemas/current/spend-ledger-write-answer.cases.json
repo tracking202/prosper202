@@ -1,0 +1,35 @@
+{
+  "examples": {
+    "written": {
+      "data": {
+        "dry_run": false,
+        "received": 3,
+        "inserted": 1,
+        "replaced": 1,
+        "unchanged": 1
+      }
+    }
+  },
+  "refused": [
+    {
+      "name": "no_counts",
+      "from": "written",
+      "remove": [
+        "/data/replaced"
+      ],
+      "at": "/data/replaced",
+      "keyword": "required",
+      "because": "every outcome is counted"
+    },
+    {
+      "name": "text_count",
+      "from": "written",
+      "set": {
+        "/data/inserted": "1"
+      },
+      "at": "/data/inserted",
+      "keyword": "type",
+      "because": "counts are JSON integers"
+    }
+  ]
+}

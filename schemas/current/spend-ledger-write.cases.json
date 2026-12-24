@@ -1,0 +1,194 @@
+{
+  "examples": {
+    "one_row": {
+      "rows": [
+        {
+          "platform": "openai_ads",
+          "account_ref": "act_120",
+          "campaign_ref": "cmp_7",
+          "ad_group_ref": "ag_31",
+          "ad_ref": "ad_501",
+          "hour_start": 1767225600,
+          "impressions": 1820,
+          "clicks": 41,
+          "spend": "18.250000",
+          "currency": "USD"
+        }
+      ]
+    },
+    "no_campaign": {
+      "rows": [
+        {
+          "platform": "other_ads",
+          "account_ref": 9001,
+          "campaign_ref": null,
+          "ad_ref": "77120",
+          "hour_start": 1767225600,
+          "impressions": "0",
+          "clicks": "0",
+          "spend": 0,
+          "currency": "USD"
+        }
+      ]
+    },
+    "two_rows": {
+      "rows": [
+        {
+          "platform": "openai_ads",
+          "account_ref": "act_120",
+          "campaign_ref": "cmp_7",
+          "ad_group_ref": "ag_31",
+          "ad_ref": "ad_501",
+          "hour_start": 1767225600,
+          "impressions": 1820,
+          "clicks": 41,
+          "spend": "18.250000",
+          "currency": "USD"
+        },
+        {
+          "platform": "other_ads",
+          "account_ref": 9001,
+          "campaign_ref": null,
+          "ad_ref": "77120",
+          "hour_start": 1767225600,
+          "impressions": "0",
+          "clicks": "0",
+          "spend": 0,
+          "currency": "USD"
+        }
+      ]
+    }
+  },
+  "refused": [
+    {
+      "name": "no_rows",
+      "from": "one_row",
+      "set": {
+        "/rows": []
+      },
+      "at": "/rows",
+      "keyword": "minItems",
+      "because": "a write names at least one row"
+    },
+    {
+      "name": "misspelled",
+      "from": "one_row",
+      "set": {
+        "/rows/0/campaign": "cmp_7"
+      },
+      "at": "/rows/0/campaign",
+      "keyword": "additionalProperties",
+      "because": "an unknown field is refused, not dropped"
+    },
+    {
+      "name": "no_ad",
+      "from": "one_row",
+      "remove": [
+        "/rows/0/ad_ref"
+      ],
+      "at": "/rows/0/ad_ref",
+      "keyword": "required",
+      "because": "a row belongs to one ad"
+    },
+    {
+      "name": "capital_platform",
+      "from": "one_row",
+      "set": {
+        "/rows/0/platform": "OpenAI"
+      },
+      "at": "/rows/0/platform",
+      "keyword": "pattern",
+      "because": "platform names are lowercase"
+    },
+    {
+      "name": "padded_ad",
+      "from": "one_row",
+      "set": {
+        "/rows/0/ad_ref": "ad_501 "
+      },
+      "at": "/rows/0/ad_ref",
+      "keyword": "pattern",
+      "because": "the column would read \"ad_501 \" as \"ad_501\""
+    },
+    {
+      "name": "not_ascii",
+      "from": "one_row",
+      "set": {
+        "/rows/0/ad_ref": "ad_é"
+      },
+      "at": "/rows/0/ad_ref",
+      "keyword": "pattern",
+      "because": "ad ids are matched byte for byte"
+    },
+    {
+      "name": "half_hour",
+      "from": "one_row",
+      "set": {
+        "/rows/0/hour_start": 1767227400
+      },
+      "at": "/rows/0/hour_start",
+      "keyword": "multipleOf",
+      "because": "an hour starts on a multiple of 3600"
+    },
+    {
+      "name": "milliseconds_missing",
+      "from": "one_row",
+      "set": {
+        "/rows/0/hour_start": 0
+      },
+      "at": "/rows/0/hour_start",
+      "keyword": "minimum",
+      "because": "0 is a missing value, not an hour"
+    },
+    {
+      "name": "negative_spend",
+      "from": "one_row",
+      "set": {
+        "/rows/0/spend": -1
+      },
+      "at": "/rows/0/spend",
+      "keyword": "anyOf",
+      "because": "spend is never below 0"
+    },
+    {
+      "name": "seven_decimals",
+      "from": "one_row",
+      "set": {
+        "/rows/0/spend": "0.1234567"
+      },
+      "at": "/rows/0/spend",
+      "keyword": "anyOf",
+      "because": "more decimals are refused, not rounded"
+    },
+    {
+      "name": "thousands",
+      "from": "one_row",
+      "set": {
+        "/rows/0/spend": "1,820.00"
+      },
+      "at": "/rows/0/spend",
+      "keyword": "anyOf",
+      "because": "no thousands separator"
+    },
+    {
+      "name": "fraction_of_a_click",
+      "from": "one_row",
+      "set": {
+        "/rows/0/clicks": 1.5
+      },
+      "at": "/rows/0/clicks",
+      "keyword": "anyOf",
+      "because": "clicks are whole"
+    },
+    {
+      "name": "lower_currency",
+      "from": "one_row",
+      "set": {
+        "/rows/0/currency": "usd"
+      },
+      "at": "/rows/0/currency",
+      "keyword": "pattern",
+      "because": "the code is in capitals"
+    }
+  ]
+}

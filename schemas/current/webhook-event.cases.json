@@ -1,0 +1,136 @@
+{
+  "examples": {
+    "conversion": {
+      "type": "conversion.recorded.v1",
+      "timestamp": "2026-12-23T10:00:00Z",
+      "data": {
+        "conv_id": 81
+      },
+      "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
+      "event": "conversion.recorded",
+      "occurred_at": 1798020000
+    },
+    "stopped": {
+      "type": "alert.conversions_stopped.v1",
+      "timestamp": "2026-12-23T10:00:00Z",
+      "data": {
+        "alert": "conversions_stopped",
+        "campaign_id": 42,
+        "campaign_name": "Spring Sale",
+        "message": "Spring Sale (campaign #42) has had no conversion for 11 hours.",
+        "last_conversion_at": 1797980400,
+        "seconds_without_conversion": 39600,
+        "usual_gap_seconds": 3600,
+        "clicks_since_last_conversion": 110,
+        "usual_clicks_per_converting_hour": 10.5,
+        "conversions_last_7_days": 21,
+        "converting_hours_last_7_days": 20,
+        "gap_multiple": 3,
+        "url": null,
+        "incident": "conversions_stopped:42:1797980400"
+      },
+      "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
+      "event": "alert.conversions_stopped",
+      "occurred_at": 1798020000
+    },
+    "cap": {
+      "type": "alert.spend_without_conversions.v1",
+      "timestamp": "2026-12-23T10:00:00Z",
+      "data": {
+        "alert": "spend_without_conversions",
+        "campaign_id": 42,
+        "campaign_name": "Spring Sale",
+        "message": "Spring Sale (campaign #42) has cost USD 150.00 today.",
+        "day": "2026-12-23",
+        "timezone": "UTC",
+        "cost_today": 150.0,
+        "daily_cost_cap": 100,
+        "currency": "USD",
+        "clicks_today": 300,
+        "url": "https://track.example.com/202-account/",
+        "incident": "spend_without_conversions:42:1797984000"
+      },
+      "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
+      "event": "alert.spend_without_conversions",
+      "occurred_at": 1798020000
+    },
+    "test": {
+      "type": "alert.test.v1",
+      "timestamp": "2026-12-23T10:00:00Z",
+      "data": {
+        "alert": "test",
+        "campaign_id": 0,
+        "campaign_name": "your alerts reach you",
+        "message": "This is a test.",
+        "test": 1,
+        "url": null,
+        "incident": "test:0:1798020000"
+      },
+      "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
+      "event": "alert.test",
+      "occurred_at": 1798020000
+    }
+  },
+  "refused": [
+    {
+      "name": "unversioned",
+      "from": "conversion",
+      "set": {
+        "/type": "conversion.recorded"
+      },
+      "at": "/type",
+      "keyword": "const",
+      "because": "the type carries its version"
+    },
+    {
+      "name": "unknown_event",
+      "from": "conversion",
+      "set": {
+        "/event": "conversion.recoded"
+      },
+      "at": "/event",
+      "keyword": "enum",
+      "because": "an event is one this install sends"
+    },
+    {
+      "name": "no_id",
+      "from": "conversion",
+      "remove": [
+        "/id"
+      ],
+      "at": "/id",
+      "keyword": "required",
+      "because": "retries are told apart by the id"
+    },
+    {
+      "name": "local_time",
+      "from": "conversion",
+      "set": {
+        "/timestamp": "2026-12-23T10:00:00+01:00"
+      },
+      "at": "/timestamp",
+      "keyword": "pattern",
+      "because": "times are UTC"
+    },
+    {
+      "name": "text_cost",
+      "from": "cap",
+      "set": {
+        "/data/cost_today": "150.00"
+      },
+      "at": "/data/cost_today",
+      "keyword": "type",
+      "because": "money in an event is a JSON number"
+    },
+    {
+      "name": "missing_fact",
+      "from": "stopped",
+      "remove": [
+        "/data/last_conversion_at"
+      ],
+      "at": "/data/last_conversion_at",
+      "keyword": "required",
+      "because": "an alert carries the figures it is about"
+    }
+  ]
+}

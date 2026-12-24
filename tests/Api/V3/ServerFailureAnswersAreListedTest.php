@@ -43,7 +43,7 @@ final class ServerFailureAnswersAreListedTest extends TestCase
         'api/v1/reports/index.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
         'api/v1/setup-endpoint.php | http_response_code |  | $p202LegacyStatus' => [1, self::CARRIES
             . 'Api\V1\LegacySetup::answer(): 503 with no database, else failure() names the upgrade'
-            . ' (SchemaVersion::unfinishedUpgrade()) while it is pending, else 500 "Internal server error"'],
+            . ' (SchemaVersion::pendingUpgrade()) while it is pending, else 500 "Internal server error"'],
         'api/v2/categories/index.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
         'api/v2/reports/index.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
         'api/v3/Apps/Apple/PostbackIntake.php | errorresponse | $pending | 503' => [1, self::UPGRADE],
@@ -56,9 +56,7 @@ final class ServerFailureAnswersAreListedTest extends TestCase
         'api/v3/Bootstrap.php | http_response_code |  | $status' => [1, 'jsonResponse() itself'],
         'api/v3/Controllers/OfflineConversionsController.php | errorresponse | $pending | 503' => [1, self::UPGRADE],
         "api/v3/Controllers/OfflineConversionsController.php | errorresponse | 'The file could not be written; try again later' | 500"
-            => [1, 'the file was written and could not be sent; no statement failed'],
-        "api/v3/Controllers/OfflineConversionsController.php | errorresponse | \$pending ?? 'The file could not be written;"
-            . ' try again later\' | $pending !== null ? 503 : 500' => [1, 'the fetch URL\'s catch: ' . self::UPGRADE],
+            => [2, 'the fetch URL\'s catches, after a pending upgrade was answered (the line above) before anything was read'],
         'api/v3/Bootstrap.php | http_response_code |  | 500'
             => [1, 'the answer could not be encoded; no statement failed'],
         'api/v3/Bootstrap.php | jsonresponse | $body | $status' => [1, 'errorResponse() itself'],
@@ -68,8 +66,8 @@ final class ServerFailureAnswersAreListedTest extends TestCase
         "api/v3/index.php | jsonresponse | \$androidResult['body'] | \$androidResult['status']" => [1, self::CARRIES
             . 'the intakes answer 503 only for a cause they name (the install-token key, a lock lost twice, an '
             . 'unreadable setting, a pending install\'s events), and throw every failure to the catch above'],
-        'api/v3/index.php | jsonresponse | $connectBody | $connectStatus' => [2,
-            self::CARRIES . 'AiConnect and ConnectController answer no 5xx; a failure throws to the last catches'],
+        'api/v3/index.php | jsonresponse | $connectBody | $connectStatus' => [3,
+            self::CARRIES . 'AiConnect, LicenceProof and ConnectController answer no 5xx; a failure throws to the last catches'],
         "api/v3/index.php | jsonresponse | \$schemaResult['body'] ?? [] | \$schemaResult['status']" => [1,
             self::CARRIES . 'AppSchemaController answers 200, 304 or a 4xx; a failure throws to the last catches'],
         'api/v3/index.php | jsonresponse | $response | $status' => [1,
@@ -111,24 +109,6 @@ final class ServerFailureAnswersAreListedTest extends TestCase
                 static fn (string $key): string => '  ' . $key . ' (line ' . implode(', ', $lines[$key]) . ')',
                 array_keys($unlisted)
             )) . "\n") . 'Decide each: name the upgrade (Bootstrap::pendingUpgrade()) or say why its words stand.');
-    }
-
-    /** Comparing the versions alone misses a schema stamped current and not finished: only what asks before a failure, or of another version, does. */
-    public function testAFailureAsksAfterAnUnfinishedUpgradeToo(): void
-    {
-        $asked = [];
-        foreach (SourceScan::phpFiles() as $path => $source) {
-            $count = preg_match_all('/\bSchemaVersion\s*::\s*pendingUpgrade\s*\(/i', $source);
-            if ($count > 0) {
-                $asked[$path] = $count;
-            }
-        }
-        ksort($asked);
-        self::assertSame([
-            '202-config/PaymentNotification/Shopify/ShopifyAdapter.php' => 1, // the version its secrets came with
-            '202-config/static-endpoint-helpers.php' => 2, // the versions two features came with
-            'api/v3/Bootstrap.php' => 1, // pendingUpgrade($db, false), before anything has failed
-        ], $asked, 'a failure is answered through SchemaVersion::unfinishedUpgrade()');
     }
 
     public function testTheScanReadsEverySpellingOfAnAnswer(): void

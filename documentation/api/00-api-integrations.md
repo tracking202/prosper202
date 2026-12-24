@@ -56,8 +56,8 @@ await fetch('/api/v3/aff-networks', {
   wrong key is `401`, never answered by the session.
 - The remember-me cookie is not read here; a browser holding only that
   signs in by opening a page first.
-- `POST /connect/revoke` removes the key a request bears, so from a session
-  it is `400`.
+- `POST /connect/revoke` removes the key a request bears, and `POST
+  /connect/licence-proof` answers for it, so from a session each is `400`.
 - The cookie is the one PHP names by `session.name` (`PHPSESSID` by
   default). It is HttpOnly and SameSite Lax, so another site cannot send it
   with a write, and the token header is still required.
@@ -147,9 +147,9 @@ limit that user — a scope can narrow a key further, never past its role:
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
 | Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
-| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
+| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/release-notes`, `/login-log`, `/retention`, `/isp-lookup`, `/autocron`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
-| A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `remove_traffic_source` and `access_to_setup_section` | Traffic Sources' variables dialog, shown only to a role with both |
+| A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `access_to_setup_section`; removing one also `remove_traffic_source` | Traffic Sources' variables dialog, which refuses a save that leaves a variable out for a role without the second |
 | Goals, reads and `/goals/validate` and `/goals/evaluate` included: every `/goals` route | `access_to_setup_section`; a write to an app's or the account's goal (create, edit, archive, re-evaluate) also `manage_attribution_models` | Setup › Campaigns (a campaign's goals) and Setup › Mobile Apps (an app's) ([Goals](22-goals.md)) |
 | Attribution reports and models | `view_attribution_reports`, `manage_attribution_models` | Attribution |
 
@@ -271,6 +271,17 @@ too. Send those rows again under a new `Idempotency-Key`, since the one you
 sent replays this answer. A failure before any row was stored is a `500`, and
 the key is not spent.
 
+The key is taken before the first row is written, so the same batch sent again
+never stores a row twice, whatever happened to the first request:
+
+| The first request | The same rows under the same key |
+| ----------------- | -------------------------------- |
+| Is still running (its client timed out, or the two were sent together) | `409` `idempotency_in_flight`. Wait, then send it again for the answer |
+| Finished, with every row stored or only some | Its answer, with `"idempotent_replay": true`. Rows answered `retryable` go under a new key |
+| Failed before any row was stored | Runs as a new request |
+| Stored rows, and could not record its answer (a `500` `write_committed`) | `409` `idempotency_indeterminate`. Read the records, then send the missing rows under a new key |
+| Died part-way (the server stopped, or the process was killed) | `409` `idempotency_in_flight` for up to five minutes, then `409` `idempotency_indeterminate`, as above |
+
 A hundred whose commit (or rollback) the database did not confirm may or may
 not be stored: each row it wrote is answered `error` with `"unconfirmed": true`
 (counted in `summary.unconfirmed`), never `retryable`, a row it skipped or
@@ -290,7 +301,7 @@ redirector's rules) when they build a body from another record.
 | `X-P202-CSRF: <token>` | Request | Required on every method but GET and HEAD from a signed-in session: the session's token, which `GET /me` answers as `auth.csrf_token`. |
 | `X-P202-API-Version` | Request | Optional version negotiation; defaults to `v3` if omitted. |
 | `X-P202-API-Version-Resolved: v3` | Response | Always present; reports the resolved API version. |
-| `Idempotency-Key: <string>` | Request | Required for bulk-upsert operations. Optional on single POST creates (CRUD entities, conversions, rotators + rules, attribution models + exports, users): a retry of the same request replays the recorded response (`idempotent_replay: true` in the body) instead of creating a duplicate. A key is scoped to the caller and identifies one request, so reusing it for anything else — a changed body, or a different endpoint — is refused with `422`; mint a new key for a different create. A retry sent while the first request is still running gets `409`; if the first request died outright without recording a response, whether it created the record is unknown, so the key is spent — later retries get `409` telling you to check state and use a new key rather than risking a duplicate. Not honored on API-key creation (secret responses are never stored) or LTV writes (they have their own upsert/dedup semantics). |
+| `Idempotency-Key: <string>` | Request | Required for bulk-upsert operations ([what a retry gets](#request-bodies)). Optional on single POST creates (CRUD entities, conversions, rotators + rules, attribution models + exports, users) and on sync jobs: a retry of the same request replays the recorded response (`idempotent_replay: true` in the body) instead of creating a duplicate. A key is scoped to the caller and identifies one request, so reusing it for anything else — a changed body, or a different endpoint — is refused with `422`; mint a new key for a different create. A retry sent while the first request is still running gets `409`; if the first request died outright without recording a response, whether it created the record is unknown, so the key is spent — later retries get `409` telling you to check state and use a new key rather than risking a duplicate. Not honored on API-key creation (secret responses are never stored) or LTV writes (they have their own upsert/dedup semantics). |
 | `If-Match: <etag>` | Request | Optional optimistic concurrency on updates. |
 
 ## Delete Dry-Run
@@ -581,7 +592,7 @@ A `403` for the key's scope adds `code`, `required_scope`, `key_scope`,
 | 429 | Too Many Requests (rate limit exceeded) |
 | 500 | Internal Server Error (the cause is in the server's error log, not the answer) |
 | 502 | Bad Gateway: an ad platform this install had to ask (OpenAI's Advertiser API) answered something its API does not document. `details.upstream` names it and `details.reason` is `unreadable_answer`; nothing the request sent was judged ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)) |
-| 503 | Service Unavailable: the database cannot be reached, or the install's files are newer than its database. In the second case the message says so, naming both versions (`the database needs an upgrade: its schema is version 1.9.78 and this code is version 1.9.79. …`), and an admin runs the upgrade at `202-config/upgrade.php`. A database that has this version's number and lacks part of its schema, having run an early build of it, is answered the same way (`… part of version 1.9.82 is missing from its schema. …`). Between deploying the files and running the upgrade, a request that touches what the upgrade adds fails this way; the rest answer as usual, and `GET /system/health` still answers healthy. The app intakes (`POST /apps/installs`, its events, the Apple postback endpoints) answer the same 503, which their SDK and devices retry like any 5xx. A write made before the failure keeps its 500 saying the record exists, because a retry would make a second one. The legacy v1/v2 report API answers the same 503 in its `msg`. An ad platform that could not be reached is a 503 too, with `Retry-After` and `details.upstream` naming it (`details.reason` `unreachable`); its rate limit is a 429 with `details.reason` `rate_limited` ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)). |
+| 503 | Service Unavailable: the database cannot be reached, or the install's files are newer than its database. In the second case the message says so, naming both versions (`the database needs an upgrade: its schema is version 1.9.78 and this code is version 1.9.79. …`), and an admin runs the upgrade at `202-config/upgrade.php`. A database that an earlier build of this version set up is answered the same way (`… an earlier build of version 1.9.82 set it up, and the version has changed its schema since. …`). Between deploying the files and running the upgrade, a request that touches what the upgrade adds fails this way; the rest answer as usual, and `GET /system/health` still answers healthy. The app intakes (`POST /apps/installs`, its events, the Apple postback endpoints) answer the same 503, which their SDK and devices retry like any 5xx. A write made before the failure keeps its 500 saying the record exists, because a retry would make a second one. The legacy v1/v2 report API answers the same 503 in its `msg`. An ad platform that could not be reached is a 503 too, with `Retry-After` and `details.upstream` naming it (`details.reason` `unreachable`); its rate limit is a 429 with `details.reason` `rate_limited` ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)). |
 
 ## Rate Limits
 

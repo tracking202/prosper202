@@ -343,6 +343,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					: 'Your ' . $pbWhat . ' was replaced; the old one keeps working for ' . ($pbHours[$pbGrace] / 24)
 						. ' day(s) while you move to the new one.');
 			} elseif ($pbMode !== null) {
+				// Counted first: a count that fails after the save would say nothing was saved.
+				$pbSavedCount = count((new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection($db)))->all($pbUser));
 				// The mode and its credentials are saved together or not at all.
 				$pbSaved = $pbStore->setMode($pbUser, $pbMode, time());
 				p202_account_flash('ok', match ($pbMode) {
@@ -350,6 +352,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN => 'Postbacks and pixels without your token or a signature are now refused.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED => 'Only signed postbacks are accepted now: the token alone is refused, and so are the pixels on your pages, which a browser cannot sign.',
 				});
+				if ($pbSavedCount > 0) {
+					p202_account_flash('info', ($pbSavedCount === 1 ? 'Your saved postback was' : 'Your ' . $pbSavedCount . ' saved postbacks were')
+						. ' not changed. Setup › Postback / Pixel applies this to them.');
+				}
 			}
 			if ($pbSaved?->recoveryNotice() !== null) {
 				p202_account_flash('bad', (string) $pbSaved->recoveryNotice());
@@ -999,6 +1005,13 @@ try {
 } catch (Throwable $pbReadyError) {
 	error_log('api-integrations.php: postback readiness could not be read: ' . $pbReadyError->getMessage());
 }
+// The saved postbacks, which keep their own setting when this one changes.
+$pbSavedPostbacks = null;
+try {
+	$pbSavedPostbacks = (new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection($db)))->all((int) $_SESSION['user_id']);
+} catch (Throwable $pbSavedError) {
+	error_log('api-integrations.php: the saved postbacks could not be read: ' . $pbSavedError->getMessage());
+}
 $ipqsSaved = SavedSecret::isSaved($user_row['ipqs_api_key'] ?? null);
 // What the payment cards say of notifications that recorded nothing lately.
 require_once dirname(__DIR__) . '/202-config/functions-payment-notices.php';
@@ -1161,6 +1174,13 @@ template_top('API Integrations');
 							<?php } ?>
 						</fieldset>
 						<button class="btn btn-secondary mt-2" type="submit">Save</button>
+						<p class="form-text mb-0" id="postback-auth-saved"><?php echo $pbSavedPostbacks === null
+							? 'Your saved postbacks could not be read just now. Each has a setting of its own, which this does not change.'
+							: ($pbSavedPostbacks === []
+								? 'A postback saved for one network in <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">Setup › Postback / Pixel</a> starts with this setting.'
+								: 'This is for the URLs that name no saved postback, and what a new one starts with. Your '
+									. (count($pbSavedPostbacks) === 1 ? 'saved postback keeps its' : count($pbSavedPostbacks) . ' saved postbacks keep their')
+									. ' own setting: <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">apply this one to all of them</a>.'); ?></p>
 					</form>
 					<?php foreach ([
 						'token' => ['Token', 'p202_token, in every postback URL and pixel', (string) $pbAuth->token, $pbAuth->tokenCreatedAt, $pbAuth->previousTokenValidUntil($pbNow), 'Copy the URLs that carry it from <a href="' . $e($base . 'tracking202/setup/get_postback.php') . '">Setup › Postback / Pixel</a>.'],
@@ -1375,6 +1395,7 @@ template_top('API Integrations');
 					<?php } else { ?>
 						<p class="mb-3">The snippet for your landing pages could not be built from this install's pairing. Copy it from <a href="<?php echo $e($lpo_saas_base); ?>/api/customers/sites" target="_blank" rel="noopener">Sites</a> in the optimizer, or disconnect and connect again.</p>
 					<?php } ?>
+					<p class="mb-3">The snippet keeps a visitor id in your visitors' browsers: <a href="<?php echo $e($base . '202-account/docs.php?doc=privacy-policy#maxx-the-landing-page-optimizer'); ?>">what to say in your privacy policy</a>.</p>
 					<p class="mb-3"><span class="text-secondary">Site key:</span>
 						<span data-saved-secret><?php echo $e(SavedSecret::hint($lpo_site_key)); ?></span></p>
 					<div class="p202-toolbar">
@@ -1558,6 +1579,38 @@ template_top('API Integrations');
 						paste this URL into Affiliate IPN.</li>
 				</ol>
 				<?php echo $endpoint('Affiliate IPN URL', JVZooRole::AFFILIATE->url($trackingBase)); ?>
+				<details class="p202-disclosure mb-3" data-jvzoo-s2s>
+					<summary>Use JVZoo’s server-to-server postback instead
+						<span class="p202-disclosure__hint">one URL for every product you promote</span></summary>
+					<div class="p202-disclosure__body">
+						<p><strong>Use this or the Affiliate IPN URL for a product, not both.</strong> JVZoo’s help pages do not
+							say that the two give a sale the same transaction id. If they do not, the sale is
+							recorded twice.</p>
+						<ol class="ps-3">
+							<li>Keep <code class="text-nowrap">?tid=[[subid]]</code> on your affiliate link, as in step 1 above.</li>
+							<li>In JVZoo, open My Account › Account Details › Affiliate Settings › Manage S2S Postbacks and
+								choose Add New Postback.</li>
+							<li>Set Type to Purchase. Initiated fires when a visitor only opens the checkout, and each
+								would be recorded here as a sale.</li>
+							<li>Paste this URL, choose All Products (or the ones that do not use the Affiliate IPN URL),
+								leave “Exclude refunded transactions” off so refunds are taken back, and set it to
+								Active.</li>
+						</ol>
+						<?php if ($pbAuth === null) { ?>
+						<p class="text-danger">Your postback token could not be read just now, so this URL cannot be shown. Reload the page.</p>
+						<?php } else {
+							echo $endpoint('Affiliate postback URL', \Prosper202\Setup\PostbackCode::jvzooAffiliate($trackingBase . 'tracking202/static/', (string) $pbAuth->token));
+							if ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED) { ?>
+						<p class="text-danger" data-jvzoo-s2s-refused>Your account accepts only signed postbacks, so this URL is refused as it is:
+							JVZoo documents no way to sign one. Use the Affiliate IPN URL, or choose “Token or signature” under
+							<a href="#postback-auth">Postback authentication</a>.</p>
+						<?php }
+						} ?>
+						<p class="mb-0">JVZoo documents no signature for these postbacks: the token in the URL is what shows
+							they are yours, so keep the URL private. JVZIPN is signed with your secret key. JVZoo sends no refund
+							postback for CPA campaigns.</p>
+					</div>
+				</details>
 				<p class="mb-1"><strong>Selling your own product on JVZoo</strong></p>
 				<ol class="ps-3">
 					<li>Make the campaign’s offer URL your product’s JVZoo buy link with

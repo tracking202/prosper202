@@ -525,7 +525,8 @@ the meta's `mae` and `rmse`, carry 5 decimals, the precision money is stored
 at: a `--metric avg_cpc` forecast of a $0.004 click is 0.00422 with a band of
 0.00389 to 0.00442, where it used to be rounded to 0. Only the table rounds
 for display, as it does for the reports (4 decimals at most, and a figure
-smaller than that as it is). The examples in this guide are shortened to 2
+smaller than that as it is), with the band and the quantiles in the forecast
+metric's form: cents for money, a % sign for `conv_rate` and `roi`. The examples in this guide are shortened to 2
 decimals.
 
 ### Meta keys

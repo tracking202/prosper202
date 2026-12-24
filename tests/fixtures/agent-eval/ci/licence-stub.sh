@@ -23,6 +23,10 @@
 
 set -euo pipefail
 
+# The probes below reach the stub through /etc/hosts or nothing.
+# shellcheck source=tests/Support/offline.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../Support/offline.sh"
+
 ACTION="${1:-}"
 DIR="${2:-}"
 URL=https://my.tracking202.com/api/v2/validate-customers-key

@@ -24,8 +24,8 @@ final class ReportReadsAtOneMomentTest extends TestCase
         'firstOrderAmounts' => 'one statement, after the account\'s time zone',
     ];
 
-    /** Public methods of AttributionReports with no snapshot of their own: breakdownAll()'s first rows, and a count kept from the last read. */
-    private const array ATTRIBUTION_APART = ['breakdown', 'lastServedHours'];
+    /** Public methods of AttributionReports with no snapshot of their own: breakdownAll()'s first rows, and what is kept from the last read. */
+    private const array ATTRIBUTION_APART = ['breakdown', 'lastServedHours', 'spendLedger'];
 
     /** Files making a ReportsController that read the account's currency outside atOneMoment(), and why. */
     private const array CURRENCY_APART = [

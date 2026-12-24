@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\User;
 
 use PHPUnit\Framework\TestCase;
-use Prosper202\User\ExchangeRates;
+use Tests\Support\OfflineRun;
 
 /**
  * The hosted rate service converts FROM `currency` INTO `payout_currency`,
@@ -24,16 +24,28 @@ final class ExchangeRatesLiveTest extends TestCase
 
     public function testAStrongerCurrencyBecomesMoreOfAWeakerOne(): void
     {
-        $gbp = ExchangeRates::convert('GBP', 'USD', '10');
-        self::assertNotNull($gbp);
-        self::assertGreaterThan(10.0, (float) $gbp, 'GBP 10 in USD');
+        self::assertGreaterThan(10.0, self::convert('GBP', 'USD', '10'), 'GBP 10 in USD');
+        self::assertLessThan(100.0, self::convert('JPY', 'USD', '1000'), 'JPY 1000 in USD');
+        self::assertLessThan(10.0, self::convert('USD', 'GBP', '10'), 'USD 10 in GBP');
+    }
 
-        $jpy = ExchangeRates::convert('JPY', 'USD', '1000');
-        self::assertNotNull($jpy);
-        self::assertLessThan(100.0, (float) $jpy, 'JPY 1000 in USD');
+    /** Asked in a process of its own: this one is off the network (OfflineRun). */
+    private static function convert(string $from, string $to, string $amount): float
+    {
+        $process = proc_open(
+            [PHP_BINARY, '-r', 'require $argv[1]; echo json_encode(\Prosper202\User\ExchangeRates::convert($argv[2], $argv[3], $argv[4]));',
+                dirname(__DIR__, 2) . '/vendor/autoload.php', $from, $to, $amount],
+            [1 => ['pipe', 'w']],
+            $pipes,
+            null,
+            OfflineRun::environmentBefore()
+        );
+        self::assertIsResource($process);
+        $answer = json_decode((string) stream_get_contents($pipes[1]), true);
+        fclose($pipes[1]);
+        proc_close($process);
+        self::assertIsString($answer, "the service gave no rate from $from to $to");
 
-        $back = ExchangeRates::convert('USD', 'GBP', '10');
-        self::assertNotNull($back);
-        self::assertLessThan(10.0, (float) $back, 'USD 10 in GBP');
+        return (float) $answer;
     }
 }
