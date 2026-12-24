@@ -58,7 +58,7 @@ final class AiConnectFailureBudgetTest extends TestCase
     public function testASourcePastItsBudgetIsRefusedBeforeTheWork(): void
     {
         $store = new ServerStateStore($this->stateDir);
-        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude');
+        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude', 'https://track.example.com/');
         $this->spendTheBudget($store);
 
         $ran = false;
@@ -74,7 +74,7 @@ final class AiConnectFailureBudgetTest extends TestCase
     public function testUnreadableApprovalsLetNoSourcePastItsBudget(): void
     {
         $store = new ServerStateStore($this->stateDir);
-        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude');
+        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude', 'https://track.example.com/');
         $this->spendTheBudget($store);
         $files = glob($this->stateDir . '/*/connect.json') ?: [];
         self::assertCount(1, $files, 'the approvals file');
@@ -90,7 +90,7 @@ final class AiConnectFailureBudgetTest extends TestCase
     public function testAFailingLiveExchangeAnswersAsItself(): void
     {
         $store = new ServerStateStore($this->stateDir);
-        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude');
+        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude', 'https://track.example.com/');
         $this->spendTheBudget($store);
 
         $ran = false;
@@ -102,7 +102,7 @@ final class AiConnectFailureBudgetTest extends TestCase
     public function testALiveApprovalIsExchangedEvenPastTheBudget(): void
     {
         $store = new ServerStateStore($this->stateDir);
-        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude');
+        $live = AiConnect::approve($store, 7, (string) AiConnect::scopeFor('read'), str_repeat('c', 43), 'Claude', 'https://track.example.com/');
         $this->spendTheBudget($store);
 
         $ran = false;

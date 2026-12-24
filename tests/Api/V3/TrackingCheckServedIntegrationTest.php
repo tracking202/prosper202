@@ -127,7 +127,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach (['202_agent_guard', '202_agent_guard_log', '202_api_keys', '202_user_role', '202_users_pref', '202_users',
-            '202_setup_checks', '202_postback_auth'] as $table) {
+            '202_setup_checks', '202_postback_auth', '202_saved_postbacks'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
         foreach (['202_clicks', '202_conversion_logs', '202_inbound_log', '202_trackers', '202_aff_campaigns', '202_aff_networks'] as $table) {
@@ -340,10 +340,10 @@ final class TrackingCheckServedIntegrationTest extends TestCase
             'macros with a hash, and no transaction id' => ['off', '{root}gpb.php?amount=#pay#&subid=#s2#', 'passed', null, 1.0, 'converts once'],
             'no amount' => ['off', '{root}gpb.php?amount=&sid=xxC1xx&txid={tx}', 'passed', null, 0.0, 'campaign\'s payout'],
             'a fixed amount' => ['off', '{root}gpb.php?amount=12.50&subid={s}&txid={tx}', 'passed', null, 12.5, 'worth 12.50'],
-            'an amount with a currency sign' => ['off', '{root}gpb.php?amount=$25&subid={s}&txid={tx}', 'failed', 'conversion', 0.0, 'amount=$25 is not a plain number'],
-            'a decimal comma' => ['off', '{root}gpx.php?amount=1,50&subid={s}', 'failed', 'conversion', 0.0, 'amount=1,50 is not a plain number'],
-            'a currency after the number' => ['off', '{root}upx.php?amount=25USD&subid={s}', 'failed', 'conversion', 0.0, 'amount=25USD is not a plain number'],
-            'a currency before the macro' => ['off', '{root}gpb.php?amount=USD{payout}&subid={s}', 'failed', 'conversion', 0.0, 'arrives as USD1.00'],
+            'an amount with a currency sign' => ['off', '{root}gpb.php?amount=$25&subid={s}&txid={tx}', 'failed', 'postback', null, 'amount=$25 is not a plain number'],
+            'a decimal comma' => ['off', '{root}gpx.php?amount=1,50&subid={s}', 'failed', 'postback', null, 'amount=1,50 is not a plain number'],
+            'a currency after the number' => ['off', '{root}upx.php?amount=25USD&subid={s}', 'failed', 'postback', null, 'amount=25USD is not a plain number'],
+            'a currency before the macro' => ['off', '{root}gpb.php?amount=USD{payout}&subid={s}', 'failed', 'postback', null, 'arrives as USD1.00'],
             'an ad click id and an empty SubID' => ['token', '{root}gpb.php?amount=25&subid=&gclid={aff_sub3}&txid={tx}&p202_token={token}', 'passed', null, 25.0, 'the ad click id in gclid'],
             'an ad click id and no SubID' => ['off', '{root}gpb.php?amount=25&fbclid={aff_sub3}', 'passed', null, 25.0, 'the ad click id in fbclid'],
             'an ad click id beside our own token' => ['off', '{root}gpb.php?amount=25&subid=[[subid]]&msclkid={aff_sub3}', 'passed', null, 25.0, 'the ad click id in msclkid'],
@@ -389,13 +389,58 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame($stored, self::rowsIn('202_setup_checks'), 'a URL\'s test is not the install\'s check');
     }
 
+    /** @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}> the account's mode, the postback's, its owner, what follows its id, overall, a word the answer holds */
+    public static function savedPostbackUrls(): array
+    {
+        return [
+            'its own token, where the account takes signatures only' => ['signed', 'token', 'own', '&p202_token={own}', 'passed', 'recorded'],
+            'the account\'s token' => ['off', 'token', 'own', '&p202_token={account}', 'failed', 'p202_token is not this saved postback\'s token'],
+            'no token, and it asks for none' => ['token', 'off', 'own', '', 'passed', 'because this saved postback does not ask for one'],
+            'another account\'s' => ['off', 'off', 'other', '', 'failed', 'names no saved postback of the account'],
+            'a deleted one' => ['off', 'off', 'deleted', '', 'failed', 'was deleted'],
+        ];
+    }
+
+    /** @dataProvider savedPostbackUrls */
+    public function testAUrlThatNamesASavedPostbackIsHeldToIt(string $accountMode, string $mode, string $whose, string $rest, string $status, string $says): void
+    {
+        self::requireScratch();
+        self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::USER . ', auth_mode = ' . self::str($accountMode) . ', updated_at = ' . time());
+        [, $code] = self::request('GET', '/conversions/postback-code', self::$keys['plain']);
+        self::assertSame(1, preg_match('/p202_token=([\w.~-]+)/', (string) json_encode($code, JSON_UNESCAPED_SLASHES), $m));
+        [$http, $made, $raw] = self::request('POST', '/conversions/postbacks', self::$keys['plain'], ['name' => 'Network ' . bin2hex(random_bytes(4)), 'mode' => $mode]);
+        self::assertSame(201, $http, $raw . $this->serverLog());
+        $saved = $made['data'];
+        if ($whose === 'other') {
+            self::q('UPDATE 202_saved_postbacks SET user_id = ' . (self::USER + 1) . ' WHERE postback_id = ' . (int) $saved['postback_id']);
+        } elseif ($whose === 'deleted') {
+            [$http, , $raw] = self::request('DELETE', '/conversions/postbacks/' . $saved['postback_id'], self::$keys['plain']);
+            self::assertSame(204, $http, $raw . $this->serverLog());
+        }
+        $url = 'https://t.example.com/tracking202/static/gpb.php?amount=5&subid={s}&txid={tx}&p202_postback=' . $saved['public_id']
+            . strtr($rest, ['{own}' => (string) $saved['token'], '{account}' => $m[1]]);
+
+        [$http, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => $url]);
+        self::assertSame(200, $http, $raw . $this->serverLog());
+        self::assertSame($status, $body['data']['status'], $raw . $this->serverLog());
+        self::assertSame($status === 'passed' ? null : 'postback', $body['data']['failed_step'], $raw);
+        self::assertStringContainsString($says, $raw);
+        self::assertStringNotContainsString($status === 'passed' ? 'your account does not ask' : 'It works', $raw);
+        self::assertSame([], $body['data']['url']['not_sent'], $raw);
+        if ($whose === 'own') {
+            self::assertSame($mode, $body['data']['evidence']['postback_auth_mode'], $raw);
+        }
+    }
+
     public function testAUrlThatCannotBeTestedIsNamedAndNothingRuns(): void
     {
         self::requireScratch();
         $before = self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT);
         foreach ([
             'http://169.254.169.254/latest/meta-data/', 'file:///etc/passwd', 'https://t.example.com/tracking202/static/../../202-config.php',
-            'https://t.example.com/tracking202/static/shopify.php?subid={s}', 'https://t.example.com/tracking202/static/gpb.php?subid={s}&p202_sig=1', '', 5, null,
+            'https://t.example.com/tracking202/static/shopify.php?subid={s}', 'https://t.example.com/tracking202/static/gpb.php?subid={s}&p202_sig=1',
+            'https://t.example.com/tracking202/static/gpb.php?subid={s}&p202_postback=', 'https://t.example.com/tracking202/static/gpb.php?subid={s}&p202_postback[]=0123456789abcdef01234567',
+            '', 5, null,
         ] as $url) {
             [$http, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => $url]);
             self::assertSame(422, $http, json_encode($url) . ': ' . $raw . $this->serverLog());

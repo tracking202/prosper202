@@ -10,6 +10,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthSettings;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Conversion\PostbackAuth\PostbackCredential;
 use Prosper202\Conversion\PostbackAuth\PostbackSignature;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Conversion\PostbackAuth\UnreadableCredential;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
@@ -108,7 +109,7 @@ final class TrackingCheck
             $store = new PostbackAuthStore($this->conn);
             try {
                 // A pasted URL presents what it carries: only the mode is read for it.
-                $settings = $url === null ? $store->presentable($userId, time()) : $store->requirement($userId, time());
+                $settings = $url === null ? $store->presentable($userId, time()) : $this->requirementOf($url, $userId, $store);
             } catch (UnreadableCredential $unreadable) {
                 $steps['postback'] = self::unreadable($unreadable->credential);
                 $failed = 'postback';
@@ -122,13 +123,16 @@ final class TrackingCheck
                 $query = self::postbackQuery(['amount' => self::AMOUNT, 'subid' => (string) $clickId, 'txid' => $transactionId], $settings);
             } else {
                 $expected = $url->request((int) $clickId, $transactionId);
-                $cookie = $expected['cookie'];
+                $cookie = $expected['cookie_header'];
                 $endpoint = $url->endpoint;
                 $query = http_build_query($expected['query'], '', '&', PHP_QUERY_RFC3986);
             }
             $answer = $this->requests->get('tracking202/static/' . $endpoint . '.php?' . $query, $cookie);
             $received = $this->waitFor(fn (): ?array => $this->received((int) $clickId, $testAccount));
             $problem = self::postbackProblem($answer, $received, $called);
+            if ($problem !== null && ($received['outcome'] ?? null) === 'invalid_amount') {
+                $problem = rtrim($problem . ' ' . $url?->amountProblem());
+            }
             $steps['postback'] = $problem ?? ($url === null ? self::accepted($settings) : $called . ' answered the test conversion.');
             $failed = $problem !== null ? 'postback' : null;
         }
@@ -160,7 +164,7 @@ final class TrackingCheck
                 'url' => [
                     'endpoint' => $url->endpoint,
                     'host' => $url->host,
-                    'notes' => [...$url->notes(), ...self::credentialNotes($settings, $received)],
+                    'notes' => [...$url->notes(), ...self::credentialNotes($settings, $received, $url->savedPostback() !== null)],
                     'not_sent' => $url->notSent(),
                     'received' => $received === null ? null : [
                         'outcome' => (string) $received['outcome'],
@@ -176,22 +180,33 @@ final class TrackingCheck
         return ['check_id' => $id] + $result;
     }
 
+    /** What a pasted URL's requests must present: by the saved postback it names, as PostbackAuthGate reads it, or else the account's setting. */
+    private function requirementOf(TestUrl $url, int $userId, PostbackAuthStore $store): PostbackAuthSettings
+    {
+        $publicId = $url->savedPostback();
+        $saved = $publicId === null ? null : (new SavedPostbackStore($this->conn))->named($userId, $publicId, time());
+
+        return $saved?->requirement() ?? $store->requirement($userId, time());
+    }
+
     /**
-     * What an account that asks for no postback token is not told by the test passing.
+     * What an account, or a saved postback, that asks for no postback token is not told by the test passing.
      *
      * @param array<string, mixed>|null $received
      * @return list<string>
      */
-    private static function credentialNotes(?PostbackAuthSettings $settings, ?array $received): array
+    private static function credentialNotes(?PostbackAuthSettings $settings, ?array $received, bool $saved): array
     {
-        if ($settings?->mode !== PostbackAuthMode::OFF) {
+        // One naming a saved postback that is gone is refused in every mode.
+        if ($settings?->mode !== PostbackAuthMode::OFF || ($saved && (int) ($received['accepted'] ?? 0) !== 1)) {
             return [];
         }
+        [$its, $who] = $saved ? ['this saved postback\'s', 'this saved postback'] : ['your postback', 'your account'];
 
         return match ($received['auth'] ?? null) {
-            'invalid' => ['p202_token in this URL is not your postback token. It works because your account does not ask for one.'
+            'invalid' => ['p202_token in this URL is not ' . $its . ' token. It works because ' . $who . ' does not ask for one.'
                 . ' Copy the URL again from Setup › Postback / Pixel before it does.'],
-            'none' => ['The URL carries no postback token. It works because your account does not ask for one.'
+            'none' => ['The URL carries no postback token. It works because ' . $who . ' does not ask for one.'
                 . ' Copy the URL again from Setup › Postback / Pixel before it does.'],
             default => [],
         };

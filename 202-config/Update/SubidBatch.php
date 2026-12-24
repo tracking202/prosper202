@@ -469,13 +469,19 @@ final class SubidBatch
      * @param list<mixed> $items
      * @param string|null $defaultPayout payoutError() must have accepted it
      * @param \DateTimeZone|null $zone the zone the lines' times are in
+     * @param string|null $defaultCurrency the currency $defaultPayout was written with the sign of, null when with none:
+     *        an amount that names its currency is in it, whatever the account counted in at the line's time
      * @return array{marked: int, lines: list<array<string, mixed>>}
      * @throws SubidLinesRefused when a line cannot be read; nothing is written
      * @throws BatchInterrupted when a click's write fails; the clicks before it stay marked
      */
-    public function mark(int $userId, array $items, ?string $defaultPayout = null, ?\DateTimeZone $zone = null): array
+    public function mark(int $userId, array $items, ?string $defaultPayout = null, ?\DateTimeZone $zone = null, ?string $defaultCurrency = null): array
     {
         $entries = $this->readForWrite($userId, $items, $defaultPayout, $zone);
+        // The sign a line may carry is the account's (withoutCurrencySign()).
+        $signed = array_filter($entries, static fn (array $entry): bool => isset($entry['payout_written'])) !== []
+            ? self::accountCurrency($this->conn, $userId)
+            : null;
         $marked = 0;
         foreach ($entries as $i => $entry) {
             if ($entry['status'] !== null) {
@@ -487,6 +493,7 @@ final class SubidBatch
                 'source' => ConversionSource::SUBID_UPLOAD->value,
                 'user_agent' => 'subid-upload',
                 'pixel_type' => 0,
+                'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
             ];
             if (isset($entry['transaction_id'])) {
                 $data['transaction_id'] = $entry['transaction_id'];
@@ -496,12 +503,17 @@ final class SubidBatch
             $payout = $entry['payout'] ?? $defaultPayout;
             if ($payout !== null) {
                 $data['payout'] = $payout;
+                $currency = isset($entry['payout']) ? (isset($entry['payout_written']) ? $signed : null) : $defaultCurrency;
+                if ($currency !== null) {
+                    $data['currency'] = $currency;
+                }
             }
             if (isset($entry['conv_time'])) {
                 $data['conv_time'] = $entry['conv_time'];
             }
             $unfilter = function (int $lockedClickId) use ($userId): void {
-                // A converting click is never left filtered.
+                // A converting click is never left filtered; what the filter decided stays (BotHold).
+                (new \Prosper202\Click\MysqlClickRepository($this->conn))->keepUnrecordedVerdict($lockedClickId);
                 foreach (['UPDATE 202_clicks SET click_filtered = 0 WHERE click_id = ? AND user_id = ?',
                     'UPDATE 202_clicks_spy SET click_filtered = 0 WHERE click_id = ? AND user_id = ?'] as $sql) {
                     $stmt = $this->conn->prepareWrite($sql);
@@ -627,6 +639,11 @@ final class SubidBatch
             // reports by return value (the pages), mysqli_sql_exception
             // where it throws (the API) — escaping here would report a
             // committed clear as a failure (CLAUDE.md #13).
+            try {
+                (new \Prosper202\Click\MysqlClickRepository($this->conn))->keepUnrecordedVerdict($clickId);
+            } catch (QueryException | \mysqli_sql_exception $e) {
+                error_log('delete subids: noting that click ' . $clickId . ' was filtered failed: ' . $e->getMessage());
+            }
             foreach (['UPDATE 202_clicks SET click_filtered = 0 WHERE click_id = ? AND user_id = ?',
                 'UPDATE 202_clicks_spy SET click_filtered = 0 WHERE click_id = ? AND user_id = ?'] as $sql) {
                 try {

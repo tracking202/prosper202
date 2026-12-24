@@ -1,0 +1,65 @@
+{
+  "examples": {
+    "plain": {
+      "csv": "subid,commission\n940418,25.50\n"
+    },
+    "named": {
+      "csv": "a,b\n940418,25.50\n",
+      "file_name": "december.csv",
+      "subid_column": "a",
+      "amount_column": 1
+    }
+  },
+  "refused": [
+    {
+      "name": "no_report",
+      "from": "plain",
+      "remove": [
+        "/csv"
+      ],
+      "at": "/csv",
+      "keyword": "required",
+      "because": "the report is the body"
+    },
+    {
+      "name": "blank_report",
+      "from": "plain",
+      "set": {
+        "/csv": " \n"
+      },
+      "at": "/csv",
+      "keyword": "pattern",
+      "because": "a report has a header line"
+    },
+    {
+      "name": "negative_column",
+      "from": "named",
+      "set": {
+        "/subid_column": -1
+      },
+      "at": "/subid_column",
+      "keyword": "minimum",
+      "because": "columns count from 0"
+    },
+    {
+      "name": "blank_column",
+      "from": "named",
+      "set": {
+        "/amount_column": " "
+      },
+      "at": "/amount_column",
+      "keyword": "pattern",
+      "because": "a column is named or numbered"
+    },
+    {
+      "name": "dry_run_in_body",
+      "from": "plain",
+      "set": {
+        "/dry_run": true
+      },
+      "at": "/dry_run",
+      "keyword": "additionalProperties",
+      "because": "dry_run is a query parameter"
+    }
+  ]
+}

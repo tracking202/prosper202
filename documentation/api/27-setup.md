@@ -26,10 +26,11 @@ Every route asks for what the Setup pages ask for: the role permission
 `access_to_setup_section` (Super user, Admin and Campaign manager have it; a
 Campaign optimizer or viewer is answered `403` naming it), plus the path's
 scope (`landing-pages:read`, `conversions:read`, `ppc-networks:read|write`,
-`ppc-accounts:read|write`). The variables routes ask for
-`remove_traffic_source` as well, and first: Setup › Traffic Sources shows its
-variables dialog, and the variables it edits, only to a role with it (Super
-user and Admin; a Campaign manager is answered `403` naming it). Records are the caller's own: another account's
+`ppc-accounts:read|write`). Removing a variable asks for
+`remove_traffic_source` as well, and first (Super user and Admin; a Campaign
+manager is answered `403` naming it), as the variables dialog on Setup ›
+Traffic Sources does: a Campaign manager adds and changes variables there, and
+a save that leaves a saved one out is refused whole. Records are the caller's own: another account's
 landing page, campaign, redirector, traffic source or account is a `404` (or,
 inside `offers` or `campaign_id`, a `422` naming it). The capabilities report
 `features.setup_section`.
@@ -110,10 +111,11 @@ would:
 | `subid` with a fixed number, or with text around the macro (`c{aff_sub}`) | nothing: the check fails at `url` |
 | `amount` with a macro | 1.00 in the macro's place |
 | `amount` with a fixed number | as pasted |
-| `amount` that does not arrive as a plain number (`$25`, `1,50`, `25USD`, `${{payout}}`) | as pasted, around any macro; the check fails at `conversion`, because a real one takes its campaign's payout instead |
+| `amount` that does not arrive as a plain number (`$25`, `1,50`, `25USD`, `${{payout}}`) | as pasted, around any macro; the check fails at `postback`, because the endpoints refuse such an amount and record no conversion |
 | `amount` empty or missing | nothing: the conversion takes the test campaign's payout, which is 0 |
 | a transaction id name (`txid`, `order_id`, …) with a macro | the test's own id |
 | `[[payout]]`, `[[transactionid]]` or another of Prosper202's own tokens | as pasted: your network does not fill it |
+| `p202_postback` | as pasted: the test is held to that saved postback's own mode and credentials, not to the account's |
 | `p202_token` | as pasted, so a missing or rotated token fails as it will for the network. While the account asks for no token it passes, and `url.notes` says so |
 | `status=reversed` on a postback | nothing: that URL takes a sale back, and the check fails at `url` |
 | anything else | nothing; `url.not_sent` lists it |
@@ -163,6 +165,10 @@ works on an http or an https landing page.
 | `outbound_link` | Option 1: the link to the offer (`go.php?lpip=`) |
 | `outbound_php` | Option 2: a PHP redirect page to save on your site and link to (hides the offer link) |
 | `outbound_javascript` | Option 3: a JavaScript redirect page (lets other tags fire first) |
+
+Each of the three leaves for the offer of the page it was made for, whichever
+of your pages the visitor saw last. A redirect page saved before 1.9.81 follows
+the last page seen: copy it again if you run several pages on one site.
 
 Its campaign must be live, as the page only lists those (`422` on
 `aff_campaign_id` otherwise); `offers` is refused.
@@ -323,6 +329,7 @@ page's own script writes the same strings; a test runs it and compares):
 | `subid` | empty (`subid=` for you to fill) | The network's sub id macro: `{aff_sub}` (HasOffers), `#s2#` (Cake), `xxC1xx` (HitPath), `[=SID=]` (LinkTrust) |
 | `campaign_id` | none | The advanced pixel's `cid`: one of your live campaigns |
 | `scheme` | the one the tracking domain is saved with, else the request's (as the page and tracker links decide it) | `http` or `https` |
+| `postback_id` | none (your account's token) | One of your [saved postbacks](#saved-postbacks): the URLs then carry its id and its own token, and the answer its `postback_id`, `postback_name` and mode. Needs `conversions:write` |
 
 `amount` and `subid` are written in as given, so what would break a URL, an
 HTML attribute or a JavaScript string is refused: whitespace, quotes, `<`, `>`,
@@ -542,6 +549,70 @@ for `grace_hours` (`previous_token_valid_until`,
 servers move to the new one. `0` stops it at once. Two of each work at most:
 one an earlier rotation kept working is dropped.
 
+### Saved postbacks
+
+From 1.9.81 you can save a postback for each network, so that one network's
+can be required, replaced or stopped on its own. Each has a name, an id its
+URLs carry (`p202_postback=<24 hex characters>`), and its own mode, token and
+signing secret:
+
+```
+https://track.example.com/tracking202/static/gpb.php?amount={payout}&subid={aff_sub}&p202_postback=<its id>&p202_token=<its token>
+```
+
+`pb.php`, `gpb.php`, `px.php`, `gpx.php` and `upx.php` check a request that
+names one against that one alone, by its own mode and with its own token and
+secret:
+
+- the account's token does not open it, nor its token anything else;
+- an id that is deleted, unknown, malformed or another account's is refused
+  with `403`, whatever your account's mode is: it is never read as naming
+  none;
+- on `gpb.php` the id goes in the URL, not in a posted form's body.
+
+A URL that names no saved postback, which every URL copied before 1.9.81 is,
+keeps following the account's mode above.
+
+| Method | Path | Body |
+| ------ | ---- | ---- |
+| `GET` | `/conversions/postbacks` | — (no credentials in the list) |
+| `POST` | `/conversions/postbacks` | `{"name": "MaxBounty", "mode": "token"}` (`mode` optional) |
+| `GET` | `/conversions/postbacks/{id}` | — (with its token and signing secret) |
+| `PUT` | `/conversions/postbacks/{id}` | `{"name": "…", "mode": "signed"}` (either or both) |
+| `DELETE` | `/conversions/postbacks/{id}` | — (`?dry_run=1` previews) |
+| `POST` | `/conversions/postbacks/{id}/rotate` | `{"credential": "token", "grace_hours": 168}`, as the account's rotation |
+| `GET` | `/conversions/postbacks/{id}/readiness` | — (the last 7 days' requests that named it) |
+| `POST` | `/conversions/postbacks/apply-mode` | `{"override_ids": [3]}` (optional; `?dry_run=1` previews) |
+
+Each asks for `access_to_api_integrations` and `conversions:write`, as
+`/conversions/postback-auth` does. An account keeps up to 200, and their names
+differ. A create and a rotation honor `Idempotency-Key`.
+
+**Its mode is the account's until you set it.** A new one takes the account's
+mode, and the date the account is due to require the token if there is one.
+Sending `mode` as `off`, `token` or `signed` sets it individually
+(`mode_set_individually`); `mode: "account"` makes it take the account's again.
+Changing the account's mode changes no saved postback by itself.
+
+**`apply-mode`** puts the account's mode on every saved postback that was not
+set individually. It never changes one that was unless `override_ids` names it:
+those are answered under `left_alone`, beside `changed` and `already`, so
+preview it with `?dry_run=1` to see which it would leave.
+
+A date a saved postback took from the account works as the account's does, for
+the requests that name it: on that date it starts requiring its token if every
+request of a full week that named it carried a valid one, and is held at `off`
+until then. Choosing a mode for it ends its switch.
+
+Its token and signing secret are stored as the account's are. Deleting it
+erases them, and every request that names it is refused from then on, so move
+the network to another URL first; the conversions it recorded stay. If a stored
+one cannot be read (`unreadable` names it), a request presenting it is answered
+`500`, and a rotation replaces it.
+
+The Inbound Log names the saved postback a request came in on
+([Inbound log](10-conversions.md#inbound-log)).
+
 ### Signed postbacks
 
 A sender that can compute an HMAC (your own server, a CRM webhook you
@@ -706,6 +777,10 @@ p202 conversion postback-auth get                            # mode, token, sign
 p202 conversion postback-auth readiness                      # who a stricter mode would refuse, from the last 7 days
 p202 conversion postback-auth set --mode token               # off | token | signed
 p202 conversion postback-auth rotate --credential signing_secret --grace-hours 168
+p202 conversion saved-postback create --name 'MaxBounty'      # one network's own postback
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}'
+p202 conversion saved-postback rotate 3 --grace-hours 0       # its token leaked: only its URLs change
+p202 conversion saved-postback apply-mode --dry-run           # what the account's mode would change, and leave alone
 p202 ppc-network variable create 3 --name 'Ad id' --parameter adid --placeholder '{ad_id}'
 p202 ppc-account pixel create 4 --type-id 4 --code 'https://network.example/pb?click=[[subid]]'
 ```

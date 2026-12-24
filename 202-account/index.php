@@ -52,6 +52,7 @@ echo p202_postback_auth_home_notice(
     $userObj->hasPermission('access_to_api_integrations'),
     $base
 );
+echo p202_saved_postbacks_home_notice($db, (int) ($_SESSION['user_id'] ?? 0), $userObj->hasPermission('access_to_api_integrations'), $base);
 ?>
 <?php echo p202_postback_queue_notice($db, $gs_user_id, $base); ?>
 

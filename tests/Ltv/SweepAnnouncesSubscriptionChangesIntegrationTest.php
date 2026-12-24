@@ -163,20 +163,76 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
             self::assertSame($action, $sweepBody['data']['action']);
             self::assertSame($apiBody['data']['action'], $sweepBody['data']['action']);
             self::assertSame(
-                ['subscription_id' => $swept, 'customer_id' => $sweepCustomer, 'action' => $action],
+                ['subscription_id' => $swept, 'customer_id' => $sweepCustomer, 'action' => $action,
+                    'status' => self::status($swept), 'previous_status' => 'active'],
                 $sweepBody['data']
             );
             self::assertSame(
-                ['subscription_id' => $twin, 'customer_id' => $apiCustomer],
-                array_slice($apiBody['data'], 0, 2)
+                ['subscription_id' => $twin, 'customer_id' => $apiCustomer] + $sweepBody['data'],
+                $apiBody['data'],
+                'and the same statuses, for the same change'
             );
             self::assertEqualsWithDelta($now, $sweepBody['occurred_at'], 120);
         }
-        self::assertSame('cancel', $queued[$dueToCanceled]['data']['action']);
+        self::assertSame(
+            ['cancel', 'canceled', 'past_due'],
+            array_slice(array_values($queued[$dueToCanceled]['data']), 2)
+        );
 
         $again = self::sweep();
         self::assertSame(0, $again['announced'], 'nothing moved, nothing announced');
         self::assertCount(5, $this->queued());
+    }
+
+    /** Each API write says the status it found and the one it left, and its own answer does not change. */
+    public function testEachApiWriteSaysTheStatusItFoundAndTheOneItLeft(): void
+    {
+        $api = new LtvController(self::$db ?? throw new \LogicException(), self::USER);
+        $customer = self::customer();
+        $upsert = static fn (string $status): array => $api->upsertSubscription([
+            'external_sub_id' => 'said', 'customer_id' => $customer, 'amount' => 10, 'status' => $status,
+        ])['data'];
+        $event = static fn (string $type, string $key = ''): array => $api->subscriptionEvent(
+            'said',
+            ['event_type' => $type] + ($key === '' ? [] : ['idempotency_key' => $key])
+        )['data'];
+        $answers = [];
+        $said = [];
+        foreach ([
+            [fn () => $upsert('trialing'), ['upsert', 'trialing', null]],
+            [fn () => $upsert('trialing'), ['upsert', 'trialing', 'trialing']],
+            [fn () => $event('renewal', 'r1'), ['renewal', 'active', 'trialing']],
+            [fn () => $event('renewal', 'r1'), null],
+            [fn () => $event('refund', 'f1'), ['refund', 'active', 'active']],
+            [fn () => $upsert('paused'), ['upsert', 'paused', 'active']],
+            [fn () => $event('cancel'), ['cancel', 'canceled', 'paused']],
+            [fn () => $event('cancel'), null],
+            [fn () => $event('renewal', 'r2'), ['renewal', 'active', 'canceled']],
+        ] as $step => [$write, $says]) {
+            self::q('DELETE FROM 202_ltv_webhook_deliveries');
+            $answers[$step] = $write();
+            $body = array_values($this->queued())[0]['data'] ?? null;
+            $said[$step] = [$says, $body === null ? null : [$body['action'], $body['status'], $body['previous_status']]];
+            if ($body !== null) {
+                self::assertSame(self::documentedKeys(), array_keys($body), 'the documented shape');
+            }
+        }
+        self::assertSame(array_column($said, 0), array_column($said, 1));
+        self::assertSame(['subscription_id', 'customer_id', 'subscriptionId', 'customerId'], array_keys($answers[0]));
+        self::assertSame(['eventId', 'inserted', 'changed', 'subscriptionId', 'customerId'], array_keys($answers[2]));
+    }
+
+    /**
+     * The keys docs/openapi.yaml requires of the event's data.
+     *
+     * @return list<string>
+     */
+    private static function documentedKeys(): array
+    {
+        $spec = (string) file_get_contents(dirname(__DIR__, 2) . '/docs/openapi.yaml');
+        self::assertSame(1, preg_match('/^    LtvSubscriptionChanged:\n(?:      .*\n)*?      required: \[([a-z_, ]+)\]$/m', $spec, $m));
+
+        return explode(', ', $m[1]);
     }
 
     public function testAChangeThatTookEffectBeforeTheWindowIsWrittenAndNotAnnounced(): void

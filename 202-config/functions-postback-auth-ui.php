@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthReadiness;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -20,6 +21,9 @@ use Prosper202\Database\Schema\TableRegistry;
  * unreadable. A mode read as off whose readiness cannot be read still shows
  * the warning, without the counts, rather than nothing: the counts are what
  * failed, not the fact that the token is not required.
+ *
+ * This is the account's own URLs; p202_saved_postbacks_home_notice() tells
+ * of the saved postbacks.
  */
 function p202_postback_auth_home_notice(mixed $db, int $userId, bool $mayChange, string $base, ?int $now = null): string
 {
@@ -45,7 +49,7 @@ function p202_postback_auth_home_notice(mixed $db, int $userId, bool $mayChange,
         $since = max($switchedAt, $now - PostbackAuthReadiness::WINDOW_DAYS * 86400);
         try {
             $stmt = $conn->prepareRead('SELECT COUNT(*) AS refused FROM ' . TableRegistry::INBOUND_LOG
-                . " WHERE user_id = ? AND outcome = 'unauthenticated' AND received_at >= ?");
+                . " WHERE user_id = ? AND outcome = 'unauthenticated' AND postback_id IS NULL AND received_at >= ?");
             $conn->bind($stmt, 'ii', [$userId, $since]);
             $refused = (int) ($conn->fetchOne($stmt)['refused'] ?? 0);
         } catch (\Throwable $e) {
@@ -64,6 +68,72 @@ function p202_postback_auth_home_notice(mixed $db, int $userId, bool $mayChange,
     }
 
     return p202_postback_auth_off_notice($requirement->mode, $ready, $base, $requirement->switchAhead(), $requirement->switchHeld($now));
+}
+
+/**
+ * The saved postbacks whose dated switch (SavedPostbackStore) Home should
+ * tell of: due on a date, on hold because one of their requests came without
+ * the token, or made while senders still post without it. '' for a role that
+ * may not change them, or when there are none.
+ */
+function p202_saved_postbacks_home_notice(mixed $db, int $userId, bool $mayChange, string $base, ?int $now = null): string
+{
+    if (!$mayChange || !$db instanceof \mysqli || $userId <= 0) {
+        return '';
+    }
+    $now ??= time();
+    $conn = new Connection($db);
+    $said = [];
+    try {
+        $due = $held = $switched = [];
+        foreach ((new SavedPostbackStore($conn))->all($userId, $now) as $postback) {
+            $requirement = $postback->requirement();
+            if ($requirement->switchHeld($now)) {
+                $held[] = $postback->name;
+            } elseif ($requirement->switchAhead() !== null) {
+                $due[date('M j, Y', $requirement->switchAhead())][] = $postback->name;
+            } elseif ($requirement->switchedAt() !== null) {
+                $switched[$postback->id] = [$postback->name, max($requirement->switchedAt(), $now - PostbackAuthReadiness::WINDOW_DAYS * 86400)];
+            }
+        }
+        foreach ($due as $day => $names) {
+            $said[] = 'From ' . $day . ' requests that name ' . implode(', ', $names) . ' will need its own token.';
+        }
+        if ($held !== []) {
+            $said[] = 'Requiring the token of ' . implode(', ', $held) . ' was due and is on hold until a full week of the requests'
+                . ' that name it all carry it.';
+        }
+        if ($switched !== []) {
+            $stmt = $conn->prepareRead('SELECT postback_id, received_at FROM ' . TableRegistry::INBOUND_LOG
+                . " WHERE user_id = ? AND outcome = 'unauthenticated' AND received_at >= ? AND postback_id IN ("
+                . implode(', ', array_fill(0, count($switched), '?')) . ')');
+            $conn->bind($stmt, str_repeat('i', count($switched) + 2), [$userId, min(array_column($switched, 1)), ...array_keys($switched)]);
+            $refused = [];
+            foreach ($conn->fetchAll($stmt) as $row) {
+                $id = (int) $row['postback_id'];
+                if ((int) $row['received_at'] >= $switched[$id][1]) {
+                    $refused[$id] = ($refused[$id] ?? 0) + 1;
+                }
+            }
+            foreach ($refused as $id => $count) {
+                $said[] = $switched[$id][0] . ' now needs its own token: ' . number_format($count) . ($count === 1 ? ' request' : ' requests')
+                    . ' of the last week came without it and ' . ($count === 1 ? 'was' : 'were') . ' refused.';
+            }
+        }
+    } catch (\Throwable $e) {
+        error_log('Home: the saved postbacks could not be read: ' . get_class($e) . ': ' . $e->getMessage());
+
+        return '';
+    }
+    if ($said === []) {
+        return '';
+    }
+    $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+
+    return '<div class="alert alert-warning p202-flash" role="status" id="saved-postbacks-switch"><i class="bi bi-exclamation-triangle"></i>'
+        . '<div class="p202-flash__body"><strong>Your saved postbacks</strong> ' . $e(implode(' ', $said))
+        . ' <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">Give each sender its URLs, or choose what each must carry,'
+        . ' in Setup › Postback / Pixel</a></div></div>';
 }
 
 /**

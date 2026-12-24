@@ -184,8 +184,6 @@ final class UserTables
                 `jvzoo_ipn_secret_key` varchar(250) DEFAULT NULL,
                 `jvzoo_roleless_role` varchar(16) NOT NULL DEFAULT 'affiliate',
                 `user_account_currency` char(3) NOT NULL DEFAULT 'USD',
-                `revcontent_user_id` varchar(250) DEFAULT NULL,
-                `revcontent_user_secret` varchar(250) DEFAULT NULL,
                 `facebook_ads_linked` int(1) NOT NULL DEFAULT '0',
                 `user_pref_ad_settings` varchar(11) NOT NULL DEFAULT 'show_all',
                 `ipqs_api_key` varchar(250) DEFAULT NULL,
@@ -332,6 +330,7 @@ final class UserTables
                 `last_used_api` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `last_used_client` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `ends_at` int(10) unsigned DEFAULT NULL,
+                `connect_install` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

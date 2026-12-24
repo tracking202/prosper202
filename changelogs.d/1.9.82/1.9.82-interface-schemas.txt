@@ -1,0 +1,1 @@
+-- New: JSON Schemas (draft 2020-12) of the spend ledger write, the conversion and report upload bodies, SubIDs and public click ids, staged changes, webhook events and the platform claims query are in schemas/current of the source repository, with examples, counter-examples and tests that hold them to the running code. The release zip and the Docker image leave the folder out.

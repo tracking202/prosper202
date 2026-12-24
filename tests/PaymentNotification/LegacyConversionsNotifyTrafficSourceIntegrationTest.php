@@ -21,8 +21,9 @@ use Prosper202\PaymentNotification\Receiver;
  * PayKickstart, Shopify, Zaxaa) record through p202RecordLegacyConversion(),
  * which queued no server postback, so a sale they recorded never reached the
  * ad network that bought the click. They queue the click's type-4 postbacks
- * with the row now, scoped to the click's own account; px.php, a browser
- * pixel like gpx.php, does not, and a reversal announces nothing.
+ * with the row now, scoped to the click's own account, and a reversal
+ * announces nothing. px.php and gpx.php queue them too since TX4Z
+ * (EveryEndpointTellsTheTrafficSourceServedIntegrationTest).
  *
  * @group integration
  */
@@ -140,13 +141,13 @@ final class LegacyConversionsNotifyTrafficSourceIntegrationTest extends TestCase
         self::assertCount(1, self::queued(), 'a replay and a refund announce nothing more');
     }
 
-    public function testTheLegacyPostbackAsksAndTheLegacyPixelDoesNot(): void
+    public function testARowIsAnnouncedOnlyWhenItsCallerAsks(): void
     {
         $pixel = p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 1, MatchMethod::CLICK_ID, [
             'user_id' => self::ACCOUNT, 'transaction_id' => 'QZ3M-PX',
         ]);
         self::assertTrue($pixel['recorded']);
-        self::assertSame([], self::queued(), 'px.php, a browser pixel like gpx.php, queues nothing');
+        self::assertSame([], self::queued(), 'a caller that does not ask queues nothing');
 
         $postback = p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, MatchMethod::CLICK_ID, [
             'campaign_id' => self::CAMPAIGN, 'transaction_id' => 'QZ3M-PB', 'notify_traffic_source' => true,

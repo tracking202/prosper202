@@ -20,6 +20,7 @@ use Prosper202\Click\RotatorRoute;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PurLinkCampaignChanged;
+use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Database\Connection;
 
 /**
@@ -80,11 +81,13 @@ final class ClickExitIntegrationTest extends TestCase
             '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_variable',
             '202_google', '202_clicks_rotator', '202_clicks_record', '202_clicks_site',
             '202_attribution_rollup_dirty_clicks', '202_purlink_exit_order', '202_purlink_pixel_fires',
+            '202_dataengine',
         ];
         foreach ($tables as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
         $users = self::OWNER . ', ' . self::OTHER;
+        self::q("DELETE FROM 202_dirty_hours WHERE user_id IN ($users)");
         self::q("DELETE rr FROM 202_rotator_rules_redirects rr JOIN 202_rotator_rules ru ON ru.id = rr.rule_id"
             . " JOIN 202_rotators r ON r.id = ru.rotator_id WHERE r.user_id IN ($users)");
         self::q("DELETE ru FROM 202_rotator_rules ru JOIN 202_rotators r ON r.id = ru.rotator_id"
@@ -804,12 +807,118 @@ final class ClickExitIntegrationTest extends TestCase
         self::assertSame((string) self::$campaign, self::state($clickId)['aff_campaign_id']);
         self::assertSame('4', self::one("SELECT sequence FROM 202_purlink_exit_order WHERE click_id=$clickId")['sequence']);
 
-        // An earlier-expiring proof of the click never shortens the fence.
-        $longer = PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $now, 3600, $key);
-        self::assertSame('converted', $exit->recordOrdered($longer, '11101', '5', $now, $key));
+        // The same page view's later exit, then one of a later view (below).
         self::assertSame('converted', $exit->recordOrdered($proof, '11101', '6', $now, $key));
-        self::assertSame(['sequence' => '6', 'expires_at' => (string) ($now + 3600)],
+        self::assertSame(['sequence' => '6', 'expires_at' => (string) ($now + 60)],
             self::one("SELECT sequence, expires_at FROM 202_purlink_exit_order WHERE click_id=$clickId"));
+    }
+
+    /**
+     * A page reloaded soon after takes the same click, and its script counts
+     * its exits from 1 again: the later view's exits are the newer ones, and
+     * a late report of the earlier view changes nothing.
+     */
+    public function testAReloadedPagesExitsFollowTheEarlierViews(): void
+    {
+        $clickId = self::FIRST_CLICK + 62;
+        self::click($clickId);
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_id_public=11101 WHERE aff_campaign_id=' . self::$campaign);
+        $other = self::campaign(self::OWNER);
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_id_public=129980 WHERE aff_campaign_id=$other");
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id=' . self::OWNER
+            . ", aff_campaign_id=0, landing_page_type=1, landing_page_nickname='reloaded',"
+            . " landing_page_url='https://example.test/', landing_page_time=1");
+        self::q("UPDATE 202_clicks SET landing_page_id=$page WHERE click_id=$clickId");
+        RecordedClicks::note($clickId);
+        $key = str_repeat('x', 32);
+        $now = time();
+        $proof = static fn (int $at): string
+            => PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $at, 3600, $key);
+        [$first, $reload] = [$proof($now), $proof($now + 5)];
+        $exit = new PurLinkExit(new Connection(self::requireScratch()));
+
+        self::assertSame('recorded', $exit->recordOrdered($first, '11101', '1', $now, $key));
+        self::assertSame('recorded', $exit->recordOrdered($first, '11101', '2', $now, $key));
+        self::assertSame('recorded', $exit->recordOrdered($reload, '129980', '1', $now + 6, $key));
+        self::assertSame((string) $other, self::state($clickId)['aff_campaign_id'], 'the offer chosen after the reload');
+        self::assertSame('stale', $exit->recordOrdered($first, '11101', '3', $now + 7, $key));
+        self::assertSame('duplicate', $exit->recordOrdered($reload, '129980', '1', $now + 7, $key));
+        self::assertSame('conflict', $exit->recordOrdered($reload, '11101', '1', $now + 7, $key));
+        self::assertSame((string) $other, self::state($clickId)['aff_campaign_id']);
+
+        // A click-out carried over from paid 1.9.56 is older than any page view's, whatever its expiry.
+        self::q('UPDATE 202_purlink_exit_order SET sequence = 0, expires_at = ' . ($now + PurLinkProof::MAX_LIFETIME)
+            . " WHERE click_id=$clickId");
+        self::assertSame('recorded', $exit->recordOrdered($first, '11101', '1', $now + 8, $key));
+        self::assertSame('recorded', $exit->recordOrdered($first, '129980', '2', $now + 8, $key));
+        self::assertSame((string) $other, self::state($clickId)['aff_campaign_id']);
+    }
+
+    /** @return array<string, string|null> the click's report row */
+    private static function report(int $clickId): array
+    {
+        return self::one('SELECT COUNT(*) AS n, MAX(aff_campaign_id) AS aff_campaign_id, MAX(click_out) AS click_out'
+            . " FROM 202_dataengine WHERE click_id = $clickId");
+    }
+
+    public function testAnOrderedPurLinkExitReachesTheReportsAtOnce(): void
+    {
+        $clickId = self::FIRST_CLICK + 60;
+        self::click($clickId);
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_id_public=11101 WHERE aff_campaign_id=' . self::$campaign);
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id=' . self::OWNER
+            . ", aff_campaign_id=0, landing_page_type=1, landing_page_nickname='reported',"
+            . " landing_page_url='https://example.test/', landing_page_time=1");
+        self::q("UPDATE 202_clicks SET landing_page_id=$page, aff_campaign_id=0 WHERE click_id=$clickId");
+        $conn = new Connection(self::requireScratch());
+        ClickRollupSql::rollUpClick($conn, $clickId);
+        self::assertSame(['n' => '1', 'aff_campaign_id' => null, 'click_out' => '0'], self::report($clickId));
+        RecordedClicks::note($clickId);
+        $key = str_repeat('x', 32);
+        $now = time();
+        $proof = PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $now, 60, $key);
+        $exit = new PurLinkExit($conn);
+
+        self::assertSame('refused', $exit->recordOrdered($proof, '11102', '1', $now, $key));
+        self::assertSame(['n' => '1', 'aff_campaign_id' => null, 'click_out' => '0'], self::report($clickId));
+        self::assertSame('recorded', $exit->recordOrdered($proof, '11101', '1', $now, $key));
+        self::assertSame(
+            ['n' => '1', 'aff_campaign_id' => (string) self::$campaign, 'click_out' => '1'],
+            self::report($clickId)
+        );
+    }
+
+    /** The exit is stored either way; the cron job rolls its hour up again. */
+    public function testAnExitWhoseReportRowCannotBeWrittenQueuesItsHour(): void
+    {
+        $clickId = self::FIRST_CLICK + 61;
+        self::click($clickId);
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_id_public=11101 WHERE aff_campaign_id=' . self::$campaign);
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id=' . self::OWNER . ', aff_campaign_id='
+            . self::$campaign . ", landing_page_type=0, landing_page_nickname='queued',"
+            . " landing_page_url='https://example.test/', landing_page_time=1");
+        self::q("UPDATE 202_clicks SET landing_page_id=$page WHERE click_id=$clickId");
+        RecordedClicks::note($clickId);
+        $key = str_repeat('x', 32);
+        $now = time();
+        $proof = PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $now, 60, $key);
+        self::q('CREATE TRIGGER 202_exit_report_blocker BEFORE INSERT ON 202_dataengine FOR EACH ROW'
+            . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'blocked by the test'");
+        $log = (string) tempnam(sys_get_temp_dir(), 'exit');
+        $before = ini_set('error_log', $log);
+        try {
+            $result = (new PurLinkExit(new Connection(self::requireScratch())))
+                ->recordOrdered($proof, null, '1', $now, $key);
+        } finally {
+            ini_set('error_log', (string) $before);
+            self::q('DROP TRIGGER 202_exit_report_blocker');
+        }
+        self::assertSame('recorded', $result);
+        self::assertStringContainsString("click $clickId changed but its report row was not refreshed", (string) file_get_contents($log));
+        unlink($log);
+        $time = (int) self::one("SELECT click_time FROM 202_clicks WHERE click_id=$clickId")['click_time'];
+        self::assertSame('1', self::one('SELECT COUNT(*) AS n FROM 202_dirty_hours WHERE processed = 0 AND user_id='
+            . self::OWNER . " AND $time BETWEEN click_time_from AND click_time_to")['n']);
     }
 
     public function testPurLinkConversionClickUpdateRollsBackWithItsRouteAndLedger(): void

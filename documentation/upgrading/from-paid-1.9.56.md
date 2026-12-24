@@ -39,7 +39,10 @@ address below on a database shaped like a paid 1.9.56 one, after the upgrade.
   `tracking202/redirect/pt.php?t202id=…` records the click with its keyword,
   cost and traffic source, then sends Google on to the landing page. Keep
   auto-tagging on in Google Ads: the page's script finds the click by its
-  `gclid`.
+  `gclid`. When the page records the click first, the template fills in what
+  the page's URL did not bring (cost, traffic source, keyword, c1-c4, the
+  source's variables, UTM values and, on an advanced landing page, the
+  campaign and payout), and changes nothing the click already has.
 - **Pixels and postbacks with an order number.** `gpb.php`, `gpx.php` and
   `upx.php` read the order number from `t202txid`, as 1.9.56 code sends it.
   Each new order number on a click is recorded as its own sale. `gpb.php`

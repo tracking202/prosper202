@@ -12,7 +12,10 @@ use Prosper202\Conversion\MysqlConversionRepository;
 /**
  * Records a PurLink exit for the click and landing page named by its proof,
  * in page interaction order (recordOrdered()): a delayed retry must not
- * change an advanced page's newer offer selection.
+ * change an advanced page's newer offer selection. A page counts its exits
+ * from 1, and a page view that takes its click by the gclid
+ * (ParallelTrackingClick) counts again, so the later view's exits come after
+ * the earlier's: every view's proof lives equally long, and expires later.
  */
 final class PurLinkExit
 {
@@ -21,9 +24,10 @@ final class PurLinkExit
     }
 
     /**
-     * Record a browser exit in page interaction order. Reports with a smaller
-     * sequence are stale; an exact retry is harmless. The proof's click lock
-     * serializes the ordering row and the click rewrite with conversions.
+     * Record a browser exit in page interaction order. Reports of an earlier
+     * page view, or with a smaller sequence, are stale; an exact retry is
+     * harmless. The proof's click lock serializes the ordering row and the
+     * click rewrite with conversions.
      * 'converted': the click-out is recorded, but the click had already
      * converted, so its offer was not applied.
      *
@@ -50,7 +54,7 @@ final class PurLinkExit
                     return 'refused';
                 }
                 $stmt = $this->conn->prepareWrite(
-                    'SELECT user_id, landing_page_id, sequence, campaign_id FROM 202_purlink_exit_order WHERE click_id = ?'
+                    'SELECT user_id, landing_page_id, sequence, campaign_id, expires_at FROM 202_purlink_exit_order WHERE click_id = ?'
                 );
                 $this->conn->bind($stmt, 'i', [$claims['click_id']]);
                 $prior = $this->conn->fetchOne($stmt);
@@ -58,10 +62,13 @@ final class PurLinkExit
                     if ((int) $prior['user_id'] !== $claims['user_id'] || (int) $prior['landing_page_id'] !== $claims['landing_page_id']) {
                         return 'refused';
                     }
-                    if ($order < (int) $prior['sequence']) {
+                    // Sequence 0 is no page's: a click-out carried over (PurLinkPaidCarryOver), older than any.
+                    $sequence = (int) $prior['sequence'];
+                    $view = $sequence === 0 ? 1 : $claims['expires'] <=> (int) $prior['expires_at'];
+                    if ($view < 0 || ($view === 0 && $order < $sequence)) {
                         return 'stale';
                     }
-                    if ($order === (int) $prior['sequence']) {
+                    if ($view === 0 && $order === $sequence) {
                         return (int) $prior['campaign_id'] === $route['campaign_id'] ? 'duplicate' : 'conflict';
                     }
                 }
@@ -78,11 +85,11 @@ final class PurLinkExit
                 if (!$accepted) {
                     return 'refused';
                 }
-                // The fence lives as long as the longest-lived proof it saw.
+                // The fence lives as long as the latest page view's proof.
                 $stmt = $this->conn->prepareWrite(
                     'INSERT INTO 202_purlink_exit_order (click_id,user_id,landing_page_id,sequence,campaign_id,expires_at)'
                     . ' VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE sequence=VALUES(sequence),'
-                    . ' campaign_id=VALUES(campaign_id), expires_at=GREATEST(expires_at, VALUES(expires_at))'
+                    . ' campaign_id=VALUES(campaign_id), expires_at=VALUES(expires_at)'
                 );
                 $this->conn->bind($stmt, 'iiiiii', [
                     $claims['click_id'], $claims['user_id'], $claims['landing_page_id'], $order,
@@ -93,13 +100,19 @@ final class PurLinkExit
             }
         );
         try {
-            return $work();
+            $result = $work();
         } catch (\Throwable $error) {
             if (!Connection::isRetryableLockError($error)) {
                 throw $error;
             }
-            return $work();
+            $result = $work();
         }
+        if ($result === 'recorded' || $result === 'converted') {
+            // Committed: a failed report refresh is queued, not a failed exit (CLAUDE.md #13).
+            (new MysqlConversionRepository($this->conn))->refreshClickReport($claims['click_id']);
+        }
+
+        return $result;
     }
 
     /** A SubID for the offer, or null when the proof or offer is refused. */
@@ -262,14 +275,7 @@ final class PurLinkExit
         );
         // A deadlock rolls back the entire route and conversion. Retry that
         // entire transaction, as the regular conversion writer does.
-        try {
-            return $work();
-        } catch (\Throwable $error) {
-            if (!Connection::isRetryableLockError($error)) {
-                throw $error;
-            }
-            return $work();
-        }
+        return Connection::retryLockErrors($work);
     }
 
     /**

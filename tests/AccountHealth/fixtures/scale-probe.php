@@ -12,8 +12,9 @@ if (PHP_SAPI !== 'cli') {
  * way POST /reports/account-health runs it with a traffic source named
  * (the body decoded, the export read, the most breakdown rows the
  * controller reads matched, the checks run, the answer encoded). Prints
- * one JSON line: the answer's score, or the refusal, with the time and the
- * peak memory.
+ * one JSON line: the answer's score, or the refusal, with the time, the
+ * peak memory and what PHP took from the system for it (held, which is what
+ * the memory limit counts).
  *
  * php scale-probe.php <autoload.php> <shape> <rows>
  */
@@ -201,4 +202,4 @@ for ($i = 0; $i < AccountHealthController::CAMPAIGN_PAGES * ReportsController::B
 $m = TrackedSales::apply($d, $keywords, $campaigns, static fn (string $s): string => $s);
 $answer = HealthCheck::answer($d, 'USD', 'account', ['keywords' => $m['keywords'], 'judged_on' => $m['judged_on']], TrackedSales::gapCheck($m, 'Google Ads'));
 $out = json_encode(['data' => $answer], JSON_THROW_ON_ERROR);
-echo json_encode(['rows' => array_sum($d->read), 'longest' => array_reduce($d->keywords, static fn (int $m, object $k): int => max($m, strlen((string) $k->raw)), 0), 'checked' => $answer['checked'], 'seconds' => microtime(true) - $start, 'peak' => memory_get_peak_usage(), 'answer_bytes' => strlen($out)]), "\n";
+echo json_encode(['rows' => array_sum($d->read), 'longest' => array_reduce($d->keywords, static fn (int $m, object $k): int => max($m, strlen((string) $k->raw)), 0), 'checked' => $answer['checked'], 'seconds' => microtime(true) - $start, 'peak' => memory_get_peak_usage(), 'held' => memory_get_peak_usage(true), 'answer_bytes' => strlen($out)]), "\n";
