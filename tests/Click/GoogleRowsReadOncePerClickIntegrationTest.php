@@ -360,6 +360,12 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
     {
         require_once __DIR__ . '/../Config/fixtures/lift-function.php';
         $connect2 = __DIR__ . '/../../202-config/connect2.php';
+        $shared = __DIR__ . '/../../202-config/functions-shared.php';
+        foreach (['p202PreparedRow', 'p202PreparedRead', 'p202ThroughCache'] as $name) {
+            if (!function_exists($name)) {
+                eval(lift_function($shared, $name));
+            }
+        }
         foreach (['replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
             if (!function_exists($name)) {
                 eval(lift_function($connect2, $name));
@@ -368,6 +374,9 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
         if (!function_exists('record_mysql_error')) {
             eval('function record_mysql_error($db, $sql = null, ?string $error = null): never'
                 . ' { throw new \RuntimeException((string) $error . ": " . $db->error); }');
+        }
+        if (!function_exists('systemHash')) {
+            eval('function systemHash(): string { return "install-a"; }');
         }
         if (!function_exists('p202ProvenInstallToken')) {
             eval('function p202ProvenInstallToken($clickId): string { return ""; }');

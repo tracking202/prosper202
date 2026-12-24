@@ -124,6 +124,8 @@ final class Side
     public function name(string $text): string
     {
         $text = str_replace($this->tree->dir, '<tree>', $text);
+        // Where a failure was thrown, as 202_mysql_errors keeps it: the line moves with any edit above it, as in the log.
+        $text = (string) preg_replace('/\Auncaught at ([\w.-]+\.php):\d+\z/', 'uncaught at $1', $text);
 
         return (string) preg_replace_callback('/(?<!\d)\d{7,20}(?!\d)/', fn (array $m): string => $this->names[$m[0]] ?? $m[0], $text);
     }

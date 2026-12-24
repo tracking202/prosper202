@@ -23,17 +23,14 @@ final class ClickContext
     private const PREF_TTL = 180;
 
     /**
-     * The pref row's SELECT. Its text is the cache key's subject, so
-     * lpo_ctx_pref_cache_bust() builds the key from this same function.
+     * The pref row's SELECT: with the account, the cache key's subject, so
+     * lpo_ctx_pref_cache_bust() builds the key from prefCacheKey() too.
      */
-    public static function prefSql(int $userId): string
-    {
-        return "SELECT lpo_status, lpo_bridge_config, lpo_ctx_kw FROM 202_users_pref WHERE user_id='" . $userId . "'";
-    }
+    private const PREF_SQL = 'SELECT lpo_status, lpo_bridge_config, lpo_ctx_kw FROM 202_users_pref WHERE user_id = ?';
 
     public static function prefCacheKey(int $userId): string
     {
-        return md5(self::prefSql($userId) . systemHash());
+        return md5(implode("\0", [self::PREF_SQL, (string) $userId, systemHash()]));
     }
 
     /**
@@ -41,7 +38,7 @@ final class ClickContext
      * the account has no row.
      *
      * @return array<string, mixed>|null
-     * @throws \RuntimeException when the row cannot be read (_mysqli_query()
+     * @throws \RuntimeException when the row cannot be read (p202PreparedRow()
      *         logged why, as on a schema from before the Landing Page Optimizer
      *         columns); every caller treats it as "no token"
      */
@@ -57,13 +54,8 @@ final class ClickContext
                 }
             }
         }
-        $result = _mysqli_query($db, self::prefSql($userId));
-        if (!$result instanceof \mysqli_result) {
-            throw new \RuntimeException('The Landing Page Optimizer settings could not be read');
-        }
-        $pref = $result->fetch_assoc();
-        $result->free();
-        if (!is_array($pref)) {
+        $pref = p202PreparedRow($db, self::PREF_SQL, [$userId], 0);
+        if ($pref === null) {
             return null;
         }
         if (!empty($GLOBALS['memcacheWorking'])) {

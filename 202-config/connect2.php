@@ -910,7 +910,6 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
     if ($tokenClickId === null) {
         return replaceClickPlaceholders($url, (string) $click_id, []);
     }
-    $mysql['click_id'] = (string) $tokenClickId;
     // The click's latest visit: a re-click adds a row. Named in the statement
     // itself, so SingleClickReadsNameTheirVisitTest can see it.
     $click_sql = "
@@ -934,7 +933,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 		        2lc.country_code,
 		        2lr.region_name,
                 2u.user_public_publisher_id,
-		        2lc2.city_name FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c 
+		        2lc2.city_name FROM " . \Prosper202\Click\LatestVisit::of('?') . " AS 2c 
             	LEFT JOIN `202_clicks_advance` AS 2ca USING (`click_id`) 
             	LEFT OUTER JOIN 202_clicks_tracking AS 2ct ON (2ct.click_id = 2c.click_id) 
             	LEFT OUTER JOIN 202_tracking_c1 AS 2tc1 ON (2ct.c1_id = 2tc1.c1_id) 
@@ -956,23 +955,17 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 		        LEFT JOIN `202_locations_city` AS 2lc2 ON (2ca.`city_id` = 2lc2.`city_id`)
                 LEFT JOIN `202_users` AS 2u ON (2u.`user_id` = 2c.`user_id`)
 		    WHERE
-				2c.click_id='" . $mysql['click_id'] . "'
-                AND 2c.user_id='" . $ownerId . "'
+				2c.click_id = ?
+                AND 2c.user_id = ?
 		";
-    // _mysqli_query() answers false for a failed statement, and the fetch
-    // false for a failed read: either is recorded, and the error page.
-    $failed = 'Reading click ' . $mysql['click_id'] . ' for its URL tokens failed';
-    $click_result = _mysqli_query($db, $click_sql);
-    if ($click_result === false) {
-        record_mysql_error($db, $click_sql, $failed);
+    // A failed read is recorded, and the error page. No such click (a page
+    // reading an earlier one by a subid it was sent): its tokens are blank,
+    // as they always were.
+    try {
+        $click_row = p202PreparedRow($db, $click_sql, [$tokenClickId, $tokenClickId, $ownerId], 0) ?? [];
+    } catch (\Prosper202\Database\Exceptions\QueryException) {
+        record_mysql_error($db, $click_sql, 'Reading click ' . $tokenClickId . ' for its URL tokens failed');
     }
-    $click_row = $click_result->fetch_assoc();
-    if ($click_row === false) {
-        record_mysql_error($db, $click_sql, $failed);
-    }
-    // No such click (a page reading an earlier one by a subid it was sent):
-    // its tokens are blank, as they always were.
-    $click_row ??= [];
     // The ids 1.9.79 and 1.9.80 added, read apart (AdClickIdColumns::of()) and only for
     // a URL that asks for one, from a click the read above found the owner's.
     // The msclkid and fbclid among them: 202_bing and 202_facebook, read here
