@@ -109,12 +109,14 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
 | Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
+| Settings: what's new in the installed version | `/system/release-notes` | `p202 system release-notes` (`--since` for every later version) | ✅ |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
 | Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
 | Settings: ISP lookup | `/system/isp-lookup` | `p202 system isp-lookup show/enable/disable` | ✅ |
 | Settings: traffic sources in another user's account (the notice and its panel) | `/system/traffic-source-owners`, `/system/traffic-source-owners/repair`, `/system/traffic-source-owners/split` | `p202 system traffic-source-owners show/repair/split` | ✅ |
 | Settings: AutoCron, "update available" | — | — | — hosted service |
+| 3rd Party API Integrations: JVZoo's affiliate server-to-server postback URL | `GET /conversions/postback-code?amount={affiliate_amount}&subid={tid}` | `p202 conversion postback-url --amount '{affiliate_amount}' --subid '{tid}'` | ◐ add `&txid={transaction_id}&status={transaction_type}` to it by hand; the page's URL has them |
 | 3rd Party API Integrations: secrets (IPQS, ClickBank, JVZoo, Zaxaa, Slack, PayKickstart's IPN keys) | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
 | 3rd Party API Integrations: the URLs to paste into each network | `/system/integrations` | `p202 system integrations` | ✅ |
 | 3rd Party API Integrations: record the notifications held for their currency | `/system/integrations/record-held` | `p202 system integrations record-held <integration>` | ✅ |

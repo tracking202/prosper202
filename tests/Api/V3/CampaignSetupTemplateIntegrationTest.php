@@ -339,8 +339,6 @@ final class CampaignSetupTemplateIntegrationTest extends TestCase
     {
         self::assertSame(['campaigns', 'aff-networks', 'ppc-networks', 'ppc-accounts', 'trackers'], CampaignsController::setupAreas(self::body()));
         self::assertSame(['campaigns', 'trackers'], CampaignsController::setupAreas(['aff_network' => 3, 'ppc_account' => 4] + self::body()));
-        self::assertFalse(CampaignsController::setupSendsVariables(self::body()));
-        self::assertTrue(CampaignsController::setupSendsVariables(['ppc_network' => ['variables' => []]] + self::body()));
     }
 
     /** Another request holds the account's setups back until it ends, then finds the source this one made. */

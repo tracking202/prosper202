@@ -147,9 +147,9 @@ limit that user — a scope can narrow a key further, never past its role:
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
 | Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
-| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
+| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/release-notes`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
-| A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `remove_traffic_source` and `access_to_setup_section` | Traffic Sources' variables dialog, shown only to a role with both |
+| A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `access_to_setup_section`; removing one also `remove_traffic_source` | Traffic Sources' variables dialog, which refuses a save that leaves a variable out for a role without the second |
 | Goals, reads and `/goals/validate` and `/goals/evaluate` included: every `/goals` route | `access_to_setup_section`; a write to an app's or the account's goal (create, edit, archive, re-evaluate) also `manage_attribution_models` | Setup › Campaigns (a campaign's goals) and Setup › Mobile Apps (an app's) ([Goals](22-goals.md)) |
 | Attribution reports and models | `view_attribution_reports`, `manage_attribution_models` | Attribution |
 
@@ -332,10 +332,11 @@ and an unrecognized `dry_run` value (anything other than `1/true/yes` or
 A `POST`, `PUT` or `PATCH` previews with `?dry_run=1` only where the route
 has a preview: the Update routes (`/clicks/cpc`, `/conversions/subids`,
 `…/subids/delete`, `…/subids/reset`, `/conversions/uploads`, see
-[Update](26-update.md)) and `POST /system/retention/delete-before`. Every
-other write refuses it — `422`, `field_errors.dry_run`: `This route has no
-preview; remove dry_run to perform the write.` — and writes nothing, as a
-DELETE without a preview does; `dry_run` with `staged` is a `422` on any
+[Update](26-update.md)), `POST /campaigns/{id}/clone` and
+`POST /campaigns/setup` (see [Campaigns](02-campaigns.md)), and
+`POST /system/retention/delete-before`. Every other write refuses it —
+`422`, `field_errors.dry_run`: `This route has no preview; remove dry_run to
+perform the write.` — and writes nothing, as a DELETE without a preview does; `dry_run` with `staged` is a `422` on any
 write. The parameter used to be read on a DELETE alone, so on any other
 write it was ignored and the write ran: `PUT /system/retention?dry_run=1`
 changed the setting it was meant to preview.
@@ -371,7 +372,9 @@ a key whose role the route refuses (an attribution route without
 nothing is recorded. A check the delete itself makes (`requireAdmin` on a
 user delete, `manage_attribution_models` on a model delete) gates only the
 preview: a proposer without it records the change with `"preview": null`
-for someone who holds it to apply. The lifecycle endpoints:
+for someone who holds it to apply. A staged campaign clone or campaign setup
+embeds its dry-run preview too; from a key that may not read campaigns it is
+`"preview": null`. The lifecycle endpoints:
 
 | Method | Path | Scope | Description |
 | ------ | ---- | ----- | ----------- |

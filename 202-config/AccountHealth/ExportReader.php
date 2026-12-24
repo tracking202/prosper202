@@ -125,8 +125,8 @@ final class ExportReader
     /**
      * The most rows one export may hold, all kinds together. Rows, not
      * bytes, decide the memory a check takes (a keyword with a campaign of
-     * its own takes about 3 KB, whatever its text): at MAX_ROWS rows of the
-     * costliest kind a check takes under 80 MB, leaving a 128 MB request
+     * its own takes about 2 KB, whatever its text): at MAX_ROWS rows of the
+     * costliest kind a check takes under 70 MB, leaving a 128 MB request
      * room for the rest (ExportScaleTest). An export over it is refused,
      * not cut short.
      */
@@ -1311,7 +1311,6 @@ final class ExportReader
             $c->name = $k;
             $c->rows = 0;
             $c->kw = 0;
-            $c->ag = [];
             $c->statRows = 0;
             foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $s) {
                 $c->$s = NAN;
@@ -1327,19 +1326,22 @@ final class ExportReader
         return $this->camps[$k];
     }
 
+    private static function groupKey(string $campaign, string $adgroup): string
+    {
+        return $campaign . "\u{0001}" . $adgroup;
+    }
+
     private function grp(string $c, string $g): ExportGroup
     {
-        $k = $c . "\u{0001}" . $g;
+        $k = self::groupKey($c, $g);
         if (!isset($this->groups[$k])) {
             $o = new ExportGroup();
             $o->campaign = $c;
             $o->name = $g;
-            $o->kws = [];
-            $o->ads = [];
             $o->explicit = false;
             $o->status = '';
-            $o->key = $k;
             $this->groups[$k] = $o;
+            $this->camp($c)->groups++;
         }
 
         return $this->groups[$k];
@@ -1426,7 +1428,6 @@ final class ExportReader
             if ($g->status === '') {
                 $g->status = $s('gstatus') !== '' ? $s('gstatus') : $s('status');
             }
-            $c->ag[$g->key] = $g;
         }
         if ($kind === 'kw' || $kind === 'ad') {
             $g = $s('adgroup') !== '' ? $this->grp($s('campaign'), $s('adgroup')) : null;
@@ -1434,7 +1435,6 @@ final class ExportReader
                 if ($g->status === '' && $s('gstatus') !== '') {
                     $g->status = $s('gstatus');
                 }
-                $c->ag[$g->key] = $g;
             }
             $o = $kind === 'kw' ? new ExportKeyword() : new ExportAd();
             $o->campaign = $s('campaign');
@@ -1455,9 +1455,6 @@ final class ExportReader
                 $o->lp = $s('lp');
                 $o->url = $s('url');
                 $this->kws[] = $o;
-                if ($g !== null) {
-                    $g->kws[] = $o;
-                }
                 $c->kw++;
             } else {
                 $o->H = [];
@@ -1493,9 +1490,6 @@ final class ExportReader
                     }
                 }
                 $this->ads[] = $o;
-                if ($g !== null) {
-                    $g->ads[] = $o;
-                }
             }
         }
         if ($kind === 'neg') {
@@ -1661,16 +1655,13 @@ final class ExportReader
         // The placeholder campaign goes when nothing real used it.
         if (isset($camps[self::NO_CAMPAIGN]) && count($camps) > 1) {
             $c = $camps[self::NO_CAMPAIGN];
-            if ($c->rows === 0 && $c->kw === 0 && $c->ag === []) {
+            if ($c->rows === 0 && $c->kw === 0 && $c->groups === 0) {
                 unset($camps[self::NO_CAMPAIGN]);
             }
         }
         // A campaign's keywords, by the campaign name they give, for a
         // campaign with no campaign report to take its spend from.
-        $kwsOf = [];
-        foreach ($this->kws as $k) {
-            $kwsOf[$k->campaign][] = $k;
-        }
+        $kwsOf = new RowsByKey($this->kws, static fn (ExportKeyword $k): string => $k->campaign);
         foreach ($camps as $c) {
             $c->bidL = mb_strtolower($c->bid, 'UTF-8');
             $c->smart = preg_match('/maxim[iu][sz]e conversions?\b|maxim[iu][sz]e conv|target cpa|target roas|\btcpa\b|\btroas\b|maximize conversion value|maximise conversion value/', $c->bidL) === 1;
@@ -1704,23 +1695,37 @@ final class ExportReader
                 $c->moneyScopesMatch = $this->reportScopesMatch($c, $c->costBlock, $c->convBlock);
             }
             $c->utmReportClicks = $this->trackedReportClicks($c);
-            $this->fillCampaignMetrics($c, $kwsOf[$c->name] ?? []);
+            $this->fillCampaignMetrics($c, $kwsOf->of($c->name));
         }
         unset($kwsOf);
         $campOf = static fn (string $name): ?ExportCampaign => $camps[$name !== '' ? $name : self::NO_CAMPAIGN] ?? null;
+        $groupOf = fn (ExportKeyword|ExportAd $r): ?ExportGroup => $r->adgroup !== '' ? $this->groups[self::groupKey($r->campaign, $r->adgroup)] : null;
         foreach ($this->groups as $g) {
             $c = $campOf($g->campaign);
             $g->live = !self::dead($g->status) && !($c !== null && !$c->live);
             $g->c = $c;
+            if ($c !== null && $g->live) {
+                $c->liveGroups++;
+            }
         }
         foreach ($this->kws as $k) {
             $c = $campOf($k->campaign);
             $k->live = !self::dead($k->status) && !self::dead($k->gstatus) && !self::dead($k->cstatus) && !($c !== null && !$c->live);
             $k->c = $c;
+            $g = $groupOf($k);
+            if ($g !== null) {
+                $g->keywords++;
+                $g->liveKeywords += (int) $k->live;
+            }
         }
         foreach ($this->ads as $a) {
             $c = $campOf($a->campaign);
             $a->live = !self::dead($a->status) && !self::dead($a->gstatus) && !self::dead($a->cstatus) && !($c !== null && !$c->live);
+            $g = $groupOf($a);
+            if ($g !== null && $a->live) {
+                $g->liveAds++;
+                $g->liveRsas += (int) ($a->type === 'rsa');
+            }
         }
 
         $export = new AccountExport(

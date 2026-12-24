@@ -353,6 +353,10 @@ func HintFor(err error) string {
 			return "The write may or may not have landed. Run the matching `... list` to check, then stage it again if it did not; this change id can no longer be applied or discarded."
 		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "chg_"):
 			return "Only a staged change can be applied or discarded. Run `p202 change show <change_id>` for its current status."
+		// A campaign clone pinned to the version it was previewed at.
+		case apiErr.Status == 409 && detailsHave(apiErr, "source_version"):
+			return "Nothing was created. Preview the copy again with `p202 campaign clone <id> --dry-run`, then clone it or stage it again. " +
+				"A staged change made from the old preview can no longer be applied; withdraw it with `p202 change discard <change_id>`."
 		// An If-Match header, or a body carrying the version/etag of an
 		// older read, names a version the record no longer has: it changed
 		// since it was read, so a whole-record write would undo that.

@@ -373,20 +373,20 @@ final class CampaignSetupServedIntegrationTest extends TestCase
         self::assertSame(0, self::records());
     }
 
-    /** A Campaign manager adds a source from a template, but may not write variables, as in Setup › Traffic Sources. */
-    public function testVariablesOfTheCallersOwnAskWhatTheVariablesDialogAsks(): void
+    /** A Campaign manager adds variables in Setup › Traffic Sources and through POST /ppc-networks/{id}/variables, so also here. */
+    public function testACampaignManagerMaySendVariablesOfItsOwn(): void
     {
         self::q('UPDATE 202_user_role SET role_id = 3 WHERE user_id = ' . self::USER);
         try {
             $own = ['ppc_network' => ['variables' => [['name' => 'a', 'parameter' => 'a', 'placeholder' => '{a}']]]] + self::templated();
-            foreach (['', '?dry_run=1', '?staged=1'] as $query) {
+            foreach (['?dry_run=1' => 200, '?staged=1' => 202] as $query => $expected) {
                 [$status, , $raw] = self::request('POST', '/campaigns/setup' . $query, 'plain', $own);
-                self::assertSame(403, $status, $query . $raw);
-                self::assertStringContainsString('remove_traffic_source', $raw);
+                self::assertSame($expected, $status, $query . $raw);
             }
             self::assertSame(0, self::records());
-            [$status, , $raw] = self::request('POST', '/campaigns/setup', 'plain', self::templated());
+            [$status, $body, $raw] = self::request('POST', '/campaigns/setup', 'plain', $own);
             self::assertSame(201, $status, $raw);
+            self::assertSame(['{a}'], array_column($body['data']['ppc_network']['variables'], 'placeholder'), $raw);
         } finally {
             self::q('UPDATE 202_user_role SET role_id = 1 WHERE user_id = ' . self::USER);
         }

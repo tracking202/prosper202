@@ -42,8 +42,6 @@ final class CampaignSetupTemplate
     /** @var list<array{name: string, parameter: string, placeholder: string}> */
     private array $missing = [];
 
-    private bool $sendsVariables = false;
-
     private function __construct(public readonly ?string $source, public readonly ?string $network)
     {
     }
@@ -86,7 +84,6 @@ final class CampaignSetupTemplate
      */
     public function fill(array $parts, array &$errors): array
     {
-        $this->sendsVariables = isset($parts['ppc_network']['variables']);
         if ($this->source !== null) {
             $source = SetupTemplates::sources()[$this->source];
             $body = ['ppc_network_name' => $source['name'], 'variables' => $source['variables']];
@@ -181,12 +178,6 @@ final class CampaignSetupTemplate
         $this->warnings[] = "$field does not send the click id where {$network['name']} returns it as {$network['subid']}, so its"
             . ' conversions will not find their clicks: put ' . LinkAssistant::TOKEN . ' in '
             . ($param === null ? 'the link parameter your network names for it' : $param);
-    }
-
-    /** Whether the request lists variables of its own for its traffic source. */
-    public function sendsVariables(): bool
-    {
-        return $this->sendsVariables;
     }
 
     /** Whether $part is looked up by its name before it is made. */

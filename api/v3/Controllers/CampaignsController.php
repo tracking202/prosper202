@@ -5,13 +5,6 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Controller;
-use Api\V3\Exception\NotFoundException;
-use Api\V3\Exception\ValidationException;
-use Api\V3\Exception\WriteCommittedException;
-use Api\V3\Support\CampaignSetupTemplate;
-use Api\V3\Support\PayloadKeys;
-use Api\V3\Support\QueryInt;
-use Prosper202\Database\Connection;
 
 class CampaignsController extends Controller
 {
@@ -155,27 +148,34 @@ class CampaignsController extends Controller
     /** What a clone's name ends with when the request gives none. */
     private const string CLONE_SUFFIX = ' (Clone)';
 
+    private const array CLONE_KEYS = ['aff_campaign_name', 'source_version'];
+
     /**
      * POST /campaigns/{id}/clone: a new campaign with every setting of
      * this one that a create can write, under the name in the body or the
      * source's name with " (Clone)" after it, cut to fit the name's limit.
      * The clicks, trackers, landing pages, goals and unit economics stay
      * with the source. The source is read and the clone written in one
-     * transaction.
+     * transaction. A body with the source_version of a preview is a clone of
+     * that version, and a 409 once the source has another.
      *
      * @param array<array-key, mixed> $payload
      * @return array<string, mixed>
      */
     public function cloneCampaign(int $id, array $payload, bool $dryRun): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['aff_campaign_name'], 'a campaign clone');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::CLONE_KEYS, 'a campaign clone');
+        self::refuseUnreadableVersion($payload);
         if ($dryRun) {
+            $source = $this->cloneSource($id);
+
             return ['data' => [
                 'dry_run' => true,
                 'action' => 'clone',
                 'resource' => 'campaigns',
                 'source_id' => $id,
-                'record' => $this->createPreview($this->clonePayload($id, $payload)),
+                'source_version' => $source['version'],
+                'record' => $this->createPreview($this->clonePayload($source, $payload)),
             ]];
         }
 
@@ -183,25 +183,77 @@ class CampaignsController extends Controller
         // transaction it would wait on, and deadlock with, another clone's row.
         $this->publicIdsRepaired = true;
         try {
-            return $this->allOrNothing(fn (): array => $this->create($this->clonePayload($id, $payload)));
+            return $this->allOrNothing(fn (): array => $this->create($this->clonePayload($this->cloneSource($id), $payload)));
         } finally {
             $this->publicIdsRepaired = false;
         }
     }
 
     /**
-     * The create body of campaign $id's clone.
+     * A clone's body as a proposal keeps it: naming the version of the
+     * source it was made from, so that applying it later copies what was
+     * proposed or nothing. A version the body already names is kept.
      *
-     * @param array<array-key, mixed> $payload the request's body
+     * @param array<array-key, mixed> $payload
+     * @return array<array-key, mixed>
+     */
+    public function pinnedClone(int $id, array $payload): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::CLONE_KEYS, 'a campaign clone');
+        self::refuseUnreadableVersion($payload);
+
+        return $payload + ['source_version' => $this->cloneSource($id)['version']];
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private static function refuseUnreadableVersion(array $payload): void
+    {
+        if (
+            array_key_exists('source_version', $payload)
+            && (!is_string($payload['source_version']) || preg_match('/^[0-9a-f]{40}$/D', $payload['source_version']) !== 1)
+        ) {
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [
+                'source_version' => "Field 'source_version' must be the campaign's version as GET /campaigns/{id} or the dry run answers it;"
+                    . ' omit it to copy the campaign as it is now',
+            ]);
+        }
+    }
+
+    /**
+     * The campaign a clone is made from, with its version. Read as GET reads
+     * it: a public id given by a later GET would change the version.
+     *
      * @return array<string, mixed>
      */
-    private function clonePayload(int $id, array $payload): array
+    private function cloneSource(int $id): array
     {
         try {
-            $source = (array) parent::get($id)['data'];
+            return (array) $this->get($id)['data'];
         } catch (\Api\V3\Exception\NotFoundException) {
             // Named, so a client can tell it from a server without this route.
             throw new \Api\V3\Exception\NotFoundException("Campaign $id not found");
+        }
+    }
+
+    /**
+     * The create body of $source's clone.
+     *
+     * @param array<string, mixed> $source
+     * @param array<array-key, mixed> $payload the request's body
+     * @return array<string, mixed>
+     */
+    private function clonePayload(array $source, array $payload): array
+    {
+        if (array_key_exists('source_version', $payload) && $payload['source_version'] !== $source['version']) {
+            throw (new \Api\V3\Exception\ConflictException(
+                "Campaign {$source['aff_campaign_id']} changed after this clone was previewed; nothing was created",
+                [
+                    'campaign_id' => (int) $source['aff_campaign_id'],
+                    'source_version' => $payload['source_version'],
+                    'current_version' => $source['version'],
+                    'diff_hint' => 'Preview the clone again (dry_run=1) and send that source_version, or stage it again.',
+                ]
+            ))->coded(\Api\V3\ErrorCode::VERSION_CONFLICT);
         }
         $copied = [...array_keys($this->fields()), ...$this->handledKeys()];
         $body = array_intersect_key($source, array_flip(array_diff($copied, array_diff($this->readOnlyKeys(), $this->handledKeys()))));
@@ -243,7 +295,7 @@ class CampaignsController extends Controller
      */
     public static function setupAreas(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
         $areas = ['campaigns'];
         foreach (self::setupParts($payload)[0] as $name => $part) {
             if (is_array($part)) {
@@ -252,19 +304,6 @@ class CampaignsController extends Controller
         }
 
         return array_values(array_unique($areas));
-    }
-
-    /**
-     * Whether a setup's body lists variables of its own for its traffic
-     * source, which its route asks what POST /ppc-networks/{id}/variables asks.
-     *
-     * @param array<array-key, mixed> $payload
-     */
-    public static function setupSendsVariables(array $payload): bool
-    {
-        PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
-
-        return self::setupParts($payload)[1]->sendsVariables();
     }
 
     /** @return list<string> the keys a setup's body may have */
@@ -292,7 +331,7 @@ class CampaignsController extends Controller
      */
     public function setup(array $payload, bool $dryRun, ?array $server = null): array
     {
-        PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
         [$parts, $template] = self::setupParts($payload);
         $makers = [];
         foreach (self::SETUP_PARTS as $name => [$class]) {
@@ -314,7 +353,7 @@ class CampaignsController extends Controller
             }, ...array_values(array_filter($makers, fn (Controller $maker): bool => $maker !== $this)));
         } catch (\Throwable $e) {
             // Set by the last statement of the dry run, so nothing but its own throw can follow it.
-            if ($preview === null || $e instanceof WriteCommittedException) {
+            if ($preview === null || $e instanceof \Api\V3\Exception\WriteCommittedException) {
                 throw $e;
             }
 
@@ -329,17 +368,17 @@ class CampaignsController extends Controller
      * record's body, or null for one it leaves out.
      *
      * @param array<array-key, mixed> $payload
-     * @return array{array<string, int|array<array-key, mixed>|null>, CampaignSetupTemplate}
+     * @return array{array<string, int|array<array-key, mixed>|null>, \Api\V3\Support\CampaignSetupTemplate}
      */
     private static function setupParts(array $payload): array
     {
-        $template = CampaignSetupTemplate::read($payload);
+        $template = \Api\V3\Support\CampaignSetupTemplate::read($payload);
         $errors = [];
         $parts = [];
         foreach (self::SETUP_PARTS as $name => [, $idField]) {
             $value = $payload[$name] ?? null;
             if (is_string($value) && ctype_digit($value)) {
-                $value = QueryInt::param([$name => $value], $name, 0, 0, PHP_INT_MAX, "$idField of one of yours");
+                $value = \Api\V3\Support\QueryInt::param([$name => $value], $name, 0, 0, PHP_INT_MAX, "$idField of one of yours");
             }
             if ($value !== null && !(is_int($value) && $value > 0) && !(is_array($value) && ($value === [] || !array_is_list($value)))) {
                 $errors[$name] = "Send the $idField of one of yours, or an object with a new one's fields";
@@ -362,7 +401,7 @@ class CampaignsController extends Controller
             $errors['aff_network'] = 'The campaign you named has its category: leave this out, or send a new campaign';
         }
         if (is_array($parts['ppc_network'])) {
-            foreach (CampaignSetupTemplate::variableErrors($parts['ppc_network']) as $field => $message) {
+            foreach (\Api\V3\Support\CampaignSetupTemplate::variableErrors($parts['ppc_network']) as $field => $message) {
                 $errors["ppc_network.$field"] = $message;
             }
             if (is_int($parts['ppc_account'])) {
@@ -388,7 +427,7 @@ class CampaignsController extends Controller
                 . ' belongs to none, so make it with POST /landing-pages';
         }
         if ($errors !== []) {
-            throw new ValidationException('Validation failed', $errors);
+            throw new \Api\V3\Exception\ValidationException('Validation failed', $errors);
         }
 
         return [$parts, $template];
@@ -403,9 +442,9 @@ class CampaignsController extends Controller
      * @param array<string, mixed>|null $server
      * @return array{data: array<string, mixed>}
      */
-    private function setupAnswer(array $parts, CampaignSetupTemplate $template, array $makers, ?array $server): array
+    private function setupAnswer(array $parts, \Api\V3\Support\CampaignSetupTemplate $template, array $makers, ?array $server): array
     {
-        $conn = new Connection($this->db);
+        $conn = new \Prosper202\Database\Connection($this->db);
         if (array_filter($parts, static fn (mixed $part, string $name): bool => is_array($part) && $template->looksUp($name), ARRAY_FILTER_USE_BOTH) !== []) {
             $template->lock($conn, $this->userId);
         }
@@ -448,13 +487,13 @@ class CampaignsController extends Controller
             };
             try {
                 $made = $makers[$name]->create($part + $links);
-            } catch (ValidationException $e) {
+            } catch (\Api\V3\Exception\ValidationException $e) {
                 $errors = [];
                 foreach ($e->getFieldErrors() as $field => $message) {
                     // A link is another part's: aff_network_id is what `aff_network` named.
                     $errors[isset($links[$field]) ? self::setupPartOf($field) : "$name.$field"] = $message;
                 }
-                throw new ValidationException($e->getMessage() . " ($name)", $errors, $e);
+                throw new \Api\V3\Exception\ValidationException($e->getMessage() . " ($name)", $errors, $e);
             }
             $data[$name] = $made['data'];
             if (isset($made['meta']['normalized'])) {
@@ -502,9 +541,9 @@ class CampaignsController extends Controller
     {
         try {
             $record = (array) ($maker === $this ? parent::get($id) : $maker->get($id))['data'];
-        } catch (NotFoundException) {
+        } catch (\Api\V3\Exception\NotFoundException) {
             $list = '/' . str_replace('_', '-', $name) . 's';
-            throw new ValidationException('Validation failed', [$name => "$id is not one of yours, or it was removed (GET $list lists them)"]);
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [$name => "$id is not one of yours, or it was removed (GET $list lists them)"]);
         }
         $error = match (true) {
             $name === 'campaign' && $ids['aff_network'] !== 0 && (int) $record['aff_network_id'] !== $ids['aff_network']
@@ -518,7 +557,7 @@ class CampaignsController extends Controller
             default => null,
         };
         if ($error !== null) {
-            throw new ValidationException('Validation failed', [$error[0] => $error[1]]);
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [$error[0] => $error[1]]);
         }
 
         return $record;

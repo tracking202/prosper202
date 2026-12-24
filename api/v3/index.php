@@ -606,12 +606,7 @@ try {
                     }
                 );
             });
-        }, [$setupSection, static function () use ($payload, $setupRemove): void {
-            // Variables of the caller's own are the variables dialog's, which asks for this too.
-            if (\Api\V3\Controllers\CampaignsController::setupSendsVariables($payload)) {
-                $setupRemove['ppc-networks']();
-            }
-        }]);
+        }, [$setupSection]);
 
         // The setup templates, with the account's postback URL for each network.
         $router->group('/setup', function (Router $r) use ($crud, $queryParams, $auth): void {
@@ -657,11 +652,10 @@ try {
         // (Prosper202\Setup\LandingPageCode, PostbackCode) and held to the
         // pages' rules. Every route asks for access_to_setup_section
         // ($setupSection, above), reads included: these pages are the only
-        // place the code, the variables and the pixels are shown. The
-        // variables dialog opens only for a role with remove_traffic_source
-        // as well (ppc_accounts.php renders its button, and the variables it
-        // edits, inside that check), so the variables routes ask for both,
-        // the narrower first, as the deletes above do. Registered before the
+        // place the code, the variables and the pixels are shown. Removing
+        // a traffic source's variable asks for remove_traffic_source as well,
+        // the narrower first, as the deletes above do: the variables dialog
+        // refuses a save that leaves one out without it. Registered before the
         // /conversions routes, whose GET /conversions/{id} would otherwise
         // answer GET /conversions/postback-code. SetupRoutesPermissionTest
         // holds all of this.
@@ -715,6 +709,9 @@ try {
             $r->get('', fn($ctx) => $crud($vars)->list(PathId::of($ctx)));
             $r->post('', fn($ctx) => ['_status' => 201] + $idempotent('ppc-networks/' . PathId::of($ctx) . '/variables', $payload, fn() => $crud($vars)->create(PathId::of($ctx), $payload)));
             $r->put('/{variableId}', fn($ctx) => $crud($vars)->update(PathId::of($ctx), PathId::of($ctx, 'variableId'), $payload));
+        }, [$setupSection]);
+        $router->group('/ppc-networks/{id}/variables', function (Router $r) use ($crud) {
+            $vars = \Api\V3\Controllers\PpcNetworkVariablesController::class;
             $r->delete('/{variableId}', fn($ctx) => tap($crud($vars), fn($c) => $c->delete(PathId::of($ctx), PathId::of($ctx, 'variableId'))));
         }, [$setupRemove['ppc-networks'], $setupSection]);
         $router->group('/ppc-accounts/{id}/pixels', function (Router $r) use ($crud, $idempotent, $payload) {
@@ -2116,6 +2113,7 @@ try {
         $router->group('/system', function (Router $r) use ($crud, $payload, $queryParams) {
             $cls = \Api\V3\Controllers\AdministrationController::class;
             $r->get('/info',                     fn() => $crud($cls)->info(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
+            $r->get('/release-notes',            fn() => $crud($cls)->releaseNotes($queryParams));
             $r->get('/login-log',                fn() => $crud($cls)->loginLog($queryParams));
             $r->get('/retention',                fn() => $crud($cls)->retention());
             $r->put('/retention',                fn() => $crud($cls)->setRetention($payload));
@@ -2149,13 +2147,13 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns[/setup|/{id}[/economics|/clone]]',
+                'campaigns'     => '/campaigns[/setup|/{id}[/economics|/clone]], /setup/templates',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
                 'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
-                'setup'         => '/setup/templates, /landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
+                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',
@@ -2178,7 +2176,7 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',
@@ -2387,7 +2385,7 @@ try {
     // A traffic source's variables and an account's pixels are Setup records
     // like the CRUD entities they hang off: stageable, and applied through
     // the real route, whose permission middleware (access_to_setup_section,
-    // and remove_traffic_source for the variables) runs against the applier.
+    // and remove_traffic_source to remove a variable) runs against the applier.
     $stageableRouter->group('/ppc-networks/{id}/variables', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->put('/{variableId}', $stageable);
@@ -2742,6 +2740,7 @@ try {
             $mw();
         }
         $stagePreview = null;
+        $answeredPayload = null;
         if ($method === 'DELETE') {
             $previewMatch = $previewRouter->match('DELETE', $path);
             if ($previewMatch !== null) {
@@ -2784,7 +2783,7 @@ try {
                 $stagePreview = null;
             }
         }
-        if ($method === 'POST' && preg_match('#^/campaigns/(?:setup|[^/]+/clone)$#', $path) === 1) {
+        if ($method === 'POST' && $path === '/campaigns/setup') {
             // The approver sees what would be created as the dry run answers
             // it, and a proposal that names no campaign, or a field there is
             // not, is refused now. A key that may not read campaigns stages it blind.
@@ -2796,11 +2795,33 @@ try {
                 $stagePreview = null;
             }
         }
+        if ($method === 'POST' && preg_match('#^/campaigns/[^/]+/clone$#', $path) === 1) {
+            // The approver sees the copy as the dry run answers it, and the
+            // proposal names the source's version, so applying it makes that
+            // copy or none. One that names no campaign, or a field there is
+            // not, is refused now. A key that may not read campaigns stages
+            // it without the preview.
+            $campaigns = new \Api\V3\Controllers\CampaignsController($db, $userId);
+            $sourceId = PathId::of($match['pathParams']);
+            $sentPayload = $payload;
+            $payload = $campaigns->pinnedClone($sourceId, $payload);
+            try {
+                $auth->requireScope('campaigns:read');
+                $stagePreview = $campaigns->cloneCampaign($sourceId, $payload, true)['data'];
+            } catch (AuthException) {
+                $stagePreview = null;
+                $answeredPayload = $sentPayload;
+            }
+        }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
             checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::STAGED, true);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
+        if ($answeredPayload !== null) {
+            // The version added is a read of the campaign, which this key may not make.
+            $response['data']['payload'] = $answeredPayload;
+        }
     } else {
         // Run middleware stack
         foreach ($match['middleware'] as $mw) {

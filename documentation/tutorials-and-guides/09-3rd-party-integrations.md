@@ -304,6 +304,44 @@ Each notification is logged in the server's error log in one line: the
 outcome, the type, the click, the receipt and the account, never the key or
 the buyer's details.
 
+### JVZoo's affiliate server-to-server postback
+
+An affiliate can use JVZoo's server-to-server (S2S) postback instead of the
+Affiliate IPN. One URL covers every product you promote, where the Affiliate
+IPN is set product by product.
+
+**Use one of the two for a product, not both.** A sale both report is counted
+once only when both give it the same transaction id, and JVZoo's help pages do
+not say that the postback's `{transaction_id}` is JVZIPN's `ctransreceipt`. If
+they differ, the sale is recorded twice.
+
+| | Affiliate IPN (JVZIPN) | S2S postback |
+| --- | --- | --- |
+| Set in JVZoo | on each product | once, for all products or the ones you choose |
+| Shown to be JVZoo's by | a signature made with your JVZIPN secret key | the token in the URL; JVZoo documents no signature |
+| Refunds | refunds and chargebacks | refunds, but none for CPA campaigns |
+
+1. Make the campaign's offer URL your JVZoo affiliate link with
+   `?tid=[[subid]]` added, as for the Affiliate IPN.
+2. In JVZoo, open **My Account › Account Details › Affiliate Settings ›
+   Manage S2S Postbacks** and choose **Add New Postback**.
+3. Set **Type** to **Purchase**. *Initiated* fires when a visitor opens the
+   checkout, and each would be recorded as a sale.
+4. Paste the **Affiliate postback URL** from **Account › API integrations ›
+   JVZoo** (under *Use JVZoo's server-to-server postback instead*):
+   `https://<your tracking domain>/tracking202/static/gpb.php?amount={affiliate_amount}&subid={tid}&txid={transaction_id}&status={transaction_type}&p202_token=<your token>`.
+   Leave **Exclude refunded transactions** off, and set it to **Active**.
+
+`{transaction_type}` is `SALE` or `RFND`. A sale is recorded at your
+commission, in the campaign's currency, under JVZoo's transaction id, and a
+repeat of it changes nothing. `status=RFND` takes back the sale with that
+transaction id, once: the amount sent, or the whole sale when the amount is
+empty or 0. One that names no sale on the click is answered `404` and shows as
+*Failed* in JVZoo's postback log.
+
+An account that accepts **signed postbacks only** refuses this URL, since JVZoo
+documents no way to sign it: use the Affiliate IPN there.
+
 ## A sale in another currency than the account's
 
 PayKickstart, Shopify and Zaxaa state each amount's currency, and Prosper202
