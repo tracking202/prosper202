@@ -67,7 +67,7 @@ a subtree like `p202 commands` does.
 `p202 search <words...>` ranks commands by your words with a small table built into
 the program, learned from thousands of ways of asking for each command; it needs no
 network and calls no AI model. Say it your way ("who are my best customers"), or name
-the web UI page ("Spy"). A request that only adds a thing never finds a delete first.
+the web UI page ("Spy"). A request to add a thing does not lead with a delete.
 Misspellings are not corrected: a word search does not know is listed first ("No
 command mentions: campain."; `unknown_terms` in JSON). Each result says why it matched
 and, when a flag value or a task matched, prints the command line to try. It lists

@@ -196,9 +196,9 @@ type searchResult struct {
 type searchAnswer struct {
 	Query string   `json:"query"`
 	Terms []string `json:"terms"`
-	// UnknownTerms are the query's words the index does not have: a name or
-	// id of the asker's own, a thing the commands lack, or a typo. Not a
-	// verdict.
+	// UnknownTerms are the query's words that neither the index nor any
+	// command's own text has: a name or id of the asker's own, a thing the
+	// commands lack, or a typo. Not a verdict.
 	UnknownTerms []string `json:"unknown_terms"`
 	GoodMatch    bool     `json:"good_match"`
 	// Hint is the next step when the first result is not a confident answer.
@@ -356,18 +356,27 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			}
 		}
 	}
-	said := statedActions(requestWords(query))
+	request := requestWords(query)
+	said := statedActions(request)
 	keepActionInCharge(ranked, said)
+	parts := partWords(tree)
+	liftNamedThing(ranked, request, said, parts)
 	// "Campaign 7" is one campaign, not the Campaigns page.
 	if !containsString(asked, numberWord) {
-		answer.named = putNamedTaskFirst(tree, &ranked, terms, said)
+		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(ranked, terms)
 	}
 	if answer.named {
 		answer.UnknownTerms = []string{}
 	}
+	if len(answer.UnknownTerms) > 0 {
+		answer.UnknownTerms = saidByNoCommand(tree, shorts, answer.UnknownTerms)
+	}
 	if len(ranked) > 0 {
 		answer.share = likelihoodShare(ranked)
-		answer.GoodMatch = (answer.named || ranked[0].score >= goodScore) && said.asksFor(ranked[0].command)
+		first := ranked[0].command
+		answer.GoodMatch = said.asksFor(first) && (answer.named || ranked[0].score >= goodScore &&
+			(!replacesOrTakesAway(first) || namesTheThing(first, request, said.plain, parts)) &&
+			!onlyNamesAThing(first, terms))
 	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full and has no confident answer.
@@ -451,6 +460,59 @@ func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string, s
 	}
 	*ranked = out
 	return true
+}
+
+// saidByNoCommand are the words that stand in no command's own text: a
+// currency code a flag takes is not one, though nobody asked with it before.
+func saidByNoCommand(tree commandTree, shorts map[string]string, words []string) []string {
+	out := []string{}
+	left := termSetOf(words)
+	for i := range tree.Commands {
+		if len(left) == 0 {
+			break
+		}
+		if !searchable(&tree.Commands[i]) {
+			continue
+		}
+		text := textOf(&tree.Commands[i], shorts)
+		for w := range left {
+			if text.reason(w) != "" {
+				delete(left, w)
+			}
+		}
+	}
+	for _, w := range words {
+		if left[w] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// putListFirst moves the list of the thing first when the query is only its
+// name ("campaign", "experiments"), and reports whether it did.
+func putListFirst(ranked []tableScore, terms []string) bool {
+	set := termSetOf(terms)
+	for i, s := range ranked {
+		group, isList := strings.CutSuffix(strings.TrimPrefix(s.command, "p202 "), " list")
+		if !isList {
+			continue
+		}
+		words := strings.Fields(group)
+		own, last := termSetOf(searchTokens(group)), searchTokens(words[len(words)-1])
+		whole := true
+		for _, w := range last {
+			whole = whole && set[w]
+		}
+		for w := range set {
+			whole = whole && own[w]
+		}
+		if whole {
+			moveFirst(ranked, i)
+			return true
+		}
+	}
+	return false
 }
 
 // namedNotInCLI is the page or task no command does that the query names,
@@ -538,24 +600,22 @@ var searchCmd = &cobra.Command{
 		"(coverage) and a command line to try. Say what you want in your own words:\n" +
 		"\"who are my best customers\" finds ltv customers. No server is contacted and\n" +
 		"nothing you type is kept.\n\n" +
-		"The action you ask for counts: a request that only adds a thing, or says\n" +
-		"not to delete one, never finds a delete first, and a command that deletes, stops\n" +
-		"or replaces something is a confident answer only to one plain order for that\n" +
-		"(\"delete tracker 9\", not \"should I delete it\").\n\n" +
+		"The action you ask for counts: a request that adds a thing, or says not to do\n" +
+		"something, moves the commands that do the opposite down, and a command that\n" +
+		"deletes, stops or replaces something is a confident answer only to one plain\n" +
+		"order for that (\"delete tracker 9\", not \"should I delete it\" or \"delete the\n" +
+		"tracker's cost\").\n\n" +
 		"good_match says whether the first is a confident answer; a table says so above the\n" +
 		"list when it is not. Words no command knows are listed above the results\n" +
 		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +
-		"first command alone, and asks more before it does, so a script never runs a guess:\n" +
+		"first command alone, and asks more before it does, for a script to use:\n" +
 		"a confident answer, every word a known one, and no other command as likely (unless\n" +
 		"your words are a page's or a task's own name). Otherwise it exits 1 with the\n" +
 		"candidates in its hint. Without --quiet it fails (exit 1) only when nothing\n" +
 		"matches, or when the words name a web UI page no command does, and then it says\n" +
 		"where that is done instead.\n\n" +
-		"On 145 tasks two writers phrased without seeing how search works, the first\n" +
-		"result was right for 106 and the first three held the right command for 132; it was\n" +
-		"sure of 81 first results and right about 72 of them. Of 75 tasks no command does it\n" +
-		"was sure of 4. An agent that can afford the catalog still does well to read\n" +
-		"`p202 commands --brief`.",
+		"The first result is not always right: check it with --help. An agent that can\n" +
+		"afford the catalog still does well to read `p202 commands --brief`.",
 	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(searchQueryTerms(args)) == 0 {

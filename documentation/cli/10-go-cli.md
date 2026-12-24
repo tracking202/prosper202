@@ -112,26 +112,28 @@ returns `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, na
 the catalog, only when `good_match` is false), each result with `coverage`, the
 share of the query's words it matched. An inflected word the table does not have
 matches its base (`confirming` = `confirm`), and every number is one word
-(`campaign 7` is `p202 campaign get`). There is no typo correction. A word the
-table does not have is listed in `unknown_terms` (and above a table as "No command
+(`campaign 7` is `p202 campaign get`). There is no typo correction. A word neither
+the table nor any command has is listed in `unknown_terms` (and above a table as "No command
 mentions") and makes the match weaker.
 
-The action asked for is checked after the ranking. A request that only adds or turns
-on a thing ("add", "connect", "turn on") never gets a command that takes something
-away first; nor does one that says not to do a thing ("don't", "shouldn't", "nobody
-can", "before I apply it") get the command that does it. A command that takes
+The action asked for is checked after the ranking. For a request that adds or turns
+on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
+commands that take something away move down; so does a command the request says not to
+use ("don't", "shouldn't", "nobody can", "before I apply it"). A command that takes
 something away, or replaces something for good (a token rotation, a customer merge,
 `change apply`), is a confident answer only to one plain order ("delete tracker 9",
 "how do I revoke an API key"). A question ("should I delete it"), a part of a thing
-("remove the payout from campaign 4") or two tasks at once ("add an API key and
+("remove tracker cost", "remove the payout from campaign 4") or two tasks at once ("add an API key and
 revoke the old one") get candidates and no confident answer: ask for each on its own.
+The name of a thing alone ("campaign") finds its list. All this reads words, not
+meaning, so check a command with `--help` before a script runs it.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No
-confident match" above the list when it does not. On 145 tasks two writers phrased
-without seeing how search works, the first result was right for 106 and the first
-three held the right command for 132; 81 first results were confident, 72 of them
-right. Of 75 tasks no command does, 4 got a confident answer. `--quiet` prints the
+confident match" above the list when it does not. On 143 tasks two writers phrased
+without seeing how search works, the first result was right for 103 and the first
+three held the right command for 122; 74 first results were confident, 67 of them
+right. Of 77 tasks no command does, 4 got a confident answer. `--quiet` prints the
 first path alone, for a script to run, and asks more than `good_match` before it
 does: no word in `unknown_terms`, and no other command as likely, unless the words
 are a page's or a task's own name. Otherwise it exits 1 with the reason and, in its

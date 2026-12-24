@@ -1328,7 +1328,6 @@ drop integration 4
 we cancelled Mailchimp so take it off the integrations
 get rid of the old hubspot entry
 remove connections 2 and 6, both unused
-I added stripe twice, take one away
 clear out the provider record from our test
 what happens if I remove integration 9
 we moved off ActiveCampaign months ago and its settings are still sitting there, please get rid of them

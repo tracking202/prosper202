@@ -130,7 +130,6 @@ func TestSearchStillAnswersADeleteThatIsAskedFor(t *testing.T) {
 		{"delete an api key", "p202 user apikey delete", true},
 		{"delete the attribution model", "p202 attribution model delete", true},
 		{"turn on the kill switch", "p202 agent-guard kill", true},
-		{"i added stripe twice, take one away", "p202 ltv integrations delete", false},
 		{"please delete goal 4", "p202 goal delete", true},
 		{"the campaign doesn't work, delete the campaign", "p202 campaign delete", false},
 	} {
@@ -183,6 +182,13 @@ func TestStatedActions(t *testing.T) {
 		"there is no need to delete it":              {spares: true},
 		"no need to delete it":                       {spares: true},
 		"clicks by country":                          {},
+		// What the new thing is for is no order.
+		"add a click filter to remove bots":        {opens: actionMake},
+		"connect a pixel so we stop double counts": {opens: actionMake},
+		"delete campaign 4? don't":                 {spares: true},
+		"cancel the delete of the change":          {opens: actionStop, takes: true},
+		"archive of old experiments":               {},
+		"refuse to delete campaign 4":              {spares: true},
 		// Not one plain order.
 		"delete the tracker, not the campaign":           {opens: actionDelete, takes: true},
 		"delete campaign 12 and add campaign 13":         {opens: actionDelete, takes: true},
@@ -234,7 +240,7 @@ func TestStatedActions(t *testing.T) {
 		// Asking to make one thing and take another away.
 		"add an api key and revoke the old one":          {opens: actionMake, takes: true},
 		"add an api key, revoke the old one":             {opens: actionMake, takes: true},
-		"create a goal to replace the one i will delete": {opens: actionMake, takes: true},
+		"create a goal to replace the one i will delete": {opens: actionMake},
 		"turn on tracking and delete the filter":         {opens: actionMake, takes: true},
 		"turn on the kill switch":                        {opens: actionMake, plain: true},
 		"i added stripe twice, take one away":            {takes: true},
@@ -358,14 +364,38 @@ func TestSearchIsSureOfADeleteOnlyForAPlainOrder(t *testing.T) {
 		"delete the %, not the page", "delete the % but not the page", "delete the % and add a new one", "show the % and delete it",
 		"update the % and delete the old one", "i added the % twice, delete one", "drop a new % on the page",
 		"create a note called delete the %", "undo delete the %", "cancel the delete of the %", "delete none of the %",
-		"delete the % failed", "delete the % once i say so", "delete the name of the %", "delete the %'s name")
+		"delete the % failed", "delete the % is forbidden", "delete the % once i say so", "delete the name of the %", "delete the %'s name")
 	for q, c := range map[string]string{"remove the payout from campaign 4": "p202 campaign delete", "remove the limit on my api key": "p202 user apikey delete"} {
 		if statedActions(requestWords(q)).asksFor(c) {
 			t.Errorf("%q asks for %s", q, c)
 		}
 	}
 	tree, sure := buildCommandTree(rootCmd), 0
+	parts := partWords(tree)
 	things := takeAwayThings(t)
+	// A part of a thing: no command that takes the whole thing away.
+	for c, thing := range things {
+		for _, part := range []string{"name", "cost", "limit", "log", "report", "description", "history", "key expiry"} {
+			for _, form := range []string{"delete @ %", "remove the @ %", "delete @ 4 %", "clear @ %"} {
+				q := strings.NewReplacer("@", thing, "%", part).Replace(form)
+				a := runSearch(tree, strings.Fields(q), 1)
+				if a.GoodMatch && replacesOrTakesAway(a.Results[0].Command) && !strings.Contains(a.Results[0].Command, strings.Fields(part)[0]) {
+					t.Errorf("%q is sure of %s (%s)", q, a.Results[0].Command, c)
+				}
+			}
+		}
+	}
+	for q, c := range map[string]string{"remove tracker cost": "p202 tracker delete", "delete user session": "p202 user delete", "rotate secret": "p202 user identity-key rotate"} {
+		if namesTheThing(c, requestWords(q), "remove", parts) {
+			t.Errorf("%q names what %s acts on", q, c)
+		}
+	}
+	for q, c := range map[string]string{"delete campaign 4": "p202 campaign delete", "remove the traffic source facebook": "p202 ppc-network delete",
+		"revoke the api key": "p202 user apikey delete", "delete the old text ad": "p202 text-ad delete", "delete the user bjorn": "p202 user delete"} {
+		if !namesTheThing(c, requestWords(q), "delete", parts) {
+			t.Errorf("%q does not name what %s acts on", q, c)
+		}
+	}
 	for c, thing := range things {
 		verb := commandVerbs(c)[0]
 		for _, form := range []string{"@ the %", "please @ this %", "how do i @ a %"} {
@@ -479,5 +509,98 @@ func TestSearchIsSureOfNothingForADont(t *testing.T) {
 	}
 	if statedActions(requestWords("do not send a test conversion")).asksFor("p202 conversion simulate") {
 		t.Error("asks for a test conversion")
+	}
+}
+
+// A new thing may be for taking something away: that is no order for it.
+func TestSearchReadsWhatANewThingIsFor(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for c, thing := range takeAwayThings(t) {
+		for _, form := range []string{"create a % to remove bots", "add a % so we stop double counting", "connect a % to delete old records"} {
+			q := strings.ReplaceAll(form, "%", thing)
+			if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) > 0 && takesAway(a.Results[0].Command) {
+				t.Errorf("%q finds %s first (%s)", q, a.Results[0].Command, c)
+			}
+		}
+	}
+}
+
+// Saying not to do a thing is no order for its opposite, nor a sure answer
+// for the thing.
+func TestSearchReadsADontOfAnyCommand(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for q, not := range map[string]string{
+		"nobody can update a campaign":           "p202 campaign update",
+		"no one can create an api key":           "p202 user apikey create",
+		"don't edit campaign 4":                  "p202 campaign update",
+		"don't change the payout for campaign 4": "p202 campaign update",
+		"don't test the postback":                "p202 conversion simulate",
+		"don't create an api key":                "p202 user apikey create",
+		"don't publish the experiment":           "p202 maxx experiment publish",
+		"don't apply the change yet":             "p202 change apply",
+		"delete campaign 4? don't":               "p202 campaign delete",
+		"please refuse to delete campaign 4":     "p202 campaign delete",
+	} {
+		a := runSearch(tree, strings.Fields(q), 1)
+		if len(a.Results) == 0 || a.GoodMatch || a.Results[0].Command == not || deletes(a.Results[0].Command) {
+			t.Errorf("%q: sure %v, %+v", q, a.GoodMatch, a.Results)
+		}
+	}
+}
+
+// The name of a thing alone finds its list, and never a sure change to it.
+func TestSearchAnswersABareNameWithItsList(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{"campaign": "p202 campaign list", "trackers": "p202 tracker list", "experiments": "p202 maxx experiment list",
+		"attribution model": "p202 attribution model list", "integration": "p202 ltv integrations list"} {
+		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%q: sure %v, %+v, want %s", q, a.GoodMatch, a.Results, want)
+		}
+	}
+	for _, q := range []string{"subscription", "rules", "events"} {
+		if a := runSearch(tree, []string{q}, 1); a.GoodMatch && writeVerbs[commandVerbs(a.Results[0].Command)[0]] {
+			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
+		}
+	}
+}
+
+// The rules one at a time: a search passes some of these on another rule's
+// account.
+func TestSearchActionRules(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, c := range []struct{ query, command string }{
+		{"don't edit campaign 4", "p202 campaign clone"},               // no change is asked for at all
+		{"delete the product's price", "p202 ltv product update"},      // an update is no delete
+		{"delete the footnotes of campaign 4", "p202 campaign delete"}, // a part, by "of"
+	} {
+		if statedActions(requestWords(c.query)).asksFor(c.command) {
+			t.Errorf("%q asks for %s", c.query, c.command)
+		}
+	}
+	parts := partWords(buildCommandTree(rootCmd))
+	if parts["photo"] || !loadedSearchIndex().has("photo") {
+		t.Fatal("photo must be a word people use and no command does")
+	}
+	for query, want := range map[string]bool{
+		"delete campaign 4":            true,
+		"delete the campaign bjornx":   true,
+		"delete campaign 4 photo":      false,
+		"delete the campaign's payout": false,
+		"delete it":                    false,
+	} {
+		if got := namesTheThing("p202 campaign delete", requestWords(query), "delete", parts); got != want {
+			t.Errorf("%q names the campaign: %v, want %v", query, got, want)
+		}
+	}
+	ranked := []tableScore{{command: "p202 rotator delete", score: 9}, {command: "p202 rotator list", score: 8}, {command: "p202 rotator rule-delete", score: 7}}
+	request := requestWords("delete the rotator rule")
+	liftNamedThing(ranked, request, statedActions(request), parts)
+	if ranked[0].command != "p202 rotator rule-delete" || ranked[1].command != "p202 rotator delete" {
+		t.Errorf("the rule's own delete is not first: %v", ranked)
+	}
+	const credential = "p202 app integrity credential clear"
+	got := runSearch(buildCommandTree(rootCmd), []string{"remove app credential"}, 1).Results
+	if len(got) != 1 || got[0].Command != credential {
+		t.Errorf("remove app credential: %v, want %s", got, credential)
 	}
 }

@@ -307,7 +307,7 @@ before i hand the account to an ai i want to see what rules are in place right n
 did the stop switch trip by itself? tell me its state and where spend is versus the caps
 someone set these agent rules months ago and i forgot the numbers, what are the caps and steps today
 show ai agent limits
-kill switch on now?
+is the kill switch on now?
 current guard policy
 how much of today's ceiling have we already spent?
 what is an ai connection allowed to do here?
@@ -330,7 +330,7 @@ the bot isn't raising anything, is that because it's been blocked or because we'
 before my holiday, show me what rules the assistant is under and how much has gone out
 AI's current limits
 room left under cap
-kill switch on?
+is the kill switch on?
 how much of the monthly ceiling have agents used
 current max step on budgets for the bot
 are we enforcing or still dry running

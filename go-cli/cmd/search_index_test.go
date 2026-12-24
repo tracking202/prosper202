@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"p202/internal/eval"
 )
 
 // A damaged file is an error, never a panic or a quietly shorter table.
@@ -229,9 +231,27 @@ func TestSearchExamplesAreNotTheTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	judged = append(judged, strings.Split(string(b), "\n")...)
+	cases, err := eval.LoadCases(repoPath("tests", "fixtures", "agent-eval", "cases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		judged = append(judged, c.Ask)
+	}
 	for _, q := range judged {
 		if where, ok := in[plain(q)]; ok && plain(q) != "" {
 			t.Errorf("%s: %q is a test's own request", where, q)
 		}
+	}
+}
+
+// A word some command has in its own text is not one "no command mentions".
+func TestSearchKnowsTheWordsCommandsUse(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	if a := runSearch(tree, strings.Fields("set the account currency to jpy"), 3); len(a.UnknownTerms) > 0 {
+		t.Errorf("unknown: %v", a.UnknownTerms)
+	}
+	if a := runSearch(tree, strings.Fields("clicks by xyzzy"), 3); len(a.UnknownTerms) != 1 || a.UnknownTerms[0] != "xyzzy" {
+		t.Errorf("unknown: %v, want xyzzy", a.UnknownTerms)
 	}
 }
