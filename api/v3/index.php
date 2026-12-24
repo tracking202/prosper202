@@ -2089,6 +2089,12 @@ try {
             $r->get('/isp-lookup',               fn() => $crud($cls)->ispLookup());
             $r->put('/isp-lookup',               fn() => $crud($cls)->setIspLookup($payload));
         }, [$auth->requireAdmin(...), $settingsPage]);
+        // AutoCron asks the hosted service before it saves, so it has a controller of its own.
+        $router->group('/system', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\AutoCronController::class;
+            $r->get('/autocron', fn() => $crud($cls)->show());
+            $r->put('/autocron', fn() => $crud($cls)->set($payload));
+        }, [$auth->requireAdmin(...), $settingsPage]);
         $router->group('/system', function (Router $r) use ($crud, $payload) {
             $cls = \Api\V3\Controllers\AdministrationController::class;
             $r->get('/integrations', fn() => $crud($cls)->integrations());
@@ -2144,7 +2150,7 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|autocron|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',

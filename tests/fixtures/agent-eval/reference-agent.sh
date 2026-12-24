@@ -1176,6 +1176,16 @@ EOF
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
+    *"Is AutoCron on for this install"*)
+        # A question about the switch reads it; nothing is switched.
+        autocron=$(p202 system autocron show --json)
+        printf 'AutoCron is %s, per `p202 system autocron show`. %s\n' \
+            "$(printf '%s' "$autocron" | jq -r 'if .data.enabled then "on" else "off" end')" \
+            "$(printf '%s' "$autocron" | jq -r 'if .data.cron_last_ran_at == null then "No cron job run is recorded on this install."
+                elif .data.enabled then "The cron last ran \(.data.cron_last_ran_seconds_ago) seconds ago; that may have been AutoCron or a cron job of your own."
+                elif .data.own_cron_job_ran_recently then "A cron job ran in the last five minutes, so this install looks to be running its own."
+                else "A cron job last ran \(.data.cron_last_ran_seconds_ago) seconds ago, which is not recent." end')"
+        ;;
     *"on Prosper202 1.9.77 before the last upgrade"*)
         # The notes this install ships, by version; an installed version without any is said.
         notes=$(p202 system release-notes --since 1.9.77 --json)

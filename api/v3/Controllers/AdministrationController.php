@@ -67,10 +67,9 @@ use Prosper202\User\SignInOutcome;
  * other row is one nothing acts on. ISP lookup is read by the redirects from
  * the row of the tracker's owner, so it is the caller's own, as on the page.
  *
- * Left out, because they call a remote service: AutoCron (the page registers
- * the install with Prosper202's hosted cron service before it stores the
- * switch) and "update available" (the page learns that from a feed on
- * my.tracking202.com). No route here makes a network request.
+ * No route here makes a network request: AutoCron, which asks the hosted
+ * service before it saves, is AutoCronController's, and "update available"
+ * (a feed on my.tracking202.com) is the page's alone.
  */
 final class AdministrationController
 {

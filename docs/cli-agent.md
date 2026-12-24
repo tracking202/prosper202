@@ -1611,6 +1611,9 @@ p202 system retention show [--json]               # auto_delete_days, request_he
 p202 system retention set [--days 0-36500] [--request-headers-days 1-36500] [--force]   # asks when it keeps less than now
 p202 system retention delete-before --date YYYY-MM-DD [--dry-run] [--force]   # irreversible; always previews
 p202 system isp-lookup show | enable | disable [--json]
+p202 system autocron show [--json]                # enabled, cron_last_ran_at, own_cron_job_ran_recently (null while AutoCron is on: not known)
+p202 system autocron enable [--no-own-cron-job]   # exit 1 when a cron job ran here in the last five minutes, unless that flag says it was not the owner's
+p202 system autocron disable
 p202 system traffic-source-owners show [--json]   # sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79)
 p202 system traffic-source-owners repair <ppc_network_id> [--to-user-id N] [--force]   # reads the report, says what moves, asks
 p202 system traffic-source-owners repair --all [--force]                             # every source the report names a user for
@@ -1676,8 +1679,13 @@ p202 system integrations record-held <paykickstart|shopify|zaxaa> [--json]   # r
   opens a panel that lists the sources and moves or splits each after a
   confirmation.
 - None of the `system` writes can be staged; `--staged` is refused before any
-  request. AutoCron and "update available" are not exposed (they call a remote
-  Prosper202 service).
+  request. "update available" is not exposed (the page asks a remote
+  Prosper202 service for it).
+- `system autocron enable|disable` asks the hosted AutoCron service, then saves
+  the switch. A 409 (exit 1) or 503 (exit 4) changed nothing here, and its hint
+  is the next step; `details.reason` `no_answer` means the service may have
+  taken the change. Code `write_committed` (exit 4) means the service switched
+  and the setting was not saved: run the same command again.
 
 ## Tool-use schema hints
 

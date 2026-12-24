@@ -2139,7 +2139,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `autocron …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 
@@ -2177,7 +2177,18 @@ p202 system retention delete-before --date 2026-01-01             # previews, th
 p202 system isp-lookup show         # on/off, and whether the MaxMind ISP database is in place
 p202 system isp-lookup enable       # refused while GeoIP2-ISP.mmdb / GeoIPISP.dat is missing
 p202 system isp-lookup disable
+
+p202 system autocron show           # on/off, and when a cron job or AutoCron last ran the cron
+p202 system autocron enable         # left off when a cron job ran here in the last five minutes
+p202 system autocron enable --no-own-cron-job   # that run was not your own cron job's: turn it on
+p202 system autocron disable
 ```
+
+The AutoCron switch asks the hosted AutoCron service first and saves the
+setting here only once the service has taken the change. A refusal names which
+of the two stopped it and what to do next; when the service switched and the
+setting could not be saved, it says so, and running the command again puts the
+two back in line.
 
 Retention applies to every account's clicks on the install (the cron job
 reads it from user 1's preferences). `delete-before` deletes nothing itself:
@@ -2189,8 +2200,8 @@ always previews first (counts per table) and asks before scheduling;
 `--force` skips the question, never the preview, and the write carries the
 cutoff time the preview named, so it never schedules a different cutoff than
 was shown. None of these writes can be staged: `--staged` is refused before any
-request. AutoCron and "update available" are not here: the page reaches a
-remote Prosper202 service for both.
+request. "update available" is not here: the page asks a remote Prosper202
+service for it.
 
 `retention set --days N` makes the cron job delete every click recorded
 before midnight that began the day N days ago (server time), from every
