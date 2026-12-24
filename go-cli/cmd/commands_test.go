@@ -162,8 +162,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // With offer experiments the brief list measures 40,487 bytes.
 // Raised to 40,900 when 1.9.81 merged on top, bringing it to 40,809.
 // `p202 system release-notes` (86 bytes) brings it to 40,895.
-// Raised to 43,650 for the commands of 1.9.82's other changes, bringing it to 43,601.
-const briefCatalogBudget = 43650
+// Raised to 44,150 for the commands of 1.9.82's other changes, bringing it to 44,084.
+const briefCatalogBudget = 44150
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
