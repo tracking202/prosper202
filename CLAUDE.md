@@ -432,6 +432,8 @@ older and newer are `version_compare()`'s to say
 
 ### 26. A boundary stands in for a predicate only where its order holds
 An id range is not a time range: ids are not allocated in time order.
+The edge's click ids are all above the install's and arrive among them, so
+an order of click ids is never "newest" (`ClickIdOrderIsDecidedTest`).
 Select the rows the predicate names, by an index on its own column, and act
 on their keys. A fix to one consumer of a stand-in is a sweep of every
 consumer. A delete tells the derived sums (`RollupDirty::clicksDeleted()`);

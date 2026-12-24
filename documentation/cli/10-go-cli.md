@@ -637,9 +637,9 @@ p202 conversion undo-upload 7
   `--aff-network-id`, `--aff-campaign-id`, `--ppc-network-id`,
   `--ppc-account-id`, `--landing-page-id`, `--text-ad-id` (0 = every one) and
   `--method-of-promotion directlink|landingpage`. The check answers how many
-  clicks match and the highest click id; the write carries both and the
-  server changes the clicks only if they still number the same — so a click
-  recorded after the check is never changed, and when the selection moved
+  clicks match and the latest of them; the write carries both and the
+  server changes the clicks only if those up to that one still number the
+  same — so a click made after the check is never changed, and when the selection moved
   nothing is written (exit 1, "run the same command again"). `--force` skips
   the question, never the check. A click a redirector link re-clicked is
   chosen by its first visit (its time and the filters) and every visit of it
