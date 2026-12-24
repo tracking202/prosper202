@@ -307,6 +307,11 @@ class AttributionController
      */
     public function breakdown(array $params): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->breakdownNow($params));
+    }
+
+    private function breakdownNow(array $params): array
+    {
         self::rejectUnknown($params, ['group_by', 'model_id', 'compare_model_id', 'time_from', 'time_to', 'period', 'limit', 'offset', 'cohort', 'keys']);
         $groupBy = (string) ($params['group_by'] ?? 'campaign');
         if (!in_array($groupBy, AttributionReports::dimensions(), true)) {
@@ -407,6 +412,11 @@ class AttributionController
      */
     public function journeyMetrics(array $params): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->journeyMetricsNow($params));
+    }
+
+    private function journeyMetricsNow(array $params): array
+    {
         self::rejectUnknown($params, ['time_from', 'time_to', 'period']);
         [$from, $to] = $this->range($params);
 
@@ -418,6 +428,21 @@ class AttributionController
                 'backfill' => (new \Prosper202\Attribution\ConversionBackfill($this->conn))->progress(),
             ],
         ];
+    }
+
+    /**
+     * The report page's two answers, breakdown() and journeyMetrics() over
+     * the same time, read at one moment.
+     *
+     * @param array<string, string> $params breakdown()'s
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    public function reportWithJourneys(array $params): array
+    {
+        return $this->conn->atOneMoment(fn (): array => [
+            $this->breakdownNow($params),
+            $this->journeyMetricsNow(array_intersect_key($params, ['time_from' => 1, 'time_to' => 1, 'period' => 1])),
+        ]);
     }
 
     /**

@@ -69,6 +69,12 @@ use Tests\Attribution\Support\AttributionDatabase;
  * one name and an id named 'Unknown'. A rollup summed before it kept the
  * journey part is shown to be read in full until it is summed again.
  *
+ * - Tenants selling in several currencies, with sales another account now
+ *   owns: every figure is what one plain statement a dimension sums per
+ *   currency, from the credits, from the rollup, from one built part of the
+ *   way with hours marked in it, and from one summed before its rows named
+ *   a currency, before and after the worker has read what that was.
+ *
  * @group integration
  */
 final class RollupMatchesFullComputationTest extends TestCase
@@ -79,7 +85,7 @@ final class RollupMatchesFullComputationTest extends TestCase
 
     private const EXTRA_RESET = [
         '202_clicks_tracking', '202_device_models', '202_device_types', '202_keywords', '202_locations_country',
-        '202_landing_pages', '202_tracking_c1', '202_tracking_c2', '202_tracking_c3', '202_tracking_c4',
+        '202_landing_pages', '202_users_pref', '202_tracking_c1', '202_tracking_c2', '202_tracking_c3', '202_tracking_c4',
     ];
 
     /** The account zones the day dimension is compared in. */
@@ -194,6 +200,156 @@ final class RollupMatchesFullComputationTest extends TestCase
         $full = (new AttributionReports($this->conn));
         $full->breakdownAll(1, null, null, $t['models']['default'], 'keyword', $t['first'] - 7200, $t['last'] + 7200);
         self::assertGreaterThan(0, $full->lastServedHours(), 'the whole range is read from the rollup where it is summed');
+    }
+
+    /** @return array<string, array{0: int, 1: array<string, mixed>}> */
+    public static function mixedTenants(): array
+    {
+        $scale = max(1, (int) (getenv('P202_ROLLUP_DIFF_SCALE') ?: 1));
+
+        return [
+            'one sale in fifty is foreign' => [41, ['conversions' => 300 * $scale, 'span' => 45 * 86400, 'campaigns' => 8, 'foreign' => 2]],
+            'half are' => [43, ['conversions' => 300 * $scale, 'span' => 20 * 86400, 'campaigns' => 6, 'foreign' => 50]],
+        ];
+    }
+
+    /**
+     * @dataProvider mixedTenants
+     * @param array<string, int> $cfg
+     */
+    public function testRandomizedTenantsInSeveralCurrenciesReadWhatAPlainSumSays(int $seed, array $cfg): void
+    {
+        $t = $this->generate($seed, $cfg);
+        self::fixture("INSERT INTO 202_users_pref SET user_id = 1, user_account_currency = 'EUR'");
+        self::accountZone(1, 'UTC');
+        foreach (['202_conversion_logs', '202_attribution_journey_meta'] as $table) {
+            self::fixture("UPDATE $table SET user_id = 2 WHERE user_id = 1 AND conv_id % 29 = 0");
+        }
+        self::assertGreaterThan(2, (int) self::scalar('SELECT COUNT(DISTINCT currency) FROM 202_conversion_logs WHERE user_id = 1'));
+        $this->buildRollup($t['now']);
+        $built = (int) self::scalar('SELECT built_through_hour FROM 202_attribution_rollup_state WHERE user_id = 1');
+        $ranges = array_intersect_key($this->ranges($seed, $t['first'], $t['last'], $built), array_flip(['everything', 'hour aligned', 'across the summed frontier', 'random 0', 'random 1']));
+
+        self::assertGreaterThan(0, $this->comparePlainly('built', $t, $ranges));
+
+        self::fixture('CREATE TEMPORARY TABLE before_currency AS SELECT user_id, part, dim, model_id, grain, bucket, key_null, dim_key, SUM(n) AS n,
+            SUM(credit) AS credit, SUM(revenue) AS revenue, SUM(cost) AS cost FROM 202_attribution_rollup GROUP BY user_id, part, dim, model_id, grain, bucket, key_null, dim_key');
+        mt_srand($seed);
+        for ($i = 0; $i < 6; $i++) {
+            $hour = mt_rand(intdiv($t['first'], 3600), $built - 1);
+            self::fixture("INSERT INTO 202_attribution_rollup_dirty (user_id, hour_from, hour_to) VALUES (1, $hour, " . ($hour + mt_rand(0, 40)) . ')');
+        }
+        $half = intdiv(intdiv($t['first'], 3600) + $built, 2);
+        self::fixture("DELETE FROM 202_attribution_rollup WHERE user_id = 1 AND bucket >= IF(grain = 0, $half, $half DIV 24)");
+        self::fixture("UPDATE 202_attribution_rollup_state SET built_through_hour = $half WHERE user_id = 1");
+        self::assertGreaterThan(0, $this->comparePlainly('built part of the way', $t, $ranges));
+
+        self::fixture('DELETE FROM 202_attribution_rollup');
+        self::fixture('DELETE FROM 202_attribution_rollup_dirty');
+        self::fixture('INSERT INTO 202_attribution_rollup (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost) SELECT * FROM before_currency');
+        self::fixture('DROP TEMPORARY TABLE before_currency');
+        self::fixture("UPDATE 202_attribution_rollup_state SET built_through_hour = $built, unlabelled_currency = NULL WHERE user_id = 1");
+        $this->comparePlainly('summed before the column', $t, $ranges);
+        (new AttributionRollup($this->conn, static fn (): int => $t['now']))->sync(1);
+        self::assertSame('EUR', self::scalar('SELECT unlabelled_currency FROM 202_attribution_rollup_state WHERE user_id = 1'));
+        $this->comparePlainly('and said to be EUR', $t, $ranges);
+        $this->buildRollup($t['now']);
+        self::assertGreaterThan(0, $this->comparePlainly('and its other hours summed again', $t, $ranges));
+        self::assertGreaterThan(0, (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_rollup WHERE user_id = 1 AND part = 4 AND currency = '?'"), 'not every hour was summed again');
+    }
+
+    /**
+     * @param array{models: array<string, int>} $t
+     * @param array<string, array{0: int, 1: int}> $ranges
+     * @return int hours the rollup served
+     */
+    private function comparePlainly(string $context, array $t, array $ranges): int
+    {
+        $served = 0;
+        ['first' => $first, 'linear' => $linear, 'default' => $default] = $t['models'];
+        foreach ($ranges as $label => [$from, $to]) {
+            foreach (['campaign' => 'c.aff_campaign_id', 'traffic_source' => 'c.ppc_account_id', 'keyword' => 'COALESCE(ca.keyword_id, 0)', 'day' => 'cr.conv_time DIV 86400'] as $dim => $key) {
+                foreach ([[$first, $linear], [$linear, $default]] as [$model, $compare]) {
+                    foreach ([true, false] as $rollup) {
+                        $reports = new AttributionReports($this->conn, $rollup);
+                        $all = $reports->breakdownAll(1, $model, $compare, $default, $dim, $from, $to);
+                        $served += $reports->lastServedHours();
+                        foreach (['' => $model, 'compare_' => $compare] as $prefix => $of) {
+                            self::assertSame($this->plainSums($of, $key, "cr.conv_time BETWEEN $from AND $to"), self::sumsOf($all, $prefix, $dim),
+                                "$context, $label, $dim, model $of, " . ($rollup ? 'rollup' : 'credits'));
+                        }
+                    }
+                }
+                if ($dim !== 'day') {
+                    $all = (new AttributionReports($this->conn))->breakdownAll(1, $first, $linear, $default, $dim, $from, $to, AttributionReports::COHORT_CLICK);
+                    self::assertSame($this->plainSums($linear, $key, "c.click_time BETWEEN $from AND $to"), self::sumsOf($all, 'compare_', $dim), "$context, $label, $dim, by click");
+                }
+            }
+        }
+
+        return $served;
+    }
+
+    /**
+     * What each group and the totals ('all') are credited with in each
+     * currency: one statement over the credits, their sales and their
+     * clicks' last rows. The totals need no click unless the range is one of
+     * clicks.
+     *
+     * @return array<string, array<string, array{0: int, 1: string}>>
+     */
+    private function plainSums(int $model, string $key, string $range): array
+    {
+        $last = '(SELECT c1.* FROM 202_clicks c1 WHERE NOT EXISTS (SELECT 1 FROM 202_clicks c2 WHERE c2.click_id = c1.click_id AND c2.click_time > c1.click_time)) c';
+        $sales = "FROM 202_attribution_credits cr JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = 1";
+        $clicks = "$sales JOIN $last ON c.click_id = cr.click_id AND c.user_id = 1 LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id";
+        $out = [];
+        foreach ([$key => $clicks, "'all'" => str_starts_with($range, 'c.') ? $clicks : $sales] as $by => $source) {
+            foreach (self::all("SELECT $by AS k, cl.currency, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue $source WHERE cr.model_id = $model AND $range GROUP BY k, cl.currency") as $r) {
+                $out[(string) $r['k']][(string) $r['currency']] = [self::credit($r['credit']), (string) $r['revenue']];
+            }
+        }
+
+        return self::sorted($out);
+    }
+
+    /**
+     * An answer's figures in plainSums()'s shape: the account's own currency
+     * is what the other currencies leave of a row's conversions.
+     *
+     * @param array<string, mixed> $all
+     * @return array<string, array<string, array{0: int, 1: string}>>
+     */
+    private static function sumsOf(array $all, string $prefix, string $dim): array
+    {
+        $out = [];
+        foreach ([...$all['rows'], ['key' => 'all'] + $all['totals']] as $row) {
+            $key = $dim === 'day' && $row['key'] !== 'all' ? (string) intdiv((int) strtotime($row['key'] . ' UTC'), 86400) : (string) $row['key'];
+            $own = self::credit($row[$prefix . 'attributed_conversions']);
+            foreach ($row[$prefix . 'other_currencies'] ?? [] as $other) {
+                $out[$key][(string) $other['currency']] = [self::credit($other['attributed_conversions']), $other['attributed_revenue']];
+                $own -= self::credit($other['attributed_conversions']);
+            }
+            if ($own !== 0) {
+                $out[$key]['EUR'] = [$own, $row[$prefix . 'attributed_revenue']];
+            } else {
+                self::assertSame('0.00000', $row[$prefix . 'attributed_revenue'], 'revenue with no credit');
+            }
+        }
+
+        return self::sorted($out);
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $sums
+     * @return array<string, array<string, mixed>>
+     */
+    private static function sorted(array $sums): array
+    {
+        array_walk($sums, static fn (array &$by): bool => ksort($by));
+        ksort($sums);
+
+        return $sums;
     }
 
     public function testATimeZoneOffTheHourSplitsOnlyTheHourThatStraddlesMidnight(): void
@@ -978,7 +1134,7 @@ final class RollupMatchesFullComputationTest extends TestCase
             $amount = mt_rand(1, 50_000) / 100;
             $last_click = $ids[$touches - 1];
             $convCampaign = $user === 2 ? 900 : (mt_rand(0, 9) === 0 ? mt_rand(1, $campaigns) : ($campaignOf[$last_click] ?? 1));
-            $convRows[] = [$id, $last_click, $convCampaign, sprintf("'%.5f'", $amount), $user, $times[$touches - 1], $convTime, "'d$id'"];
+            $convRows[] = [$id, $last_click, $convCampaign, sprintf("'%.5f'", $amount), $user, $times[$touches - 1], $convTime, "'d$id'", "'" . $this->currencyOf($seed, $id, $cfg['foreign'] ?? null) . "'"];
             $meta[] = [$id, $user, $convTime, $touches, 30, 1, mt_rand(0, 6) === 0 ? 1 : 0, mt_rand(0, 3) === 0 ? 0 : 1];
             // Now and then a journey missing its first or its last position
             // (what a half-written journey would leave).
@@ -1014,7 +1170,7 @@ final class RollupMatchesFullComputationTest extends TestCase
             . ' FROM 202_clicks GROUP BY click_id HAVING COUNT(*) > 1');
         $this->bulk('202_clicks_advance', ['click_id', 'keyword_id', 'country_id', 'device_id', 'browser_id'], $advance);
         $this->bulk('202_clicks_tracking', ['click_id', 'c1_id', 'c2_id', 'c3_id', 'c4_id'], $tracking);
-        $this->bulk('202_conversion_logs', ['conv_id', 'click_id', 'campaign_id', 'click_payout', 'user_id', 'click_time', 'conv_time', 'dedupe_key'], $convRows);
+        $this->bulk('202_conversion_logs', ['conv_id', 'click_id', 'campaign_id', 'click_payout', 'user_id', 'click_time', 'conv_time', 'dedupe_key', 'currency'], $convRows);
         $this->bulk('202_attribution_journey_meta', ['conv_id', 'user_id', 'conv_time', 'touches', 'built_lookback_days', 'built_at', 'truncated', 'identified'], $meta);
         $this->bulk('202_attribution_journeys', ['conv_id', 'position', 'click_id', 'click_time'], $journeys);
         $this->bulk('202_attribution_credits', ['conv_id', 'model_id', 'click_id', 'position', 'credit', 'revenue', 'conv_time'], $credits);
@@ -1031,6 +1187,26 @@ final class RollupMatchesFullComputationTest extends TestCase
             'now' => $last - 6 * 3600 + AttributionRollup::SEAL_SECONDS,
             'models' => $models,
         ];
+    }
+
+    /** A credit as an exact count of its eighth decimal. */
+    private static function credit(string $credit): int
+    {
+        self::assertMatchesRegularExpression('/^\d+\.\d{8}$/D', $credit);
+
+        return (int) str_replace('.', '', $credit);
+    }
+
+    /** What a sale was in: EUR, or for $foreign percent of them USD, GBP or not recorded. Not drawn from mt_rand(), whose sequence is the tenant. */
+    private function currencyOf(int $seed, int $id, ?int $foreign): string
+    {
+        $draw = crc32("$seed/$id");
+
+        return match (true) {
+            $foreign === null => '',
+            $draw % 100 >= $foreign => 'EUR',
+            default => ['USD', 'GBP', ''][intdiv($draw, 100) % 3],
+        };
     }
 
     /**

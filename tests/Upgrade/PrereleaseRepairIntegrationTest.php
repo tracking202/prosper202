@@ -41,6 +41,9 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_repeat_visit_outcomes, 202_repeat_visit_superseded, 202_repeat_visit_backfill',
         'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',
+        'ALTER TABLE 202_attribution_rollup DROP PRIMARY KEY, DROP COLUMN currency,'
+            . ' ADD PRIMARY KEY (user_id, part, dim, model_id, grain, bucket, key_null, dim_key)',
+        'ALTER TABLE 202_attribution_rollup_state DROP COLUMN unlabelled_currency',
         'ALTER TABLE 202_conversion_logs DROP KEY provider_receipt, DROP COLUMN explicit_zero_payout, DROP COLUMN reversal_cap,'
             . ' DROP COLUMN reversal_requested, DROP COLUMN ingested_at, DROP COLUMN maxx_paid_confirmed, DROP COLUMN confirmed_by',
         'ALTER TABLE 202_conversion_uploads DROP COLUMN undone_at, DROP COLUMN undone_rows',

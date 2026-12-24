@@ -127,7 +127,7 @@ final class AttributionExportsIntegrationTest extends TestCase
         $file = $this->api()->downloadExport($created['export_id'])['_file'];
         $lines = array_map(static fn (string $l): array => str_getcsv($l, ',', '"', ''), explode("\n", rtrim($file['body'], "\n")));
         self::assertSame(['key', 'name', 'clicks', 'cost', 'attributed_conversions', 'attributed_revenue', 'roi', 'assisted_conversions',
-            'compare_attributed_conversions', 'compare_attributed_revenue', 'compare_roi'], $lines[0]);
+            'compare_attributed_conversions', 'compare_attributed_revenue', 'compare_roi', 'currency'], $lines[0]);
         $byKey = [];
         foreach (array_slice($lines, 1) as $l) {
             $byKey[$l[0]] = array_combine($lines[0], $l);

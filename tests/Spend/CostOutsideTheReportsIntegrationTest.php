@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionReports;
 use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\ClickRollupSql;
+use Prosper202\Report\RollupDirty;
 use Tests\Attribution\Support\AttributionDatabase;
 use Tracking202\Report\RotatorBreakdown;
 
@@ -240,6 +241,30 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
                 self::assertEqualsWithDelta(array_sum($cost), array_sum(array_column($full['rows'], 'cost')), 1e-5, $dimension);
             }
         }
+    }
+
+    /** The spend ledger's cost and the revenue apart by currency are one row's, from the rollup and in full. */
+    public function testAttributionCostsARowCreditedInAnotherCurrency(): void
+    {
+        [$from, $to] = array_map('intval', array_values($this->window()));
+        $this->conn->transaction(function (): void {
+            RollupDirty::conversionCurrencies($this->conn, 1, [$this->hour + 700]);
+            self::fixture("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE click_id = 5");
+        });
+        $this->work();
+        $this->bill();
+        $rolled = new AttributionReports($this->conn);
+        $answer = $rolled->breakdownAll(1, null, null, $this->defaultModelId(), 'campaign', $from, $to);
+
+        self::assertGreaterThan(0, $rolled->lastServedHours());
+        self::assertSame($answer, (new AttributionReports($this->conn, false))->breakdownAll(1, null, null, $this->defaultModelId(), 'campaign', $from, $to));
+        self::assertSame(self::BILLED, self::costs(array_column($answer['rows'], 'cost', 'key')));
+        $rows = array_column($answer['rows'], null, 'key');
+        self::assertSame(['40.00000', '0.00000'], [$rows['1']['attributed_revenue'], $rows['2']['attributed_revenue']]);
+        self::assertArrayNotHasKey('other_currencies', $rows['1']);
+        self::assertSame([['currency' => 'EUR', 'attributed_conversions' => '1.00000000', 'attributed_revenue' => '12.00000']], $rows['2']['other_currencies']);
+        self::assertNull($rows['2']['roi']);
+        self::assertSame('USD', $rolled->spendLedger('UTC')['currency']);
     }
 
     public function testLtvSpendIsTheCampaignReportsCost(): void

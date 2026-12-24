@@ -46,8 +46,6 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
      * anyway or counts its visits on purpose]. The count is held exactly.
      */
     private const COUNTS_EVERY_VISIT = [
-        '202-config/Attribution/AttributionReports.php::creditsBy' => [1, 'isLatest(\'c\') is held in $latest and'
-            . ' interpolated after AND.'],
         '202-config/Attribution/AttributionReports.php::assistsBy' => [1, 'isLatest(\'c\') is held in $latest and'
             . ' interpolated after AND.'],
         '202-config/Attribution/AttributionRollup.php::buildHours' => [4, 'Each of the four holds isLatest(\'c\') in'

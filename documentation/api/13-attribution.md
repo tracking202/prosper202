@@ -121,7 +121,7 @@ GET /attribution/reports/breakdown?group_by=campaign&model_id=3&compare_model_id
 | `period` | last 30 days | `today`, `yesterday`, `last7`, `last14`, `last30`, `last90`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` — the reports' periods ([Reports › Periods](11-reports.md#periods)): calendar ones start at the account's midnight; `alltime` is from the first click |
 | `time_from`, `time_to` | | Unix seconds, a date (`2026-10-01`, in the account's timezone; `time_to` runs through its last second) or a time with its offset; `time_from=0` is all time; exclusive with `period` |
 | `limit` | 100 | 1–1000 |
-| `offset` | 0 | Rows to skip. Rows keep the report's order (attributed revenue, highest first, then `key`) and `meta.groups` is how many there are, so a larger `offset` reads the rows past the first `limit` |
+| `offset` | 0 | Rows to skip. Rows keep the report's order (attributed revenue in the account's currency, highest first, then `key`) and `meta.groups` is how many there are, so a larger `offset` reads the rows past the first `limit` |
 | `keys` | | Only these rows: 1–1000 row keys as `data[].key` returns them, comma-separated. Rows keep the report's order, `meta.groups` counts the matches and `totals` still cover the whole report. Every request computes the whole report, so asking for a few rows by key is one computation where paging is one per page |
 | `cohort` | `conversion` | `conversion`: the conversions made in the range, credited to clicks of any age. `click`: the credit and assists that land on clicks made in the range, whenever they converted (see below) |
 
@@ -137,8 +137,21 @@ credited range is the conversions' `conv_time`; the cost range is the clicks'
 billed where the [spend ledger](11-reports.md#cost-from-the-spend-ledger) has
 its ad and hour, its CPC otherwise. The answer then carries `spend_ledger`, as
 a report does, and `cost` is read from the clicks rather than the report
-rollup. Bot clicks are left out of `clicks` and `cost`. `totals.attributed_revenue` is the counted value of the
-conversions in range, the same under every model. A re-clicked click is
+rollup. Bot clicks are left out of `clicks` and `cost`.
+`totals.attributed_revenue` is the counted value of the conversions in range,
+the same under every model.
+
+`attributed_revenue`, `cost` and `roi` are in the row's `currency`, the
+account's. What a row was credited in another currency is not added to it: it
+is listed in `other_currencies` (`currency`, `attributed_conversions`,
+`attributed_revenue`; `compare_other_currencies` under the comparison model),
+which a row in one currency does not have, and the totals list theirs the
+same way. `attributed_conversions` counts every conversion, and `roi` is
+`null` where another currency's amount is part of what the row earned, since
+nothing converts it. Rows are ordered by the revenue in the account's
+currency.
+
+A re-clicked click is
 read at its latest visit: its click and cost count once, at that visit's
 time and in its dimension (the cost is its first visit's, which it keeps),
 and the credit and assists that land on it fall in that dimension too; before
@@ -186,7 +199,10 @@ reading, retrying and deleting exports needs `view_attribution_reports`.
 
 The CSV's columns are the breakdown row's: `key, name, clicks, cost,
 attributed_conversions, attributed_revenue, roi, assisted_conversions` (and
-`compare_attributed_conversions, compare_attributed_revenue, compare_roi`).
+`compare_attributed_conversions, compare_attributed_revenue, compare_roi`),
+then `currency`. A row that earned in another currency is followed by a line
+for it, with its `key` and `name`, that currency (`not recorded` when the
+conversions recorded none) and the revenue in it; its other cells are empty.
 `cost` is what the breakdown answers when the export is built, billed spend
 included. Money and credit are exact decimals. A text cell starting with `=`, `+`, `-`
 or `@` gets a leading apostrophe, because keywords and c1–c4 come from click

@@ -209,7 +209,7 @@ info:
     | `upstream_unavailable` | 502, 503 | A service this install had to ask (an ad platform) failed |
     | `sync_remote_failed` | 502 | Sync: the remote install did not answer usably |
     | `service_unavailable` | 503 | The API cannot serve requests right now |
-    | `upgrade_pending` | 503 | The database is behind the code: run the upgrade |
+    | `upgrade_pending` | 503 | The database is behind the code, or an earlier build of this version set it up: run the upgrade |
   contact:
     name: Prosper202
   license:
@@ -630,7 +630,7 @@ paths:
       description: |
         The Administration page's tiles and its System and PHP limits panels:
         the code and database versions (`database_upgrade_needed` when they differ
-        or receipt storage requires repair through `202-config/upgrade.php`), PHP and MySQL
+        or an earlier build of this version set the database up; `202-config/upgrade.php` finishes it), PHP and MySQL
         versions, memcache (installed, and whether its server answers), the
         PHP limits, clicks recorded to date, database size, when the cron job
         last ran, the DataEngine's progress, the caller's keyword
@@ -663,7 +663,7 @@ paths:
                         description: The database's (202_version)
                       database_upgrade_needed:
                         type: boolean
-                        description: The schema version differs from the code version or provider payment receipt storage needs repair
+                        description: The schema version differs from the code version, or an earlier build of that version set the database up
                       php_version:
                         type: string
                       mysql_version:
@@ -12871,7 +12871,7 @@ paths:
         - name: offset
           in: query
           description: >-
-            Rows to skip in the report's order (attributed revenue, then key), to read past
+            Rows to skip in the report's order (attributed revenue in the account's currency, then key), to read past
             the first `limit` rows. A whole number written without leading zeros; an offset
             past the end returns `data: []`. Page while offset + rows < meta.groups.
           schema:
@@ -12905,7 +12905,7 @@ paths:
             type: string
       responses:
         "200":
-          description: One row per dimension value, sorted by attributed revenue
+          description: One row per dimension value, sorted by attributed revenue in the account's currency
           content:
             application/json:
               schema:
@@ -13155,7 +13155,9 @@ paths:
         The file the runner wrote: key, name, clicks, cost,
         attributed_conversions, attributed_revenue, roi, assisted_conversions,
         and compare_attributed_conversions, compare_attributed_revenue,
-        compare_roi with a comparison model. Money and credit are exact
+        compare_roi with a comparison model, then currency. A row that earned
+        in another currency is followed by a line for it with key, name, that
+        currency and the revenue in it, the other cells empty. Money and credit are exact
         decimals; a text cell starting with =, +, - or @ is prefixed with an
         apostrophe so a spreadsheet does not run it.
       operationId: downloadAttributionExport
@@ -35529,14 +35531,14 @@ components:
           description: Sum of the dimension's own click costs in range.
         attributed_conversions:
           type: string
-          description: Sum of credit (8 decimal places).
+          description: Sum of credit (8 decimal places), whatever currency the conversions were in.
         attributed_revenue:
           type: string
-          description: Sum of credited revenue (5 decimal places).
+          description: Sum of the credited revenue in the account's currency (5 decimal places).
         roi:
           type: number
           nullable: true
-          description: "Percentage, (attributed_revenue - cost) / cost × 100; null without cost"
+          description: "Percentage, (attributed_revenue - cost) / cost × 100; null without cost, and when the row earned an amount in another currency, which nothing converts"
         assisted_conversions:
           type: integer
           description: Conversions whose journey had a touch here before the converting click
@@ -35550,6 +35552,35 @@ components:
           type: number
           nullable: true
           description: "With compare_model_id only: the ROI under that model"
+        currency:
+          type: string
+          description: The account's currency, which cost, attributed_revenue and compare_attributed_revenue are in.
+        other_currencies:
+          type: array
+          description: What the row earned in other currencies. Absent when it earned in one.
+          items:
+            $ref: "#/components/schemas/AttributionOtherCurrency"
+        compare_other_currencies:
+          type: array
+          description: The same under the comparison model.
+          items:
+            $ref: "#/components/schemas/AttributionOtherCurrency"
+
+    AttributionOtherCurrency:
+      type: object
+      description: >-
+        Credited revenue the ledger recorded in a currency other than the
+        account's. The revenue beside it leaves it out; the conversions
+        beside it count it.
+      properties:
+        currency:
+          type: string
+          nullable: true
+          description: The currency the conversions recorded; null when they recorded none.
+        attributed_conversions:
+          type: string
+        attributed_revenue:
+          type: string
 
     AttributionBreakdownResponse:
       type: object
@@ -35575,6 +35606,16 @@ components:
               type: string
             compare_attributed_revenue:
               type: string
+            currency:
+              type: string
+            other_currencies:
+              type: array
+              items:
+                $ref: "#/components/schemas/AttributionOtherCurrency"
+            compare_other_currencies:
+              type: array
+              items:
+                $ref: "#/components/schemas/AttributionOtherCurrency"
         meta:
           type: object
           properties:
@@ -35780,6 +35821,10 @@ components:
                 description: The conversion's own recorded amount, before reversals.
               counted:
                 type: boolean
+              currency:
+                type: string
+                nullable: true
+                description: The currency both amounts are in; null when none was recorded.
               campaign_name:
                 type: string
                 nullable: true
@@ -35805,6 +35850,10 @@ components:
         counted:
           type: boolean
           description: false when the conversion counts for nothing - not payable, superseded, deleted, itself a reversal, or reversed in full.
+        currency:
+          type: string
+          nullable: true
+          description: The currency the amounts and every credit's revenue are in; null when none was recorded.
         conv_time:
           type: integer
           description: Unix seconds

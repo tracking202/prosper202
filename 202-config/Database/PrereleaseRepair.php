@@ -64,6 +64,7 @@ final class PrereleaseRepair
         'SettlementSchema::repair' => 1,
         'NotificationSchema::repair' => 1,
         'IngestionTime::repair' => 1,
+        'RollupCurrencySchema::repair' => 1,
         'ProviderReceiptSchema::repair' => 1,
         'SavedPostbackSchema::repair' => 1,
     ];

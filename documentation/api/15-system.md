@@ -249,7 +249,7 @@ Not available here, because the page asks a remote Prosper202 service for it:
 ```
 
 `version` is the code's version and `schema_version` is the database's version from `202_version`.
-`database_upgrade_needed` is true when the versions differ or the payment receipt schema needs repair.
+`database_upgrade_needed` is true when the versions differ, or when an earlier build of this version set the database up (`202-config/upgrade.php` finishes it).
 Open `202-config/upgrade.php` while signed in to run the upgrade. `memcache.running` is whether the server named
 by `$mchost` answers. `dataengine.minutes_left` counts one task a minute, as
 the page does. `keyword_preference` is the caller's.

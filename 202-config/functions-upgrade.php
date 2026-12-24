@@ -2285,6 +2285,9 @@ class UPGRADE
                     $laddered = \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered) {
+                    $laddered = \Prosper202\Attribution\RollupCurrencySchema::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
                     $laddered = \Prosper202\PaymentNotification\ProviderReceiptSchema::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered) {
@@ -6435,6 +6438,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\EdgeTables::edgeConfigChanges(),
                 // late_from: the clicks an edge sent late, for fraud scoring.
                 \Prosper202\Database\Tables\UserTables::ipqsProgress(),
+                // The report rollup's sum for each currency; its place in the
+                // key is RollupCurrencySchema::repair()'s, after the ladder.
+                \Prosper202\Database\Tables\AttributionTables::attributionRollup(),
+                \Prosper202\Database\Tables\AttributionTables::attributionRollupState(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // device_name, on the keys apps sign in for (AppSignIn).

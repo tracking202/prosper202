@@ -247,7 +247,7 @@ final class AttributionReportsIntegrationTest extends TestCase
         self::assertSame('1.00000000', $rows['1']['attributed_conversions']);
         self::assertSame(2300.0, $rows['1']['roi'], '(12 - 0.50) / 0.50, revenue and cost of the same click');
         self::assertSame(1, $rows['1']['assisted_conversions'], 'click 1 assisted A');
-        self::assertSame(['conversions' => 1, 'attributed_conversions' => '1.00000000', 'attributed_revenue' => '12.00000'], $click['totals']);
+        self::assertSame(['conversions' => 1, 'attributed_conversions' => '1.00000000', 'attributed_revenue' => '12.00000', 'currency' => 'USD'], $click['totals']);
         $last = self::byKey($read('click', $from, $to, $this->defaultModelId())['data']);
         self::assertSame('0.00000', $last['1']['attributed_revenue'], 'last touch credits click 3, outside the range');
 

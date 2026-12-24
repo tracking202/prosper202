@@ -394,13 +394,15 @@ final class ClickCurrencies
 
     /**
      * $sql, a derived table of $columns columns with a GROUP BY, for a join
-     * by its key. MariaDB may fill such a table again for every row it is
-     * joined to (split_materialized), which on 200,000 clicks took minutes; a
-     * second SELECT, here an empty one, has it built whole and once.
+     * by its key, a click's id in the first. MariaDB may fill such a table
+     * again for every row it is joined to (split_materialized), which on
+     * 200,000 clicks took minutes; a second SELECT, here an empty one, has it
+     * built whole and once. Its first column has the id's type: beside a
+     * plain NULL MariaDB makes it a decimal.
      */
     public static function builtOnce(string $sql, int $columns): string
     {
-        return $sql . ' UNION ALL SELECT ' . implode(', ', array_fill(0, $columns, 'NULL')) . ' FROM DUAL WHERE 1 = 0';
+        return $sql . ' UNION ALL SELECT CAST(NULL AS UNSIGNED)' . str_repeat(', NULL', $columns - 1) . ' FROM DUAL WHERE 1 = 0';
     }
 
     /**
