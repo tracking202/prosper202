@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Conversion\FacebookPixelId;
-use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\RequestSignals;
 use Prosper202\Setup\FacebookPixelAssistantSettings;
@@ -241,15 +242,15 @@ final class FacebookPixelAssistantScript
 
         $since = (intdiv($now, 3600) - self::EPV_DAYS * 24) * 3600;
         $read = static fn (): string => $conn->atOneMoment(static function () use ($conn, $userId, $ppcAccountId, $since, $currency): string {
-            $others = ClickCurrencies::forReport($conn, $userId, $currency, $since, null);
+            [$elsewhere, $types, $values] = self::earnedInAnother($conn, $userId, $currency, $since);
             $stmt = $conn->prepareRead(
-                'SELECT SUM(de.income) AS income, SUM(de.click_out) AS click_out' . $others?->columns() . '
-                   FROM 202_dataengine de ' . ($others->join ?? '') . '
-                  WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?'
+                "SELECT SUM(de.income) AS income, SUM(de.click_out) AS click_out, SUM($elsewhere) AS elsewhere
+                   FROM 202_dataengine de
+                  WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?"
             );
-            $conn->bind($stmt, ($others->types ?? '') . 'iii', [...($others->binds ?? []), $userId, $since, $ppcAccountId]);
+            $conn->bind($stmt, $types . 'iii', [...$values, $userId, $since, $ppcAccountId]);
             $row = $conn->fetchOne($stmt) ?? [];
-            if (ClickCurrencies::hasMoney(ClickCurrencies::others($row))) {
+            if (self::number($row['elsewhere'] ?? null) > 0) {
                 return '0.00';
             }
             $out = is_numeric($row['click_out'] ?? null) ? (float) $row['click_out'] : 0.0;
@@ -263,6 +264,67 @@ final class FacebookPixelAssistantScript
         }
 
         return ['value' => (float) $epv, 'currency' => $currency];
+    }
+
+    /**
+     * SQL that is 1 for a click (`de`) with money in another currency than
+     * $currency, by the rules a report splits its income by (ClickCurrencies,
+     * CarriedValues), with its bind types and values. The path has no room for
+     * a report's own reads: this asks, inside the week's one sum, for the
+     * ledger rows of each click that has income.
+     *
+     * @return array{0: string, 1: string, 2: list<int|string>}
+     */
+    private static function earnedInAnother(Connection $conn, int $userId, string $currency, int $since): array
+    {
+        // Before the upgrade adds the column every amount is the account's.
+        if (!RowCurrency::columnsPresent($conn)) {
+            return ['0', '', []];
+        }
+        $recorded = RowCurrency::recorded($conn, $userId);
+        $others = array_values(array_filter($recorded, static fn (string $stored): bool => RowCurrency::read($stored) !== $currency));
+        $any = [];
+        $types = '';
+        $values = [];
+        if ($others !== []) {
+            $in = implode(', ', array_fill(0, count($others), '?'));
+            $any[] = 'EXISTS (SELECT 1 FROM 202_conversion_logs cl WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id'
+                . " AND cl.currency IN ($in) AND " . LedgerReportSql::countedPredicate('cl') . ' GROUP BY cl.currency HAVING SUM(cl.click_payout) <> 0)';
+            // A value from before the ledger is in its newest pre_ledger row's.
+            $any[] = 'de.income <> 0 AND EXISTS (SELECT 1 FROM 202_conversion_logs p LEFT JOIN 202_conversion_logs n'
+                . " ON n.click_id = p.click_id AND n.user_id = p.user_id AND (n.superseded_reason IS NULL OR n.superseded_reason <> 'pre_ledger' OR n.conv_id > p.conv_id)"
+                . " WHERE p.click_id = de.click_id AND p.user_id = de.user_id AND p.superseded_reason = 'pre_ledger' AND p.currency IN ($in) AND n.conv_id IS NULL)";
+            $types = str_repeat('s', 2 * count($others));
+            $values = [...$others, ...$others];
+        }
+        // With no ledger row at all it is in the currency of the click's time, or in none known.
+        $times = [];
+        $spans = in_array(RowCurrency::UNKNOWN, $recorded, true)
+            ? [['from' => null, 'to' => null, 'currency' => RowCurrency::UNKNOWN]]
+            : RowCurrency::inForceDuring($conn, $userId, $since, null);
+        foreach ($spans as $span) {
+            if ($span['currency'] === $currency) {
+                continue;
+            }
+            $at = [];
+            foreach (['>=' => $span['from'], '<=' => $span['to']] as $sign => $time) {
+                if ($time !== null) {
+                    $at[] = "de.click_time $sign ?";
+                    $types .= 'i';
+                    $values[] = $time;
+                }
+            }
+            $times[] = $at === [] ? '1 = 1' : '(' . implode(' AND ', $at) . ')';
+        }
+        if ($times !== []) {
+            $any[] = 'de.income <> 0 AND (' . implode(' OR ', $times) . ')'
+                . ' AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs m WHERE m.click_id = de.click_id AND m.user_id = de.user_id)';
+        }
+        if ($any === []) {
+            return ['0', '', []];
+        }
+
+        return ['IF(de.leads = 0 AND de.income = 0, 0, ' . implode(' OR ', $any) . ')', $types, $values];
     }
 
     /** A column read as text ('' for NULL or anything but a scalar). */

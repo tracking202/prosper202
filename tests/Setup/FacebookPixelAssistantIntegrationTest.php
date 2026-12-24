@@ -9,6 +9,7 @@ use Prosper202\Click\FacebookPixelAssistantScript;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
 use Prosper202\Database\DataSeeder;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Setup\FacebookPixelAssistantSettings;
 use Tests\Api\V3\SetupScratchDatabase;
 
@@ -54,7 +55,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         foreach ([self::USER, self::OTHER] as $u) {
             self::$db->query("DELETE fb FROM 202_bot202_facebook_pixel_assistant fb JOIN 202_landing_pages lp ON lp.landing_page_id = fb.landing_page_id WHERE lp.user_id = $u");
             self::$db->query("DELETE p FROM 202_ppc_account_pixels p JOIN 202_ppc_accounts a ON a.ppc_account_id = p.ppc_account_id WHERE a.user_id = $u");
-            foreach (['202_clicks', '202_dataengine', '202_conversion_logs', '202_landing_pages', '202_aff_campaigns', '202_ppc_accounts', '202_ppc_networks', '202_users_pref'] as $table) {
+            foreach (['202_clicks', '202_dataengine', '202_conversion_logs', '202_landing_pages', '202_aff_campaigns', '202_ppc_accounts', '202_ppc_networks', '202_users_pref', '202_currency_changes'] as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
             }
         }
@@ -172,6 +173,137 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
             self::assertNotSame('', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4243, true), 'another click is not held back');
         } finally {
             self::exec('DELETE FROM 202_click_consent_refusals WHERE click_id = 4242');
+        }
+    }
+
+    /**
+     * Click 990001 of the source earned 10 beside 990000's 30 euros, eight
+     * outbound clicks in all: 5.00 a click where all of it is in euros.
+     *
+     * @return iterable<string, array{list<array<string, int|string|float|null>>, bool, 2?: array<string, int>}>
+     */
+    public static function earnings(): iterable
+    {
+        $usd = ['currency' => 'USD'];
+        $older = ['superseded_reason' => 'pre_ledger'];
+        yield 'a sale in dollars' => [[$usd], false];
+        yield 'a sale in euros' => [[[]], true];
+        yield 'dollars an upload in euros replaced' => [[$usd + ['superseded_reason' => 'replaced'], []], true];
+        yield 'dollars refunded in full beside a sale in euros' => [[[], $usd, $usd + ['reverses_conv_id' => 'last', 'click_payout' => -10]], true];
+        yield 'dollars refunded in part' => [[[], $usd, $usd + ['reverses_conv_id' => 'last', 'click_payout' => -4]], false];
+        yield 'dollars and as many pounds taken back' => [[[], $usd, ['currency' => 'GBP', 'click_payout' => -10]], false];
+        yield 'a value from before the ledger, in dollars' => [[$older + $usd], false];
+        yield 'the same, its newest row in euros' => [[$older + $usd, $older], true];
+        yield 'the same, carried into the ledger in euros' => [[$older + $usd, ['source' => 'legacy_baseline']], true];
+        yield 'dollars on a click made last month and again today' => [[$usd + ['click_time' => -30 * 86400]], false];
+        yield 'dollars on another source' => [[[], $usd + ['click_id' => 990005]], true];
+        yield 'dollars on a click made last month only' => [[[], $usd + ['click_id' => 990006, 'click_time' => -30 * 86400]], true];
+        yield 'no ledger row, the account in dollars at the click' => [[], false, ['changed' => -3600]];
+        yield 'no ledger row, the account in dollars until before it' => [[], true, ['changed' => -3 * 86400]];
+        yield 'a sale in euros before the account changed to them' => [[[]], true, ['changed' => -3600]];
+        yield 'no ledger row, and the ledger holds rows with no currency' => [[['click_id' => 990006, 'currency' => '', 'click_time' => -30 * 86400]], false];
+    }
+
+    /**
+     * @dataProvider earnings
+     * @param list<array<string, int|string|float|null>> $rows of the ledger; click_time from now
+     * @param array<string, int> $account `changed`: when it went from dollars to euros, from now
+     */
+    public function testTheValueIsLeftOutWhereAReportNamesAnotherCurrency(array $rows, bool $sent, array $account = []): void
+    {
+        $page = $this->ids['page mine'];
+        $source = $this->ids['account mine'];
+        $this->settings()->save(self::USER, $page, self::ON);
+        self::exec("INSERT INTO 202_ppc_account_pixels SET ppc_account_id = $source, pixel_type_id = 6, pixel_code = '123456789012345'");
+        $now = time();
+        foreach ([[990000, 0, $source, 30], [990001, -2 * 86400, $source, 10], [990005, 0, $source + 1, 10], [990006, -30 * 86400, $source, 10]] as [$click, $at, $of, $income]) {
+            self::exec('INSERT INTO 202_dataengine SET user_id = ' . self::USER . ", click_id = $click, click_time = " . ($now + $at)
+                . ", ppc_account_id = $of, landing_page_id = $page, payout = 0, leads = 1, income = $income, click_out = 4");
+        }
+        array_unshift($rows, ['click_id' => 990000, 'click_payout' => 30, 'click_time' => 0]);
+        $last = 0;
+        foreach ($rows as $n => $row) {
+            if (($row['reverses_conv_id'] ?? null) === 'last') {
+                $row['reverses_conv_id'] = $last;
+            }
+            $row['click_time'] = $now + ($row['click_time'] ?? -2 * 86400);
+            $row += ['user_id' => self::USER, 'click_id' => 990001, 'campaign_id' => 0, 'click_payout' => 10, 'conv_time' => $now, 'time_difference' => '',
+                'pixel_type' => 0, 'user_agent' => '', 'source' => 'postback', 'payable' => 1, 'currency' => 'EUR', 'dedupe_key' => "fbpa$n"];
+            $last = self::exec('INSERT INTO 202_conversion_logs SET ' . implode(', ', array_map(
+                static fn (string $column, int|string|float $value): string => "$column = '$value'",
+                array_keys($row),
+                $row
+            )));
+        }
+        self::exec('DELETE FROM 202_click_latest_visits WHERE click_id IN (990000, 990001, 990005, 990006)');
+        self::exec('INSERT INTO 202_click_latest_visits (click_id, click_time) VALUES (990001, ' . ($now - 2 * 86400) . ')');
+        if (isset($account['changed'])) {
+            self::exec('INSERT INTO 202_currency_changes SET user_id = ' . self::USER . ', changed_at = ' . ($now + $account['changed'])
+                . ", from_currency = 'USD', to_currency = 'EUR'");
+        }
+
+        try {
+            $conn = new Connection(self::$db);
+            $answer = FacebookPixelAssistantScript::forClick($conn, self::USER, $page, $source, 4242, true);
+            self::assertStringContainsString('"clickEvent":"AddToCart"', $answer);
+            self::assertSame($sent, str_contains($answer, '"value":5,"currency":"EUR"'), $answer);
+            self::assertSame($sent, str_contains($answer, '"value"'), $answer);
+
+            // A report of the source over the same week says the same.
+            $since = (intdiv($now, 3600) - FacebookPixelAssistantScript::EPV_DAYS * 24) * 3600;
+            $others = ClickCurrencies::forReport($conn, self::USER, 'EUR', $since, null);
+            $stmt = $conn->prepareRead('SELECT SUM(de.income) AS income' . $others?->columns() . ' FROM 202_dataengine de ' . ($others->join ?? '')
+                . ' WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?');
+            $conn->bind($stmt, ($others->types ?? '') . 'iii', [...($others->binds ?? []), self::USER, $since, $source]);
+            self::assertSame($sent, !ClickCurrencies::hasMoney(ClickCurrencies::others($conn->fetchOne($stmt) ?? [])), 'the report');
+        } finally {
+            self::exec('DELETE FROM 202_click_latest_visits WHERE click_id IN (990000, 990001, 990005, 990006)');
+        }
+    }
+
+    /** The value is worked out while a visitor waits: old sales in another currency are not read for it. */
+    public function testTheValueReadsNoSalesOfBeforeTheWeek(): void
+    {
+        $source = $this->ids['account mine'];
+        $now = time();
+        self::exec('INSERT INTO 202_dataengine SET user_id = ' . self::USER . ", click_id = 990000, click_time = $now, ppc_account_id = $source,"
+            . ' landing_page_id = 0, payout = 0, leads = 1, income = 30, click_out = 4');
+        $sale = static fn (int $click, int $at, string $currency): string => "($click, 0, 5, " . self::USER . ", $at, $at, '', 0, '', 'postback', 'old$click', '$currency')";
+        $insert = 'INSERT INTO 202_conversion_logs (click_id, campaign_id, click_payout, user_id, click_time, conv_time, time_difference, pixel_type, user_agent, source, dedupe_key, currency) VALUES ';
+        self::exec($insert . $sale(990000, $now, 'EUR'));
+        $value = new \ReflectionMethod(FacebookPixelAssistantScript::class, 'dynamicEpv');
+        $reads = static function () use ($value, $source, $now): int {
+            $conn = new Connection(self::$db);
+            $read = static fn (): int => array_sum(array_map(intval(...), array_column(
+                self::$db->query("SHOW SESSION STATUS LIKE 'Handler_read%'")->fetch_all(MYSQLI_ASSOC),
+                'Value'
+            )));
+            $before = $read();
+            self::assertSame(['value' => 7.5, 'currency' => 'EUR'], $value->invoke(null, $conn, self::USER, $source, null, $now));
+
+            return $read() - $before;
+        };
+        // Each on a click that came back a day later, still weeks ago.
+        $old = static function (int $from, int $sales) use ($insert, $sale, $now): void {
+            $clicks = range($from, $from + $sales - 1);
+            $at = $now - 40 * 86400;
+            self::exec($insert . implode(', ', array_map(static fn (int $click): string => $sale($click, $at, 'USD'), $clicks)));
+            self::exec('INSERT INTO 202_click_latest_visits (click_id, click_time) VALUES '
+                . implode(', ', array_map(static fn (int $click): string => "($click, " . ($at + 86400) . ')', $clicks)));
+            self::$db->query('ANALYZE TABLE 202_conversion_logs, 202_click_latest_visits')->fetch_all();
+        };
+        $forget = static fn (): int => self::exec('DELETE FROM 202_click_latest_visits WHERE click_id BETWEEN 991000 AND 991999');
+        $forget();
+        try {
+            $old(991000, 20);
+            $reads();
+            $few = $reads();
+            $old(991100, 600);
+            $reads();
+
+            self::assertLessThan($few + 60, $reads(), "with 20 old sales in dollars it read $few rows");
+        } finally {
+            $forget();
         }
     }
 

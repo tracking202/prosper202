@@ -75,10 +75,6 @@ final class RedirectPathTest extends TestCase
         'unbounded 202-config/Repository/Mysql/MysqlLocationRepository.php::findOrCreateRegion' => 1,
         // A source's last seven days, summed when the hour's answer is not in memcache.
         'unbounded 202-config/Click/FacebookPixelAssistantScript.php::dynamicEpv' => 1,
-        // And which of that week's income is in another currency, when the account's ledger holds one or its own changed since.
-        'unbounded 202-config/Conversion/Ledger/CarriedValues.php::among' => 3,
-        'unbounded 202-config/DataEngine/ClickCurrencies.php::forReport' => 1,
-        'unbounded 202-config/DataEngine/ClickCurrencies.php::keys' => 2,
         // Every click an address ever made, to find its last one within the day or the month.
         'unbounded 202-config/Click/LastClickFromAddress.php::find' => 1,
         // The same clicks, to see whether one of them refused tracking.
@@ -123,7 +119,6 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Click/PurLinkPageview.php::script' => [1, self::OWN],
         'calls a value 202-config/Consent/ConsentProof.php::script' => [1, self::OWN],
         'calls a value 202-config/Conversion/Ledger/MysqlConversionLedger.php::clickTransaction' => [1, self::OWN],
-        'calls a value 202-config/DataEngine/ClickCurrencies.php::columns' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::atOneMoment' => [3, self::OWN],
         'calls a value 202-config/Database/Connection.php::bind' => [1, 'mysqli_stmt::bind_param(), with the'
             . ' values by reference.'],
@@ -181,7 +176,6 @@ final class RedirectPathTest extends TestCase
             . ' account\'s currency was changed since the window began.'],
         'unbounded 202-config/Conversion/Ledger/RowCurrency.php::recorded' => [1, 'By the index it groups by, one'
             . ' entry of it for each currency the account has recorded.'],
-        'unbounded 202-config/DataEngine/ClickCurrencies.php::builtOnce' => [1, 'An empty row: it reads no table.'],
         'unbounded 202-config/Click/EdgeClickIdRefused.php::__construct' => [1, 'A sentence, not a statement.'],
 
         'unread 202-config/connect2.php::include' => [2, 'The operator\'s 202-config.php, and Composer\'s autoloader.'],
@@ -219,7 +213,7 @@ final class RedirectPathTest extends TestCase
         self::assertSame($weighed, $found, 'A listed place does this a different number of times than its entry'
             . ' weighs: one more is a new one, one gone comes off the list.');
         self::assertSame([], array_intersect_key(self::BREAKS_THE_RULE, self::DECIDED), 'a place breaks the rule or keeps it');
-        self::assertLessThanOrEqual(26, count(self::BREAKS_THE_RULE), 'what breaks the rule only shrinks');
+        self::assertLessThanOrEqual(23, count(self::BREAKS_THE_RULE), 'what breaks the rule only shrinks');
     }
 
     public function testTheGuideNamesWhatStillBreaksTheRule(): void
