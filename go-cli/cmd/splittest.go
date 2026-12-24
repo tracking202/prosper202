@@ -23,14 +23,17 @@ const splitTestLong = "For each version, the chance it really converts best and 
 	"chance it beats the control, and a sequential test that stays right however often the test is read;\n" +
 	"a sample ratio mismatch check (did traffic split as the weights say); how many more clicks and days\n" +
 	"would find the smallest difference worth finding; and, when the versions earned in one currency,\n" +
-	"revenue per click compared the same way. verdict.summary says it in one sentence. No call is made\n" +
+	"revenue per click compared the same way. verdict.summary says it in one sentence; profit says which\n" +
+	"version earns the most per visitor after its costs, where those are known, and send_to_winner whether\n" +
+	"every visitor can be sent to the winner (the send-to-winner command). No call is made\n" +
 	"before the test has run a week and has 30 conversions a version between them, and the summary of\n" +
 	"a held call quotes no chance.\n\n" +
 	"A version is the clicks that reached it in the window; a version with weight 0 is listed and not\n" +
 	"compared. A conversion is a click that kept a sale (one refunded in full does not count). Counts\n" +
 	"are real clicks (not filtered) unless --show says otherwise. Takes the window and the filters every\n" +
-	"report takes (all time when no window is given); a landing page's test counts from when its\n" +
-	"variants or weights were last set (counted_from).\n\n" +
+	"report takes (all time when no window is given); a test counts from when its split was\n" +
+	"last set (counted_from). A rotator rule last changed before 1.9.82 has no such time (split_set_at is\n" +
+	"null): pass --time-from with the day after its last change.\n\n" +
 	"--confidence is how sure a verdict must be (a percent, default 95); --mde the smallest difference\n" +
 	"worth finding (a percent of the control's rate, default 10); --control the version compared\n" +
 	"against (default the first)."
@@ -123,7 +126,7 @@ func newLandingPageSplitTestCmd(entity crudEntity) *cobra.Command {
 			}
 			data, err := c.Get("landing-pages/"+id+"/split-test", params)
 			if err != nil {
-				return landingPageTestNotFound(err, c, entity, id, "split-test")
+				return landingPageTestNotFound(err, c, entity, id, "split-test", "GET /landing-pages/{id}/split-test")
 			}
 			return render(data)
 		},
@@ -163,7 +166,7 @@ var rotatorSplitTestCmd = &cobra.Command{
 		}
 		data, err := c.Get("rotators/"+id+"/rules/"+rule+"/split-test", params)
 		if err != nil {
-			return rotatorTestNotFound(err, id, rule, "split-test")
+			return rotatorTestNotFound(err, id, rule, "GET /rotators/{id}/rules/{ruleId}/split-test")
 		}
 		return render(data)
 	},
@@ -171,7 +174,8 @@ var rotatorSplitTestCmd = &cobra.Command{
 
 // landingPageTestNotFound gives a 404 from a landing page's test endpoint
 // (split-test, price-test) its next step; any other error is returned as is.
-func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, command string) error {
+// route is what was asked for, named when the server has none.
+func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, command, route string) error {
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		return err
@@ -185,22 +189,24 @@ func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, co
 		}
 		return withHint(err, "No landing page %s on this account; `p202 landing-page list` shows the ids.", id)
 	}
-	return withHint(err, "This server has no GET /landing-pages/{id}/%s; upgrade it to read it.", command)
+	return withHint(err, "This server has no %s; upgrade it.", route)
 }
 
 // rotatorTestNotFound is landingPageTestNotFound for a rotator rule's test.
-func rotatorTestNotFound(err error, id, rule, command string) error {
+func rotatorTestNotFound(err error, id, rule, route string) error {
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		return err
 	}
 	switch msg := strings.ToLower(apiErr.Message); {
+	case strings.Contains(msg, "rotator not found"):
+		return withHint(err, "No rotator %s on this account; `p202 rotator list` shows the ids.", id)
 	case strings.Contains(msg, "destination"):
 		return withHint(err, "Give the rule a second destination with a weight (`p202 rotator rule-update %s %s`) to split-test it.", id, rule)
 	case strings.Contains(msg, "rule not found"):
 		return withHint(err, "No rule %s on rotator %s of this account; `p202 rotator get %s` lists its rules.", rule, id, id)
 	}
-	return withHint(err, "This server has no GET /rotators/{id}/rules/{ruleId}/%s; upgrade it to read it.", command)
+	return withHint(err, "This server has no %s; upgrade it.", route)
 }
 
 func init() {

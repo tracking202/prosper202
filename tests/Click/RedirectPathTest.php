@@ -123,6 +123,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Database/Connection.php::bind' => [1, 'mysqli_stmt::bind_param(), with the'
             . ' values by reference.'],
         'calls a value 202-config/Database/Connection.php::number' => [1, self::OWN],
+        'calls a value 202-config/Database/Connection.php::runBeforeCommit' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::text' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::transaction' => [1, self::OWN],
         'calls a value 202-config/Database/ConnectionFactory.php::adoptPrimary' => [1, 'The DB class of the'

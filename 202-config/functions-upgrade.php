@@ -6315,6 +6315,11 @@ class UPGRADE
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                // When a rule's split was last set, and an account's rules, their criteria and destinations by index.
+                \Prosper202\Database\Tables\RotatorTables::rotators(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRules(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesCriteria(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesRedirects(),
                 \Prosper202\Database\Tables\GoalTables::goalEvents(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),

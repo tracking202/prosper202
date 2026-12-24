@@ -353,6 +353,46 @@ final class LandingPageSplitTest
         $this->conn->executeUpdate($stmt);
     }
 
+    /**
+     * Show every visitor of a page one of its variants: its weight becomes
+     * $weight and the others' 0. No variant is removed, so setting the
+     * weights again undoes it. $check is handed the test as the locks found
+     * it and when its variants were set, and throws to refuse. False when
+     * the user has no such page, test or variant.
+     *
+     * @param callable(Test, ?int): void $check
+     */
+    public function sendAllTo(int $userId, int $landingPageId, string $name, int $weight, callable $check): bool
+    {
+        return $this->conn->transaction(function () use ($userId, $landingPageId, $name, $weight, $check): bool {
+            // The page's row, as save() takes it, so a save waits for this and this for a save.
+            $stmt = $this->conn->prepareWrite(
+                'SELECT landing_page_id FROM 202_landing_pages
+                  WHERE landing_page_id = ? AND user_id = ? AND landing_page_deleted = 0 FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'ii', [$landingPageId, $userId]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return false;
+            }
+            $test = $this->load($userId, $landingPageId);
+            if ($test === null) {
+                return false;
+            }
+            $check($test, $this->variantsSetAt($userId, $landingPageId));
+            $found = false;
+            foreach ($test['variants'] as $i => $variant) {
+                $wins = strcasecmp($variant['name'], $name) === 0;
+                $found = $found || $wins;
+                $test['variants'][$i]['weight'] = $wins ? $weight : 0;
+            }
+            if ($found) {
+                $this->save($userId, $landingPageId, $test);
+            }
+
+            return $found;
+        });
+    }
+
     /** A line as an error message shows it: at most 40 characters, valid UTF-8. */
     private static function shown(string $line): string
     {

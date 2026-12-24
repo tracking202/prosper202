@@ -86,6 +86,7 @@ func TestPriceTestNotFoundSaysWhatToDo(t *testing.T) {
 		{[]string{"landing-page", "price-test", "12"}, "Landing page 12 has no split test. Set one up under Setup › Landing Pages (Split test).", "Setup > Landing Pages"},
 		{[]string{"rotator", "price-test", "3", "7"}, "Rule 7 sends every visitor to one destination: a rule split-tests when it has two destinations or more.", "second destination"},
 		{[]string{"rotator", "price-test", "3", "8"}, "Rotator rule not found", "p202 rotator get 3"},
+		{[]string{"rotator", "price-test", "3", "8"}, "Rotator not found", "p202 rotator list"},
 		{[]string{"rotator", "price-test", "3", "9"}, "Not found", "/price-test; upgrade it"},
 	} {
 		depthServer(t, func(string, url.Values) (int, string) {

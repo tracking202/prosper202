@@ -6,6 +6,7 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Auth;
 use Api\V3\AuthException;
+use Api\V3\HttpException;
 use Api\V3\InsufficientScopeException;
 use Api\V3\RequestContext;
 use Api\V3\Exception\ConflictException;
@@ -489,7 +490,7 @@ final class StagedChangesController
             $this->store->updateStagedChange($ownerId, $changeId, function (array $current) use ($e): array {
                 $current['status'] = self::STATUS_APPLY_INTERRUPTED;
                 $current['interrupted_at'] = gmdate('c');
-                $current['last_error'] = $e->getMessage();
+                $current['last_error'] = HttpException::forRecord($e);
                 return $current;
             });
             throw $e;
@@ -499,7 +500,7 @@ final class StagedChangesController
             // discarded.
             $this->store->updateStagedChange($ownerId, $changeId, function (array $current) use ($e): array {
                 $current['status'] = self::STATUS_STAGED;
-                $current['last_error'] = $e->getMessage();
+                $current['last_error'] = HttpException::forRecord($e);
                 return $current;
             });
             throw $e;

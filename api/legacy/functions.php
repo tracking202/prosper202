@@ -174,15 +174,16 @@ function reportDimensionJoin(string $type): string
  * answered as the API's error envelope rather than an HTML error page, under
  * the status the envelope names, which a client reads before the body. While
  * the database's schema is not this code's version (the files deployed, the
- * upgrade not run) the answer is a 503 naming the upgrade.
+ * upgrade not run) the answer is a 503 naming the upgrade. $failure is what
+ * a transaction threw: its rollback has cleared the handle's own error.
  *
  * @return array{msg: string, error: true, status: int}
  */
-function legacy_api_database_error(mysqli $db): array
+function legacy_api_database_error(mysqli $db, ?\RuntimeException $failure = null): array
 {
     // Without the values the server's words repeat (the statements quote c1-c4).
-    error_log('Legacy report API: a report query failed: ' . $db->errno . ' '
-        . p202FailedQueryMessage($db->errno, $db->error));
+    [$errno, $error] = $failure === null ? [$db->errno, $db->error] : [(int) $failure->getCode(), $failure->getMessage()];
+    error_log('Legacy report API: a report query failed: ' . $errno . ' ' . p202FailedQueryMessage($errno, $error));
     require_once dirname(__DIR__, 2) . '/202-config/version.php';
     $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, PROSPER202_VERSION);
     $status = $pending !== null ? 503 : 500;

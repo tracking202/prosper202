@@ -1678,6 +1678,19 @@ try {
             $split = \Api\V3\Controllers\SplitTestsController::class;
             return $campaignFigures($split::asSeenBy($crud($split)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
         });
+        // Send everyone to the version that won (SplitTestWinnerController):
+        // a write of the setup, decided on report data, so it asks for both.
+        $router->group('', function (Router $r) use ($crud, $auth, $db, $payload, $queryParams) {
+            $winner = \Api\V3\Controllers\SplitTestWinnerController::class;
+            $r->post('/landing-pages/{id}/split-test/winner', function ($ctx) use ($crud, $winner, $auth, $db, $payload, $queryParams) {
+                $auth->requireScope('reports:read');
+                return $crud($winner)->landingPage(PathId::of($ctx), $payload, writeDryRunRequested($queryParams), $auth->hasPermission($db, 'access_to_campaign_data'));
+            });
+            $r->post('/rotators/{id}/rules/{ruleId}/split-test/winner', function ($ctx) use ($crud, $winner, $auth, $db, $payload, $queryParams) {
+                $auth->requireScope('reports:read');
+                return $crud($winner)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $payload, writeDryRunRequested($queryParams), $auth->hasPermission($db, 'access_to_campaign_data'));
+            });
+        }, [$setupSection]);
         // The same test read as a price test (PriceTestsController): which
         // price earns the most per visitor once refunds and the cost of a
         // sale are taken off, how sure that is, and by segment.
@@ -2320,7 +2333,7 @@ try {
                 'learning'      => '/learning[/refresh|/hold|/release]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|offer-tests|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
-                'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
+                'split_tests'   => '/landing-pages/{id}/{split-test[/winner]|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test[/winner]|test-plan}',
                 'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
@@ -2547,6 +2560,8 @@ try {
     $writePreviewRouter->post('/system/retention/delete-before', $writePreview);
     $writePreviewRouter->post('/destinations/{id}/google-ads/geo-bids', $writePreview);
     $writePreviewRouter->put('/rotators/{id}/rules', $writePreview);
+    $writePreviewRouter->post('/rotators/{id}/rules/{ruleId}/split-test/winner', $writePreview);
+    $writePreviewRouter->post('/landing-pages/{id}/split-test/winner', $writePreview);
     $writePreviewRouter->group('/ad-connections/{id}', function (Router $r) use ($writePreview) {
         $r->post('/campaigns/{objectId}/pause', $writePreview);
         $r->post('/campaigns/{objectId}/activate', $writePreview);
@@ -2618,7 +2633,9 @@ try {
         $r->put('/{id}/rules', $stageable);
         $r->put('/{id}/rules/{ruleId}', $stageable);
         $r->delete('/{id}/rules/{ruleId}', $stageable);
+        $r->post('/{id}/rules/{ruleId}/split-test/winner', $stageable);
     });
+    $stageableRouter->post('/landing-pages/{id}/split-test/winner', $stageable);
     $stageableRouter->group('/attribution/models', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->put('/{id}', $stageable);
@@ -3071,6 +3088,17 @@ try {
                 $stagePreview = null;
                 $answeredPayload = $sentPayload;
             }
+        }
+        if ($method === 'POST' && preg_match('#^/(?:landing-pages/([^/]+)|rotators/([^/]+)/rules/([^/]+))/split-test/winner$#', $path) === 1) {
+            // Who approves it sees which version gets everyone, and each weight before and after. It is read as
+            // the write reads it, so what the write would refuse now is refused here, and no proposal is recorded.
+            $auth->requireScope('reports:read');
+            $winner = new \Api\V3\Controllers\SplitTestWinnerController($db, $userId);
+            $figures = $auth->hasPermission($db, 'access_to_campaign_data');
+            $ids = $match['pathParams'];
+            $stagePreview = (isset($ids['ruleId'])
+                ? $winner->rotatorRule(PathId::of($ids), PathId::of($ids, 'ruleId'), $payload, true, $figures)
+                : $winner->landingPage(PathId::of($ids), $payload, true, $figures))['data'];
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.

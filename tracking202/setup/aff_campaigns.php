@@ -271,7 +271,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 			$aff_campaign_sql .= "WHERE `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
                 . " AND `user_id`='" . $mysql['user_id'] . "'";
 		}
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+		if ($editing == true) {
+			try {
+				$saveConn = new \Prosper202\Database\Connection($db);
+				\Prosper202\Rotator\RuleSplitTime::withAddressWrite($saveConn, (int) $mysql['user_id'], \Prosper202\Rotator\RuleSplitTime::CAMPAIGN, [(int) $mysql['aff_campaign_id']],
+					static function () use ($db, $aff_campaign_sql): void {
+						if ($db->query($aff_campaign_sql) === false) {
+							throw new \Prosper202\Database\Exceptions\QueryException($db->error . ' [errno ' . $db->errno . ']', $db->errno);
+						}
+					});
+			} catch (\RuntimeException $saveFailure) {
+				record_mysql_error($db, $aff_campaign_sql, $saveFailure->getMessage());
+			}
+		} else {
+			$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+		}
 		$add_success = true;
 
         // A campaign paid in another currency: the rate its postbacks'

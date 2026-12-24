@@ -27,6 +27,9 @@ final class StagedChangeRecord
     /** The dry runs that say what would change; every other route's record is read with a GET. */
     private const DRY_RUN_PATHS = '#^/ad-connections/[^/]+/(campaigns|ad-groups|ads)/[^/]+/(pause|activate|template|event-settings)$#D';
 
+    /** The dry run of these names the split test, and each version's weight before and after. */
+    private const WINNER_PATHS = '#^/(landing-pages/[^/]+|rotators/[^/]+/rules/[^/]+)/split-test/winner$#D';
+
     /** @var array<string, ?string> */
     private array $names = [];
 
@@ -70,6 +73,17 @@ final class StagedChangeRecord
                 $preview = ($this->read)($method, $path, $payload, 'dry_run');
                 if (is_array($preview)) {
                     return self::answer('read', $preview['record'] ?? null, null, is_array($preview['change'] ?? null) ? $preview['change'] : []);
+                }
+            }
+            if ($method === 'POST' && preg_match(self::WINNER_PATHS, $path) === 1) {
+                $preview = ($this->read)($method, $path, $payload, 'dry_run');
+                if (is_array($preview)) {
+                    $weights = static fn (string $side): string => implode(', ', array_map(
+                        static fn (array $version): string => $version['name'] . ' ' . $version[$side],
+                        $preview['weights']
+                    ));
+
+                    return self::answer('read', $preview['test'], $preview['message'], ['weights' => ['from' => $weights('from'), 'to' => $weights('to')]]);
                 }
             }
             if ($words['read'] === null) {

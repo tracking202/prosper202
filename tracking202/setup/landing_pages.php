@@ -223,9 +223,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							return [0, $refusal];
 						}
 					}
-					$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
-					$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
-					$saveConn->executeUpdate($stmt);
+					\Prosper202\Rotator\RuleSplitTime::withAddressWrite($saveConn, $saveUserId, \Prosper202\Rotator\RuleSplitTime::PAGE, [(int) $postedPageId],
+						static function () use ($saveConn, $saveSet, $saveTypes, $saveValues, $postedPageId, $saveUserId): void {
+							$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
+							$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
+							$saveConn->executeUpdate($stmt);
+						});
 					$splitStore->save($saveUserId, (int) $postedPageId, $splitTest);
 					$aiStepStore->save($saveUserId, (int) $postedPageId, $aiStep);
 
@@ -418,6 +421,7 @@ if ($delete_success == true) {
 }
 
 require_once __DIR__ . '/_includes/setup_ui.php';
+require_once __DIR__ . '/_includes/split_test_ui.php';
 
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/landing_pages.php';
@@ -623,6 +627,7 @@ echo p202_setup_query_flashes([
 	'saved' => 'Landing page saved.',
 	'deleted' => 'Landing page removed. Clicks already tracked keep their history.',
 ], $_GET);
+echo p202_split_winner_flash();
 if (isset($_GET['https']) && (string) $_GET['https'] === '1') {
 	echo p202_flash('info', 'The URL was typed without http:// or https://, so it was saved with https://. If the page is served over plain http, edit it and write http://.');
 }
@@ -761,20 +766,17 @@ if ($error) {
 								$splitPct = static fn (?float $x, int $p = 1): string => $x === null ? '–' : number_format($x * 100, $p) . '%';
 							?>
 								<h3 class="h6 mt-4 mb-2" id="split-results">Results so far</h3>
-								<?php if ($splitAnalysis !== null) { ?>
-									<p class="mb-2"><?php echo p202_setup_e($splitAnalysis['verdict']['summary']); ?></p>
-								<?php } else { ?>
-									<p class="mb-2"><?php echo p202_setup_e(implode(' ', $splitResults['problems'])); ?></p>
-								<?php } ?>
+								<?php echo p202_split_lines($splitResults), p202_split_winner_button($splitResults, 'split-winner-form'); ?>
 								<div class="p202-table-wrap">
 									<table class="table p202-table" aria-describedby="split-results">
-										<thead><tr><th>Variant</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<thead><tr><th>Variant</th><th class="num">Profit per visitor</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
 										<tbody>
 											<?php foreach ($splitResults['versions'] as $splitVersion) {
 												$splitRow = $splitRows[$splitVersion['name']] ?? null;
 											?>
 												<tr>
 													<td><?php echo p202_setup_e($splitVersion['name']); ?></td>
+													<td class="num"><?php echo p202_split_profit($splitVersion, $splitResults['profit']['currency']); ?></td>
 													<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
@@ -786,7 +788,7 @@ if ($error) {
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
+								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count. Profit is what the clicks earned less what they cost, as your reports show both.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
@@ -909,6 +911,9 @@ if ($error) {
 						<button type="submit" class="btn btn-primary" id="addedLp"><?php echo $editing ? 'Save changes' : 'Add landing page'; ?></button>
 					</div>
 				</form>
+				<?php if ($splitResults !== null) {
+					echo p202_split_winner_form($splitResults, 'split-winner-form', $base . 'tracking202/setup/split_test_winner.php', $token, ['landing_page_id' => $editId]);
+				} ?>
 			</div>
 		</section>
 	</div>
