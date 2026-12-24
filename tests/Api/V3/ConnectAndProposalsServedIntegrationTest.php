@@ -12,7 +12,8 @@ use Prosper202\Database\DataSeeder;
  * Through api/v3/index.php itself, served by `php -S` over the scratch
  * database: a source past its budget of failed connect exchanges is answered
  * 429 with Retry-After before the exchange runs, and a proposal is discarded
- * only by the key that staged it or a key that may write its area. The rules
+ * only by the key that staged it or a key that may write its area. A staged
+ * clone makes the copy its preview showed, or none. The rules
  * have unit tests (AiConnectFailureBudgetTest, StagedChangesControllerTest);
  * this holds the router to delivering them.
  *
@@ -97,7 +98,8 @@ final class ConnectAndProposalsServedIntegrationTest extends TestCase
     {
         self::q('DELETE FROM 202_api_keys WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_user_role WHERE user_id = ' . self::USER);
-        self::q('DELETE FROM 202_aff_campaigns WHERE aff_campaign_id = ' . self::CAMPAIGN);
+        self::q('DELETE FROM 202_aff_campaigns WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_aff_networks WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
     }
@@ -117,7 +119,7 @@ final class ConnectAndProposalsServedIntegrationTest extends TestCase
             . " aff_campaign_name = 'served campaign', aff_campaign_url = 'https://offer.example/',"
             . ' aff_campaign_payout = 1, aff_campaign_foreign_payout = 0, aff_campaign_time = ' . time());
         $propose = (string) AiConnect::scopeFor('propose');
-        foreach (['a' => $propose, 'b' => $propose, 'w' => 'write'] as $name => $scope) {
+        foreach (['a' => $propose, 'b' => $propose, 'w' => 'write', 's' => 'campaigns:stage'] as $name => $scope) {
             $key = bin2hex(random_bytes(32));
             self::q('INSERT INTO 202_api_keys (user_id, api_key, scope, created_at) VALUES (' . self::USER . ', '
                 . self::str($key) . ', ' . self::str($scope) . ', ' . time() . ')');
@@ -203,5 +205,75 @@ final class ConnectAndProposalsServedIntegrationTest extends TestCase
         $third = self::stage();
         [$status, , $body] = self::request('POST', "/staged-changes/$third/apply", self::$keys['a']);
         self::assertSame(403, $status, 'a propose key applying its own proposal: ' . $body . $this->serverLog());
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} status and decoded body */
+    private function call(string $method, string $path, string $key, ?array $body = null): array
+    {
+        [$status, , $text] = self::request($method, $path, self::$keys[$key], $body === null ? null : (string) json_encode($body));
+        $decoded = json_decode($text, true);
+        self::assertIsArray($decoded, $text . $this->serverLog());
+
+        return [$status, $decoded];
+    }
+
+    private static function campaignCount(): int
+    {
+        return (int) self::$db->query('SELECT COUNT(*) FROM 202_aff_campaigns WHERE user_id = ' . self::USER)->fetch_row()[0];
+    }
+
+    private static function setPayout(string $payout): void
+    {
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_payout = $payout WHERE aff_campaign_id = " . self::CAMPAIGN);
+    }
+
+    /** 's' may not read campaigns: it stages without a preview, and its copy is pinned all the same. */
+    public function testAStagedCloneIsTheCopyItWasStagedAsOrNone(): void
+    {
+        self::requireScratch();
+        self::q('INSERT INTO 202_aff_networks SET user_id = ' . self::USER . ", aff_network_name = 'served', aff_network_time = 0");
+        self::q('UPDATE 202_aff_campaigns SET aff_network_id = ' . (int) self::$db->insert_id . ' WHERE aff_campaign_id = ' . self::CAMPAIGN);
+        $clone = '/campaigns/' . self::CAMPAIGN . '/clone';
+        foreach (['a', 's'] as $key) {
+            self::setPayout('31.55');
+            [$status, $staged] = $this->call('POST', "$clone?staged=1", $key, ['aff_campaign_name' => "copy $key"]);
+            self::assertSame(202, $status, json_encode($staged) . $this->serverLog());
+            $change = $staged['data']['change_id'];
+            if ($key === 'a') {
+                self::assertSame(31.55, $staged['data']['preview']['record']['aff_campaign_payout']);
+                self::assertSame($staged['data']['preview']['source_version'], $staged['data']['payload']['source_version']);
+            } else {
+                self::assertNull($staged['data']['preview']);
+                self::assertSame(['aff_campaign_name' => 'copy s'], $staged['data']['payload'], 'the version is a read this key may not make');
+            }
+
+            $before = self::campaignCount();
+            self::setPayout('99');
+            [$status, $refused] = $this->call('POST', "/staged-changes/$change/apply", 'w');
+            self::assertSame(409, $status, json_encode($refused) . $this->serverLog());
+            self::assertSame('version_conflict', $refused['code']);
+            self::assertStringContainsString('changed after this clone was previewed', $refused['message']);
+            self::assertSame($before, self::campaignCount());
+
+            self::setPayout('31.55');
+            [$status, $applied] = $this->call('POST', "/staged-changes/$change/apply", 'w');
+            self::assertSame(200, $status, json_encode($applied) . $this->serverLog());
+            self::assertSame($before + 1, self::campaignCount());
+            $copy = self::$db->query('SELECT aff_campaign_payout FROM 202_aff_campaigns WHERE user_id = ' . self::USER
+                . " AND aff_campaign_name = 'copy $key'")->fetch_row();
+            self::assertSame(31.55, (float) $copy[0]);
+        }
+    }
+
+    public function testAStagedCloneThatCannotBeMadeIsRefusedWhenStaged(): void
+    {
+        self::requireScratch();
+        foreach (['a', 's'] as $key) {
+            [$status, $answer] = $this->call('POST', '/campaigns/999999999/clone?staged=1', $key, []);
+            self::assertSame(404, $status, json_encode($answer) . $this->serverLog());
+            [$status, $answer] = $this->call('POST', '/campaigns/' . self::CAMPAIGN . '/clone?staged=1', $key, ['aff_campaign_payout' => 1]);
+            self::assertSame(422, $status, json_encode($answer) . $this->serverLog());
+            self::assertSame(['aff_campaign_payout'], array_keys($answer['field_errors']));
+        }
     }
 }

@@ -8,6 +8,7 @@ use Prosper202\Bridge\EventBridge;
 use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\IngestionTime;
@@ -195,6 +196,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      *        consent, RequestSignals::consentGiven(): no destination is sent
      *        it; a duplicate that refuses sets it on the row it repeats;
      *        ConsentWithheld).
+     *        confirmed_by (a ConfirmedBy: what proved the report; absent is
+     *        not recorded, which proves nothing. A duplicate that is
+     *        authenticated confirms the row it repeats: BotHold::confirm()).
      *        LTV keys (all optional): customer_id, customer_ref +
      *        customer_ref_type, customer_crm, items; ltv_requires_customer
      *        (true = refuse items or customer_crm when no customer resolves,
@@ -374,6 +378,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'payable' => $payable,
             'wantsReversal' => $wantsReversal,
             'consentWithheld' => ConsentWithheld::from($data),
+            'confirmedBy' => ConfirmedBy::fromData($data),
             'matchedBy' => $matchedBy,
         ];
     }
@@ -402,6 +407,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $payable = (bool) $prepared['payable'];
         $wantsReversal = (bool) $prepared['wantsReversal'];
         $consentWithheld = (bool) $prepared['consentWithheld'];
+        /** @var ConfirmedBy $confirmedBy */
+        $confirmedBy = $prepared['confirmedBy'];
         /** @var MatchMethod $matchedBy */
         $matchedBy = $prepared['matchedBy'];
         $ledger = new MysqlConversionLedger($this->conn);
@@ -545,6 +552,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $this->conn->bind($tighten, 'ii', [(int) $dup['conv_id'], $userId]);
                 $this->conn->executeUpdate($tighten);
             }
+            $stated = $explicitPayout === null || !empty($data['payout_defaulted']) ? null : Amount::fromUnits($explicitPayout);
+            BotHold::confirm($this->conn, $userId, (int) $dup['conv_id'], $confirmedBy, $stated, time(), RowCurrency::read($data['currency'] ?? null) ?: null);
 
             return [
                 'convId' => (int) $dup['conv_id'],
@@ -600,6 +609,12 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $oncePerClick = !empty($data['once_per_click'])
             || (!empty($data['once_per_click_unkeyed']) && $keyedByOwnRow);
         if ($oncePerClick && (int) ($click['click_lead'] ?? 0) === 1) {
+            // A refund is no report of the sale.
+            if (empty($data['reversal']) && ($explicitPayout ?? 0) >= 0) {
+                $stated = $explicitPayout === null || !empty($data['payout_defaulted']) ? null : Amount::fromUnits($explicitPayout);
+                $this->confirmIdlessSale($userId, $clickId, $confirmedBy, $stated, RowCurrency::read($data['currency'] ?? null) ?: null);
+            }
+
             return ['convId' => 0, 'duplicate' => true, 'clickFound' => true, 'customerId' => null];
         }
 
@@ -813,6 +828,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $types .= 'i';
             $values[] = 1;
         }
+        if ($confirmedBy !== ConfirmedBy::NOT_RECORDED && ConfirmedBy::columnPresent($this->conn)) {
+            $columns[] = ConfirmedBy::COLUMN;
+            $types .= 's';
+            $values[] = $confirmedBy->value;
+        }
         if ($transactionId !== null && $payable && $amountUnits > 0 && $reverses === null
             && !$consentWithheld && empty($data['skip_bridge']) && !$source->isPaymentProvider()
             && $source !== ConversionSource::GOAL
@@ -946,7 +966,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         // The traffic source's server-to-server postbacks for this row
-        // (gpb.php and upx.php ask for them), queued in the notification
+        // (every conversion endpoint asks for them), queued in the notification
         // outbox in this transaction: the row and the promise to announce it
         // commit together, so a send that fails after the commit — or never
         // starts — is retried by the worker instead of being lost with the
@@ -1047,6 +1067,31 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
             error_log('The refund by conversion ' . $convId . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
                 . $e->getMessage());
+        }
+    }
+
+    /**
+     * An authenticated report without a transaction id, on a click that has
+     * converted: it confirms the one conversion a pixel or postback without
+     * an id recorded there (BotHold). Several could each be the one, so none
+     * is confirmed.
+     */
+    private function confirmIdlessSale(int $userId, int $clickId, ConfirmedBy $confirmedBy, ?string $stated, ?string $currency): void
+    {
+        if (!$confirmedBy->authenticated()) {
+            return;
+        }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT conv_id FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id IS NULL'
+                . ' AND reverses_conv_id IS NULL AND deleted = 0 AND superseded_by IS NULL AND source IN (?, ?, ?, ?) LIMIT 2'
+        );
+        $this->conn->bind($stmt, 'iissss', [
+            $clickId, $userId, ConversionSource::PIXEL->value, ConversionSource::POSTBACK->value,
+            ConversionSource::UNIVERSAL_PIXEL->value, ConversionSource::LEGACY_PIXEL->value,
+        ]);
+        $rows = $this->conn->fetchAll($stmt);
+        if (count($rows) === 1) {
+            BotHold::confirm($this->conn, $userId, (int) $rows[0]['conv_id'], $confirmedBy, $stated, time(), $currency);
         }
     }
 
@@ -1410,6 +1455,23 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $row = $this->assertGoalRow($convId, $userId);
 
             return $this->softDeleteLocked($convId, $userId, (int) $row['click_id'], $reason);
+        });
+    }
+
+    /**
+     * The goal engine's ledger rows $convIds of the account, whose reaching
+     * event an authenticated request reported again (GoalEngine): confirmed
+     * from now on (BotHold). Inside the caller's transaction, which holds
+     * the click's lock.
+     *
+     * @param list<int> $convIds
+     */
+    public function confirmGoalRowsInTransaction(int $userId, array $convIds, ConfirmedBy $confirmedBy): void
+    {
+        $this->conn->joinTransaction(function () use ($userId, $convIds, $confirmedBy): void {
+            foreach ($convIds as $convId) {
+                BotHold::confirm($this->conn, $userId, $convId, $confirmedBy, null, time());
+            }
         });
     }
 

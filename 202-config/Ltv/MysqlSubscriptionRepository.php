@@ -47,7 +47,8 @@ final class MysqlSubscriptionRepository
      *        billing_interval (default month), billing_interval_count,
      *        status, started_at, current_period_start, current_period_end,
      *        grace_days, customer_crm.
-     * @return array{subscriptionId: int, customerId: int}
+     * @return array{subscriptionId: int, customerId: int, status: string, previousStatus: ?string}
+     *         previousStatus is null when this created the subscription.
      */
     public function upsert(int $userId, array $payload): array
     {
@@ -129,7 +130,7 @@ final class MysqlSubscriptionRepository
             // an unlocked read would let both see the same stale owner and
             // leave an intermediate owner's MRR rollup never refreshed.
             $prevStmt = $this->conn->prepareWrite(
-                'SELECT customer_id FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1 FOR UPDATE'
+                'SELECT customer_id, status FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1 FOR UPDATE'
             );
             $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
             $previous = $this->conn->fetchOne($prevStmt);
@@ -201,11 +202,16 @@ final class MysqlSubscriptionRepository
                 $this->refreshCustomerSubscriptionRollups($userId, (int) $previous['customer_id'], $now);
             }
 
-            return [$subscriptionId, $customerId];
+            return [
+                'subscriptionId' => $subscriptionId,
+                'customerId' => $customerId,
+                'status' => $status,
+                'previousStatus' => $previous === null ? null : (string) $previous['status'],
+            ];
         });
 
         try {
-            [$subscriptionId, $customerId] = $write();
+            return $write();
         } catch (\Throwable $e) {
             if (!Connection::isRetryableLockError($e)) {
                 throw $e;
@@ -213,10 +219,8 @@ final class MysqlSubscriptionRepository
             // Two concurrent FIRST-TIME upserts of the same external_sub_id
             // can deadlock on the FOR UPDATE gap + insert-intention locks;
             // the retry sees the winner's committed row and updates it.
-            [$subscriptionId, $customerId] = $write();
+            return $write();
         }
-
-        return ['subscriptionId' => $subscriptionId, 'customerId' => $customerId];
     }
 
     /**
@@ -233,7 +237,8 @@ final class MysqlSubscriptionRepository
      * @param array<string, mixed> $payload Optional: amount (defaults to the
      *        subscription amount for renewal), occurred_at, idempotency_key,
      *        transaction_id, current_period_end (renewal).
-     * @return array{eventId: int|null, inserted: bool, changed: bool, subscriptionId: int, customerId: int}
+     * @return array{eventId: int|null, inserted: bool, changed: bool, subscriptionId: int, customerId: int,
+     *               status: string, previousStatus: string}
      *         `changed` is false for idempotent replays (duplicate
      *         renewal/refund keys, repeat cancels) — nothing was modified.
      */
@@ -266,11 +271,13 @@ final class MysqlSubscriptionRepository
             $eventId = null;
             $inserted = false;
             $changed = false;
+            $status = (string) $sub['status'];
 
             if ($eventType === 'cancel') {
                 // A repeat cancel is an idempotent no-op — report it as
                 // unchanged so callers (webhooks) don't re-notify.
                 $changed = ((string) $sub['status']) !== 'canceled';
+                $status = 'canceled';
                 $upd = $this->conn->prepareWrite(
                     "UPDATE 202_subscriptions
                      SET status_before_cancel = IF(status = 'canceled', status_before_cancel, COALESCE(status_before_cancel, status)),
@@ -413,6 +420,7 @@ final class MysqlSubscriptionRepository
                         );
                         $this->conn->bind($upd, 'diiii', [$mrr, $occurredAt, $newPeriodEnd, $now, $subscriptionId]);
                         $this->conn->executeUpdate($upd);
+                        $status = 'active';
                     }
                 }
             }
@@ -425,6 +433,8 @@ final class MysqlSubscriptionRepository
                 'changed' => $changed,
                 'subscriptionId' => $subscriptionId,
                 'customerId' => $customerId,
+                'status' => $status,
+                'previousStatus' => (string) $sub['status'],
             ];
         });
     }

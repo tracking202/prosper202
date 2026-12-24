@@ -343,6 +343,10 @@ sudo a2enconf php8.3-fpm
 sudo systemctl restart apache2
 ```
 
+The production Docker image (the Dockerfile's default stage, which the Coolify
+stack builds) ships this configuration, with buffered access logs
+(`BufferedLogs On`); see `build/docker/`.
+
 As with Nginx, throughput is ultimately capped by PHP-FPM, so size `pm.max_children` in your FPM pool to your traffic; raise `MaxRequestWorkers` in `mpm_event.conf` alongside it.
 
 ### Upgrading
