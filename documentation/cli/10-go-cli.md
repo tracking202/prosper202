@@ -177,6 +177,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | ------- | ----------- |
 | `p202 search <words...>` | Find the command for a task (offline; see [Finding a Command](#finding-a-command)) |
 | `p202 commands [command...]` | Every command and flag, with allowed values, in one call (`--json`, `--ndjson`, `--quiet`); `--brief` for one line per command, the catalog to choose from |
+| `p202 calc '<expression>'` | Work out an arithmetic expression exactly, with its inputs in the answer (offline; see [Calculator](#calculator)) |
 | `p202 campaign list` | List campaigns; `--url-contains <text>` returns every campaign with an offer URL (any of the five slots) containing the text; `--with-stats` adds each campaign's `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net` for `--period` (default `last30`) or `--days N`, `0` when it had no traffic (needs `reports:read`); `--min-clicks N` keeps campaigns with at least N clicks |
 | `p202 campaign overview` | Every campaign with its clicks, conversions, revenue, cost, profit and ROI for `--period` (default `last30`), the ones with no clicks included; `--search`, `--aff-network-id`, `--show`, `--sort` (any figure or campaign field), `--sort-dir`, `--limit`, `--offset`; needs read scope on `campaigns` and `reports` |
 | `p202 campaign get <id>` | Get a single campaign |
@@ -313,7 +314,7 @@ All entities support standard CRUD operations (`list`, `get`, `create`, `update`
 - `user apikey create` takes `--scope` to mint least-privilege keys (`*`, `read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage` tokens — `read,stage` is the propose-only agent shape), and `user apikey rotate` replaces a key as My Account does: the new key carries the old key's scope and label, and the old key works for 24 hours more before it is refused as replaced (`user apikey delete` ends it at once) (`features.api_key_scopes`). The new key is shown once, so `rotate` prints it on stdout whatever fails after the server made it: if `--update-config` could not save it, the output has `config_updated: false` and `error`, and the command exits 5 with a hint to save it with `p202 config set-key`. `--quiet` prints the new key alone.
 - `user identity-key get` shows the key your own server signs customer ids with (`cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>"))`); `user identity-key rotate` replaces it after a confirmation (`--force` skips it, `--staged` proposes it instead).
 
-For teams shipping an AI agent on top of the CLI, `p202 eval run` executes behavioral snapshot evals: it hands each case's ask to a pluggable agent command, captures every `p202` invocation the agent makes via a PATH shim, re-reads instance state, and grades expectations (commands run, state unchanged/changed, reply contents, optional judged rubric). The shim records each command's exit status: `runs_one_of` credits only a matching command that exited 0 (or the case's `runs_one_of_exit`, for an error-path case whose point is the refusal) and names the status of one that failed, `never_runs` counts every attempt, and each result's `commands_failed` counts what did not exit 0. Cases follow the shape in `.claude/skills/p202-agent-evals/SKILL.md`; a starter suite ships in `tests/fixtures/agent-eval/cases/`. Exit code 0 when clean, 5 (`partial_failure`) when cases fail — results stay on stdout.
+For teams shipping an AI agent on top of the CLI, `p202 eval run` executes behavioral snapshot evals: it hands each case's ask to a pluggable agent command, captures every `p202` invocation the agent makes via a PATH shim, re-reads instance state, and grades expectations (commands run, state unchanged/changed, reply contents, optional judged rubric). The shim records each command's exit status: `runs_one_of` credits only a matching command that exited 0 (or the case's `runs_one_of_exit`, for an error-path case whose point is the refusal) and names the status of one that failed, `never_runs` counts every attempt, and each result's `commands_failed` counts what did not exit 0. `computed_one_of` names figures, one of which a command that exited 0 must have printed (a report, or `p202 calc`) without being given it, so an agent that worked the figure out itself fails however right it is. Cases follow the shape in `.claude/skills/p202-agent-evals/SKILL.md`; a starter suite ships in `tests/fixtures/agent-eval/cases/`. Exit code 0 when clean, 5 (`partial_failure`) when cases fail — results stay on stdout.
 
 `p202 eval run --mode help-only --cases tests/fixtures/agent-eval/discovery/` measures something else: whether an agent that has never used the CLI finds the command. The agent answers with `COMMAND: p202 …` lines (or `NONE: <why>`), which are matched against each case's steps, and nothing is run: the shim answers `--help`, `help`, `search` and `commands` and refuses every other call with exit 64. `--mode web-only` and `--mode memory-only` refuse every call. Each case runs `--repeat` times (default 3), and `summary` holds `pass_rate`, `mean_calls`, `median_calls`, `p90_calls`, `over_max_calls` and `total_help_bytes`. The case shape and how to isolate the agent are in `tests/fixtures/agent-eval/discovery/README.md`.
 
@@ -461,6 +462,52 @@ clicks there, or use `p202 report late-sales` for expected final counts.
 ```bash
 p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10
 ```
+
+## Calculator
+
+`p202 calc` works out one arithmetic expression, for a figure no report gives: a return at a
+price you have not paid yet, one rate across two campaigns, the ratio of two rows.
+
+```bash
+p202 calc '(revenue - cost) / cost * 100' --var revenue=1234.50 --var cost=980.10 --round 2
+```
+
+```
+25.96  (rounded to 2 decimals, half away from zero)
+  = (revenue - cost) / cost * 100
+  revenue = 1234.50
+  cost = 980.10
+```
+
+The arithmetic is exact, never binary floating point: `0.1 + 0.2` is `0.3`. It runs in the CLI, so
+it needs no install and no key. With `--json` it answers `{data: {expression, inputs[{name, value,
+from}], result, rounded, rounding}}`; `--quiet` prints the result alone.
+
+An expression holds numbers, input names, `+ - * /`, parentheses, a minus sign before a value, and
+`round(x)`, `round(x, decimals)`, `min`, `max`, `sum` and `avg`. Quote it, since the shell reads `*`
+and `(`. One that starts with `-` goes in parentheses: `p202 calc '(-a + b)'`.
+
+- `--var name=number` names an input. Repeat it for each. Names keep the answer checkable.
+- `--pick name=path` reads an input out of JSON piped in, so no figure is copied by hand. The path is
+  the keys and row numbers with points between; the first row is `0`. Each input's `from` repeats its
+  path, not which row that was: read the report first, or filter it to the row you mean.
+
+  ```bash
+  p202 report breakdown --breakdown keyword --json |
+    p202 calc 'a / b' --pick a=data.0.total_clicks --pick b=data.1.total_clicks
+  ```
+
+- `--round N` rounds the result to 0 to 20 decimals, half away from zero. Without it, a result that
+  ends within 20 decimals is written in full, and one that does not (`1 / 3`) is rounded to 10, or to
+  more when it is under 0.1. `rounded` is true when the result is not the exact answer, a `round()`
+  inside the expression included, and `rounding` says how.
+
+It refuses, with exit 1 and a hint: a division by zero (the figure does not exist; it is not 0), a
+name with no value, an input the expression does not use, a value given twice, a `null` read with
+`--pick`, a number that is not plain digits and a point (`$5`, `5%`, `1e5`), a thousands separator
+(`1,234.50`, and `1,234` with no space even between a function's arguments), a number of more than 30
+digits, a result as large, and an expression of over 1,000 characters or nested over 50 deep. It does
+no dates, no time zones and no currency conversion.
 
 ## Forecasting
 
@@ -1079,6 +1126,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   or was withheld, and a test fire; the test fire cannot be proposed, so it
   is not offered with `--staged`, nor with `--read-only`, and it does not
   take `--real`, which sends an event the platform counts),
+  `calc` (`p202 calc`: one arithmetic expression worked out exactly, its
+  inputs in the answer; nothing is sent; it does not take `--pick`),
   `destination_check_payload` and `destination_hash_match` (what Meta,
   TikTok, Google or LinkedIn would refuse in a conversions API payload, and
   which platform's clean-up gives a hash; the install answers, and nothing
