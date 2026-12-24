@@ -180,6 +180,50 @@ final class DestinationsIntegrationTest extends TestCase
     }
 
     /**
+     * A click stored as the tracking link stores it, with personal data in
+     * its c variables, keyword and a UTM value: the conversion is sent
+     * without them, and its log row names each parameter, never its value.
+     */
+    public function testAPersonalValueInALinkIsLeftOutOfWhatGa4IsSentAndNamedInTheLog(): void
+    {
+        $id = $this->destination(['params' => ['lead' => 'c1', 'caller' => 'c2', 'ad' => 'c3', 'words' => 'keyword', 'term' => 'utm_term']]);
+        $stored = new \Prosper202\Repository\Mysql\MysqlTrackingRepository(new Connection(self::$db));
+        $visit = function (int $click, string $c1, string $c2, string $c3, string $keyword, string $term) use ($stored): void {
+            $this->click($click);
+            $c = [$stored->findOrCreateC1($c1), $stored->findOrCreateC2($c2), $stored->findOrCreateC3($c3)];
+            self::fixture("REPLACE INTO 202_clicks_tracking SET click_id=$click, c1_id={$c[0]}, c2_id={$c[1]}, c3_id={$c[2]}, c4_id=0");
+            self::fixture("REPLACE INTO 202_clicks_advance SET click_id=$click, keyword_id=" . $stored->findOrCreateKeyword($keyword));
+            self::fixture("REPLACE INTO 202_google SET click_id=$click, gclid='', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_content_id=0, utm_term_id="
+                . $stored->findOrCreateUtm($term, 'utm_term'));
+        };
+        // " 12125550143" is what a link's unencoded "+12125550143" arrives as; the keyword's address is cut by its column.
+        $visit(100, 'Jane.Doe%40Example.com', ' 12125550143', '12125550143', str_repeat('k', 140) . ' jane.doe@example.com', 'trail shoes');
+        $visit(101, 'lead-77', 'zone 4', '120330000000001', 'running shoes', 'trail shoes');
+        $this->record(100, 'ORD-60');
+        $this->record(101, 'ORD-61');
+
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
+
+        $common = ['currency' => 'USD', 'value' => 19.9];
+        self::assertSame($common + ['transaction_id' => 'ORD-60', 'ad' => '12125550143', 'term' => 'trail shoes'], $this->bodies[0]['events'][0]['params']);
+        self::assertSame(
+            $common + ['transaction_id' => 'ORD-61', 'lead' => 'lead-77', 'caller' => 'zone 4', 'ad' => '120330000000001', 'words' => 'running shoes', 'term' => 'trail shoes'],
+            $this->bodies[1]['events'][0]['params']
+        );
+        $log = self::$db->query(
+            "SELECT status, last_error, summary FROM 202_destination_deliveries WHERE destination_id = $id ORDER BY delivery_id"
+        )->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(
+            ['sent', 'sent without lead (it looks like an email address), caller (it looks like a phone number), words (it looks like an email address)'],
+            [$log[0]['status'], $log[0]['last_error']]
+        );
+        self::assertSame(['lead' => 'email', 'caller' => 'phone', 'words' => 'email'], json_decode((string) $log[0]['summary'], true)['left_out']);
+        self::assertDoesNotMatchRegularExpression('/jane|0143/i', $log[0]['last_error'] . $log[0]['summary']);
+        self::assertSame(['sent', null], [$log[1]['status'], $log[1]['last_error']]);
+        self::assertArrayNotHasKey('left_out', json_decode((string) $log[1]['summary'], true));
+    }
+
+    /**
      * A platform is told the currency the conversion recorded. One with none
      * recorded is held back, never sent under the account's, and goes out
      * once the owner has recorded its currency (Personal settings), in that

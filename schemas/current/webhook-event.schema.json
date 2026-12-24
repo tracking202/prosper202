@@ -1,0 +1,554 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Webhook event",
+  "description": "Body of every webhook an account subscribes to, sent with the Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature). The data of alert.* events is described here; that of the others is an open object. event and occurred_at are the names from before 1.9.81.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "timestamp",
+    "data",
+    "id",
+    "event",
+    "occurred_at"
+  ],
+  "properties": {
+    "type": {
+      "description": "The event and its version.",
+      "type": "string"
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "data": {
+      "type": "object"
+    },
+    "id": {
+      "description": "The webhook-id header, the same on every attempt.",
+      "type": "string",
+      "pattern": "^msg_[0-9a-f]{32}$"
+    },
+    "event": {
+      "enum": [
+        "customer.updated",
+        "revenue.recorded",
+        "subscription.changed",
+        "conversion.recorded",
+        "engagement.recorded",
+        "alert.conversions_stopped",
+        "alert.spend_without_conversions",
+        "alert.postback_refusals_spiked",
+        "alert.click_ids_missing",
+        "alert.test"
+      ]
+    },
+    "occurred_at": {
+      "description": "timestamp, as a unix second.",
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "customer.updated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "customer.updated.v1"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "revenue.recorded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "revenue.recorded.v1"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "subscription.changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "subscription.changed.v1"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "conversion.recorded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "conversion.recorded.v1"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "engagement.recorded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "engagement.recorded.v1"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.conversions_stopped"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.conversions_stopped.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/conversions_stopped"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.spend_without_conversions"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.spend_without_conversions.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/spend_without_conversions"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.postback_refusals_spiked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.postback_refusals_spiked.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/postback_refusals_spiked"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.click_ids_missing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.click_ids_missing.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/click_ids_missing"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.test"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.test.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/test"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "conversions_stopped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "last_conversion_at",
+        "seconds_without_conversion",
+        "usual_gap_seconds",
+        "clicks_since_last_conversion",
+        "usual_clicks_per_converting_hour",
+        "conversions_last_7_days",
+        "converting_hours_last_7_days",
+        "gap_multiple"
+      ],
+      "properties": {
+        "alert": {
+          "const": "conversions_stopped"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "last_conversion_at": {
+          "description": "Unix second.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "seconds_without_conversion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usual_gap_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clicks_since_last_conversion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usual_clicks_per_converting_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "conversions_last_7_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "converting_hours_last_7_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gap_multiple": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "spend_without_conversions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "day",
+        "timezone",
+        "cost_today",
+        "daily_cost_cap",
+        "currency",
+        "clicks_today"
+      ],
+      "properties": {
+        "alert": {
+          "const": "spend_without_conversions"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "day": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "cost_today": {
+          "type": "number",
+          "minimum": 0
+        },
+        "daily_cost_cap": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "clicks_today": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chatgpt_campaigns": {
+          "description": "connection:campaign pairs, when ChatGPT Ads sent the clicks.",
+          "type": "string"
+        },
+        "chatgpt_campaign_ids": {
+          "type": "string"
+        }
+      }
+    },
+    "postback_refusals_spiked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "refused_last_hour",
+        "usual_refused_per_hour",
+        "baseline_hours",
+        "top_refusals",
+        "inbound_log_kept_per_account"
+      ],
+      "properties": {
+        "alert": {
+          "const": "postback_refusals_spiked"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "refused_last_hour": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usual_refused_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "baseline_hours": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "top_refusals": {
+          "description": "JSON text: refusals by reason.",
+          "type": "string",
+          "minLength": 2
+        },
+        "inbound_log_kept_per_account": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "click_ids_missing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "recent_hours",
+        "baseline_days",
+        "sources"
+      ],
+      "properties": {
+        "alert": {
+          "const": "click_ids_missing"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "recent_hours": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "baseline_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sources": {
+          "description": "JSON text: a list, one entry per traffic source.",
+          "type": "string",
+          "minLength": 2
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "test"
+      ],
+      "properties": {
+        "alert": {
+          "const": "test"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "test": {
+          "const": 1
+        }
+      }
+    }
+  }
+}

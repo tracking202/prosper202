@@ -6,10 +6,16 @@ namespace Api\V3\Apps\Android;
 
 use Api\V3\Apps\Android\Integrity\IntegrityState;
 use Api\V3\Controllers\AppPostbacksController;
+use Api\V3\Controllers\UsersController;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\MysqliStatements;
 use Api\V3\Support\ResponseSanitizer;
+use Prosper202\Attribution\CountedAmount;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Database\Connection;
 
 /**
  * The Android half of GET /apps/report (plan §5.6): what the installs the
@@ -49,6 +55,11 @@ use Prosper202\Click\LatestVisit;
  * the click's payout and in MTA. A goal reached but not paid on the
  * install's campaign counts in `events` and `goals_reached` with no
  * revenue.
+ *
+ * It is in the account's `currency` alone. A row, a total or an event whose
+ * outcomes were also credited in another has `other_currencies`, in the shape
+ * of the other reports' (ReportsController): each currency its ledger rows
+ * recorded, null for none recorded, with its conversions and its amount.
  *
  * Abuse marks (plan §7.1), beside the figures rather than subtracted from
  * them: `ctit_measured`, `ctit_short` and `ctit_long` count the installs
@@ -123,8 +134,10 @@ final class InstallReport
 
     /**
      * Joined for the campaign dimension and filter: the click's campaign, the
-     * owner's own clicks only. Every statement that joins it reads the
-     * filters (buildFilters()), which keep the click's latest visit.
+     * owner's own clicks only. Every statement that joins it keeps the
+     * click's latest visit (LatestVisit::isLatest()): an install on a
+     * re-clicked click is one row, and one with no click row keeps its NULLs
+     * (NOT EXISTS over a NULL id).
      */
     private const CLICK_JOIN = 'LEFT JOIN 202_clicks c ON c.click_id = i.click_id AND c.user_id = i.user_id';
 
@@ -144,8 +157,42 @@ final class InstallReport
      */
     private static function revenue(): string
     {
-        return \Prosper202\Attribution\CountedAmount::sql('lc');
+        return CountedAmount::sql('lc');
     }
+
+    /**
+     * The outcomes of each goal in each group ($expr), once for each currency
+     * their ledger rows recorded (NULL for an outcome with no row, which has
+     * no revenue): how many, how many too fast, the revenue, and how many of
+     * them are a sale the ledger counts, refunded since or not.
+     *
+     * @param list<string> $where
+     * @param list<mixed> $binds
+     * @return list<array<string, mixed>> grp, goal_id, currency, outcomes, fast, conversions, revenue
+     */
+    private function outcomes(string $expr, array $where, array $binds, string $types): array
+    {
+        $joins = CountedAmount::reversalsJoin('lc');
+        return $this->fetchAll(
+            'SELECT ' . $expr . ' AS grp, o.goal_id, lc.currency, COUNT(*) AS outcomes, SUM(o.too_fast) AS fast,'
+            . ' SUM(CASE WHEN o.payable = 1 AND ' . LedgerReportSql::countedPredicate('lc') . ' THEN 1 ELSE 0 END) AS conversions,'
+            . ' COALESCE(SUM(CASE WHEN o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
+            . ' FROM 202_goal_outcomes o'
+            . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
+            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
+            . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL"
+            . ' AND ' . LatestVisit::isLatest('c') . ' AND ' . implode(' AND ', $where)
+            . ' GROUP BY grp, o.goal_id, lc.currency',
+            'i' . $types,
+            [$this->userId, ...$binds]
+        );
+    }
+
+    /** The account's currency, which every row's revenue is in, and what the ledger stores for it. */
+    private string $currency = '';
+
+    /** @var list<string> */
+    private array $own = [];
 
     public function __construct(private readonly \mysqli $db, private readonly int $userId)
     {
@@ -165,6 +212,10 @@ final class InstallReport
         }
         $limit = AppPostbacksController::boundedInt($params, 'limit', 100, 1, 500);
         [$where, $binds, $types, $gate, $explicitTrust] = $this->buildFilters($params);
+        $stored = RowCurrency::ofAccount(new Connection($this->db), $this->userId);
+        $this->currency = UsersController::normalizeCurrency($stored);
+        // An account with no preferences row has its rows stored with no currency: those are its own.
+        $this->own = [$this->currency, $stored];
 
         if ($groupBy === 'goal') {
             [$groups, $truncated] = $this->goalGroups($where, $binds, $types, $gate, $limit);
@@ -195,7 +246,7 @@ final class InstallReport
         $order = $mode['kind'] === 'day' ? 'grp DESC' : 'received DESC, grp';
         $sql = 'SELECT ' . $expr . ' AS grp, ' . self::metricList($gate)
             . ' FROM 202_app_installs i ' . self::CLICK_JOIN
-            . ' WHERE ' . implode(' AND ', $where)
+            . ' WHERE ' . LatestVisit::isLatest('c') . ' AND ' . implode(' AND ', $where)
             . ' GROUP BY grp ORDER BY ' . $order . ' LIMIT ?';
         $rows = $this->fetchAll($sql, $types . 'i', [...$binds, $limit + 1]);
         $truncated = count($rows) > $limit;
@@ -223,7 +274,7 @@ final class InstallReport
         foreach (['match_states' => 'i.match_state', 'integrity_states' => 'i.integrity_state'] as $field => $column) {
             $sql = 'SELECT ' . $expr . ' AS grp, ' . $column . ' AS state, COUNT(*) AS n'
                 . ' FROM 202_app_installs i ' . self::CLICK_JOIN
-                . ' WHERE ' . implode(' AND ', $scopedWhere)
+                . ' WHERE ' . LatestVisit::isLatest('c') . ' AND ' . implode(' AND ', $scopedWhere)
                 . ' GROUP BY grp, state';
             foreach ($this->fetchAll($sql, $scopedTypes, $scopedBinds) as $row) {
                 $key = self::keyOf($row['grp']);
@@ -233,29 +284,19 @@ final class InstallReport
             }
         }
 
-        $names = [];
-        $joins = \Prosper202\Attribution\CountedAmount::reversalsJoin('lc');
-        $sql = 'SELECT ' . $expr . ' AS grp, o.goal_id, COUNT(*) AS outcomes, SUM(o.too_fast) AS fast,'
-            . ' COALESCE(SUM(CASE WHEN o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
-            . ' FROM 202_goal_outcomes o'
-            . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
-            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
-            . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL AND " . $gate
-            . ' AND ' . implode(' AND ', $scopedWhere)
-            . ' GROUP BY grp, o.goal_id';
-        $outcomeRows = $this->fetchAll($sql, 'i' . $scopedTypes, [$this->userId, ...$scopedBinds]);
+        $outcomeRows = $this->outcomes($expr, [$gate, ...$scopedWhere], $scopedBinds, $scopedTypes);
         $names = $this->goalNames(array_map(static fn (array $r): int => (int)$r['goal_id'], $outcomeRows));
         foreach ($outcomeRows as $row) {
             $key = self::keyOf($row['grp']);
             if (!isset($groups[$key])) {
                 continue;
             }
-            self::addOutcome($groups[$key], $names[(int)$row['goal_id']]['name'] ?? ('goal ' . (int)$row['goal_id']), (int)$row['outcomes'], (string)$row['revenue'], (int)$row['fast']);
+            $this->addOutcome($groups[$key], $names[(int)$row['goal_id']]['name'] ?? ('goal ' . (int)$row['goal_id']), $row);
         }
 
         $out = [];
         foreach ($groups as $group) {
-            $out[] = self::finish($group);
+            $out[] = $this->finish($group);
         }
         if ($mode['kind'] === 'day') {
             usort($out, static fn (array $a, array $b): int => strcmp((string)$a['date'], (string)$b['date']));
@@ -281,26 +322,30 @@ final class InstallReport
         // The trust classes are counted per install (DISTINCT), so an
         // install that reached a repeating goal three times is one install
         // at that step; `goals_reached` counts the outcomes.
-        $joins = \Prosper202\Attribution\CountedAmount::reversalsJoin('lc');
         $sql = 'SELECT o.goal_id,'
             . ' COUNT(DISTINCT CASE WHEN ' . $gate . ' THEN o.subject_id END) AS installs,'
             . ' COUNT(DISTINCT CASE WHEN i.trusted = 1 THEN o.subject_id END) AS trusted_count,'
             . ' COUNT(DISTINCT CASE WHEN i.trusted = 0 THEN o.subject_id END) AS refuted_count,'
             . ' COUNT(DISTINCT CASE WHEN i.trusted IS NULL THEN o.subject_id END) AS unvouched_count,'
-            . ' COUNT(DISTINCT CASE WHEN i.is_test = 1 THEN o.subject_id END) AS test_count,'
-            . ' SUM(CASE WHEN ' . $gate . ' THEN 1 ELSE 0 END) AS outcomes,'
-            . ' SUM(CASE WHEN ' . $gate . ' AND o.too_fast = 1 THEN 1 ELSE 0 END) AS fast,'
-            . ' COALESCE(SUM(CASE WHEN ' . $gate . ' AND o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
+            . ' COUNT(DISTINCT CASE WHEN i.is_test = 1 THEN o.subject_id END) AS test_count'
             . ' FROM 202_goal_outcomes o'
             . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
-            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
+            . self::CLICK_JOIN
             . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL"
-            . ' AND ' . implode(' AND ', $where)
+            . ' AND ' . LatestVisit::isLatest('c') . ' AND ' . implode(' AND ', $where)
             . ' GROUP BY o.goal_id ORDER BY installs DESC, o.goal_id LIMIT ?';
         $rows = $this->fetchAll($sql, 'i' . $types . 'i', [$this->userId, ...$binds, $limit + 1]);
         $truncated = count($rows) > $limit;
         $rows = array_slice($rows, 0, $limit);
-        $names = $this->goalNames(array_map(static fn (array $r): int => (int)$r['goal_id'], $rows));
+        $ids = array_map(static fn (array $r): int => (int)$r['goal_id'], $rows);
+        $names = $this->goalNames($ids);
+        $reached = [];
+        if ($ids !== []) {
+            $in = 'o.goal_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')';
+            foreach ($this->outcomes('o.goal_id', [$gate, ...$where, $in], [...$binds, ...$ids], $types . str_repeat('i', count($ids))) as $row) {
+                $reached[(int)$row['goal_id']][] = $row;
+            }
+        }
 
         $out = [];
         foreach ($rows as $row) {
@@ -326,8 +371,10 @@ final class InstallReport
                 'revenue' => 0.0,
                 'events' => [],
             ];
-            self::addOutcome($group, $name, (int)$row['outcomes'], (string)$row['revenue'], (int)$row['fast']);
-            $out[] = self::finish($group);
+            foreach ($reached[$goalId] ?? [['outcomes' => 0, 'fast' => 0, 'revenue' => '0']] as $of) {
+                $this->addOutcome($group, $name, $of);
+            }
+            $out[] = $this->finish($group);
         }
 
         return [$out, $truncated];
@@ -345,7 +392,7 @@ final class InstallReport
     {
         $whereSql = implode(' AND ', $where);
         $rows = $this->fetchAll(
-            'SELECT ' . self::metricList($gate) . ' FROM 202_app_installs i ' . self::CLICK_JOIN . ' WHERE ' . $whereSql,
+            'SELECT ' . self::metricList($gate) . ' FROM 202_app_installs i ' . self::CLICK_JOIN . ' WHERE ' . LatestVisit::isLatest('c') . ' AND ' . $whereSql,
             $types,
             $binds
         );
@@ -353,31 +400,20 @@ final class InstallReport
             + ['match_states' => [], 'integrity_states' => [], 'goals_reached' => 0, 'fast_goals' => 0, 'revenue' => 0.0, 'events' => []];
 
         foreach (['match_states' => 'i.match_state', 'integrity_states' => 'i.integrity_state'] as $field => $column) {
-            $joins = \Prosper202\Attribution\CountedAmount::reversalsJoin('lc');
             $sql = 'SELECT ' . $column . ' AS state, COUNT(*) AS n FROM 202_app_installs i ' . self::CLICK_JOIN
-                . ' WHERE ' . $whereSql . ' GROUP BY state';
+                . ' WHERE ' . LatestVisit::isLatest('c') . ' AND ' . $whereSql . ' GROUP BY state';
             foreach ($this->fetchAll($sql, $types, $binds) as $row) {
                 $totals[$field][(string)$row['state']] = (int)$row['n'];
             }
         }
 
-        $outcomeRows = $this->fetchAll(
-            'SELECT o.goal_id, COUNT(*) AS outcomes, SUM(o.too_fast) AS fast,'
-            . ' COALESCE(SUM(CASE WHEN o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
-            . ' FROM 202_goal_outcomes o'
-            . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
-            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
-            . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL AND " . $gate
-            . ' AND ' . $whereSql . ' GROUP BY o.goal_id',
-            'i' . $types,
-            [$this->userId, ...$binds]
-        );
+        $outcomeRows = $this->outcomes("'android'", [$gate, ...$where], $binds, $types);
         $names = $this->goalNames(array_map(static fn (array $r): int => (int)$r['goal_id'], $outcomeRows));
         foreach ($outcomeRows as $row) {
-            self::addOutcome($totals, $names[(int)$row['goal_id']]['name'] ?? ('goal ' . (int)$row['goal_id']), (int)$row['outcomes'], (string)$row['revenue'], (int)$row['fast']);
+            $this->addOutcome($totals, $names[(int)$row['goal_id']]['name'] ?? ('goal ' . (int)$row['goal_id']), $row);
         }
 
-        return self::finish($totals);
+        return $this->finish($totals);
     }
 
     /**
@@ -391,9 +427,7 @@ final class InstallReport
      */
     private function buildFilters(array $params): array
     {
-        // An install on a re-clicked click is one row, at the latest visit;
-        // one with no click row keeps its NULLs (NOT EXISTS over a NULL id).
-        $where = ['i.user_id = ?', LatestVisit::isLatest('c')];
+        $where = ['i.user_id = ?'];
         $binds = [$this->userId];
         $types = 'i';
 
@@ -578,34 +612,71 @@ final class InstallReport
     }
 
     /**
-     * Fold one goal's outcomes into a group. Revenue is kept in integer
-     * units while folding (Amount's 5 decimal places), so a sum over many
-     * goals does not drift in floating point.
+     * Fold one goal's outcomes in one currency (outcomes()) into a group.
+     * Revenue is kept in integer units while folding (Amount's 5 decimal
+     * places), so a sum over many goals does not drift in floating point,
+     * and by currency, so none is added to another.
      *
      * @param array<string, mixed> $group
+     * @param array<string, mixed> $row
      */
-    private static function addOutcome(array &$group, string $name, int $outcomes, string $revenue, int $fast): void
+    private function addOutcome(array &$group, string $name, array $row): void
     {
-        $units = \Prosper202\Conversion\Ledger\Amount::toUnits($revenue);
+        $outcomes = (int)$row['outcomes'];
         $group['goals_reached'] += $outcomes;
-        $group['fast_goals'] += $fast;
-        $group['_revenue_units'] = ($group['_revenue_units'] ?? 0) + $units;
-        $group['events'][$name] ??= ['count' => 0, '_units' => 0];
+        $group['fast_goals'] += (int)$row['fast'];
+        $group['events'][$name] ??= ['count' => 0];
         $group['events'][$name]['count'] += $outcomes;
-        $group['events'][$name]['_units'] += $units;
+
+        $units = Amount::toUnits((string)$row['revenue']);
+        $conversions = (int)($row['conversions'] ?? 0);
+        if ($units === 0 && $conversions === 0) {
+            return;
+        }
+        $code = RowCurrency::read($row['currency'] ?? null);
+        $code = in_array($code, $this->own, true) ? $this->currency : $code;
+        self::earn($group, $code, $units, $conversions);
+        self::earn($group['events'][$name], $code, $units, $conversions);
+    }
+
+    /** @param array<string, mixed> $of a group or one of its events */
+    private static function earn(array &$of, string $code, int $units, int $conversions): void
+    {
+        $sum = $of['_earned'][$code] ?? ['units' => 0, 'conversions' => 0];
+        $of['_earned'][$code] = ['units' => $sum['units'] + $units, 'conversions' => $sum['conversions'] + $conversions];
+    }
+
+    /**
+     * What was folded in, by currency: the account's as `revenue`, the others
+     * as `other_currencies` when there are any, the unrecorded last.
+     *
+     * @param array<string, array{units: int, conversions: int}> $earned
+     * @return array{revenue: float, other_currencies?: list<array{currency: ?string, conversions: int, amount: float}>}
+     */
+    private function money(array $earned): array
+    {
+        $revenue = (float)Amount::fromUnits($earned[$this->currency]['units'] ?? 0);
+        unset($earned[$this->currency]);
+        uksort($earned, static fn (string $a, string $b): int => [$a === '', $a] <=> [$b === '', $b]);
+        $others = [];
+        foreach ($earned as $code => $sum) {
+            $others[] = ['currency' => RowCurrency::forAnswer($code), 'conversions' => $sum['conversions'], 'amount' => (float)Amount::fromUnits($sum['units'])];
+        }
+
+        return ['revenue' => $revenue] + ($others === [] ? [] : ['other_currencies' => $others]);
     }
 
     /**
      * @param array<string, mixed> $group
      * @return array<string, mixed>
      */
-    private static function finish(array $group): array
+    private function finish(array $group): array
     {
-        $group['revenue'] = (float)\Prosper202\Conversion\Ledger\Amount::fromUnits((int)($group['_revenue_units'] ?? 0));
-        unset($group['_revenue_units']);
+        $group = array_replace($group, $this->money($group['_earned'] ?? []), ['currency' => $this->currency]);
+        unset($group['_earned']);
         $events = [];
         foreach ($group['events'] as $name => $event) {
-            $events[(string)$name] = ['count' => (int)$event['count'], 'revenue' => (float)\Prosper202\Conversion\Ledger\Amount::fromUnits((int)$event['_units'])];
+            $events[(string)$name] = ['count' => (int)$event['count']] + $this->money($event['_earned'] ?? []);
         }
         // Objects, not lists: a numeric goal name or state would otherwise
         // encode as a JSON array and lose its key (the iOS report does the

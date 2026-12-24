@@ -29,6 +29,7 @@ final class CampaignTables
             self::landingPageChecks(),
             self::landingPageLastSeen(),
             self::landingPageSplitTests(),
+            self::landingPageAiSteps(),
             self::textAds(),
             self::campaignEconomics(),
         ];
@@ -236,6 +237,27 @@ final class CampaignTables
                 `split_overwrite_c4` tinyint(1) NOT NULL DEFAULT '0',
                 `split_variants` text NOT NULL,
                 `split_updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`landing_page_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a landing page shows visitors from an AI ad (Prosper202\Setup\
+     * LandingPageAiStep): whether it is on, and its questions and themed
+     * wording as JSON. One row per page, from 1.9.81 on; a page with no row
+     * shows nothing of it.
+     */
+    public static function landingPageAiSteps(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LANDING_PAGE_AI_STEPS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LANDING_PAGE_AI_STEPS . "` (
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `ai_step_status` tinyint(1) NOT NULL DEFAULT '0',
+                `ai_step_config` text NOT NULL,
                 PRIMARY KEY (`landing_page_id`),
                 KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

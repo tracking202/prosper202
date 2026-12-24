@@ -38,6 +38,7 @@ final class ReasonForTest extends TestCase
             'msclkid' => '0123456789abcdef0123456789abcdef',
             'conversion_name' => 'Lead',
             'owned' => 1,
+            'bot_held' => 0,
             'refused' => 0,
         ];
     }
@@ -96,6 +97,8 @@ final class ReasonForTest extends TestCase
         );
         self::assertSame(LeftOut::NOT_ACCOUNTS_CLICK, self::reason(['owned' => 0]));
         self::assertSame(LeftOut::NOT_ACCOUNTS_CLICK, self::reason(['owned' => null]), 'not asked is not a yes');
+        self::assertSame(LeftOut::BOT_CLICK, self::reason(['bot_held' => 1]));
+        self::assertSame(LeftOut::BOT_CLICK, self::reason(['bot_held' => null]), 'not asked is not a no');
         self::assertSame(LeftOut::CLICK_TOO_RECENT, self::reason(['click_time' => self::NOW - OfflineExport::HOLD + 1, 'conv_time' => self::NOW]));
         self::assertNull(self::reason(['click_time' => self::NOW - OfflineExport::HOLD, 'conv_time' => self::NOW]));
         self::assertSame(LeftOut::NEGATIVE_VALUE, self::reason(['counted_amount' => '-0.00001']));
@@ -113,7 +116,7 @@ final class ReasonForTest extends TestCase
             [['match_method' => 'same_ip']],
             [['match_method' => 'unknown']], [['gclid' => '']], [['gclid' => '', 'gbraid' => 'b'], Format::GOOGLE_UPLOADS],
             [['gclid' => 'a b']], [['click_time' => 1, 'conv_time' => self::NOW]], [['conv_time' => 1]],
-            [['owned' => 0]], [['click_time' => self::NOW, 'conv_time' => self::NOW]],
+            [['owned' => 0]], [['bot_held' => 1]], [['click_time' => self::NOW, 'conv_time' => self::NOW]],
             [['counted_amount' => '-1']], [['currency' => '']], [[], Format::GOOGLE, null],
         ];
         foreach ($cases as $case) {
@@ -161,6 +164,9 @@ final class ReasonForTest extends TestCase
     {
         [$sql, $types, $values] = OfflineExport::query(new ExportOptions(Format::GOOGLE, 7, self::NOW, 12), 5);
         self::assertStringContainsString('oc.click_id = cl.click_id AND oc.user_id = cl.user_id', $sql);
+        // Each click by its key, whatever the statistics say: by user_id a row would read every click of the account.
+        self::assertSame(2, substr_count($sql, 'FORCE INDEX (click_id) WHERE '), $sql);
+        self::assertStringContainsString('hc.click_id = cl.click_id AND hc.user_id = cl.user_id AND hc.click_time BETWEEN ? AND ?', $sql);
         self::assertStringContainsString('cn.user_id = cl.user_id', $sql);
         self::assertStringContainsString('dn.user_id = cl.user_id', $sql);
         self::assertStringContainsString('WHERE cl.user_id = ?', $sql);
@@ -171,9 +177,9 @@ final class ReasonForTest extends TestCase
         $oldest = self::NOW - OfflineExport::CLICK_MAX_AGE;
         self::assertStringContainsString('AND cl.click_time BETWEEN ? AND ? THEN EXISTS', $sql);
         self::assertStringContainsString('oc.user_id = cl.user_id AND oc.click_time BETWEEN ? AND ?)', $sql);
-        self::assertSame('iiiissiiii', $types);
+        self::assertSame('iiiiiiiissiiii', $types);
         self::assertSame(
-            [$oldest, self::NOW, $oldest, self::NOW, 'google', 'google', 5, self::NOW - 7 * 86400, self::NOW, 12],
+            [$oldest, self::NOW, $oldest, self::NOW, $oldest, self::NOW, $oldest, self::NOW, 'google', 'google', 5, self::NOW - 7 * 86400, self::NOW, 12],
             $values
         );
     }

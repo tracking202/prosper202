@@ -56,8 +56,28 @@ final class PostbackCodeTest extends TestCase
         self::assertSame(2, substr_count($snippets['universal']['javascript'], '&p202_token=' . $token), 'the script and its fallback');
     }
 
+    /** The placeholders JVZoo's help page documents for a Purchase postback, unencoded, and the token last. */
+    public function testTheJvzooAffiliateUrlCarriesJvzoosPlaceholders(): void
+    {
+        $token = '0123456789abcdef0123456789abcdef';
+        $root = 'https://' . self::ROOT_PATH;
+        self::assertSame(
+            $root . 'gpb.php?amount={affiliate_amount}&subid={tid}&txid={transaction_id}&status={transaction_type}&p202_token=' . $token,
+            PostbackCode::jvzooAffiliate($root, $token)
+        );
+        self::assertStringEndsWith('&status={transaction_type}', PostbackCode::jvzooAffiliate($root, ''));
+    }
+
+    public function testASavedPostbacksUrlsNameItBeforeItsToken(): void
+    {
+        $snippets = PostbackCode::snippets('https://' . self::ROOT_PATH, '', '', '{aff_sub}', 'tok', '0123456789abcdef01234567');
+        self::assertStringEndsWith('subid={aff_sub}&p202_postback=0123456789abcdef01234567&p202_token=tok', $snippets['simple']['postback_url']);
+        self::assertSame(7, substr_count(implode('', array_merge(...array_values(array_map('array_values', $snippets)))),
+            '&p202_postback=0123456789abcdef01234567&p202_token=tok'), 'every URL, the smart pixel\'s fallback too');
+    }
+
     /**
-     * @return array<string, array{bool, string, string, string, string}>
+     * @return array<string, array{0: bool, 1: string, 2: string, 3: string, 4: string, 5?: string}>
      */
     public static function choices(): array
     {
@@ -65,6 +85,7 @@ final class PostbackCodeTest extends TestCase
             'the defaults, over http' => [false, '', '', '', ''],
             'a network macro and a campaign, over https' => [true, '{payout}', '42', '{aff_sub}', '0123456789abcdef0123456789abcdef'],
             'Cake and LinkTrust shapes' => [true, '12.50', '7', '#s2#', 'fedcba9876543210fedcba9876543210'],
+            'a saved postback' => [true, '{payout}', '42', '{aff_sub}', '0123456789abcdef0123456789abcdef', '0123456789abcdef01234567'],
             'a LinkTrust token' => [false, '', '', '[=SID=]', '0123456789abcdef0123456789abcdef'],
         ];
     }
@@ -72,10 +93,10 @@ final class PostbackCodeTest extends TestCase
     /**
      * @dataProvider choices
      */
-    public function testTheClassWritesWhatThePagesScriptWrites(bool $secure, string $amount, string $cid, string $subid, string $token): void
+    public function testTheClassWritesWhatThePagesScriptWrites(bool $secure, string $amount, string $cid, string $subid, string $token, string $postback = ''): void
     {
         $node = self::node();
-        $args = json_encode(['root_path' => self::ROOT_PATH, 'secure' => $secure, 'amount' => $amount, 'cid' => $cid, 'subid' => $subid, 'token' => $token], JSON_THROW_ON_ERROR);
+        $args = json_encode(['root_path' => self::ROOT_PATH, 'secure' => $secure, 'amount' => $amount, 'cid' => $cid, 'subid' => $subid, 'token' => $token, 'postback' => $postback], JSON_THROW_ON_ERROR);
         $command = escapeshellarg($node) . ' ' . escapeshellarg(__DIR__ . '/postback-builder-harness.js') . ' '
             . escapeshellarg(dirname(__DIR__, 2) . '/202-js/p202-setup.js') . ' ' . escapeshellarg($args) . ' 2>&1';
         exec($command, $lines, $status);
@@ -84,7 +105,7 @@ final class PostbackCodeTest extends TestCase
         $written = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($written);
 
-        $snippets = PostbackCode::snippets(($secure ? 'https' : 'http') . '://' . self::ROOT_PATH, $amount, $cid, $subid, $token);
+        $snippets = PostbackCode::snippets(($secure ? 'https' : 'http') . '://' . self::ROOT_PATH, $amount, $cid, $subid, $token, $postback);
         foreach (self::BOXES as $box => [$type, $snippet]) {
             self::assertArrayHasKey($box, $written, "the script wrote $box");
             self::assertSame($written[$box], $snippets[$type][$snippet], "$type $snippet is what the script writes into #$box");

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Alerts;
 
+use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Alerts\AccountActivity;
 use Prosper202\Alerts\AlertNotifier;
@@ -13,7 +14,10 @@ use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Notifications\SlackWebhook;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The money-loss alerts against a real server: the account's conversions,
@@ -24,7 +28,7 @@ use Prosper202\Notifications\SlackWebhook;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST, ...); it
  * installs the schema there and writes users 7811-7813, campaigns
- * 781101-781112, clicks 978110000 on, and their conversions, settings and
+ * 781101-781114, clicks 978110000 on, and their conversions, settings and
  * webhooks. 7811 has settings of its own, 7812 turned alerts off, and 7813
  * has no settings row (alerts on) and nowhere to send them.
  *
@@ -51,6 +55,9 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     private const BOT_FLOOD = 781110;
     private const UPLOADED = 781111;
     private const BULK_API = 781112;
+    private const BILLED = 781113;
+    private const TYPED_HIGH = 781114;
+    private const AD_SOURCE = 7811;
     private const SLACK_ADDRESS = '203.0.113.10';
     private const OWNER_SLACK = 'https://hooks.slack.com/services/T0/B0/ownerSecretPath';
     private const OTHER_SLACK = 'https://hooks.slack.com/services/T0/B0/otherSecretPath';
@@ -65,6 +72,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     /** @var list<array{string, string, string, string}> */
     private array $mailed = [];
     private int $slackStatus = 200;
+    private bool $mailAccepted = true;
     private string $log = '';
     private string|false $savedLog = false;
 
@@ -758,6 +766,158 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         self::assertStringContainsString('shown only on Home and on this card', $text);
     }
 
+    /**
+     * The clicks of a platform whose spend is in the spend ledger cost what
+     * it billed, as the reports cost them: a campaign whose clicks carry no
+     * CPC is alerted, and one whose typed CPC is above the bill is not.
+     */
+    public function testTodaysCostIsTheReportsCostSpendLedgerIncluded(): void
+    {
+        $this->settings(self::OWNER, new AlertSettings(true, false, false, false, 5, 10, '100.00'));
+        $hour = self::$now - self::$now % 3600 - 2 * 3600;
+        $times = [$hour + 60, $hour + 120, $hour + 180, $hour + 240];
+        try {
+            self::spendFixture();
+            self::clicks(self::OWNER, self::BILLED, $times, 0.0, 0, self::BILLED);
+            self::clicks(self::OWNER, self::TYPED_HIGH, $times, 90.0, 0, self::TYPED_HIGH);
+            self::ledger(self::OWNER, 'ad_billed', $hour, '500.00');
+            self::ledger(self::OWNER, 'ad_typed_high', $hour, '8.00');
+            // Another account's bill for the same ad id costs this one nothing.
+            self::ledger(self::OTHER, 'ad_typed_high', $hour, '900.00');
+
+            $activity = AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now);
+            $report = (new ReportsController(self::$db, self::OWNER))->breakdown(['breakdown' => 'campaign',
+                'time_from' => (string) $activity->dayStart, 'time_to' => (string) self::$now]);
+            $reported = array_column($report['data'], 'total_cost', 'id');
+            foreach ([self::BILLED => 500.0, self::TYPED_HIGH => 8.0, self::OVER_CAP => 150.0] as $id => $cost) {
+                self::assertEqualsWithDelta($cost, $reported[$id], 0.001, "campaign $id in the report");
+                self::assertEqualsWithDelta($cost, $activity->campaigns[$id]->costToday, 0.001, "campaign $id in the alert");
+            }
+
+            $this->runAlerts(self::$now);
+            $messages = implode("\n", array_column(
+                (new MysqlAlertStore(new Connection(self::$db)))->recent(self::OWNER, 0, 10),
+                'message'
+            ));
+            self::assertStringContainsString(
+                'Billed by the platform (campaign #' . self::BILLED . ') has cost EUR 500.00 today',
+                $messages
+            );
+            self::assertStringContainsString('Quote Requests', $messages, 'a typed CPC still counts where nothing is billed');
+            self::assertStringNotContainsString('Typed above the bill', $messages);
+        } finally {
+            self::removeSpendFixture();
+        }
+    }
+
+    /** The ledger's reads of today's clicks run under the alerts' own time limit, and the connection keeps its own after. */
+    public function testReadingTheSpendLedgerIsBoundedAsTheOtherReadsAre(): void
+    {
+        self::requireStatementTimeLimit();
+        $hour = self::$now - self::$now % 3600 - 2 * 3600;
+        try {
+            self::spendFixture();
+            // Enough clicks that no machine reads them within the millisecond below.
+            self::clicks(self::OWNER, self::BILLED, array_merge(...array_fill(0, 15, range($hour, $hour + 1999))), 0.0, 0, self::BILLED);
+            self::ledger(self::OWNER, 'ad_billed', $hour, '500.00');
+            self::q('SET SESSION max_execution_time = 77000');
+
+            $activity = AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now);
+            self::assertEqualsWithDelta(500.0, $activity->campaigns[self::BILLED]->costToday, 0.001);
+            self::assertSame(77000, self::statementTimeLimit(), 'the connection\'s own limit is put back');
+
+            // A read that cannot finish in time ends the check of the account, and the limit is put back all the same.
+            try {
+                AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now, 1);
+                self::fail('the clicks were read in a millisecond');
+            } catch (QueryException $e) {
+                self::assertStringContainsString('maximum statement execution time exceeded', $e->getMessage());
+            }
+            self::assertSame(77000, self::statementTimeLimit());
+        } finally {
+            self::q('SET SESSION max_execution_time = 0');
+            self::removeSpendFixture();
+        }
+    }
+
+    public function testADeadWebhookIsNotADeliverySoEmailIsTriedAgainAndEachIsSentOnce(): void
+    {
+        $this->settings(self::OWNER, new AlertSettings(true, false, true, true, 5, 10, '0.00'));
+        $store = new MysqlAlertStore(new Connection(self::$db));
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE user_id = " . self::OWNER);
+        $this->mailAccepted = false;
+        try {
+            $first = $this->runAlerts(self::$now);
+            self::assertSame([0, 1], [$first['sent'], $first['failed']], 'no one was told');
+            $listed = $store->recent(self::OWNER, 0, 10);
+            self::assertSame([MysqlAlertStore::FAILED, []], [$listed[0]['delivery'], $listed[0]['sent_by']]);
+            self::assertStringContainsString('Webhooks: every webhook that takes', $listed[0]['delivery_note']);
+            self::assertCount(1, self::deliveries(), 'held for the webhook\'s revival');
+
+            $this->mailAccepted = true;
+            self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent'], 'the next run sends the email');
+            self::assertSame(0, $this->runAlerts(self::$now + 7200)['sent']);
+            self::assertCount(2, $this->mailed, 'refused once, accepted once, never sent again');
+            self::assertSame(['email'], $store->recent(self::OWNER, 0, 10)[0]['sent_by']);
+            self::assertCount(1, self::deliveries(), 'a revived webhook is sent the alert once');
+        } finally {
+            self::q("UPDATE 202_ltv_webhooks SET status = 'active' WHERE user_id = " . self::OWNER);
+        }
+    }
+
+    public function testAWebhookRevivedBetweenTriesIsSentTheAlertOnce(): void
+    {
+        $this->settings(self::OWNER, new AlertSettings(true, false, true, true, 5, 10, '0.00'));
+        $this->mailAccepted = false;
+        $dead = static fn () => self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE user_id = " . self::OWNER);
+        $webhook = (int) self::$db->query('SELECT webhook_id FROM 202_ltv_webhooks WHERE user_id = ' . self::OWNER)
+            ->fetch_row()[0];
+        $repo = new MysqlWebhookRepository(new Connection(self::$db));
+        try {
+            // Revived with what it missed: the delivery it was held for is the one it is sent.
+            $dead();
+            self::assertSame(1, $this->runAlerts(self::$now)['failed']);
+            $repo->revive(self::OWNER, $webhook, true, time());
+            self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent']);
+            self::assertCount(1, self::deliveries());
+
+            // Revived for new events only: the held one is never sent, so the next try queues the alert.
+            self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::OWNER);
+            self::q('DELETE FROM 202_alert_state WHERE user_id = ' . self::OWNER);
+            $dead();
+            self::assertSame(1, $this->runAlerts(self::$now)['failed']);
+            $repo->revive(self::OWNER, $webhook, false, time());
+            self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent']);
+            $statuses = self::$db->query('SELECT status FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::OWNER
+                . ' ORDER BY delivery_id')->fetch_all();
+            self::assertSame([['failed'], ['pending']], $statuses);
+        } finally {
+            self::q("UPDATE 202_ltv_webhooks SET status = 'active' WHERE user_id = " . self::OWNER);
+        }
+    }
+
+    public function testATestAlertSaysWhenEveryWebhookThatTakesTheAlertsIsDead(): void
+    {
+        $this->settings(self::OTHER, new AlertSettings(true, false, false, true, 5, 10, '0.00'));
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE user_id = " . self::OTHER);
+        try {
+            [$kind, $text] = $this->sendTest(self::OTHER);
+            self::assertSame('bad', $kind);
+            self::assertStringContainsString('reached no channel', $text);
+            self::assertStringContainsString('Webhooks: failed, every webhook that takes the alerts is dead', $text);
+
+            // One working webhook beside the dead one takes it.
+            self::row('202_ltv_webhooks', ['user_id' => self::OTHER, 'webhook_url' => 'https://hooks.example.com/second',
+                'webhook_secret' => 's', 'subscribed_events' => '', 'status' => 'active',
+                'created_at' => self::$now, 'updated_at' => self::$now]);
+            [$kind, $text] = $this->sendTest(self::OTHER, 60);
+            self::assertSame('ok', $kind, $text);
+        } finally {
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_url = 'https://hooks.example.com/second'");
+            self::q("UPDATE 202_ltv_webhooks SET status = 'active' WHERE user_id = " . self::OTHER);
+        }
+    }
+
     /** @return array{0: string, 1: string} */
     private function sendTest(int $user, int $at = 0): array
     {
@@ -789,7 +949,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $mailer = function (string $to, string $subject, string $body, string $headers): bool {
             $this->mailed[] = [$to, $subject, $body, $headers];
 
-            return true;
+            return $this->mailAccepted;
         };
 
         return new AlertNotifier($conn, $slack, $mailer, $settingsUrl);
@@ -813,8 +973,15 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $result = self::$db->query('SELECT user_id, event_name, payload FROM 202_ltv_webhook_deliveries'
             . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
+        $deliveries = $result->fetch_all(MYSQLI_ASSOC);
+        foreach ($deliveries as $delivery) {
+            InterfaceSchemasMatchCodeTest::assertAnswers(
+                'webhook-event',
+                json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR)
+            );
+        }
 
-        return $result->fetch_all(MYSQLI_ASSOC);
+        return $deliveries;
     }
 
     /**
@@ -838,25 +1005,75 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     }
 
     /**
-     * One report row per time, a click costing $cost, real unless $filtered.
+     * One report row per time, a click costing $cost, real unless $filtered,
+     * from the ad source with variable set $adSet when one is named.
      *
      * @param list<int> $times
      */
-    private static function clicks(int $user, int $campaign, array $times, float $cost = 0.0, int $filtered = 0): void
+    private static function clicks(int $user, int $campaign, array $times, float $cost = 0.0, int $filtered = 0, int $adSet = 0): void
     {
         $rows = [];
         foreach ($times as $time) {
             $rows[] = '(' . $user . ', ' . self::$clickId++ . ', ' . $time . ', 1, ' . $campaign
-                . ', 1, 1, ' . $filtered . ', 0, ' . $cost . ')';
+                . ', 1, 1, ' . $filtered . ', 0, ' . $cost . ', ' . ($adSet === 0 ? 0 : self::AD_SOURCE) . ", '$adSet')";
         }
         foreach (array_chunk($rows, 500) as $chunk) {
             self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, aff_campaign_id,'
-                . ' landing_page_id, clicks, click_filtered, payout, cost) VALUES ' . implode(', ', $chunk));
+                . ' landing_page_id, clicks, click_filtered, payout, cost, ppc_network_id, variable_set_id) VALUES ' . implode(', ', $chunk));
+        }
+    }
+
+    /** Two campaigns bought on a source whose links carry the ad id: variable set and campaign share an id. */
+    private static function spendFixture(): void
+    {
+        self::row('202_ppc_networks', ['ppc_network_id' => self::AD_SOURCE, 'user_id' => self::OWNER,
+            'ppc_network_name' => 'ChatGPT Ads', 'ppc_network_platform' => 'chatgpt_ads', 'ppc_network_time' => 0]);
+        self::row('202_ppc_network_variables', ['ppc_variable_id' => self::AD_SOURCE, 'ppc_network_id' => self::AD_SOURCE,
+            'name' => 'ad_id', 'parameter' => 'ad_id', 'placeholder' => '{ad_id}']);
+        $ads = [self::BILLED => ['Billed by the platform', 'ad_billed'], self::TYPED_HIGH => ['Typed above the bill', 'ad_typed_high']];
+        foreach ($ads as $id => [$name, $ad]) {
+            self::row('202_aff_campaigns', ['aff_campaign_id' => $id, 'user_id' => self::OWNER, 'aff_network_id' => 1,
+                'aff_campaign_name' => $name, 'aff_campaign_url' => 'https://shop.example.com/', 'aff_campaign_payout' => 10,
+                'aff_campaign_time' => 0, 'aff_campaign_foreign_payout' => 0]);
+            self::row('202_custom_variables', ['custom_variable_id' => $id, 'ppc_variable_id' => self::AD_SOURCE, 'variable' => $ad]);
+            self::row('202_variable_sets2', ['variable_set_id' => $id, 'variables' => (string) $id]);
+        }
+    }
+
+    private static function ledger(int $user, string $ad, int $hour, string $spend): void
+    {
+        self::row('202_spend_ledger', ['user_id' => $user, 'platform' => 'openai_ads', 'account_ref' => 'adacct_demo',
+            'ad_ref' => $ad, 'hour_start' => $hour, 'spend' => $spend, 'currency' => 'EUR', 'created_at' => 0, 'updated_at' => 0]);
+    }
+
+    private static function removeSpendFixture(): void
+    {
+        $campaigns = self::BILLED . ', ' . self::TYPED_HIGH;
+        self::q('DELETE FROM 202_spend_ledger WHERE user_id IN (' . self::USERS . ')');
+        self::q("DELETE FROM 202_dataengine WHERE aff_campaign_id IN ($campaigns)");
+        self::q("DELETE FROM 202_aff_campaigns WHERE aff_campaign_id IN ($campaigns)");
+        self::q("DELETE FROM 202_custom_variables WHERE custom_variable_id IN ($campaigns)");
+        self::q("DELETE FROM 202_variable_sets2 WHERE variable_set_id IN ($campaigns)");
+        self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = ' . self::AD_SOURCE);
+        self::q('DELETE FROM 202_ppc_networks WHERE ppc_network_id = ' . self::AD_SOURCE);
+    }
+
+    private static function statementTimeLimit(): int
+    {
+        return (int) self::$db->query('SELECT @@SESSION.max_execution_time')->fetch_row()[0];
+    }
+
+    /** MariaDB has no max_execution_time, for these reads as for the hinted ones. */
+    private static function requireStatementTimeLimit(): void
+    {
+        if (str_contains((string) self::$db->server_info, 'MariaDB')) {
+            self::markTestSkipped('MariaDB has no max_execution_time.');
         }
     }
 
     private static function cleanUp(): void
     {
+        self::removeSpendFixture();
         $users = self::USERS;
         foreach (
             ['202_alert_state', '202_alert_log', '202_alert_settings', '202_ltv_webhook_deliveries',

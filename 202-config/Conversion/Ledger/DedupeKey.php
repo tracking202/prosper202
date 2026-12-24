@@ -69,6 +69,20 @@ final class DedupeKey
             . ':' . self::text($eventId, 'event id');
     }
 
+    /**
+     * The event a goal row's key names (within its PurLink subject, for
+     * one): equal for the rows of every goal one event reached. Null for a
+     * key goal() and purLinkGoal() did not build.
+     */
+    public static function goalEvent(string $key): ?string
+    {
+        if (preg_match('/\A(?:goal:|pgoal:(\d+):)\d+:\d+:\d+:(.+)\z/s', $key, $m) !== 1) {
+            return null;
+        }
+
+        return $m[1] . ':' . $m[2];
+    }
+
     /** The built-in install goal's row. One per click. */
     public static function install(): string
     {
@@ -89,6 +103,22 @@ final class DedupeKey
     public static function reversal(int $originalConvId, string $reversalRef): string
     {
         return 'rev:' . self::positive($originalConvId, 'conversion id') . ':' . self::text($reversalRef, 'reversal reference');
+    }
+
+    /**
+     * A refund reported before its sale: a negative amount under a
+     * transaction id the click has no sale for. The id is kept as its
+     * digest, so the reference after it is read whole and the key fits.
+     */
+    public static function earlyRefund(string $transactionId, string $reversalRef): string
+    {
+        return self::earlyRefunds($transactionId) . self::text($reversalRef, 'reversal reference');
+    }
+
+    /** What every earlyRefund() key of a transaction id starts with (no LIKE wildcard in it). */
+    public static function earlyRefunds(string $transactionId): string
+    {
+        return 'neg:' . hash('sha256', self::text($transactionId, 'transaction id')) . ':';
     }
 
     /** A PayKickstart replacement reference, or its prefix across requested amounts. */

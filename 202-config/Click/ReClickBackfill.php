@@ -45,15 +45,13 @@ use Prosper202\DataEngine\ClickRollupSql;
  * error of its own in STEP_OVER_RUNS runs over at least STEP_OVER_SECONDS,
  * with no run getting past it, the failure is the click's (a value its rows
  * hold): it is logged, counted and stepped over, and stays counted at each
- * visit, as every click the walk has not reached is. An error of the moment
- * (MOMENT_ERRNOS: a lock, a timeout, a lost connection, a server that will
- * not write) stops the run at the click the same way and counts towards
- * nothing, however long it lasts, as does an error of the install
- * (INSTALL_ERRNOS: a permission refused, a table missing) and a failure
- * that names no cause (no errno and no value of the click's: a type error,
- * a wrapper that dropped the errno). What counts is a server error of another errno, or a value the
- * click's rows hold that reads wrong, and the hour runs from the first run
- * that failed so. A click whose rows name more than one account is left as it
+ * visit, as every click the walk has not reached is. What counts is a server
+ * error that names the row's own data (CLICK_ERRNOS), or a value the click's
+ * rows hold that reads wrong, and the hour runs from the first run that
+ * failed so. Every other failure (a lock, a lost connection, a privilege or
+ * table the install lacks, an errno nobody listed, no errno at all) stops
+ * the run at the click the same way and counts towards nothing, however long
+ * it lasts. A click whose rows name more than one account is left as it
  * is, logged, and counted.
  *
  * Two of a click's rows in its latest second are both its latest visit, and
@@ -76,34 +74,19 @@ final class ReClickBackfill
     public const STEP_OVER_SECONDS = 3600;
 
     /**
-     * The server's errors that say something about the moment, not the
-     * click: a lock wait or deadlock, a statement interrupted or timed out
-     * (1317, MariaDB's 1969, MySQL's 3024), a connection killed, refused or
-     * timed out (1927, 1040, 1203, 4031, and every client error, 2000-2999),
-     * a network read or write that failed or was interrupted (1158-1161), a
-     * server shutting down (1053), out of memory (1037, 1038, 1041), full
-     * (1021, 1114) or read-only (1290, 1792, 1836), the storage engine's
-     * own errors (1030, a temporary one 1297, one during commit 1180), a
-     * server limit reached (prepared statements 1461, threads 1135, the
-     * user's resources 1226), and a statement to prepare again (1615). The
-     * lock table full (1206) is not among them: the repair locks every row of
-     * the click, so a click with enough visits reaches it on every run, and
-     * that is the click's.
+     * The server's errors that are about the values of the row in hand: a
+     * NULL, duplicate, out of range, truncated, malformed or too long value
+     * (1048, 1062, 1264, 1265, 1292, 1366, 1406, 1411, 1690), one a CHECK
+     * refuses (MySQL's 3819, MariaDB's 4025) or a trigger does (1644), and
+     * the lock table full (1206): the repair locks every row of the click,
+     * so a click with enough visits reaches it on every run.
+     *
+     * A list of what counts, not of what does not: a step-over is for good,
+     * and an errno missing here only holds the walk where progress() shows
+     * it, while one missing from a list of the server's own errors stepped
+     * one click over an hour for as long as the server was wrong.
      */
-    public const MOMENT_ERRNOS = [
-        1205, 1213, 1317, 1969, 3024, 1927, 1040, 1203, 4031, 1158, 1159, 1160, 1161, 1053, 1037, 1038, 1041,
-        1021, 1114, 1290, 1792, 1836, 1030, 1297, 1180, 1461, 1135, 1226, 1615,
-    ];
-
-    /**
-     * The server's errors that say something about the install, not the
-     * click, and fail every click alike: a permission refused (1044, 1045,
-     * 1142, 1143), a table or column missing (1146, 1054) or changed under
-     * the statement (1412). They count in none, so the walk waits at the
-     * click until the install is mended instead of stepping one click over
-     * an hour for good.
-     */
-    public const INSTALL_ERRNOS = [1044, 1045, 1142, 1143, 1146, 1054, 1412];
+    public const CLICK_ERRNOS = [1048, 1062, 1206, 1264, 1265, 1292, 1366, 1406, 1411, 1644, 1690, 3819, 4025];
 
     /** @var callable(): int */
     private $clock;
@@ -484,12 +467,11 @@ final class ReClickBackfill
     }
 
     /**
-     * Whether the failure is the click's: nothing in its chain carries one of
-     * MOMENT_ERRNOS or INSTALL_ERRNOS, and something names a cause — a server
-     * errno (a mysqli_sql_exception's code, or the ` [errno N]` Connection
-     * puts last) or a value of the click's rows that read wrong (the repair's
-     * UnexpectedValueException). A failure that names neither is not counted:
-     * a step-over cannot be undone, and an unknown is not evidence.
+     * Whether the failure is the click's: something in its chain names a
+     * cause, a server errno (a mysqli_sql_exception's code, or the
+     * ` [errno N]` Connection puts last) or a value of the click's rows that
+     * read wrong (the repair's UnexpectedValueException), and every errno in
+     * the chain is one of CLICK_ERRNOS.
      */
     private static function isTheClicks(\Throwable $e): bool
     {
@@ -497,10 +479,7 @@ final class ReClickBackfill
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             $errno = $current instanceof \mysqli_sql_exception ? (int) $current->getCode()
                 : (preg_match('/ \[errno (\d+)\]\z/', $current->getMessage(), $m) === 1 ? (int) $m[1] : 0);
-            if (
-                in_array($errno, self::MOMENT_ERRNOS, true) || in_array($errno, self::INSTALL_ERRNOS, true)
-                || ($errno >= 2000 && $errno <= 2999)
-            ) {
+            if ($errno > 0 && !in_array($errno, self::CLICK_ERRNOS, true)) {
                 return false;
             }
             $named = $named || $errno > 0 || $current instanceof \UnexpectedValueException;

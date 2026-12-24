@@ -72,6 +72,11 @@ conversion of that click that a destination, or an earlier file the
 platform fetched, already sent. Until the 1.9.80 upgrade has stored where refusals are
 kept, the file is not made at all rather than send a refused visitor.
 
+A conversion on a click that looks like a bot, with nothing that confirmed the
+sale, is left out and counted (`bot_click`), by the rule
+[destinations](destinations.md#a-click-that-looks-like-a-bot) follow, which
+says how to confirm one.
+
 A conversion is also left out when it no longer counts (deleted, refunded in
 full, replaced by a later conversion on its click), when its click came with
 no id from the platform or one not in the platform's form (Microsoft documents
