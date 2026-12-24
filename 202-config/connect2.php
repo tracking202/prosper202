@@ -1718,8 +1718,7 @@ function getPrePopVars($vars, bool $toOwnLandingPage = false)
         }
     }
 
-    // PHP sends no header holding a line break or a NUL, so the visitor got a blank page.
-    return preg_replace_callback('/[\x00-\x1F\x7F]/', static fn (array $m): string => rawurlencode($m[0]), $urlvars);
+    return $urlvars;
 }
 
 /**
