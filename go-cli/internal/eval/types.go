@@ -94,6 +94,10 @@ const (
 type Invocation struct {
 	Command  string `json:"command"`
 	ExitCode *int   `json:"exit_code"`
+	// Set by the discovery shim only: what the command printed on stdout,
+	// and whether the mode refused to run it.
+	StdoutBytes int64 `json:"stdout_bytes,omitempty"`
+	Refused     bool  `json:"refused,omitempty"`
 }
 
 // Succeeded says whether the command finished with exit status 0.
