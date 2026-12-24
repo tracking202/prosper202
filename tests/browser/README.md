@@ -65,6 +65,10 @@ scenario, which is usually the fastest way to see what went wrong.
   really a missing mirror. Each error now names the URL it came from, so the
   message says which page is throwing.
 
+The pass is off the network (`lib/offline.js`): Chromium finds no host but the
+instance's and this machine's, whatever a page links to. The instance has its
+own environment; one `install-instance.sh` starts is off the network too.
+
 ## Writing a spec
 
 A spec is a plain object. Scenarios run in order and share a `state`, so one

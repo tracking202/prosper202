@@ -37,10 +37,18 @@ func renderOpts() output.Opts {
 // script. The refusal names the request whose answer it was, when the command
 // sent one.
 func render(data []byte) error {
+	return renderWithKinds(data, nil)
+}
+
+// renderWithKinds is render for an answer with columns whose name does not say
+// what they count (output.Opts.Kinds): a figure "in the metric's unit".
+func renderWithKinds(data []byte, kinds map[string]output.Kind) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return emptyAnswerError()
 	}
-	if err := output.RenderWith(data, renderOpts()); err != nil {
+	opts := renderOpts()
+	opts.Kinds = kinds
+	if err := output.RenderWith(data, opts); err != nil {
 		return err
 	}
 	if jsonOutput || ndjsonOutput || quietOutput {
@@ -52,6 +60,15 @@ func render(data []byte) error {
 		}
 	}
 	return nil
+}
+
+// inMetricUnit gives each of fields the kind of metric.
+func inMetricUnit(metric string, fields ...string) map[string]output.Kind {
+	kinds := make(map[string]output.Kind, len(fields))
+	for _, f := range fields {
+		kinds[f] = output.KindOf(metric)
+	}
+	return kinds
 }
 
 // unmatchedConversionsNote is what a table says under a summary whose window

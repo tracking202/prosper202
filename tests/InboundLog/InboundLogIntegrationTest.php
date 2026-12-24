@@ -75,7 +75,8 @@ final class InboundLogIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $db = self::requireScratch();
-        self::q('DELETE FROM 202_inbound_log');
+        // Not DELETE: while InnoDB purges deleted rows, a newest-first read can miss live ones.
+        self::q('TRUNCATE TABLE 202_inbound_log');
         foreach (['202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_record',
             '202_clicks_site', '202_click_latest_visits', '202_attribution_rollup_dirty_clicks', '202_dataengine'] as $table) {
             self::q("DELETE FROM $table WHERE click_id = " . self::CLICK);

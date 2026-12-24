@@ -912,6 +912,14 @@ $unsavedClicksAside = match ($unsavedClicks['state']) {
     default => 'Some',
 };
 
+// The installed version's notes, as GET /system/release-notes answers them.
+try {
+	$releaseNotes = (new \Api\V3\Controllers\AdministrationController($db, (int) $_SESSION['user_id']))->releaseNotes([])['data'];
+} catch (\RuntimeException $notesUnread) {
+	error_log('Settings: ' . $notesUnread->getMessage());
+	$releaseNotes = null;
+}
+
 template_top('Administration');
 ?>
 
@@ -976,6 +984,22 @@ if ($proxyWarning !== null) {
 					<div class="p202-strip__row"><span class="p202-strip__label">BlazerCache</span><span class="p202-strip__value">redirects survive a MySQL outage; user agents parse faster</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking, 'Yes', 'Needs Memcache'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Keyword preference</span><span class="p202-strip__value">pick up the <?php echo $e(strtolower((string) ($pref_row['user_keyword_searched_or_bidded'] ?? ''))); ?> keyword</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/account.php#profile'); ?>">Change</a></span></div>
 				</div>
+				<?php if ($releaseNotes === null) { ?>
+					<p class="form-text mt-3 mb-0" id="release-notes">The release notes on this install could not be read. The server's error log says why.</p>
+				<?php } elseif ($releaseNotes['releases'] === []) { ?>
+					<p class="form-text mt-3 mb-0" id="release-notes">This install has no release notes for <?php echo $e($releaseNotes['installed_version']); ?>.</p>
+				<?php } else { ?>
+					<details class="p202-disclosure mt-3" id="release-notes">
+						<summary>What's new in <?php echo $e($releaseNotes['installed_version']); ?> <span class="p202-disclosure__hint"><?php $noteCount = count($releaseNotes['releases'][0]['notes']); echo $e($noteCount . ($noteCount === 1 ? ' change' : ' changes')); ?></span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="Release notes">
+							<ul class="small mb-0">
+								<?php foreach ($releaseNotes['releases'][0]['notes'] as $note) { ?>
+									<li><?php echo $e($note); ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
+				<?php } ?>
 			</div>
 		</section>
 	</div>
