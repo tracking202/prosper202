@@ -16,7 +16,7 @@ var readVerbs = strings.Fields(`
 	fatigue forecast geo get get-default get-url groups hash-match health history hour-by-day inbound-log
 	info insights integrations journey journeys late-sales ledger link list list-profiles live log
 	login-log losers match-methods metrics missing mrr notifications offline-export optimize outcomes overview pacing
-	payback pixel postback-url predict preview price-test products progress queue readiness receipt release-notes report results
+	partitions payback pixel postback-url predict preview price-test products progress queue readiness receipt refusals release-notes report results
 	runs schema search seen show sources spend split-test stats status subscriptions suggest summary templates
 	test test-plan timeseries token tools trace uploads validate verify version versions waste weekpart
 	whoami winners`)

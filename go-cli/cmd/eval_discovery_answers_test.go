@@ -584,7 +584,7 @@ func TestDiscoveryGrammarKnowsWhatWrites(t *testing.T) {
 		}
 	}
 	// No MCP tool runs these.
-	for _, line := range []string{"destination campaigns 2", "system release-notes --since 1.9.76"} {
+	for _, line := range []string{"destination campaigns 2", "system release-notes --since 1.9.76", "system partitions", "system edge refusals"} {
 		if g.Writes(strings.Fields(line)) {
 			t.Errorf("p202 %s: the grader says it writes", line)
 		}
