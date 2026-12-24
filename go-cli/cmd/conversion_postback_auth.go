@@ -156,6 +156,21 @@ type postbackAuth struct {
 	Mode          string `json:"mode"`
 	Token         string `json:"token"`
 	SigningSecret string `json:"signing_secret"`
+	// Set by the one read that replaced what it could not open.
+	Recovered *struct {
+		Credentials []string `json:"credentials"`
+		Message     string   `json:"message"`
+	} `json:"recovered"`
+}
+
+// replaced is whether this read replaced the credential a simulated postback
+// presents under the mode, so that the networks still hold one now refused.
+func (a postbackAuth) replaced() bool {
+	if a.Recovered == nil {
+		return false
+	}
+	presented := map[string]string{"token": "token", "signed": "signing_secret"}[a.Mode]
+	return presented != "" && containsString(a.Recovered.Credentials, presented)
 }
 
 // postbackAuthFor reads the account's postback credentials. A key that may

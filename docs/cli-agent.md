@@ -47,6 +47,23 @@ Deliberately **not** markers: `TERM_PROGRAM`, `VSCODE_*` and `CURSOR_TRACE_ID` (
 7. **Write flags in kebab-case** -- `--aff-campaign-id`, as `--help` shows them; `--aff_campaign_id` is accepted too.
 8. **Look a command up before concluding it does not exist** -- read `p202 commands --brief` (every command on one line, about 6,000 tokens) and choose; `p202 search <what you want to do>` and `p202 commands --json` answer offline too. See [Discovering commands](#discovering-commands).
 
+## Operating rules for analysis
+
+Twelve rules for an agent that answers questions with numbers. Each says what to do and which command does it.
+
+1. **Never do arithmetic in your head.** A number that is not in a command's answer comes from code you run on the answer (`jq`, `awk`, a script), simple sums and percentages included.
+2. **Ask a report for the figure before computing it from rows.** `p202 report summary`, `p202 report groups`, `p202 report breakdown`, `p202 analytics` and `p202 dashboard` total clicks on the server; do not pull `p202 click list` and add it up.
+3. **Read JSON, and check that the answer is whole.** Pass `--json` (a detected agent gets JSON anyway) and read `meta` where there is one. `"truncated": true` means rows are missing. A series is cut at its newest end: narrow the window or use a coarser `--interval`, or say it is cut. A breakdown answers 50 rows unless told otherwise: page with `--limit 500 --offset N` until `truncated` is `false`, or take the total from `p202 report summary`; never total one page. A server from before the flag says nothing, so read a full page as cut.
+4. **Compare before and after with `p202 analytics --split-at`**, not two reports and a subtraction. Give it `--days N` or `--time-from`/`--time-to`; it refuses `--period`. The two sides differ in length, so compare the `_per_day` figures.
+5. **One `--show` value and one kind of window per analysis.** `--period last30` starts at the account's midnight and `--days 30` is the last 30 x 24 hours, so their figures differ. Name the window and its timezone in the answer.
+6. **Show the work for every computed figure**: the command, the inputs read from it, the expression and the result.
+7. **Find commands, do not guess them.** `p202 commands --brief` or `p202 search <what you want to do>`, then `--help` for the flags.
+8. **Analyse with a key that cannot write** (`p202 user apikey create <user_id> --scope read`). When the task does write, run it with `--dry-run` first where the command has it, and with `--staged` so that a person applies it with `p202 change apply`.
+9. **On a non-zero exit, read the JSON error on stderr and follow its `hint`.** Do not repeat the same command. Exit 5 from a check still has its answer on stdout. See [Error handling](#error-handling).
+10. **Before giving recent figures, run `p202 system cron`** (admin only). When its `status` is not `ok`, call the figures partial. When the window ends less than 3 days ago, call its sales immature: later sales still count toward those clicks, and `p202 report late-sales` estimates how many are to come.
+11. **Do not rank or compare rates on a small sample.** Set a minimum, for example 100 clicks a row (`p202 report breakdown --min-clicks 100` filters the rows it read), and say what it left out. Name the attribution model when a figure comes from `p202 attribution breakdown`, and say whether revenue is net of reversals: `total_income` is, and `total_refund_amount` in `p202 report summary` is what was taken off.
+12. **Check one total in every answer against a second report and show both**, for example `p202 report groups` against `p202 report summary` for the same window and filters. The rows of a breakdown can add up to less than the summary, because clicks with no value for the dimension are in no row. With `--profiles`, `--all-profiles` or `--group`, take totals and ratios from the `TOTAL` row, never by adding or averaging the profiles' ratios; it leaves out a profile that failed (`errors`), and money when the currencies differ.
+
 ## Discovering commands
 
 Three commands answer "which command does this, and what values does it take?" without contacting a server:
@@ -69,7 +86,7 @@ p202 report breakdown — Get stats broken down by a dimension (campaign, traffi
 
 The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --json` is twenty times that. It prints as text even for an agent that gets JSON by default, because it is for reading; `--json` (or `--ndjson`, or `P202_OUTPUT=json`) gives it as `{commands: [{command, summary, ui: [{page, run}]}], not_in_cli: [{page, instead, hint}]}`. Name a command to list only its subtree (`p202 commands report --brief`). Then run `p202 <command> --help` for the flags. Reading the catalog is the reliable way: on 30 task phrasings written before search was tuned, a model given only this catalog chose the right command first for all 30, where search put it first for 16; on 36 tasks another agent phrased, 34 against 27, and it said "no command does this" for 3 of the 4 tasks the CLI cannot do, where search was confident about 2 of them.
 
-**`p202 search <words...>`** ranks commands by the words of the task: every command's name, aliases, description, examples, flag names, flag help, the values its flags accept, and the tasks it runs -- the web UI page that does the same ("Spy", "Update CPC", "Analyze › IPs") and the words people use for the task ("realtime traffic", "live clicks"). Plurals fold (`links` = `link`, `IPs` = `ip`), split words join (`real time` and `real-time` = `realtime`), and common synonyms match (referrer/referer, traffic/clicks, offer/campaign, dead/broken/retired, undo/revert/rollback, link/url, create/add/new/set up). An inflected word matches its base when the base is a word the commands use (`imported` = `import`, `charged` = `charge`). There is no typo correction: an agent spells, and guessing a near word turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A word no command's text has is listed under `unknown_terms` instead: the commands either lack the thing or call it something else. `p202 search clicks by language` lists `language`, and no report groups by language; but `approve` is listed too, where the commands say `apply`. On 40 tasks an agent phrased, it named a word in 6 the CLI does under another name and in none of the 4 it cannot do, so read it as "rephrase, or check the catalog", not as "does not exist". "per" and "by" ask for a breakdown. Two rankings are combined: one in the style of Cloudflare's `cf cli search` (each field scored on its own and summed, prefix matches included) and one that weighs a word's evidence across all of a command's fields at once (BM25F). Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
+**`p202 search <words...>`** ranks commands by the words of the task: every command's name, aliases, description, examples, flag names, flag help, the values its flags accept, and the tasks it runs -- the web UI page that does the same ("Spy", "Update CPC", "Analyze › IPs") and the words people use for the task ("realtime traffic", "live clicks"). Plurals fold (`links` = `link`, `IPs` = `ip`), split words join (`real time` and `real-time` = `realtime`), and common synonyms match (referrer/referer, traffic/clicks, offer/campaign, dead/broken/retired, undo/revert/rollback, link/url, create/add/new/set up, delete/remove/get rid), the web UI's "redirector" reads as `rotator`, and a query that asks for a new thing ("create a", "make a", "I need a") gets the command that makes it first, whatever else it says ("add a landing page to a rotator" asks for no new one). An inflected word matches its base when the base is a word the commands use (`imported` = `import`, `charged` = `charge`). There is no typo correction: an agent spells, and guessing a near word turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A word no command's text has is listed under `unknown_terms` instead: the commands either lack the thing or call it something else. `p202 search clicks by language` lists `language`, and no report groups by language; but `approve` is listed too, where the commands say `apply`. On 40 tasks an agent phrased, it named a word in 6 the CLI does under another name and in none of the 4 it cannot do, so read it as "rephrase, or check the catalog", not as "does not exist". "per" and "by" ask for a breakdown. Two rankings are combined: one in the style of Cloudflare's `cf cli search` (each field scored on its own and summed, prefix matches included) and one that weighs a word's evidence across all of a command's fields at once (BM25F). Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
 
 ```json
 {"query":"breakdown by browser","terms":["breakdown","browser"],"unknown_terms":[],"good_match":true,"results":[
@@ -81,7 +98,7 @@ The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --j
    "try":"p202 report groups --by browser"}]}
 ```
 
-Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: every word must be one a command has (no `unknown_terms`), and the first result must score at least 1.25 times the next command in one of the two rankings, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). A wrong first result matches the words too: of the 23 agent-eval asks with a confident first result 3 were wrong, and these checks withhold all 3 and 3 of the 20 right ones; on 30 tasks written from the catalog alone and not read while the checks were tuned, `--quiet` printed 12 commands and 9 were right, where it had printed 18 with 6 right. Otherwise it exits 1 with the reason in its message and the candidates in its hint.
+Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words, with three exceptions, which the `hint` names: the command deletes or removes something and the query has no word asking for that (one for any removal, such as delete, clear or cancel, or the verb that command's own help or tasks open with), the query opens by asking for a removal and the command's text has none, or the query renames a thing the command does not say it renames. "Do not delete" and "archived experiments" do not ask. A command's own name (`p202 search rotator set-rules`) always finds it first. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: every word must be one a command has (no `unknown_terms`), and the first result must score at least 1.25 times the next command in one of the two rankings, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). A wrong first result matches the words too: of the 23 agent-eval asks with a confident first result 3 were wrong, and these checks withhold all 3 and 3 of the 20 right ones; on 30 tasks written from the catalog alone and not read while the checks were tuned, `--quiet` printed 12 commands and 9 were right, where it had printed 18 with 6 right. Otherwise it exits 1 with the reason in its message and the candidates in its hint.
 
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
@@ -633,9 +650,9 @@ stops part-way exits 4 (or 3) and the message says how much stands.
 
 The UI's Setup section's code and per-source settings. Each needs a role with
 `access_to_setup_section` (a Campaign optimizer or viewer is exit 2, and the
-hint names `p202 user role assign`); `ppc-network variable` needs
-`remove_traffic_source` too (Super user or Admin, as the Traffic Sources page's
-variables dialog does).
+hint names `p202 user role assign`); `ppc-network variable delete`
+needs `remove_traffic_source` too (Super user or Admin, as removing one in the
+Traffic Sources page's variables dialog does).
 
 ```bash
 # The landing page's tracking code (Setup > Get LP Code).
@@ -1110,7 +1127,7 @@ p202 destination test <id> --real [--json]              # ChatGPT Ads with an ad
 p202 destination test <id> --check-sent-at <sent_at>    # reads OpenAI's recent events again for that real event (only a sent_at the delivery log holds), sends nothing; use it instead of another --real; a failed read is an error, never not_listed
 p202 destination deliveries <id> [--status pending|sent|failed|withheld|cancelled] [--kind conversion|test]
                        [--conv-id N] [--limit 50] [--offset 0] [--json]    # the log; meta.summary counts by status
-p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--json]   # sent again with all their tries; `more` true: run again
+p202 destination resend <id> (--delivery-id N [--real-sale] | --status failed|withheld) [--json]   # sent again with all their tries; `more` true: run again
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 ```
@@ -1119,6 +1136,8 @@ The API secret is read from a file or piped stdin (`-`), never a flag value. `--
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
 back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
 both consent signals stated `granted` (`last_error` says which); `destination resend` has it checked again.
+One whose `last_error` begins `withheld: bot check` is on a click with a bot or fraud verdict and nothing authenticated confirmed the sale; only
+a person who knows it is real should release it: `destination resend <id> --delivery-id N --real-sale`. Offline conversion files take it from then on too.
 `failed` with `last_error` says why (GA4's answer, an event over 72 hours old, an address never called); it stays
 failed until `destination resend` after the cause is fixed.
 A Google Ads destination with `status` `needs_authorisation` holds its conversions `pending` (no tries used)
@@ -1488,7 +1507,8 @@ p202 ltv integrations list | create --provider P [--name S] [--config JSON | --c
   renewal`) makes it `active` again. `ltv mrr` counts churn by `canceled_at`,
   which for a lapsed subscription is when the rule canceled it, not when the
   cron ran. Each change the sweep makes queues `subscription.changed`
-  (`action` `upsert` for `past_due`, `cancel` for `canceled`), as the API's
+  (`action` `upsert` for `past_due`, `cancel` for `canceled`, with the new
+  `status` and `previous_status`), as the API's
   change does, when it took effect in the last 7 days; an older one (an
   upgraded install's backlog) is moved without an event.
 - `ltv webhooks deliveries` lists one webhook's deliveries newest first (25
@@ -1625,6 +1645,7 @@ p202 system dataengine [--json]     # Admin only
 p202 system metrics    [--json]     # Admin only; sync counters, queue, alerts
 
 # Account › Settings — Admin and a role with access_to_settings:
+p202 system release-notes [--since 1.9.76] [--json]   # installed version's notes, or every version's after that one; installed_version_has_notes false = none shipped for it
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)
 p202 system login-log  [--limit 1-500] [--status passed|failed|not_completed] [--json]   # newest first: user_name, login_time, ip_address, status, login_success
                        # not_completed: the password was right but a database failure stopped the sign-in; the throttle counts failed alone

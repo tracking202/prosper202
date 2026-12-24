@@ -1,0 +1,2 @@
+-- Fixed: gpb.php and pb.php answer 422, naming what is wrong, for a sale whose amount is no decimal number (1e2) or has too many digits, whose order number is longer than 255 bytes, or whose customer cannot be read. They answered 500, which tells the sender to try again, and it was refused the same way each time.
+app: Fixed: A postback with an amount or order number that cannot be read is refused with the reason instead of a server error.
