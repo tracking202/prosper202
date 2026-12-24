@@ -29,7 +29,7 @@ final class AccountActivity
      */
     public const BATCH_SOURCES = [ConversionSource::SUBID_UPLOAD, ConversionSource::REVENUE_UPLOAD];
 
-    /** Milliseconds a week's read may take on MySQL (MariaDB ignores the hint). */
+    /** Milliseconds a week's read may take. */
     public const READ_MS = 20000;
 
     /**
@@ -59,8 +59,11 @@ final class AccountActivity
             ->getTimestamp();
     }
 
-    /** @param int $ledgerMs milliseconds each read of the spend ledger's part may take, as READ_MS bounds the others */
-    public static function read(Connection $conn, int $userId, int $now, int $ledgerMs = self::READ_MS): self
+    /**
+     * @param int $ledgerMs milliseconds each read of the spend ledger's part may take
+     * @param int $weekMs   milliseconds the week's conversions, and its clicks, may take
+     */
+    public static function read(Connection $conn, int $userId, int $now, int $ledgerMs = self::READ_MS, int $weekMs = self::READ_MS): self
     {
         $timezone = AccountZone::read($conn, $userId);
         $dayStart = self::dayStart($now, $timezone);
@@ -89,7 +92,7 @@ final class AccountActivity
         $batch = array_map(static fn (ConversionSource $s): string => $s->value, self::BATCH_SOURCES);
         $live = 'source NOT IN (' . implode(', ', array_fill(0, count($batch), '?')) . ')';
         $stmt = $conn->prepareRead(
-            'SELECT /*+ MAX_EXECUTION_TIME(' . self::READ_MS . ') */ campaign_id,'
+            'SELECT campaign_id,'
             . " SUM($live) AS conversions,"
             . " COUNT(DISTINCT CASE WHEN $live THEN conv_time DIV 3600 END) AS hours,"
             . " MIN(CASE WHEN $live THEN conv_time END) AS first_at,"
@@ -105,12 +108,12 @@ final class AccountActivity
             $dayStart, $userId, $from, $now, ConversionSource::LEGACY_BASELINE->value,
         ]);
         $conversions = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
+        foreach (self::withTimeLimit($conn, $weekMs, static fn (): array => $conn->fetchAll($stmt)) as $row) {
             $conversions[(int) $row['campaign_id']] = $row;
         }
 
         $stmt = $conn->prepareRead(
-            'SELECT /*+ MAX_EXECUTION_TIME(' . self::READ_MS . ') */ aff_campaign_id,'
+            'SELECT aff_campaign_id,'
             . ' SUM(CASE WHEN click_filtered = 0 THEN clicks ELSE 0 END) AS real_clicks,'
             . ' MAX(CASE WHEN click_filtered = 0 AND clicks > 0 THEN click_time END) AS last_real_click,'
             . ' SUM(CASE WHEN click_time >= ? THEN clicks ELSE 0 END) AS clicks_today,'
@@ -121,7 +124,7 @@ final class AccountActivity
         );
         $conn->bind($stmt, 'iiiii', [$dayStart, $dayStart, $userId, $from, $now]);
         $clicks = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
+        foreach (self::withTimeLimit($conn, $weekMs, static fn (): array => $conn->fetchAll($stmt)) as $row) {
             $clicks[(int) $row['aff_campaign_id']] = $row;
         }
         $billed = self::withTimeLimit(
@@ -181,39 +184,42 @@ final class AccountActivity
     }
 
     /**
-     * $read with each of its SELECTs held to $ms milliseconds, for reads
-     * that carry no hint of their own; the connection's limit is put back.
-     * MariaDB has no such setting, as it ignores the hint.
+     * $read with each of its statements held to $ms milliseconds; the
+     * connection's own limit is put back. MySQL counts it in milliseconds,
+     * MariaDB in seconds under another name, and MariaDB ignores MySQL's hint.
      *
      * @template T
      * @param callable(): T $read
      * @return T
      */
-    private static function withTimeLimit(Connection $conn, int $ms, callable $read): mixed
+    public static function withTimeLimit(Connection $conn, int $ms, callable $read): mixed
     {
         try {
-            $own = $conn->fetchOne($conn->prepareRead('SELECT @@SESSION.max_execution_time AS ms'));
+            $own = $conn->fetchOne($conn->prepareRead('SELECT @@SESSION.max_execution_time AS own'));
+            $set = static fn (float $limit): string => 'max_execution_time = ' . (int) $limit;
+            $limit = (float) $ms;
         } catch (QueryException $e) {
             if (!Connection::isMysqlError($e, 1193, 'Unknown system variable')) {
                 throw $e;
             }
-
-            return $read();
+            $own = $conn->fetchOne($conn->prepareRead('SELECT @@SESSION.max_statement_time AS own'));
+            $set = static fn (float $limit): string => sprintf('max_statement_time = %.6F', $limit);
+            $limit = $ms / 1000;
         }
         if ($own === null) {
             throw new \UnexpectedValueException('The connection\'s time limit answered no row');
         }
-        self::limitReads($conn, $ms);
+        self::setSession($conn, $set($limit));
         try {
             return $read();
         } finally {
-            self::limitReads($conn, (int) $own['ms']);
+            self::setSession($conn, $set((float) $own['own']));
         }
     }
 
-    private static function limitReads(Connection $conn, int $ms): void
+    private static function setSession(Connection $conn, string $setting): void
     {
-        $stmt = $conn->prepareRead('SET SESSION max_execution_time = ' . $ms);
+        $stmt = $conn->prepareRead('SET SESSION ' . $setting);
         $conn->execute($stmt);
         $stmt->close();
     }
