@@ -22,7 +22,22 @@ type multiProfileFetch struct {
 	err     error
 }
 
+// resolveMultiProfiles refuses, before any read, a set an exec child could
+// not run: the child's result is labelled with its one assigned profile.
 func resolveMultiProfiles(cmd *cobra.Command) ([]string, error) {
+	profiles, err := selectMultiProfiles(cmd)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range profiles {
+		if err := refuseExecProfileChange(name, ""); err != nil {
+			return nil, err
+		}
+	}
+	return profiles, nil
+}
+
+func selectMultiProfiles(cmd *cobra.Command) ([]string, error) {
 	allProfiles, _ := cmd.Flags().GetBool("all-profiles")
 	profilesRaw, _ := cmd.Flags().GetString("profiles")
 	groupTag, _ := cmd.Flags().GetString("group")

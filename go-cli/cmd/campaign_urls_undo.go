@@ -242,6 +242,9 @@ func runReplaceURLUndo(cmd *cobra.Command) error {
 		return e.WithHint("Profile %q now points elsewhere: add a profile for %s (`p202 config add-profile <name> --url %s --key <key>`) and re-run with --profile <name>; if the instance itself moved, set base_url in the manifest.", m.Profile, m.BaseURL, m.BaseURL)
 	}
 
+	if err := c.BindTaskReads(); err != nil {
+		return err
+	}
 	rows, err := fetchAllRowsWithParams(c, "campaigns", nil)
 	if err != nil {
 		return err

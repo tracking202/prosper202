@@ -51,7 +51,8 @@ $allowedOrigin = defined('API_CORS_ORIGIN') ? API_CORS_ORIGIN : '';
 if ($allowedOrigin !== '') {
     header('Access-Control-Allow-Origin: ' . $allowedOrigin);
     header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token');
+    header('Access-Control-Allow-Headers: Authorization, Cache-Control, Content-Type, X-P202-API-Version, '
+        . 'Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token, X-P202-Task-Target');
 }
 
 // Upper-cased once, here: Apache hands PHP a method as the client spelled it,
@@ -252,13 +253,15 @@ try {
     // exchanging a one-time approval for the connection's key, so it has no
     // key to present yet: the code and its verifier are the credential.
     // POST /connect/revoke (after authentication, below) is a connection's
-    // key removing itself. Neither write previews or proposes, so ?dry_run
-    // and ?staged are refused rather than ignored (CLAUDE.md #14).
+    // key removing itself, and POST /connect/licence-proof (there too) this
+    // install confirming its ClickServer API key for a connection. None
+    // previews or proposes, so ?dry_run and ?staged are refused rather than
+    // ignored (CLAUDE.md #14).
     if ($path === '/connect' && $method === 'GET') {
         Bootstrap::jsonResponse(['data' => ['connect' => 1]]);
         exit;
     }
-    if ($path === '/connect/token' || $path === '/connect/revoke') {
+    if ($path === '/connect/token' || $path === '/connect/revoke' || $path === '/connect/licence-proof') {
         $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
         if ($withheld !== null) {
             Bootstrap::errorResponse(
@@ -344,6 +347,17 @@ try {
     RequestContext::setActorUserId($userId);
     RequestContext::setApiKeyRef($auth->apiKeyRef());
 
+    // Enforce the precondition on the authenticated request itself, before
+    // proposals, idempotent replays, batch dispatch or an immediate write.
+    if (!\Api\V3\Support\TaskTarget::accepts($db, $userId, RequestContext::headers())) {
+        Bootstrap::errorResponse(
+            'Task target changed. Restore the intended installation and account, then verify with whoami.',
+            409,
+            ['code' => \Api\V3\ErrorCode::TASK_TARGET_MISMATCH]
+        );
+        exit;
+    }
+
     // The key that authenticated removes itself, and only itself, whatever
     // its scope: so before the limits, the CLI licence gate and the scopes.
     if ($path === '/connect/revoke' && $method === 'POST') {
@@ -358,6 +372,23 @@ try {
             error_log('p202: AI connect: revoke: the MCP server did not confirm that the key\'s watchers stopped');
         }
         [$connectStatus, $connectBody] = \Api\V3\Support\AiConnect::revoke($db, Auth::bearerKey($headers));
+        Bootstrap::jsonResponse($connectBody, $connectStatus);
+        exit;
+    }
+
+    // Any connection's key asks, whatever its scope: LicenceProof answers
+    // for what that key may do.
+    if ($path === '/connect/licence-proof' && $method === 'POST') {
+        if ($signedInBySession) {
+            Bootstrap::errorResponse('This request is signed in by its session. Send the connection\'s key in the Authorization header.', 400);
+            exit;
+        }
+        [$connectStatus, $connectBody] = (new \Api\V3\Controllers\ConnectController($db, ServerStateStore::forInstall($db)))->licenceProof(
+            $auth,
+            Auth::bearerKey($headers),
+            $_SERVER,
+            $payload
+        );
         Bootstrap::jsonResponse($connectBody, $connectStatus);
         exit;
     }
@@ -1190,7 +1221,17 @@ try {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/google-ads/accounts', fn($ctx) => $crud($cls)->googleAdsAccounts(PathId::of($ctx)));
             $r->get('/{id}/google-ads/conversion-actions', fn($ctx) => $crud($cls)->googleAdsConversionActions(PathId::of($ctx), $queryParams));
+            $r->get('/{id}/google-ads/campaigns', fn($ctx) => $crud($cls)->googleAdsCampaigns(PathId::of($ctx)));
         }, [$setupSection]);
+        // Geo Confidence's calls written to a Google Ads campaign: Setup's
+        // destination, judged on the account's campaign data. Previews with
+        // ?dry_run=1; applying takes back the plan the preview answered.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/{id}/google-ads/geo-bids', fn($ctx) => $crud($cls)->googleAdsGeoBids(PathId::of($ctx), $payload, writeDryRunRequested($queryParams)));
+        }, [$setupSection, static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
         $router->group('/destinations', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/deliveries', fn($ctx) => $crud($cls)->deliveries(PathId::of($ctx), $queryParams));
@@ -1338,6 +1379,7 @@ try {
         $router->get('/capabilities', function () use ($db, $actorUserId, $auth) {
             $answer = (new \Api\V3\Controllers\CapabilitiesController($db, $actorUserId))->capabilities();
             $answer['data']['principal'] = [
+                'target_id' => \Api\V3\Support\TaskTarget::forAccount($db, $auth->userId()),
                 'user_id' => $auth->userId(),
                 'roles' => $auth->roles(),
                 'scopes' => $auth->scopes(),
@@ -2055,7 +2097,7 @@ try {
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
@@ -2213,6 +2255,7 @@ try {
         $r->post('/uploads/{id}/undo', $writePreview);
     });
     $writePreviewRouter->post('/system/retention/delete-before', $writePreview);
+    $writePreviewRouter->post('/destinations/{id}/google-ads/geo-bids', $writePreview);
     $writePreviewRouter->put('/rotators/{id}/rules', $writePreview);
     $writePreviewRouter->group('/ad-connections/{id}', function (Router $r) use ($writePreview) {
         $r->post('/campaigns/{objectId}/pause', $writePreview);

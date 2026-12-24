@@ -59,6 +59,18 @@ final class GoalEngineIntegrationTest extends TestCase
         $late = $write(7, $this->event('late-view', 'view', self::T));
         self::assertTrue($this->engine->finishPurLinkIngest(1, $late)['replayed']);
         self::assertSame('2', self::$db->query('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id=100')->fetch_row()[0]);
+        // An event that reaches no goal has still routed its click to the offer: the report row follows.
+        self::fixture('UPDATE 202_clicks SET aff_campaign_id=8 WHERE click_id=101');
+        $view = $this->conn->transaction(function () use ($subjects, $page): array {
+            $subject = $subjects->forRouteInTransaction(1, 101, $page, 8);
+            self::assertNotNull($subject);
+            return $this->engine->ingestPurLinkInTransaction(1, $subject,
+                [$this->event('a-view', 'view', self::T)], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        });
+        self::assertSame(0, $view['result']['outcomes_written']);
+        $this->engine->finishPurLinkIngest(1, $view);
+        self::assertSame([['8']], self::$db->query('SELECT aff_campaign_id FROM 202_dataengine WHERE click_id=101')->fetch_all());
+        self::fixture('DELETE FROM 202_purlink_goal_subjects WHERE click_id=101');
         self::assertSame('1', self::$db->query("SELECT COUNT(*) FROM 202_goal_events e JOIN 202_purlink_goal_subjects s ON s.subject_id=e.subject_id WHERE e.subject_type='purlink' AND s.campaign_id=8")->fetch_row()[0]);
 
         $error = null;

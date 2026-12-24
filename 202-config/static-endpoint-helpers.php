@@ -459,7 +459,8 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
      * subid — the tracker and the LP are usually different domains, so a
      * Set-Cookie header here would be invisible to the LP's JS).
      *
-     * Returns '' when personalization is disabled, the visitor is unknown,
+     * Returns '' when the request refuses consent (p202_consent, Global
+     * Privacy Control), personalization is disabled, the visitor is unknown,
      * or anything fails — the beacon response must never break.
      *
      * @param array<string,mixed> $get The beacon's $_GET (carries c1-c4/cust).
@@ -475,6 +476,10 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
         int $clickId,
         bool $cookiesAllowed = true
     ): string {
+        // A visitor who refused is linked to no customer: no stamp, no token.
+        if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $get)) {
+            return '';
+        }
         try {
             $conn = new \Prosper202\Database\Connection($db);
             $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
@@ -556,6 +561,29 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
         } catch (\Throwable $e) {
             error_log('p202MintPersonalizationCookieJs failed: ' . $e->getMessage());
             return '';
+        }
+    }
+}
+
+if (!function_exists('p202RefuseAmount')) {
+    /**
+     * A postback or pixel whose amount cannot be read (SentAmount::$refusal)
+     * records no conversion: the Inbound Log says so. The visitor's refusal
+     * of consent on the same request is stored all the same, as the writer
+     * stores it for an amount it refuses.
+     *
+     * @param array<string, mixed> $request
+     */
+    function p202RefuseAmount(mysqli $db, int $clickId, int $userId, array $request, string $refusal): void
+    {
+        \Prosper202\InboundLog\RequestLog::current()?->refuse('invalid_amount', $refusal, 422);
+        if (!\Prosper202\Identity\RequestSignals::consentGiven($request)) {
+            \Prosper202\Identity\ConsentRefusal::recordAfterFailure(
+                new \Prosper202\Database\Connection($db),
+                $clickId,
+                $userId,
+                time()
+            );
         }
     }
 }
@@ -1234,7 +1262,10 @@ if (!function_exists('p202SameIpFallbackClick')) {
      * when the account has the fallback off, and when the visitor may not
      * be recognised (p202MayRecogniseVisitor(), the decision that withholds
      * the p202vid cookie: held back by the privacy setting, consent
-     * withheld, the campaign's identity capture off).
+     * withheld, the campaign's identity capture off), and when a visitor of
+     * the account's from this address refused in those 30 days: the refusal
+     * took their click cookie, so this pixel may be theirs
+     * (LastClickFromAddress).
      *
      * Puts the account's privacy setting in force first: the address is
      * looked up as its clicks were stored.
@@ -1693,9 +1724,10 @@ if (!function_exists('p202RecordWebEvent')) {
         );
         $engine = new \Prosper202\Goals\GoalEngine($conn, null, null, null, $notifier);
         try {
+            $subject = $engine->clickSubject($click['user_id'], $clickId);
             $result = $engine->ingest(
                 $click['user_id'],
-                $engine->clickSubject($click['user_id'], $clickId),
+                $subject,
                 [$event],
                 $matchedBy,
                 expectedCampaignId: $opts['expected_campaign_id'] ?? null,
@@ -1712,7 +1744,7 @@ if (!function_exists('p202RecordWebEvent')) {
             }
             throw $e;
         }
-        if ($events->takenEventLeftNoOutcome($click['user_id'], $click['campaign_id'], $now, $result)) {
+        if ($events->takenEventLeftNoOutcome($click['user_id'], $subject, $now, $event, $result)) {
             return ['status' => 'no_goals', 'event_name' => \Prosper202\Goals\WebEvents::nameFrom($get)];
         }
         if ($result['accepted'] !== []) {
@@ -1796,7 +1828,7 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
                         throw new \Prosper202\Goals\GoalEngineException('PurLink subject not found', \Prosper202\Goals\GoalEngineException::NOT_FOUND);
                     }
                     $done = $engine->ingestPurLinkInTransaction($user, $subject, [$event], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
-                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $campaign, $now, $done['result']);
+                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $subject, $now, $event, $done['result']);
 
                     return $done;
                 }

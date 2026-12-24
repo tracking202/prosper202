@@ -225,6 +225,41 @@ final class LastClickFromAddressIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The visitor asking may be the one who refused, so nobody at the address
+     * is guessed for, though the latest click there is not the refused one.
+     */
+    public function testARefusedClickFromTheAddressIsNoGuessForAnyoneThere(): void
+    {
+        $find = static fn (string $address, int $since, bool $masked): ?int
+            => LastClickFromAddress::find(self::$conn, $address, self::USER, $since, $masked)['click_id'] ?? null;
+        $month = time() - 30 * 86400;
+        self::assertSame([970001, 970006], [$find('203.0.113.9', $month, false), $find('203.0.113.0', $month, true)]);
+
+        $this->refused(970000, function () use ($find, $month): void {
+            self::assertNull($find('203.0.113.9', $month, false));
+            self::assertSame(970001, $find('203.0.113.9', time() - 5400, false), 'refused before the window');
+            self::assertSame(970004, $find('2001:db8:abcd:12::9', $month, false), 'another address');
+        });
+        $this->refused(970003, function () use ($find, $month): void {
+            self::assertSame(970001, $find('203.0.113.9', $month, false), 'another account\'s click');
+        });
+        $this->refused(970006, function () use ($find, $month): void {
+            self::assertNull($find('203.0.113.0', $month, true), 'by the masked address its click is stored under');
+        });
+    }
+
+    /** $work, while click $click has a refusal older than any window. */
+    private function refused(int $click, callable $work): void
+    {
+        self::q('INSERT INTO 202_click_consent_refusals SET click_id = ' . $click . ', refused_at = 1');
+        try {
+            $work();
+        } finally {
+            self::q('DELETE FROM 202_click_consent_refusals WHERE click_id = ' . $click);
+        }
+    }
+
     public function testNoClickIsNull(): void
     {
         self::assertNull(LastClickFromAddress::find(self::$conn, '192.0.2.1', self::USER, 0, false));
@@ -241,7 +276,7 @@ final class LastClickFromAddressIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         $ids = implode(',', self::CLICKS);
-        foreach (['202_clicks', '202_clicks_advance', '202_clicks_record'] as $table) {
+        foreach (['202_clicks', '202_clicks_advance', '202_clicks_record', '202_click_consent_refusals'] as $table) {
             self::$db->query("DELETE FROM $table WHERE click_id IN ($ids)");
         }
     }

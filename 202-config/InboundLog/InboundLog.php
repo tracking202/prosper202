@@ -107,7 +107,7 @@ final class InboundLog
                 $entry->httpStatus,
                 substr($entry->outcome, 0, 32),
                 $accepted ? 1 : 0,
-                mb_substr($entry->reason, 0, 500, 'UTF-8'),
+                mb_substr(Redactor::sentence($entry->reason), 0, 500, 'UTF-8'),
                 $entry->clickId,
                 $entry->conversionId,
                 $entry->transactionId === null ? null : mb_substr(Redactor::scalar($entry->transactionId), 0, 255, 'UTF-8'),
