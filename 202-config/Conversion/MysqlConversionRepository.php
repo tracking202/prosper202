@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion;
 
 use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
@@ -495,9 +496,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         $keyedByOwnRow = false;
+        $reversalRef = '1';
         if ($reverses !== null) {
             $reversalRef = trim((string) ($data['reversal_ref'] ?? ''));
-            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef !== '' ? $reversalRef : '1');
+            $reversalRef = $reversalRef !== '' ? $reversalRef : '1';
+            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef);
         } elseif (isset($data['dedupe_key']) && $data['dedupe_key'] !== '') {
             $dedupeKey = (string) $data['dedupe_key'];
         } elseif ($transactionId !== null) {
@@ -1041,6 +1044,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         }
 
+        if ($reverses !== null && !isset($prepared['reverses'])) { // else a part of reverseGoalSaleLocked()'s
+            $this->queueMaxxRefund($userId, $prepared, [['reversal' => $convId, 'sale' => (int) $reverses['conv_id'], 'units' => -$amountUnits]], $reversalRef);
+        }
+
         if ($clickSideUpdate !== null) {
             $clickSideUpdate($clickId, $payout);
         }
@@ -1077,7 +1084,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $result['pairedWebhookId'] = PaidConfirmation::enqueueRecorded($this->conn, $userId, $payload);
             }
         }
-        // The accounts' other webhooks. A reversal or a negative amount is never a conversion.
+        // The accounts' other webhooks. A reversal or a negative amount is never a conversion;
+        // Maxx alone is told of a reversal (queueMaxxRefund()).
         if (empty($data['skip_bridge']) && $reverses === null && (float) $payout >= 0) {
             $this->queueConversionEvent($userId, $prepared, $result);
         }
@@ -1092,6 +1100,33 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $this->conn->bind($stmt, 'is', [$clickId, $dedupeKey]);
 
         return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * Tell Maxx the ledger took money back (MaxxRefund), in this transaction.
+     * A failure to queue is logged and the refund stands, except a lock
+     * error: that ends the transaction and the refund with it, so it is
+     * passed on for the transaction's owner to retry.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord(), of the refund
+     * @param non-empty-list<array{reversal: int, sale: int, units: int}> $parts the rows it reversed
+     */
+    private function queueMaxxRefund(int $userId, array $prepared, array $parts, string $reference): void
+    {
+        if (!$prepared['payable'] || !empty($prepared['data']['skip_bridge'])) {
+            return;
+        }
+        try {
+            $this->conn->withSavepoint(function () use ($userId, $prepared, $parts, $reference): void {
+                MaxxRefund::queue($this->conn, $userId, $parts, (int) $prepared['convTime'], $reference);
+            });
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('The refund by conversion ' . $parts[0]['reversal'] . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
+                . $e->getMessage());
+        }
     }
 
     /**
@@ -1329,6 +1364,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $ref = trim((string) ($prepared['data']['reversal_ref'] ?? ''));
         $repeated = [];
         $reversed = [];
+        $parts = [];
         $refundUnits = 0;
         $statedAmount = false;
         foreach (TransactionSale::eventReversals($this->conn, $userId, (int) $prepared['clickId'], (string) $prepared['transactionId'], $rows[0]) as $reversal) {
@@ -1337,6 +1373,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $repeated[$id] = ['conv_id' => $id];
                 $units = Amount::toUnits((string) $reversal['click_payout']);
                 $refundUnits += $units;
+                if ((int) $reversal['deleted'] === 0) {
+                    $parts[] = ['reversal' => (int) $reversal['conv_id'], 'sale' => $id, 'units' => -$units];
+                }
                 $statedAmount = $statedAmount || abs($units) !== abs(Amount::toUnits((string) $reversal['sale_payout']));
             } elseif ((int) $reversal['deleted'] === 0) {
                 $reversed[$id] = true;
@@ -1375,11 +1414,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
             $result = $this->recordLocked($userId, $one, $clickSideUpdate, $click);
             $first ??= $result;
+            if (!$result['duplicate']) {
+                $parts[] = ['reversal' => $result['convId'], 'sale' => (int) $row['conv_id'], 'units' => -Amount::toUnits($result['payout'])];
+            }
         }
 
         if ($first['duplicate']) {
             return $first + ['refundUnits' => $refundUnits];
         }
+        // One refund, whatever it was split over: with what an earlier notice of it took too.
+        $this->queueMaxxRefund($userId, $prepared, $parts, $ref !== '' ? $ref : '1');
         $counting = array_values(array_filter($rows, static fn (array $row): bool => (string) $row['superseded_reason'] === ''));
         $this->deleteEarlyRefundsTaken($userId, $prepared, $counting !== [] ? $counting : $rows);
 

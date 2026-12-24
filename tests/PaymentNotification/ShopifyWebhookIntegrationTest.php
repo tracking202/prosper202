@@ -542,17 +542,26 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::assertSame(['59.00000', number_format(-(float) $amount, 5, '.', '')], array_column(self::conversions(), 'click_payout'));
             self::q('UPDATE 202_outbox SET next_attempt_at=created_at WHERE delivery_id=' . (int) $queued['delivery_id']);
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
+            // The reversal the retry wrote reaches the paired webhook once, and no other.
+            $isRefund = static fn (array $e): bool => array_key_exists('reverses_conv_id', $e['data']['payload']);
+            $refunds = array_values(array_filter($seen[$paired], $isRefund));
+            self::assertCount(1, $refunds);
+            self::assertSame('conversion.recorded', $refunds[0]['event']);
+            self::assertEquals(-(float) $amount, $refunds[0]['data']['payload']['payout']);
+            self::assertSame($tx, $refunds[0]['data']['payload']['transaction_id']);
+            self::assertSame([], array_filter($seen[$ordinary] ?? [], $isRefund));
+            $sales = array_values(array_filter($seen[$paired], static fn (array $e): bool => !$isRefund($e)));
             if ($generic) {
-                self::assertArrayNotHasKey($paired, $seen);
+                self::assertSame([], $sales);
                 $delivery = $db->query('SELECT status, attempts, last_response_body FROM 202_outbox
                     WHERE delivery_id=' . (int) $queued['delivery_id'])->fetch_assoc();
                 self::assertSame('failed', $delivery['status']);
                 self::assertSame(0, (int) $delivery['attempts']);
                 self::assertStringStartsWith('paid confirmation suppressed:', $delivery['last_response_body']);
             } else {
-                self::assertCount(1, $seen[$paired]);
-                self::assertSame('conversion.recorded', $seen[$paired][0]['event']);
-                self::assertFalse($seen[$paired][0]['data']['payload']['paid_order']);
+                self::assertCount(1, $sales);
+                self::assertSame('conversion.recorded', $sales[0]['event']);
+                self::assertFalse($sales[0]['data']['payload']['paid_order']);
             }
         } finally {
             self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
@@ -698,11 +707,12 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             $sent = [];
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$sent, $hook): array {
                 if ((int) $row['webhook_id'] === $hook) {
-                    $sent[] = $row['event_name'];
+                    $sent[] = [$row['event_name'], json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['payout']];
                 }
                 return [true, 204, ''];
             });
-            self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
+            self::assertEquals([['conversion.recorded', 3], ['conversion.recorded', 59.0], ['conversion.recorded', -59.0]], $sent,
+                'the goal, the sale and its refund, and no paid confirmation');
         } finally {
             self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
         }
@@ -1522,7 +1532,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             array_column(self::conversions(), 'click_payout'));
     }
 
-    public function testTheSaleIsBridgedAndItsPartialRefundIsNot(): void
+    public function testTheSaleIsBridgedAndItsPartialRefundIsNotForAnOrdinaryWebhook(): void
     {
         (new \Prosper202\Ltv\MysqlWebhookRepository(new Connection(self::requireScratch())))
             ->create(self::ACCOUNT, 'https://8.8.8.8/v1/hooks/p202?site=pk_live_test', ['*']);
@@ -1546,6 +1556,36 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         self::assertSame(['59.00000', '-20.00000'], array_column($rows, 'click_payout'));
         self::assertNotNull($rows[1]['reverses_conv_id']);
         self::assertSame([59.0], $bridged(), 'a partial refund is never sent as conversion.recorded');
+    }
+
+    public function testEachPartialRefundReachesMaxxWithWhatTheLedgerTook(): void
+    {
+        $db = self::requireScratch();
+        $hook = (new \Prosper202\Ltv\MysqlWebhookRepository(new Connection($db)))
+            ->create(self::ACCOUNT, 'https://8.8.8.8/v1/hooks/p202?site=pk_live_test', ['*'])['webhookId'];
+        self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config='{\"webhook_id\":$hook}' WHERE user_id=" . self::ACCOUNT);
+        try {
+            self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', self::order()));
+            foreach ([1, 2, 3] as $n) {
+                $notice = ShopifyAdapterTest::refund(['id' => 9100000 + $n, 'refund_line_items' => []]);
+                self::assertOutcome(OutcomeKind::REVERSED, 200, $this->deliver('refunds/create', $notice));
+                self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create', $notice));
+            }
+            $result = $db->query('SELECT payload FROM 202_outbox WHERE user_id = ' . self::ACCOUNT
+                . " AND event_name = 'conversion.recorded' ORDER BY delivery_id");
+            self::assertInstanceOf(\mysqli_result::class, $result);
+            $sent = array_map(
+                static fn (array $r): array => json_decode($r['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'],
+                $result->fetch_all(MYSQLI_ASSOC)
+            );
+        } finally {
+            self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=" . self::ACCOUNT);
+        }
+
+        self::assertSame([59.0, -20.0, -20.0, -19.0], array_map(static fn (array $p): float => (float) $p['payout'], $sent));
+        self::assertCount(1, array_unique(array_column($sent, 'transaction_id')));
+        self::assertCount(1, array_unique(array_column($sent, 'currency')));
+        self::assertCount(4, array_unique(array_column($sent, 'idempotency_key')));
     }
 
     /**

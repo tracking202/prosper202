@@ -10,6 +10,37 @@
       "event": "conversion.recorded",
       "occurred_at": 1798020000
     },
+    "refund_of_two_goals": {
+      "type": "conversion.recorded.v1",
+      "timestamp": "2026-12-23T10:00:00Z",
+      "data": {
+        "bridge_version": "1.0",
+        "install": {},
+        "payload": {
+          "reversal_conv_id": 93,
+          "reverses_conv_id": 81,
+          "payout": -12,
+          "parts": [
+            { "reversal_conv_id": 93, "reverses_conv_id": 81, "payout": -10 },
+            { "reversal_conv_id": 94, "reverses_conv_id": 82, "payout": -2 }
+          ],
+          "paid_order": false,
+          "idempotency_key": "9600:ORDER-1:refund:93",
+          "click_id": 9600,
+          "transaction_id": "ORDER-1",
+          "conv_id": 93,
+          "campaign_id": 7,
+          "currency": "USD",
+          "conv_time": 1798020000,
+          "click_time": 1798010000,
+          "consent_withheld": false
+        },
+        "ext": {}
+      },
+      "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
+      "event": "conversion.recorded",
+      "occurred_at": 1798020000
+    },
     "stopped": {
       "type": "alert.conversions_stopped.v1",
       "timestamp": "2026-12-23T10:00:00Z",
