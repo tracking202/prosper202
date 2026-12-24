@@ -77,3 +77,17 @@ and the list may only shrink.
   Assistant's dynamic value sums its traffic source's last seven days
   (`dynamicEpv`), once an hour where memcache runs and on every such pageview
   where it does not.
+  When the account's conversions hold another currency (or some hold none
+  recorded), or the account's own currency changed within those seven days, the
+  same work also reads which of the week's income is in another currency
+  (`forReport` and `keys` in `ClickCurrencies`, `among` in `CarriedValues`),
+  since the value is one amount in one currency. It runs as often as the sum. An account with one currency
+  does not pay it. Measured on an account with 500,000 clicks in 28 days,
+  125,000 of them in the week, a fifth of its sales in the other currency (the
+  median of 15 runs on a busy machine):
+
+  | The account | Rows read | MySQL 8.0 | MariaDB 10.11 |
+  | --- | --- | --- | --- |
+  | One currency | 250,000 | 0.1 s | 0.8 s |
+  | Two currencies | 430,000 to 485,000 | 0.3 to 0.5 s | 0.5 to 1.5 s |
+  | Two, and its own changed three days ago | 990,000 to 1,090,000 | 1.0 s | 1.4 s |
