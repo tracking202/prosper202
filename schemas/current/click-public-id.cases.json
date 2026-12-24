@@ -1,0 +1,37 @@
+{
+  "examples": {
+    "issued": "1000000940418527301"
+  },
+  "refused": [
+    {
+      "name": "number",
+      "from": "issued",
+      "set": {
+        "": 1940418
+      },
+      "at": "",
+      "keyword": "type",
+      "because": "the id is a string"
+    },
+    {
+      "name": "before_1_9_80",
+      "from": "issued",
+      "set": {
+        "": "79404183"
+      },
+      "at": "",
+      "keyword": "pattern",
+      "because": "the older form is the click id between two digits"
+    },
+    {
+      "name": "no_click",
+      "from": "issued",
+      "set": {
+        "": "1000000000000527301"
+      },
+      "at": "",
+      "keyword": "pattern",
+      "because": "click 0 is no click"
+    }
+  ]
+}

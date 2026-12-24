@@ -240,6 +240,50 @@ module.exports = {
     },
 
     {
+      name: 'Traffic sources: a Campaign manager adds and changes variables, and is offered no way to remove one',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const me = db.value('SELECT user_id FROM 202_users WHERE user_name=' + "'" + app.config.user + "'");
+        const role = db.value('SELECT role_id FROM 202_user_role WHERE user_id=' + me);
+        const live = () => db.value("SELECT GROUP_CONCAT(CONCAT(name,'|',parameter,'|',placeholder) ORDER BY ppc_variable_id) FROM 202_ppc_network_variables WHERE deleted=0");
+        const rows = '#variable-rows [data-p202-row]';
+        const removes = '#variable-rows [data-p202-remove-row]';
+        const open = async () => {
+          await app.goto(SETUP + 'ppc_accounts.php');
+          await ui.click('button:has-text("variables")');
+          await ui.until(async () => (await ui.count(rows)) > 0, { describe: 'the dialog to show its rows' });
+        };
+        await open();
+        expect.eq(await ui.count(removes), await ui.count(rows), 'a Super user may remove any row');
+        db.temporarily('UPDATE 202_user_role SET role_id=3 WHERE user_id=' + me,
+          'UPDATE 202_user_role SET role_id=' + role + ' WHERE user_id=' + me);
+        await open();
+        expect.eq([await ui.count(rows), await ui.count(removes)].join(), '1,0', 'the saved variable has no remove button');
+        expect.match(await ui.text('#variables-modal .modal-body'), /A Super user or Admin removes one/, 'and the dialog says who removes one');
+        await ui.click('#variables-modal [data-p202-add-row]');
+        expect.eq(await ui.count(removes), 1, 'a row not saved yet can be taken off again');
+        await ui.fill({
+          [rows + ':nth-child(1) [data-var="name"]']: 'Keyword text',
+          [rows + ':nth-child(2) [data-var="name"]']: 'Ad',
+          [rows + ':nth-child(2) [data-var="parameter"]']: 'adid',
+          [rows + ':nth-child(2) [data-var="placeholder"]']: '{ad_id}',
+        });
+        await ui.clickThrough('#variables-modal [data-variables-save]');
+        expect.eq(live(), 'Keyword text|kw|{keyword},Ad|adid|{ad_id}', 'the change and the new variable are stored');
+
+        // A row dropped from the page by other means: the server refuses, and the dialog says why.
+        await open();
+        await ctx.page.evaluate((s) => document.querySelector(s).remove(), rows);
+        await ui.click('#variables-modal [data-variables-save]');
+        await ui.until(() => ui.visible('#variables-modal [data-variables-error] .alert'), { describe: 'the refusal' });
+        expect.match(await ui.text('#variables-modal [data-variables-error]'), /leaves out: Keyword text\. Nothing was saved/, 'the refusal names the variable');
+        expect.eq(live(), 'Keyword text|kw|{keyword},Ad|adid|{ad_id}', 'and nothing changed');
+        // The scenarios after this one remove records, which a Campaign manager may not.
+        db.restore();
+      },
+    },
+
+    {
       name: 'Categories: add, rename, and a remove that asks first',
       async run(ctx) {
         const { app, ui, db, expect } = ctx;

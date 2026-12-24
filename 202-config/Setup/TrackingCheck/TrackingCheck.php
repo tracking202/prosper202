@@ -10,6 +10,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthSettings;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Conversion\PostbackAuth\PostbackCredential;
 use Prosper202\Conversion\PostbackAuth\PostbackSignature;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Conversion\PostbackAuth\UnreadableCredential;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
@@ -106,34 +107,40 @@ final class TrackingCheck
             $store = new PostbackAuthStore($this->conn);
             try {
                 // A pasted URL presents what it carries: only the mode is read for it.
-                $settings = $url === null ? $store->presentable($userId, time()) : $store->requirement($userId, time());
+                $settings = $url === null ? $store->presentable($userId, time()) : $this->required($userId, $url, $store);
             } catch (UnreadableCredential $unreadable) {
                 $steps['postback'] = self::unreadable($unreadable->credential);
                 $failed = 'postback';
             }
         }
-        if ($failed === null && $settings !== null) {
+        if ($failed === null) {
             $cookie = null;
             $endpoint = TestUrl::POSTBACK;
             $called = 'The ' . ($url === null || $url->endpoint === TestUrl::POSTBACK ? 'postback URL' : 'pixel');
+            $taken = $called . ' answered the test conversion.';
             if ($url === null) {
+                $settings ?? throw new \LogicException('A check of the install reads the account\'s postback settings first');
+                $taken = self::accepted($settings);
                 $query = self::postbackQuery(['amount' => self::AMOUNT, 'subid' => (string) $clickId, 'txid' => $transactionId], $settings);
             } else {
                 $expected = $url->request((int) $clickId, $transactionId);
-                $cookie = $expected['cookie'];
+                $cookie = $expected['sent_cookie'];
                 $endpoint = $url->endpoint;
                 $query = http_build_query($expected['query'], '', '&', PHP_QUERY_RFC3986);
             }
             $answer = $this->requests->get('tracking202/static/' . $endpoint . '.php?' . $query, $cookie);
             $received = $this->waitFor(fn (): ?array => $this->received((int) $clickId, $testAccount));
             $problem = self::postbackProblem($answer, $received, $called);
-            $steps['postback'] = $problem ?? ($url === null ? self::accepted($settings) : $called . ' answered the test conversion.');
+            if ($problem !== null && ($received['outcome'] ?? null) === 'invalid_amount') {
+                $problem = $url?->amountProblem() ?? $problem;
+            }
+            $steps['postback'] = $problem ?? $taken;
             $failed = $problem !== null ? 'postback' : null;
         }
         if ($failed === null) {
             $conversion = $this->conversion((int) $clickId, $testAccount, $expected['transaction_id']);
             $click = $this->click((int) $clickId, $testAccount, $startedAt);
-            // A URL whose amount is missing or unreadable pays the test campaign's payout, which is 0.
+            // A URL whose amount is missing or arrives unfilled pays the test campaign's payout, which is 0.
             $amountProblem = $url?->amountProblem();
             $problem = self::conversionProblem($conversion, $click, $amountProblem === null ? (float) ($expected['amount'] ?? 0) : 0.0)
                 ?? $amountProblem;
@@ -158,7 +165,7 @@ final class TrackingCheck
                 'url' => [
                     'endpoint' => $url->endpoint,
                     'host' => $url->host,
-                    'notes' => [...$url->notes(), ...self::credentialNotes($settings, $received)],
+                    'notes' => [...$url->notes(), ...self::credentialNotes($settings, $received, $url->postback->publicId !== null)],
                     'not_sent' => $url->notSent(),
                     'received' => $received === null ? null : [
                         'outcome' => (string) $received['outcome'],
@@ -174,22 +181,34 @@ final class TrackingCheck
         return ['check_id' => $id] + $result;
     }
 
+    /** What the pasted URL is held to: the saved postback it names, or the account's setting; null when it names none of the account's. */
+    private function required(int $userId, TestUrl $url, PostbackAuthStore $store): ?PostbackAuthSettings
+    {
+        $publicId = $url->postback->publicId;
+
+        return $publicId === null
+            ? $store->requirement($userId, time())
+            : (new SavedPostbackStore($this->conn))->named($userId, $publicId, time())?->requirement();
+    }
+
     /**
-     * What an account that asks for no postback token is not told by the test passing.
+     * What an account, or a saved postback, that asks for no postback token is not told by the test passing.
      *
      * @param array<string, mixed>|null $received
      * @return list<string>
      */
-    private static function credentialNotes(?PostbackAuthSettings $settings, ?array $received): array
+    private static function credentialNotes(?PostbackAuthSettings $settings, ?array $received, bool $saved): array
     {
         if ($settings?->mode !== PostbackAuthMode::OFF) {
             return [];
         }
 
+        $who = $saved ? 'this saved postback' : 'your account';
+
         return match ($received['auth'] ?? null) {
-            'invalid' => ['p202_token in this URL is not your postback token. It works because your account does not ask for one.'
+            'invalid' => ['p202_token in this URL is not ' . ($saved ? 'this saved postback\'s' : 'your postback') . ' token. It works because ' . $who . ' does not ask for one.'
                 . ' Copy the URL again from Setup › Postback / Pixel before it does.'],
-            'none' => ['The URL carries no postback token. It works because your account does not ask for one.'
+            'none' => ['The URL carries no postback token. It works because ' . $who . ' does not ask for one.'
                 . ' Copy the URL again from Setup › Postback / Pixel before it does.'],
             default => [],
         };

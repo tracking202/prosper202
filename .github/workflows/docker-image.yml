@@ -16,10 +16,14 @@ on:
       - '.dockerignore'
       - 'composer.json'
       - 'composer.lock'
+      - 'build/docker/**'
       - 'build/scripts/docker-entrypoint.sh'
+      - 'build/scripts/docker-serve.sh'
       - 'build/scripts/write-config.php'
       - 'build/scripts/release-tree.php'
       - 'build/scripts/ReleaseTree.php'
+      - 'docker-compose.coolify.yaml'
+      - 'tests/live/image-load.*'
       - '.github/workflows/docker-image.yml'
   push:
     branches: [master]
@@ -28,10 +32,14 @@ on:
       - '.dockerignore'
       - 'composer.json'
       - 'composer.lock'
+      - 'build/docker/**'
       - 'build/scripts/docker-entrypoint.sh'
+      - 'build/scripts/docker-serve.sh'
       - 'build/scripts/write-config.php'
       - 'build/scripts/release-tree.php'
       - 'build/scripts/ReleaseTree.php'
+      - 'docker-compose.coolify.yaml'
+      - 'tests/live/image-load.*'
       - '.github/workflows/docker-image.yml'
   workflow_dispatch:
 
@@ -80,6 +88,11 @@ jobs:
           echo "image runs PHP $actual"
           if [ "$actual" != "$PINNED" ]; then
             echo "::error::the image runs PHP $actual, the Dockerfile pins $PINNED" >&2
+            exit 1
+          fi
+          served=$(docker run --rm --entrypoint php-fpm prosper202-ci -v | sed -nE 's/^PHP ([0-9.]+) \(fpm-fcgi\).*/\1/p')
+          if [ "$served" != "$PINNED" ]; then
+            echo "::error::PHP-FPM in the image is ${served:-missing}, the Dockerfile pins $PINNED" >&2
             exit 1
           fi
           modules=$(docker run --rm --entrypoint php prosper202-ci -m)
@@ -177,5 +190,23 @@ jobs:
           echo "build/scripts/write-config.php answered $writer; 202-config.php: $config"
           if [ "$writer" != 404 ] || [ "$config" != absent ]; then
             echo "::error::a request for build/scripts/write-config.php answered $writer and 202-config.php is $config" >&2
+            exit 1
+          fi
+
+      # The stack the compose files describe, installed and clicked on: every
+      # click is redirected and saved while the visitors' connections stay open.
+      # 20 workers each held for the 2-second keep-alive, as mod_php's were,
+      # answer 10 clicks a second, so this rate fails when a visitor holds one.
+      - name: Load test the image
+        env:
+          P202_LOAD_WORKERS: 20
+        run: tests/live/image-load.sh prosper202-ci 25 20
+
+      - name: The container stops when PHP-FPM does
+        run: |
+          docker exec p202 sh -c 'kill -9 $(cat /proc/1/task/1/children | cut -d" " -f1)'
+          status=$(timeout 30 docker wait p202 || true)
+          if [ "$status" != 1 ]; then
+            echo "::error::PHP-FPM was killed and the container answered '$status', not exit status 1" >&2
             exit 1
           fi

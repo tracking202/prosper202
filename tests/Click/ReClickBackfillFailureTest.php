@@ -10,8 +10,8 @@ use Prosper202\Database\Exceptions\QueryException;
 
 /**
  * Which failures count towards stepping a click over for good: a server
- * error that is not the moment's, or a value of the click's rows that read
- * wrong. ReClickBackfillIntegrationTest raises errnos through the real walk;
+ * error about the row's own data, or a value of the click's rows that read
+ * wrong, and no errno nobody has listed. ReClickBackfillIntegrationTest raises errnos through the real walk;
  * these are the chains no trigger can raise.
  */
 final class ReClickBackfillFailureTest extends TestCase
@@ -49,6 +49,23 @@ final class ReClickBackfillFailureTest extends TestCase
             new \RuntimeException('repair', 0, new \mysqli_sql_exception('x', 1054)),
             false,
         ];
+        // Server-wide, and on no list: each fails every click alike.
+        foreach ([
+            'a privilege missing' => 1227, 'a column added with no default' => 1364, 'a view\'s definer missing' => 1449,
+            'a table marked crashed' => 1194, 'a table to repair' => 1034, 'no temporary table' => 1005,
+            'a disk that cannot be read' => 1105, 'no partition for the week' => 1526, 'a routine missing' => 1305,
+            'an errno no server has' => 9999,
+        ] as $what => $errno) {
+            yield "$what, tagged" => [new QueryException("MySQL execute failed: x [errno $errno]"), false];
+            yield "$what, raised" => [new \mysqli_sql_exception('x', $errno), false];
+        }
+        yield 'a privilege missing under a value error' => [
+            new \UnexpectedValueException('v', 0, new \mysqli_sql_exception('x', 1227)),
+            false,
+        ];
+        foreach (ReClickBackfill::CLICK_ERRNOS as $errno) {
+            yield "the row's own data, $errno" => [new QueryException("MySQL execute failed: x [errno $errno]"), true];
+        }
         yield 'a type error' => [new \TypeError('int expected'), false];
         yield 'a logic error' => [new \LogicException('Click 9 has no first visit under its lock'), false];
         yield 'a runtime error with no errno' => [new QueryException('MySQL execute failed: x'), false];

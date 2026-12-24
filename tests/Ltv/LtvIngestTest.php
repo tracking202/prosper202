@@ -150,7 +150,7 @@ final class LtvIngestTest extends TestCase
         $write = $this->fakeWithClick();
         $write->whenQueryContainsReturnRows(
             // The replay is found by its ledger key (tx:<transaction id>).
-            'SELECT conv_id, customer_id, deleted FROM 202_conversion_logs WHERE click_id = ? AND dedupe_key = ?',
+            'SELECT conv_id, customer_id, deleted, click_payout, superseded_reason FROM 202_conversion_logs WHERE click_id = ? AND dedupe_key = ?',
             [['conv_id' => 9001, 'customer_id' => 501, 'deleted' => 0]]
         );
 
@@ -269,7 +269,7 @@ final class LtvIngestTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $write->whenQueryContainsReturnRows(
-            'SELECT conv_id, customer_id, deleted FROM 202_conversion_logs',
+            'SELECT conv_id, customer_id, deleted, click_payout, superseded_reason FROM 202_conversion_logs',
             [['conv_id' => 9001, 'customer_id' => 501, 'deleted' => 1]]
         );
 

@@ -63,6 +63,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . ' no redirects, body capped',
             self::GUARDED,
         ],
+        '202-config/Setup/PreflightProbe.php' => [
+            1,
+            "the install's own address, asked for a file just written here (the server check):"
+            . " WebhookGuard::checkPostback(), PostbackSender's options ("
+            . self::ROUTED . '), no redirects, body capped',
+            self::GUARDED,
+        ],
         '202-config/Attribution/WebhookSender.php' => [
             1,
             'an export webhook, an LTV webhook delivery or a Slack notice (SlackWebhook): WebhookGuard::check(), '
@@ -137,7 +144,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             self::FIXED_ROUTE,
         ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
-        '202-config/functions-tracking202.php' => [17, self::FIXED, self::FIXED_ROUTE],
+        '202-config/Cron/AutoCronService.php' => [1, self::FIXED, self::FIXED_ROUTE],
+        '202-config/functions-tracking202.php' => [16, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,
             'getData() and getUrl(): only https://my.tracking202.com (ReleaseSignature::allowedUrl()), each redirect'
@@ -178,7 +186,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 self::assertSame(0, $fixed, "$path is listed as $route, not as a fixed host");
             }
         }
-        self::assertSame(17, substr_count(self::code($files['202-config/functions-tracking202.php']), 'FixedHostRoute::exec('));
+        self::assertSame(16, substr_count(self::code($files['202-config/functions-tracking202.php']), 'FixedHostRoute::exec('));
     }
 
     /** Calls of a function by name, read as the scan reads curl_init(). */
@@ -253,7 +261,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(6, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests, GuardedCurlTransport, RemoteApiClient');
+        self::assertSame(7, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+            . ' PreflightProbe, InstallRequests, GuardedCurlTransport, RemoteApiClient');
     }
 
     private static function code(string $source): string

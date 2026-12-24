@@ -85,6 +85,10 @@ services:
       # network reaches this container; `cloudflare` keeps Cloudflare's hop
       # believed when it proxies the domain too.
       P202_TRUSTED_PROXIES: ${P202_TRUSTED_PROXIES:-cloudflare,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      # PHP requests answered at once (PHP-FPM's pm.max_children), each about
+      # 30 MB when busy. Lower it on a small server; above 150, raise the db
+      # service's --max-connections with it.
+      P202_PHP_WORKERS: ${P202_PHP_WORKERS:-150}
     volumes: *app-volumes
     depends_on: *app-depends
     healthcheck:
@@ -100,7 +104,7 @@ services:
 
   db:
     image: mysql:8.0
-    # max_connections: the web container's 150 Apache workers hold one
+    # max_connections: the web container's 150 PHP workers hold one
     # connection each (two for a moment on a 202-config.php written before
     # 1.9.80), with room for the cron jobs and the API; MySQL's default of 151
     # refused clicks under load. Binary log off: Prosper202 does not replicate,

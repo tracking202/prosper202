@@ -32,6 +32,9 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
     private const ADVANCED_TRACKER = 4132;
     private const DIRECT_TRACKER = 4133;
     private const FOREIGN_PAGE_TRACKER = 4134;
+    /** The simple and the advanced tracker's traffic source, with one variable, and its account. */
+    private const SOURCE = 4151;
+    private const SOURCE_ACCOUNT = 4152;
     private const PUBLIC = 100000;
     /** A publisher the owner may credit (t202pubid): the owner's role and grant. */
     private const PUBLISHER = 4103;
@@ -113,6 +116,9 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
             '202_trackers' => 'tracker_id',
             '202_landing_pages' => 'landing_page_id',
             '202_aff_campaigns' => 'aff_campaign_id',
+            '202_ppc_network_variables' => 'ppc_network_id',
+            '202_ppc_accounts' => 'ppc_account_id',
+            '202_ppc_networks' => 'ppc_network_id',
         ];
         foreach ($tables as $table => $id) {
             self::q("DELETE FROM $table WHERE $id BETWEEN 4100 AND 4199");
@@ -128,6 +134,8 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
             self::$addedGrantPermission = null;
         }
         self::q('DELETE f FROM 202_click_request_flags AS f JOIN 202_clicks AS c ON c.click_id = f.click_id'
+            . " WHERE c.user_id IN ($users)");
+        self::q('DELETE r FROM 202_click_consent_refusals AS r JOIN 202_clicks AS c ON c.click_id = r.click_id'
             . " WHERE c.user_id IN ($users)");
         self::q("DELETE FROM 202_clicks WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
@@ -163,9 +171,16 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         $page(self::SIMPLE_LP, self::OWNER, self::CAMPAIGN, 'https://shop.example/landing?x=1', 0);
         $page(self::ADVANCED_LP, self::OWNER, 0, 'https://shop.example/advanced', 1);
         $page(self::OTHER_LP, self::OTHER, self::OTHER_CAMPAIGN, 'https://other.example/landing', 0);
+        self::row('202_ppc_networks', ['ppc_network_id' => self::SOURCE, 'user_id' => self::OWNER,
+            'ppc_network_name' => 'search ads', 'ppc_network_time' => time()]);
+        self::row('202_ppc_network_variables', ['ppc_network_id' => self::SOURCE, 'name' => 'placement',
+            'parameter' => 'placement', 'placeholder' => '{placement}']);
+        self::row('202_ppc_accounts', ['ppc_account_id' => self::SOURCE_ACCOUNT, 'user_id' => self::OWNER,
+            'ppc_network_id' => self::SOURCE, 'ppc_account_name' => 'search account', 'ppc_account_time' => time()]);
         $tracker = static fn (int $id, int $campaign, int $page) => self::row('202_trackers', [
             'tracker_id' => $id, 'user_id' => self::OWNER, 'tracker_id_public' => $id + self::PUBLIC,
-            'aff_campaign_id' => $campaign, 'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => $page,
+            'aff_campaign_id' => $campaign, 'text_ad_id' => 0, 'landing_page_id' => $page,
+            'ppc_account_id' => in_array($id, [self::SIMPLE_TRACKER, self::ADVANCED_TRACKER], true) ? self::SOURCE_ACCOUNT : 0,
             'rotator_id' => 0, 'click_cpc' => 0.25, 'click_cloaking' => 0, 'tracker_time' => time(),
         ]);
         $tracker(self::SIMPLE_TRACKER, self::CAMPAIGN, self::SIMPLE_LP);
@@ -422,6 +437,143 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         self::assertGreaterThan(0, $dirty, 'the rollup recomputes the click\'s cost');
     }
 
+    /** @return array<string, string|null> what a tracker and its link bring a click, by name */
+    private static function brought(int $clickId): array
+    {
+        $row = self::requireScratch()->query(
+            'SELECT c.aff_campaign_id AS campaign, c.click_payout AS payout, c.ppc_account_id AS account, c.click_cpc AS cpc,
+                    s.aff_campaign_id AS spy_campaign, s.click_payout AS spy_payout, k.keyword, t1.c1, t2.c2,
+                    us.utm_source, uc.utm_campaign, v.variable AS placement, r.click_cloaking AS cloaking
+               FROM 202_clicks AS c
+               JOIN 202_clicks_spy AS s ON s.click_id = c.click_id
+               JOIN 202_clicks_record AS r ON r.click_id = c.click_id
+               JOIN 202_clicks_advance AS ca ON ca.click_id = c.click_id
+               JOIN 202_clicks_tracking AS ct ON ct.click_id = c.click_id
+               JOIN 202_google AS g ON g.click_id = c.click_id
+               JOIN 202_clicks_variable AS cv ON cv.click_id = c.click_id
+               LEFT JOIN 202_keywords AS k ON k.keyword_id = ca.keyword_id
+               LEFT JOIN 202_tracking_c1 AS t1 ON t1.c1_id = ct.c1_id
+               LEFT JOIN 202_tracking_c2 AS t2 ON t2.c2_id = ct.c2_id
+               LEFT JOIN 202_utm_source AS us ON us.utm_source_id = g.utm_source_id
+               LEFT JOIN 202_utm_campaign AS uc ON uc.utm_campaign_id = g.utm_campaign_id
+               LEFT JOIN 202_variable_sets AS vs ON vs.variable_set_id = cv.variable_set_id
+               LEFT JOIN 202_custom_variables AS v ON v.custom_variable_id = vs.variables
+              WHERE c.click_id = ' . $clickId
+        )->fetch_all(MYSQLI_ASSOC);
+        self::assertCount(1, $row);
+
+        return $row[0];
+    }
+
+    /**
+     * Whichever records first, the click holds what the tracker and its link
+     * bring: the source's variable, the UTMs, and on an advanced page the
+     * campaign and its payout.
+     *
+     * @dataProvider pages
+     */
+    public function testAClickHoldsTheTemplatesValuesWhicheverRecordsFirst(int $tracker, int $page, string $script): void
+    {
+        $values = '&placement=sidebar&utm_source=search&utm_campaign=launch&c1=autumn&t202kw=trail%20boots';
+        $view = "/tracking202/static/$script?lpip=" . ($page + self::PUBLIC) . '&gclid=';
+        $expected = [
+            'campaign' => (string) self::CAMPAIGN, 'payout' => '2.00000', 'account' => (string) self::SOURCE_ACCOUNT,
+            'cpc' => '0.25000', 'spy_campaign' => (string) self::CAMPAIGN, 'spy_payout' => '2.00', 'keyword' => 'trail boots',
+            'c1' => 'autumn', 'c2' => '', 'utm_source' => 'search', 'utm_campaign' => 'launch', 'placement' => 'sidebar',
+            'cloaking' => '0',
+        ];
+
+        $template = 'G-first-t-' . $page;
+        self::get(self::pt($tracker, "$values&gclid=$template"));
+        self::get($view . $template);
+        self::assertSame($expected, self::brought((int) self::clickWithGclid($template)['click_id']), 'the template first');
+
+        $first = 'G-first-p-' . $page;
+        self::get($view . $first);
+        self::get(self::pt($tracker, "$values&gclid=$first"));
+        self::assertSame(
+            $expected,
+            self::brought((int) self::clickWithGclid($first)['click_id']),
+            'the page first' . $this->serverLog()
+        );
+        self::get(self::pt($tracker, "&placement=footer&utm_source=other&c1=winter&c2=late&t202kw=sandals&gclid=$first"));
+        self::assertSame(
+            ['c2' => 'late'] + $expected,
+            array_merge(['c2' => null], self::brought((int) self::clickWithGclid($first)['click_id'])),
+            'a second hit fills only what is still empty'
+        );
+    }
+
+    /**
+     * The bid the template names is the click's cost whichever records first,
+     * also when the page's URL names the tracker, whose CPC the page takes.
+     *
+     * @dataProvider pages
+     */
+    public function testTheTemplatesBidIsTheClicksCostWhicheverRecordsFirst(int $tracker, int $page, string $script): void
+    {
+        self::q('UPDATE 202_users_pref SET user_pref_dynamic_bid = 1 WHERE user_id = ' . self::OWNER);
+        try {
+            $view = "/tracking202/static/$script?lpip=" . ($page + self::PUBLIC) . '&t202id=' . ($tracker + self::PUBLIC) . '&gclid=';
+            $costs = [];
+            foreach (['0.77' => '&t202b=0.77', '0.25' => '&t202b={bid}'] as $cost => $bid) {
+                foreach (['template first', 'page first'] as $order) {
+                    $gclid = 'G-bid-' . $page . '-' . md5($cost . $order);
+                    $requests = [self::pt($tracker, "$bid&gclid=$gclid"), $view . $gclid];
+                    foreach ($order === 'page first' ? array_reverse($requests) : $requests as $request) {
+                        self::get($request);
+                    }
+                    $click = (int) self::clickWithGclid($gclid)['click_id'];
+                    $costs["$cost, $order"] = self::requireScratch()->query(
+                        "SELECT c.click_cpc, s.click_cpc FROM 202_clicks AS c JOIN 202_clicks_spy AS s ON s.click_id = c.click_id
+                          WHERE c.click_id = $click"
+                    )->fetch_row();
+                }
+            }
+        } finally {
+            self::q('UPDATE 202_users_pref SET user_pref_dynamic_bid = 0 WHERE user_id = ' . self::OWNER);
+        }
+        self::assertSame([
+            '0.77, template first' => ['0.77000', '0.77'], '0.77, page first' => ['0.77000', '0.77'],
+            '0.25, template first' => ['0.25000', '0.25'], '0.25, page first' => ['0.25000', '0.25'],
+        ], $costs, $this->serverLog());
+    }
+
+    /** What the page's own URL brought stays, and the template fills the rest. */
+    public function testATemplateHitKeepsWhatThePageBrought(): void
+    {
+        self::get('/tracking202/static/record_simple.php?lpip=' . (self::SIMPLE_LP + self::PUBLIC)
+            . '&utm_source=page&c1=own&t202kw=own%20words&gclid=G-keep-1');
+        self::get(self::pt(self::SIMPLE_TRACKER, '&utm_source=search&utm_campaign=launch&c1=autumn&c2=late&t202kw=boots&gclid=G-keep-1'));
+        $click = self::brought((int) self::clickWithGclid('G-keep-1')['click_id']);
+        self::assertSame(
+            ['page', 'launch', 'own', 'late', 'own words'],
+            [$click['utm_source'], $click['utm_campaign'], $click['c1'], $click['c2'], $click['keyword']]
+        );
+    }
+
+    /**
+     * An advanced page's click that already has an offer keeps it: the visitor
+     * chose it on the page, or it has converted.
+     */
+    public function testATemplateHitDoesNotReplaceAnAdvancedPagesOffer(): void
+    {
+        $chosen = self::CAMPAIGN + 40;
+        foreach (["aff_campaign_id = $chosen, click_payout = 9", 'click_lead = 1, click_payout = 9'] as $n => $state) {
+            $gclid = "G-offer-$n";
+            self::get('/tracking202/static/record_adv.php?lpip=' . (self::ADVANCED_LP + self::PUBLIC) . "&gclid=$gclid");
+            $clickId = (int) self::clickWithGclid($gclid)['click_id'];
+            self::q("UPDATE 202_clicks SET $state WHERE click_id = $clickId");
+            self::get(self::pt(self::ADVANCED_TRACKER, "&c1=autumn&gclid=$gclid"));
+            $click = self::brought($clickId);
+            self::assertSame(
+                [$n === 0 ? (string) $chosen : '0', '9.00000', 'autumn'],
+                [$click['campaign'], $click['payout'], $click['c1']],
+                $state
+            );
+        }
+    }
+
     /**
      * The template's hit and the page's script in flight together record one
      * click: each waits for the gclid's lock, so the second finds the first's
@@ -508,6 +660,62 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         self::assertSame(200, $status, $headers . $this->serverLog());
         self::assertSame($before, self::clicks());
         self::assertStringContainsString('var pci = ' . json_encode((string) $click['click_id_public']) . ';', $body);
+    }
+
+    /** The proofs a page's script answers with, by their purpose. @return list<string> */
+    private static function proofs(string $body, int $clickId, int $page): array
+    {
+        preg_match_all('~\b(exit|pixels|update|consent)\.' . $clickId . '\.' . $page . '\.' . self::OWNER . '\.~', $body, $m);
+        $purposes = array_values(array_unique($m[1]));
+        sort($purposes);
+
+        return $purposes;
+    }
+
+    /**
+     * A page view that takes its click by the gclid works as one that records
+     * it: PurLinks, dcs and the consent choice get their proofs, after the
+     * template's hit and on a reload alike. A click a request of it refused
+     * gets none, and the install token's cookie stays the recording request's.
+     *
+     * @dataProvider pages
+     */
+    public function testAPageThatTakesItsClickGetsItsProofs(int $tracker, int $page, string $script): void
+    {
+        \Api\V3\Apps\Android\InstallTokenKey::ensure(self::requireScratch());
+        $view = "/tracking202/static/$script?p202_purlink=1&lpip=" . ($page + self::PUBLIC) . '&gclid=';
+        $all = ['consent', 'exit', 'pixels', 'update'];
+        $installProof = \Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE . '=';
+
+        $reload = 'G-reload-' . $page;
+        [, $headers, $first] = self::get($view . $reload);
+        $clickId = (int) self::clickWithGclid($reload)['click_id'];
+        self::assertSame($all, self::proofs($first, $clickId, $page), 'the first view' . $this->serverLog());
+        self::assertStringContainsString($installProof, $headers);
+        $before = self::clicks();
+        [, $headers, $second] = self::get($view . $reload);
+        self::assertSame($before, self::clicks(), 'the reload is the same visit');
+        self::assertSame($all, self::proofs($second, $clickId, $page), 'the reload' . $this->serverLog());
+        self::assertStringNotContainsString($installProof, $headers);
+
+        $template = 'G-template-' . $page;
+        self::get(self::pt($tracker, "&gclid=$template"));
+        $clickId = (int) self::clickWithGclid($template)['click_id'];
+        [, , $body] = self::get($view . $template);
+        self::assertSame($all, self::proofs($body, $clickId, $page), 'after the template\'s hit' . $this->serverLog());
+
+        // A refusal in this view: as for a new click, only the choice's own proof.
+        [, , $body] = self::get($view . $template . '&p202_consent=0');
+        self::assertSame(['consent'], self::proofs($body, $clickId, $page), 'a view that refuses');
+        // And one an earlier request of the click made: nothing is handed out again.
+        [, , $body] = self::get($view . $template);
+        self::assertSame([], self::proofs($body, $clickId, $page), 'a view after a refusal');
+
+        $refused = 'G-template-no-' . $page;
+        self::get(self::pt($tracker, "&gclid=$refused&p202_consent=0"));
+        $clickId = (int) self::clickWithGclid($refused)['click_id'];
+        [, , $body] = self::get($view . $refused);
+        self::assertSame([], self::proofs($body, $clickId, $page), 'after a template\'s hit that refused');
     }
 
     /** @return array{int, int}|null the click's request flags row: entry, fetch_dest */

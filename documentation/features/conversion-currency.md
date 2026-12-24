@@ -13,14 +13,24 @@ change of your account's currency does not relabel what you already earned.
 | A postback or pixel that sends its own amount, on a campaign **paid in another currency** | The amount is read as that campaign's currency and converted into yours at the kept exchange rate. The conversion keeps both: the converted amount, and the amount and currency that were sent. |
 | The API, an upload, a goal | Your account's currency. |
 | A payment provider that states every amount in one currency (ClickBank: USD) while your account counts in another | The provider's currency, as sent: a ClickBank sale on an account that counts in euros is recorded, shown and exported as USD. |
-| A refund or chargeback | The currency of the sale it takes back. A refund of a converted sale is converted at the rate its sale was, so a full refund takes back exactly what was recorded. |
+| A refund or chargeback | The currency of the sale it takes back ([below](#refunds)). |
+
+An `amount=` is a decimal number with a point: `12.50`, `.50`, `5.`, `+5` and
+`-12.50` are all read. Left empty, or sent as the network's unfilled macro
+(`{payout}`), the conversion takes the campaign's payout. Anything else
+(`12,50`, `$12.50`, `abc`) is refused and nothing is recorded: `gpb.php`
+answers `422`, a pixel answers as it always does, and Setup › Inbound Log
+shows the request with what to correct.
 
 ### The kept exchange rate
 
 Prosper202 never asks for an exchange rate while a postback is being
 recorded. The cron job fetches the rate for each pair of currencies your
 campaigns need once a day (and at once when you save a campaign paid in
-another currency, or change your account's currency). A rate is used for up
+another currency, or change your account's currency). It also fetches the
+rate from each currency your account counted in before, and from US dollars
+when you use ClickBank, so that a refund of a sale in one of them can be
+converted. A rate is used for up
 to seven days.
 
 The rate comes from Prosper202's own rate service, the one Setup › Campaigns
@@ -35,6 +45,45 @@ service has not answered for a week), the amount is **recorded as sent, in
 the campaign's currency**. Nothing is lost and nothing is guessed: the
 conversion says which currency it is in, and every report says how much of
 the period is in it.
+
+### Refunds
+
+A refund is recorded in the currency of its sale, so the two net, and it
+makes no difference which of them arrives first. One that states no amount
+(`status=reversed`) takes back what the sale recorded. The amount a postback
+or pixel states (a negative `amount=`) is read in the currency its sale's
+amount was sent in or, for a sale that sent none (one at the campaign's
+payout, or recorded by a goal), in the campaign's. When that is not the
+sale's currency it is converted, and the refund keeps what was sent beside
+it, at the first of these that there is:
+
+1. the rate its sale was converted at;
+2. for a sale of the campaign's payout, the rate between that payout as you
+   entered it and as it is shown in your account's currency;
+3. for a refund that arrived before its sale, the rate it was recorded at;
+4. the kept exchange rate, through your account's currency when neither of
+   the two is.
+
+So on an account in euros, `amount=-2000` on a campaign that pays 2000 yen,
+shown as 12 euros, takes back 12 euros. When a sale reached several goals the
+refund is converted first and then taken off each goal's amount in turn.
+
+- **A goal valued from its event** (`from_property`) records the event's
+  amount as your account's currency, as sent; a refund of it is read the same
+  way.
+- **No rate at all**: the refund is not recorded in the wrong currency.
+  `gpb.php` answers `503`, which a network that retries sends again, and
+  Setup › Inbound Log lists it as failed, to record once the cron job has
+  fetched the rate. A refund that arrived before such a sale stays on file as
+  it was recorded, in its own currency; the sale is recorded beside it. Sent
+  again once there is a rate, it is taken off the sale and the row that stood
+  for it is deleted: the same refund is one with the same `reversal_id` or,
+  with none, the same amount. Another refund of a part of the sale leaves
+  that row, and one that takes back all that is left of the sale deletes it.
+- **The API** states a refund in its sale's currency.
+- **A sale with no currency recorded**, or a campaign Prosper202 cannot tell
+  the currency of (one deleted before you changed your account's currency):
+  the amount is recorded as stated.
 
 ## Where you see it
 
@@ -160,7 +209,9 @@ with what you record above and where it begins at the upgrade, decides the
 currency of a conversion whose amount is from another time: one that takes
 its click's payout (or the click's value, for a repeat conversion) is in the
 currency of the click's time, and one dated in the past (a replay from the
-Inbound Log, an import) is in the currency of its own time. Where the
+Inbound Log, an import) is in the currency of its own time: a postback's own
+amount, on a campaign paid in another currency than your account counted in
+then, is read in the campaign's and converted. Where the
 history does not reach that far back, the currency is the account's at the
 upgrade, and the conversion is among those you can correct by date.
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Setup\TrackingCheck;
 
 use Prosper202\Click\ClickRecord;
+use Prosper202\Conversion\PostbackAuth\PostbackReference;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\Conversion\UnfilledPlaceholder;
 
 /**
@@ -36,6 +38,8 @@ final class TestUrl
         private readonly array $clickIdNames,
         private readonly string $directory,
         private readonly string $base,
+        /** The saved postback the URL names, read as the endpoints read it. */
+        public readonly PostbackReference $postback,
     ) {
     }
 
@@ -86,7 +90,7 @@ final class TestUrl
 
         $directory = substr($m[2], 0, -strlen('tracking202/static/' . $file[1] . '.php'));
 
-        return new self($file[1], self::plainHost($m[1]), $values, $clickIdNames, self::plainPath($directory), $base);
+        return new self($file[1], self::plainHost($m[1]), $values, $clickIdNames, self::plainPath($directory), $base, PostbackReference::fromRequest($m[3] ?? ''));
     }
 
     /** Why no conversion the network sends could name its click, or null. */
@@ -102,6 +106,9 @@ final class TestUrl
         if ($this->endpoint === self::POSTBACK && strtolower(trim($this->values['status'] ?? '')) === 'reversed') {
             return 'status=reversed takes a sale back instead of recording one. Test the URL that reports a sale.';
         }
+        if ($this->postback->problem !== null) {
+            return $this->postback->problem;
+        }
         [$name, $problem] = $this->subid();
         if ($problem !== null) {
             return $problem;
@@ -115,20 +122,23 @@ final class TestUrl
     }
 
     /**
-     * Why the endpoints ignore the URL's amount and take the campaign's payout
-     * instead, or null when they read it or the URL sends none.
+     * Why the endpoints do not record the URL's amount, or null when they read
+     * it or the URL sends none. They refuse a conversion whose amount is no
+     * number, and take the campaign's payout for one that arrives unfilled.
      */
     public function amountProblem(): ?string
     {
         $pasted = trim($this->values['amount'] ?? '');
         $sent = self::fill($pasted, TrackingCheck::AMOUNT);
-        if ($sent === '' || is_numeric($sent)) {
+        $read = SentAmount::of($sent);
+        if ($sent === '' || $read->value !== null) {
             return null;
         }
 
-        return 'The conversion was recorded, but not its amount: amount=' . $pasted
+        return ($read->refusal !== null ? 'The conversion was refused' : 'The conversion was recorded, but not its amount') . ': amount=' . $pasted
             . ($sent === $pasted ? '' : ' arrives as ' . $sent . ', which')
-            . (self::isOwnToken($pasted) ? ' is Prosper202\'s own token, which your network does not fill,' : ' is not a plain number,') . ' so each conversion is worth its campaign\'s payout.'
+            . (self::isOwnToken($pasted) ? ' is Prosper202\'s own token, which your network does not fill,' : ' is not a plain number,')
+            . ($read->refusal !== null ? ' so no sale is recorded.' : ' so each conversion is worth its campaign\'s payout.')
             . ' After amount=, put your network\'s payout macro alone, or a number such as 25.00.';
     }
 
@@ -148,7 +158,7 @@ final class TestUrl
      * What a network would send for click $clickId, and what the ledger should then hold.
      *
      * @param string $testId the test's own transaction id, and the ad click id clickQuery() put on the click
-     * @return array{query: array<string, string>, cookie: ?string, amount: ?string, transaction_id: ?string}
+     * @return array{query: array<string, string>, sent_cookie: ?string, amount: ?string, transaction_id: ?string}
      */
     public function request(int $clickId, string $testId): array
     {
@@ -169,6 +179,9 @@ final class TestUrl
         if ($kind !== null) {
             $query[$kind] = self::fill(trim($this->values[(string) $this->adClickIdName()]), $testId);
         }
+        if ($this->postback->publicId !== null) {
+            $query[PostbackReference::PARAMETER] = $this->postback->publicId;
+        }
         if (isset($this->values[self::TOKEN])) {
             $query[self::TOKEN] = $this->values[self::TOKEN];
         }
@@ -176,7 +189,7 @@ final class TestUrl
         return [
             'query' => $query,
             // The cookie the click left in the visitor's browser, where the pixel would be loaded.
-            'cookie' => $subid === null && $this->endpoint !== self::POSTBACK ? 'tracking202subid=' . $clickId : null,
+            'sent_cookie' => $subid === null && $this->endpoint !== self::POSTBACK ? 'tracking202subid=' . $clickId : null,
             'amount' => $amount === '' ? null : $amount,
             'transaction_id' => $name === null ? null : $transactionId,
         ];
@@ -189,7 +202,7 @@ final class TestUrl
 
         return array_values(array_filter(
             array_map(strval(...), array_keys($this->values)),
-            fn (string $name): bool => !isset($sent[$name]) && trim($this->values[$name]) !== ''
+            fn (string $name): bool => !isset($sent[$name]) && strtolower($name) !== PostbackReference::PARAMETER && trim($this->values[$name]) !== ''
         ));
     }
 
@@ -220,8 +233,8 @@ final class TestUrl
         $amount = trim($this->values['amount'] ?? '');
         if ($amount === '') {
             $notes[] = 'The URL sends no amount, so each conversion is worth its campaign\'s payout.';
-        } elseif (is_numeric($amount)) {
-            $notes[] = 'Every conversion will be worth ' . $amount . '. To record what each sale paid, put your network\'s payout macro after amount=.';
+        } elseif (SentAmount::of($amount)->value !== null) {
+            $notes[] = 'Every conversion will be worth ' . SentAmount::of($amount)->value . '. To record what each sale paid, put your network\'s payout macro after amount=.';
         }
         [$name, $transactionId] = $this->transaction();
         if ($name === null) {

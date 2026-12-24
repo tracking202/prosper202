@@ -32,8 +32,6 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
         'jvzoo_ipn_secret_key' => 'it-jvzoo-secret',
         'zaxaa_api_signature' => 'it-zaxaa-secret',
         'ipqs_api_key' => 'it-ipqs-secret',
-        'revcontent_user_id' => 'it-rc-id-secret',
-        'revcontent_user_secret' => 'it-rc-secret',
         'user_slack_incoming_webhook' => 'https://hooks.slack.com/services/T0/B0/it-slack-secret',
         'lpo_site_key' => 'it-lpo-site-secret',
         'lpo_bridge_config' => '{"webhook_id":3,"ctx_key":"it-ctx-secret"}',

@@ -135,6 +135,7 @@ final class LandingPageVisitorClickServedIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE click_id $range");
         }
         $users = self::OWNER . ', ' . self::OTHER . ', ' . self::OPEN;
+        self::q("DELETE FROM 202_clicks WHERE user_id IN ($users)");
         foreach (['202_identity_signals', '202_identity_visitors', '202_identity_merges', '202_identity_keys',
             '202_landing_pages', '202_aff_campaigns', '202_last_ips', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($users)");
@@ -384,7 +385,7 @@ final class LandingPageVisitorClickServedIntegrationTest extends TestCase
         parse_str((string) ($parts['query'] ?? ''), $query);
         self::assertSame((string) (self::CLOAKED_PAGE + self::PUBLIC), $query['lpip'] ?? null, $hop);
         self::assertArrayNotHasKey('p202lpid', $query, $hop);
-        self::assertArrayNotHasKey('p202_consent', $query, $hop);
+        self::assertSame('0', $query['p202_consent'] ?? null, 'the hop is told the refusal, never a yes: ' . $hop);
     }
 
     public function testACloakedPagesSecondHopFindsNoClickWithoutTheYes(): void
@@ -407,6 +408,73 @@ final class LandingPageVisitorClickServedIntegrationTest extends TestCase
             'url=' . htmlspecialchars(self::PLACE . '?sid=', ENT_QUOTES, 'UTF-8') . '"',
             $gpc,
             'nor with it under Global Privacy Control'
+        );
+    }
+
+    /** @return iterable<string, array{string, string}> the click cookies, the click id the offer is handed */
+    public static function cloakedCookies(): iterable
+    {
+        $own = 'tracking202subid_a_' . self::CLOAKED . '=' . self::CLOAKED_CLICK;
+        yield 'the page\'s click, then a click on another campaign' => [
+            $own . '; tracking202subid=' . self::COOKIE_CLICK, (string) self::CLOAKED_CLICK,
+        ];
+        yield 'the legacy cookie of the page\'s campaign' => [
+            'tracking202subid_a_' . self::CLOAKED . '-legacy=' . self::CLOAKED_CLICK
+                . '; tracking202subid=' . self::COOKIE_CLICK, (string) self::CLOAKED_CLICK,
+        ];
+        yield 'the last click alone, on this campaign' => [
+            'tracking202subid=' . self::CLOAKED_CLICK, (string) self::CLOAKED_CLICK,
+        ];
+        yield 'the last click alone, on another campaign' => ['tracking202subid=' . self::COOKIE_CLICK, ''];
+        yield 'the last click alone, of another account' => ['tracking202subid=' . self::OTHER_CLICK, ''];
+    }
+
+    /**
+     * A visitor who saw two pages has a last click and one per campaign: a
+     * cloaked page hands its offer the click on its own campaign, as
+     * lp.php's marks it.
+     *
+     * @dataProvider cloakedCookies
+     */
+    public function testACloakedPagesSecondHopHandsOnItsOwnCampaignsClick(string $cookies, string $expected): void
+    {
+        [$status, , $body] = $this->get(
+            '/tracking202/redirect/lpc.php?lpip=' . (self::CLOAKED_PAGE + self::PUBLIC),
+            $cookies
+        );
+        self::assertSame(200, $status, $body);
+        self::assertStringContainsString(
+            'url=' . htmlspecialchars(self::PLACE . '?sid=' . $expected, ENT_QUOTES, 'UTF-8') . '"',
+            $body
+        );
+    }
+
+    /**
+     * go.php follows the outbound cookie for the page that set it, and
+     * resolves another page's link on its own.
+     */
+    public function testAnOutboundLinkFollowsThePageItNames(): void
+    {
+        [$status, $head] = $this->get('/tracking202/static/record_simple.php?lpip=' . (self::OPEN_PAGE + self::PUBLIC));
+        self::assertSame(200, $status, $head . (string) @file_get_contents(self::$log));
+        self::assertSame(1, preg_match('~^Set-Cookie: (tracking202outbound=[^;]+)~mi', $head, $m), $head);
+        $cookie = $m[1];
+        self::assertSame(1, preg_match('~pci=(\d+)~', urldecode($cookie), $m), $cookie);
+
+        $own = $this->offerFrom(self::OPEN_PAGE, '', $cookie);
+        self::assertStringContainsString('/tracking202/redirect/pci.php?pci=' . $m[1], $own, 'the click\'s own link');
+        [, $offer] = $this->get((string) parse_url($own, PHP_URL_PATH) . '?' . parse_url($own, PHP_URL_QUERY));
+        self::assertStringContainsString('ocation: ' . self::PLACE . '?sid=', $offer, 'which leads to the offer');
+
+        self::assertSame(
+            self::PLACE . '?sid=' . self::COOKIE_CLICK,
+            $this->offerFrom(self::PAGE, '', $cookie . '; tracking202subid_a_' . self::CAMPAIGN . '=' . self::COOKIE_CLICK),
+            'another page\'s link'
+        );
+        self::assertSame(
+            self::PLACE . '?sid=',
+            $this->offerFrom(self::PAGE, '', 'tracking202outbound=' . rawurlencode(self::$base . '/tracking202/redirect/pci.php?pci=' . $m[1])),
+            'a cookie that names no page, set before an update'
         );
     }
 }

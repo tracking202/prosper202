@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\Setup\TrackingCheck\TestUrl;
 
 /** What a pasted postback or pixel URL would do, read without requesting it. */
@@ -26,6 +27,8 @@ final class TestUrlTest extends TestCase
         return [
             'braces' => ['gpb.php?amount={payout}&subid={aff_sub}&txid={tx}', 'gpb', ['subid' => '77', 'amount' => '1.00', 'txid' => 'T1'], null],
             'hashes do not end the query' => ['gpb.php?amount=#pay#&subid=#s2#&p202_token=abc', 'gpb', ['subid' => '77', 'amount' => '1.00', 'p202_token' => 'abc'], null],
+            'a saved postback is named before its token' => ['gpb.php?subid={s}&p202_postback=0123456789abcdef01234567&p202_token=abc', 'gpb',
+                ['subid' => '77', 'p202_postback' => '0123456789abcdef01234567', 'p202_token' => 'abc'], null],
             'percent signs' => ['gpb.php?subid=%subid1%', 'gpb', ['subid' => '77'], null],
             'encoded macros' => ['gpb.php?subid=%7Baff_sub%7D&amount=%7Bpayout%7D', 'gpb', ['subid' => '77', 'amount' => '1.00'], null],
             'subid empty, sid filled' => ['gpb.php?subid=&sid=[=SID=]', 'gpb', ['sid' => '77'], null],
@@ -53,7 +56,7 @@ final class TestUrlTest extends TestCase
         $request = $url->request(77, 'T1');
         self::assertSame($endpoint, $url->endpoint);
         self::assertSame($query, $request['query']);
-        self::assertSame($cookie, $request['cookie']);
+        self::assertSame($cookie, $request['sent_cookie']);
         self::assertNull($url->problem());
     }
 
@@ -100,7 +103,7 @@ final class TestUrlTest extends TestCase
     {
         $url = self::url('gpb.php?subid={s}&amount=[[payout]]&txid=[[transactionid]]');
         self::assertSame(['subid' => '77', 'amount' => '[[payout]]', 'txid' => '[[transactionid]]'], $url->request(77, 'T1')['query']);
-        self::assertStringContainsString("amount=[[payout]] is Prosper202's own token", (string) $url->amountProblem());
+        self::assertStringStartsWith("The conversion was recorded, but not its amount: amount=[[payout]] is Prosper202's own token", (string) $url->amountProblem());
         self::assertStringContainsString("txid=[[transactionid]] is Prosper202's own token", implode(' ', $url->notes()));
     }
 
@@ -111,17 +114,30 @@ final class TestUrlTest extends TestCase
         self::assertNull(self::url('gpx.php?subid={s}&status=reversed')->problem(), 'a pixel reads no status');
     }
 
-    /** The endpoints take the campaign's payout for an amount that is not a number, so the URL is not one that works. */
-    public function testAnAmountTheEndpointsIgnoreIsSentAsItArrivesAndNamed(): void
+    /** The endpoints refuse a saved postback named badly in every mode, so no network could report through it. */
+    public function testASavedPostbackNamedBadlyIsAProblem(): void
     {
-        $ignored = ['$25' => '$25', '1,50' => '1,50', '25USD' => '25USD', '25 USD' => '25 USD', '€25' => '€25',
-            '${{payout}}' => '$1.00', '{payout}USD' => '1.00USD', '{payout}{currency}' => '1.001.00'];
-        foreach ($ignored as $pasted => $sent) {
+        foreach (['p202_postback=' => 'is not a saved postback', 'p202_postback={id}' => 'is not a saved postback',
+            'p202_postback=0123456789abcdef01234567&p202_postback=0123456789abcdef01234567' => 'is sent 2 times',
+            'p202.postback=0123456789abcdef01234567' => 'written exactly so'] as $rest => $says) {
+            self::assertStringContainsString($says, (string) self::url('gpb.php?subid={s}&' . $rest)->problem(), $rest);
+        }
+        self::assertSame([], self::url('gpb.php?subid={s}&P202_POSTBACK=0123456789abcdef01234567')->notSent());
+    }
+
+    /** The endpoints refuse an amount that is not a number, so the URL is not one that works. */
+    public function testAnAmountTheEndpointsRefuseIsSentAsItArrivesAndNamed(): void
+    {
+        $refused = ['$25' => '$25', '1,50' => '1,50', '25USD' => '25USD', '25 USD' => '25 USD', '€25' => '€25',
+            '${{payout}}' => '$1.00', '{payout}USD' => '1.00USD', '{payout}{currency}' => '1.001.00', '1e3' => '1e3'];
+        foreach ($refused as $pasted => $sent) {
             $url = self::url('gpb.php?subid={s}&txid={t}&amount=' . urlencode($pasted));
             self::assertSame($sent, $url->request(77, 'T1')['amount'], $pasted);
-            self::assertStringContainsString('amount=' . $pasted, (string) $url->amountProblem());
+            self::assertStringStartsWith('The conversion was refused: amount=' . $pasted, (string) $url->amountProblem());
+            self::assertNotNull(SentAmount::of($sent)->refusal, 'the endpoints\' own reading of ' . $sent);
+            self::assertStringNotContainsString('will be worth', implode(' ', $url->notes()), $pasted);
         }
-        foreach (['', '0', '12.50', '-5', '1e3', '{payout}', '#pay#', 'xxC1xx', '{payout:2}', '$payout'] as $pasted) {
+        foreach (['', '0', '12.50', '.5', '-5', '{payout}', '#pay#', 'xxC1xx', '{payout:2}', '$payout'] as $pasted) {
             self::assertNull(self::url('gpb.php?subid={s}&amount=' . urlencode($pasted))->amountProblem(), $pasted);
         }
     }

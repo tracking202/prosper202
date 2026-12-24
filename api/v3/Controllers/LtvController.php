@@ -36,6 +36,7 @@ use Prosper202\Ltv\LtvNumbers;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RevenueReplay;
+use Prosper202\Ltv\SubscriptionChange;
 use Prosper202\Ltv\SubscriptionNotFoundException;
 
 /**
@@ -190,6 +191,7 @@ class LtvController
                 $this->ltv->breakdown($this->query($params), $by, PageRows::fetchLimit($limit), $offset),
                 $limit
             );
+            $spendLedger = $this->ltv->spendLedger($this->accountTimezone());
 
             return [
                 'data' => $rows,
@@ -197,7 +199,7 @@ class LtvController
                 'truncated' => $truncated,
                 'limit' => $limit,
                 'offset' => $offset,
-            ];
+            ] + ($spendLedger === null ? [] : ['spend_ledger' => $spendLedger]);
         });
     }
 
@@ -961,17 +963,9 @@ class LtvController
                 };
 
                 // The import lookup can lock a gap and deadlock with another
-                // delivery's insert. Retry the whole transaction once so both
-                // idempotency checks run again; a lock wait timeout is not
-                // retried (#34).
-                try {
-                    $result = $this->conn->transaction($write);
-                } catch (\Throwable $e) {
-                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
-                        throw $e;
-                    }
-                    $result = $this->conn->transaction($write);
-                }
+                // delivery's insert. The whole transaction runs again, so both
+                // idempotency checks do; a lock wait timeout is not retried (#34).
+                $result = Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.
@@ -1074,17 +1068,27 @@ class LtvController
             + LtvBody::identity($payload)
         );
         $result = $this->wrap(fn (): array => $this->subscriptions->upsert($this->userId, $payload));
-        $this->enqueueEvent('subscription.changed', [
-            'subscription_id' => $result['subscriptionId'],
-            'customer_id' => $result['customerId'],
-            'action' => 'upsert',
-        ]);
+        $this->announceSubscription('upsert', $result);
 
         // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
         return ['data' => [
             'subscription_id' => $result['subscriptionId'],
             'customer_id' => $result['customerId'],
-        ] + $result];
+            'subscriptionId' => $result['subscriptionId'],
+            'customerId' => $result['customerId'],
+        ]];
+    }
+
+    /** @param array{subscriptionId: int, customerId: int, status: string, previousStatus: ?string} $result */
+    private function announceSubscription(string $action, array $result): void
+    {
+        $this->enqueueEvent('subscription.changed', SubscriptionChange::body(
+            $result['subscriptionId'],
+            $result['customerId'],
+            $action,
+            $result['status'],
+            $result['previousStatus']
+        ));
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array
@@ -1114,12 +1118,9 @@ class LtvController
         // Idempotent replays (duplicate renewal/refund keys, repeat cancels)
         // change nothing — notifying downstream would duplicate side effects.
         if (!empty($result['changed'])) {
-            $this->enqueueEvent('subscription.changed', [
-                'subscription_id' => $result['subscriptionId'],
-                'customer_id' => $result['customerId'],
-                'action' => $eventType,
-            ]);
+            $this->announceSubscription($eventType, $result);
         }
+        unset($result['status'], $result['previousStatus']); // the webhook's, not this answer's
 
         return ['data' => $result];
     }

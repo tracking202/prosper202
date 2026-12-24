@@ -130,8 +130,8 @@ if (is_numeric($mysql['click_id'])) {
 	$eventName = null;
 	try {
 		$webEvent = $purLinkSubid !== null
-			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET)
-			: p202RecordWebEvent($db, (int) $mysql['click_id'], $_GET, $matchedBy, ['browser' => false]);
+			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET, \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING)
+			: p202RecordWebEvent($db, (int) $mysql['click_id'], $_GET, $matchedBy, ['browser' => false, 'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING]);
 	} catch (\Throwable $webEventError) {
 		error_log('gpx: event recording failed for click ' . $mysql['click_id'] . ': ' . $webEventError->getMessage());
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The event could not be recorded just now.');
@@ -170,14 +170,20 @@ if (is_numeric($mysql['click_id'])) {
 
 		$mysql['click_cpa'] = $db->real_escape_string((string) ($cpa_row['click_cpa'] ?? ''));
 
-			if (array_key_exists('amount', $_GET) && is_numeric($_GET['amount'])) {
+			$sentAmount = \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null);
+			if ($sentAmount->refusal !== null) {
+				// The image has already been sent; the inbound log says why nothing was recorded.
+				p202RefuseAmount($db, (int) $mysql['click_id'], (int) $cpa_row['user_id'], $_GET, $sentAmount->refusal);
+				return;
+			}
+			if ($sentAmount->value !== null) {
 				$mysql['use_pixel_payout'] = 1;
-				$mysql['click_payout'] = $db->real_escape_string((string)$_GET['amount']);
+				$mysql['click_payout'] = $sentAmount->value;
 			}
 
 		// The pixel's amount, when it names one. Without one p202RecordConversion()
 		// reads no payout from here: the writer applies the campaign's default.
-		$click_payout_for_log = ($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '0') : '0';
+		$click_payout_for_log = ($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '0';
 
 		// Atomic + idempotent: locks the click, dedupes on transaction id, and
 		// applies the click update and conversion_logs insert in one transaction.
@@ -205,13 +211,17 @@ if (is_numeric($mysql['click_id'])) {
                 // A refusing pixel passed the click_lead fast path above; the writer applies it under the lock.
                 'once_per_click_strict' => p202ExtractTransactionId($_GET) === ''
                     && !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+                'notify_traffic_source' => true,
                 // A refusal on this request: no destination is sent it.
                 'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // A browser pixel proves nothing: its token is in the page.
+                'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING,
 			],
 			$matchedBy,
 			(string) ($cpa_row['click_cpa'] ?? ''),
 			$mysql['use_pixel_payout'] == 1,
-			($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '') : '',
+			($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '',
 			p202ExtractTransactionId($_GET),
 			p202ExtractCustomer($_GET),
 			p202ExtractItems($_GET),
@@ -237,3 +247,5 @@ if (is_numeric($mysql['click_id'])) {
 	}
 }
 
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, (int) ($conversionId ?? 0));
