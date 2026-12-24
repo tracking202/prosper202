@@ -9,6 +9,10 @@ it says how one more set did, not that a change helped agents in general. That
 claim needs a new set, written by someone who touches none of those, hashed
 first and opened by nobody.
 
+`tests/model-eval` measures the set as its held-out split. Only figures come
+out of it: no task, answer or note reaches the summary, the log or the
+artifact.
+
 What still holds: no run on `reserve-1` is recorded here, none of its asks is
 in a development set, and its files are compressed, so a grep, an editor or an
 agent reading the directory does not show a task by accident. `eval run` on

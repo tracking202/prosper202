@@ -1,0 +1,188 @@
+name: Discovery Eval
+
+# Can a real model that has never used `p202` find commands from its help
+# alone? tests/model-eval/README.md says how it measures, what it costs and
+# how to use a run to decide on an edit to the help.
+#
+# A repository without the variable MODEL_EVAL=on gets a skipped run, not a
+# green one: `secrets` cannot be read in a job's `if`, so the variable is what
+# says a key is there. With it and no key, the run fails and names the secrets.
+#
+# The keys are given to one step, after everything is built. `pull_request`,
+# never `pull_request_target`: a fork's code gets no secret from GitHub, and
+# the job does not start for one either.
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  pull_request:
+    paths:
+      - 'go-cli/cmd/**'
+  workflow_dispatch:
+    inputs:
+      compare_with:
+        description: >-
+          A branch or full commit of this repository without the help edit. Its
+          help is measured in the same run, and the summary says keep, revert
+          or not enough data.
+        required: false
+        default: ''
+      onboarding_docs:
+        description: Run again with the onboarding skill and AGENTS.md in the model's context
+        type: boolean
+        default: false
+      tuning_cases:
+        description: Tuning cases (0 for all 70)
+        type: number
+        default: 14
+      held_out_cases:
+        description: Held-out cases (0 for all 24)
+        type: number
+        default: 14
+      repeat:
+        description: Attempts a case
+        type: number
+        default: 1
+      budget:
+        description: The most the run may cost, in US dollars
+        type: number
+        default: 5
+
+run-name: >-
+  ${{ (github.event_name == 'workflow_dispatch' && 'Discovery eval, started by hand')
+  || (vars.MODEL_EVAL != 'on' && 'Discovery eval NOT RUN: set the secret MODEL_EVAL_ANTHROPIC_API_KEY or MODEL_EVAL_OPENAI_API_KEY, then the variable MODEL_EVAL to on')
+  || (github.event_name != 'pull_request' && 'Discovery eval, weekly')
+  || (vars.MODEL_EVAL_PULL_REQUESTS != 'on' && 'Discovery eval NOT RUN: the variable MODEL_EVAL_PULL_REQUESTS is not on')
+  || 'Discovery eval, small sample for a pull request' }}
+
+permissions:
+  contents: read
+  actions: read   # the last run's results
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  measure:
+    name: Measure with real models
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (vars.MODEL_EVAL == 'on'
+      && (github.event_name != 'pull_request'
+      || (vars.MODEL_EVAL_PULL_REQUESTS == 'on'
+      && github.event.pull_request.head.repo.full_name == github.repository)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ inputs.compare_with && '0' || '1' }}
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'   # matches go-cli/go.mod
+          cache-dependency-path: |
+            go-cli/go.sum
+            tests/model-eval/go.sum
+
+      - name: Build the CLI and the eval
+        run: |
+          mkdir "$RUNNER_TEMP/eval"
+          (cd go-cli && go build -o "$RUNNER_TEMP/eval/p202" .)
+          (cd tests/model-eval && go build -o "$RUNNER_TEMP/eval/modeleval" .)
+
+      - name: Build the CLI to compare with
+        if: inputs.compare_with
+        env:
+          COMPARE_WITH: ${{ inputs.compare_with }}
+        run: |
+          if ! commit=$(git rev-parse --verify --quiet --end-of-options "refs/remotes/origin/$COMPARE_WITH^{commit}"); then
+            if ! [[ "$COMPARE_WITH" =~ ^[0-9a-f]{40}$ ]] || ! commit=$(git rev-parse --verify --quiet "$COMPARE_WITH^{commit}"); then
+              echo "::error::compare_with is neither a branch nor a full commit id of this repository"
+              exit 1
+            fi
+          fi
+          # A fork's commit can be fetched by id through this repository.
+          if [ -z "$(git branch --remotes --contains "$commit")" ]; then
+            echo "::error::compare_with is on no branch of this repository"
+            exit 1
+          fi
+          git worktree add --detach "$RUNNER_TEMP/base" "$commit"
+          (cd "$RUNNER_TEMP/base/go-cli" && go build -o "$RUNNER_TEMP/eval/base-p202" .)
+
+      - name: Fetch the last run's results
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Runs that finished, on the default branch, not a pull request's:
+          # a fork's branch can have the default branch's name.
+          if ! run=$(gh run list --workflow discovery-eval.yml --branch "$BRANCH" --status success --limit 50 \
+              --json databaseId,event --jq '[.[] | select(.event != "pull_request")][0].databaseId // empty'); then
+            echo "why=The list of earlier runs could not be read, so there is no comparison." >> "$GITHUB_OUTPUT"
+          elif [ -z "$run" ]; then
+            echo "why=There is no earlier run that finished." >> "$GITHUB_OUTPUT"
+          elif ! gh run download "$run" --name discovery-eval-results --dir "$RUNNER_TEMP/previous"; then
+            echo "why=The last run's results could not be fetched, so there is no comparison. They are kept for 90 days." >> "$GITHUB_OUTPUT"
+          else
+            echo "file=$RUNNER_TEMP/previous/results.json" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the cases
+        env:
+          MODEL_EVAL_ANTHROPIC_API_KEY: ${{ secrets.MODEL_EVAL_ANTHROPIC_API_KEY }}
+          MODEL_EVAL_ANTHROPIC_MODEL: ${{ vars.MODEL_EVAL_ANTHROPIC_MODEL }}
+          MODEL_EVAL_ANTHROPIC_PRICES: ${{ vars.MODEL_EVAL_ANTHROPIC_PRICES }}
+          MODEL_EVAL_OPENAI_API_KEY: ${{ secrets.MODEL_EVAL_OPENAI_API_KEY }}
+          MODEL_EVAL_OPENAI_BASE_URL: ${{ vars.MODEL_EVAL_OPENAI_BASE_URL }}
+          MODEL_EVAL_OPENAI_MODEL: ${{ vars.MODEL_EVAL_OPENAI_MODEL }}
+          MODEL_EVAL_OPENAI_PRICES: ${{ vars.MODEL_EVAL_OPENAI_PRICES }}
+          MODEL_EVAL_OPENAI_REASONING_EFFORT: ${{ vars.MODEL_EVAL_OPENAI_REASONING_EFFORT }}
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+          TUNING_CASES: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.tuning_cases) || '14' }}
+          HELD_OUT_CASES: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.held_out_cases) || '14' }}
+          REPEAT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.repeat) || '1' }}
+          BUDGET: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.budget) || '5' }}
+          COMPARE_WITH: ${{ inputs.compare_with }}
+          ONBOARDING_DOCS: ${{ inputs.onboarding_docs }}
+          PREVIOUS: ${{ steps.previous.outputs.file }}
+          NO_PREVIOUS: ${{ steps.previous.outputs.why }}
+        run: |
+          args=(--p202 "$RUNNER_TEMP/eval/p202" --tuning tests/fixtures/agent-eval/discovery
+            --out "$RUNNER_TEMP/results" --commit "$GITHUB_SHA" --max-minutes 75 --no-previous "$NO_PREVIOUS")
+          if [ "$PULL_REQUEST" = true ]; then
+            args+=(--tuning-cases 6 --budget 1)
+          else
+            args+=(--tuning-cases "$TUNING_CASES" --held-out-cases "$HELD_OUT_CASES" --repeat "$REPEAT" --budget "$BUDGET"
+              --held-out tests/fixtures/agent-eval/discovery/reserve/reserve-1.json.gz)
+          fi
+          if [ -n "$PREVIOUS" ]; then args+=(--previous "$PREVIOUS"); fi
+          if [ -n "$COMPARE_WITH" ]; then args+=(--base-p202 "$RUNNER_TEMP/eval/base-p202"); fi
+          if [ "$ONBOARDING_DOCS" = true ]; then
+            args+=(--docs AGENTS.md --docs .claude/skills/onboard-prosper202/SKILL.md)
+          fi
+          # exec: the shell has the keys too, and the eval hides only its own memory.
+          exec "$RUNNER_TEMP/eval/modeleval" run "${args[@]}"
+
+      - name: Show the summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/results/summary.md" ]; then
+            cat "$RUNNER_TEMP/results/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Nothing was measured. The log of the failed step says why." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: discovery-eval-results
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: ignore
+          retention-days: 90
