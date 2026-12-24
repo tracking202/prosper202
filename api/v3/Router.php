@@ -67,7 +67,6 @@ final class Router
             'pattern'    => $full,
             'regex'      => '#^' . $regex . '$#',
             'paramNames' => $paramNames,
-            'pattern'    => $full,
             'handler'    => $handler,
             'middleware'  => $this->groupMiddleware,
         ];
