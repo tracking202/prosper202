@@ -2028,8 +2028,8 @@ window.t202TrackVideo = function(videoEl) {
     // Asked once in a tab, which is kept only with consent.
     var askedKey = 'p202aistep_' + <?php echo $lpip_js; ?>;
     var asked = false;
-    function tab(op, value) {
-        try { return window.sessionStorage[op](askedKey, value); } catch (e) { return null; /* storage blocked: once a view */ }
+    function tab(use) {
+        try { return use(); } catch (e) { return null; /* storage blocked: once a view */ }
     }
     var card = null;
     var box = null;
@@ -2048,7 +2048,7 @@ window.t202TrackVideo = function(videoEl) {
     function finish() {
         remove();
         asked = true;
-        if (p202ConsentGiven()) { tab('setItem', '1'); }
+        if (p202ConsentGiven()) { tab(function() { window.sessionStorage.setItem(askedKey, '1'); }); }
     }
     function send(variable, answer) {
         if (!p202ConsentProofValue || !p202ConsentGiven()) { return; }
@@ -2094,10 +2094,10 @@ window.t202TrackVideo = function(videoEl) {
     function show() {
         if (!p202ConsentGiven()) {
             remove();
-            if (p202ConsentState() === 'refused') { tab('removeItem'); }
+            if (p202ConsentState() === 'refused') { tab(function() { window.sessionStorage.removeItem(askedKey); }); }
             return;
         }
-        if (!card && !asked && tab('getItem') !== '1') {
+        if (!card && !asked && tab(function() { return window.sessionStorage.getItem(askedKey); }) !== '1') {
             // A question whose variable the visit already fills is not asked.
             var has = {c1: c1, c2: c2, c3: c3, c4: c4};
             var questions = step.questions.filter(function(question) { return has[question.variable] === ''; });

@@ -18,7 +18,7 @@ Once the Landing Page Optimizer is connected, its card no longer shows the site 
 <script async src="https://…/b.js" data-site="p202_…"></script>
 ```
 
-The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored.
+The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored. What the snippet stores in a visitor's browser and sends to the optimizer is in [What to put in your privacy policy](../features/privacy-policy.md#maxx-the-landing-page-optimizer).
 
 ## IPQualityScore
 
@@ -69,7 +69,7 @@ What is sent, and what is not:
 
 IPQualityScore is a company in the USA, and the addresses go there for fraud
 prevention; name it in your own privacy policy as a processor of your
-visitors' IP addresses. Prosper202 keeps only the score of each address, for
+visitors' IP addresses ([sample wording](../features/privacy-policy.md#preventing-fraud)). Prosper202 keeps only the score of each address, for
 24 hours, after which it is deleted, and why each click was filtered.
 Deleting a user deletes the account's scores.
 

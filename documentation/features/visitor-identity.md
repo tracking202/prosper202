@@ -77,7 +77,9 @@ One switch turns all of it off:
   landing pages then read, create and send no landing-page id either.
 
 Then no `p202vid` cookie is set or read, the landing-page id is deleted, and
-each click is a journey of one.
+each click is a journey of one. The click's own cookies are listed, with which
+of them a refusal stops, in
+[What to put in your privacy policy](privacy-policy.md#cookies-on-your-tracking-domain).
 
 After a refusal the click cookies (`tracking202subid` and its per-campaign and
 proof copies) are not set either, by any link: not when the request carries

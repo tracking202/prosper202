@@ -74,7 +74,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
         if (!self::$db) {
             self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
         }
-        foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending', '202_conversion_uploads', '202_dataengine'] as $t) {
+        foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking', '202_aff_campaigns', '202_attribution_pending', '202_conversion_uploads', '202_dataengine'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         // Conversion IDs restart on each test. Reset their ledger rows as well.
