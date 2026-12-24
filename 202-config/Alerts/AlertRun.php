@@ -65,6 +65,12 @@ final class AlertRun
         return self::worthSaying($report) ? self::summary($report) : null;
     }
 
+    /** Whether the problem of an alert last seen at $lastSeenAt is still going on. */
+    public static function isGoingOn(int $lastSeenAt, int $now): bool
+    {
+        return $lastSeenAt >= $now - self::ACTIVE_SECONDS;
+    }
+
     /** @return list<AlertDetector> */
     public static function detectors(): array
     {

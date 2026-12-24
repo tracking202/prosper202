@@ -139,6 +139,8 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
             // A text-ads:write a connection may or may not be given (#260): never this one's.
             'text_ads_connection' => [self::USER, self::connectionScopeBefore('text-ads'), $label],
             'viewer' => [self::VIEWER, null, null],
+            'reports' => [self::USER, 'reports:read', null],
+            'reports_and_conversions' => [self::USER, 'reports:read,conversions:read', null],
         ];
         foreach ($keys as $name => [$user, $scope, $keyLabel]) {
             $key = bin2hex(random_bytes(32));
@@ -339,6 +341,23 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
         self::assertSame(403, $status, $raw . $this->serverLog());
         $this->assertScopeRefusal($body, 'users:write', 'ai_connection', $raw);
         self::assertNull($body['connect_access']);
+    }
+
+    /** A report by goal, match method or transaction id names conversions, so it asks what GET /conversions does. */
+    public function testAReportReadFromTheConversionsAsksForTheirScope(): void
+    {
+        self::requireScratch();
+        foreach (['/reports/breakdown?breakdown=transaction', '/reports/breakdown?breakdown=goal', '/reports/groups?by=campaign,%20match_method'] as $path) {
+            [$status, $body, $raw] = self::request('GET', $path, self::$keys['reports']);
+            self::assertSame(403, $status, $path . $raw . $this->serverLog());
+            $this->assertScopeRefusal($body, 'conversions:read', 'api_key', $raw);
+            [$status, , $raw] = self::request('GET', $path, self::$keys['reports_and_conversions']);
+            self::assertSame(200, $status, $path . $raw . $this->serverLog());
+        }
+        foreach (['/reports/breakdown', '/reports/breakdown?breakdown=rotator_rule_redirect', '/reports/groups?by=campaign,keyword'] as $path) {
+            [$status, , $raw] = self::request('GET', $path, self::$keys['reports']);
+            self::assertSame(200, $status, $path . $raw . $this->serverLog());
+        }
     }
 
     public function testARoleRefusalIsAnsweredAsBefore(): void

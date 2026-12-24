@@ -125,10 +125,11 @@ $mysql['payout'] = (string) ($cvar_sql_row['click_payout'] ?? '0');
 $mysql['cpc'] = (string) ($source_row['click_cpc'] ?? '0');
 $mysql['ppc_account_id'] = (string) ($source_row['ppc_account_id'] ?? '');
 
-if (array_key_exists('amount', $_GET) && is_numeric($_GET['amount'])) {
+$sentAmount = \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null);
+if ($sentAmount->value !== null) {
 	$mysql['use_pixel_payout'] = 1;
-	$mysql['payout'] = $db->real_escape_string((string)$_GET['amount']);
-	$mysql['click_payout'] = $db->real_escape_string((string)$_GET['amount']);
+	$mysql['payout'] = $sentAmount->value;
+	$mysql['click_payout'] = $sentAmount->value;
 }
 
 // Raw: replaceTokens() encodes them, and no statement here reads them.
@@ -145,14 +146,9 @@ if (is_numeric($mysql['click_id'])) {
 	$conv_time = time();
 	$mysql['conv_time'] = $conv_time;
 
-		if (array_key_exists('amount', $_GET) && is_numeric($_GET['amount'])) {
-			$mysql['use_pixel_payout'] = 1;
-			$mysql['click_payout'] = $db->real_escape_string((string)$_GET['amount']);
-		}
-
 	// payout to record: pixel amount override if present, otherwise the click's own payout
 	$click_payout_for_log = ($mysql['use_pixel_payout'] == 1)
-		? (string) ($_GET['amount'] ?? '0')
+		? (string) $sentAmount->value
 		: (string) ($cvar_sql_row['click_payout'] ?? '0');
 
 	// An event (plan §2.2): stored on the click and evaluated by its goals,
@@ -172,6 +168,12 @@ if (is_numeric($mysql['click_id'])) {
 		exit;
 	}
 	$eventName = $webEvent['event_name'] ?? null;
+
+	if ($sentAmount->refusal !== null) {
+		// The pixel answers as for every refusal; the inbound log says why nothing was recorded.
+		p202RefuseAmount($db, $clickId, (int) $cvar_sql_row['user_id'], $_GET, $sentAmount->refusal);
+		exit;
+	}
 
 	// Atomic + idempotent: locks the click, dedupes on transaction id, and
 	// applies the click update and conversion_logs insert in one transaction.
@@ -202,7 +204,7 @@ if (is_numeric($mysql['click_id'])) {
 		$matchedBy,
 		(string) ($cvar_sql_row['click_cpa'] ?? ''),
 		$mysql['use_pixel_payout'] == 1,
-		($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '') : '',
+		($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '',
 		p202ExtractTransactionId($_GET),
 		p202ExtractCustomer($_GET),
 		p202ExtractItems($_GET),

@@ -18,8 +18,10 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
+| `GET` `PUT` | `/system/host-survey` | Admin + `access_to_settings` | Whether this install tells Tracking202 what it runs on, and the values |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
-| `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
+| `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
+| `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into each provider ([the list](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance)) |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
 | `POST` | `/system/traffic-source-owners/split` | Admin + `access_to_settings`, and a user who may act on each user it names | Give each user whose accounts name a source a copy of their own: what clears a source accounts of more than one user name |
@@ -148,12 +150,11 @@ page asks for: `access_to_settings` (`access_to_api_integrations` for
 required.`; an Admin whose role lacks the permission is answered `403 This
 account's role does not have the 'access_to_settings' permission.` Reads need
 `system:read`, writes `system:write`. No write here can be staged
-(`?staged=1` is a `422`), and none makes a network request.
+(`?staged=1` is a `422`), and only `PUT /system/autocron` makes a network
+request.
 
-Not available here, because the page reaches a remote Prosper202 service for
-them: AutoCron (the page registers the install with the hosted cron service
-before it stores the switch) and "update available" (a feed on
-my.tracking202.com).
+Not available here, because the page asks a remote Prosper202 service for it:
+"update available" (a feed on my.tracking202.com).
 
 ### Install details
 
@@ -423,6 +424,24 @@ preview; an id an install scheduled that way is still carried out (it is
 all that was stored, so the day cannot be recovered from it), and
 `GET /system/retention` shows it until a new schedule replaces it.
 
+### Hosting survey
+
+`GET /system/host-survey` and `PUT /system/host-survey`: Account › Settings › Hosting details, also asked once by the installer. It tells Tracking202 which panels, databases and PHP versions to support first.
+
+- **Nothing is sent unless an administrator says yes.** No answer is chosen for you, not answering sends nothing, and nothing asks again.
+- **What a yes sends:** `panel`, `container`, `php` and `database`, each from a closed list, with the message's version number. A version is cut to its release (`8.3`, `mysql-8.0`) and one not listed is `other`. A panel or container the server cannot see is `unknown`, and you may fill it in.
+- **What never goes with it:** a web or email address, a name, the licence key, the install id, or the Prosper202 version. Tracking202 sees the address the request comes from, as with any request, and does not store it with the values. It keeps a count for each month and combination.
+- **When:** the daily cron job sends it, once per install. If Tracking202 cannot be reached it tries once a day, 14 times at most. No page waits for it.
+- **Changing your mind:** a no removes the stored values. Values already sent cannot be traced to the install, so they cannot be taken back.
+
+```bash
+curl -X PUT https://your-domain.com/api/v3/system/host-survey \
+  -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" \
+  -d '{"answer": "yes", "values": {"panel": "cpanel", "container": "no", "php": "8.3", "database": "mysql-8.0"}}'
+```
+
+A yes names all four values as `GET` shows them under `values`. A different value for one the server knows is a 422 naming it. `{"answer": "no"}` takes no `values`. The answer also has `agreed_values`, `answered_at`, `sent_at` and `tries`. For a test, `HOST_SURVEY_API_URL` in the server's environment names another receiver.
+
 ### ISP and carrier lookup
 
 `GET /system/isp-lookup` answers `enabled` (the caller's `maxmind_isp`: the
@@ -434,6 +453,56 @@ redirects read it for the trackers the caller owns), `database_file`
 (JSON booleans only). Turning it on while no ISP database file is in place is
 a `422` naming the directory. Live traffic picks a change up within five
 minutes.
+
+### AutoCron
+
+`GET /system/autocron`
+
+```json
+{
+  "data": {
+    "enabled": false,
+    "cron_last_ran_at": 1797894000,
+    "cron_last_ran_seconds_ago": 42,
+    "own_cron_job_ran_recently": true
+  }
+}
+```
+
+`enabled` is the caller's switch, the one Account › Settings › AutoCron shows
+them. `cron_last_ran_at` is the last run a cron job or AutoCron made, or `null`;
+the ping a signed-in page sends is not one. `own_cron_job_ran_recently` is the
+page's five-minute check: `true` or `false` while AutoCron is off, and `null`
+while it is on and in the answer that turns it off, because the run recorded
+may be AutoCron's own. For five minutes after that, a `true` may still be
+AutoCron's last run. Anyone can open the cron's address, so a run is a sign of
+a cron job and not proof of one.
+
+`PUT /system/autocron` with `{"enabled": true}` or `{"enabled": false}` (JSON
+booleans only) answers the same fields and `warning`. It asks the hosted
+AutoCron service to add or remove this install's address (the install owner's
+tracking domain), and saves the switch only once the service has taken the
+change. It can take up to 20 seconds.
+
+Turning it on while a cron job ran in the last five minutes is a `409`, as
+the page leaves it off. If that run was not your own cron job's, send
+`{"enabled": true, "no_own_cron_job": true}`.
+
+| Answer | `details.reason` | What happened |
+| ------ | ---------------- | ------------- |
+| `409` | `cron_ran_recently` | Left off, and the service not asked |
+| `409` | `settings_busy` | Another save of the same user's settings held its lock; nothing changed |
+| `409` | `address_refused` | The service calls only public web addresses |
+| `409` | `switch_off_key_damaged`, `switch_off_key_refused` | The switch-off key stored here is damaged, or the service did not accept it: turn AutoCron on again for a new one, then off |
+| `503` | `switch_off_key_unreadable`, `address_unreadable` | The database could not be read; the service was not asked |
+| `503` | `turned_away` | The service refused the change for now |
+| `503` | `no_answer` | No usable answer. The setting here is unchanged; the service may have taken the change |
+| `500`, code `write_committed` | | The service switched, and the setting could not be saved here, so the two differ until the same request is sent again |
+
+`details.enabled` is the setting as it stands. The service takes a repeated
+request, so sending one again is always safe. `warning` on a `200` says the
+switch is on but the service's switch-off key could not be kept; turning
+AutoCron on again gets a new one.
 
 ### Integration URLs
 
@@ -448,13 +517,13 @@ minutes.
       { "integration": "jvzoo", "name": "JVZoo", "label": "Affiliate IPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=affiliate", "secret_stored": true,
         "no_role_url": { "read_as": "affiliate", "vendor_no_affiliate": 0, "refused": 0, "as_affiliate": 0, "as_vendor": 0, "conflict": 0, "more": false } },
       { "integration": "jvzoo_vendor", "name": "JVZoo", "label": "Vendor JVZIPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=vendor", "secret_stored": true },
-      { "integration": "zaxaa", "name": "Zaxaa", "label": "ZPN URL", "url": "https://track.example.com/tracking202/static/zpn.php", "secret_stored": false,
-        "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } },
       { "integration": "paykickstart", "name": "PayKickstart", "label": "IPN URL", "url": "https://track.example.com/tracking202/static/paykickstart.php", "secret_stored": true, "keys_stored": 2,
         "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } },
       { "integration": "shopify", "name": "Shopify", "label": "Webhook URL", "url": "https://track.example.com/tracking202/static/shopify.php", "secret_stored": true,
         "secret_set_at": 1764000000, "previous_secret_expires_at": null,
-        "held_notifications": { "recordable": 0, "waiting": 3, "waiting_currencies": ["EUR"] } }
+        "held_notifications": { "recordable": 0, "waiting": 3, "waiting_currencies": ["EUR"] } },
+      { "integration": "zaxaa", "name": "Zaxaa", "label": "ZPN URL", "url": "https://track.example.com/tracking202/static/zpn.php", "secret_stored": false,
+        "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } }
     ]
   }
 }
@@ -477,7 +546,7 @@ still verifies webhooks (`previous_secret_expires_at`, else null). A stored
 secret that cannot be opened (sealed with a key the server does not have)
 is a `500` naming it in the server log, never `secret_stored: false`.
 
-`held_notifications` (PayKickstart, Shopify, Zaxaa) is what the page's card
+`held_notifications` (for an integration that `record-held` takes) is what the page's card
 says: a notification stating another currency than the account counts in
 records nothing and is held. `waiting` are held in a currency the account
 does not count in (`waiting_currencies`); `recordable` are held in the one
@@ -488,10 +557,11 @@ days, and how the account reads that URL (`read_as`); `more` is true when
 the newest 499 JVZoo requests do not reach back that far, so the counts are
 at least these. Either key is left out when it cannot be read (before the
 upgrade has run), never served as zero. A notification is held for 90 days,
-and only in a currency an account can count in.
+and only in a currency an account can count in. A refund that arrives while
+its sale is held is held with it, whatever the account counts in by then.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
-(or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held
+(a `422` for another value names them all) is the card's Record button: the caller's held
 notifications of that integration stated in the currency the account counts
 in now go through the checks one arriving now goes through, in the order
 they arrived, at most 200 a request. It answers

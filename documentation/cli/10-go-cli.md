@@ -89,9 +89,10 @@ the values as the server sent them.
 
 **One page of a list.** A command that reads one page (`--limit`, `--offset`) passes the server's
 `truncated` through under `--json`: `true` when rows remain after the page. A table says so on
-stderr, naming the next `--offset`; `--all` reads on while `truncated` is `true` and stops when it is
+stderr, naming the next `--offset`, and `--all` where the command has it; `--all` reads on while `truncated` is `true` and stops when it is
 `false`, whatever `pagination.total` says (from a server before `truncated`, the total and a short
-page decide, as before).
+page decide, as before). `p202 ad-campaign list` pages by cursor: its note names the next `--after`,
+which `--json` has as `meta.after` beside `meta.has_more`.
 
 ## Finding a Command
 
@@ -105,6 +106,14 @@ hint}]}` with `--json`. On 30 task phrasings written before search was tuned, a
 model given only this catalog chose the right command first for all 30; search put
 it first for 16. On 36 tasks another agent phrased: 34 against 27.
 
+`p202 commands --json <command>` also says what a report prints before you run it.
+The main `report`, `attribution` and `ltv` reads, `dashboard`, `analytics` and `user apikey
+create` carry `output_fields` (each field's name, type and meaning, the names to give
+`--fields`), `output_rows` (where the fields are: `data[]` or `data`) and
+`output_envelope` (the keys beside `data`); `output_note` says when a flag gives
+another shape. `touches[].position` is `position` in each item of `touches`. Not every
+command has them yet; one without is not documented there, not empty.
+
 `p202 search <what you want to do>` ranks commands offline by your words, matched
 against each command's name, aliases, description, examples, flags, the values its
 flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
@@ -112,10 +121,11 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
 dead/broken, undo/revert, link/url, create/add/new/set up and delete/remove/get rid
-match, the web UI's "redirector" reads as `rotator`, a query that asks for a new
-thing ("create a", "make a", "I need a") gets the command that makes it first, and "per"/"by" ask for a
-breakdown. A
-page or phrase counts in full only when the query names all of it. Each result says
+match, the web UI's "redirector" reads as `rotator`, a command's own words
+and nothing more find it, in any order or opening with another word for the verb ("remove a goal" is `goal
+delete`, "show my goals" is `goal list`), one sentence that asks for a new thing by
+its name, alone or with "for", "with" or "that" next ("create a campaign for ...", "I
+need a goal"), finds the one command ending in `create` that makes it (a tracker has two), and "per"/"by" ask for a breakdown. A page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
 `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming the
@@ -134,13 +144,14 @@ command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
 three quarters of the query's words, and is false for a command that deletes or
 removes something when the query has no word asking for that ("preview my rotator
-rules"), for one that removes nothing when the query opens by asking for a removal, and
-for one that does not say it renames what the query renames. When it is false, a table
+rules") or names a thing the command does not ("delete a run"), for one that removes nothing when the query asks for a removal ("delete ...", "I need a
+goal deleted"), and for one that renames, replaces or undoes something else than the
+query says. When it is false, a table
 says "No confident match" above the list with the reason, and the JSON's `hint` says it
-too. A command's own name always finds it first. `--quiet` prints the first path alone, for a script to
+too. `--quiet` prints the first path alone, for a script to
 run, and asks more than `good_match` before it does: no word in `unknown_terms`,
 and a first result scoring at least 1.25 times the next command in one of the two
-rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
+rankings, unless the words are a page's, a task's or a command's own, or ask for a new thing. Otherwise it exits 1
 with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
 on stdout) only when nothing matches, or when the query names, in full, a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
@@ -149,8 +160,8 @@ Home, the 1-click upgrade); it then says where that is done instead.
 `p202 commands [command...]` lists the command tree, or one subtree. `--json`
 returns `{schema, cli_version, global_flags, commands[]}`: per command its path,
 use, aliases, short and long description, examples, whether it runs, and its flags
-(name, shorthand, type, default, usage, `required`, and for fixed-set flags
-`allowed_values`, `value_aliases`, `value_list`), and `tasks` (`{run, ui_pages,
+(name, shorthand, type, default, usage, `required`, `aliases` when the parser takes
+other names for it, and for fixed-set flags `allowed_values`, `value_aliases`, `value_prefix`, `value_list`), and `tasks` (`{run, ui_pages,
 phrases}`: the command line for each web UI page it does). The pages no command does
 are listed once under `not_in_cli` with `instead` and `hint`. Global flags are
 listed once and hidden flags are left out. `p202 --help` points at all three.
@@ -166,11 +177,15 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | ------- | ----------- |
 | `p202 search <words...>` | Find the command for a task (offline; see [Finding a Command](#finding-a-command)) |
 | `p202 commands [command...]` | Every command and flag, with allowed values, in one call (`--json`, `--ndjson`, `--quiet`); `--brief` for one line per command, the catalog to choose from |
+| `p202 calc '<expression>'` | Work out an arithmetic expression exactly, with its inputs in the answer (offline; see [Calculator](#calculator)) |
 | `p202 campaign list` | List campaigns; `--url-contains <text>` returns every campaign with an offer URL (any of the five slots) containing the text; `--with-stats` adds each campaign's `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net` for `--period` (default `last30`) or `--days N`, `0` when it had no traffic (needs `reports:read`); `--min-clicks N` keeps campaigns with at least N clicks |
+| `p202 campaign overview` | Every campaign with its clicks, conversions, revenue, cost, profit and ROI for `--period` (default `last30`), the ones with no clicks included; `--search`, `--aff-network-id`, `--show`, `--sort` (any figure or campaign field), `--sort-dir`, `--limit`, `--offset`; needs read scope on `campaigns` and `reports` |
 | `p202 campaign get <id>` | Get a single campaign |
 | `p202 campaign create` | Create a campaign |
 | `p202 campaign update <id>` | Update a campaign |
 | `p202 campaign delete <id>` | Delete a campaign |
+| `p202 campaign templates` | List the ad platforms and networks `campaign setup` can start from: each platform's tokens, and each network's click id parameter and your postback URL for it |
+| `p202 campaign setup` | Create a campaign with its category, traffic source, account, landing page and tracking link in one request, from a template (`--source-template`, `--network-template`), and each part by the id of one there is (`--aff-network-id`, `--ppc-network-id`, `--ppc-account-id`, `--aff-campaign-id`, `--landing-page-id`) or by a new one's fields; all of it is created or none; `--dry-run` shows what would be |
 | `p202 campaign clone <id>` | Create a campaign with every setting of this one (not its trackers, landing pages, goals or economics), named with `--name` or the source's name plus " (Clone)"; `--dry-run` shows the copy and creates nothing |
 | `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`, `undo_manifest` on each applied row under `--ndjson`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
@@ -184,6 +199,9 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 tracker check-links [link...]` | Setup > Check Links: checks each link, tracking template or final URL suffix the way Google Ads, Microsoft Ads, Meta, TikTok or LinkedIn will be handed it (invisible characters, a second `?`, parameters after `#`, an unencoded inner link, a fixed click id, another platform's macros, utm case and channel), and a link with `t202id` against your trackers. Links as arguments, `--link` (repeatable) or `--file` (one a line, `-` for stdin); at most 300. `--platform google\|microsoft\|meta\|tiktok\|linkedin`, else told from each link. Prints each link's status (`ok`, `warn`, `break`), its issues and the fixed link; `--quiet` prints one line a link: the fixed link, the link as given when it needs no fix, or `# still breaks: <link>` when no fix makes it track. Reads only and exits 0 whatever is found; read `data.counts` under `--json`. MCP: `tracker_check_links` |
 | `p202 text-ad check-copy` | Setup > Check Ad Copy: checks ad copy against Google, Microsoft, Meta, TikTok and LinkedIn character limits and their style and policy rules, and suggests a tidied line where a safe change exists. One source: `--copy` (labelled lines `H1:`, `D1:`, `Path1:`, unlabelled lines, or an export with Headline and Description columns), `--file` (`-` for stdin, at most 1,000,000 bytes), `--text-ad-id` (saved text ads, up to 300) or `--all` (every saved text ad, the first 300). `--platform` narrows the platforms, `--keyword` (up to 5) names words the headlines should carry, `--unlabeled-as` says what an unlabelled pasted line is. Each line is `fix`, `check` or `fits`. Nothing is stored and no AI model is asked. Exits 0 whatever was found; read `data.summary.lines_to_fix` under `--json`. A read-only key may run it; a server without `features.ad_copy_check` answers 404 and the hint names the upgrade. MCP: `text_ad_check_copy` (through `get_more_tools`) |
 | `p202 landing-page list` | List landing pages; `--url-contains <text>` returns every landing page whose `landing_page_url` or `leave_behind_page_url` contains the text |
+| `p202 setup progress` | The first-run steps (traffic source, campaign, link, first click, conversion), which are done, the link to put in the ad and the next command (`GET /setup/progress`) |
+| `p202 setup health` | Is my tracking working? The latest click, postback and conversion, the cron job, the postback queue and the tracking domain in one answer (`GET /setup/tracking-check`) |
+| `p202 setup check` | Runs a test click and postback through this install and reads the click and conversion back from the database (`POST /setup/tracking-check`). Reports leave them out and nothing is sent to an ad platform. `--url '<url>'` reports the conversion through the postback or pixel URL you gave a network, filled in as the network would. Exits 0 whatever was found: read `status` and `failed_step` |
 | `p202 landing-page check <id>` | Has the server fetch the landing page's saved URL and say whether the page carries its code (`present`, `legacy`, `mixed`, `other_tracker`, `wrong_id`, `commented`, `absent`, or `error` with the reason). The answer is kept and shown beside the page on Setup > Landing Pages. Exits 0 whatever was found; read `data.found` under `--json`. A read-only key may run it. A page checked in the last 30 seconds is answered from that check (`data.fetched` false); each key may have 10 pages fetched a minute, and past that the 429's hint says when to run it again |
 | `p202 landing-page code <id>` | The page's tracking code, as Setup > Get LP Code hands it out: the loader script and the ways out to the offer; an advanced page's offers with `--offer campaign:<id>`/`--offer rotator:<id>`, in order. See [Setup code and traffic-source settings](#setup-code-and-traffic-source-settings) |
 | `p202 landing-page split-test <id>` | The page's split test results (`GET /landing-pages/{id}/split-test`): a one-sentence verdict, then each variant's visitors, conversions, chance of converting best and expected loss, whether visitors split as the weights say, and how many more days the test needs. The report window and filters narrow it, `--show` is `real` unless given; `--metric click_throughs` counts clicks to the offer instead of conversions; `--confidence 90`, `--mde 5` and `--control <variant>` change what is compared, and a value out of range is refused before any request. See [Split tests](../features/split-tests.md#reading-the-results) |
@@ -195,6 +213,11 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 click conversions <id>` | Explain a click's value: every conversion on it, whether it counts and why not, what produced it (goal and version, upload, reversal, API key) and how its click was found (`matched_by`), ending with the click's value; `--json` is `GET /clicks/{id}/conversions` unchanged |
 | `p202 click not-fraud <id>` | For a click IPQualityScore filtered (`filter_reason` `fraud_score`): it and your other clicks from the same address that were filtered for their score count again, and the address goes on the click filter list as always count (see it with `p202 click-filter get`, remove it with `p202 click-filter list remove`). `POST /clicks/{id}/not-fraud` |
 | `p202 click get <id>` | One click; a filtered one says why in `filter_reason` (`sign_in_address`, `crawler_range`, `repeat_visit`, `filter_list` with `filter_entry_id`, `fraud_score`, `bot`; `null` before 1.9.79). `click list --filter-reason` lists the clicks one rule filtered |
+| `p202 attention list` | What needs attention on your account (`GET /dashboard/attention`): the money-loss alerts of the last 7 days, conversion postbacks left unsent, postbacks accepted or refused without your token, an old Google Ads feed still fetched, and the campaigns the waste report is sure lose money. A check that was not made is named on stderr (under `--json`, in `signals` and `complete`), so an empty list is not taken for all is well. `--include-dismissed` lists what was dismissed too |
+| `p202 attention dismiss <id>`, `restore <id>` | Hide an item (`alert-12`) from the list and from Home, or show it again. An alert stays hidden until the next one; anything else for 7 days or until it happens anew |
+| `p202 alert get` | The money-loss alert settings (Personal Settings › Money-loss alerts) and where alerts go. Every `alert` command acts on your own account; `--user-id` names another you may manage |
+| `p202 alert set` | `--enabled`, `--notify-slack`, `--notify-email`, `--notify-webhook` (`1`/`0`), `--gap-multiple`, `--min-conversions`, `--daily-cost-cap`; only what is given changes |
+| `p202 alert list` | The alerts raised in the last `--days` (30; up to 90), at most `--limit` (20; up to 200), with how each was sent |
 | `p202 click-filter get` | The click filter (Personal Settings › Click filtering): its three checks, the repeat window and the address list. Every `click-filter` command acts on the key's own account, `--user-id` on another you may manage |
 | `p202 click-filter set` | `--sign-in-addresses`, `--crawler-ranges`, `--repeat-visits` (`1`/`0`) and `--repeat-window` (`1h`, `6h`, `24h`, `7d`); only what is given changes |
 | `p202 click-filter list [add <address> \| update <entry-id> \| remove <entry-id>]` | The address list: `add 203.0.113.0/24 --action filter\|count --note "..."`; `remove` takes `--dry-run`, `--force` and `--ids` |
@@ -213,6 +236,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 conversion list` | List conversions, with their provenance (`--click-id`, `--source`, `--match-method`, `--goal` filter by click, by what produced them, by how their click was found and by goal) |
 | `p202 conversion match-methods` | Each campaign's conversions by how their click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id`, `same_ip` (a guess from the visitor's address) or `unknown` (before 1.9.79), with how many count and their income, then every method's totals (`--aff-campaign-id`, `--period`, `--time-from`/`--time-to` over conversion times); `--json` is `GET /conversions/match-methods` |
 | `p202 conversion postback-auth` | Postback authentication (Account › API Integrations › Postback authentication): `get` prints the mode, the date an account left at off is due to require the token, or when that took effect (`token_required_from`), the token the postback and pixel URLs carry as `p202_token`, the signing secret a signed postback is keyed with (never in a URL) and how to sign; `set --mode off\|token\|signed` (token: the token or a signature; signed: a signature only, so the token alone and every unsigned pixel are refused; under token and signed a wrong token or signature is refused, and off checks nothing); `readiness` reads the last 7 days of the inbound log and says how many postbacks and pixels carried no valid token or signature and which senders they were, so `set --mode token` refuses nobody by surprise (`safe_to_require_token` is true only when every request seen carried one); `rotate --credential token\|signing_secret --grace-hours N` (0–720, 168) replaces one, the old one working that long. See the [Setup API](../api/27-setup.md#postback-authentication) |
+| `p202 conversion saved-postback` | Saved postbacks (Setup › Postback / Pixel): one per network, each with its own URL id (`p202_postback`), mode, token and signing secret. `list` (no credentials); `get <id>` with them; `create --name N [--mode off\|token\|signed\|account]`; `update <id> --name --mode`; `rotate <id> --credential token\|signing_secret --grace-hours N`; `readiness <id>`; `delete <id>` (its requests are refused from then on; `--dry-run`, `--force`); `apply-mode [--override-ids 3,5] [--dry-run]` puts the account's mode on the ones not set individually and lists the ones it left alone. Print one's URL with `p202 conversion postback-url --postback-id <id>`, and its requests with `p202 conversion inbound-log --postback-id <id>`. See the [Setup API](../api/27-setup.md#saved-postbacks) |
 | `p202 conversion inbound-log` | The postbacks, pixels and payment notifications received, newest first, with the status the sender got, the outcome and why (Setup › Inbound Log): `--outcome refused` for the ones that recorded nothing, `--endpoint`, `--limit` 1 to 500 (50), `--before` the previous page's `next_before`, `--search` a subid (click id), conversion id or transaction id given whole, `--click-id` the requests for one click. Secrets and visitor details are redacted. Each refused row says what to do (`what_to_do`) and whether its conversion can be recorded now (`can_record`): `p202 conversion inbound-log record <inbound_id>` records a refused postback or pixel (`pb`, `gpb`, `px`, `gpx`, `upx`), its event included, as it would have been, once however often it is run |
 | `p202 conversion shopify-refunds` | The Shopify refunds not recorded while their order's sale is (the panel above Setup › Inbound Log): `list` shows the ones waiting to settle or refused, with the amount each returns and the clicks of the order's sale; `record <refund-id> --amount` reverses the sale by the refund, at most what is left of it (`--click-id` when the order is on more than one click; `--currency` with the refund's `amount_currency`, its sale's, for a refund Shopify states in another, whose amount you convert yourself); `close <refund-id>` closes one with nothing recorded and asks first (`--force`). |
 | `p202 conversion offline-export` | The account's conversions as an ad platform's offline conversion import CSV (Setup › Offline Conversions' download): `--format google` (Google Ads Data Manager: gclid, gbraid and wbraid), `google_uploads` (Google's Uploads template: gclid) or `microsoft` (Microsoft Advertising: msclkid); only conversions whose click was named, at the value they count for, under each campaign's conversion name (`--conversion-name` for every line), `--days` 1 to 90 (90), `--aff-campaign-id`, Google's consent columns with `--ad-user-data`/`--ad-personalization granted\|denied`. The file goes to `--output` or stdout; `--summary` instead prints how many conversions it holds and why each other one is left out. See the [offline conversions guide](../features/offline-conversions.md) |
@@ -225,9 +249,9 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 rotator price-test <rotator_id> <rule_id>` | A rule's destinations read as a price test, like `landing-page price-test` (`GET /rotators/{id}/rules/{ruleId}/price-test`) |
 | `p202 report summary` | Performance summary. `--compare previous` answers the window before as well, under `previous` with its bounds (today against yesterday so far, this month against last month to the same day, last30 against the same span 31 days earlier to the same time, so both are equally long, dates as the same number of days before); a table shows the two windows as rows with each one's length in days, which differ only for a calendar unit against a shorter one. Not with `--profiles`/`--all-profiles`/`--group` |
 | `p202 report client` | A window written up for a client against the one before (Analyze › Client Report): a headline, what happened, why, the campaigns behind it, what is worth knowing and up to three next steps, as text to paste; `--html` prints a standalone HTML document to save or print to PDF, `--json` the parts behind it. Covers last month with no window; `--period` (not `alltime`) or `--time-from` and `--time-to` choose another. `--show` is `all` or `real` (filtered clicks left out, as the Overview under Show: real), and the report says which. A window within 30 days of now whose late sales are not 95% in is read at what it is expected to reach and marked not final, calling nothing; a campaign is named to cut or grow only past Holm's step-down at 5% across the campaigns compared. `--goal cpa\|roas` with `--target` in its unit, `--client`, `--prepared-by`, `--conversion-word`, and the filters the other `report` commands take |
-| `p202 report groups` | The Group Overview: traffic grouped by up to four dimensions (`--by ppc_network,campaign,keyword`), nested, every group with its totals; the clicks a level has no value for are its `[no …]` row, so a group is the sum of its rows. `--json` is the tree; the table, CSV and `--ndjson` are one row per group, marked by level, then a Total row |
+| `p202 report groups` | The Group Overview: traffic grouped by up to four dimensions (`--by ppc_network,campaign,keyword`), nested, every group with its totals; the clicks a level has no value for are its `[no …]` row (`[not converted]` at `goal`, `match_method` and `transaction`), so a group is the sum of its rows. `--json` is the tree; the table, CSV and `--ndjson` are one row per group, marked by level, then a Total row |
 | `p202 report channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit (`GET /reports/channel-mix`, 1.9.81 and later): a weekly model of the account's complete weeks before this one (`--weeks`, 20 to 156, default 104) with each source's credited sales, the sales its spend adds, its average return and its next $1's return with an 80% range from a block bootstrap (on test weeks with a known answer it held the true return about 8 times in 10), a verdict and the suggested weekly spend. A source whose spend follows or moves with sales reads `follows your sales` or `moves with sales` and is given no budget; the last weeks whose sales are still coming in are left out. `--margin` (a gross margin percentage, up to 2 decimals) sets break-even and the budget move; `--sales revenue\|conversions` what counts as a sale. Values the server would refuse are refused before any request. Takes the report filters but not `--period` or `--ppc-network-id`. The table is one row per source; stderr says the share from paid traffic, the move, the fit and each warning; `--weekly` lists each week's sales split into base and paid traffic; `--json` the whole answer. A server without the endpoint answers 404, and the hint names the version and `report timeseries --interval week --group-by ppc_network` |
-| `p202 report breakdown` | Performance by dimension, including the Analyze pages' `ip`, `referer` (domain), `referer_url`, `device_type`, `c1`-`c4`, `utm_*`, `rotator`, `rotator_rule` and `publisher` (the publisher a publisher link credited the click to); rows tied on `--sort` come in id order, so `--offset` paging neither skips nor repeats a row. Every report command takes the Analyze pages' filters: `--text-ad-id`, `--region-id`, `--isp-id`, `--browser-id`, `--platform-id`, `--device-type`, `--method-of-promotion`, `--show all\|real\|filtered\|filtered_bot\|leads`, `--keyword` (contains), `--ip` (exact), `--referer` (contains), and the periods `last14`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` beside `today`, `yesterday`, `last7`, `last30`, `last90` (calendar periods start at the account's midnight). An unknown filter, value or `--sort` is a validation error naming it. One answer is one page (`--limit`, default 50, at most 500): `--json` carries the server's `truncated`, `limit` and `offset`, each `--ndjson` line `truncated: true`, and a table a stderr note naming the next `--offset` when rows remain; `analytics` answers the same way. `--goals 12,13,14` adds each row's goal funnel (reached, rate, step rate and drop-off per step) |
+| `p202 report breakdown` | Performance by dimension, including the Analyze pages' `ip`, `referer` (domain), `referer_url`, `device_type`, `c1`-`c4`, `utm_*`, `rotator`, `rotator_rule`, `rotator_rule_redirect` and `publisher` (the publisher a publisher link credited the click to), `agent`, `agent_kind` and `agent_proof` (the AI agent a click came from, whether it acts for a person, and whether its address proves it), the Group Overview's `goal`, `match_method` and `transaction`, and `var:<parameter>`, a traffic source's custom variable by its URL parameter; rows tied on `--sort` come in id order, so `--offset` paging neither skips nor repeats a row. Every report command takes the Analyze pages' filters: `--text-ad-id`, `--region-id`, `--isp-id`, `--browser-id`, `--platform-id`, `--device-type`, `--method-of-promotion`, `--show all\|real\|filtered\|filtered_bot\|leads`, `--keyword` (contains), `--ip` (exact), `--referer` (contains), `--agent-id` and `--agent-kind person\|crawler\|unknown` (several separated by commas), and the periods `last14`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` beside `today`, `yesterday`, `last7`, `last30`, `last90` (calendar periods start at the account's midnight). An unknown filter, value or `--sort` is a validation error naming it. One answer is one page (`--limit`, default 50, at most 500): `--json` carries the server's `truncated`, `limit` and `offset`, each `--ndjson` line `truncated: true`, and a table a stderr note naming the next `--offset` when rows remain; `analytics` answers the same way. `--goals 12,13,14` adds each row's goal funnel (reached, rate, step rate and drop-off per step) |
 | `p202 report account-health` | A Google Ads account export checked against 55 rules, from `POST /reports/account-health`: `--file export.csv` (or `-` for stdin, or `--export` with the text; at most 4,194,304 bytes of UTF-8). `--ppc-network-id` judges the waste on the sales Prosper202 tracked from that traffic source instead of Google's count, over the export's dates (read in `--export-time-zone`, the Google Ads account's zone, else the Prosper202 account's) or `--time-from`/`--time-to`/`--period`; `--ppc-account-id` names the account, and without it the account the export's Account or Customer ID column names is read when it is one of the source's, else every account. A keyword, search term or campaign that spent with no sales is flagged only when that is beyond chance at the rate of the rows counted the same way (Benjamini-Hochberg, 5% false discovery rate), expected on the share of its clicks Prosper202 saw, and its money (`likely_waste`) is its spend less what it is still likely to be worth. The text output is the score, the totals, what was matched and the fix list; `--json` is the whole answer, each check with its `status` (`pass`, `review`, `fix`, `not_checked`, `not_applicable`) and `judged_on`. A missing or unreadable file, an id that is not a whole number from 1 to 16777215, an account, dates or `--export-time-zone` without a source, and `--export-time-zone` with `--period`, are refused before any request; a server without `features.account_health` gets a hint naming 1.9.81. Nothing is stored or changed in Google Ads. The connector's `report_account_health` (listed by `get_more_tools`) is the same, taking the export's text |
 | `p202 report breakeven` | Break-even CPC per row of one breakdown page (`--limit`, `--offset`, most clicks first), ranked by margin within the page; `truncated` and the note as `report breakdown`. Each row's `verdict`: PROFITABLE (margin 0 or more), OVER-BID (the average CPC is over break-even), NO-CONVERT (cost and no conversions), NO-COST (conversions on clicks with no recorded cost, which say nothing about the margin) or NO-DATA (neither) |
 | `p202 report claims` | What each ad platform claims beside the conversions Prosper202 counted from its traffic source, from `GET /reports/claims`: `--claimed-conversions 3:480,5:260` (required; traffic source ids from `p202 ppc-network list`), `--claimed-revenue` and `--claimed-view-through` in the same `ID:NUMBER` form for sources claimed, `--click-only` to take view-through out first, and every report filter but `--ppc-network-id` (the claims name the sources). Each row has `over_claim` (claim ÷ Prosper202's count), `extra_conversions`, `likely_share` with its low and high bounds, and CPA and ROAS on the claims and on your own figures; `totals.verdict` is `over`, `under`, `matches` (within 3%) or null with no conversions. A malformed entry, a source named twice, more than 20 sources or a list naming a source `--claimed-conversions` does not is refused before any request. A table shows the comparing columns (`--wide` for all) and a note with the totals. Nothing is read from any ad platform. The connector's `report_claims` (listed by `get_more_tools`) is the same |
@@ -284,7 +308,8 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 system health` | Health check, plus a TLS certificate check of an https base URL made first, on its own connection (verified handshake, no HTTP request). Adds `tls_status` (`ok`, `expiring` within `--cert-warn-days` (default 21), `expired`, `hostname_mismatch`, `unknown_authority`, `invalid`, `unreachable`; `not_used` for http), `tls_not_after`, `tls_days_left`, `tls_issuer` and `tls_detail`. Exits 5 with the health object on stdout when `tls_status` is not `ok`/`not_used`; an expired certificate is reported as expired with a `certbot renew` hint, not as the network error the API call then hits |
 | `p202 system release-notes` | The installed version's release notes, or with `--since 1.9.76` those of every version after it, newest first. `installed_version_has_notes` is `false` when this install ships none for its version |
 | `p202 system info` | Account › Settings for this install: code and database versions (`database_upgrade_needed`), PHP and MySQL versions, memcache, PHP limits, clicks recorded, database size, cron last ran, DataEngine progress, and the GeoIP database (`geoip_database`: `state` current, stale, missing or unreadable, `built_on`, `age_days`) with its refresh (`geoip_refresh`: whether the MaxMind credentials are stored, never them, and how the last run ended). `system login-log [--limit 1-500] [--status passed\|failed\|not_completed]` lists sign-in attempts (user name, time, IP, status: `not_completed` is a right password a database failure stopped, which the sign-in throttle does not count). `system integrations` prints the ClickBank/JVZoo/Zaxaa/Slack/PayKickstart notification URLs and whether each secret is stored (JVZoo has two, `jvzoo` for an affiliate's Affiliate IPN and `jvzoo_vendor` for a product's JVZIPN URL; PayKickstart's `keys_stored` counts its IPN secret keys). `system metrics` prints sync counters, the job queue and alerts. Admin and a role with `access_to_settings` (`access_to_api_integrations` for integrations); a non-admin key exits 2 with a hint naming the role |
-| `p202 system retention show` | Click-data retention, install-wide: `show`, `set --days 0-36500` and/or `--request-headers-days 1-36500` (how long clicks' request headers are kept; asks when either keeps less than now; `--force`), `delete-before --date YYYY-MM-DD` (schedules the cron job to delete every click all of whose visits were before the day; irreversible, so it always previews per-table counts and asks; `--dry-run` stops at the preview; the write carries the previewed `cutoff_time` and a 409 means run it again). `system isp-lookup show\|enable\|disable` is MaxMind ISP lookup (enable is refused while the ISP database is missing). None can be staged |
+| `p202 system host-survey show` | Whether Tracking202 is told what this server runs, and the values: `share` shows them and asks, `decline` says no |
+| `p202 system retention show` | Click-data retention, install-wide: `show`, `set --days 0-36500` and/or `--request-headers-days 1-36500` (how long clicks' request headers are kept; asks when either keeps less than now; `--force`), `delete-before --date YYYY-MM-DD` (schedules the cron job to delete every click all of whose visits were before the day; irreversible, so it always previews per-table counts and asks; `--dry-run` stops at the preview; the write carries the previewed `cutoff_time` and a 409 means run it again). `system isp-lookup show\|enable\|disable` is MaxMind ISP lookup (enable is refused while the ISP database is missing). `system autocron show\|enable\|disable` is the hosted AutoCron switch: `enable` is refused when a cron job ran here in the last five minutes, unless `--no-own-cron-job` says that run was not yours; the service is asked first, and a failure says which half stopped. None can be staged |
 | `p202 system traffic-source-owners show` | The traffic sources Setup › Traffic Sources' rename moved out of their accounts' user before 1.9.79: each source other users' traffic source accounts name, the user it is in, each user whose accounts name it (accounts, clicks, conversions), `repair_to` and why it is `ambiguous`. `repair <ppc_network_id>` moves one back (says what moves where and asks; `--force`), `--to-user-id` names the user for an ambiguous one, `--all` moves every source the report names a user for, one request each. `split <ppc_network_id>` clears a source accounts of more than one user name, which no move does: it stays where it is and each `named_by` user gets a copy of their own (name, custom variables, removed mark) that their accounts move onto. Each request sends back what the report showed, and a source that changed since is refused and left. Nothing moves by itself; from 1.9.80 the server's cron job splits by itself, hourly, a source every other user's account was put on after it was last saved, and `show` says which those are (`automatic`), which were split in the last 30 days, and for a source that still waits, that its custom variable values are not being recorded. Admin and a role with `access_to_settings`, whose user may act on both users. Cannot be staged |
 | `p202 system cron` | Whether cron is ticking: per `cronjob_type` its row count and last run with age, and the last execution from `202_cronjob_logs` with its age. The last execution is a scheduler's run, a cron job's or AutoCron's: from 1.9.78 the ping every signed-in page sends as it loads runs the tiers and records none, and a note says so when that is all that ran. `hour` is labelled hourly and `secon` every minute; `hourl`, the `hourly` that development builds between 1.9.55 and 1.9.76 wrote, truncated by the `char(5)` column, is labelled so, with a note when it piles up. Exits 5 with the summary on stdout when the last execution is older than 5 minutes (`stale`) or missing (`never_ran`). `--raw` prints every row as the server returns it (under `--json`, added to the summary as `jobs`/`recent_logs`) |
 
@@ -294,10 +319,10 @@ All entities support standard CRUD operations (`list`, `get`, `create`, `update`
 - every `delete` (including `--ids` bulk and `rotator rule-delete` / `user role remove` / `user apikey delete`) takes `--dry-run` — a read-only preview of the record and cascade counts the delete would remove (`features.delete_dry_run`);
 - `p202 user apikey create|rotate` refuse an *explicitly empty* `--scope` (`--scope "$SCOPE"` with the variable unset): omitting the flag means full access by design, but a blank value is malformed input and must not silently mint a full-access credential;
 - the global `--staged` flag turns any write into a recorded proposal with a server-issued change id instead of executing it; `p202 change list|show|apply|discard` reviews and resolves the queue, with the write re-validated at apply time (`features.staged_writes`);
-- `user apikey create` takes `--scope` to mint least-privilege keys (`*`, `read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage` tokens — `read,stage` is the propose-only agent shape), and `user apikey rotate` replaces a key as My Account does: the new key carries the old key's scope and label, and the old key works for 24 hours more before it is refused as replaced (`user apikey delete` ends it at once) (`features.api_key_scopes`).
+- `user apikey create` takes `--scope` to mint least-privilege keys (`*`, `read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage` tokens — `read,stage` is the propose-only agent shape), and `user apikey rotate` replaces a key as My Account does: the new key carries the old key's scope and label, and the old key works for 24 hours more before it is refused as replaced (`user apikey delete` ends it at once) (`features.api_key_scopes`). The new key is shown once, so `rotate` prints it on stdout whatever fails after the server made it: if `--update-config` could not save it, the output has `config_updated: false` and `error`, and the command exits 5 with a hint to save it with `p202 config set-key`. `--quiet` prints the new key alone.
 - `user identity-key get` shows the key your own server signs customer ids with (`cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>"))`); `user identity-key rotate` replaces it after a confirmation (`--force` skips it, `--staged` proposes it instead).
 
-For teams shipping an AI agent on top of the CLI, `p202 eval run` executes behavioral snapshot evals: it hands each case's ask to a pluggable agent command, captures every `p202` invocation the agent makes via a PATH shim, re-reads instance state, and grades expectations (commands run, state unchanged/changed, reply contents, optional judged rubric). The shim records each command's exit status: `runs_one_of` credits only a matching command that exited 0 (or the case's `runs_one_of_exit`, for an error-path case whose point is the refusal) and names the status of one that failed, `never_runs` counts every attempt, and each result's `commands_failed` counts what did not exit 0. Cases follow the shape in `.claude/skills/p202-agent-evals/SKILL.md`; a starter suite ships in `tests/fixtures/agent-eval/cases/`. Exit code 0 when clean, 5 (`partial_failure`) when cases fail — results stay on stdout.
+For teams shipping an AI agent on top of the CLI, `p202 eval run` executes behavioral snapshot evals: it hands each case's ask to a pluggable agent command, captures every `p202` invocation the agent makes via a PATH shim, re-reads instance state, and grades expectations (commands run, state unchanged/changed, reply contents, optional judged rubric). The shim records each command's exit status: `runs_one_of` credits only a matching command that exited 0 (or the case's `runs_one_of_exit`, for an error-path case whose point is the refusal) and names the status of one that failed, `never_runs` counts every attempt, and each result's `commands_failed` counts what did not exit 0. `computed_one_of` names figures, one of which a command that exited 0 must have printed (a report, or `p202 calc`) without being given it, so an agent that worked the figure out itself fails however right it is. Cases follow the shape in `.claude/skills/p202-agent-evals/SKILL.md`; a starter suite ships in `tests/fixtures/agent-eval/cases/`. Exit code 0 when clean, 5 (`partial_failure`) when cases fail — results stay on stdout.
 
 `p202 eval run --mode help-only --cases tests/fixtures/agent-eval/discovery/` measures something else: whether an agent that has never used the CLI finds the command. The agent answers with `COMMAND: p202 …` lines (or `NONE: <why>`), which are matched against each case's steps, and nothing is run: the shim answers `--help`, `help`, `search` and `commands` and refuses every other call with exit 64. `--mode web-only` and `--mode memory-only` refuse every call. Each case runs `--repeat` times (default 3), and `summary` holds `pass_rate`, `mean_calls`, `median_calls`, `p90_calls`, `over_max_calls` and `total_help_bytes`. The case shape and how to isolate the agent are in `tests/fixtures/agent-eval/discovery/README.md`.
 
@@ -430,7 +455,7 @@ whole file again would create the first ones twice.
 p202 analytics --group-by country --period last30 --sort conversions --limit 10
 ```
 
-`--group-by` takes the report breakdown dimensions: campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer, referer_url, device_type, c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, publisher, publisher_link. Aliases: `--group-by lp` -> `landing_page` (also `source`, `network`, `offer`, `geo`, `referrer`, `referrer_url`, `rule`), `--sort conversions` -> `total_leads`, `--sort revenue` -> `total_income`. A dimension missing from this list is sent when the server advertises it in `/capabilities` (`features.report_breakdowns`); otherwise it is refused with the list.
+`--group-by` takes the report breakdown dimensions: campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer, referer_url, device_type, c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, rotator_rule_redirect, publisher, publisher_link, agent, agent_kind, agent_proof, goal, match_method, transaction, and var:<parameter> for a traffic source's custom variable. `report waste`, `losers`, `winners` and `breakeven` refuse goal, match_method and transaction, whose rows hold only clicks that converted. Aliases: `--group-by lp` -> `landing_page` (also `source`, `network`, `offer`, `geo`, `referrer`, `referrer_url`, `rule`), `--sort conversions` -> `total_leads`, `--sort revenue` -> `total_income`. A dimension missing from this list is sent when the server advertises it in `/capabilities` (`features.report_breakdowns`); otherwise it is refused with the list.
 
 `--split-at YYYY-MM-DD|unix` compares the two sides of a date (00:00 UTC) inside the window
 (`--days N`, or `--time-from`/`--time-to` in unix seconds; default `--days 90`; every `--period` is refused, its bounds being the account's midnight, lastN included, or none): one row per
@@ -445,6 +470,52 @@ clicks there, or use `p202 report late-sales` for expected final counts.
 ```bash
 p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10
 ```
+
+## Calculator
+
+`p202 calc` works out one arithmetic expression, for a figure no report gives: a return at a
+price you have not paid yet, one rate across two campaigns, the ratio of two rows.
+
+```bash
+p202 calc '(revenue - cost) / cost * 100' --var revenue=1234.50 --var cost=980.10 --round 2
+```
+
+```
+25.96  (rounded to 2 decimals, half away from zero)
+  = (revenue - cost) / cost * 100
+  revenue = 1234.50
+  cost = 980.10
+```
+
+The arithmetic is exact, never binary floating point: `0.1 + 0.2` is `0.3`. It runs in the CLI, so
+it needs no install and no key. With `--json` it answers `{data: {expression, inputs[{name, value,
+from}], result, rounded, rounding}}`; `--quiet` prints the result alone.
+
+An expression holds numbers, input names, `+ - * /`, parentheses, a minus sign before a value, and
+`round(x)`, `round(x, decimals)`, `min`, `max`, `sum` and `avg`. Quote it, since the shell reads `*`
+and `(`. One that starts with `-` goes in parentheses: `p202 calc '(-a + b)'`.
+
+- `--var name=number` names an input. Repeat it for each. Names keep the answer checkable.
+- `--pick name=path` reads an input out of JSON piped in, so no figure is copied by hand. The path is
+  the keys and row numbers with points between; the first row is `0`. Each input's `from` repeats its
+  path, not which row that was: read the report first, or filter it to the row you mean.
+
+  ```bash
+  p202 report breakdown --breakdown keyword --json |
+    p202 calc 'a / b' --pick a=data.0.total_clicks --pick b=data.1.total_clicks
+  ```
+
+- `--round N` rounds the result to 0 to 20 decimals, half away from zero. Without it, a result that
+  ends within 20 decimals is written in full, and one that does not (`1 / 3`) is rounded to 10, or to
+  more when it is under 0.1. `rounded` is true when the result is not the exact answer, a `round()`
+  inside the expression included, and `rounding` says how.
+
+It refuses, with exit 1 and a hint: a division by zero (the figure does not exist; it is not 0), a
+name with no value, an input the expression does not use, a value given twice, a `null` read with
+`--pick`, a number that is not plain digits and a point (`$5`, `5%`, `1e5`), a thousands separator
+(`1,234.50`, and `1,234` with no space even between a function's arguments), a number of more than 30
+digits, a result as large, and an expression of over 1,000 characters or nested over 50 deep. It does
+no dates, no time zones and no currency conversion.
 
 ## Forecasting
 
@@ -815,7 +886,10 @@ unusable, and 1 for a refused key (replace it with `p202 ad-connection
 update`), a sync that is off, another currency, a request OpenAI refused
 (`request`: sending it again gets the same answer) or a page of spend the
 ledger refused (`spend`). A run that stops at its budget or leaves a row out
-says "Not complete"; the next run goes on.
+says "Not complete"; the next run goes on. The command waits for the whole
+run. If the connection drops before its answer, the hint says the run may have
+written rows and names `p202 spend sync list`; running it again adds nothing
+twice.
 
 ## Review Plans
 
@@ -1045,6 +1119,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   secret only as whether one is stored). The hosted server below does not
   offer these: its connections do not reach account settings. `click_get`
   says why a click was filtered (`filter_reason`) on both.
+- `attention_list` (listed by `get_more_tools`) is `p202 attention list`.
+  Dismissing an item and the alert settings have no tool: use the CLI.
 - Not every tool is listed when the server starts: past the list's size
   budget, tools load on request. The server lists `get_more_tools`, which
   takes the task in words (`{"task": "why did a conversion not reach Google
@@ -1060,6 +1136,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   or was withheld, and a test fire; the test fire cannot be proposed, so it
   is not offered with `--staged`, nor with `--read-only`, and it does not
   take `--real`, which sends an event the platform counts),
+  `calc` (`p202 calc`: one arithmetic expression worked out exactly, its
+  inputs in the answer; nothing is sent; it does not take `--pick`),
   `destination_check_payload` and `destination_hash_match` (what Meta,
   TikTok, Google or LinkedIn would refuse in a conversions API payload, and
   which platform's clean-up gives a hash; the install answers, and nothing
@@ -1109,7 +1187,7 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   runs a Maxx-only MCP server on Maxx itself; both reach the same sites and
   experiments.
 - With `--staged`, a write returns a change id and changes nothing; you apply
-  it with `p202 change apply <id>`. The assistant is not offered the apply and
+  it with `p202 change apply <id>`, or on Account › Proposed changes. The assistant is not offered the apply and
   discard tools.
 - A redirector's rules are one tool, `rotator_set_rules` (`p202 rotator
   set-rules`): it takes the whole rule set as a JSON list, as `rotator_get`
@@ -1141,7 +1219,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 For claude.ai and other hosted AI apps, Tracking202 runs an MCP server at
 `https://mcp.tracking202.com/mcp`. You add that address as a connector, then
 sign in and approve the connection on your own install (Prosper202 1.9.78 or
-later, on https), choosing read only, propose changes, or read and change. Under Advanced,
+later, on https), choosing read only, propose changes (from 1.9.82 each waits
+on Account › Proposed changes), or read and change. Under Advanced,
 "Also read my customers' records" (off unless ticked, from 1.9.81) lets it read
 Customer LTV too, which carries each customer's name, email, phone and
 address; without it, it still reads payback and LTV:CAC per traffic source
@@ -1207,9 +1286,19 @@ envelope, so an agent reads structured fields instead of parsing prose:
 | `http_status` | API errors | The server's status code |
 | `api_code` | API errors from a server that sends one | The server's stable error code (`version_conflict`, `name_taken`, `upgrade_pending`, …; the list is in the API's Errors section) |
 | `field_errors` | 422 responses | Per-field messages from the server |
+| `request_id` | when a request was sent | The id every request of the command carried (`X-P202-Request-Id`); the install's PHP error log has a line for each under it |
 | `connect_access` | A scope refusal that connecting the AI app again would lift | The access to choose on the approval page: `read`, `propose` or `write` |
 | `connect_customer_records` | Beside `connect_access`, when needed | `true`: the approval page's "Also read my customers' records" must be ticked too |
 | `retry_after_seconds` | 429 responses that say | Seconds to wait before running the same command again: the server's `retry_after_seconds`, else its `Retry-After` header |
+
+Each command sends one request id with everything it asks the install, and an
+error says it (`request_id`, or a `Request id:` line in human mode). Search
+the install's PHP error log for it to see what was asked and how each request
+was answered ([Request Ids](../api/00-api-integrations.md#request-ids); an
+install before 1.9.82 does not log it). `P202_REQUEST_ID` in the environment
+chooses it (8 to 64 characters: letters, digits, `.`, `_`, `-`); one that
+breaks that rule is replaced. `p202 mcp` gives each tool call its own, and
+answers it in the result's `_meta` as `com.tracking202/request_id`.
 
 A multi-profile report whose profiles all fail, in different ways, names
 each profile's category in `message`; its `category` and `exit_code` are
@@ -1242,7 +1331,26 @@ is `server`, exit 4: the install could not get a usable answer from OpenAI,
 and no key was judged. Its hint says to wait a minute and run the same
 command again; the command's own hints (where the key is, which command
 lists ids) are attached only to the answers they are true of, a 422 naming
-the field or a 404.
+the field or a 404. A 503 to `p202 destination test --real` differs: the event
+may have reached OpenAI, which counts it, so the hint says to look in Ads
+Manager before sending another.
+
+`p202 spend sync run`, `p202 ad-connection setup`, `p202 destination test`
+and `p202 ltv payback refit` wait up to 15 minutes for their answer, as the
+Update commands do; other requests wait 30 seconds. When no answer arrives, or
+a server failure stands in for one, the work may have been done: the error is
+`network` (exit 3) or `server` (exit 4), and the hint says what may have
+happened and which command shows it. For `p202 destination test --real` that
+is `p202 destination deliveries <id> --kind test`, then `--check-sent-at`,
+rather than a second counted event. A server that could not be connected to,
+or whose certificate was not accepted, did nothing, and the hint is about the
+connection. `p202 attribution retry`
+says "Nothing was run again" only when that is known: the server refused the
+request, or was not reached.
+
+An error names the address a request was sent to without what it carries: the
+query is shown as `?…`, a fragment as `#…`, and a sign-in or an API key in the
+address is left out.
 
 Lists of valid values (supported entities, the metrics a response did
 contain) sit in the message itself, so they are visible even when the hint
@@ -1349,7 +1457,7 @@ those fields out of the bodies they build from another record.
 | 2 | Authentication/authorization failure |
 | 3 | Network error (connection timeout, DNS failure) |
 | 4 | Server error (5xx response, or a 402 that is not the install's licence refusal: a proxy, WAF or host in front of the install answered it, or a success with nothing to print: `no output produced`, naming the request whose answer was empty) |
-| 5 | Partial failure (some items in bulk operation failed, or a check such as `system health` or `rotator check` found a problem; its rows stay on stdout) |
+| 5 | Partial failure (some items in bulk operation failed, a check such as `system health` or `rotator check` found a problem, or `user apikey rotate` replaced the key and a later step failed; the rows, or the new key, stay on stdout) |
 | 6 | Licence: the install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402, category `licence`). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (from 1.9.80; older installs asked for a paid subscription). Tracking202 refuses a key it does not know and, for accounts made since October 2026, a key whose account has no CPM* newsletter subscription; the hint says what to do for both. The install tells the Go CLI apart by its User-Agent, so this is a licensing prompt for the product, not an access control on the API: the same key keeps answering the PHP CLI, curl and the web app. The install remembers an allow for an hour and a refusal for five minutes (`GET /capabilities` reports the verdict as `cli`). When it cannot get an answer from Tracking202, it allows the CLI only if Tracking202 accepted the key within the last 30 days; otherwise the refusal says the licence could not be checked, and its hint asks you to make sure the server can reach my.tracking202.com over HTTPS and names support. A user with no ClickServer API key on the install is refused. A key the install cannot read (its row missing, or the read failing) is the install's own error, not a missing answer from Tracking202, and the CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal; otherwise a shell batch or `exec` is a generic failure (exit 1) and each item's own error says what it needs, and a multi-profile report follows the rule in [Multi-Profile Report Aggregation](#multi-profile-report-aggregation) |
 | 7 | Rate limited: the server answered 429 (category `rate_limited`). Nothing in the request is wrong; wait `retry_after_seconds` (in the `--json` envelope, the error text and the hint). A single request: run the same command again. A run that stopped part-way (`p202 import`, a shell batch, `exec`): run only what the hint names, since the rest already ran |
 
@@ -1382,6 +1490,21 @@ Pass the export as the `export` object and the approved `batch_id` as `batch`.
 Use `customer_id`, `after` and `limit` to page the ledger. Cursors and limits use decimal digits, including when padded with zeros. Never apply on a
 different account or assume an interrupted request failed. The server keeps
 the receipt. Hosted MCP does not expose these four tools.
+
+A payment held for having no transaction ID needs that ID first:
+
+```sh
+p202 ltv references missing --customer-id 42
+p202 ltv references show 812
+p202 ltv references fill 812 --transaction-id pi_77 --customer-id 42 --idempotency-key INV-1001 \
+  --event-type purchase --amount 49.95 --currency USD --occurred-at 1764000000 \
+  --reason "ID from the June payout export" --dry-run
+```
+
+`fill` writes only an empty reference, and only when every value given is the
+event's own. Drop `--dry-run` to write. Totals and webhooks are untouched, and
+running it again changes nothing. After a conflict, do not send the same request again: read the
+event again.
 
 ## Website goals
 

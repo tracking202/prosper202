@@ -31,6 +31,7 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		{[]string{"system", "metrics"}, "/system/metrics", ""},
 		{[]string{"system", "retention", "show"}, "/system/retention", ""},
 		{[]string{"system", "isp-lookup", "show"}, "/system/isp-lookup", ""},
+		{[]string{"system", "host-survey", "show"}, "/system/host-survey", ""},
 		{[]string{"system", "integrations"}, "/system/integrations", ""},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
@@ -435,6 +436,8 @@ func TestSystemWritesRefuseStagedBeforeAnyRequest(t *testing.T) {
 		{"--staged", "system", "retention", "delete-before", "--date", "2026-01-01", "--dry-run"},
 		{"--staged", "system", "isp-lookup", "enable"},
 		{"--staged", "system", "isp-lookup", "disable"},
+		{"--staged", "system", "host-survey", "share", "--force"},
+		{"--staged", "system", "host-survey", "decline"},
 		{"--staged", "system", "integrations", "record-held", "shopify"},
 	} {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {

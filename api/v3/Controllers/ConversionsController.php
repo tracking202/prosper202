@@ -424,7 +424,26 @@ class ConversionsController
         return $errors;
     }
 
-    public function create(array $payload): array
+    /**
+     * What create() would store of the fields sent, written nowhere.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+
+        return isset($data['payout']) ? ['payout' => Amount::fromUnits(Amount::toUnits($data['payout']))] : [];
+    }
+
+    /**
+     * The body, read and checked, as the repository records it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function conversionData(array $payload): array
     {
         // Every key below is read; anything else was dropped with a 201 — a
         // misspelled `transaction_id` recorded the sale without the id that
@@ -556,6 +575,14 @@ class ConversionsController
         // the repository refuses instead, before the row is written.
         $data['ltv_requires_customer'] = true;
 
+        return $data;
+    }
+
+    public function create(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+        $clickId = $data['click_id'];
+
         // Delegate to the single canonical conversion writer so the V3 API and the
         // legacy postback/pixel endpoints share one transactional, idempotent path
         // (locks the click, de-dupes on its ledger key, inserts the row and
@@ -618,7 +645,14 @@ class ConversionsController
         // same transaction id with another payout or customer answered 201
         // `duplicate: true` and the change was dropped (CLAUDE.md #15).
         if ($duplicate && $convId > 0) {
-            $this->refuseADifferentSale($convId, $clickId, $payload, $data, (string) ($recorded['dedupeKey'] ?? ''));
+            $this->refuseADifferentSale(
+                $convId,
+                $clickId,
+                $payload,
+                $data,
+                (string) ($recorded['dedupeKey'] ?? ''),
+                $recorded['refundUnits'] ?? null
+            );
         }
 
         // A customer_ref on an authenticated request is the operator's own
@@ -669,13 +703,16 @@ class ConversionsController
      *
      * @param array<string, mixed> $payload the body as sent
      * @param array<string, mixed> $data what record() was given
+     * @param int|null $refundUnits what a refund of several goals took in all,
+     *        a reversal row for each: the amount it stated is that, not one row's
      */
     private function refuseADifferentSale(
         int $convId,
         int $clickId,
         array $payload,
         array $data,
-        string $dedupeKey
+        string $dedupeKey,
+        ?int $refundUnits
     ): void {
         $statesConvTime = array_key_exists('conv_time', $payload) && $payload['conv_time'] !== null;
         $statesAnything = array_key_exists('payout', $data) || $statesConvTime || isset($data['customer_id'])
@@ -702,7 +739,7 @@ class ConversionsController
             if ($row['reverses_conv_id'] !== null) {
                 $sent = -abs($sent);
             }
-            $kept = \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
+            $kept = $refundUnits ?? \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
             if ($sent !== $kept) {
                 $differences['payout'] = 'recorded ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($kept)
                     . ', sent ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($sent);
@@ -754,6 +791,8 @@ class ConversionsController
             $sale = 'The sale with transaction_id "' . substr($dedupeKey, 3) . '" on click ' . $clickId;
         } elseif (str_starts_with($dedupeKey, 'rev:')) {
             $sale = 'This reversal on click ' . $clickId;
+        } elseif (str_starts_with($dedupeKey, 'neg:')) {
+            $sale = 'This refund on click ' . $clickId . ', which came before its sale,';
         } else {
             $sale = 'Click ' . $clickId . '\'s conversion without a transaction_id';
         }

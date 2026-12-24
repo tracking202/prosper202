@@ -15,6 +15,7 @@
  * Everything that claims a write reads the database.
  */
 
+const { spawn } = require('child_process');
 const checks = require('../lib/checks');
 
 const PROBE_USER = 'u6_browser_user';
@@ -560,6 +561,27 @@ module.exports = {
     },
 
     {
+      name: 'Home: a getting started step ticks while the page is open',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        await app.goto('/202-account/');
+        if (!(await ui.exists('#p202-getting-started')) || !/Get a first click/.test(await ui.text('#p202-gs-body'))) {
+          expect.skip('a step ticks while the page is open', 'this instance already has a click');
+          return;
+        }
+        await checks.baseline(ctx);
+        const id = 1900000000;
+        db.write("INSERT INTO 202_clicks SET click_id=" + id + ", user_id=" + ctx.state.owner + ", click_time=UNIX_TIMESTAMP(), click_payout=0, click_cpc=0, click_lead=0, click_filtered=0, click_bot=0, click_alp=0, aff_campaign_id=0, landing_page_id=0, ppc_account_id=0, rotator_id=0, rule_id=0");
+        try {
+          await ui.until(async () => /First click recorded/.test(await ui.text('#p202-gs-body')), { describe: 'the click step to tick on its own', timeout: 20000 });
+          expect.ok(true, 'the first click ticks its step with no reload');
+        } finally {
+          db.write('DELETE FROM 202_clicks WHERE click_id=' + id + ' AND user_id=' + ctx.state.owner);
+        }
+      },
+    },
+
+    {
       name: 'AI connect: the approval page shows what the link says as the link\'s words, and vouches for none of it',
       async run(ctx) {
         const { app, ui, expect } = ctx;
@@ -596,6 +618,91 @@ module.exports = {
         expect.notOk(await ui.page.evaluate(() => document.querySelector('form').checkValidity()), 'so Allow alone sends nothing');
         expect.ok(await ui.page.isVisible('#customer-records'), 'the customer records are shown');
         expect.notOk(await ui.page.isChecked('#customer-records'), 'and left for the person to tick');
+      },
+    },
+
+    {
+      name: 'Help answers whether tracking works, and runs a test that stays out of the reports',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const count = (table, owner) => db.value('SELECT COUNT(*) FROM ' + table + ' WHERE user_id=' + owner);
+        const mine = [count('202_clicks', ctx.state.owner), count('202_conversion_logs', ctx.state.owner)].join();
+        const testAccount = 8000000 + Number(ctx.state.owner);
+        const before = Number(count('202_conversion_logs', testAccount));
+        const conversionLeft = async () => {
+          await app.goto('/202-account/');
+          return (await ui.exists('#p202-gs-body')) && /To do:\s*Send a test conversion/.test(await ui.page.locator('#p202-gs-body').textContent());
+        };
+        const wasLeft = await conversionLeft();
+        await app.goto('/202-account/help.php');
+        expect.ok(await ui.page.isVisible('#tracking h2'), 'the panel is the first thing on Help');
+        expect.notOk(await ui.page.isVisible('#tracking .list-group'), 'what was checked is folded away');
+        await ui.page.click('#tracking summary');
+        expect.eq(await ui.page.locator('#tracking details li').count(), 7, 'one line for each thing checked');
+        await checks.baseline(ctx);
+        await ui.page.click('#tracking button[type="submit"]');
+        await ui.page.waitForSelector('#tracking-check-result li', { timeout: 30000 });
+        const said = await ui.page.innerText('#tracking-check-result');
+        expect.ok(said.includes('Your tracking works'), 'the answer says it works', said);
+        expect.eq(await ui.page.locator('#tracking-check-result .p202-pill--good').count(), 4, 'every step passed');
+        expect.eq(Number(count('202_conversion_logs', testAccount)), before + 1, 'the conversion is in the ledger, under the test account');
+        expect.eq([count('202_clicks', ctx.state.owner), count('202_conversion_logs', ctx.state.owner)].join(), mine, 'and none of it is the account\'s');
+        await app.goto('/202-account/help.php');
+        expect.ok((await ui.page.innerText('#tracking')).length > 0 && await ui.page.isVisible('#tracking .alert, #tracking [role="status"], #tracking [class*="flash"]'), 'the page says so afterwards');
+        if (wasLeft) {
+          expect.ok(await conversionLeft(), 'and Get started still asks for a test conversion: this one never tried the network\'s URL');
+        } else {
+          expect.skip('Help\'s test leaves the conversion step of Get started open', 'this instance already has a conversion');
+        }
+      },
+    },
+
+    {
+      name: 'Help does not call an old, an indirect or a waiting tracking check a pass',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const me = ' WHERE user_id=' + ctx.state.owner;
+        const run = async () => {
+          await app.goto('/202-account/help.php');
+          await ui.page.click('#tracking button[type="submit"]');
+          await ui.page.waitForSelector('#tracking-check-result :is(li, .alert, [role="alert"], [role="status"])', { timeout: 30000 });
+          return ui.page.innerText('#tracking-check-result');
+        };
+        const checked = () => db.value('SELECT COUNT(*) FROM 202_setup_checks' + me);
+
+        // Another check holds the install's turn: CheckTurn::name()'s lock, held by a session of our own.
+        const holder = spawn('mysql', db.args(['-e', "SELECT GET_LOCK(CONCAT('p202tc_', SHA1(DATABASE())), 5); SELECT SLEEP(60)"]), { stdio: 'ignore' });
+        const held = () => db.value("SELECT IS_USED_LOCK(CONCAT('p202tc_', SHA1(DATABASE()))) IS NOT NULL") === '1';
+        const before = checked();
+        try {
+          await ui.until(async () => held(), { describe: 'the other check to hold its turn' });
+          expect.match(await run(), /they run one at a time/, 'a second check at once is told to wait');
+          expect.eq(checked(), before, 'and stores no result');
+        } finally {
+          // The server sleeps on after its client goes, so its session is ended first.
+          const session = db.value("SELECT IFNULL(IS_USED_LOCK(CONCAT('p202tc_', SHA1(DATABASE()))), '')");
+          if (session !== '') { db.write('KILL ' + session); }
+          holder.kill();
+        }
+
+        const domain = db.value('SELECT user_tracking_domain FROM 202_users_pref' + me);
+        db.temporarily("UPDATE 202_users_pref SET user_tracking_domain='tracking.invalid'" + me,
+          "UPDATE 202_users_pref SET user_tracking_domain='" + domain + "'" + me);
+        const indirect = await run();
+        expect.match(indirect, /the test did not go through your tracking domain/, 'a pass that went round the tracking domain says so');
+        expect.notOk(indirect.includes('Your tracking works'), 'and is not called working', indirect);
+        db.restore();
+
+        const testRow = async () => {
+          await app.goto('/202-account/help.php');
+          return ui.page.locator('#tracking details li', { hasText: 'Tracking check' }).textContent();
+        };
+        expect.match(await testRow(), /Your tracking domain changed after the latest tracking check/, 'a check of another tracking domain is no answer about this one');
+
+        expect.match(await run(), /Your tracking works/, 'a check of this one is');
+        db.write("UPDATE 202_setup_checks SET finished_at=finished_at-31*86400, check_result=JSON_SET(check_result, '$.finished_at', finished_at)" + me);
+        expect.match(await testRow(), /more than 30 days old/, 'and after 30 days it is not');
+        db.write('DELETE FROM 202_setup_checks' + me);
       },
     },
 

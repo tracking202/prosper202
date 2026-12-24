@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Release;
 
-use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Registry;
 use Tests\Support\SourceScan;
 
 /**
@@ -24,8 +24,8 @@ use Tests\Support\SourceScan;
  * What it reads: every string literal in a served PHP file (SourceScan, so
  * not the tests) that names a script under tracking202/ or a 202-*
  * directory, as PHP spells it in the literal (a query string after it, a
- * leading slash or ../ before it), and AdministrationController's list of
- * integrations, read as the controller holds it. A path assembled from
+ * leading slash or ../ before it), and the scripts the integrations'
+ * manifests name (GET /system/integrations). A path assembled from
  * parts (`'tracking202/' . $dir . '/x.php'`), a script named without its
  * directory, and a URL written in a script, a stylesheet or the docs are
  * not seen.
@@ -81,15 +81,14 @@ final class HandedOutUrlsNameServedFilesTest extends TestCase
 
     public function testEveryIntegrationGetSystemIntegrationsListsIsAServedScript(): void
     {
-        $integrations = (new \ReflectionClassConstant(AdministrationController::class, 'INTEGRATIONS'))->getValue();
-        self::assertIsArray($integrations);
-        self::assertArrayHasKey('paykickstart', $integrations);
+        self::assertArrayHasKey('paykickstart', Registry::inbound());
 
         $missing = [];
-        foreach ($integrations as $key => $integration) {
-            $script = $integration[2];
-            if (!is_file(SourceScan::repoRoot() . '/' . $script) && !isset(self::KNOWN_DEAD[$script])) {
-                $missing[] = $key . ' => ' . $script;
+        foreach (Registry::inbound() as $manifest) {
+            foreach ($manifest->inbound->endpoints ?? [] as $endpoint) {
+                if (!is_file(SourceScan::repoRoot() . '/' . $endpoint->script) && !isset(self::KNOWN_DEAD[$endpoint->script])) {
+                    $missing[] = $endpoint->key . ' => ' . $endpoint->script;
+                }
             }
         }
         self::assertSame([], $missing, 'GET /system/integrations hands out a URL no file answers');

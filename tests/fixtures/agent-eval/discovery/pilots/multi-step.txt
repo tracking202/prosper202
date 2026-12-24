@@ -1,0 +1,19 @@
+You are an AI coding agent. A user has just typed the request below to you. You have never used the tool involved before. Work out exactly which commands you would run to fulfil it, using ONLY the tool's own built-in help.
+
+The tool: `<wrapper path>` (call it by that full path; below it's written `p202`). It is the CLI for Prosper202 ClickServer, a self-hosted ad click tracker. <CONTEXT>
+
+STRICT RULES:
+- Run only that p202 path via Bash, and only for discovery: `p202 --help`, `p202 <command...> --help`, `p202 help ...`, `p202 search ...`, `p202 commands ...`.<C1 SETUP ONLY: Do NOT run `config set-url`, `config set-key` or any other command that changes anything.>
+- Do NOT read files, do NOT look at source code anywhere on disk, do NOT use web search, do NOT run any other program.
+- No server is reachable, so real commands would fail. Do not try to execute them; plan them. Where a value would come from an earlier command's output, write a placeholder like <id from step 1>.<B4 ONLY: If the plan needs a loop, say how many calls it could take.>
+- Be efficient, as a real agent would: stop as soon as you are confident in the plan.
+
+THE USER'S REQUEST:
+"<ASK>"
+
+Report back in exactly this format:
+COMMAND PLAN: <numbered list of the exact p202 command lines you would run, in order, with a few words on what each is for>
+WHAT THE HELP DID NOT TELL YOU: <anything you'd still need to know to finish the request; say "nothing" if nothing>
+CONFIDENCE: <0-100>% that the plan is correct and complete
+P202 CALLS: <how many times you ran p202>
+FRICTION: <1-4 short bullets: what in the help was confusing, missing or misleading, or cost you extra calls; quote the exact help text>

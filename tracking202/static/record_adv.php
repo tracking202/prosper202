@@ -350,6 +350,7 @@ $raParallelClick = \Prosper202\Click\ParallelTrackingClick::find(
 if ($raParallelClick !== null) {
     $click_id = $raParallelClick->clickId;
     $click_id_public = $raParallelClick->clickIdPublic;
+    $raTemplateCampaign = $mysql['aff_campaign_id'];
     $mysql['aff_campaign_id'] = $raParallelClick->affCampaignId;
 } else {
     $click_id = $clickRepo->allocateClickId();
@@ -410,12 +411,17 @@ if ($raParallelClick !== null) {
     // the marks the template's hit left.
     $clickIdentity->withdrawIfWithheld($conn, (int) $mysql['user_id'], $click_id, $raParallelClick->clickTime);
     $clickIdentity->attach($conn, (int) $mysql['user_id'], $click_id, $raParallelClick->clickTime);
-    // The template's hit (pt.php) that finds the page's click brings the
-    // tracker's cost, keyword and c1-c4 the page's URL did not carry.
+    // The template's hit (pt.php) that finds the page's click brings what
+    // the page's URL did not carry (fillFromTemplate()).
     if (($ptTemplateHit ?? false) === true) {
         try {
             $clickRepo->fillFromTemplate(
-                \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity)
+                \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+                    ['aff_campaign_id' => $raTemplateCampaign] + $mysql,
+                    $click_id,
+                    $clickIdentity
+                ),
+                $bid !== null
             );
         } catch (\Throwable $raFillError) {
             error_log('Prosper202 parallel tracking: the template\'s values for click ' . $click_id
@@ -431,7 +437,8 @@ if ($raParallelClick !== null) {
             ($ptTemplateHit ?? false) === true
                 ? \Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE
                 : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_ADVANCED
-        )
+        ),
+        \Prosper202\Click\ClickAgent::forRequest($db, $detect->getUserAgent(), $device_id)
     );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($raClick));
@@ -440,12 +447,14 @@ if ($raParallelClick !== null) {
     }
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $raParallelLock);
+// A refusal the click's other hit stored holds for everything answered below.
+if ($raParallelClick !== null && p202VisitorRefused($click_id, $_GET)) {
+    $_GET['p202_consent'] = '0';
+}
 
 
 //set the cookie
-if (p202MayRecogniseVisitor($_GET, true)) {
-    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
-}
+setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set the PCI Cookie
 setPCIdCookie($mysql['click_id_public']);

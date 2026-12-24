@@ -132,6 +132,7 @@ final class UserDataPurge
         'DELETE FROM 202_ltv_integrations WHERE user_id = ?',
         'DELETE FROM 202_revenue_line_items WHERE user_id = ?',
         'DELETE FROM 202_revenue_receipts WHERE user_id = ?',
+        'DELETE FROM 202_revenue_reference_repairs WHERE user_id = ?',
         'DELETE FROM 202_revenue_events WHERE user_id = ?',
         'DELETE FROM 202_subscriptions WHERE user_id = ?',
         'DELETE FROM 202_personalization_tokens WHERE user_id = ?',
@@ -199,6 +200,7 @@ final class UserDataPurge
         'DELETE FROM 202_offline_conversion_feeds WHERE user_id = ?',
         // The postback token and whether postbacks must carry it.
         'DELETE FROM 202_postback_auth WHERE user_id = ?',
+        'DELETE FROM 202_saved_postbacks WHERE user_id = ?',
         // The integration secrets the account stored (IntegrationSecretStore), and their changes.
         'DELETE FROM 202_integration_secrets WHERE user_id = ?',
         'DELETE FROM 202_integration_secret_events WHERE user_id = ?',
@@ -212,9 +214,13 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        // Whether the user is told of proposed changes, and the ones waiting for a notice.
+        'DELETE FROM 202_proposal_notices WHERE user_id = ?',
         // The AI agent limits and the log of what they decided.
         'DELETE FROM 202_agent_guard WHERE user_id = ?',
         'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
+        // What the account's tracking checks found.
+        'DELETE FROM 202_setup_checks WHERE user_id = ?',
         // Review plans: the checks that would otherwise run on the account's
         // behalf every hour, and what they found.
         'DELETE FROM 202_review_plan_runs WHERE user_id = ?',

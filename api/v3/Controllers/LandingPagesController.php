@@ -85,6 +85,15 @@ class LandingPagesController extends Controller
         return $clean;
     }
 
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        return $id === null
+            ? parent::planned($payload)
+            : $this->inPageTransaction(fn (): array => parent::planned($payload, $id), (int) $id);
+    }
+
     /** The answer says which URL was completed: `meta.normalized.<field>` holds what was sent and what is stored. */
     #[\Override]
     public function create(array $payload): array
@@ -356,7 +365,8 @@ class LandingPagesController extends Controller
     #[\Override]
     public function get(int|string $id): array
     {
-        if (!$this->repairDone) {
+        // The repair locks every page of the account, which another write's transaction must not wait on.
+        if (!$this->repairDone && !$this->isPartOfAnotherWrite()) {
             $this->repairMissingPublicIds();
         }
         return parent::get($id);

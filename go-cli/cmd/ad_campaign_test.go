@@ -251,3 +251,62 @@ func TestMCPAdCampaignToolsTakeChatGptAdsIds(t *testing.T) {
 		t.Errorf("a numeric campaign_id was taken")
 	}
 }
+
+// The command a write's hint names reads the object that was written, so it
+// names the level the write named.
+func TestAdCampaignWriteHintsNameTheObjectsLevel(t *testing.T) {
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"error":true,"status":503,"message":"no answer from OpenAI.","details":{"upstream":"openai_ads","reason":"unreachable"}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"ad-campaign", "pause", "3", "adgrp_12", "--level", "ad-groups"}, "`p202 ad-campaign get 3 adgrp_12 --level ad-groups`"},
+		{[]string{"ad-campaign", "set-template", "3", "ad_900", "--level", "ads"}, "`p202 ad-campaign get 3 ad_900 --level ads`"},
+		{[]string{"ad-campaign", "pause", "3", "cmpn_101"}, "`p202 ad-campaign get 3 cmpn_101`"},
+		{[]string{"ad-campaign", "attach-events", "3", "cmpn_101"}, "`p202 ad-campaign get 3 cmpn_101`"},
+	} {
+		_, _, err := executeCommand(append(c.args, "--json")...)
+		if hint := hintFor(err); err == nil || !strings.Contains(hint, c.want) {
+			t.Errorf("%v: err %v, hint %q, want %s", c.args, err, hint, c.want)
+		}
+	}
+}
+
+// A table of one page says that more rows remain and how to read them.
+func TestAdCampaignListSaysHowToReadTheNextPage(t *testing.T) {
+	meta := ""
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"cmpn_101","name":"Winter sale"}],"meta":` + meta + `}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	const note = "more rows remain; add `--after cmpn_101` for the next page"
+	for _, c := range []struct {
+		meta, format string
+		want         bool
+	}{
+		{`{"has_more":true,"after":"cmpn_101"}`, "--table", true},
+		{`{"has_more":true,"after":"cmpn_101"}`, "--csv", true},
+		{`{"has_more":true,"after":"cmpn_101"}`, "--json", false},
+		{`{"has_more":false,"after":"cmpn_101"}`, "--table", false},
+		{`{"has_more":true,"after":null}`, "--table", false},
+	} {
+		meta = c.meta
+		stdout, stderr, err := executeCommand("ad-campaign", "list", "3", c.format)
+		if err != nil || !strings.Contains(stdout, "Winter sale") {
+			t.Fatalf("%v: err %v, stdout %q", c, err, stdout)
+		}
+		if strings.Contains(stderr, note) != c.want || strings.Contains(stdout, note) {
+			t.Errorf("%v: stderr %q, want the note: %v", c, stderr, c.want)
+		}
+	}
+}

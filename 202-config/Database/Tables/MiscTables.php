@@ -79,6 +79,8 @@ final class MiscTables
             // The spend guard on AI agents and its decisions
             self::agentGuard(),
             self::agentGuardLog(),
+            // What each account's tracking checks found
+            self::setupChecks(),
         ];
     }
 
@@ -436,7 +438,7 @@ final class MiscTables
      * read again until it reads cleanly), the first hour the forward read has
      * not reached (pending_from) and the hour it has reached, kept once it
      * reaches now so a run after a pause reads the gap (read_to), the first hour whose conversions are still
-     * to read (conversions_from), and how long a rate-limited platform or a
+     * to read (conversions_from; the first run of a UTC day owes 30 days), and how long a rate-limited platform or a
      * refused key is left alone (rate_limited and key_refusals count each
      * kind's back-offs in a row).
      */
@@ -1004,6 +1006,25 @@ final class MiscTables
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='What an AI agent acting through the API may change or spend'"
+        );
+    }
+
+    public static function setupChecks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SETUP_CHECKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SETUP_CHECKS . "` (
+                `check_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `started_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned NOT NULL,
+                `check_status` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `failed_step` varchar(24) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `check_result` mediumtext NOT NULL,
+                PRIMARY KEY (`check_id`),
+                KEY `user_check` (`user_id`,`check_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What each account''s tracking checks found'"
         );
     }
 

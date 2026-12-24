@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Controllers\ReportsController;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ReportDimension;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\SchemaInstaller;
 
@@ -195,13 +197,26 @@ final class WasteFilteredClicksIntegrationTest extends TestCase
     /**
      * The conversion check runs for every breakdown, not only the search
      * ones the exact-negative check reads: each one's SQL has to run on a
-     * real server, under show=real and an explicit show alike.
+     * real server, under show=real and an explicit show alike. The ones read
+     * from the conversions are refused by name: a goal's row is the clicks
+     * that reached it, so none of them is waste.
      */
     public function testEveryBreakdownIsJudgedOnRealClicks(): void
     {
         $breakdowns = (new ReportsController(self::$db, self::USER))->breakdown(['period' => 'last7', 'limit' => '1'])['available_breakdowns'];
         self::assertContains('keyword', $breakdowns);
-        foreach ($breakdowns as $breakdown) {
+        $conversions = array_keys(ReportDimension::CONVERSIONS);
+        self::assertSame($conversions, array_values(array_intersect($breakdowns, $conversions)));
+        foreach ($conversions as $breakdown) {
+            try {
+                self::waste(['breakdown' => $breakdown]);
+                self::fail("the waste report judged $breakdown");
+            } catch (ValidationException $e) {
+                self::assertStringStartsWith('Valid values: campaign, ', $e->getFieldErrors()['breakdown'] ?? '', $breakdown);
+                self::assertStringNotContainsString($breakdown, $e->getFieldErrors()['breakdown']);
+            }
+        }
+        foreach (array_diff($breakdowns, $conversions) as $breakdown) {
             foreach ([[], ['show' => 'filtered']] as $extra) {
                 $answer = self::waste(['breakdown' => $breakdown] + $extra);
                 self::assertSame($extra['show'] ?? 'real', $answer['show'], $breakdown);

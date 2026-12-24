@@ -26,7 +26,8 @@
         "conversions_last_7_days": 21,
         "converting_hours_last_7_days": 20,
         "gap_multiple": 3,
-        "url": null
+        "url": null,
+        "incident": "conversions_stopped:42:1797980400"
       },
       "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
       "event": "alert.conversions_stopped",
@@ -46,7 +47,8 @@
         "daily_cost_cap": 100,
         "currency": "USD",
         "clicks_today": 300,
-        "url": "https://track.example.com/202-account/"
+        "url": "https://track.example.com/202-account/",
+        "incident": "spend_without_conversions:42:1797984000"
       },
       "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
       "event": "alert.spend_without_conversions",
@@ -61,7 +63,8 @@
         "campaign_name": "your alerts reach you",
         "message": "This is a test.",
         "test": 1,
-        "url": null
+        "url": null,
+        "incident": "test:0:1798020000"
       },
       "id": "msg_0f3a9c21bb070f3a9c21bb070f3a9c21",
       "event": "alert.test",

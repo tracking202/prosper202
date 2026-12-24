@@ -2,13 +2,29 @@
 
 Currently inside your Prosper202 Install, we support a number of 3rd party integrations available to you. Below are some of the integrations you will find:
 
+## At a glance
+
+| Integration | Direction | What the secret does | Secret | URLs to give the provider | Holds a sale in another currency |
+| ----------- | --------- | -------------------- | ------ | ------------------------- | -------------------------------- |
+| [ClickBank](#clickbank-sales-notification) | inbound | decrypts each notification | `cb_key` | INS URL (`tracking202/static/cb202.php`) |  |
+| [IPQualityScore](#ipqualityscore) | outbound | sent to the provider with each request | `ipqs_api_key` |  |  |
+| [JVZoo](#jvzoo) | inbound | verifies the signature of each notification | `jvzoo_ipn_secret_key` | Affiliate IPN URL (`tracking202/static/jvzoo.php?role=affiliate`), Vendor JVZIPN URL (`tracking202/static/jvzoo.php?role=vendor`) |  |
+| [PayKickstart](#paykickstart) | inbound | verifies the signature of each notification | `paykickstart_ipn_secret_keys` | IPN URL (`tracking202/static/paykickstart.php`) | yes |
+| [Shopify](#shopify) | inbound | verifies the signature of each notification | `shopify_webhook_secret` | Webhook URL (`tracking202/static/shopify.php`) | yes |
+| [Slack](#slack-integration) | outbound | the address each message is sent to | `user_slack_incoming_webhook` |  |  |
+| [Zaxaa](#zaxaa) | inbound | verifies the signature of each notification | `zaxaa_api_signature` | ZPN URL (`tracking202/static/zpn.php`) | yes |
+
+Each secret is saved on **Account › API integrations**, with `p202 user prefs update <user_id>` or with `PUT /users/{id}/preferences`, under the name in the table, and is never shown back. A URL starts with your tracking domain; the page and `p202 system integrations` give it whole.
+
+This table, the lists of integrations in the API and CLI docs and the Go CLI's own lists come from one class for each integration in `202-config/Integrations/Providers/`. To add one, add its class there, run `php scripts/generate-integrations.php`, and add its section below. An integration that notifies Prosper202 also needs its adapter (`Prosper202\PaymentNotification\ProviderAdapter`), its source in `ConversionSource`, and the served script its URL names.
+
 ## Direct Network Integration
 
 Direct Network Integration allows you to quickly find and setup offers directly inside of Prosper202 without any manual work. You can review the section on Direct Network Integrations for more details about this. [Click here to go there now](10-direct-network-integrations-dni.md).
 
 Each user's networks are their own: My Account › 3rd Party API Integrations lists the networks the signed-in user added, and no one else's. A network's API key is never shown once it is saved; the list says that a key is saved and, for a key of 12 characters or more, its last four characters. To change a network, choose Edit: leave New API key empty to keep the saved key, or paste a new one to replace it. Moving the integration to a different network needs that network's key.
 
-The other keys on the page (the IPQualityScore API key, the ClickBank secret key, the Zaxaa API signature, the Slack incoming webhook URL and the JVZoo JVZIPN secret key) are never shown back either: each card says **Saved, ends in** and the last four characters for one of 12 characters or more, **Saved** for a shorter one, and **Not saved** when there is none. To change one, open **Update**, paste the new value into its empty field and save; saving the field empty keeps the stored value as it is.
+The integrations' secrets are never shown back either: each card says **Saved, ends in** and the last four characters for one of 12 characters or more, **Saved** for a shorter one, and **Not saved** when there is none. To change one, open **Update**, paste the new value into its empty field and save; saving the field empty keeps the stored value as it is.
 
 ## Landing Page Optimizer
 
@@ -190,7 +206,7 @@ What each IPN does, and what PayKickstart's IPN log shows for it:
 | a hash no stored key verifies | nothing | `403` |
 | a malformed field (an amount such as `1,000`, `custom_subid=[[subid]]`, a `transaction_time` that is not a Unix time) | nothing | `400`, naming the field |
 | an IPN that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
-| an IPN that could not be recorded just now | nothing that a retry would double: a transaction id is recorded once | `500` |
+| an IPN that could not be recorded, or held for its currency, just now | nothing that a retry would double: a transaction id is recorded once, and held once | `500` |
 
 A sale or refund is dated by its `transaction_time`, so one PayKickstart sends
 again days later still falls on the day it happened; without one, it is
@@ -344,8 +360,8 @@ documents no way to sign it: use the Affiliate IPN there.
 
 ## A sale in another currency than the account's
 
-PayKickstart, Shopify and Zaxaa state each amount's currency, and Prosper202
-does not convert amounts: a notification in another currency than the
+Some payment platforms state each amount's currency ([the table](#at-a-glance)
+says which), and Prosper202 does not convert amounts: a notification in another currency than the
 account's records nothing. It is not lost: Prosper202 holds what it read of
 it (the transaction, the amount and currency, the click and the time; never
 the body, a secret or the buyer), and its answer and its line on Setup ›
@@ -364,8 +380,15 @@ and `POST /system/integrations/record-held` (`p202 system integrations
 record-held shopify`) is the same button.
 A notification is held for 90 days, and only in a currency an account can
 count in; a refund is recorded after the sale it takes back, and waits while
-that sale is still held. ClickBank is different: its amounts are always USD
-and are recorded as stated.
+that sale is still held in the refund's currency. One the database could not
+hold just then is answered `500`, as any other failure is, so that it can be
+sent again: it is held once however often it arrives. A refund that arrives while its sale is held is held
+with it, also when the account already counts in that currency and the sale has
+not been recorded yet, or when the refund names no click (a Shopify refund of
+an amount alone): the held sale says which click. One in another currency than
+its held sale's is refused and not held, since the two would never net; a
+Shopify one is then listed on Setup › Inbound Log to settle by hand. ClickBank
+is different: its amounts are always USD and are recorded as stated.
 
 ## Shopify
 

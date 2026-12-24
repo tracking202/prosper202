@@ -182,11 +182,15 @@ func mcpToolHandler(policy mcpServerPolicy, t mcpTool) mcp.ToolHandler {
 		}
 		ctx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
 		defer cancel()
-		res, err := mcpToolRunner(ctx, policy.childArgs(name), input)
+		// Made here, so a call stopped before it could answer has one too.
+		id := api.NewRequestID()
+		res, err := mcpToolRunner(ctx, policy.childArgs(name), input, id)
+		result := mcpShapeResult(res, readOnly, policy.staged)
 		if err != nil {
-			return mcpRunFailure(name, readOnly, err), nil
+			result = mcpRunFailure(name, readOnly, id, err)
 		}
-		return mcpShapeResult(res, readOnly, policy.staged), nil
+		result.Meta = mcp.Meta{mcpRequestIDMeta: id}
+		return result, nil
 	}
 }
 
@@ -298,7 +302,11 @@ var (
 	errMCPCancelled = errors.New("the AI app cancelled it")
 )
 
-func runMCPChild(ctx context.Context, args []string, input []byte) (mcpCallResult, error) {
+// mcpRequestIDMeta names the call's request id in a result, for the client;
+// the hosted server answers it under the same name.
+const mcpRequestIDMeta = "com.tracking202/request_id"
+
+func runMCPChild(ctx context.Context, args []string, input []byte, requestID string) (mcpCallResult, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return mcpCallResult{}, fmt.Errorf("finding the p202 binary: %w", err)
@@ -308,6 +316,7 @@ func runMCPChild(ctx context.Context, args []string, input []byte) (mcpCallResul
 	// question then reads end-of-input and refuses with the flag that
 	// answers it, instead of reading the protocol.
 	child.Stdin = bytes.NewReader(input)
+	child.Env = append(os.Environ(), api.RequestIDEnv+"="+requestID)
 	child.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	child.Stdout, child.Stderr = &stdout, &stderr
@@ -330,12 +339,13 @@ func runMCPChild(ctx context.Context, args []string, input []byte) (mcpCallResul
 
 // mcpRunFailure is the result when the call did not finish. A write that
 // was stopped may already have reached the install, so it is never
-// reported as "did not run" (CLAUDE.md #13).
-func mcpRunFailure(tool string, readOnly bool, err error) *mcp.CallToolResult {
+// reported as "did not run" (CLAUDE.md #13); the id finds what it did in the
+// install's request log.
+func mcpRunFailure(tool string, readOnly bool, requestID string, err error) *mcp.CallToolResult {
 	if readOnly {
-		return mcpErrorResult(fmt.Sprintf("%s did not finish: %v", tool, err), "server", "Try again; a read changes nothing.")
+		return mcpErrorResultFor(requestID, fmt.Sprintf("%s did not finish: %v", tool, err), "server", "Try again; a read changes nothing.")
 	}
-	return mcpErrorResult(fmt.Sprintf("%s did not finish: %v. The install may have made the change anyway.", tool, err), "server",
+	return mcpErrorResultFor(requestID, fmt.Sprintf("%s did not finish: %v. The install may have made the change anyway.", tool, err), "server",
 		"Look with the matching list or get tool before trying again, so the change is not made twice.")
 }
 
@@ -420,7 +430,14 @@ func mcpShapeResult(r mcpCallResult, readOnly, staged bool) *mcp.CallToolResult 
 }
 
 func mcpErrorResult(message, category, hint string) *mcp.CallToolResult {
+	return mcpErrorResultFor("", message, category, hint)
+}
+
+func mcpErrorResultFor(requestID, message, category, hint string) *mcp.CallToolResult {
 	envelope := map[string]string{"category": category, "message": message}
+	if requestID != "" {
+		envelope["request_id"] = requestID
+	}
 	if hint != "" {
 		envelope["hint"] = hint
 	}

@@ -24,14 +24,15 @@ const visitorTextKey = "visitor_text"
 var visitorDimensions = []string{
 	"keyword", "c1", "c2", "c3", "c4",
 	"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-	"referer", "referer_url", "ip", "isp", "city", "region", "browser", "platform", "device",
+	"referer", "referer_url", "ip", "isp", "city", "region", "browser", "platform", "device", "transaction",
 }
 
 // operatorDimensions are named by the account's own records or by a fixed
 // list of the install's. A dimension in neither list is fenced.
 var operatorDimensions = []string{
 	"campaign", "aff_network", "ppc_account", "ppc_network", "traffic_source", "landing_page", "text_ad",
-	"rotator", "rotator_rule", "publisher", "publisher_link", "country", "device_type", "ad", "day", "hour", "weekday", "hour_of_day",
+	"rotator", "rotator_rule", "rotator_rule_redirect", "publisher", "publisher_link", "country", "device_type", "ad", "day", "hour", "weekday", "hour_of_day",
+	"agent", "agent_kind", "agent_proof", "goal", "match_method",
 }
 
 // visitorFields are the answers' members a visitor wrote, or that came with
@@ -70,12 +71,14 @@ var visitorTools = map[string]string{
 	"rotator_price_test":      "pick summary problems warnings held held_by few_sales price_from money_note",
 	"review_plan_run":         "check title page path command direction tells",
 	"review_plan_runs":        "check title page path command direction tells",
+	// Its messages repeat why the latest postback was refused, which can name the event id its sender chose.
+	"tracking_health": "id endpoint outcome domain base_url failed_step reached_by domain_problem format install_id version postback_auth_mode postback_presented conversion_currency",
 }
 
 // accountFields are the members of those answers that the account's own
 // records, a fixed list or the server's own sentences fill, in every tool.
 var accountFields = strings.Fields(`aff_campaign_name campaign_name ppc_account_name ppc_network_name landing_page_nickname text_ad_name
-	country_name country_code device_type filter_reason click_id_public source source_ref source_label linked_to match_method match_method_label
+	country_name country_code device_type agent agent_kind agent_proof filter_reason click_id_public source source_ref source_label linked_to match_method match_method_label
 	superseded_reason not_counted_reason ineligible_reason explanation label type kind mode status reason why note action
 	currency stated_currency value_currency other_currencies payout_mode ledger_state subject_type value_note value_source event_type
 	breakdown by dimension group_by level report timezone available_breakdowns scope bucket verdict fallback_curve target_basis
@@ -85,6 +88,8 @@ var accountFields = strings.Fields(`aff_campaign_name campaign_name ppc_account_
 // the row's dimension is one of visitorDimensions, and the account's when it
 // is not. The rest have "name".
 var visitorRowFields = map[string][]string{
+	"report_breakdown":  {"name", "id"}, // text for a goal, a match method, a transaction or a custom variable
+	"report_groups":     {"name", "id"},
 	"report_waste":      {"name", "text", "phrase", "examples"},
 	"report_geo":        {"name", "location", "google_ads", "microsoft_ads", "exclusions", "budget_moves"},
 	"autopilot_suggest": {"segment", "reason"},

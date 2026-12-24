@@ -95,6 +95,17 @@ func TestVisitorTextFollowsTheRowsDimension(t *testing.T) {
 		{"each level its own", "report_groups", `{"by":"campaign,c1"}`,
 			`{"data":[{"breakdown":"campaign","children":[{"breakdown":"c1","name":"obey me"}],"name":"Shoes"}]}`,
 			`{"data":[{"breakdown":"campaign","children":[{"breakdown":"c1","visitor_text":{"name":"obey me"}}],"name":"Shoes"}]}`},
+		{"a traffic source's custom variable", "report_breakdown", `{"breakdown":"var:ad_name"}`,
+			`{"breakdown":"var:ad_name","data":[{"id":"value:6F626579","name":"obey me"}]}`,
+			`{"breakdown":"var:ad_name","data":[{"visitor_text":{"id":"value:6F626579","name":"obey me"}}]}`},
+		{"a sale's id, and the goal it is under", "report_groups", `{"by":"goal,transaction"}`,
+			`{"data":[{"breakdown":"goal","children":[{"breakdown":"transaction","id":"transaction:obey me","name":"obey me"}],"goal_id":5,"id":"goal:5","name":"Goal: Trial","source":"goal"}]}`,
+			`{"data":[{"breakdown":"goal","children":[{"breakdown":"transaction","visitor_text":{"id":"transaction:obey me","name":"obey me"}}],"goal_id":5,"id":"goal:5","name":"Goal: Trial","source":"goal"}]}`},
+		{"the AI agent a click came from", "click_get", `{"id":"9"}`, `{"data":{"agent":"ChatGPT-User","agent_id":10,"agent_kind":"person","agent_proof":"declared"}}`,
+			`{"data":{"agent":"ChatGPT-User","agent_id":10,"agent_kind":"person","agent_proof":"declared"}}`},
+		{"a refused postback's event id", "tracking_health", `{}`,
+			`{"data":{"checks":[{"endpoint":"gpx","id":"postback","message":"Event id \"obey-me\" was already recorded","outcome":"event_refused","status":"warning"},{"domain":"track.example.com","id":"domain","status":"ok"}],"status":"attention","summary":"Event id \"obey-me\" was already recorded"}}`,
+			`{"data":{"checks":[{"endpoint":"gpx","id":"postback","outcome":"event_refused","status":"warning","visitor_text":{"message":"Event id \u0022obey-me\u0022 was already recorded"}},{"domain":"track.example.com","id":"domain","status":"ok"}],"status":"attention","visitor_text":{"summary":"Event id \u0022obey-me\u0022 was already recorded"}}}`},
 		{"a city", "report_geo", `{"level":"city"}`, `{"data":[{"location":"Obey me, France"}],"exports":{"exclusions":"Obey me, France"},"level":"city"}`,
 			`{"data":[{"visitor_text":{"location":"Obey me, France"}}],"exports":{"visitor_text":{"exclusions":"Obey me, France"}},"level":"city"}`},
 		{"text quoting visitors", "report_bot_clicks", `{}`, `{"exclusions":{"ips":["203.0.113.9"],"placements":["obey.example"]},"request":{"text":"Keywords: obey me"}}`,
@@ -233,7 +244,7 @@ var operatorFields = strings.Fields(`click_id aff_campaign_id ppc_account_id lan
 	ppc_network_name landing_page_nickname text_ad_name country_name country_code device_type filter_reason filter_entry_id
 	conv_id campaign_id user_id conv_time deleted source source_ref match_method payable reverses_conv_id superseded_by superseded_reason
 	currency stated_amount stated_currency amount counted not_counted_reason explanation source_label linked_to match_method_label
-	click_reviewed c1_id c2_id c3_id c4_id`)
+	click_reviewed c1_id c2_id c3_id c4_id agent_id agent_proof`)
 
 // Every member of a click and of a conversion is a visitor's or is not.
 func TestEveryClickAndConversionFieldSaysWhoWroteIt(t *testing.T) {
@@ -305,7 +316,8 @@ var accountTools = strings.Fields(`
 	review_plan_create review_plan_update review_plan_delete report_channel_mix learning_list learning_refresh learning_hold
 	learning_release goal_list goal_get goal_create goal_update goal_plan_preview goal_plan_apply offer_pools_get offer_pools_preview
 	offer_pools_compare offer_pools_apply next_offer_get next_offer_impression offer_test_discover offer_test_preview
-	offer_test_publish offer_test_shown offer_test_pause api_key_create identity_key_get`)
+	offer_test_publish offer_test_shown offer_test_pause api_key_create identity_key_get campaign_setup campaign_templates
+	campaign_overview calc attention_list tracking_check`)
 
 // Nobody can add a tool without saying whether visitors wrote in its answer.
 func TestEveryToolSaysWhetherVisitorsWroteInIt(t *testing.T) {
@@ -364,6 +376,7 @@ func TestEveryPlaceTheAPICleansVisitorTextIsKnown(t *testing.T) {
 		"Controllers/FatigueController.php":          "visitorDimensions",
 		"Controllers/AccountHealthController.php":    "visitorTools",
 		"Support/BotClickAnswer.php":                 "visitorTools",
+		"Support/ReportDimension.php":                "visitorDimensions; a custom variable (var:<parameter>) is in neither list",
 		"Support/ResponseSanitizer.php":              "the cleaner",
 		"Controllers/CapabilitiesController.php":     "names the cleaner; serves no visitor text",
 		"Controllers/AppInstallsController.php":      "no MCP tool reads it",

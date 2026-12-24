@@ -27,6 +27,15 @@ type enumSpec struct {
 	fold    bool              // match case-insensitively (only where the command normalizes case itself)
 	list    bool              // a comma-separated list, each item one of values
 	hint    string            // recovery step printed with an invalid value
+	// prefix accepts any value that starts with it and names something
+	// after it, as the server spells it (var:<parameter>); prefixHelp is
+	// that form for help and errors.
+	prefix     string
+	prefixHelp string
+	// refused are values the server's list has that this flag cannot take,
+	// and refusal says why.
+	refused []string
+	refusal string
 	// server is a /capabilities path whose list, when the server sends
 	// one, is authoritative for a value the built-in list lacks.
 	server []string
@@ -53,6 +62,14 @@ func enumFoldCase() enumOption { return func(s *enumSpec) { s.fold = true } }
 func enumList() enumOption     { return func(s *enumSpec) { s.list = true } }
 
 func enumHint(hint string) enumOption { return func(s *enumSpec) { s.hint = hint } }
+
+func enumPrefix(prefix, help string) enumOption {
+	return func(s *enumSpec) { s.prefix, s.prefixHelp = prefix, help }
+}
+
+func enumRefuse(values []string, why string) enumOption {
+	return func(s *enumSpec) { s.refused, s.refusal = values, why }
+}
 
 func enumServerList(path ...string) enumOption {
 	return func(s *enumSpec) { s.server = path }
@@ -99,13 +116,21 @@ func enumFlag(cmd *cobra.Command, name string, spec *enumSpec) {
 // describe lists the values, then the aliases, for help and errors.
 func (s *enumSpec) describe() string {
 	out := strings.Join(s.values, ", ")
-	if len(s.aliases) > 0 {
-		out += " (aliases: " + strings.Join(s.aliasPairs(), ", ") + ")"
+	if s.prefix != "" {
+		out += ", or " + s.prefixHelp
 	}
+	out += s.aliasText()
 	if s.list {
 		out += "; comma-separated for several"
 	}
 	return out
+}
+
+func (s *enumSpec) aliasText() string {
+	if len(s.aliases) == 0 {
+		return ""
+	}
+	return " (aliases: " + strings.Join(s.aliasPairs(), ", ") + ")"
 }
 
 func (s *enumSpec) aliasPairs() []string {
@@ -120,6 +145,9 @@ func (s *enumSpec) aliasPairs() []string {
 // resolve returns the value v means, and whether it is accepted.
 func (s *enumSpec) resolve(v string) (string, bool) {
 	v = strings.TrimSpace(v)
+	if n := len(s.prefix); n > 0 && len(v) > n && strings.EqualFold(v[:n], s.prefix) {
+		return s.prefix + v[n:], true
+	}
 	for _, allowed := range s.values {
 		if v == allowed || (s.fold && strings.EqualFold(v, allowed)) {
 			return allowed, true
@@ -171,8 +199,13 @@ func (s *enumSpec) check(flag, raw string) *CLIError {
 		if strings.TrimSpace(item) == "" {
 			continue
 		}
-		if _, ok := s.resolve(item); ok {
+		resolved, ok := s.resolve(item)
+		if ok {
 			continue
+		}
+		if r := strings.ToLower(resolved); containsString(s.refused, r) {
+			return validationError("--%s cannot be %s: %s", flag, r, s.refusal).
+				WithHint("Use one of: %s.", s.describe())
 		}
 		// Built-in list first, so a typo fails without a server. Only
 		// then may the server's own list vouch for the value.
@@ -183,6 +216,7 @@ func (s *enumSpec) check(flag, raw string) *CLIError {
 				}
 				served := newEnum(remote, enumAliases(s.aliases))
 				served.list, served.hint = s.list, s.hint
+				served.prefix, served.prefixHelp = s.prefix, s.prefixHelp
 				return served.invalid(flag, item, " (this server's list)")
 			}
 		}

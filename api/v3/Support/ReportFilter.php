@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\ValidationException;
+use Prosper202\Click\AgentCatalog;
 
 /**
  * The window and filters a report reads from its query string, checked
@@ -99,7 +100,7 @@ final class ReportFilter
         'keyword_id'                => ['keyword'],
         'ip_id'                     => ['ip'],
         'click_referer_site_url_id' => ['referer'],
-        'click_id'                  => ['publisher_id', 'click_id'],
+        'click_id'                  => ['publisher_id', 'agent_id', 'agent_kind', 'click_id'],
     ];
 
     /** The window: TimeBound's forms, and its named periods. */
@@ -138,8 +139,18 @@ final class ReportFilter
         'landingpage' => ['landing_page_id', '!= 0'],
     ];
 
+    /** agent_kind => the kind of AI agent (Prosper202\Click\AgentCatalog). */
+    public const AGENT_KINDS = [
+        AgentCatalog::PERSON => AgentCatalog::PERSON,
+        AgentCatalog::CRAWLER => AgentCatalog::CRAWLER,
+        AgentCatalog::UNKNOWN => AgentCatalog::UNKNOWN,
+    ];
+
     /** The pages' ppc_network_id for "no traffic source" (UserPrefFilters). */
     public const NO_TRAFFIC_SOURCE = '16777215';
+
+    /** The clicks recorded as an AI agent's. */
+    private const AGENT_CLICKS_SQL = 'SELECT cag.click_id FROM 202_click_agents cag';
 
     /** Longest keyword / referer text accepted. */
     public const MAX_TEXT = 255;
@@ -160,7 +171,8 @@ final class ReportFilter
     {
         return [
             ...array_keys(self::ID_FILTERS),
-            'device_type', 'method_of_promotion', 'show', 'keyword', 'ip', 'referer', 'publisher_id', 'click_id',
+            'device_type', 'method_of_promotion', 'show', 'keyword', 'ip', 'referer', 'publisher_id',
+            'agent_id', 'agent_kind', 'click_id',
         ];
     }
 
@@ -448,6 +460,25 @@ final class ReportFilter
             $where[] = self::any($terms);
         }
 
+        $agents = self::ids($params, 'agent_id');
+        if ($agents !== null) {
+            $terms = $agents['none'] ? [$col('click_id') . ' NOT IN (' . self::AGENT_CLICKS_SQL . ')'] : [];
+            if ($agents['ids'] !== []) {
+                $terms[] = $col('click_id') . ' IN (' . self::AGENT_CLICKS_SQL . ' WHERE cag.agent_id '
+                    . self::oneOf(count($agents['ids'])) . ')';
+                self::bindAll($binds, $types, $agents['ids'], 'i');
+            }
+            $where[] = self::any($terms);
+        }
+
+        $kinds = self::choices($params, 'agent_kind', self::AGENT_KINDS);
+        if ($kinds !== []) {
+            $ids = array_merge(...array_map(AgentCatalog::idsOf(...), $kinds));
+            $where[] = $col('click_id') . ' IN (' . self::AGENT_CLICKS_SQL . ' WHERE cag.agent_id '
+                . self::oneOf(count($ids)) . ')';
+            self::bindAll($binds, $types, $ids, 'i');
+        }
+
         $clicks = self::clickIds($params);
         if ($clicks !== null) {
             $where[] = $col('click_id') . ' ' . self::oneOf(count($clicks));
@@ -519,7 +550,7 @@ final class ReportFilter
 
     /**
      * An id filter's ids, and whether it names "none" (ppc_network_id's
-     * `none` or the pages' 16777215, publisher_id's `none`); null when
+     * `none` or the pages' 16777215, publisher_id's and agent_id's `none`); null when
      * absent, '' or 0 (not filtering). 0 in a list is refused: it means no
      * filter, which cannot be one of several.
      *
@@ -535,6 +566,7 @@ final class ReportFilter
         $noneWord = match ($name) {
             'ppc_network_id' => ', or none for the clicks with no traffic source',
             'publisher_id' => ', or none for the clicks credited to no publisher',
+            'agent_id' => ', or none for the clicks from no AI agent',
             default => '',
         };
         $form = 'A positive whole number (an id), several separated by commas (1,4), or 0 for no filter' . $noneWord;
