@@ -222,6 +222,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
 		Note:  "Only the figures given change; report_bids reads them for every later answer.",
 		Words: []string{"save unit economics", "set gross margin", "set churn rate", "set order value", "campaign economics"}},
+	// Runs in this process and sends nothing, so the hosted server can offer it too.
+	{Name: "calc", Command: []string{"calc"}, Title: "Calculator", Kind: mcpRead, Omit: []string{"pick"},
+		Args:  []mcpArg{{Name: "expression", Description: "Such as (revenue - cost) / cost * 100.", Required: true, Pattern: calcExpressionPattern, Form: "one expression of at most 1000 characters"}},
+		Note:  "Use it for any figure no other tool gives; show the user the expression and inputs.",
+		Words: []string{"calculate", "arithmetic", "ratio", "percentage", "blended rate", "work out roas"}},
 
 	// Maxx, the landing page optimizer (/maxx): sites and experiments at Maxx, reached with the install's
 	// Prosper202 customer API key. Every write reaches Maxx (OpenWorld) and previews with dry_run.
@@ -534,12 +539,6 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("user_id", "User id (whoami's user_id).", true)},
 		Note:  "The secret a site's server signs customer ids with (cust_sig). The first read makes it. Give it to the person and keep it out of everything else.",
 		Words: []string{"identity key", "linking key", "sign customer ids", "cust_sig"}},
-
-	// Runs in this process and sends nothing, so the hosted server can offer it too.
-	{Name: "calc", Command: []string{"calc"}, Title: "Calculator", Kind: mcpRead, Omit: []string{"pick"},
-		Args:  []mcpArg{{Name: "expression", Description: "Such as (revenue - cost) / cost * 100.", Required: true, Pattern: calcExpressionPattern, Form: "one expression of at most 1000 characters"}},
-		Note:  "Use it for any figure no other tool gives; show the user the expression and inputs.",
-		Words: []string{"calculate", "arithmetic", "ratio", "percentage", "blended rate", "work out roas"}},
 }
 
 func skillArg() mcpArg {
