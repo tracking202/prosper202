@@ -30,9 +30,11 @@ var adSpendSyncCmd = &cobra.Command{
 		"hour into the spend ledger every hour. It is off until enabled. The first run reads the last 30\n" +
 		"days; later runs re-read the trailing 72 hours, since spend settles after the clicks. A run reads\n" +
 		"a day at a time and the next run goes on where one stopped; a row the ledger cannot take keeps\n" +
-		"the run not complete and is named in left_out. An ad account billed in another currency than\n" +
-		"your Prosper202 account is refused by name. OpenAI's rate limit answers exit 7, its outage or\n" +
-		"an answer that cannot be used exit 4, a key it refused exit 1 (replace the key).\n" +
+		"the run not complete and is named in left_out. OpenAI's conversions are read after the spend,\n" +
+		"those of the last 30 days again once a day, and a run is complete once they are read. An ad\n" +
+		"account billed in another currency than your Prosper202 account is refused by name. OpenAI's\n" +
+		"rate limit answers exit 7, its outage or an answer that cannot be used exit 4, a key it\n" +
+		"refused exit 1 (replace the key).\n" +
 		"Needs a role with access_to_setup_section.",
 }
 

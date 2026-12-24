@@ -234,6 +234,11 @@ throwing before the outage fallback). Trace a bad value from the outermost
 entry point and confirm it reaches the check
 (`tests/live/outage-fallback.sh`).
 
+The redirect path runs no third-party code, waits for no other server and
+makes no unbounded read (`documentation/features/redirect-path.md`).
+`RedirectPathTest` works the path out from `tracking202/redirect/`; what
+still breaks the rule is listed there and only shrinks.
+
 ### 13. Retry seams must know whether the write landed
 An exception says nothing about whether the database changed. Handlers wrap
 post-write steps and rethrow `WriteCommittedException`; the retry seams
@@ -427,6 +432,8 @@ older and newer are `version_compare()`'s to say
 
 ### 26. A boundary stands in for a predicate only where its order holds
 An id range is not a time range: ids are not allocated in time order.
+The edge's click ids are all above the install's and arrive among them, so
+an order of click ids is never "newest" (`ClickIdOrderIsDecidedTest`).
 Select the rows the predicate names, by an index on its own column, and act
 on their keys. A fix to one consumer of a stand-in is a sweep of every
 consumer. A delete tells the derived sums (`RollupDirty::clicksDeleted()`);
@@ -558,8 +565,8 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   `UpgradePendingAnswerServedIntegrationTest`,
   `ServerFailureAnswersAreListedTest`); a committed write keeps its 500.
 - A decision that cannot be undone (stepping over a click in
-  `ReClickBackfill`) counts only failures shown to be that item's, not the
-  moment's (`MOMENT_ERRNOS`) or the install's (`INSTALL_ERRNOS`).
+  `ReClickBackfill`) counts only failures listed as that item's
+  (`CLICK_ERRNOS`); one nobody listed holds the walk.
 
 ### 36. A lock does not move the snapshot
 - Under REPEATABLE READ a plain read answers from the snapshot taken at the
@@ -645,11 +652,17 @@ the commands lack the word, not the capability. Measurements are in
   (`https://phar.phpunit.de/phpunit-9.phar`):
   `php phpunit-9.phar --bootstrap vendor/autoload.php tests/...`.
 - **Expect ~76 environmental errors on a partial vendor/** (suites needing
-  Symfony Console, Slim, a live DB or memcache). Run the suites relevant to
+  Symfony Console, a live DB or memcache). Run the suites relevant to
   the change and say which could not run.
 - **The phar takes ONE path argument**; extra paths are silently ignored.
   One path per invocation, and compare the test count with what the path
   should contain.
+- **Tests run off the network**: no name resolves outside `/etc/hosts`
+  (`Tests\Support\OfflineRun`; shell passes source
+  `tests/Support/offline.sh`). A process a test starts with an environment
+  of its own adds `+ getenv()` or `+ OfflineRun::variables()`
+  (`OfflineRunTest`). Source `offline.sh` before starting an instance by
+  hand: its made-up licence key is otherwise sent to the live service.
 - **`bin/p202` on a partial vendor/**: clone `symfony/service-contracts`,
   `symfony/deprecation-contracts` and `symfony/string` at `composer.lock`'s
   versions into `vendor/symfony/<pkg>/`, add the `Symfony\Contracts\Service\`
@@ -684,7 +697,8 @@ the commands lack the word, not the capability. Measurements are in
 - **A live local instance**: install `mariadb-server`, start `mariadbd
   --user=mysql`, create a DB and user, run
   `tests/fixtures/agent-eval/ci/install-instance.sh` (prints the API key),
-  then `tests/fixtures/agent-eval/seed.sh`.
+  then `tests/fixtures/agent-eval/seed.sh`. The licence service is answered
+  by a local stub (`.claude/skills/p202-verify/references/sandbox-recovery.md`).
 - **PHPStan** runs in CI (`phpstan.neon.dist`, `phpstan-baseline.neon`).
   Without `vendor/bin/`, use the release phar: `php phpstan.phar analyse -c
   phpstan.neon.dist --no-progress`. Expect ~6 `class.notFound` for `cli/` on

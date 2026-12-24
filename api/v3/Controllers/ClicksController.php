@@ -290,7 +290,8 @@ class ClicksController
             if ($reason === 'bot') {
                 $where[] = 'c.click_bot = 1';
             } elseif ($reason === 'not_recorded') {
-                $where[] = 'c.click_bot = 0 AND cfr.click_id IS NULL';
+                $where[] = "c.click_bot = 0 AND (cfr.click_id IS NULL OR cfr.filter_reason = '"
+                    . \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED . "')";
             } else {
                 $where[] = 'c.click_bot = 0 AND cfr.filter_reason = ?';
                 $binds[] = $reason;
@@ -384,7 +385,8 @@ class ClicksController
 
             return $row;
         }
-        if ($stored === null) {
+        // The marker stands for a reason nothing recorded.
+        if ($stored === null || $stored === \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED) {
             return $row;
         }
         if (!in_array($stored, \Prosper202\Click\Filter\ClickFilterVerdict::STORED_REASONS, true)) {

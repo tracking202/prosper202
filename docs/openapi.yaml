@@ -109,7 +109,8 @@ info:
     (record, soft/hard mode, cascade counts) without deleting. Fail-closed
     on unsupported endpoints. Advertised via `features.delete_dry_run`.
     A POST, PUT or PATCH takes `dry_run=1` only where the route documents a
-    preview (the Update routes, `POST /system/retention/delete-before`);
+    preview (the Update routes, `POST /campaigns/{id}/clone`,
+    `POST /system/retention/delete-before`);
     every other write answers `422` naming `dry_run` and writes nothing.
 
     ## Staged Writes
@@ -159,8 +160,8 @@ info:
     | `bad_request` | 400 | The request could not be read as sent |
     | `invalid_json` | 400 | The body is not a JSON object |
     | `unsupported_api_version` | 400 | `X-P202-API-Version` names a version this server does not serve |
-    | `invalid_request` | 400 | `POST /ai-connect/token`: a parameter is missing or malformed |
-    | `invalid_grant` | 400 | `POST /ai-connect/token`: the approval is used, expired or does not match |
+    | `invalid_request` | 400 | `POST /connect/token` or `/connect/licence-proof`: a parameter is missing or malformed |
+    | `invalid_grant` | 400 | `POST /connect/token`: the approval is used, expired or does not match |
     | `unauthorized` | 401 | No usable key or session |
     | `licence` | 402 | The Go CLI needs an active ClickServer licence on this install |
     | `forbidden` | 403 | The user's role does not allow this |
@@ -238,7 +239,7 @@ tags:
   - name: Conversions
     description: Conversion tracking
   - name: Setup
-    description: The UI's Setup section's code and per-source settings — a landing page's tracking code (Get LP Code), the conversion pixels and postback URLs (Postback / Pixel), a traffic source's custom variables and an account's pixels (Traffic Sources). Role permission `access_to_setup_section` on every route, and `remove_traffic_source` as well on a traffic source's variables (Setup > Traffic Sources shows its variables dialog only to a role with it)
+    description: The UI's Setup section's code and per-source settings — a landing page's tracking code (Get LP Code), the conversion pixels and postback URLs (Postback / Pixel), a traffic source's custom variables and an account's pixels (Traffic Sources). Role permission `access_to_setup_section` on every route, and `remove_traffic_source` as well to remove a traffic source's variable (as the variables dialog on Setup > Traffic Sources asks)
   - name: Update
     description: The UI's Update section — set past clicks' CPC, mark subids converted, delete subids, reset a campaign's subids, upload a revenue report. Role permission `access_to_update_section` (and `delete_individual_subids` to delete subids); every write has a `?dry_run=1` preview
   - name: Reports
@@ -755,6 +756,66 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /system/release-notes:
+    get:
+      tags: [System]
+      summary: What changed in the installed version, or since another
+      description: |
+        The release notes this install ships (`202-config/changelogs.json`);
+        no network request is made. The installed version's, or with `since`
+        those of every version after it, newest first. When the file has none
+        for the installed version, `installed_version_has_notes` is false and
+        `releases` is empty.
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemReleaseNotes
+      parameters:
+        - name: since
+          in: query
+          description: List every version after this one; three or four numbers with dots and no v
+          schema:
+            type: string
+            pattern: '^\d+(?:\.\d+){2,3}(?:-[a-zA-Z0-9]+)?$'
+            example: 1.9.76
+      responses:
+        "200":
+          description: The notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      installed_version:
+                        type: string
+                      installed_version_has_notes:
+                        type: boolean
+                      latest_version_with_notes:
+                        type: string
+                        nullable: true
+                      since:
+                        type: string
+                        nullable: true
+                      releases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            version:
+                              type: string
+                            installed:
+                              type: boolean
+                            notes:
+                              type: array
+                              items:
+                                type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /system/login-log:
     get:
       tags: [System]
@@ -1090,6 +1151,115 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /system/autocron:
+    get:
+      tags: [System]
+      summary: AutoCron, and whether this install's own cron job has run
+      description: |
+        The caller's AutoCron switch (`auto_cron`, the one Account › Settings
+        shows them) and the last run a cron job or AutoCron made
+        (`202_cronjob_logs`; the ping a signed-in page sends is not one).
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemAutocron
+      responses:
+        "200":
+          description: The switch and the last run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SystemAutocron"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [System]
+      summary: Turn AutoCron on or off
+      description: |
+        As the page's switch. The hosted AutoCron service is asked to add or
+        remove this install's address (the install owner's tracking domain),
+        and the setting is saved only once it has taken the change, so the
+        request can take up to 20 seconds. The service takes a repeated
+        request: sending one again is safe.
+
+        Turning it on while a cron job ran in the last five minutes is a
+        `409`, unless `no_own_cron_job` says that run was not the owner's.
+
+        Admin (or Super user) with `access_to_settings`, and `system:write`.
+        Not stageable, and no preview.
+      operationId: systemSetAutocron
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled:
+                  type: boolean
+                no_own_cron_job:
+                  type: boolean
+                  description: >-
+                    Only with `enabled` true: the run recorded in the last
+                    five minutes was not the owner's own cron job
+      responses:
+        "200":
+          description: The new state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/SystemAutocron"
+                      - type: object
+                        properties:
+                          warning:
+                            type: string
+                            nullable: true
+                            description: AutoCron is on, but the switch-off key the service sent could not be kept
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            Nothing was changed. `details.reason` is `cron_ran_recently`,
+            `settings_busy`, `address_refused`, `switch_off_key_damaged` or
+            `switch_off_key_refused`; `details.enabled` is the setting as it
+            stands (not sent with `settings_busy`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          description: >-
+            With code `write_committed`, the service switched AutoCron and the
+            setting could not be saved here: send the same request again
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >-
+            The setting here is unchanged. `details.reason` is `turned_away`,
+            `address_unreadable`, `switch_off_key_unreadable`, or `no_answer`,
+            after which the service may still have taken the change
+          headers:
+            Retry-After:
+              description: Seconds to wait before asking again
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /system/integrations:
     get:
       tags: [System]
@@ -1229,7 +1399,8 @@ paths:
         The Record button of Account › API integrations. A PayKickstart,
         Shopify or Zaxaa notification that states another currency than the
         account counts in records nothing and is held (`held_notifications`
-        on `GET /system/integrations`). This records the caller's held
+        on `GET /system/integrations`). A refund that arrives while its sale
+        is held is held with it. This records the caller's held
         notifications of one integration that are stated in the currency the
         account counts in now: each goes through the checks a notification
         arriving now goes through, in the order it arrived, at most 200 a
@@ -1969,6 +2140,96 @@ paths:
                 $ref: "#/components/schemas/LibraryUsesResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /campaigns/{id}/clone:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Campaigns]
+      summary: Clone a campaign
+      description: |
+        Creates a campaign with every setting of this one: its offer URLs,
+        payout, currency, category, cloaking, rotation, payout mode,
+        identity signals, app registration and attribution model. The copy
+        gets its own id and public id. The trackers, landing pages, text
+        ads, goals, unit economics and clicks stay with the source.
+
+        `aff_campaign_name` names the copy. Without it the copy takes the
+        source's name with ` (Clone)` after it, the source's name cut so that
+        the whole fits in 50 characters. Any other field is a `422`.
+
+        The source is read and the copy written in one transaction: a
+        failure at any step leaves nothing behind. A campaign whose category
+        was removed is a `422` on `aff_network_id`, as creating one in it is.
+
+        `?dry_run=1` answers the copy as it would be stored and writes
+        nothing; an `Idempotency-Key` sent with it is not spent. Send its
+        `source_version` with the clone to get that copy or a `409`.
+        Stageable (`?staged=1`); the proposal's `preview` is the dry run's
+        answer, and the proposal keeps the `source_version`: once the
+        campaign has changed, applying it is a `409` and nothing is made. Role
+        permission `access_to_setup_section`. Advertised as
+        `features.campaign_clone`.
+      operationId: cloneCampaign
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                aff_campaign_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+                source_version:
+                  type: string
+                  pattern: "^[0-9a-f]{40}$"
+                  description: The campaign's `version` the copy is made from, as the dry run or GET answers it.
+      responses:
+        "200":
+          description: The preview (`dry_run=1`); nothing was written.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      action:
+                        type: string
+                        enum: [clone]
+                      resource:
+                        type: string
+                        enum: [campaigns]
+                      source_id: {type: integer}
+                      source_version: {type: string}
+                      record:
+                        allOf:
+                          - $ref: "#/components/schemas/CampaignCreate"
+                        description: The fields the copy would hold. Its ids are given when it is created.
+        "201":
+          description: The copy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignResponse"
+        "202":
+          description: Staged (`?staged=1`); nothing was written.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            The campaign is no longer at the `source_version` sent (code
+            `version_conflict`; `details.current_version` is the one it has).
+            Nothing was created.
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /campaigns/{id}/economics:
     parameters:
@@ -3647,6 +3908,12 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: postback_id
+          in: query
+          description: Only the requests whose URL named this saved postback.
+          schema:
+            type: integer
+            minimum: 1
         - name: outcome
           in: query
           description: >-
@@ -3728,10 +3995,26 @@ paths:
                           enum: [none, token, signed, invalid]
                           description: >-
                             What a postback or pixel presented: nothing, the
-                            account's token, a signature that verifies, or a
-                            token or signature the account would refuse. Null
+                            token of the saved postback its URL names or else
+                            the account's, a signature that verifies, or
+                            credentials or a saved postback that would be
+                            refused. Null
                             for a payment notification and where no account
                             was found.
+                        postback:
+                          type: object
+                          nullable: true
+                          description: The saved postback the URL named; null when it named none.
+                          properties:
+                            postback_id:
+                              type: integer
+                              nullable: true
+                              description: Null when what the URL named is none of the account's saved postbacks.
+                            name:
+                              type: string
+                              nullable: true
+                            deleted:
+                              type: boolean
                         recorded_later_at:
                           type: integer
                           nullable: true
@@ -4220,15 +4503,15 @@ paths:
         that visit on.
 
         **Check** with `?dry_run=1`: nothing is written, and the answer counts
-        the clicks (`matching`) and names the highest click id among them
+        the clicks (`matching`) and names the latest of them
         (`through_click_id`). **Update** by sending the same body with
         `expect_clicks` (the check's `matching`) and `through_click_id`: in
         one transaction the rows the range and filters name are locked and
-        the clicks up to that id counted again, and only if they still
+        the clicks no later than that one counted again, and only if they still
         number `expect_clicks` is every one of them set to `cpc`, with the
         data engine's dirty hours (every hour a visit of them is in) and the
-        attribution rollup marked. A click recorded after the check (a higher
-        id) is never changed. When the count moved, nothing is written and the
+        attribution rollup marked. A click made after the check is later than
+        that one and is never changed. When the count moved, nothing is written and the
         answer is a `409` whose `details` carry the new `matching` and
         `through_click_id` to confirm. A write without `expect_clicks` and
         `through_click_id` is a `422`.
@@ -4611,10 +4894,13 @@ paths:
         trailing 72 hours and the hours rows were left out of, and stops
         between pages at its budget (500 pages, or 30 seconds with PHP's time
         limit raised to cover the last request where it may be); the next
-        run goes on from there. The run is recorded either
+        run goes on from there. OpenAI's conversions are read after the
+        spend: those of the last 30 days on the first run of each UTC day,
+        else those of the days whose spend was read. The run is recorded either
         way (GET /spend-ledger/sync). On success `data.run` is this run:
         `rows` written, how far it read (`from`, `to`), `complete` (false
-        when it stopped early, left a row out or `left_out` says anything) and
+        when it stopped early, left a row out, has conversions still to
+        read or `left_out` says anything) and
         `note`. A failure is answered as the ad connections answer OpenAI:
         its rate limit `429` and its outage `503`, both with `Retry-After`,
         an answer that cannot be used `502` (`details.reason`
@@ -12040,19 +12326,22 @@ paths:
       summary: Set up the pixel, Conversions API key, destination and event settings
       description: |
         Runs four steps in order, each reported in `steps` with an `outcome`
-        (`created`, `found`, `given`, `kept`, `skipped`, `needs_input`,
-        `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
+        (`created`, `found`, `given`, `changed`, `kept`, `skipped`,
+        `needs_input`, `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
         web pixel or creates one; `conversions_key` creates a Conversions API
         key and stores it encrypted; `destination` creates an `openai_ads`
         destination with both when this version has that type
         (`unavailable` otherwise); `event_settings` finds or creates one
         event setting per event type (30-day click window) on the pixel's
         source. A step that ran before is kept, so setup can be run again.
+        A run given another pixel moves the destination made before to it,
+        with the Conversions API key of the run, else the connection's, in
+        one write (`changed`); conversions still waiting go to that pixel.
         Where OpenAI answers 404 to pixel or key creation (the feature is off
         for the account) the step is `needs_input`: give `pixel_id` with
         `source_id`, or `conversions_api_key`, from Ads Manager. Creates carry
         an Idempotency-Key. A step did something when it is `created`,
-        `found` or `given` (or made or found event settings though it
+        `found`, `given` or `changed` (or made or found event settings though it
         failed); `kept` is not this run's doing. A run in which a step did
         something is a 200 with each step's outcome. A run in which none
         did and a call to OpenAI failed is a failure: 422 naming `api_key`
@@ -12101,7 +12390,7 @@ paths:
                           type: object
                           properties:
                             step: {type: string, enum: [pixel, conversions_key, destination, event_settings]}
-                            outcome: {type: string, enum: [created, found, given, kept, skipped, needs_input, unavailable, failed]}
+                            outcome: {type: string, enum: [created, found, given, changed, kept, skipped, needs_input, unavailable, failed]}
                             detail: {type: string}
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -14305,7 +14594,13 @@ paths:
         when others remain; call again). The send's checks run again, so a
         conversion still held back is withheld again. A conversion already
         sent is never sent twice. 422 when `delivery_id` is not a failed or
-        withheld conversion of this destination.
+        withheld conversion of this destination. A conversion withheld with
+        a `last_error` that begins `withheld: bot check` is on a click with a
+        bot or fraud verdict and nothing authenticated confirmed it: send its
+        `delivery_id` with `real_sale` true to say the sale is real. It is
+        then sent, and every destination and offline conversion file takes
+        it from then on. 422 on `real_sale` for any other delivery, or with
+        `status`.
       operationId: resendDestinationDeliveries
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
@@ -14318,6 +14613,7 @@ paths:
               properties:
                 delivery_id: {type: integer, description: One delivery; not with status}
                 status: {type: string, enum: [failed, withheld], description: Every delivery of this status; not with delivery_id}
+                real_sale: {type: boolean, default: false, description: "With delivery_id, and only for one withheld by the bot check: the sale is real, so send it"}
       responses:
         "200":
           description: How many were queued again
@@ -17212,7 +17508,10 @@ paths:
         breakdowns count every install beside them. `events`, `goals_reached` and
         `revenue` are the goals trusted installs reached (`trusted=`
         recomputes `installs` and these over that class, `meta.trusted:
-        as-filtered`); `revenue` is the value of payable outcomes.
+        as-filtered`); `revenue` is the value of payable outcomes, in the
+        account's `currency`. What the ledger credited in another currency is
+        never added to it: `other_currencies` lists it, on the row, total or
+        event that earned it and beside `data` for the whole answer.
         `installs` has one meaning in every grouping: the install groupings'
         rows sum to the totals, and `group_by=goal` — the funnel, one row per
         goal with its `after` and owner — counts the installs of that class
@@ -18082,6 +18381,95 @@ paths:
         '422':
           description: ?dry_run or ?staged
 
+  /connect/licence-proof:
+    post:
+      tags:
+      - System
+      summary: Confirm this install's ClickServer API key for an AI connection
+      description: >-
+        Called by Tracking202's MCP server with a connection's own key, before
+        the connection uses Maxx. The answer is an HMAC-SHA256 under the
+        ClickServer API key (trimmed and lowercased) of these fields, each as
+        `<length in bytes>:<value>` and a newline, in this order:
+        `p202-maxx-licence-proof-v1`, `challenge`, `install`, the connection's
+        user id, `access`, `connection`, `expires_at`. The key itself is never
+        sent. The connection's user needs `access_to_setup_section`. Nothing
+        is stored. `?dry_run` and `?staged` are refused.
+      operationId: connectLicenceProof
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, install, access, connection, expires_at, licence_key_sha256]
+              properties:
+                challenge:
+                  type: string
+                  description: The one-time challenge from my.tracking202.com, 64 hex digits
+                install:
+                  type: string
+                  description: >-
+                    The address the connection was approved at. For a
+                    connection approved before 1.9.81, the install's tracking
+                    domain
+                access:
+                  type: string
+                  enum: [read, propose, write]
+                  description: The access the connection was approved with
+                connection:
+                  type: string
+                  description: The MCP server's id for the connection, 64 hex digits
+                expires_at:
+                  type: integer
+                  description: When the challenge ends, a Unix time
+                licence_key_sha256:
+                  type: string
+                  description: The hash `POST /connect/token` answered for this connection
+      responses:
+        '200':
+          description: The proof
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      user_id:
+                        type: integer
+                        description: The connection's user
+                      proof:
+                        type: string
+                        description: The HMAC, 64 hex digits
+        '400':
+          description: >-
+            invalid_request (`details.reason` names the malformed field), or
+            the request bears a session and no key
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          description: >-
+            forbidden, with `details.reason`. not_a_connection (the key is not
+            an AI app's connection), no_setup (its user cannot open Setup),
+            other_access (it was approved with another access),
+            other_install (`install` is not where it was approved) or
+            no_address (it was approved before 1.9.81, and `install` is not
+            the install's tracking domain; connect the AI app again)
+        '409':
+          description: >-
+            conflict, with `details.reason`. no_key (no ClickServer API key is
+            saved here) or key_changed (it changed after the connection was
+            approved; connect the AI app again)
+        '422':
+          description: An unknown field, or ?dry_run or ?staged
+        '503':
+          description: >-
+            upstream_unavailable, with `details.reason` key_unreadable (the
+            install could not read its key just now)
+
   /capabilities:
     get:
       tags:
@@ -18430,7 +18818,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18459,6 +18848,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18475,7 +18874,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18504,6 +18904,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18520,7 +18930,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18549,6 +18960,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18565,7 +18986,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18594,6 +19016,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18610,7 +19042,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18639,6 +19072,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18655,7 +19098,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18684,6 +19128,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18700,7 +19154,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18729,6 +19184,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18745,7 +19210,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18774,6 +19240,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -20300,6 +20776,8 @@ paths:
                   breakdown:
                     type: string
                     description: The grouping; product rows are LtvProductBreakdownRow, the others LtvAcquisitionBreakdownRow
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   limit:
                     type: integer
                     description: The page size this answer was read with (the request's, or 50).
@@ -21708,6 +22186,25 @@ paths:
       tags:
       - LTV
       summary: Create an outbound webhook
+      callbacks:
+        subscriptionChanged:
+          '{$request.body#/url}':
+            post:
+              summary: What `subscription.changed` delivers
+              requestBody:
+                content:
+                  application/json:
+                    schema:
+                      type: object
+                      properties:
+                        type: {type: string, enum: [subscription.changed.v1]}
+                        timestamp: {type: string, format: date-time}
+                        data: {$ref: '#/components/schemas/LtvSubscriptionChanged'}
+                        id: {type: string}
+                        event: {type: string, enum: [subscription.changed], deprecated: true, description: Read type}
+                        occurred_at: {type: integer, deprecated: true, description: Read timestamp}
+              responses:
+                '200': {description: Any 2xx takes the delivery}
       description: |
         Needs the `ltv:write` scope. The answer carries the webhook's secret, once: a `whsec_` secret, which a
         Standard Webhooks library takes as it is. Every delivery is signed the Standard Webhooks way:
@@ -22343,6 +22840,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -22633,6 +23140,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -22809,9 +23326,9 @@ paths:
   # ─── Setup ──────────────────────────────────────────────────────────
   # The UI's Setup section's code and per-source settings. Every route asks
   # for the role permission `access_to_setup_section` (as every Setup page
-  # does) and the path's scope area; the variables routes ask for
-  # `remove_traffic_source` first (as the Traffic Sources page does before
-  # it shows the variables dialog).
+  # does) and the path's scope area; removing a variable asks for
+  # `remove_traffic_source` first (as the Traffic Sources page's variables
+  # dialog does).
 
   /landing-pages/{id}/split-test:
     parameters:
@@ -23221,6 +23738,11 @@ paths:
         `GET /conversions/postback-auth`) says whether a postback or pixel
         without it is refused; in `signed` mode these URLs are refused as
         they are, pixels included, since a browser cannot sign.
+
+        `postback_id` builds them for a saved postback
+        (`GET /conversions/postbacks`): each URL then names it,
+        `&p202_postback=…`, and carries its own token. Needs
+        `conversions:write`.
       operationId: getPostbackCode
       parameters:
         - name: amount
@@ -23253,6 +23775,13 @@ paths:
           schema:
             type: string
             enum: [http, https]
+        - name: postback_id
+          in: query
+          required: false
+          description: The saved postback to build the URLs for; left out, they carry the account's token.
+          schema:
+            type: integer
+            minimum: 1
       responses:
         "200":
           description: The pixels and postback URLs
@@ -23274,7 +23803,9 @@ paths:
       summary: Get the account's postback mode, token and signing secret
       description: |
         Postback authentication, as Account > API Integrations > Postback
-        authentication shows it. Once required, it refuses postbacks and
+        authentication shows it, for every URL that names no saved postback;
+        one that does is held to that postback's own
+        (`/conversions/postbacks`), whose default mode this is. Once required, it refuses postbacks and
         pixels that carry neither the account's token nor a valid
         signature. The
         postback and pixel URLs Setup hands out carry the account's token as
@@ -23389,73 +23920,326 @@ paths:
                 type: object
                 properties:
                   data:
+                    $ref: "#/components/schemas/PostbackReadiness"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /conversions/postbacks:
+    get:
+      tags: [Setup]
+      summary: List the saved postbacks
+      description: |
+        A saved postback has a name, an id its URLs carry as `p202_postback`,
+        and a mode, a URL token and a signing secret of its own, each
+        rotated without touching another's. A request naming one is held to
+        that one alone; one naming none follows the account's setting
+        (`/conversions/postback-auth`). A request naming one that is
+        malformed, deleted or not the account's is refused whatever the
+        account's mode is. By name, at most 200 per account, without their
+        credentials (`GET /conversions/postbacks/{id}`). Every route here
+        asks what `GET /conversions/postback-auth` asks: the role permission
+        access_to_api_integrations and the key scope `conversions:write`.
+      operationId: listSavedPostbacks
+      responses:
+        "200":
+          description: The saved postbacks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SavedPostbackSummary"
+                  max_per_account:
+                    type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Setup]
+      summary: Save a postback
+      description: |
+        `name` is unique among the account's live ones, upper and lower case
+        alike. `mode` left out, or `account`, takes the account's, with the date its token
+        is due when it has one, and `mode_set_individually` is false; given,
+        it is this postback's own. Honors `Idempotency-Key`: the recorded
+        answer keeps no credential, so a replay shows the postback as it is
+        now.
+      operationId: createSavedPostback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                mode:
+                  type: string
+                  enum: ["off", token, signed, account]
+      responses:
+        "201":
+          description: The saved postback, with its credentials
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+                  idempotent_replay:
+                    type: boolean
+                    description: Present (`true`) when the response is an `Idempotency-Key` replay.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /conversions/postbacks/apply-mode:
+    post:
+      tags: [Setup]
+      summary: Apply the account's mode to the saved postbacks
+      description: |
+        Gives every saved postback the account's mode, except the ones whose
+        mode was chosen individually: those are answered under `left_alone`
+        and stay as they are unless `override_ids` names them, which makes
+        them follow the account again. `dry_run=1` answers the same and
+        changes nothing.
+      operationId: applyPostbackMode
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                override_ids:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: integer
+                    minimum: 1
+      responses:
+        "200":
+          description: What changed and what was left alone
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
                     type: object
                     properties:
+                      dry_run:
+                        type: boolean
                       mode:
                         type: string
                         enum: ["off", token, signed]
-                      window_days:
-                        type: integer
-                      since:
-                        type: integer
-                        description: Unix time the window begins
-                      covers_since:
-                        type: integer
-                        description: Unix time the log reaches back to within the window
-                      requests:
-                        type: integer
-                      unread:
-                        type: integer
-                      without_credentials:
-                        type: integer
-                      token_only:
-                        type: integer
-                      signed:
-                        type: integer
-                      pixels:
-                        type: integer
-                        description: Requests to px, gpx and upx, which `signed` refuses unless signed; counted whatever they carried
-                      safe_to_require_token:
-                        type: boolean
-                        nullable: true
-                      safe_to_require_signature:
-                        type: boolean
-                        nullable: true
-                      senders:
+                        description: The account's mode
+                      changed:
                         type: array
                         items:
-                          type: object
-                          properties:
-                            endpoint:
-                              type: string
-                            presented:
-                              type: string
-                              enum: [none, invalid, token, signed]
-                            campaign_id:
-                              type: integer
-                              nullable: true
-                            campaign_name:
-                              type: string
-                              nullable: true
-                            network_name:
-                              type: string
-                              nullable: true
-                            subids:
-                              type: array
-                              description: Up to 3 subids the group's requests named, when no campaign could be told
-                              items:
-                                type: string
-                            requests:
-                              type: integer
-                            conversions:
-                              type: integer
-                            last_received_at:
-                              type: integer
-                      more_senders:
-                        type: integer
-                        description: Groups left out of `senders` past its first 50
+                          $ref: "#/components/schemas/AppliedPostback"
+                      left_alone:
+                        type: array
+                        description: Set individually, and not named in override_ids
+                        items:
+                          $ref: "#/components/schemas/AppliedPostback"
+                      already:
+                        type: array
+                        description: At the account's mode before this
+                        items:
+                          $ref: "#/components/schemas/AppliedPostback"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /conversions/postbacks/{id}:
+    get:
+      tags: [Setup]
+      summary: Get a saved postback with its token and signing secret
+      operationId: getSavedPostback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The saved postback
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Setup]
+      summary: Rename a saved postback or choose its mode
+      description: |
+        Changes what is sent. A mode sent is this postback's own from then
+        on, and ends a dated switch it had taken from the account; `account`
+        takes the account's again.
+      operationId: updateSavedPostback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                mode:
+                  type: string
+                  enum: ["off", token, signed, account]
+      responses:
+        "200":
+          description: The saved postback, as changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Setup]
+      summary: Delete a saved postback
+      description: >-
+        Every request whose URL names it is refused from then on, whatever the account's mode is,
+        and its token and signing secret are erased. The Inbound Log keeps its name.
+      operationId: deleteSavedPostback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: "#/components/parameters/dryRun"
+      responses:
+        "200":
+          description: Dry-run preview (`dry_run=1`); nothing was deleted.
+        "204":
+          description: Postback deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /conversions/postbacks/{id}/readiness:
+    get:
+      tags: [Setup]
+      summary: Who a stricter mode would refuse on a saved postback
+      description: >-
+        `GET /conversions/postback-auth/readiness` for the requests that named this postback, with
+        `postback_id` and `name` beside its `mode`.
+      operationId: getSavedPostbackReadiness
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The readiness report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PostbackReadiness"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /conversions/postbacks/{id}/rotate:
+    post:
+      tags: [Setup]
+      summary: Replace a saved postback's token or signing secret
+      description: |
+        As `POST /conversions/postback-auth/rotate`, for this postback alone:
+        its other credential, the other postbacks' and the account's are not
+        touched. One that could not be read is replaced without a grace
+        period. Honors `Idempotency-Key`.
+      operationId: rotateSavedPostbackCredential
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                credential:
+                  type: string
+                  enum: [token, signing_secret]
+                  default: token
+                grace_hours:
+                  type: integer
+                  minimum: 0
+                  maximum: 720
+                  default: 168
+      responses:
+        "200":
+          description: The saved postback, with the new credential
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+                  idempotent_replay:
+                    type: boolean
+                    description: Present (`true`) when the response is an `Idempotency-Key` replay.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
   /conversions/postback-auth/rotate:
     post:
       tags: [Setup]
@@ -23565,11 +24349,11 @@ paths:
         sets that token's default instead. The traffic source must be the
         caller's and not removed.
 
-        Every variables route needs the role permissions
-        `remove_traffic_source` and `access_to_setup_section` (Super user and
-        Admin have both): Setup > Traffic Sources shows the variables dialog,
-        and the variables it edits, only to a role with both. A role without
-        them is answered `403` naming `remove_traffic_source` first.
+        Every variables route needs the role permission
+        `access_to_setup_section` (Super user, Admin and Campaign manager);
+        removing one also needs `remove_traffic_source` (Super user and
+        Admin), as the variables dialog on Setup > Traffic Sources does. A
+        role without it is answered `403` naming `remove_traffic_source`.
       operationId: listPpcNetworkVariables
       responses:
         "200":
@@ -23668,7 +24452,8 @@ paths:
       description: >-
         Retires the variable (soft delete), as the Setup dialog retires a row
         it no longer lists: new links stop carrying it, and clicks already
-        recorded with it keep their values. Stageable with `?staged=1`.
+        recorded with it keep their values. Needs the role permission
+        `remove_traffic_source` as well. Stageable with `?staged=1`.
       operationId: deletePpcNetworkVariable
       responses:
         "200":
@@ -25705,6 +26490,159 @@ components:
               type: array
               items:
                 type: string
+    PostbackReadiness:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: ["off", token, signed]
+        window_days:
+          type: integer
+        since:
+          type: integer
+          description: Unix time the window begins
+        covers_since:
+          type: integer
+          description: Unix time the log reaches back to within the window
+        requests:
+          type: integer
+        unread:
+          type: integer
+        without_credentials:
+          type: integer
+        token_only:
+          type: integer
+        signed:
+          type: integer
+        pixels:
+          type: integer
+          description: Requests to px, gpx and upx, which `signed` refuses unless signed; counted whatever they carried
+        safe_to_require_token:
+          type: boolean
+          nullable: true
+        safe_to_require_signature:
+          type: boolean
+          nullable: true
+        senders:
+          type: array
+          items:
+            type: object
+            properties:
+              endpoint:
+                type: string
+              presented:
+                type: string
+                enum: [none, invalid, token, signed]
+              campaign_id:
+                type: integer
+                nullable: true
+              campaign_name:
+                type: string
+                nullable: true
+              network_name:
+                type: string
+                nullable: true
+              subids:
+                type: array
+                description: Up to 3 subids the group's requests named, when no campaign could be told
+                items:
+                  type: string
+              requests:
+                type: integer
+              conversions:
+                type: integer
+              last_received_at:
+                type: integer
+        more_senders:
+          type: integer
+          description: Groups left out of `senders` past its first 50
+    SavedPostbackSummary:
+      type: object
+      properties:
+        postback_id:
+          type: integer
+        public_id:
+          type: string
+          description: What a URL names it by, as `p202_postback`
+          example: "0123456789abcdef01234567"
+        parameter:
+          type: string
+          example: p202_postback
+        name:
+          type: string
+        mode:
+          type: string
+          enum: ["off", token, signed]
+        mode_set_individually:
+          type: boolean
+          description: >-
+            True when the mode was chosen for this postback, which apply-mode then leaves alone
+            unless it is named; false when it was taken from the account's setting
+        token_required_from:
+          type: integer
+          nullable: true
+          description: >-
+            Unix seconds. Taken from an account still at `off` until a dated switch: when this
+            postback's token is due, or when its switch took effect (mode `token`). It is held
+            while a request naming this postback in the last 7 days came without its token.
+        created_at:
+          type: integer
+        updated_at:
+          type: integer
+    SavedPostback:
+      allOf:
+        - $ref: "#/components/schemas/SavedPostbackSummary"
+        - type: object
+          properties:
+            unreadable:
+              type: array
+              description: The credentials that cannot be opened, which refuse what presents them until a rotation replaces them; null here
+              items:
+                type: string
+                enum: [token, signing_secret]
+            token_parameter:
+              type: string
+              example: p202_token
+            token:
+              type: string
+              nullable: true
+              example: "0123456789abcdef0123456789abcdef"
+            token_created_at:
+              type: integer
+              nullable: true
+              description: Unix seconds
+            previous_token_valid_until:
+              type: integer
+              nullable: true
+              description: When the token the last rotation replaced stops working; null when none works
+            signing_secret:
+              type: string
+              nullable: true
+              description: The key of p202_sig; never put it in a URL
+              example: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+            signing_secret_created_at:
+              type: integer
+              nullable: true
+              description: Unix seconds
+            previous_signing_secret_valid_until:
+              type: integer
+              nullable: true
+              description: When the signing secret the last rotation replaced stops working; null when none works
+            signing:
+              $ref: "#/components/schemas/PostbackAuth/properties/signing"
+    AppliedPostback:
+      type: object
+      description: A saved postback as it was before the account's mode was applied
+      properties:
+        postback_id:
+          type: integer
+        name:
+          type: string
+        mode:
+          type: string
+          enum: ["off", token, signed]
+        mode_set_individually:
+          type: boolean
     PostbackCode:
       type: object
       properties:
@@ -25721,10 +26659,17 @@ components:
         campaign_id:
           type: integer
           nullable: true
+        postback_id:
+          type: integer
+          nullable: true
+          description: The saved postback every URL here names as p202_postback; null for the account's own URLs
+        postback_name:
+          type: string
+          nullable: true
         postback_token:
           type: string
           nullable: true
-          description: The account's postback token, which every URL here carries as p202_token; null for a key without conversions:write
+          description: The account's postback token, or the saved postback's, which every URL here carries as p202_token; null for a key without conversions:write
           example: "0123456789abcdef0123456789abcdef"
         postback_token_withheld:
           type: string
@@ -25737,7 +26682,7 @@ components:
         postback_auth_mode:
           type: string
           enum: ["off", token, signed]
-          description: What the account's postbacks and pixels must carry (see GET /conversions/postback-auth)
+          description: What the account's postbacks and pixels must carry (see GET /conversions/postback-auth), or the saved postback's
         simple:
           type: object
           properties:
@@ -26166,6 +27111,27 @@ components:
               type: string
             takes_effect:
               type: string
+
+    SystemAutocron:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        cron_last_ran_at:
+          type: integer
+          nullable: true
+          description: Unix seconds; null when no run was recorded
+        cron_last_ran_seconds_ago:
+          type: integer
+          nullable: true
+        own_cron_job_ran_recently:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether that run was in the last five minutes; null while AutoCron
+            is on and in the answer that turns it off, because it may have
+            been AutoCron's. For five minutes after that, true may still mean
+            AutoCron's last run
 
     Pagination:
       type: object
@@ -28289,6 +29255,7 @@ components:
             click_too_old: {type: integer}
             before_click: {type: integer}
             not_accounts_click: {type: integer}
+            bot_click: {type: integer, description: "The click has a bot or fraud verdict (or was filtered for a reason nothing recorded) and nothing authenticated confirmed the sale"}
             click_too_recent: {type: integer}
             negative_value: {type: integer}
             no_currency: {type: integer}
@@ -28600,7 +29567,7 @@ components:
           properties:
             dry_run: {type: boolean}
             matching: {type: integer, description: "The clicks counted: by the check, or the count the update confirmed."}
-            through_click_id: {type: integer, description: "The highest click id among them (0 when none)."}
+            through_click_id: {type: integer, description: "The latest click among them (0 when none)."}
             updated:
               type: integer
               description: |
@@ -29349,7 +30316,7 @@ components:
         aov: {type: number, example: 22.28125}
         repeat_rate: {type: number, example: 0.5, description: "0 to 1"}
         mrr: {type: number, example: 29.99}
-        spend: {type: number, example: 0.75, description: "Click cost in the window"}
+        spend: {type: number, example: 0.75, description: "Click cost in the window, what the platform billed where the spend ledger has it"}
         cac: {type: number, example: 0.375, description: "Spend per customer acquired"}
         ltv_cac: {type: number, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
 
@@ -30220,6 +31187,17 @@ components:
         created_at: {type: integer, description: "Unix seconds"}
         updated_at: {type: integer, description: "Unix seconds"}
 
+    LtvSubscriptionChanged:
+      type: object
+      description: The `data` of a `subscription.changed` delivery, from an API write and the hourly sweep alike.
+      required: [subscription_id, customer_id, action, status, previous_status]
+      properties:
+        subscription_id: {type: integer}
+        customer_id: {type: integer}
+        action: {type: string, enum: [upsert, renewal, cancel, refund]}
+        status: {type: string, enum: [trialing, active, past_due, paused, canceled], description: "What this change left it at"}
+        previous_status: {type: string, nullable: true, enum: [trialing, active, past_due, paused, canceled, null], description: "What it was before; null when this change created it"}
+
     LtvWebhookDelivery:
       type: object
       properties:
@@ -30412,6 +31390,10 @@ components:
             has a source marked chatgpt_ads: that spend went only to those
             sources' clicks, and a click of another source with the same ad id
             kept its CPC.
+        currency:
+          type: string
+          description: The account currency the amounts are in (the attribution and LTV breakdowns only).
+          example: USD
 
     SpendRow:
       type: object
@@ -30496,7 +31478,7 @@ components:
           type: boolean
         complete:
           type: boolean
-          description: Whether the last run read through to now and left nothing out, and `left_out` is empty
+          description: Whether the last run read through to now, with OpenAI's conversions, and left nothing out, and `left_out` is empty
         backfilled_at:
           type: integer
           nullable: true
@@ -31597,6 +32579,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttributionBreakdownRow"
+        spend_ledger:
+          $ref: "#/components/schemas/SpendLedgerNote"
         totals:
           type: object
           properties:
@@ -32210,8 +33194,6 @@ components:
         zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
         ipqs_api_key: {$ref: "#/components/schemas/StoredSecret"}
         user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
-        revcontent_user_id: {$ref: "#/components/schemas/StoredSecret"}
-        revcontent_user_secret: {$ref: "#/components/schemas/StoredSecret"}
         lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
         lpo_bridge_config: {$ref: "#/components/schemas/StoredSecret"}
         paykickstart_ipn_secret_keys: {$ref: "#/components/schemas/StoredSecret"}
@@ -32288,7 +33270,8 @@ components:
             days, recorded as match_method same_ip; 0 credits none. An account
             made from 1.9.79 on starts at 0, one from before the upgrade at 1.
             Never made for a visitor given no p202vid cookie (the privacy
-            setting, a p202_consent other than 1, a campaign's identity_signals 0).
+            setting, a p202_consent other than 1, a campaign's identity_signals 0),
+            nor at an address one of the account's clicks was refused from in that time.
         user_pref_click_id_params:
           type: string
           maxLength: 255
@@ -33783,6 +34766,19 @@ components:
         revenue:
           type: number
           description: Both platforms — iOS `decoded_revenue`, Android the value of trusted installs' payable outcomes
+        currency:
+          type: string
+          description: The account's currency, which `revenue` and the events' revenue are in
+        other_currencies:
+          type: array
+          description: >-
+            Android — what the ledger credited in another currency (null where it
+            recorded none), which `revenue` leaves out and nothing converts.
+            Absent on a row with none, and on every iOS row: a postback's decoded
+            revenue is the amount set on its goal or encoding, in the account's
+            currency by definition.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         received:
           type: integer
           description: Android — every install in the group, whatever its state
@@ -33867,6 +34863,12 @@ components:
                 type: integer
               revenue:
                 type: number
+              other_currencies:
+                type: array
+                description: >-
+                  As on the row, for this goal; absent when it has none.
+                items:
+                  $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     AppReportTotals:
       type: object
@@ -33893,6 +34895,14 @@ components:
           type: integer
         revenue:
           type: number
+        currency:
+          type: string
+        other_currencies:
+          type: array
+          description: >-
+            As on a group; absent when there is none.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         measurable:
           type: integer
         decoded:
@@ -33914,6 +34924,10 @@ components:
                 type: integer
               revenue:
                 type: number
+              other_currencies:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OtherCurrencyRevenue"
         received:
           type: integer
         organic:
@@ -33982,6 +34996,14 @@ components:
               type: integer
             revenue:
               type: number
+            currency:
+              type: string
+            other_currencies:
+              type: array
+              description: >-
+                Android's; absent when there is none.
+              items:
+                $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     AdPlatformObject:
       type: object
@@ -34335,7 +35357,7 @@ components:
         summary:
           type: object
           nullable: true
-          description: What was sent - event, value, currency and transaction_id, the mapped params' names (true), consent, and which identifiers went (client_id and user_id true or false, user_data the hashed fields' names), never their values.
+          description: What was sent - event, value, currency and transaction_id, the mapped params' names (true), consent, and which identifiers went (client_id and user_id true or false, user_data the hashed fields' names), never their values. A GA4 delivery that left mapped parameters out because the value looks personal has left_out, each parameter's name with email or phone; absent when none was.
         created_at: {type: integer}
         sent_at: {type: integer, nullable: true}
     AppNotification:
@@ -34497,6 +35519,16 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/AppReportTotals"
                 - $ref: "#/components/schemas/AppReportTotalsByPlatform"
+        currency:
+          type: string
+          description: The account's currency
+        other_currencies:
+          type: array
+          description: >-
+            The window's revenue credited in another currency than `currency`,
+            that of `data.totals`. Empty when there is none. No figure adds it.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         meta:
           type: object
           properties:

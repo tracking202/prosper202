@@ -192,6 +192,29 @@ final class Redactor
     }
 
     /**
+     * A sentence that may quote what was sent (a refusal's reason): each
+     * word holding an email or IP address is redacted and the rest kept.
+     * Anything before an "@" counts as an email here, since a quoted value
+     * may be cut before its domain ends.
+     */
+    public static function sentence(string $text): string
+    {
+        $masked = preg_replace_callback(
+            '/[^\s"\'<>(),;]+/',
+            static function (array $word): string {
+                $bare = rtrim($word[0], '.:');
+
+                return preg_match('/.(?:@|%(?:25)*40)/i', $bare) !== 0 || self::namesAPerson($bare)
+                    ? self::REDACTED . substr($word[0], strlen($bare))
+                    : $word[0];
+            },
+            $text
+        );
+
+        return $masked ?? self::REDACTED;
+    }
+
+    /**
      * A query string with only the listed pairs' values kept: "subid=12&phone=[redacted]".
      *
      * @param list<string> $pairs
@@ -269,8 +292,12 @@ final class Redactor
                 }
                 foreach ($tokens as $token) {
                     $token = trim($token, '[].');
-                    if (substr_count($token, ':') >= 2 && filter_var($token, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
-                        return true;
+                    // "ip:2001:db8::1": the colon after a name is not the address's own.
+                    foreach ([$token, preg_replace('/^:(?!:)/', '', $token)] as $address) {
+                        if (substr_count((string) $address, ':') >= 2
+                            && filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+                            return true;
+                        }
                     }
                 }
             }

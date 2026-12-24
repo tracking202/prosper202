@@ -81,7 +81,8 @@ func TestAppReportSendsThePlatformAndItsFiltersAndKeepsTheTotals(t *testing.T) {
 		got = r.URL.Query()
 		w.WriteHeader(200)
 		w.Write([]byte(`{"data":{"group_by":"goal","platform":"android","groups":[{"goal_id":4,"goal_name":"Tutorial","installs":2}],` +
-			`"totals":{"platform":"android","installs":5,"revenue":9.5}},"meta":{"timezone":"UTC","trusted":"trusted-only"}}`))
+			`"totals":{"platform":"android","installs":5,"revenue":9.5}},` +
+			`"currency":"EUR","other_currencies":[{"currency":"USD","conversions":1,"amount":4}],"meta":{"timezone":"UTC","trusted":"trusted-only"}}`))
 	}))
 	defer srv.Close()
 	tmp := t.TempDir()
@@ -111,6 +112,10 @@ func TestAppReportSendsThePlatformAndItsFiltersAndKeepsTheTotals(t *testing.T) {
 	totals, ok := parsed.Meta["totals"].(map[string]interface{})
 	if !ok || totals["installs"] != float64(5) {
 		t.Errorf("meta.totals should carry the report's totals, got %v", parsed.Meta)
+	}
+	others, ok := parsed.Meta["other_currencies"].([]interface{})
+	if parsed.Meta["currency"] != "EUR" || !ok || len(others) != 1 {
+		t.Errorf("meta should carry the answer's currency and what is in another, got %v", parsed.Meta)
 	}
 	if parsed.Meta["platform"] != "android" || parsed.Meta["group_by"] != "goal" {
 		t.Errorf("meta should say the platform and grouping, got %v", parsed.Meta)

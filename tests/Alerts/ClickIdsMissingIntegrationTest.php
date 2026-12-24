@@ -16,6 +16,7 @@ use Prosper202\Click\ClickRecordBuilder;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Database\Connection;
 use Tests\Report\ScratchReportDatabase;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The missing click id alert read from clicks the click writer recorded: a
@@ -193,6 +194,7 @@ final class ClickIdsMissingIntegrationTest extends TestCase
         $alert = $alerts[0];
         $hour = intdiv(self::$now, 3600);
         self::assertSame(AlertKind::ClickIdsMissing, $alert->kind);
+        InterfaceSchemasMatchCodeTest::assertAlertAnswers($alert);
         self::assertSame(0, $alert->campaignId, 'about the account, not a campaign');
         self::assertSame($hour, $alert->incidentKey, 'the hour the incident opened');
         self::assertStringStartsWith(

@@ -10,6 +10,7 @@ use Prosper202\Attribution\AttributionWorker;
 use Prosper202\Attribution\ModelType;
 use Prosper202\Attribution\QueueRetry;
 use Tests\Attribution\Support\AttributionDatabase;
+use Tests\Support\FreedLock;
 
 /**
  * The Attribution page's "Try again now" (QueueRetry): the account's failed
@@ -125,6 +126,7 @@ final class QueueRetryIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
+        FreedLock::await(self::$db, AttributionWorker::lockName($this->conn));
         self::assertSame([['conversions' => 1] + $none, QueueRetry::BUSY], [$busy['made_due'], $busy['worker']]);
 
         // Asked again at once, nothing is done and the answer says when the next turn is.

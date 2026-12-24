@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\InboundLog;
 
 use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
+use Prosper202\Conversion\PostbackAuth\PostbackReference;
 use Prosper202\Database\Connection;
 
 /**
@@ -32,7 +33,8 @@ final class RequestLog
 
     /**
      * @param array<array-key, mixed> $fields
-     * @param (\Closure(int, int): string)|null $presented what the request presented for an account at a time
+     * @param (\Closure(int, int, array<array-key, mixed>): array{auth: string, postback: int|null})|null $presented
+     *        what the request, as the endpoint read it, presented for an account at a time, and the saved postback it came in on
      */
     private function __construct(
         private readonly InboundLog $log,
@@ -40,6 +42,7 @@ final class RequestLog
         private readonly string $method,
         private readonly array $fields,
         private readonly ?\Closure $presented = null,
+        private readonly string $query = '',
     ) {
     }
 
@@ -48,9 +51,9 @@ final class RequestLog
     {
         // The raw query, as the gate reads it: PHP's parse renames and drops some of it.
         $query = (string) ($_SERVER['QUERY_STRING'] ?? '');
-        $presented = static fn (int $userId, int $now): string => PostbackAuthGate::forConnection(new Connection($db))
-            ->presented($userId, $endpoint, $query, $now);
-        $log = new self(new InboundLog($db), $endpoint, strtoupper($method), $fields, $presented);
+        $presented = static fn (int $userId, int $now, array $read): array => PostbackAuthGate::forConnection(new Connection($db))
+            ->seen($userId, $endpoint, $query, $now, $read);
+        $log = new self(new InboundLog($db), $endpoint, strtoupper($method), $fields, $presented, $query);
         self::$current = $log;
         register_shutdown_function([$log, 'write']);
 
@@ -177,7 +180,7 @@ final class RequestLog
         }
     }
 
-    public function entry(int $status, string $auth = ''): Entry
+    public function entry(int $status, string $auth = '', ?int $postbackId = null): Entry
     {
         $outcome = $this->outcome;
         $reason = $this->reason;
@@ -201,21 +204,30 @@ final class RequestLog
             Redactor::fields($this->request ?? $this->fields, $this->endpoint),
             $auth,
             $this->matchMethod,
+            $postbackId,
         );
     }
 
-    /** What the request presented to authenticate itself; '' when no account was found or it could not be read. */
-    private function presentedAuth(): string
+    /**
+     * What the request presented to authenticate itself ('' when no account
+     * was found or it could not be read) and the saved postback it came in on
+     * (0 for one named that is not the account's or could not be read).
+     *
+     * @return array{auth: string, postback: int|null}
+     */
+    private function presentedAuth(): array
     {
+        $read = $this->request ?? [];
+        $unread = ['auth' => '', 'postback' => PostbackReference::fromRequest($this->query, $read)->isNamed() ? 0 : null];
         if ($this->presented === null || $this->userId <= 0 || !in_array($this->endpoint, InboundLog::POSTBACK_ENDPOINTS, true)) {
-            return '';
+            return $unread;
         }
         try {
-            return ($this->presented)($this->userId, time());
+            return ($this->presented)($this->userId, time(), $read);
         } catch (\Throwable $e) {
             error_log('Inbound log: what the ' . $this->endpoint . ' request presented could not be read: ' . $e->getMessage());
 
-            return '';
+            return $unread;
         }
     }
 
@@ -228,7 +240,8 @@ final class RequestLog
         try {
             $code = http_response_code();
             $status = is_int($code) && $code > 0 ? $code : ($this->status ?? 200);
-            $this->log->append($this->entry($status, $this->presentedAuth()));
+            $seen = $this->presentedAuth();
+            $this->log->append($this->entry($status, $seen['auth'], $seen['postback']));
         } catch (\Throwable $e) {
             error_log('Inbound log: the ' . $this->endpoint . ' request could not be logged: ' . $e->getMessage());
         }

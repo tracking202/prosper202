@@ -162,6 +162,18 @@ a line starting with `PASS` or `FAIL`; without it, rubric cases report
 `--only <id>` (several: `--only a,b`, or repeat the flag); gate CI on
 `--priority critical,high`.
 
+### Discovery: can an agent find the command?
+
+The cases above are run in CI by an agent that knows every command, so they
+say nothing about whether the help is enough. `--mode help-only` (or
+`web-only`, `memory-only`) runs the cases in
+`tests/fixtures/agent-eval/discovery/` instead: the agent answers with the
+command lines it would run, `p202` answers only `--help`, `help`, `search`
+and `commands`, and the summary gives the pass rate, the calls and the help
+bytes it took. It needs no instance. The case shape, the modes and how to
+isolate the agent are in that directory's `README.md`. Never copy a case's
+ask into help text or `search_tasks.go`: a set tuned to measures nothing.
+
 A starter file ships in `tests/fixtures/agent-eval/cases/smoke.json`.
 Reseeding is cheap because `seed.sh` replays on its idempotency keys;
 cases that mutate seeded entities should restore them in `cleanup` or run

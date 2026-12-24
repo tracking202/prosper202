@@ -116,7 +116,8 @@ final class FraudVerdictUndo
 
     /**
      * The account's clicks from the address that are filtered for their
-     * score, newest first, one more than MAX_CLICKS at most.
+     * score, one more than MAX_CLICKS at most. By id, which is not by time:
+     * each one counted leaves the selection, so the next press takes the rest.
      *
      * @return list<int>
      */

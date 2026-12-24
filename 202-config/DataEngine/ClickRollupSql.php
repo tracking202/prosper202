@@ -35,6 +35,9 @@ use RuntimeException;
  */
 final class ClickRollupSql
 {
+    /** queueRetry()'s answer when the hour was queued. */
+    public const QUEUED = 'its latest visit\'s hour is queued for the cron job to roll up again';
+
     /**
      * The campaign join, as JOINS makes it: deleteEarlierVisits() reads the
      * same conditions the insert's caller wrote, and a dirty hour names its
@@ -345,7 +348,7 @@ SQL;
                 . $e->getMessage() . '), so its report rows are out of date until it or that hour is rolled up again';
         }
 
-        return 'its latest visit\'s hour is queued for the cron job to roll up again';
+        return self::QUEUED;
     }
 
     /**
@@ -363,16 +366,22 @@ SQL;
         if ($row === null) {
             return false;
         }
-        $hour = intdiv(self::whole($row['click_time'] ?? null, 'click_time'), 3600) * 3600;
+        self::queueHourOf($conn, self::whole($row['user_id'] ?? null, 'user_id'), self::whole($row['click_time'] ?? null, 'click_time'));
+
+        return true;
+    }
+
+    /** Queue the account's hour that $time is in. */
+    public static function queueHourOf(Connection $conn, int $userId, int $time): void
+    {
+        $hour = intdiv($time, 3600) * 3600;
         $queue = $conn->prepareWrite(
             'INSERT INTO 202_dirty_hours (ppc_account_id, aff_campaign_id, user_id, click_time_from,'
             . ' click_time_to, landing_page_id) VALUES (0, 0, ?, ?, ?, 0)'
             . ' ON DUPLICATE KEY UPDATE processed = 0, deleted = 0'
         );
-        $conn->bind($queue, 'iii', [self::whole($row['user_id'] ?? null, 'user_id'), $hour, $hour + 3599]);
+        $conn->bind($queue, 'iii', [$userId, $hour, $hour + 3599]);
         $conn->executeUpdate($queue);
-
-        return true;
     }
 
     private static function whole(mixed $value, string $column): int

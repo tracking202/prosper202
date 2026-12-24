@@ -13,6 +13,10 @@
          failOnWarning="true"
          verbose="true">
 
+    <extensions>
+        <extension class="Tests\Support\OfflineRun" file="tests/Support/OfflineRun.php" />
+    </extensions>
+
     <groups>
         <exclude>
             <group>integration</group>

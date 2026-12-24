@@ -34,8 +34,9 @@ use Prosper202\Identity\IdentityGraph;
  * The answer is kept in 202_repeat_visit_outcomes and
  * 202_repeat_visit_superseded; 202_clicks, the ledger and 202_dataengine are
  * left as they are. Both tables are derived, so everything that changes what
- * they come from calls refreshOrQueue() after it commits, and the cron job's
- * dirty hours run refreshRange().
+ * they come from calls refreshOrQueue() after it commits (the click path,
+ * where a visitor waits, only queues: rolledUp()), and the cron job's dirty
+ * hours run refreshRange().
  */
 final class RepeatVisitOutcomes
 {
@@ -66,24 +67,25 @@ final class RepeatVisitOutcomes
 
     /**
      * After the click path wrote and rolled up a click (an exit names its
-     * campaign, a re-click moves it): refreshOrQueue() when it has a row here,
-     * which a click just recorded never has.
+     * campaign, a re-click moves it): queue the hour of its row here, which a
+     * click just recorded never has, for the cron job's refreshRange().
+     * refresh() reads every click of a visitor or an address, which a
+     * redirect may not wait for. The hour is the row's own, by which
+     * refreshRange() finds it wherever the click has moved to.
      */
     public static function rolledUp(Connection $conn, int $clickId): void
     {
         try {
-            if ((new self($conn))->stored($clickId) === null) {
-                return;
+            $row = (new self($conn))->stored($clickId);
+            if ($row !== null) {
+                ClickRollupSql::queueHourOf($conn, $row['user_id'], $row['click_time']);
             }
         } catch (\Throwable $e) {
             if (!self::tableMissing($e)) {
-                error_log('Repeat visit outcomes of click ' . $clickId . ' not read: ' . $e->getMessage() . '; '
+                error_log('Repeat visit outcomes of click ' . $clickId . ' not queued: ' . $e->getMessage() . '; '
                     . ClickRollupSql::queueRetry($conn, $clickId));
             }
-
-            return;
         }
-        self::refreshOrQueue($conn, $clickId, 'click path');
     }
 
     /** Whether $e is the server's 1146 for a table the 1.9.82 upgrade makes. */
@@ -402,12 +404,12 @@ final class RepeatVisitOutcomes
         }
         $real = ' AND c.aff_campaign_id = ? AND c.click_filtered = 0 AND c.click_bot = 0'
             . ' AND NOT EXISTS (SELECT 1 FROM 202_clicks_filter_reason AS fr WHERE fr.click_id = c.click_id)'
-            . ' AND c.click_time >= ? AND c.click_time <= ? AND (c.click_time < ? OR c.click_id < ?)'
+            . ' AND c.click_time >= ? AND c.click_time <= ? AND (c.click_time < ? OR (c.click_time = ? AND c.click_id < ?))'
             . ' AND ' . LatestVisit::isLatest('c')
             . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1';
         $time = $repeat['click_time'];
         $binds = static fn (int $since): array => [
-            $repeat['campaign_id'], $since, $time, $time, $repeat['click_id'],
+            $repeat['campaign_id'], $since, $time, $time, $time, $repeat['click_id'],
         ];
 
         if ($repeat['visitor_key'] !== null) {
@@ -418,7 +420,7 @@ final class RepeatVisitOutcomes
                 . ' ON c.click_id = v.click_id AND c.user_id = v.user_id WHERE v.user_id = ? AND v.visitor_key IN (' . implode(',', array_fill(0, count($keys), '?')) . ')'
                 . $real
             );
-            $this->conn->bind($stmt, 'i' . str_repeat('i', count($keys)) . 'iiiii', [
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($keys)) . 'iiiiii', [
                 $repeat['user_id'], ...$keys, ...$binds(0),
             ]);
             $row = $this->conn->fetchOne($stmt);
@@ -434,7 +436,7 @@ final class RepeatVisitOutcomes
             'SELECT c.click_id FROM 202_clicks_advance AS a JOIN 202_clicks AS c'
             . ' ON c.click_id = a.click_id AND c.user_id = ? WHERE a.ip_id = ?' . $real
         );
-        $this->conn->bind($stmt, 'iiiiiii', [$repeat['user_id'], $repeat['ip_id'], ...$binds($time - $window)]);
+        $this->conn->bind($stmt, 'iiiiiiii', [$repeat['user_id'], $repeat['ip_id'], ...$binds($time - $window)]);
         $row = $this->conn->fetchOne($stmt);
 
         return $row === null ? null : (int) $row['click_id'];
@@ -548,15 +550,16 @@ final class RepeatVisitOutcomes
         return false;
     }
 
-    /** @return array{counted_on: int, user_id: int}|null */
+    /** @return array{counted_on: int, user_id: int, click_time: int}|null */
     private function stored(int $clickId): ?array
     {
-        $stmt = $this->conn->prepareWrite('SELECT counted_click_id, user_id FROM 202_repeat_visit_outcomes WHERE click_id = ?');
+        $stmt = $this->conn->prepareWrite('SELECT counted_click_id, user_id, click_time FROM 202_repeat_visit_outcomes WHERE click_id = ?');
         $this->conn->bind($stmt, 'i', [$clickId]);
         $row = $this->conn->fetchOne($stmt);
 
         return $row === null ? null
-            : ['counted_on' => (int) $row['counted_click_id'], 'user_id' => (int) $row['user_id']];
+            : ['counted_on' => (int) $row['counted_click_id'], 'user_id' => (int) $row['user_id'],
+                'click_time' => (int) $row['click_time']];
     }
 
     /** @return list<array{click_id: int}> the other clicks stored as counted on this one */

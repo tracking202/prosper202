@@ -1189,21 +1189,20 @@ function changelog(): array
 
 function changelog_bundled(): array
 {
-    $changelog_file = __DIR__ . '/changelogs.json';
+    // The upgrade screens go on without notes; what was wrong with the file is logged.
+    try {
+        $notes = \Prosper202\Release\ReleaseNotes::read()->all();
+    } catch (\RuntimeException $e) {
+        error_log('changelog: ' . $e->getMessage());
 
-    if (!is_readable($changelog_file)) {
         return [];
     }
-
-    $result = file_get_contents($changelog_file);
-    if ($result === false) {
-        return [];
+    $entries = [];
+    foreach ($notes as $version => $logs) {
+        $entries[(string) $version] = ['version' => (string) $version, 'logs' => $logs];
     }
 
-    $decoded = json_decode($result, true);
-    // Fail safe with an empty list rather than returning null and triggering a
-    // TypeError against the declared : array return type.
-    return is_array($decoded) ? $decoded : [];
+    return $entries;
 }
 
 function changelog_remote(): array
@@ -1257,37 +1256,18 @@ function callAutoCron($endpoint)
 
 function autoCronUrl(string $endpoint): string
 {
-    $domain = base64_encode(p202TrackingBaseUrl());
-
-    return 'https://my.tracking202.com/api/v2/autocron/' . $endpoint . '/' . $domain;
+    return \Prosper202\Cron\AutoCronService::url($endpoint, p202TrackingBaseUrl());
 }
 
 function autoCronClient(): \Prosper202\Cron\AutoCronClient
 {
     try {
-        $keys = new \Prosper202\Cron\MysqlAutoCronKeyStore(DB::getInstance()->getConnection());
+        return \Prosper202\Cron\AutoCronService::client(DB::getInstance()->getConnection());
     } catch (\Throwable $e) {
         error_log('AutoCron: no database for its keys: ' . $e->getMessage());
-        $keys = null;
     }
 
-    return new \Prosper202\Cron\AutoCronClient($keys, static function (string $url, array $headers) {
-        $ch = curl_init();
-        $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-            CURLOPT_URL => $url,
-            // The token and nonce go in headers, out of URL logs.
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_RETURNTRANSFER => true,
-            // Bound the wait so a slow/unreachable service can't hang the caller (e.g. install)
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 10,
-        ]);
-        curl_close($ch);
-
-        return $result;
-    });
+    return \Prosper202\Cron\AutoCronService::client(null);
 }
 
 function getDNIHost(): string

@@ -18,6 +18,7 @@ use Prosper202\Fraud\FraudVerdictUndo;
 use Prosper202\Fraud\IpqsClient;
 use Prosper202\Fraud\IpqsScoring;
 use Prosper202\Spend\SpendLedger;
+use Tracking202\Report\RotatorBreakdown;
 
 require_once dirname(__DIR__, 2) . '/202-config/static-endpoint-helpers.php';
 
@@ -93,7 +94,7 @@ final class RepeatVisitOtherReportsIntegrationTest extends TestCase
         return new ReportsController(self::requireScratch(), self::USER);
     }
 
-    /** Each `show`'s [clicks, leads, income, cost], as the summary and the campaign breakdown both give it. */
+    /** Each `show`'s [clicks, leads, income, cost], as the summary, the campaign breakdown and the rotator page each give it. */
     private static function shows(): array
     {
         $out = [];
@@ -109,6 +110,10 @@ final class RepeatVisitOtherReportsIntegrationTest extends TestCase
                 'total_income' => array_sum(array_column($rows, 'total_income')),
                 'total_cost' => array_sum(array_column($rows, 'total_cost')),
             ]), "show=$show by campaign");
+            $w = self::window();
+            $page = (new RotatorBreakdown(self::requireScratch()))->rotators(self::USER, $w['from'], $w['to'], $show)[0]['totals'];
+            self::assertSame($out[$show], [$page['clicks'], $page['leads'], round($page['income'], 5), round($page['cost'], 5)],
+                "show=$show on the rotator page");
         }
 
         return $out;

@@ -9,6 +9,7 @@ use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\Filter\ClickFilterVerdict;
+use Prosper202\Click\LatestVisit;
 use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Conversion\Ledger\ClickBreakdown;
 use Prosper202\Conversion\MysqlConversionRepository;
@@ -529,16 +530,27 @@ final class RepeatVisitOutcomesIntegrationTest extends TestCase
         self::assertSame([$repeat], $delete('filtered'));
     }
 
-    public function testAClickMovedToAnotherCampaignByItsExitIsWorkedOutAgain(): void
+    /** A redirect waits for none of it: it queues the hour the row is in, also when the click has moved to another. */
+    public function testAClickMovedByItsExitOrAReClickIsWorkedOutAgainByTheCronJob(): void
     {
-        self::click(1, 0);
+        $real = self::click(1, 0);
         $repeat = self::click(2, 15, self::REPEAT);
         self::convert($repeat, '25');
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
-            self::q("UPDATE $table SET aff_campaign_id = " . self::SECOND_CAMPAIGN . " WHERE click_id = $repeat");
+            self::q("UPDATE $table SET aff_campaign_id = " . self::SECOND_CAMPAIGN . ", click_time = click_time + 7200 WHERE click_id = $repeat");
         }
+        LatestVisit::refresh(self::conn(), $repeat);
         ClickRollupSql::rollUpClick(self::conn(), $repeat);
+        self::assertSame(0, self::pendingHours());
+        RepeatVisitOutcomes::rolledUp(self::conn(), $real + 50);
+        self::assertSame(0, self::pendingHours(), 'a click with no row queues nothing');
         RepeatVisitOutcomes::rolledUp(self::conn(), $repeat);
+        self::assertSame($real, RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to'], 'left to the cron job');
+        self::assertSame(1, self::pendingHours());
+        self::assertSame((string) self::$base, (string) self::requireScratch()->query('SELECT click_time_from FROM 202_dirty_hours'
+            . ' WHERE processed = 0 AND user_id = ' . self::USER)->fetch_row()[0], 'the hour its row is in, not the one it moved to');
+        self::runDirtyHours();
+        self::assertSame(0, self::pendingHours());
         self::assertNull(RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to']);
         self::assertSame('1|1|25.00|0.50|1', self::total('real'));
     }

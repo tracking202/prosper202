@@ -22,12 +22,13 @@ final class ReportRowsAreReadThroughShowRowsTest extends TestCase
 
     /** file => [reads, why]. An entry only goes. */
     private const READS = [
-        '202-config/Alerts/AccountActivity.php' => [2, 'conversions counted whatever the filter; clicks that are real'],
+        '202-config/Alerts/AccountActivity.php' => [3, 'conversions counted whatever the filter; clicks that are real; today\'s cost of every click'],
         '202-config/Click/FacebookPixelAssistantScript.php' => [1, 'finds a campaign, no figure of it'],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [2, 'one for show=all, one joined through ShowRows::logs()'],
         '202-config/Messaging/OfferProfile.class.php' => [5, 'the account\'s totals over every click, no show'],
         '202-config/Report/MysqlReportRepository.php' => [5, 'no caller, and no show'],
         '202-config/Rotator/SeenValues.php' => [1, 'values seen, by clicks'],
+        '202-config/Spend/ClickRowCost.php' => [1, 'what a click\'s ledger share is matched by; costSql() takes the read\'s ShowRows'],
         '202-config/Spend/LedgerCost.php' => [2, 'the clicks an ad\'s spend is shared over: every click'],
         '202-config/Spend/PlatformConversions.php' => [1, 'every sale beside the platform\'s own count, no show'],
         '202-config/functions-tracking202.php' => [1, 'counts a click list, narrowed by ShowRows::clickFiltered()'],
