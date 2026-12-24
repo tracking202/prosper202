@@ -61,6 +61,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Conversion/BotHold.php' => [self::NETS, 'compares the amount a confirming report states with the sale\'s own, in the currency the report names'],
         '202-config/Conversion/Ledger/TransactionSale.php' => [self::ROW, 'returns the selected reversal sale with its recorded currency'],
         '202-config/PaymentNotification/ProviderReceipt.php' => [self::SIGN, 'checks only the sign of a historic payout to identify a sale that already owns the receipt, regardless of its currency'],
+        '202-config/Click/FacebookPixelAssistantScript.php' => [self::SIGN, 'asks only whether a click\'s amounts in a currency other than the account\'s come to anything, each currency by itself'],
         '202-config/Goals/WebEvents.php' => [self::SIGN, 'tells an event\'s plain conversion from a refund that arrived without its sale, whatever the currency'],
         '202-config/Update/SubidBatch.php' => [self::NETS, 'compares an uploaded line with the sale already on its click; the message mentions a currency sign'],
         '202-config/Destinations/RefundRate.php' => [self::NETS, 'learns the share of a sale its own reversals took back, a ratio of two amounts in the sale\'s currency'],
