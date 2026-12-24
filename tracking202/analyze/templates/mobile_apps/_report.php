@@ -26,6 +26,8 @@ declare(strict_types=1);
  * @var callable $e
  * @var callable $num
  * @var callable $money
+ * @var callable $earned
+ * @var string $currency
  * @var callable $link
  * @var callable $empty
  * @var callable $groupCell
@@ -60,6 +62,15 @@ $states = static function (mixed $counts): array {
     ); ?>
 <?php } else { ?>
 
+    <?php if ($totals !== null && $C::otherRevenue($totals['combined'] ?? $totals) !== []) { ?>
+        <div class="alert alert-warning p202-flash" role="status">
+            <i class="bi bi-exclamation-triangle"></i>
+            <div class="p202-flash__body">
+                Not all revenue here is in <?php echo $e($currency); ?>. What was credited in another currency is on a line of its own under each figure: nothing converts it, and no total adds it.
+            </div>
+        </div>
+    <?php } ?>
+
     <?php if ($totals !== null && $platform === 'all') {
         $combined = $totals['combined']; ?>
         <div class="p202-tiles">
@@ -75,7 +86,7 @@ $states = static function (mixed $counts): array {
             </div>
             <div class="p202-tile">
                 <div class="p202-tile__label">Revenue</div>
-                <div class="p202-tile__value"><?php echo $e($money($combined['revenue'])); ?></div>
+                <div class="p202-tile__value"><?php echo $earned($combined); ?></div>
                 <div class="p202-tile__sub">iOS decoded + Android credited</div>
             </div>
             <div class="p202-tile is-bad">
@@ -113,7 +124,7 @@ $states = static function (mixed $counts): array {
             </div>
             <div class="p202-tile">
                 <div class="p202-tile__label">Revenue</div>
-                <div class="p202-tile__value"><?php echo $e($money($totals['revenue'])); ?></div>
+                <div class="p202-tile__value"><?php echo $earned($totals); ?></div>
                 <div class="p202-tile__sub">credited to campaigns</div>
             </div>
             <div class="p202-tile is-bad">
@@ -277,7 +288,7 @@ $states = static function (mixed $counts): array {
                             <td class="num"><?php echo $num($group['redownloads'] ?? 0); ?></td>
                             <td class="num"><?php echo $num($group['reengagements'] ?? 0); ?></td>
                             <td class="num"><?php echo $num($group['losses'] ?? 0); ?></td>
-                            <td class="num"><?php echo $e($money($C::groupRevenue($group))); ?></td>
+                            <td class="num"><?php echo $earned($group); ?></td>
                             <td class="num"><?php echo $num($group['ambiguous_encoding'] ?? 0); ?></td>
                             <td class="num"><?php echo $num($group['trusted_count'] ?? 0); ?></td>
                         </tr>
@@ -343,7 +354,7 @@ $states = static function (mixed $counts): array {
                                 <td class="num"><?php echo $num($group['goals_reached'] ?? 0); ?></td>
                                 <td class="num"><?php echo $num($group['fast_goals'] ?? 0); ?></td>
                             <?php } ?>
-                            <td class="num"><?php echo $e($money($C::groupRevenue($group))); ?></td>
+                            <td class="num"><?php echo $earned($group); ?></td>
                         </tr>
                     <?php } ?>
                     <?php if ($totals !== null && $groupBy !== 'goal') { ?>
@@ -357,7 +368,7 @@ $states = static function (mixed $counts): array {
                             <td class="num"><?php echo $num($totals['unvouched_count']); ?></td>
                             <td class="num"><?php echo $num($totals['goals_reached']); ?></td>
                             <td class="num"><?php echo $num($totals['fast_goals'] ?? 0); ?></td>
-                            <td class="num"><?php echo $e($money($totals['revenue'])); ?></td>
+                            <td class="num"><?php echo $earned($totals); ?></td>
                         </tr>
                     <?php } ?>
                     </tbody>
@@ -387,7 +398,7 @@ $states = static function (mixed $counts): array {
                             <?php if ($groupBy !== 'platform') { ?><td><?php echo $e($C::PLATFORMS[(string)($group['platform'] ?? '')] ?? ''); ?></td><?php } ?>
                             <td class="num"><?php echo $num($group['installs'] ?? 0); ?></td>
                             <td class="num"><?php echo $num($group['goals_reached'] ?? 0); ?></td>
-                            <td class="num"><?php echo $e($money($C::groupRevenue($group))); ?></td>
+                            <td class="num"><?php echo $earned($group); ?></td>
                             <td class="num"><?php echo $num($group['refuted_count'] ?? 0); ?></td>
                             <td class="num"><?php echo $num($group['unvouched_count'] ?? 0); ?></td>
                         </tr>
@@ -398,7 +409,7 @@ $states = static function (mixed $counts): array {
                             <?php if ($groupBy !== 'platform') { ?><td></td><?php } ?>
                             <td class="num"><?php echo $num($totals['combined']['installs']); ?></td>
                             <td class="num"><?php echo $num($totals['combined']['goals_reached']); ?></td>
-                            <td class="num"><?php echo $e($money($totals['combined']['revenue'])); ?></td>
+                            <td class="num"><?php echo $earned($totals['combined']); ?></td>
                             <td class="num"><?php echo $num($totals['combined']['refuted_count']); ?></td>
                             <td class="num"><?php echo $num($totals['combined']['unvouched_count']); ?></td>
                         </tr>
@@ -509,7 +520,7 @@ $states = static function (mixed $counts): array {
                             <tr>
                                 <td><?php echo $e($event['name']); ?></td>
                                 <td class="num"><?php echo $num($event['count']); ?></td>
-                                <td class="num"><?php echo $e($money($event['revenue'])); ?></td>
+                                <td class="num"><?php echo $earned($event); ?></td>
                             </tr>
                         <?php } ?>
                         </tbody>

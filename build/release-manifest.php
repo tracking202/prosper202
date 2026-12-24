@@ -116,6 +116,7 @@ return [
         'task-plan-*.md',
 
         // For the repository and the MCP registry, not for an install.
+        'schemas',              // JSON Schemas of the API's formats
         'llms.txt',             // summary for AI tools reading the repository
         'server.json',          // MCP registry entry for the hosted connector
 

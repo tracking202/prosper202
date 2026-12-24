@@ -83,6 +83,14 @@ Present the tracking URL (and landing-page code, if any) and tell the user to pu
 the tracking URL in their traffic source. Keep a short summary of every ID you
 created.
 
+## 5. Before answering questions about their numbers
+
+Read "Operating rules for analysis" in `docs/cli-agent.md` (from the root of the
+checkout or the release) and follow its twelve rules: where a figure may come
+from, how to tell that an answer was cut, and what to check before giving a
+total. Offer to make a key that only reads for that work
+(`$P202 user apikey create <user_id> --scope read`).
+
 ## Notes
 - Always pass `--json` on create/read so you can parse IDs reliably; never guess an
   ID — read it back from the response.

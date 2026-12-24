@@ -40,7 +40,7 @@ pieces Bootstrap does not have. Each is a thin class on Bootstrap primitives:
 | `.p202-strip` | Stacked status rows: pill, label, value, aside. |
 | `.p202-flash` | An alert with an icon. |
 | `.p202-skeleton` | A loading placeholder. |
-| `.p202-disclosure` | The "Advanced" section of a form: a `<details>` closed by default; `data-p202-remember="<key>"` keeps the open state, per browser (it is `localStorage`, so it does not follow the user to another browser or machine). |
+| `.p202-disclosure` | The "Advanced" section of a form: a `<details>` closed by default; `data-p202-remember="<key>"` keeps the open state, per browser (it is `localStorage`, so it does not follow the user to another browser or machine). `__body--scroll` holds a long list in a box of its own. |
 | `.p202-decided` | A one-line note where the app made a decision, with a `change` link. |
 
 `202-account/ui-kit.php` (admin only) renders every component in every state.
@@ -279,9 +279,8 @@ the build. `tests/Api/V3/ShellIsolationTest.php` closes the other half: the shel
 may name a bare path only for a first-party file it lists, so a new third-party
 file cannot be added without a manifest entry, and it sweeps every PHP, JS and
 HTML file in the tree for a `<script src>`, a stylesheet `<link>` or a quoted
-`.js`/`.css` URL on an external host. The hosted-service loaders (the Google ad
-tags on the standalone and mobile pages, and the Meta Pixel base code the Bot202
-Facebook Pixel Assistant places on an advertiser's landing page) are listed there
+`.js`/`.css` URL on an external host. The hosted-service loaders (the pixels
+Prosper202 places on an advertiser's landing page) are listed there
 with their reason; everything else must be served from the install. Highcharts is the
 one library on a CDN, because its licence does not allow redistribution here;
 its URL pins the version instead of following the CDN's rolling build.
@@ -385,9 +384,14 @@ signed-out v2 page, one centred column (`.p202-standalone__column`, `--wide`
 for the installer's forms and tables) over the partner wallpaper, and
 Bootstrap cards in it opened with `p202_standalone_card($title, $line)`.
 There is no navigation because there is nothing to navigate to yet, and the
-theme follows the saved or system choice with no switch. The Google
-Publisher Tag loads only on the sign-in page, which has its slot
-(`info_top(['ads' => true])`). A `_die()` message is its caller's markup —
+theme follows the saved or system choice with no switch. The sign-in page
+shows an ad under its form, marked Ad: an image and a link, never a script,
+from the same answer as the wallpaper (`getWallpaper()`, one request).
+`Prosper202\User\SignInAds` checks the scheme and host of both, and an answer
+with no banner shows nothing. An admin of a paid install can hide it on
+Account › Settings. These pages send no referrer to another site, except
+that a link to the customer sign-in for a key carries `referrerpolicy="origin"`:
+my.tracking202.com reads the install to send the key back to from it. A `_die()` message is its caller's markup —
 a heading and a sentence — shown in a card; write it without classes.
 
 The pre-login forms carry the session token exactly as

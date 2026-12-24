@@ -362,6 +362,24 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         return true;
     }
 
+    /** Record the direct-link CPA tracker while the account still owns the click. */
+    public function recordDirectLinkCpaTracker(int $userId, int $clickId, int $trackerId): void
+    {
+        (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $trackerId): void {
+                if ($locked !== null && $this->accountsClickFirstTime($userId, $clickId) !== null) {
+                    $this->write(
+                        'INSERT INTO 202_cpa_trackers SET click_id = ?, tracker_id_public = ?',
+                        'ii',
+                        [$clickId, $trackerId]
+                    );
+                }
+            }
+        );
+    }
+
     /**
      * A landing page's dcs.updateDataObj() (PageUpdate): the click's c1-c4
      * and keyword, under its lock, only while every row of it is the
@@ -649,6 +667,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * account's or whose reason is not fraud_score: a click one of the
      * account's own rules filtered is not this method's. Its report row is
      * the caller's to roll up after the commit, as filterAsFraud()'s is.
+     * What its conversions were held back from an ad platform for is gone,
+     * so they are queued again (BotHold).
      */
     public function unfilterFraud(int $userId, int $clickId): bool
     {
@@ -692,9 +712,44 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 'is',
                 [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::FRAUD_SCORE]
             );
+            // A conversion held back for the score is sent now, checked again.
+            \Prosper202\Conversion\BotHold::verdictLifted($this->conn, $userId, $clickId, time());
 
             return true;
         });
+    }
+
+    /**
+     * Before a click's filter flag is cleared because it converted: a
+     * filtered click that is no bot and has no reason recorded gets the
+     * marker ClickFilterVerdict::NOT_RECORDED, since the flag was the only
+     * thing that said it was filtered (Prosper202\Conversion\BotHold reads
+     * it). A failure costs the marker, logged, never the conversion, unless
+     * it ended the caller's transaction.
+     */
+    public function keepUnrecordedVerdict(int $clickId): void
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT 1 AS unrecorded FROM ' . FirstVisit::of('?') . ' AS c'
+                . ' LEFT JOIN 202_clicks_filter_reason AS fr ON fr.click_id = c.click_id'
+                . ' WHERE c.click_filtered <> 0 AND c.click_bot = 0 AND fr.click_id IS NULL');
+            $this->conn->bind($stmt, 'i', [$clickId]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return;
+            }
+            $this->write(
+                'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, 0)'
+                    . ' ON DUPLICATE KEY UPDATE filter_reason = filter_reason',
+                'is',
+                [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED]
+            );
+        } catch (\Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('Prosper202 click filter: click ' . $clickId . ' was filtered for a reason nothing recorded, and that was not noted'
+                . ' before it was counted for its conversion: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -1207,7 +1262,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, ?)',
                 'isi',
                 [$click->clickId, $click->clickFilterReason, $click->clickFilterEntryId]
@@ -1272,7 +1328,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_clicks_publisher (click_id, publisher_user_id, tracker_id_public) VALUES (?, ?, ?)',
                 'iii',
                 [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId]
@@ -1281,6 +1338,19 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             error_log('Prosper202 publisher credit: click ' . $click->clickId . '\'s publisher (user '
                 . $click->publisherUserId . ') was not recorded: ' . $e->getMessage());
         }
+    }
+
+    /** @param list<int|string|null> $values */
+    private function recordIfClickExists(ClickRecord $click, string $sql, string $types, array $values): void
+    {
+        // Serialize late side rows with deletion, even at READ COMMITTED
+        // when a missing credit or reason does not take a gap lock.
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($click->clickId, $click->userId, function (?array $locked) use ($sql, $types, $values): void {
+            if ($locked !== null) {
+                $this->write($sql, $types, $values);
+            }
+        });
     }
 
     /**
@@ -1297,7 +1367,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_click_request_flags (click_id, entry, http_version, fetch_dest,'
                     . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with, recorded_at)'
                     . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

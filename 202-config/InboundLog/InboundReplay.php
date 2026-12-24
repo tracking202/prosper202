@@ -11,6 +11,7 @@ use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\Ledger\ReversalStatus;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
@@ -58,9 +59,9 @@ final class InboundReplay
         'gpb' => ['pixel_type' => 2, 'source' => 'postback', 'acip' => false, 'visited' => false, 'amount' => true,
             'txid' => true, 'reversal' => true, 'items' => true, 'notify' => true, 'browser' => false],
         'px' => ['pixel_type' => 1, 'source' => 'legacy_pixel', 'acip' => true, 'visited' => false, 'amount' => false,
-            'txid' => false, 'reversal' => false, 'items' => false, 'notify' => false, 'browser' => true],
+            'txid' => false, 'reversal' => false, 'items' => false, 'notify' => true, 'browser' => true],
         'gpx' => ['pixel_type' => 1, 'source' => 'pixel', 'acip' => false, 'visited' => false, 'amount' => true,
-            'txid' => true, 'reversal' => false, 'items' => true, 'notify' => false, 'browser' => true],
+            'txid' => true, 'reversal' => false, 'items' => true, 'notify' => true, 'browser' => true],
         'upx' => ['pixel_type' => 3, 'source' => 'universal_pixel', 'acip' => false, 'visited' => false, 'amount' => true,
             'txid' => true, 'reversal' => false, 'items' => true, 'notify' => true, 'browser' => true],
     ];
@@ -110,7 +111,10 @@ final class InboundReplay
                 $sentTransaction = $text($name);
             }
         }
-        $sentReversal = strtolower($text('status')) === 'reversed';
+        $sentReversal = ReversalStatus::reverses($text('status'));
+        if (ReversalStatus::takesBackAll($text('status'), $sentAmount)) {
+            $sentAmount = null;
+        }
         $unread = [];
         if ($sentAmount !== null && !$kind['amount']) {
             $unread[] = 'amount';
@@ -119,7 +123,7 @@ final class InboundReplay
             $unread[] = 'transaction id';
         }
         if ($sentReversal && !$kind['reversal']) {
-            $unread[] = 'status=reversed';
+            $unread[] = 'status=' . strtolower($text('status'));
         }
 
         return [
@@ -564,7 +568,8 @@ final class InboundReplay
 
         // An event goes to the click's goals first, as on the endpoint; a campaign without goals records its plain conversion.
         // Dated when it arrived, as the plain conversion below is: it counts on the day it happened.
-        $event = p202RecordWebEvent($this->db, $clickId, $request, $matchedBy, $scope + ['browser' => false, 'at' => (int) $row['received_at']]);
+        $event = p202RecordWebEvent($this->db, $clickId, $request, $matchedBy, $scope + ['browser' => false, 'at' => (int) $row['received_at'],
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::OPERATOR]);
         if ($event !== null && $event['status'] !== 'no_goals') {
             return match ($event['status']) {
                 'recorded' => self::eventRecorded($event['result']),
@@ -591,6 +596,8 @@ final class InboundReplay
             'reversal_ref' => $plan['reversal_ref'],
             // As the endpoint read it; a value the log redacted is no 1, so it withholds.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($request),
+            // The owner said it is real (question()), whatever the request proved.
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::OPERATOR,
         ] + $scope);
 
         if ($outcome['conv_id'] <= 0) {

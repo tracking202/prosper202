@@ -20,7 +20,7 @@ final class ApiUsage
 
     /** Successful writes that are setup milestones: [method, path pattern, event]. */
     private const MILESTONES = [
-        ['POST', '#^/campaigns$#', 'aff_campaign_added'],
+        ['POST', '#^/campaigns(/\d+/clone)?$#', 'aff_campaign_added'],
         ['POST', '#^/aff-networks$#', 'aff_network_added'],
         ['POST', '#^/ppc-networks$#', 'traffic_source_added'],
         ['POST', '#^/trackers$#', 'tracker_created'],
@@ -113,7 +113,7 @@ final class ApiUsage
             }
             $service = new MessagingService($db, $userId, []);
             $meta = ['client' => $client];
-            if (!$service->hasEventSince('api_used', date('Y-m-d 00:00:00'), $meta)) {
+            if (!$service->hasEventSince('api_used', (new \DateTimeImmutable('today'))->getTimestamp(), $meta)) {
                 $service->recordEvent('api_used', $meta, 'analytics');
             }
             if ($apcu) {

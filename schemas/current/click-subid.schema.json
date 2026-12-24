@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SubID that names a click",
+  "description": "What a postback, a pixel or an uploaded report may send back to name a click: the click id, or a PurLink SubID (click, offer and a MAC of 12 hex digits). A click id string above 9223372036854775807 is refused by the reader, which this schema cannot say. Read by Prosper202\\Click\\ClickRef.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/click_id"
+    },
+    {
+      "$ref": "#/$defs/purlink_subid"
+    }
+  ],
+  "$defs": {
+    "click_id": {
+      "description": "Digits only: no sign, no leading zero, no space.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        }
+      ]
+    },
+    "purlink_subid": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}-[1-9][0-9]{0,18}-[0-9a-f]{12}$"
+    }
+  }
+}
