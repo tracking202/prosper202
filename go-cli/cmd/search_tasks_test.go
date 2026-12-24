@@ -483,6 +483,23 @@ func TestSearchRemovesTheNumberedThing(t *testing.T) {
 
 // "Rename" was in the text of a few commands only, so one of theirs was the
 // confident answer to renaming anything at all.
+func TestARenameIsOfTheThingTheCommandUpdates(t *testing.T) {
+	for _, c := range []struct {
+		path, query string
+		another     bool
+	}{
+		{"p202 ppc-network update", "rename a traffic source", false},
+		{"p202 ppc-network update", "rename a source account", true},
+		{"p202 aff-network update", "rename a traffic source", true},
+		{"p202 aff-network update", "rename an affiliate network", false},
+		{"p202 update", "rename a goal", true},
+	} {
+		if got := renamesAnother(&commandInfo{Path: c.path}, c.query, meaningfulTokens(c.query)); got != c.another {
+			t.Errorf("%s for %q: renames something else = %v, want %v", c.path, c.query, got, c.another)
+		}
+	}
+}
+
 func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{

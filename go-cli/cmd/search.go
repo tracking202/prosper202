@@ -836,7 +836,7 @@ func renamesAnother(c *commandInfo, query string, terms []string) bool {
 		return false
 	}
 	last := len(path) - 1
-	if last < 1 || path[last] != "update" {
+	if path[last] != "update" {
 		return true
 	}
 	thing := path[last-1]
