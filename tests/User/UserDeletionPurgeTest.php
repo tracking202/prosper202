@@ -234,6 +234,7 @@ final class UserDeletionPurgeTest extends TestCase
         '202_clicks_publisher' => 'the traffic record: clicks are kept, and the publisher a publisher link credited each to (a removed publisher keeps its soft-deleted row, so the credit still names it)',
         '202_clicks_ad_ids' => 'the traffic record: clicks are kept, and which of them carry each ad click id',
         '202_click_request_flags' => 'the traffic record: clicks are kept, and the request headers bot checks read for each (codes and bits, no raw header)',
+        '202_click_agents' => 'the traffic record: clicks are kept, and which AI agent each came from (its number in AgentCatalog, nothing about a person)',
         '202_cpa_trackers' => 'the traffic record: clicks are kept',
         '202_google' => 'the traffic record: clicks are kept',
         '202_bing' => 'the traffic record: clicks are kept',

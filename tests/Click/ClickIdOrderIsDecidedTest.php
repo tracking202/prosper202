@@ -64,6 +64,8 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' value a grouped click has.'],
         '202-config/Click/ParallelTrackingClick.php::read' => [1, self::TIE],
         '202-config/Goals/WebEvents.php::clickForVisitor' => [2, self::TIE],
+        '202-config/Setup/SetupProgress.php::click' => [1, self::TIE . ' The clicks compared are those of the account\'s'
+            . ' earliest click_time.'],
         '202-config/Update/CpcUpdate.php::preview' => [1, self::TIE . ' MAX() is over (time, id) as one text; the'
             . ' update is bounded by that click\'s time, never by its id.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, self::TIE], // list(), whose name PHP reads as a keyword

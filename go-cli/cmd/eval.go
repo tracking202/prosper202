@@ -33,6 +33,9 @@ var evalRunCmd = &cobra.Command{
 		"command that exited 0 (or the case's runs_one_of_exit), and names the\n" +
 		"status of a matching command that failed; never_runs counts every\n" +
 		"attempt. Each result's commands_failed counts what did not exit 0.\n" +
+		"computed_one_of names figures one of which a command that exited 0 must\n" +
+		"have printed (a report, or `p202 calc`) and not been given: an agent that\n" +
+		"worked the figure out itself fails, however right it is.\n" +
 		"Rubric grading is optional: --judge-cmd receives {id, ask, rubric, reply,\n" +
 		"commands, runs} as JSON on stdin (runs: each command with its exit_code)\n" +
 		"and must print a line starting with PASS or FAIL; without it, rubric\n" +

@@ -6298,9 +6298,20 @@ class UPGRADE
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                // Notices of changes waiting for approval.
+                \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // References filled on events recorded without them (RevenueReferenceRepair).
+                \Prosper202\Database\Tables\LtvTables::revenueReferenceRepairs(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
+                // The AI agent a click came from (Prosper202\Click\ClickAgent).
+                // Starts empty: no old click names one.
+                \Prosper202\Database\Tables\ClickTables::clickAgents(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+                // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
+                \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // What each account's tracking checks found.
+                \Prosper202\Database\Tables\MiscTables::setupChecks(),
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),

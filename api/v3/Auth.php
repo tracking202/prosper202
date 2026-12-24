@@ -263,6 +263,8 @@ final readonly class Auth
         'sync',
         'staged-changes',
         'agent-guard',
+        'setup',
+        'dashboard',
     ];
 
     /**

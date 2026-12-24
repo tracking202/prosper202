@@ -127,9 +127,9 @@ final class InMemoryUserRepository implements UserRepositoryInterface
         $allowedFields = [
             'user_pref_limit', 'user_pref_time_predefined',
             'user_tracking_domain', 'user_cpc_or_cpv',
-            'user_account_currency', 'user_slack_incoming_webhook',
+            'user_account_currency',
             'user_pref_cloak_referer', 'user_daily_email',
-            'ipqs_api_key', 'chart_time_range',
+            'chart_time_range',
         ];
 
         $updated = false;

@@ -14,6 +14,7 @@ use Prosper202\Alerts\AlertNotifier;
 use Prosper202\Alerts\AlertRun;
 use Prosper202\Alerts\AlertSettings;
 use Prosper202\Alerts\MysqlAlertStore;
+use Prosper202\Attention\AttentionSignals;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 
@@ -181,7 +182,8 @@ function p202_alerts_send_test(
  * when there are none.
  *
  * @param list<array{kind: ?AlertKind, campaign_id: int, message: string, first_seen_at: int, last_seen_at: int,
- *     delivery: int, attempts: int, sent_by: list<string>, delivery_note: string}> $alerts MysqlAlertStore::recent()
+ *     delivery: int, attempts: int, sent_by: list<string>, delivery_note: string, dismissed_at?: ?int}> $alerts
+ *        MysqlAlertStore::recent()
  * @param string $base the install's address (get_absolute_url())
  */
 function p202_alerts_list(array $alerts, string $base, int $now): string
@@ -192,7 +194,7 @@ function p202_alerts_list(array $alerts, string $base, int $now): string
     $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
     $rows = '';
     foreach ($alerts as $alert) {
-        $active = $alert['last_seen_at'] >= $now - AlertRun::ACTIVE_SECONDS;
+        $active = AlertRun::isGoingOn($alert['last_seen_at'], $now);
         $names = implode(', ', array_map(
             static fn (string $channel): string => AlertNotifier::CHANNEL_NAMES[$channel] ?? $channel,
             $alert['sent_by']
@@ -209,6 +211,7 @@ function p202_alerts_list(array $alerts, string $base, int $now): string
         $kind = $alert['kind'];
         $rows .= '<tr><td class="text-nowrap">' . $e(date('Y-m-d H:i', $alert['first_seen_at'])) . '</td>'
             . '<td><span class="p202-pill' . ($active ? ' p202-pill--bad">Going on' : '">Earlier') . '</span> '
+            . (($alert['dismissed_at'] ?? null) === null ? '' : '<span class="p202-pill">Dismissed</span> ')
             . '<strong>' . $e($kind === null ? 'Alert' : $kind->title()) . '</strong><div>' . $e($alert['message'])
             . '</div>' . ($kind === null ? '' : '<div><a href="' . $e($base . $kind->page($alert['campaign_id']))
                 . '">' . $e($kind->pageLabel()) . '</a></div>') . p202_alerts_actions($alert['actions'] ?? [], $base) . '</td>'
@@ -222,16 +225,17 @@ function p202_alerts_list(array $alerts, string $base, int $now): string
 }
 
 /**
- * Home's panel: the account's alerts of the last 7 days, the ones still
- * going on first in time. '' when there are none, or when they cannot be
- * read (logged; Home has nothing else to say about it).
+ * Home's panel: the account's alerts of the last 7 days that it has not
+ * dismissed (AttentionSignals::alerts(), GET /dashboard/attention's too), the
+ * latest seen first. '' when there are none; a read that fails is logged and
+ * the panel says so.
  */
 function p202_alerts_home_panel(\mysqli $db, int $userId, string $base, int $now): string
 {
     try {
         $conn = new Connection($db);
         AlertNotifier::rememberWebAddress($conn, $_SERVER, dirname(__DIR__), $now);
-        $alerts = (new MysqlAlertStore($conn))->recent($userId, $now - 7 * 86400, 10);
+        $alerts = (new AttentionSignals($conn, $userId))->alertRows($now, false);
     } catch (\Throwable $e) {
         error_log('Home: the money-loss alerts could not be read: ' . get_class($e) . ': ' . $e->getMessage());
 
@@ -287,7 +291,11 @@ function p202_alerts_view(\mysqli $db, int $userId): array
         return $view;
     }
     try {
-        $view['recent'] = (new MysqlAlertStore($conn))->recent($userId, time() - 30 * 86400, 20);
+        $view['recent'] = (new MysqlAlertStore($conn))->recent(
+            $userId,
+            time() - MysqlAlertStore::LISTED_DAYS * 86400,
+            MysqlAlertStore::LISTED
+        );
     } catch (\Throwable $e) {
         error_log('Account page: the money-loss alerts could not be read: ' . get_class($e) . ': ' . $e->getMessage());
         $view['recent'] = null;

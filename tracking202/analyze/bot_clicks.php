@@ -7,7 +7,8 @@
  * clicks from one address, the small hours, countries outside the ones
  * targeted, landing page visits that went no further), what the likely ones
  * cost, the addresses and placements to exclude on one ad platform, and a
- * review request to send that platform's support.
+ * review request to send that platform's support. A table counts the clicks
+ * AI agents made, a person's agents apart from crawlers (AgentSessions).
  *
  * The figures are GET /reports/bot-clicks', from the same controller, over
  * the window the other Analyze reports share. Its own fields are read by the
@@ -20,6 +21,7 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\BotClickAnswer;
 use Prosper202\Report\Bots\BotClickRequest;
+use Tracking202\Analyze\AgentSessions;
 use Tracking202\Analyze\AnalyzeReportController;
 use Tracking202\Report\ReportFilterInput;
 use Tracking202\Report\ReportPrefsStore;
@@ -27,6 +29,7 @@ use Tracking202\Report\ReportPrefsStore;
 $rootPath = dirname(__DIR__, 2);
 include_once $rootPath . '/202-config/connect.php';
 require_once __DIR__ . '/AnalyzeReportController.php';
+require_once __DIR__ . '/AgentSessions.php';
 
 AUTH::require_user();
 AUTH::require_permissions('access_to_campaign_data');
@@ -60,6 +63,7 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 
 $accountId = (int) ($_SESSION['user_own_id'] ?? 0);
 $report = null;
+$agents = null;
 $currency = 'USD';
 $fieldErrors = [];
 $lists = ['aff_campaign_id' => [], 'ppc_account_id' => []];
@@ -76,6 +80,19 @@ try {
 } catch (\Throwable $failure) {
     error_log('Analyze bot clicks report failed: ' . $failure->getMessage());
     $report = null;
+}
+if ($report !== null && $report['summary']['clicks'] > 0) {
+    // Its own read: a failure here leaves the bot scores on the page.
+    try {
+        $agents = AgentSessions::read($reports, array_filter([
+            'time_from' => (string) $time['from'],
+            'time_to' => (string) $time['to'],
+            'aff_campaign_id' => $fields['aff_campaign_id'],
+            'ppc_account_id' => $fields['ppc_account_id'],
+        ], static fn (string $v): bool => $v !== ''));
+    } catch (\Throwable $failure) {
+        error_log('Analyze bot clicks: the AI agents were not read: ' . $failure->getMessage());
+    }
 }
 $money = static fn (float $amount): string => $e(dollar_format($amount, $currency));
 
@@ -365,6 +382,54 @@ template_top('Bot Clicks');
         </div>
         <p class="form-text">
             A placement is excluded when it has 5 clicks or more, at least half of them likely bots, and no conversion.
+        </p>
+    <?php } ?>
+
+    <h2 class="h5 mt-4" id="bot-clicks-agents-title">AI agents</h2>
+    <?php if ($agents === null) {
+        echo p202_flash('bad', 'The AI agents could not be read. The figures above are complete; the server log says why.');
+    } elseif ($agents['agents'] === []) { ?>
+        <p class="form-text">No click in this range came from an AI agent. Agents are recorded from version 1.9.82 on.</p>
+    <?php } else { ?>
+        <p class="form-text"><?php echo $e(sprintf(
+            '%s agent sessions: %s from agents acting for a person and %s from agents Prosper202 does not know.'
+                . ' Clicks from crawlers, counted apart: %s.',
+            number_format($agents['sessions']),
+            number_format($agents['person']),
+            number_format($agents['unknown']),
+            number_format($agents['crawler'])
+        )); ?></p>
+        <div class="p202-table-wrap">
+            <table class="table table-hover p202-table" id="bot-clicks-agents" aria-labelledby="bot-clicks-agents-title">
+                <thead>
+                    <tr>
+                        <th scope="col">Agent</th>
+                        <th scope="col">What it is</th>
+                        <th scope="col" class="num">Clicks</th>
+                        <th scope="col" class="num">Verified</th>
+                        <th scope="col" class="num">Leads</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php
+                    $kindLabels = [
+                        'person' => 'Acts for a person', 'crawler' => 'Crawler', 'unknown' => 'Not known',
+                    ];
+                    foreach ($agents['agents'] as $row) { ?>
+                        <tr>
+                            <td><?php echo $e($row['name']); ?></td>
+                            <td><?php echo $e($kindLabels[$row['kind']]); ?></td>
+                            <td class="num"><?php echo number_format($row['clicks']); ?></td>
+                            <td class="num"><?php echo number_format($row['verified']); ?></td>
+                            <td class="num"><?php echo number_format($row['leads']); ?></td>
+                        </tr>
+                    <?php } ?>
+                </tbody>
+            </table>
+        </div>
+        <p class="form-text">
+            Verified clicks came from an address the agent's operator publishes. For the others there is only the
+            request's own word, which anyone can give. This table does not change which clicks are filtered.
         </p>
     <?php } ?>
 

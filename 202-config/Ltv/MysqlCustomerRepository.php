@@ -287,6 +287,18 @@ final class MysqlCustomerRepository
         ];
     }
 
+    /** Whether RevenueReferenceRepair gave this event its external_ref or transaction_id after it was recorded. */
+    public function referenceWasFilled(int $userId, int $eventId, string $reference): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 AS filled FROM 202_revenue_reference_repairs WHERE user_id = ? AND event_id = ? AND '
+                . ($reference === 'external_ref' ? 'external_ref' : 'transaction_id') . ' IS NOT NULL LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $eventId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
     /**
      * A ledger event's line items as stored, in the order they were written,
      * each with its product's external id (`sku:<sku>` for a product keyed

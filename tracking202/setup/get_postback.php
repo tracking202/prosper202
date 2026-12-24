@@ -22,7 +22,8 @@ require_once dirname(__DIR__, 2) . '/202-config/functions-account-ui.php';
  * ?postback=<id> name that saved postback and carry its own.
  *
  * What posts is the saved postbacks (_includes/saved_postbacks.php), which
- * ask for access_to_api_integrations as the account's own setting does.
+ * ask for access_to_api_integrations as the account's own setting does, and
+ * the test conversion (202-account/ajax/tracking-check.php).
  *
  * The protocol is decided, not asked (UI standard, rule 3), as GET
  * /conversions/postback-code decides it: the tracking domain's own when it
@@ -285,6 +286,24 @@ echo match ($urlsMode) {
 	</div>
 	<?php } ?>
 </div>
+
+<section class="p202-panel mt-4" id="test-conversion">
+	<div class="p202-panel__head">
+		<h2 class="p202-panel__title">Send a test conversion</h2>
+	</div>
+	<div class="p202-panel__body">
+		<form method="post" class="mb-3" action="<?php echo p202_setup_e($base . '202-account/ajax/tracking-check.php'); ?>" data-p202-ajax-target="#test-conversion-result">
+			<input type="hidden" name="token" value="<?php echo p202_setup_e((string) $_SESSION['token']); ?>">
+			<div class="mb-3">
+				<label class="form-label" for="test-conversion-url">The postback or pixel URL you gave your network</label>
+				<input class="form-control" type="text" id="test-conversion-url" name="url" required maxlength="<?php echo \Prosper202\Setup\TrackingCheck\TestUrl::MAX_LENGTH; ?>" placeholder="<?php echo $openMissing ? '' : p202_setup_e($root . 'gpb.php?amount={payout}&subid={aff_sub}'); ?>" autocomplete="off" spellcheck="false">
+				<div class="form-text">Prosper202 records a test click, fills in the URL as your network would, and shows what was recorded. Your reports leave the test out, and nothing is sent to an ad platform.</div>
+			</div>
+			<button type="submit" class="btn btn-primary"><i class="bi bi-send-check"></i> Send a test conversion</button>
+		</form>
+		<div id="test-conversion-result" aria-live="polite"></div>
+	</div>
+</section>
 
 <?php echo p202_setup_script_tag($base); ?>
 <?php template_bottom();

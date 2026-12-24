@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Alerts;
 
+use Prosper202\Attention\Dismissals;
 use Prosper202\Database\Connection;
 
 /**
@@ -267,6 +268,10 @@ final class MysqlAlertStore
         $this->conn->executeUpdate($stmt);
     }
 
+    /** What the settings card lists, and GET /users/{id}/alerts unless asked for more. */
+    public const LISTED_DAYS = 30;
+    public const LISTED = 20;
+
     public const NOT_TRIED = 0;
     public const SENT = 1;
     public const FAILED = 2;
@@ -354,38 +359,78 @@ final class MysqlAlertStore
     }
 
     /**
-     * The account's alerts last seen at or after $since, the latest first.
+     * The account's alerts last seen at or after $since, the latest first,
+     * each with when it was dismissed (Prosper202\Attention\Dismissals), or
+     * without the dismissed ones.
      *
-     * @return list<array{kind: ?AlertKind, campaign_id: int, message: string, first_seen_at: int,
-     *     last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>, delivery_note: string,
+     * @return list<array{alert_id: int, kind: ?AlertKind, kind_key: string, campaign_id: int, message: string,
+     *     first_seen_at: int, last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>,
+     *     delivery_note: string, dismissed_at: ?int,
      *     actions: list<array{action: string, connection_id: int, campaign_id: string}>}>
      */
-    public function recent(int $userId, int $since, int $limit): array
+    public function recent(int $userId, int $since, int $limit, bool $withDismissed = true): array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT aff_campaign_id, alert_kind, message, first_seen_at, last_seen_at, delivery, attempts, sent_by,'
-            . ' delivery_note, actions FROM 202_alert_log WHERE user_id = ? AND last_seen_at >= ?'
-            . ' ORDER BY last_seen_at DESC, alert_id DESC LIMIT ?'
+            self::LOGGED . ' WHERE l.user_id = ? AND l.last_seen_at >= ?'
+            . ($withDismissed ? '' : ' AND d.alerted_at IS NULL')
+            . ' ORDER BY l.last_seen_at DESC, l.alert_id DESC LIMIT ?'
         );
         $this->conn->bind($stmt, 'iii', [$userId, $since, $limit]);
-        $alerts = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            // A kind this code does not know (a later version's) is still an alert to show.
-            $alerts[] = [
-                'kind' => AlertKind::tryFrom('alert.' . $row['alert_kind']),
-                'campaign_id' => (int) $row['aff_campaign_id'],
-                'message' => (string) $row['message'],
-                'first_seen_at' => (int) $row['first_seen_at'],
-                'last_seen_at' => (int) $row['last_seen_at'],
-                'delivery' => (int) $row['delivery'],
-                'attempts' => (int) $row['attempts'],
-                'sent_by' => $row['sent_by'] === '' ? [] : explode(',', (string) $row['sent_by']),
-                'delivery_note' => (string) ($row['delivery_note'] ?? ''),
-                'actions' => self::storedActions($row['actions'] ?? null),
-            ];
-        }
 
-        return $alerts;
+        return array_map(self::alertOf(...), $this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * One of the account's alerts, as recent() answers it; null when it has none by that id.
+     *
+     * @return ?array{alert_id: int, kind: ?AlertKind, kind_key: string, campaign_id: int, message: string,
+     *     first_seen_at: int, last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>,
+     *     delivery_note: string, dismissed_at: ?int,
+     *     actions: list<array{action: string, connection_id: int, campaign_id: string}>}
+     */
+    public function find(int $userId, int $alertId): ?array
+    {
+        $stmt = $this->conn->prepareRead(self::LOGGED . ' WHERE l.user_id = ? AND l.alert_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$userId, $alertId]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row === null ? null : self::alertOf($row);
+    }
+
+    /** The account's log with each alert's dismissal: one of its kind and campaign, of that alert or a later one. */
+    private const LOGGED = 'SELECT l.alert_id, l.aff_campaign_id, l.alert_kind, l.message, l.first_seen_at,'
+        . ' l.last_seen_at, l.delivery, l.attempts, l.sent_by, l.delivery_note, l.actions,'
+        . ' d.alerted_at AS dismissed_at'
+        . ' FROM 202_alert_log l LEFT JOIN 202_alert_state d ON d.user_id = l.user_id'
+        . ' AND d.aff_campaign_id = l.aff_campaign_id'
+        . " AND d.alert_kind = CONCAT('" . Dismissals::KIND_PREFIX . "', l.alert_kind)"
+        . ' AND d.incident_key >= l.alert_id';
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{alert_id: int, kind: ?AlertKind, kind_key: string, campaign_id: int, message: string,
+     *     first_seen_at: int, last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>,
+     *     delivery_note: string, dismissed_at: ?int,
+     *     actions: list<array{action: string, connection_id: int, campaign_id: string}>}
+     */
+    private static function alertOf(array $row): array
+    {
+        return [
+            'alert_id' => (int) $row['alert_id'],
+            // A kind this code does not know (a later version's) is still an alert to show.
+            'kind' => AlertKind::tryFrom('alert.' . $row['alert_kind']),
+            'kind_key' => (string) $row['alert_kind'],
+            'campaign_id' => (int) $row['aff_campaign_id'],
+            'message' => (string) $row['message'],
+            'first_seen_at' => (int) $row['first_seen_at'],
+            'last_seen_at' => (int) $row['last_seen_at'],
+            'delivery' => (int) $row['delivery'],
+            'attempts' => (int) $row['attempts'],
+            'sent_by' => $row['sent_by'] === '' ? [] : explode(',', (string) $row['sent_by']),
+            'delivery_note' => (string) ($row['delivery_note'] ?? ''),
+            'dismissed_at' => $row['dismissed_at'] === null ? null : (int) $row['dismissed_at'],
+            'actions' => self::storedActions($row['actions'] ?? null),
+        ];
     }
 
     /** Removes the account's alerts last seen before $before. */

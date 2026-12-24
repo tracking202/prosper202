@@ -38,9 +38,11 @@ final class SetupRoutesPermissionTest extends TestCase
     private const CODE = 'SetupCodeController';
     private const VARS = 'PpcNetworkVariablesController';
     private const PIXELS = 'PpcAccountPixelsController';
+    private const TEMPLATES = 'SetupTemplatesController';
 
     /** [method, path, controller, the method its handler calls]. */
     private const ROUTES = [
+        ['GET', '/setup/templates', self::TEMPLATES, 'list'],
         ['GET', '/landing-pages/5/code', self::CODE, 'landingPageCode'],
         ['POST', '/landing-pages/5/check', self::CODE, 'landingPageCheck'],
         ['GET', '/conversions/postback-code', self::CODE, 'postbackCode'],
@@ -62,7 +64,7 @@ final class SetupRoutesPermissionTest extends TestCase
     ];
 
     /** The variable each controller is held in, in its Setup group. */
-    private const CLASS_VARIABLES = [self::CODE => '$code', self::VARS => '$vars', self::PIXELS => '$pixels'];
+    private const CLASS_VARIABLES = [self::CODE => '$code', self::VARS => '$vars', self::PIXELS => '$pixels', self::TEMPLATES => '$templates'];
 
     /** The routes that run more than $setupSection, with all they run, in order. */
     private const MIDDLEWARE = [

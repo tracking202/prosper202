@@ -53,6 +53,7 @@ var reportFilterArgs = []string{
 	"--device-type", "2", "--method-of-promotion", "directlink", "--show", "real",
 	"--keyword", "blue widgets", "--ip", "2001:db8::1", "--referer", "news.example",
 	"--aff-campaign-id", "11", "--ppc-account-id", "12", "--publisher-id", "none",
+	"--agent-id", "10,13", "--agent-kind", "person,unknown",
 }
 
 var reportFilterQuery = map[string]string{
@@ -60,6 +61,7 @@ var reportFilterQuery = map[string]string{
 	"device_type": "2", "method_of_promotion": "directlink", "show": "real",
 	"keyword": "blue widgets", "ip": "2001:db8::1", "referer": "news.example",
 	"aff_campaign_id": "11", "ppc_account_id": "12", "publisher_id": "none",
+	"agent_id": "10,13", "agent_kind": "person,unknown",
 }
 
 // Every report command that reads the reports takes the Analyze pages'
@@ -113,7 +115,7 @@ func TestTheNewPeriodsAndDimensionsAreAccepted(t *testing.T) {
 			t.Errorf("--period %s sent %+v", period, got)
 		}
 	}
-	for _, dim := range []string{"ip", "referer", "referer_url", "device_type", "c1", "c4", "utm_source", "utm_content", "rotator", "rotator_rule", "publisher", "publisher_link"} {
+	for _, dim := range []string{"ip", "referer", "referer_url", "device_type", "c1", "c4", "utm_source", "utm_content", "rotator", "rotator_rule", "publisher", "publisher_link", "agent", "agent_kind", "agent_proof"} {
 		_, requests := depthServer(t, nil)
 		if _, _, err := executeCommand("report", "breakdown", "--breakdown", dim, "--sort", "cpa", "--json"); err != nil {
 			t.Fatalf("--breakdown %s: %v", dim, err)

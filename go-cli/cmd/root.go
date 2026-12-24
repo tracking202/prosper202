@@ -255,6 +255,9 @@ func printError(w io.Writer, err error) {
 	if hint := hintFor(err); hint != "" {
 		fmt.Fprintf(w, "Hint: %s\n", hint)
 	}
+	if id := api.RequestID(); id != "" {
+		fmt.Fprintf(w, "Request id: %s\n", id)
+	}
 }
 
 func SetVersion(version string) {
@@ -303,7 +306,9 @@ func resetAllFlags(cmd *cobra.Command) {
 			} else if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
 				_ = sv.Replace(nil)
 			} else {
-				_ = fs.Set(f.Name, f.DefValue)
+				// Not fs.Set, which adds the flag to a list of the set flags
+				// that nothing empties, once more at every reset.
+				_ = f.Value.Set(f.DefValue)
 			}
 			f.Changed = false
 		})

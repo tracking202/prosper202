@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ReportDimension;
 use Api\V3\Support\HourByDayAnswer;
 use Tests\TestCase;
 
@@ -194,11 +195,16 @@ final class ReportsControllerTest extends TestCase
             (new ReportsController($db, 1, self::noLedger()))->breakdown($params);
 
             $sql = $this->onlyStatementContaining($prepared, 'LIMIT ? OFFSET ?');
-            self::assertMatchesRegularExpression('/\bref\.(\w+) as id\b/', $sql);
-            preg_match('/\bref\.(\w+) as id\b/', $sql, $id);
-            self::assertStringContainsString("GROUP BY ref.{$id[1]},", $sql, 'the tie-breaker must be the grouped id');
+            self::assertSame(1, preg_match('/^SELECT\s+(\S.*?) as id,/s', $sql, $id), $sql);
+            if (isset(ReportDimension::CONVERSIONS[$dimension])) {
+                self::assertStringStartsWith('CASE WHEN lcp.conv_id IS NULL', $id[1]);
+                self::assertMatchesRegularExpression('/GROUP BY ' . preg_quote($id[1], '/') . '\s+ORDER BY /', $sql);
+            } else {
+                self::assertMatchesRegularExpression('/^ref\.\w+$/D', $id[1]);
+                self::assertStringContainsString("GROUP BY $id[1],", $sql, 'the tie-breaker must be the grouped id');
+            }
             self::assertMatchesRegularExpression(
-                '/ORDER BY ' . preg_quote($expectedSort, '/') . ', ref\.' . preg_quote($id[1], '/')
+                '/ORDER BY ' . preg_quote($expectedSort, '/') . ', ' . preg_quote($id[1], '/')
                     . ' ASC\s+LIMIT \? OFFSET \?$/',
                 $sql,
                 "breakdown=$dimension must order by the sort column, then its id"
@@ -648,7 +654,7 @@ final class ReportsControllerTest extends TestCase
         self::assertSame(0, $result['offset']);
         self::assertSame('n0049', $result['data'][49]['name'], 'the extra row is read, never served');
         self::assertSame(
-            ['data', 'breakdown', 'available_breakdowns', 'truncated', 'limit', 'offset', 'currency', 'other_currencies'],
+            ['data', 'breakdown', 'available_breakdowns', 'available_variables', 'truncated', 'limit', 'offset', 'currency', 'other_currencies'],
             array_keys($result)
         );
     }
@@ -1054,6 +1060,9 @@ final class ReportsControllerTest extends TestCase
                 if (self::isMoneyRead($sql)) {
                     return $this->buildStmtMock($sql, []);
                 }
+                if (str_contains($sql, 'FROM 202_ppc_network_variables')) {
+                    return $this->buildStmtMock($sql, []);
+                }
                 $prepared[] = $sql;
                 if (preg_match('/LIMIT (\d+)\s*$/', $sql, $m) === 1) {
                     $rows = array_slice($rows, 0, (int) $m[1]);
@@ -1125,7 +1134,7 @@ final class ReportsControllerTest extends TestCase
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
         $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
         $db->method('prepare')->willReturnCallback(function (string $sql) use ($rows): \mysqli_stmt {
-            if (self::isMoneyRead($sql)) {
+            if (self::isMoneyRead($sql) || str_starts_with($sql, 'SELECT v.ppc_variable_id, v.parameter')) {
                 return $this->buildStmtMock($sql, []);
             }
             self::assertMatchesRegularExpression('/LIMIT \? OFFSET \?$/', $sql);
@@ -1826,5 +1835,17 @@ final class ReportsControllerTest extends TestCase
     private static function noLedger(): \Closure
     {
         return static fn (?int $from, ?int $to): ?\Prosper202\Spend\LedgerCost => null;
+    }
+
+    public function testOnlyADimensionReadFromTheConversionsAsksForTheirScope(): void
+    {
+        foreach (['goal', 'match_method', 'transaction'] as $dimension) {
+            self::assertTrue(ReportsController::readsConversions(['breakdown' => $dimension]), $dimension);
+            self::assertTrue(ReportsController::readsConversions(['by' => "campaign, $dimension"]), $dimension);
+        }
+        // An array is no dimension: reading it as text would warn before the 422.
+        foreach ([[], ['breakdown' => 'campaign'], ['by' => 'campaign,keyword'], ['breakdown' => ['goal']], ['by' => ['goal']]] as $params) {
+            self::assertFalse(ReportsController::readsConversions($params), json_encode($params, JSON_THROW_ON_ERROR));
+        }
     }
 }

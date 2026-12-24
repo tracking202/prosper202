@@ -389,7 +389,7 @@ func requestURLs(p urlProbe, checks []urlCheck, timeout time.Duration) int {
 		}
 		r := results[index[checks[i].target.probeURL]]
 		if r.err != nil {
-			checks[i].Status, checks[i].Detail = urlCheckHTTPFailed, "HTTP request failed: "+r.err.Error()
+			checks[i].Status, checks[i].Detail = urlCheckHTTPFailed, "HTTP request failed: "+api.RedactURLs(r.err).Error()
 			continue
 		}
 		checks[i].HTTPStatus, checks[i].Location = r.code, r.location

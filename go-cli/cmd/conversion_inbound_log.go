@@ -10,10 +10,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// inboundLogEndpoints are the endpoints GET /conversions/inbound-log
-// records (Prosper202\InboundLog\InboundLog::ENDPOINTS), in the server's order.
-var inboundLogEndpoints = []string{"pb", "gpb", "px", "gpx", "upx", "clickbank", "jvzoo", "paykickstart", "shopify", "zaxaa"}
-
 var conversionInboundLogCmd = &cobra.Command{
 	Use:   "inbound-log",
 	Short: "Postbacks, pixels and payment notifications received, and why each was refused",
