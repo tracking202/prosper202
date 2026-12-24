@@ -12,6 +12,7 @@ List, inspect, manually create, and delete conversions.
 | `GET` | `/conversions/offline-export` | The conversions as Google Ads' or Microsoft Advertising's offline conversion import CSV ([below](#offline-conversion-files)) |
 | `GET` | `/conversions/offline-export/summary` | What that file holds, and why each other conversion is left out |
 | `GET` | `/conversions/inbound-log` | The postbacks, pixels and payment notifications received, and why each was refused ([below](#inbound-log)) |
+| `GET` | `/conversions/undelivered` | The conversions an [edge](34-edge.md#postbacks) accepted from the network that this install did not record, with the reason, the request's `inbound_id` and `log_page`, where Setup › Inbound Log shows it. Empty with no edge |
 | `POST` | `/conversions/inbound-log/{id}/record` | Record the conversion of a refused postback from the log ([below](#inbound-log)) |
 | `GET` | `/conversions/shopify-refunds` | The Shopify refunds not recorded while their order's sale is ([below](#shopify-refunds-left-to-settle)) |
 | `POST` | `/conversions/shopify-refunds/{id}/record` | Record one as a reversal of its order's sale |

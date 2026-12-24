@@ -330,6 +330,7 @@ final class TableRegistry
     public const string EDGE_CLICKS = '202_edge_clicks';
     public const string EDGE_STATE = '202_edge_state';
     public const string EDGE_REFUSALS = '202_edge_refusals';
+    public const string EDGE_DELIVERIES = '202_edge_deliveries';
 
     /**
      * Get all table names as an array.

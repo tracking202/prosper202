@@ -4711,108 +4711,81 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        inbound_id:
-                          type: integer
-                        received_at:
-                          type: integer
-                          description: Unix time
-                        endpoint:
-                          type: string
-                        method:
-                          type: string
-                        http_status:
-                          type: integer
-                        accepted:
-                          type: boolean
-                          description: >-
-                            True for recorded, reversed, duplicate, test,
-                            ignored and event_recorded; every other outcome
-                            recorded nothing.
-                        outcome:
-                          type: string
-                        reason:
-                          type: string
-                        user_id:
-                          type: integer
-                          nullable: true
-                        click_id:
-                          type: integer
-                          nullable: true
-                        conversion_id:
-                          type: integer
-                          nullable: true
-                        transaction_id:
-                          type: string
-                          nullable: true
-                        fields:
-                          type: object
-                          nullable: true
-                          additionalProperties: true
-                        auth:
-                          type: string
-                          nullable: true
-                          enum: [none, token, signed, invalid]
-                          description: >-
-                            What a postback or pixel presented: nothing, the
-                            token of the saved postback its URL names or else
-                            the account's, a signature that verifies, or
-                            credentials or a saved postback that would be
-                            refused. Null
-                            for a payment notification and where no account
-                            was found.
-                        postback:
-                          type: object
-                          nullable: true
-                          description: The saved postback the URL named; null when it named none.
-                          properties:
-                            postback_id:
-                              type: integer
-                              nullable: true
-                              description: Null when what the URL named is none of the account's saved postbacks.
-                            name:
-                              type: string
-                              nullable: true
-                            deleted:
-                              type: boolean
-                        recorded_later_at:
-                          type: integer
-                          nullable: true
-                          description: Unix time the row's conversion was recorded from the log (POST .../record); null otherwise.
-                        record_started_at:
-                          type: integer
-                          nullable: true
-                          description: Unix time a recording from the log began and has not finished; null otherwise.
-                        match_method:
-                          type: string
-                          nullable: true
-                          description: >-
-                            How the endpoint found the click (click_id, cookie,
-                            same_ip), where it said before it answered; null on
-                            a row logged without it.
-                        fix:
-                          type: object
-                          nullable: true
-                          description: What to do about a request that recorded nothing; null when there is nothing to fix.
-                          properties:
-                            text:
-                              type: string
-                            page:
-                              type: string
-                              nullable: true
-                              description: The page that fixes it, as a path under the install's address.
-                            label:
-                              type: string
-                              nullable: true
-                        can_record:
-                          type: boolean
-                          description: Whether POST /conversions/inbound-log/{id}/record can record this request's conversion.
+                      $ref: "#/components/schemas/InboundLogRow"
                   next_before:
                     type: integer
                     nullable: true
                   kept_per_account:
                     type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /conversions/undelivered:
+    get:
+      tags: [Conversions, Edge]
+      summary: Conversions an edge accepted that this install did not record, and why
+      description: |
+        The postbacks and payment notifications an edge answered for the
+        network and passed on, and this install then recorded nothing for,
+        newest first: a reversal of a sale that is not on file, a sale or
+        reversal already on file, a click that never came. The network was
+        told each was accepted, so its own log shows no error. A delivery
+        the edge sends again is listed by its latest answer, and one that is
+        recorded, or recorded from the log, leaves the list. Asked with the
+        role's access to the Setup section; an admin also gets the ones no
+        account could be found for. Empty on an install with no edge.
+      operationId: listUndeliveredConversions
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: before
+          in: query
+          description: Only requests older than this inbound_id (the previous page's next_before).
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The conversions, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/InboundLogRow"
+                        - type: object
+                          properties:
+                            edge:
+                              type: object
+                              properties:
+                                delivery_id:
+                                  type: string
+                                  description: The edge's own id for the request.
+                                accepted_at:
+                                  type: integer
+                                  description: Unix time the edge accepted it from the network.
+                            log_page:
+                              type: string
+                              description: Setup › Inbound Log opened at this request, as a path under the install's address.
+                  next_before:
+                    type: integer
+                    nullable: true
+                  complete:
+                    type: boolean
+                    description: >-
+                      False when more requests were refused in the last 7 days
+                      than the log keeps, so some may be missing here.
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -27387,6 +27360,104 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    InboundLogRow:
+      type: object
+      properties:
+        inbound_id:
+          type: integer
+        received_at:
+          type: integer
+          description: Unix time
+        endpoint:
+          type: string
+        method:
+          type: string
+        http_status:
+          type: integer
+        accepted:
+          type: boolean
+          description: >-
+            True for recorded, reversed, duplicate, test,
+            ignored and event_recorded; every other outcome
+            recorded nothing.
+        outcome:
+          type: string
+        reason:
+          type: string
+        user_id:
+          type: integer
+          nullable: true
+        click_id:
+          type: integer
+          nullable: true
+        conversion_id:
+          type: integer
+          nullable: true
+        transaction_id:
+          type: string
+          nullable: true
+        fields:
+          type: object
+          nullable: true
+          additionalProperties: true
+        auth:
+          type: string
+          nullable: true
+          enum: [none, token, signed, invalid]
+          description: >-
+            What a postback or pixel presented: nothing, the
+            token of the saved postback its URL names or else
+            the account's, a signature that verifies, or
+            credentials or a saved postback that would be
+            refused. Null
+            for a payment notification and where no account
+            was found.
+        postback:
+          type: object
+          nullable: true
+          description: The saved postback the URL named; null when it named none.
+          properties:
+            postback_id:
+              type: integer
+              nullable: true
+              description: Null when what the URL named is none of the account's saved postbacks.
+            name:
+              type: string
+              nullable: true
+            deleted:
+              type: boolean
+        recorded_later_at:
+          type: integer
+          nullable: true
+          description: Unix time the row's conversion was recorded from the log (POST .../record); null otherwise.
+        record_started_at:
+          type: integer
+          nullable: true
+          description: Unix time a recording from the log began and has not finished; null otherwise.
+        match_method:
+          type: string
+          nullable: true
+          description: >-
+            How the endpoint found the click (click_id, cookie,
+            same_ip), where it said before it answered; null on
+            a row logged without it.
+        fix:
+          type: object
+          nullable: true
+          description: What to do about a request that recorded nothing; null when there is nothing to fix.
+          properties:
+            text:
+              type: string
+            page:
+              type: string
+              nullable: true
+              description: The page that fixes it, as a path under the install's address.
+            label:
+              type: string
+              nullable: true
+        can_record:
+          type: boolean
+          description: Whether POST /conversions/inbound-log/{id}/record can record this request's conversion.
     EdgeKey:
       type: object
       properties:

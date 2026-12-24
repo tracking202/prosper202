@@ -48,6 +48,7 @@ record links only to the caller's own records
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |
 | Postback/Pixel: Saved postbacks | `/conversions/postbacks[/{id}[/readiness\|/rotate]\|/apply-mode]`, `GET /conversions/postback-code?postback_id=` | `p202 conversion saved-postback list/get/create/update/delete/rotate/readiness/apply-mode`, `p202 conversion postback-url --postback-id` | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
+| Inbound Log: accepted by your edge, not recorded here | `GET /conversions/undelivered` | `p202 conversion inbound-log --undelivered` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
 | Offline Conversions: the download | `GET /conversions/offline-export`, `GET /conversions/offline-export/summary` | `p202 conversion offline-export` (`--summary`) | ◐ the conversion names and the fetch URLs are set on the page only: a URL's key is shown once, there |
 

@@ -6390,6 +6390,7 @@ class UPGRADE
                 \Prosper202\Database\Tables\EdgeTables::edgeClicks(),
                 \Prosper202\Database\Tables\EdgeTables::edgeState(),
                 \Prosper202\Database\Tables\EdgeTables::edgeRefusals(),
+                \Prosper202\Database\Tables\EdgeTables::edgeDeliveries(),
                 // late_from: the clicks an edge sent late, for fraud scoring.
                 \Prosper202\Database\Tables\UserTables::ipqsProgress(),
                 // Added to the 1.9.81 step after some installs had passed it.

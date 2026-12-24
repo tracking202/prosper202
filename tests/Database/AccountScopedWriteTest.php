@@ -214,6 +214,10 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_edge_keys | revoked_at = 0' => self::R_EDGE_KEY,
             'owned through its parent | 202_edge_keys | edge_key_id = ?' => self::R_CREDENTIAL,
         ],
+        '202-config/Edge/EdgeDelivery.php' => [
+            'owned through its parent | 202_edge_deliveries | inbound_id NOT IN ( SELECT inbound_id FROM 202_inbound_log )' =>
+                'the hourly prune: notes whose row of the inbound log is gone, whoever\'s it was; no request names one',
+        ],
         '202-config/Edge/EdgeLedger.php' => [
             'owned through its parent | 202_edge_clicks | ( click_id , kind , fingerprint ) IN ( {implode(\', \', array_fill(0, count($clicks), \'(?, ?, UNHEX(?))\'))} )'
                 => 'the receipts of the clicks this request stored, or found stored with the same contents: the edge key'
@@ -458,7 +462,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 138;
+    private const REVIEWED_CEILING = 139;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
