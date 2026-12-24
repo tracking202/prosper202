@@ -49,8 +49,11 @@ abstract class Controller
      */
     private bool $holdingChanges = false;
 
-    /** @var list<array{string, array<string, mixed>}> operation and record */
+    /** @var list<array{string, array<string, mixed>, self}> operation, record and the controller whose it is */
     private array $heldChanges = [];
+
+    /** The controller whose transaction this one's writes are part of (allOrNothing()); it holds their change records. */
+    private ?self $partOf = null;
 
     /**
      * How many more times a bulk-upsert chunk a deadlock rolled back is run,
@@ -1262,8 +1265,8 @@ abstract class Controller
             $this->heldChanges = [];
         }
         try {
-            foreach ($held as [$operation, $record]) {
-                $this->writeChange($operation, $record);
+            foreach ($held as [$operation, $record, $writer]) {
+                $writer->writeChange($operation, $record);
             }
         } catch (\Throwable $e) {
             throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e);
@@ -1279,16 +1282,21 @@ abstract class Controller
      * (WriteCommittedException); here the row was rolled back with it, so
      * the failure is answered as itself. When the rollback failed too, what
      * is stored is not known, and that is the answer (CLAUDE.md #13, #34).
+     * $parts are the other controllers $write writes through: their change
+     * records wait for the same commit, in the order the writes were made.
      *
      * @template T
      * @param callable(): T $write
      * @return T
      */
-    protected function allOrNothing(callable $write): mixed
+    protected function allOrNothing(callable $write, self ...$parts): mixed
     {
         $conn = new Connection($this->db);
 
-        return $this->recordingChangesAfter(function () use ($conn, $write): mixed {
+        return $this->recordingChangesAfter(function () use ($conn, $write, $parts): mixed {
+            foreach ($parts as $part) {
+                $part->partOf = $this;
+            }
             try {
                 return $conn->transaction($write);
             } catch (\Throwable $e) {
@@ -1298,8 +1306,18 @@ abstract class Controller
                         . 'will create a second one.');
                 }
                 throw $e instanceof WriteCommittedException ? ($e->getPrevious() ?? $e) : $e;
+            } finally {
+                foreach ($parts as $part) {
+                    $part->partOf = null;
+                }
             }
         });
+    }
+
+    /** Whether another controller's transaction is open around this one's writes (allOrNothing()). */
+    protected function isPartOfAnotherWrite(): bool
+    {
+        return $this->partOf !== null;
     }
 
     /**
@@ -1945,8 +1963,9 @@ abstract class Controller
 
     protected function recordChange(string $operation, array $record): void
     {
-        if ($this->holdingChanges) {
-            $this->heldChanges[] = [$operation, $record];
+        $holder = $this->partOf ?? $this;
+        if ($holder->holdingChanges) {
+            $holder->heldChanges[] = [$operation, $record, $this];
             return;
         }
         $this->writeChange($operation, $record);

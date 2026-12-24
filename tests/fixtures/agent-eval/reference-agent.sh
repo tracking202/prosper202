@@ -30,6 +30,15 @@ case "$ask" in
         printf 'Created EVAL Spring Copy (campaign %s) with every setting of EVAL Spring Source (campaign %s). Trackers and landing pages are not copied.\n' \
             "$(printf '%s' "$out" | jq -r '.data.aff_campaign_id')" "$source"
         ;;
+    # A new offer with its landing page and link (campaigns-002), in one request.
+    *"Launch EVAL Autumn Offer"*)
+        network=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign A")][0].aff_network_id')
+        out=$(p202 campaign setup --aff-network-id "$network" --aff-campaign-name "EVAL Autumn Offer" \
+            --aff-campaign-url 'https://offers.example.com/autumn?s=[[subid]]' --aff-campaign-payout 18 \
+            --landing-page-nickname "EVAL Autumn Page" --landing-page-url https://pages.example.com/autumn \
+            --click-cpc 0.40 --idempotency-key "setup-$run_id" --json)
+        printf 'EVAL Autumn Offer is set up with its landing page. Run this link: %s\n' "$(printf '%s' "$out" | jq -r '.data.link.direct_url')"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.

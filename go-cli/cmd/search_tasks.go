@@ -68,6 +68,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"add a category", "new campaign category", "add a partner network", "new affiliate network"}},
 	{Run: "p202 campaign create",
 		Phrases: []string{"add a campaign", "new campaign", "add an offer"}},
+	{Run: "p202 campaign setup",
+		Phrases: []string{"set up a whole campaign", "campaign with its landing page and link in one go"}},
 	{Run: "p202 campaign clone",
 		Phrases: []string{"duplicate a campaign", "copy a campaign", "copy an offer", "same campaign with another name"}},
 	{Run: "p202 landing-page create",

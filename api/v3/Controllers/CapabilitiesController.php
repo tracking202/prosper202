@@ -277,6 +277,10 @@ class CapabilitiesController
                     // POST /campaigns/{id}/clone: a copy of a campaign's own
                     // settings in one transaction, with ?dry_run=1.
                     'campaign_clone' => true,
+                    // POST /campaigns/setup: a campaign's category, traffic source
+                    // account, offer, landing page and tracker in one
+                    // transaction, with its link; ?dry_run=1.
+                    'campaign_setup' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

@@ -356,7 +356,8 @@ class LandingPagesController extends Controller
     #[\Override]
     public function get(int|string $id): array
     {
-        if (!$this->repairDone) {
+        // The repair locks every page of the account, which another write's transaction must not wait on.
+        if (!$this->repairDone && !$this->isPartOfAnotherWrite()) {
             $this->repairMissingPublicIds();
         }
         return parent::get($id);

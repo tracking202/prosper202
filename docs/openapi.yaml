@@ -2223,6 +2223,142 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /campaigns/setup:
+    post:
+      tags: [Campaigns]
+      summary: Create a campaign with its category, account, landing page and link
+      description: |
+        Each part is the id of one of the account's, or an object with the
+        fields its own POST takes for a new one. What is new is created in one
+        transaction, joined by a new tracker, and answered with the tracker's
+        link: a failure in any part leaves nothing behind.
+
+        Only `campaign` is required; a new one needs `aff_network`. The setup
+        fills in the ids that join the parts, so a part that sends one is a
+        `422`, as is a landing page of another campaign, an advanced landing
+        page, or a category that is not the named campaign's. A refused field
+        is named by its part (`landing_page.landing_page_url`).
+
+        `?dry_run=1` answers what would be created: the records are made and
+        rolled back, with their ids and the link null. It spends no
+        Idempotency-Key. Stageable (`?staged=1`); the proposal's `preview` is
+        the dry run's answer.
+
+        Role permission `access_to_setup_section`; write scope (stage scope for
+        a proposal) on `campaigns` and on each kind of record it creates, and
+        the AI agent limits check each kind. Advertised as
+        `features.campaign_setup`.
+      operationId: setUpCampaign
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [campaign]
+              properties:
+                aff_network:
+                  description: Category, an aff_network_id or a new one's fields; required with a new campaign
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                ppc_account:
+                  description: Traffic source account, a ppc_account_id or a new one's fields (ppc_network_id is one of the account's traffic sources)
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                campaign:
+                  description: An aff_campaign_id, or a new campaign's fields without aff_network_id
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                landing_page:
+                  description: A landing_page_id of the campaign's, or a new simple page's fields without aff_campaign_id. Without it the link is direct
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                tracker:
+                  type: object
+                  description: The new tracker's own fields (click_cpc or click_cpa, click_cloaking, text_ad_id, tracker_id_public)
+      responses:
+        "200":
+          description: The preview (`dry_run=1`); nothing was written.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      action:
+                        type: string
+                        enum: [setup]
+                      resource:
+                        type: string
+                        enum: [campaigns]
+                      would_create:
+                        type: array
+                        items: {type: string}
+                      aff_network: {type: object, nullable: true}
+                      ppc_account: {type: object, nullable: true}
+                      campaign: {type: object}
+                      landing_page: {type: object, nullable: true}
+                      tracker: {type: object}
+                      normalized: {type: object}
+                      link:
+                        type: object
+                        nullable: true
+                        description: Always null; the link is given when the tracker is created
+        "201":
+          description: What was created, and the link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      created:
+                        type: array
+                        description: The parts that are new, in the order they were created
+                        items:
+                          type: string
+                          enum: [aff_network, ppc_account, campaign, landing_page, tracker]
+                      aff_network:
+                        type: object
+                        nullable: true
+                        description: The new record, or only its id when the request named one; null when left out. So are the parts below
+                      ppc_account: {type: object, nullable: true}
+                      campaign: {type: object}
+                      landing_page: {type: object, nullable: true}
+                      tracker: {type: object}
+                      normalized:
+                        type: object
+                        description: By part, each URL that was completed with https://, as sent and as stored; only when one was
+                      link:
+                        type: object
+                        description: As GET /trackers/{id}/url answers it
+                        properties:
+                          tracker_id: {type: integer}
+                          tracker_id_public: {type: integer}
+                          direct_url: {type: string}
+                          tracking_params: {type: string}
+                          chatgpt_ads: {type: object, nullable: true}
+        "202":
+          description: Staged (`?staged=1`); nothing was written.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /campaigns/{id}/clone:
     parameters:
       - $ref: "#/components/parameters/resourceId"

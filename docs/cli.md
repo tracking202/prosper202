@@ -354,6 +354,22 @@ Bulk delete (`--ids`) processes each ID individually and reports a summary. If a
 | `--app-registration-id` | No | The Android app registration the campaign's store links install (0 unlinks) |
 | `--attribution-model-id` | No | The attribution model its conversions are credited with, overriding the account default (`p202 attribution model list`; 0 returns it to the default) |
 
+Create a campaign with everything its link needs, in one request (`POST /campaigns/setup`,
+servers from 1.9.82):
+
+```bash
+p202 campaign setup --aff-network-id 3 --ppc-account-id 7 \
+  --aff-campaign-name "Offer" --aff-campaign-url "https://offer.example/?s=[[subid]]" --aff-campaign-payout 12 \
+  --landing-page-nickname "Page A" --landing-page-url https://lp.example/a \
+  --click-cpc 0.25 --dry-run
+```
+
+Each part is the id of one there is or a new one's fields, never both: `--aff-network-id` or
+`--aff-network-name`; `--ppc-account-id` or `--ppc-account-name` with `--ppc-network-id`;
+`--aff-campaign-id` or the three campaign flags; `--landing-page-id` or the two landing page flags.
+Only the campaign is required, and a new one needs its category. If any part is refused or fails,
+nothing is created. The answer's `link.direct_url` is the tracking link.
+
 Campaign utility subcommand:
 
 ```bash

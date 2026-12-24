@@ -210,6 +210,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{pixelAccountArg(), idArg("pixel_id", "Pixel id (from ppc_account_pixel_list); or give ids for several.", false)},
 		Note:  deleteNote,
 		Words: []string{"remove pixel", "delete pixel", "stop a pixel firing", "pixels"}},
+	// Setup's records and the link that joins them, in one request.
+	{Name: "campaign_setup", Command: []string{"campaign", "setup"}, Title: "Set up a campaign and its link", Kind: mcpCreate,
+		Note:  "Each part is an id or a new one's fields, never both. dry_run shows what would be created.",
+		Words: []string{"set up a whole campaign", "campaign with its landing page and link", "launch a new offer", "campaign setup wizard"}},
 
 	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.
 	{Name: "report_bids", Command: []string{"report", "bids"}, Title: "Target bids from lifetime value", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"},

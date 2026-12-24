@@ -71,6 +71,7 @@ final class DryRunRoutesTest extends TestCase
             'POST /ad-connections/{id}/campaigns/{objectId}/event-settings',
             'POST /ad-connections/{id}/campaigns/{objectId}/pause',
             'POST /ad-connections/{id}/campaigns/{objectId}/template',
+            'POST /campaigns/setup',
             'POST /campaigns/{id}/clone',
             'POST /clicks/cpc',
             'POST /clicks/delete',
