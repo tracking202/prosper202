@@ -4347,15 +4347,15 @@ paths:
         that visit on.
 
         **Check** with `?dry_run=1`: nothing is written, and the answer counts
-        the clicks (`matching`) and names the highest click id among them
+        the clicks (`matching`) and names the latest of them
         (`through_click_id`). **Update** by sending the same body with
         `expect_clicks` (the check's `matching`) and `through_click_id`: in
         one transaction the rows the range and filters name are locked and
-        the clicks up to that id counted again, and only if they still
+        the clicks no later than that one counted again, and only if they still
         number `expect_clicks` is every one of them set to `cpc`, with the
         data engine's dirty hours (every hour a visit of them is in) and the
-        attribution rollup marked. A click recorded after the check (a higher
-        id) is never changed. When the count moved, nothing is written and the
+        attribution rollup marked. A click made after the check is later than
+        that one and is never changed. When the count moved, nothing is written and the
         answer is a `409` whose `details` carry the new `matching` and
         `through_click_id` to confirm. A write without `expect_clicks` and
         `through_click_id` is a `422`.
@@ -28837,7 +28837,7 @@ components:
           properties:
             dry_run: {type: boolean}
             matching: {type: integer, description: "The clicks counted: by the check, or the count the update confirmed."}
-            through_click_id: {type: integer, description: "The highest click id among them (0 when none)."}
+            through_click_id: {type: integer, description: "The latest click among them (0 when none)."}
             updated:
               type: integer
               description: |
