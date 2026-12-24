@@ -292,6 +292,7 @@ const LEGACY_SAMPLE = ['col-xs-12', 'col-xs-6', 'col-md-offset-4', 'panel', 'pan
   'glyphicon', 'label', 'pull-right', 'sr-only', 'input-group-addon', 'radio', 'checkbox'];
 
 const SETUP_PAGES = [
+  { path: '/tracking202/setup/campaign_template.php', menu: 'Start from a Template' },
   { path: '/tracking202/setup/ppc_accounts.php', menu: 'Traffic Sources' },
   { path: '/tracking202/setup/aff_networks.php', menu: 'Categories' },
   { path: '/tracking202/setup/aff_campaigns.php', menu: 'Campaigns' },

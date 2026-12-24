@@ -365,10 +365,22 @@ p202 campaign setup --aff-network-id 3 --ppc-account-id 7 \
 ```
 
 Each part is the id of one there is or a new one's fields, never both: `--aff-network-id` or
-`--aff-network-name`; `--ppc-account-id` or `--ppc-account-name` with `--ppc-network-id`;
+`--aff-network-name`; `--ppc-account-id`, or `--ppc-account-name` with `--ppc-network-id` or
+`--ppc-network-name`;
 `--aff-campaign-id` or the three campaign flags; `--landing-page-id` or the two landing page flags.
 Only the campaign is required, and a new one needs its category. If any part is refused or fails,
 nothing is created. The answer's `link.direct_url` is the tracking link.
+
+Start from an ad platform and a network to have their values filled in:
+
+```bash
+p202 campaign templates
+p202 campaign setup --source-template taboola --network-template clickbank \
+  --aff-campaign-name "Offer" --aff-campaign-url "https://hop.clickbank.net/?affiliate=me&vendor=them" --aff-campaign-payout 40
+```
+
+This makes the traffic source with the platform's tokens, an account on it and the category, or uses
+the ones of that name you have, and prints the tracking link and the postback URL to give the network.
 
 Campaign utility subcommand:
 

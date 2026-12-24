@@ -583,6 +583,59 @@ module.exports = {
     },
 
     {
+      name: 'Start from a Template: a refusal keeps what was typed, a campaign gets both URLs, and a repeated form makes no second one',
+      async run(ctx) {
+        const { app, ui, db, expect, shot } = ctx;
+        const send = 'form[method="post"]:has(#offer_name) button[type="submit"]';
+        const made = () => db.count('202_aff_campaigns', "aff_campaign_name='EVAL Template Offer'");
+        await app.goto(SETUP + 'campaign_template.php');
+        expect.eq(await app.disclosureOpen('details[data-p202-remember="setup-template-advanced"]'), false, 'Advanced starts closed');
+        await ui.select('#source', 'taboola');
+        await ui.select('#network', 'affise');
+        await ui.fill({ '#offer_name': 'EVAL Template Offer', '#offer_url': 'https://offer.example/?a=1', '#payout': '12.50' });
+        await app.submit(send);
+        expect.match((await app.fieldErrors()).join(' '), /Put \[\[subid\]\] in the link parameter/, 'a network whose parameter is not known asks for the click id by name');
+        expect.eq(await ui.value('#offer_name') + '|' + await ui.value('#source'), 'EVAL Template Offer|taboola', 'what was chosen and typed is kept');
+        expect.eq(made() + db.count('202_ppc_networks', "ppc_network_name='Taboola'"), 0, 'and nothing is stored');
+
+        await ui.select('#network', 'clickbank');
+        const posted = await ui.page.$eval('form[method="post"]:has(#offer_name)', (f) => Array.from(new FormData(f)));
+        const answer = async (fields) => ui.page.evaluate(async (pairs) => {
+          const r = await fetch(location.pathname, { method: 'POST', body: new URLSearchParams(pairs) });
+          return { url: r.url, text: await r.text() };
+        }, fields);
+        await app.submit(send);
+        const link = await ui.text('#tracking_link');
+        const postback = await ui.text('#postback_url');
+        expect.match(link, /dl\.php\?t202id=\d+&campaign_id=\{campaign_id\}&item_id=\{campaign_item_id\}/, 'the tracking link carries the platform\'s tokens');
+        expect.ok(/gpb\.php\?amount=\{affiliate_earnings\}&subid=\{tid\}&txid=\{receipt_id\}&p202_token=\w+$/.test(postback), 'the postback URL carries the network\'s macros and the account\'s token');
+        for (const [id, value] of [['tracking_link', link], ['postback_url', postback]]) {
+          expect.ok(await ui.attr('#' + id + ' + [data-p202-copy]', 'data-p202-copy') === value, id + ' has a Copy button that copies what is shown');
+        }
+        expect.eq(db.value("SELECT aff_campaign_url FROM 202_aff_campaigns WHERE aff_campaign_name='EVAL Template Offer'"), 'https://offer.example/?a=1&tid=[[subid]]', 'the click id is in the network\'s parameter');
+        await shot('template-made');
+        await checks.atWidths(ctx, [390], async () => shot('template-made-390'));
+
+        const again = await answer(posted);
+        expect.eq(made(), 1, 'the same form sent again makes no second campaign');
+        expect.match(again.url, /made=\d+$/, 'and shows the first');
+        const stale = await answer(posted.map(([k, v]) => [k, k === 'token' ? 'not-the-token' : (k === 'form_key' ? 'other' : v)]));
+        expect.match(stale.text, /That form had expired/, 'a form without the session\'s token is refused');
+        expect.eq(made(), 1, 'and stores nothing');
+
+        await app.goto(SETUP + 'campaign_template.php');
+        await ui.select('#source', 'taboola');
+        await ui.select('#network', 'clickbank');
+        await ui.fill({ '#offer_name': 'EVAL Template Second', '#offer_url': 'https://offer.example/?tid=mine', '#payout': '5' });
+        await app.submit(send);
+        const body = await ui.bodyText();
+        expect.match(body, /Used the category, traffic source, traffic source account you had already, unchanged/, 'a second campaign uses the records of the first, and says so');
+        expect.match(body, /The offer link does not send the click id where ClickBank returns it/, 'and a parameter that is taken is warned of');
+        expect.eq(db.count('202_ppc_networks', "ppc_network_name='Taboola'"), 1, 'with one Taboola');
+      },
+    },
+
+    {
       name: 'Nothing broke along the way',
       async run(ctx) {
         const { expect, session } = ctx;

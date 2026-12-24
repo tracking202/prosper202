@@ -41,9 +41,12 @@ This file captures the API paths and payload/query expectations used by upcoming
 - `dashboard`
   - `GET /api/v3/reports/summary` with default `period=today`
 - `campaign setup`
-  - `POST /api/v3/campaigns/setup` (`?dry_run=1` with `--dry-run`) with `aff_network`, `ppc_account`, `campaign`, `landing_page` (each the id its `--…-id` flag gives, or an object of the new record's flags) and `tracker` (`click_cpc`, `click_cpa`)
+  - `POST /api/v3/campaigns/setup` (`?dry_run=1` with `--dry-run`) with `template` (`{source, network}` from `--source-template`, `--network-template`), `aff_network`, `ppc_network`, `ppc_account`, `campaign`, `landing_page` (each the id its `--…-id` flag gives, or an object of the new record's flags) and `tracker` (`click_cpc`, `click_cpa`)
   - a part given both by id and by a new record's flags is refused before a request
   - a 404 (a server from before 1.9.82) is hinted with the create commands in order
+- `campaign templates`
+  - `GET /api/v3/setup/templates`
+  - a 404 (a server from before 1.9.82) is hinted with `campaign setup` and `conversion postback-url`
 - `campaign clone <id>`
   - `POST /api/v3/campaigns/{id}/clone` (`?dry_run=1` with `--dry-run`) with `{aff_campaign_name?}`
   - on the router's bare 404 (a server from before 1.9.82): `GET /api/v3/campaigns/{id}`, then `POST /api/v3/campaigns` with cloned mutable fields under the same Idempotency-Key; with `--dry-run`, an error naming the upgrade and no further request

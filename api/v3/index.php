@@ -490,7 +490,7 @@ try {
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
     $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession): array {
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $path): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -636,15 +636,33 @@ try {
         // A new campaign's parts and its link, in one transaction. Scope and
         // the AI agent limits are asked for each kind of record it creates
         // (writtenAreas()). ?dry_run=1 answers what would be created and
-        // spends no Idempotency-Key.
-        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams): void {
-            $r->post('/setup', function () use ($crud, $idempotent, $payload, $queryParams): array {
+        // spends no Idempotency-Key. The network's postback URL is added
+        // after the answer is recorded, its token only for the caller who
+        // sent this request itself and may write conversions.
+        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams, $auth, $path): void {
+            $r->post('/setup', function () use ($crud, $idempotent, $payload, $queryParams, $auth, $path): array {
                 $setup = fn(bool $dryRun): array => $crud(\Api\V3\Controllers\CampaignsController::class)->setup($payload, $dryRun);
 
-                return writeDryRunRequested($queryParams)
-                    ? $setup(true)
-                    : ['_status' => 201] + $idempotent('campaigns/setup', $payload, fn() => $setup(false));
+                $templates = \Api\V3\Controllers\SetupTemplatesController::class;
+                $preview = writeDryRunRequested($queryParams);
+
+                return $crud($templates)->withPostback(
+                    $preview ? $setup(true) : ['_status' => 201] + $idempotent('campaigns/setup', $payload, fn() => $setup(false)),
+                    match (true) {
+                        $preview => $templates::PREVIEW,
+                        // Applying a proposal runs this route under the apply route's path.
+                        $path !== '/campaigns/setup' => $templates::PROPOSED,
+                        !$auth->hasScope('conversions:write') => $templates::TOKEN_WITHHELD,
+                        default => null,
+                    }
+                );
             });
+        }, [$setupSection]);
+
+        // The setup templates, with the account's postback URL for each network.
+        $router->group('/setup', function (Router $r) use ($crud, $queryParams, $auth): void {
+            $templates = \Api\V3\Controllers\SetupTemplatesController::class;
+            $r->get('/templates', fn() => $crud($templates)->list($queryParams, $auth->hasScope('conversions:write')));
         }, [$setupSection]);
 
         // A copy of a campaign, read and written in one transaction. ?dry_run=1
@@ -2184,7 +2202,7 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns[/setup|/{id}[/economics|/clone]]',
+                'campaigns'     => '/campaigns[/setup|/{id}[/economics|/clone]], /setup/templates',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',

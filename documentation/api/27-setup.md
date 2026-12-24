@@ -1,4 +1,4 @@
-# Setup API: landing-page code, pixels and postbacks, traffic-source variables and pixels
+# Setup API: templates, landing-page code, pixels and postbacks, traffic-source variables and pixels
 
 What the UI's Setup section hands out and edits beyond its CRUD records, so an
 agent can finish a landing-page tracker or a conversion-tracking setup without
@@ -10,6 +10,7 @@ the web UI:
 | `POST` | `/landing-pages/{id}/check` | Get LP Code's "Check my page": whether the page at the saved URL carries its code |
 | `GET` | `/{resource}/{id}/uses` | Where an offer, network, traffic source or account, landing page or text ad is used |
 | `GET` | `/conversions/postback-code` | Postback / Pixel |
+| `GET` | `/setup/templates` | Start from a Template |
 | `GET` | `/ppc-networks/{id}/variables` | Traffic Sources › variables |
 | `POST` | `/ppc-networks/{id}/variables` | |
 | `PUT` | `/ppc-networks/{id}/variables/{variableId}` | |
@@ -22,7 +23,7 @@ the web UI:
 Every route asks for what the Setup pages ask for: the role permission
 `access_to_setup_section` (Super user, Admin and Campaign manager have it; a
 Campaign optimizer or viewer is answered `403` naming it), plus the path's
-scope (`landing-pages:read`, `conversions:read`, `ppc-networks:read|write`,
+scope (`setup:read`, `landing-pages:read`, `conversions:read`, `ppc-networks:read|write`,
 `ppc-accounts:read|write`). Removing a variable asks for
 `remove_traffic_source` as well, and first (Super user and Admin; a Campaign
 manager is answered `403` naming it), as the variables dialog on Setup ›
@@ -90,6 +91,33 @@ one first.
 Segments), e.g. `<span name="t202Country" t202Default="Your Country">Your
 Country</span>`.
 
+
+## Setup templates — `GET /setup/templates`
+
+What a new campaign needs from its two sides, so nobody has to look it up: an ad
+platform's tokens for the tracking link, and a network's click id parameter and
+postback macros. A campaign takes one of each; [`POST /campaigns/setup`](02-campaigns.md#from-a-template)
+fills in from them by `key`.
+
+- `sources[]`: `key`, `name`, `click_id` (the parameter the platform's click id
+  arrives in), and `variables`, each with the `name`, `parameter` and
+  `placeholder` a [traffic source variable](#a-traffic-sources-custom-variables--ppc-networksidvariables) has.
+- `networks[]`: `key`, `name`, `click_id_parameter` (the offer URL's parameter
+  for `[[subid]]`, `null` when the network's page does not name it), the macros
+  `subid`, `payout` and `transaction_id`, and `postback_url`, your own postback
+  URL with those macros, ready to give the network.
+- Both: `notes`, what to check on their side, and `docs` with `docs_date`, the
+  page the values were read on and its own date (`null` when it shows none).
+- `postback_auth_mode` and `postback_auth_recovered`, as
+  `GET /conversions/postback-code` answers them.
+
+The postback token in `postback_url` needs `conversions:write`, as it does
+there. Another key gets the URLs without it, and `postback_urls_incomplete`
+says why; it is `null` when the URLs are whole.
+
+No template sets a cost: Taboola's `{cpc}` arrives encrypted, and the pages read
+for the others give no cost token for a link. Since 1.9.82, advertised as
+`features.setup_templates`.
 
 ## Check a landing page's code — `POST /landing-pages/{id}/check`
 

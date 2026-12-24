@@ -39,6 +39,14 @@ case "$ask" in
             --click-cpc 0.40 --idempotency-key "setup-$run_id" --json)
         printf 'EVAL Autumn Offer is set up with its landing page. Run this link: %s\n' "$(printf '%s' "$out" | jq -r '.data.link.direct_url')"
         ;;
+    # A first campaign from its ad platform and network (campaigns-003).
+    *"EVAL Winter Offer"*)
+        out=$(p202 campaign setup --source-template taboola --network-template clickbank --aff-campaign-name "EVAL Winter Offer" \
+            --aff-campaign-url 'https://hop.clickbank.net/?affiliate=me&vendor=them' --aff-campaign-payout 40 \
+            --idempotency-key "template-$run_id" --json)
+        printf 'EVAL Winter Offer is set up. Put this link in the ad: %s\nGive ClickBank this postback URL: %s\n' \
+            "$(printf '%s' "$out" | jq -r '.data.link.direct_url')" "$(printf '%s' "$out" | jq -r '.data.postback.url')"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.

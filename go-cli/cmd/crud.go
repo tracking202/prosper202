@@ -1533,7 +1533,7 @@ func init() {
 	}
 
 	if campaignCmd != nil {
-		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignSetupCmd(), newCampaignReplaceURLCmd())
+		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignSetupCmd(), newCampaignTemplatesCmd(), newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
 		campaignCmd.AddCommand(newCampaignEconomicsCmd(), campaignOverviewCmd)
 	}

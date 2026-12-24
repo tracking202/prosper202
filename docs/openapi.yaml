@@ -2239,6 +2239,14 @@ paths:
         page, or a category that is not the named campaign's. A refused field
         is named by its part (`landing_page.landing_page_url`).
 
+        `template` fills in what is left out from an ad platform and a network
+        of `GET /setup/templates`: the traffic source with its tokens, an
+        account, the category, and `[[subid]]` in the offer URLs. What the
+        request sends wins. A record of that name the account has already is
+        used unchanged and listed in `reused`; more than one is a `422` naming
+        their ids. A new `ppc_network` sent by name is refused when there is one
+        of that name.
+
         `?dry_run=1` answers what would be created: the records are made and
         rolled back, with their ids and the link null. It spends no
         Idempotency-Key. Stageable (`?staged=1`); the proposal's `preview` is
@@ -2265,8 +2273,20 @@ paths:
                   oneOf:
                     - {type: integer, minimum: 1}
                     - {type: object}
+                template:
+                  type: object
+                  additionalProperties: false
+                  description: The template of either side or both, by its key in GET /setup/templates
+                  properties:
+                    source: {type: string, example: taboola}
+                    network: {type: string, example: clickbank}
+                ppc_network:
+                  description: Traffic source of the new account, a ppc_network_id or a new one's fields with up to 50 `variables` (name, parameter, placeholder)
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
                 ppc_account:
-                  description: Traffic source account, a ppc_account_id or a new one's fields (ppc_network_id is one of the account's traffic sources)
+                  description: Traffic source account, a ppc_account_id or a new one's fields (its ppc_network_id is one of the account's traffic sources; left out beside ppc_network)
                   oneOf:
                     - {type: integer, minimum: 1}
                     - {type: object}
@@ -2304,12 +2324,18 @@ paths:
                       would_create:
                         type: array
                         items: {type: string}
+                      reused:
+                        type: array
+                        items: {type: string}
                       aff_network: {type: object, nullable: true}
+                      ppc_network: {type: object, nullable: true}
                       ppc_account: {type: object, nullable: true}
                       campaign: {type: object}
                       landing_page: {type: object, nullable: true}
                       tracker: {type: object}
                       normalized: {type: object}
+                      template: {$ref: "#/components/schemas/CampaignSetupTemplate"}
+                      postback: {$ref: "#/components/schemas/CampaignSetupPostback"}
                       link:
                         type: object
                         nullable: true
@@ -2329,15 +2355,27 @@ paths:
                         description: The parts that are new, in the order they were created
                         items:
                           type: string
-                          enum: [aff_network, ppc_account, campaign, landing_page, tracker]
+                          enum: [aff_network, ppc_network, ppc_account, campaign, landing_page, tracker]
+                      reused:
+                        type: array
+                        description: The parts the template named that the account had already, used unchanged
+                        items:
+                          type: string
+                          enum: [aff_network, ppc_network, ppc_account]
                       aff_network:
                         type: object
                         nullable: true
                         description: The new record, or only its id when the request named one; null when left out. So are the parts below
+                      ppc_network:
+                        type: object
+                        nullable: true
+                        description: A new one has its `variables`
                       ppc_account: {type: object, nullable: true}
                       campaign: {type: object}
                       landing_page: {type: object, nullable: true}
                       tracker: {type: object}
+                      template: {$ref: "#/components/schemas/CampaignSetupTemplate"}
+                      postback: {$ref: "#/components/schemas/CampaignSetupPostback"}
                       normalized:
                         type: object
                         description: By part, each URL that was completed with https://, as sent and as stored; only when one was
@@ -23914,6 +23952,89 @@ paths:
                           window_seconds: {type: integer}
                           per: {type: string, enum: [api_key]}
 
+  /setup/templates:
+    get:
+      tags: [Setup]
+      summary: List the ad platforms and networks a campaign setup can start from
+      description: |
+        Each ad platform's tokens for the tracking link, and each network's
+        click id parameter and postback macros with the account's own postback
+        URL built from them, as Setup > Start from a Template shows them.
+        `POST /campaigns/setup` takes them by `key`.
+
+        The postback token is in the URLs only for a key with
+        `conversions:write`, as in `GET /conversions/postback-code`;
+        `postback_urls_incomplete` says why it is left out. No template sets a
+        cost.
+
+        Role permission `access_to_setup_section`; scope `setup:read`. Takes no
+        query parameters. Advertised as `features.setup_templates`.
+      operationId: listSetupTemplates
+      responses:
+        "200":
+          description: The templates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      sources:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: {type: string, example: taboola}
+                            name: {type: string}
+                            click_id: {type: string, description: The parameter the platform's click id arrives in}
+                            variables:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  name: {type: string}
+                                  parameter: {type: string}
+                                  placeholder: {type: string}
+                            notes: {type: array, items: {type: string}}
+                            docs: {type: string, description: The page the values were read on}
+                            docs_date: {type: string, nullable: true, description: That page's own date; null when it shows none}
+                      networks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: {type: string, example: clickbank}
+                            name: {type: string}
+                            click_id_parameter:
+                              type: string
+                              nullable: true
+                              description: The offer URL's parameter for `[[subid]]`; null when the network's page does not name it
+                            subid: {type: string}
+                            payout: {type: string}
+                            transaction_id: {type: string}
+                            notes: {type: array, items: {type: string}}
+                            docs: {type: string}
+                            docs_date: {type: string, nullable: true}
+                            postback_url: {type: string}
+                      postback_urls_incomplete:
+                        type: string
+                        nullable: true
+                        description: Why the URLs have no token; null when they are whole
+                      postback_auth_mode:
+                        type: string
+                        enum: ["off", token, signed]
+                      postback_auth_recovered:
+                        type: string
+                        nullable: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /conversions/postback-code:
     get:
       tags: [Setup]
@@ -25743,6 +25864,41 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    CampaignSetupTemplate:
+      type: object
+      nullable: true
+      description: What the setup's template did; null when the request named none
+      properties:
+        source: {type: string, nullable: true}
+        network: {type: string, nullable: true}
+        missing_variables:
+          type: array
+          description: The template's tokens that a traffic source the account had already does not have
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              parameter: {type: string}
+              placeholder: {type: string}
+        warnings: {type: array, items: {type: string}}
+
+    CampaignSetupPostback:
+      type: object
+      nullable: true
+      description: The postback URL to give the template's network; null when the request named no network
+      properties:
+        url: {type: string, nullable: true}
+        incomplete:
+          type: string
+          nullable: true
+          description: Why the URL has no token (a preview, a proposal applied later, a key without conversions:write) or could not be read; null when it is whole
+        auth_mode:
+          type: string
+          nullable: true
+          enum: ["off", token, signed]
+        recovered: {type: string, nullable: true}
+        notes: {type: array, items: {type: string}}
+
     FatigueLearning:
       type: object
       description: >-

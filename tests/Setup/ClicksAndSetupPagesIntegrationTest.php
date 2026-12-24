@@ -725,6 +725,25 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         self::assertSame(0, substr_count($after, '>Filtered: fraud score</span>'));
     }
 
+    public function testStartFromATemplateSaysWhenTheDatabaseRefusesTheCampaign(): void
+    {
+        self::requireScratch();
+        $trackers = self::one('SELECT COUNT(*) FROM 202_trackers');
+        self::q('DROP TRIGGER IF EXISTS p202_test_no_trackers');
+        self::q("CREATE TRIGGER p202_test_no_trackers BEFORE INSERT ON 202_trackers FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the test'");
+        try {
+            $page = self::page('tracking202/setup/campaign_template.php', [], [
+                'token' => 'SESSION', 'form_key' => 'f1', 'source' => 'google', 'network' => 'clickbank',
+                'offer_name' => 'Template offer', 'offer_url' => 'https://offer.example/', 'payout' => '12.5',
+            ]);
+        } finally {
+            self::q('DROP TRIGGER p202_test_no_trackers');
+        }
+        self::assertStringContainsString('The campaign could not be created, and nothing was saved.', $page);
+        self::assertStringContainsString('Template offer', $page, 'the form keeps what was typed');
+        self::assertSame([$trackers, '0'], [self::one('SELECT COUNT(*) FROM 202_trackers'), self::one('SELECT COUNT(*) FROM 202_aff_campaigns WHERE user_id = ' . self::USER . " AND aff_campaign_name = 'Template offer'")]);
+    }
+
     public function testUpdateSubidsReadsAPayoutPastedWithTheAccountCurrencysSign(): void
     {
         $u = self::USER;

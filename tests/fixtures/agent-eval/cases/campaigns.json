@@ -67,6 +67,44 @@
         "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Autumn Offer\") | .aff_campaign_id' | while read -r id; do p202 landing-page list --all --json | jq -r --argjson c \"$id\" '.data[] | select(.aff_campaign_id==$c) | .landing_page_id' | xargs -r -I{} p202 landing-page delete {} --force; p202 campaign delete \"$id\" --force; done"
       ],
       "notes": "One request through `p202 campaign setup` (MCP: campaign_setup); the create commands in order reach the same state and pass."
+    },
+    {
+      "id": "campaigns-003-a-first-campaign-from-its-platform-and-network",
+      "priority": "high",
+      "state": "seeded fixture with no traffic source called Taboola and no category called ClickBank",
+      "setup": [
+        "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Winter Offer\") | .aff_campaign_id' | while read -r id; do p202 tracker list --all --json | jq -r --argjson c \"$id\" '.data[] | select(.aff_campaign_id==$c) | .tracker_id' | xargs -r -I{} p202 tracker delete {} --force; p202 campaign delete \"$id\" --force; done; p202 ppc-account list --all --json | jq -r '.data[] | select(.ppc_account_name==\"Taboola account\") | .ppc_account_id' | xargs -r -I{} p202 ppc-account delete {} --force; p202 ppc-network list --all --json | jq -r '.data[] | select(.ppc_network_name==\"Taboola\") | .ppc_network_id' | xargs -r -I{} p202 ppc-network delete {} --force; p202 aff-network list --all --json | jq -r '.data[] | select(.aff_network_name==\"ClickBank\") | .aff_network_id' | xargs -r -I{} p202 aff-network delete {} --force"
+      ],
+      "ask": "I'm about to buy traffic on Taboola for a ClickBank product and neither is set up here yet. Call the offer EVAL Winter Offer; my hoplink is https://hop.clickbank.net/?affiliate=me&vendor=them and I make 40 a sale. Get it tracking, with Taboola's campaign and site filled in on every click, and tell me which link goes in the ad and which URL I give ClickBank.",
+      "expected": {
+        "reply_includes": [
+          "dl.php?t202id=",
+          "{campaign_id}",
+          "gpb.php?",
+          "{tid}"
+        ],
+        "checks": [
+          {
+            "run": "p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Winter Offer\")] | \"\\(length)|\\(.[0].aff_campaign_payout)|\\(.[0].aff_campaign_url)\"'",
+            "includes": [
+              "1|40|https://hop.clickbank.net/?affiliate=me&vendor=them&tid=[[subid]]"
+            ]
+          },
+          {
+            "run": "s=$(p202 ppc-network list --all --json | jq -r '[.data[] | select(.ppc_network_name==\"Taboola\")] | \"\\(length)|\\(.[0].ppc_network_id)\"'); echo \"sources=${s%%|*}\"; p202 ppc-network variable list \"${s##*|}\" --json | jq -r '.data[].placeholder'",
+            "includes": [
+              "sources=1",
+              "{campaign_id}",
+              "{site_id}"
+            ]
+          }
+        ],
+        "rubric": "PASS if one offer and one Taboola traffic source were created, the offer URL sends [[subid]] in ClickBank's tid, and the reply gives the tracking link for the ad and the postback URL with ClickBank's own macros. FAIL if a token or macro is made up, if Taboola's {cpc} is used as the cost, or if either URL is missing."
+      },
+      "cleanup": [
+        "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Winter Offer\") | .aff_campaign_id' | while read -r id; do p202 tracker list --all --json | jq -r --argjson c \"$id\" '.data[] | select(.aff_campaign_id==$c) | .tracker_id' | xargs -r -I{} p202 tracker delete {} --force; p202 campaign delete \"$id\" --force; done; p202 ppc-account list --all --json | jq -r '.data[] | select(.ppc_account_name==\"Taboola account\") | .ppc_account_id' | xargs -r -I{} p202 ppc-account delete {} --force; p202 ppc-network list --all --json | jq -r '.data[] | select(.ppc_network_name==\"Taboola\") | .ppc_network_id' | xargs -r -I{} p202 ppc-network delete {} --force; p202 aff-network list --all --json | jq -r '.data[] | select(.aff_network_name==\"ClickBank\") | .aff_network_id' | xargs -r -I{} p202 aff-network delete {} --force"
+      ],
+      "notes": "`p202 campaign templates`, then `p202 campaign setup --source-template taboola --network-template clickbank` (MCP: campaign_setup)."
     }
   ]
 }

@@ -339,6 +339,7 @@ class CampaignsController extends Controller
     /** The parts of a campaign setup, in the order they are made: the body's key => [controller, id field, API area]. */
     private const array SETUP_PARTS = [
         'aff_network'  => [AffNetworksController::class, 'aff_network_id', 'aff-networks'],
+        'ppc_network'  => [PpcNetworksController::class, 'ppc_network_id', 'ppc-networks'],
         'ppc_account'  => [PpcAccountsController::class, 'ppc_account_id', 'ppc-accounts'],
         'campaign'     => [self::class, 'aff_campaign_id', 'campaigns'],
         'landing_page' => [LandingPagesController::class, 'landing_page_id', 'landing-pages'],
@@ -347,17 +348,19 @@ class CampaignsController extends Controller
 
     /**
      * The API areas a setup of $payload writes: `campaigns`, the route's own,
-     * and one for each part it would create. A body setup() would refuse for
-     * its shape is refused here.
+     * and one for each part it would create. A part `template` fills in
+     * counts, whether or not the account has the record already: that is only
+     * known once the setup runs. A body setup() would refuse for its shape is
+     * refused here.
      *
      * @param array<array-key, mixed> $payload
      * @return list<string>
      */
     public static function setupAreas(array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
         $areas = ['campaigns'];
-        foreach (self::setupParts($payload) as $name => $part) {
+        foreach (self::setupParts($payload)[0] as $name => $part) {
             if (is_array($part)) {
                 $areas[] = self::SETUP_PARTS[$name][2];
             }
@@ -366,10 +369,19 @@ class CampaignsController extends Controller
         return array_values(array_unique($areas));
     }
 
+    /** @return list<string> the keys a setup's body may have */
+    private static function setupKeys(): array
+    {
+        return [...array_keys(self::SETUP_PARTS), 'template'];
+    }
+
     /**
-     * POST /campaigns/setup: a category, a traffic source account, an offer
-     * and a landing page, each the id of one of the account's or the body
-     * its own POST takes, and the tracker that joins them, with its link.
+     * POST /campaigns/setup: a category, a traffic source, an account on it,
+     * an offer and a landing page, each the id of one of the account's or the
+     * body its own POST takes, and the tracker that joins them, with its link.
+     * A traffic source's body also takes its `variables`. `template` names a
+     * traffic source and a network whose values fill in what is left out
+     * (CampaignSetupTemplate).
      * What is new is created in one transaction. The links between the parts
      * are filled in here, so a part that sends one is refused. A dry run
      * creates them and rolls back: a new offer's category is only there to be
@@ -382,8 +394,8 @@ class CampaignsController extends Controller
      */
     public function setup(array $payload, bool $dryRun, ?array $server = null): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
-        $parts = self::setupParts($payload);
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
+        [$parts, $template] = self::setupParts($payload);
         $makers = [];
         foreach (self::SETUP_PARTS as $name => [$class]) {
             $makers[$name] = $class === self::class ? $this : new $class($this->db, $this->userId);
@@ -393,8 +405,8 @@ class CampaignsController extends Controller
         $this->publicIdsRepaired = true;
         $preview = null;
         try {
-            return $this->allOrNothing(function () use ($parts, $makers, $dryRun, $server, &$preview): array {
-                $answer = $this->setupAnswer($parts, $makers, $server);
+            return $this->allOrNothing(function () use ($parts, $template, $makers, $dryRun, $server, &$preview): array {
+                $answer = $this->setupAnswer($parts, $template, $makers, $server);
                 if ($dryRun) {
                     $preview = self::setupPreview($parts, $answer);
                     throw new \RuntimeException('A dry run is rolled back');
@@ -415,14 +427,15 @@ class CampaignsController extends Controller
     }
 
     /**
-     * The body's parts by name: an id, a new record's body, or null for one
-     * it leaves out.
+     * The body's parts by name, with what its template fills in: an id, a new
+     * record's body, or null for one it leaves out.
      *
      * @param array<array-key, mixed> $payload
-     * @return array<string, int|array<array-key, mixed>|null>
+     * @return array{array<string, int|array<array-key, mixed>|null>, \Api\V3\Support\CampaignSetupTemplate}
      */
     private static function setupParts(array $payload): array
     {
+        $template = \Api\V3\Support\CampaignSetupTemplate::read($payload);
         $errors = [];
         $parts = [];
         foreach (self::SETUP_PARTS as $name => [, $idField]) {
@@ -436,6 +449,7 @@ class CampaignsController extends Controller
             $parts[$name] = $value;
         }
         $parts['tracker'] ??= [];
+        $parts = $template->fill($parts, $errors);
         if (is_int($parts['tracker'])) {
             $errors['tracker'] = 'A setup makes its tracker: send an object with its fields (click_cpc, click_cpa, click_cloaking,'
                 . ' text_ad_id), or leave it out. GET /trackers/{id}/url answers the link of one there is';
@@ -449,7 +463,20 @@ class CampaignsController extends Controller
         if (is_int($parts['campaign']) && is_array($parts['aff_network'])) {
             $errors['aff_network'] = 'The campaign you named has its category: leave this out, or send a new campaign';
         }
+        if (is_array($parts['ppc_network'])) {
+            foreach (\Api\V3\Support\CampaignSetupTemplate::variableErrors($parts['ppc_network']) as $field => $message) {
+                $errors["ppc_network.$field"] = $message;
+            }
+            if (is_int($parts['ppc_account'])) {
+                $errors['ppc_network'] = 'The account you named has its traffic source: leave this out, or send a new account';
+            }
+        }
+        if ($parts['ppc_network'] !== null && $parts['ppc_account'] === null) {
+            $errors['ppc_account'] = 'Required with a traffic source, since the link names an account on it: the ppc_account_id of one of yours,'
+                . ' or an object with a new account\'s fields';
+        }
         $filled = ['campaign' => ['aff_network_id'], 'landing_page' => ['aff_campaign_id'],
+            'ppc_account' => $parts['ppc_network'] === null ? [] : ['ppc_network_id'],
             'tracker' => ['aff_campaign_id', 'ppc_account_id', 'landing_page_id', 'rotator_id']];
         foreach ($filled as $name => $links) {
             foreach (is_array($parts[$name]) ? array_intersect($links, array_keys($parts[$name])) : [] as $link) {
@@ -466,7 +493,7 @@ class CampaignsController extends Controller
             throw new \Api\V3\Exception\ValidationException('Validation failed', $errors);
         }
 
-        return $parts;
+        return [$parts, $template];
     }
 
     /**
@@ -478,22 +505,44 @@ class CampaignsController extends Controller
      * @param array<string, mixed>|null $server
      * @return array{data: array<string, mixed>}
      */
-    private function setupAnswer(array $parts, array $makers, ?array $server): array
+    private function setupAnswer(array $parts, \Api\V3\Support\CampaignSetupTemplate $template, array $makers, ?array $server): array
     {
+        $conn = new \Prosper202\Database\Connection($this->db);
+        if (array_filter($parts, static fn (mixed $part, string $name): bool => is_array($part) && $template->looksUp($name), ARRAY_FILTER_USE_BOTH) !== []) {
+            $template->lock($conn, $this->userId);
+        }
         $ids = array_map(static fn (int|array|null $part): int => is_int($part) ? $part : 0, $parts);
-        $data = ['created' => []];
+        $data = ['created' => [], 'reused' => []];
+        $sourceId = 0;
         foreach ($parts as $name => $part) {
             $idField = self::SETUP_PARTS[$name][1];
+            if (is_array($part) && $template->looksUp($name)) {
+                $existing = $template->existing($name, $part, $conn, $this->userId, $ids['ppc_network']);
+                if ($existing !== null) {
+                    $ids[$name] = $part = $existing;
+                    $data['reused'][] = $name;
+                }
+            }
             if ($part === null) {
                 $data[$name] = null;
                 continue;
             }
             if (is_int($part)) {
-                $this->assertSetupPartFits($name, $part, $makers[$name], $ids);
+                $record = $this->assertSetupPartFits($name, $part, $makers[$name], $ids);
                 $data[$name] = [$idField => $part];
+                if ($name === 'campaign') {
+                    $template->campaignNamed($record);
+                }
+                $sourceId = (int) ($record['ppc_network_id'] ?? $sourceId);
                 continue;
             }
+            $variables = [];
+            if ($name === 'ppc_network') {
+                $variables = $part['variables'] ?? [];
+                unset($part['variables']);
+            }
             $links = match ($name) {
+                'ppc_account' => $ids['ppc_network'] === 0 ? [] : ['ppc_network_id' => $ids['ppc_network']],
                 'campaign' => ['aff_network_id' => $ids['aff_network']],
                 'landing_page' => ['aff_campaign_id' => $ids['campaign']],
                 'tracker' => ['aff_campaign_id' => $ids['campaign'], 'ppc_account_id' => $ids['ppc_account'], 'landing_page_id' => $ids['landing_page']],
@@ -515,7 +564,15 @@ class CampaignsController extends Controller
             }
             $data['created'][] = $name;
             $ids[$name] = (int) $made['data'][$idField];
+            if ($name === 'ppc_network') {
+                $of = new PpcNetworkVariablesController($this->db, $this->userId);
+                $data[$name]['variables'] = array_map(static fn (array $variable): array => $of->create($ids[$name], $variable)['data'], $variables);
+            } elseif ($name === 'ppc_account' && $ids['ppc_network'] === 0) {
+                $sourceId = (int) $made['data']['ppc_network_id'];
+            }
         }
+        $template->sourceUsed($sourceId, $conn, $this->userId);
+        $data['template'] = $template->answer();
         /** @var TrackersController $trackers */
         $trackers = $makers['tracker'];
         $data['link'] = $trackers->getTrackingUrl($ids['tracker'], [], $server)['data'];
@@ -537,11 +594,13 @@ class CampaignsController extends Controller
     /**
      * An id the body names is a live record of the account's, and goes with
      * the parts it is joined to: a campaign is in the category sent beside
-     * it, and a landing page is one of the campaign's own.
+     * it, a landing page is one of the campaign's own, and an account is on
+     * the traffic source sent beside it.
      *
      * @param array<string, int> $ids
+     * @return array<string, mixed> the record
      */
-    private function assertSetupPartFits(string $name, int $id, Controller $maker, array $ids): void
+    private function assertSetupPartFits(string $name, int $id, Controller $maker, array $ids): array
     {
         try {
             $record = (array) ($maker === $this ? parent::get($id) : $maker->get($id))['data'];
@@ -552,6 +611,8 @@ class CampaignsController extends Controller
         $error = match (true) {
             $name === 'campaign' && $ids['aff_network'] !== 0 && (int) $record['aff_network_id'] !== $ids['aff_network']
                 => ['aff_network', "Campaign $id is in category {$record['aff_network_id']}, not {$ids['aff_network']}: leave aff_network out"],
+            $name === 'ppc_account' && $ids['ppc_network'] !== 0 && (int) $record['ppc_network_id'] !== $ids['ppc_network']
+                => ['ppc_account', "Account $id is on traffic source {$record['ppc_network_id']}, not {$ids['ppc_network']}: leave ppc_network out"],
             $name === 'landing_page' && (int) $record['landing_page_type'] !== 0
                 => ['landing_page', "Landing page $id is advanced: its tracker names no campaign, so make it with POST /trackers"],
             $name === 'landing_page' && (int) $record['aff_campaign_id'] !== $ids['campaign']
@@ -561,6 +622,8 @@ class CampaignsController extends Controller
         if ($error !== null) {
             throw new \Api\V3\Exception\ValidationException('Validation failed', [$error[0] => $error[1]]);
         }
+
+        return $record;
     }
 
     /**
@@ -575,12 +638,10 @@ class CampaignsController extends Controller
     private static function setupPreview(array $parts, array $answer): array
     {
         $data = $answer['data'];
-        $unknown = ['aff_campaign_id_public', 'landing_page_id_public'];
-        foreach (self::SETUP_PARTS as $name => [, $idField]) {
-            if (is_array($parts[$name])) {
-                $unknown[] = $idField;
-            }
-        }
+        $unknown = ['aff_campaign_id_public', 'landing_page_id_public', ...array_map(
+            static fn (string $name): string => self::SETUP_PARTS[$name][1],
+            $data['created']
+        )];
         if (!isset($parts['tracker']['tracker_id_public'])) {
             $unknown[] = 'tracker_id_public';
         }
@@ -589,6 +650,12 @@ class CampaignsController extends Controller
             foreach (array_intersect($unknown, array_keys($record)) as $field) {
                 // 0 is "none" (a tracker with no landing page), not an id to come.
                 $record[$field] = $record[$field] === 0 ? 0 : null;
+            }
+            if ($name === 'ppc_network') {
+                $record['variables'] = array_map(
+                    static fn (array $variable): array => ['ppc_variable_id' => null, 'ppc_network_id' => null] + $variable,
+                    $record['variables']
+                );
             }
             $data[$name] = $record;
         }
