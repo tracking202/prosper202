@@ -17186,7 +17186,10 @@ paths:
         breakdowns count every install beside them. `events`, `goals_reached` and
         `revenue` are the goals trusted installs reached (`trusted=`
         recomputes `installs` and these over that class, `meta.trusted:
-        as-filtered`); `revenue` is the value of payable outcomes.
+        as-filtered`); `revenue` is the value of payable outcomes, in the
+        account's `currency`. What the ledger credited in another currency is
+        never added to it: `other_currencies` lists it, on the row, total or
+        event that earned it and beside `data` for the whole answer.
         `installs` has one meaning in every grouping: the install groupings'
         rows sum to the totals, and `group_by=goal` — the funnel, one row per
         goal with its `after` and owner — counts the installs of that class
@@ -33759,6 +33762,19 @@ components:
         revenue:
           type: number
           description: Both platforms — iOS `decoded_revenue`, Android the value of trusted installs' payable outcomes
+        currency:
+          type: string
+          description: The account's currency, which `revenue` and the events' revenue are in
+        other_currencies:
+          type: array
+          description: >-
+            Android — what the ledger credited in another currency (null where it
+            recorded none), which `revenue` leaves out and nothing converts.
+            Absent on a row with none, and on every iOS row: a postback's decoded
+            revenue is the amount set on its goal or encoding, in the account's
+            currency by definition.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         received:
           type: integer
           description: Android — every install in the group, whatever its state
@@ -33843,6 +33859,12 @@ components:
                 type: integer
               revenue:
                 type: number
+              other_currencies:
+                type: array
+                description: >-
+                  As on the row, for this goal; absent when it has none.
+                items:
+                  $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     AppReportTotals:
       type: object
@@ -33869,6 +33891,14 @@ components:
           type: integer
         revenue:
           type: number
+        currency:
+          type: string
+        other_currencies:
+          type: array
+          description: >-
+            As on a group; absent when there is none.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         measurable:
           type: integer
         decoded:
@@ -33890,6 +33920,10 @@ components:
                 type: integer
               revenue:
                 type: number
+              other_currencies:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OtherCurrencyRevenue"
         received:
           type: integer
         organic:
@@ -33958,6 +33992,14 @@ components:
               type: integer
             revenue:
               type: number
+            currency:
+              type: string
+            other_currencies:
+              type: array
+              description: >-
+                Android's; absent when there is none.
+              items:
+                $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     AdPlatformObject:
       type: object
@@ -34473,6 +34515,16 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/AppReportTotals"
                 - $ref: "#/components/schemas/AppReportTotalsByPlatform"
+        currency:
+          type: string
+          description: The account's currency
+        other_currencies:
+          type: array
+          description: >-
+            The window's revenue credited in another currency than `currency`,
+            that of `data.totals`. Empty when there is none. No figure adds it.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         meta:
           type: object
           properties:
