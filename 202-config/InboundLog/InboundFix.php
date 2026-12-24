@@ -60,6 +60,11 @@ final class InboundFix
             'The amount is more than a conversion can hold. Check which value the network puts in amount=.',
             self::POSTBACK_PAGE, 'Check the postback URL',
         ],
+        'invalid_amount' => [
+            'The amount is not a decimal number such as 12.50, so nothing was recorded. Have the network send it without a currency'
+                . ' sign or a decimal comma, or take amount= off the URL to record the campaign\'s payout.',
+            self::POSTBACK_PAGE, 'Check the postback URL',
+        ],
         'unverified' => [
             'The signature did not verify with the secret saved here. Save the same secret the sender signs with.',
             self::INTEGRATIONS_PAGE, 'Check the saved secret',
@@ -113,8 +118,8 @@ final class InboundFix
             self::CONVERSIONS_PAGE, 'Open Conversion Logs',
         ],
         'currency_mismatch' => [
-            'The payment is in another currency than your account counts in, and is held. Account › API Integrations records'
-                . ' the held sales once the account counts in their currency.',
+            'The payment is in another currency than your account counts in, or takes back a sale that is, and is held. Account ›'
+                . ' API Integrations records what is held once the account counts in its currency.',
             self::INTEGRATIONS_PAGE, 'Open API Integrations',
         ],
         'malformed' => [

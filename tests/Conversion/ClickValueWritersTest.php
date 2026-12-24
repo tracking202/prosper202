@@ -44,17 +44,19 @@ final class ClickValueWritersTest extends TestCase
     /**
      * Files that copy a click's lead and value from its own rows onto
      * another of its rows: how many such writes each holds, held exactly so
-     * a write added beside the copies is seen, and what they copy. Each is
+     * a write added beside the copies is seen, and what they write. Each is
      * checked to still write them, like ALLOWED.
      *
      * @var array<string, array{int, string}>
      */
     private const COPIERS = [
-        '202-config/Click/MysqlClickRepository.php' => [2, 'writeVisitRows()\'s rewrite of the 202_clicks and'
+        '202-config/Click/MysqlClickRepository.php' => [4, 'writeVisitRows()\'s rewrite of the 202_clicks and'
             . ' 202_clicks_spy rows in the second of the visit being written, with leadValue(): the lead and value'
             . ' of the click\'s latest row that is a lead, read under the click\'s lock. A re-click carries them,'
             . ' and the 1.9.79 backfill gives them to every row of a click re-clicked before (repairVisits()),'
-            . ' whose re-click rows were written no lead'],
+            . ' whose re-click rows were written no lead. And fillFromTemplate()\'s two, no copy: the campaign\'s'
+            . ' payout with the campaign itself, onto a click that has neither and is no lead, under the click\'s'
+            . ' lock. recompute() leaves the payout of a click with no lead, and writes it over once there is one'],
     ];
 
     /**

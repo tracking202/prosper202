@@ -127,7 +127,8 @@ $ruleDetails = static function (int $ruleId) use ($fetchAll, $e, $userId): strin
 };
 
 try {
-	$rotators = (new \Tracking202\Report\RotatorBreakdown($db))->rotators($userId, $from, $to, $show);
+	$breakdown = new \Tracking202\Report\RotatorBreakdown($db);
+	$rotators = $breakdown->rotators($userId, $from, $to, $show);
 } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
 	// The classic page's database error, not an empty report.
 	record_mysql_error($db, 'reading the rotator breakdown', $failed->getMessage());
@@ -162,6 +163,7 @@ foreach (['clicks' => 'Clicks', 'leads' => 'Leads', 'su' => 'S/U', 'payout' => '
 
 // Revenue of the period that is not in the account's currency is said above the figures (RevenueCurrencies).
 echo \Prosper202\Conversion\Ledger\RevenueCurrencies::notice($db, \Prosper202\DataEngine\DataScope::userId() ?? 0, (int) $time['from'], (int) $time['to']);
+echo p202_spend_ledger_note($breakdown->spendLedger(date_default_timezone_get()), !$canSee);
 echo p202_data_table($columns, $rows, [
 	'id' => 'rotator-table',
 	'caption' => 'Each rotator, its rules and its default',

@@ -1120,8 +1120,9 @@ p202 ad-connection delete <id> [--force] [--dry-run] [--json]   # keys erased he
 ```
 
 `setup` runs `pixel`, `conversions_key`, `destination`, `event_settings` and answers each step's `outcome`
-(`created`, `found`, `given`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
-again freely: what a step made is kept. `needs_input` on `pixel` or `conversions_key` means OpenAI has that
+(`created`, `found`, `given`, `changed`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
+again freely: what a step made is kept, except that a run given another pixel (`--pixel`, `--pixel-id`) moves the
+destination to it with its key (`destination` is `changed`). `needs_input` on `pixel` or `conversions_key` means OpenAI has that
 feature off for the account; report the `detail` and ask the person for the pixel id and source id or a
 Conversions API key from Ads Manager. `currency_matches_account` false means the ad account bills in another
 currency than the Prosper202 account; spend is not converted. `--staged` is refused.
@@ -1132,7 +1133,7 @@ currency than the Prosper202 account; spend is not converted. `--staged` is refu
 p202 spend list [--period P | --time-from T --time-to T] [--interval day|hour] [--platform openai_ads] [--limit N] [--json]
 p202 spend conversions [--period P] [--platform openai_ads] [--limit N] [--json]   # OpenAI's conversions per ad per day beside prosper202_conversions
 p202 spend sync list [--json]              # each ChatGPT Ads connection: enabled, backfilled_at, last run, last_error / last_note, left_out
-p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours
+p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours (OpenAI's conversions: 30 days again once a day)
 p202 spend sync disable <connection-id>    # what the ledger holds stays
 p202 spend sync run <connection-id>        # the hourly pull now (sync must be on); exit 7 OpenAI's limit, 4 its outage or unusable answer, 1 a refused key
 ```
