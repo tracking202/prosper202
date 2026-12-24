@@ -38,6 +38,21 @@ final class RetryLockErrorsTest extends TestCase
         self::assertSame($tries, $ran);
     }
 
+    public function testALockWaitTimeoutIsNotTriedAgainWhereTheCallerSaysSo(): void
+    {
+        foreach ([1205 => 1, 1213 => Connection::DEADLOCK_TRIES] as $errno => $tries) {
+            $ran = 0;
+            try {
+                Connection::retryLockErrors(static function () use (&$ran, $errno): never {
+                    $ran++;
+                    throw new \mysqli_sql_exception('x', $errno);
+                }, timeoutTries: 1);
+            } catch (\mysqli_sql_exception) {
+            }
+            self::assertSame($tries, $ran, (string) $errno);
+        }
+    }
+
     public function testTheTryThatSucceedsIsTheAnswer(): void
     {
         $ran = 0;

@@ -962,17 +962,9 @@ class LtvController
                 };
 
                 // The import lookup can lock a gap and deadlock with another
-                // delivery's insert. Retry the whole transaction once so both
-                // idempotency checks run again; a lock wait timeout is not
-                // retried (#34).
-                try {
-                    $result = $this->conn->transaction($write);
-                } catch (\Throwable $e) {
-                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
-                        throw $e;
-                    }
-                    $result = $this->conn->transaction($write);
-                }
+                // delivery's insert. The whole transaction runs again, so both
+                // idempotency checks do; a lock wait timeout is not retried (#34).
+                $result = Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.
