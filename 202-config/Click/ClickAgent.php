@@ -57,11 +57,19 @@ final readonly class ClickAgent
      *
      * @param array<string, mixed> $deviceInfo PLATFORMS::get_device_info()'s, whose 'assistant' is the
      *                                         verdict already read for the agents AssistantSources::SOURCES names
+     * @param array<string, mixed>|null $server the visit's own $_SERVER, address and time, for a click an edge
+     *                                          sent (Prosper202\Edge\EdgeVisitReader); null for this request's
      */
-    public static function forRequest(\mysqli $db, ?string $userAgent, array $deviceInfo): ?self
-    {
+    public static function forRequest(
+        \mysqli $db,
+        ?string $userAgent,
+        array $deviceInfo,
+        ?array $server = null,
+        ?string $address = null,
+        ?int $at = null
+    ): ?self {
         try {
-            $id = self::identify((string) $userAgent, $_SERVER);
+            $id = self::identify((string) $userAgent, $server ?? $_SERVER);
             if ($id === null) {
                 return null;
             }
@@ -75,8 +83,8 @@ final readonly class ClickAgent
                 : AssistantClaim::fromList(
                     $db,
                     $list,
-                    \Prosper202\Http\VisitorIp::fromServer($_SERVER),
-                    time()
+                    $address ?? \Prosper202\Http\VisitorIp::fromServer($_SERVER),
+                    $at ?? time()
                 );
 
             return new self($id, $verdict === AssistantClaim::VERIFIED);

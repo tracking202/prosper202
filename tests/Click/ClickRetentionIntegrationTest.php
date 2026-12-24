@@ -61,6 +61,7 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_click_request_flags' => 'entry = 1, recorded_at = {t}',
         '202_click_agents' => 'agent_id = 10, proof = 1',
         '202_click_latest_visits' => 'click_time = {t}',
+        '202_edge_clicks' => "kind = 0, fingerprint = REPEAT('f', 32), click_time = {t}, stored_at = {t}",
     ];
 
     /** Rows in tables ClickRetention keeps, naming a click it deletes. */

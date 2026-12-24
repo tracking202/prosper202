@@ -670,6 +670,20 @@ function p202UncaughtAt(\Throwable $e): string
 }
 
 /**
+ * The statement that sets the SQL mode clicks are written under, whichever
+ * door they come in by (connect2.php, and an edge's batches): a value one
+ * mode cuts and the other refuses would be two answers for a click. Strict
+ * when P202_SQL_STRICT is defined and truthy in config; permissive by
+ * default, for existing installs.
+ */
+function p202ClickSqlMode(): string
+{
+    return defined('P202_SQL_STRICT') && P202_SQL_STRICT
+        ? "SET session sql_mode= 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'"
+        : "SET session sql_mode= ''";
+}
+
+/**
  * What an uncaught throwable leaves in the log, from either bootstrap's
  * handler: each throwable of the chain by its class, its message and where it
  * was thrown, and the frames it passed through without their arguments (a

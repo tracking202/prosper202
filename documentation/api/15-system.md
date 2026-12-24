@@ -20,6 +20,8 @@ System health checks, diagnostics, and administration.
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/host-survey` | Admin + `access_to_settings` | Whether this install tells Tracking202 what it runs on, and the values |
+| `GET` | `/system/edge`, `/system/edge/refusals` | Admin + `access_to_settings` | An [edge](34-edge.md): its keys, what it has sent, the clicks refused |
+| `POST` `DELETE` | `/system/edge/key` | Admin + `access_to_settings` | Make or replace the edge's key; revoke every one |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
 | `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into each provider ([the list](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance)) |

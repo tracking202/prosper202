@@ -36,7 +36,8 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_payback_learning, 202_provider_payment_aliases, 202_provider_receipt_claims, 202_publisher_grants,'
             . ' 202_review_plan_checks, 202_review_plan_runs, 202_review_plans, 202_sign_in_page, 202_slack_notices,'
             . ' 202_offer_decisions, 202_offer_tests, 202_revenue_receipts, 202_click_agents, 202_host_survey,'
-            . ' 202_proposal_notices, 202_revenue_reference_repairs, 202_setup_checks',
+            . ' 202_proposal_notices, 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
+            . ' 202_edge_state, 202_edge_refusals',
         'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',
         'ALTER TABLE 202_conversion_logs DROP KEY provider_receipt, DROP COLUMN explicit_zero_payout, DROP COLUMN reversal_cap,'
@@ -46,6 +47,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         'ALTER TABLE 202_goal_events DROP COLUMN confirmed_by',
         'ALTER TABLE 202_goals DROP COLUMN every_campaign_since',
         'ALTER TABLE 202_held_payment_notifications DROP COLUMN uniquely_verified',
+        'ALTER TABLE 202_ipqs_progress DROP COLUMN late_from',
         'ALTER TABLE 202_ltv_webhooks DROP COLUMN previous_secret, DROP COLUMN previous_secret_expires_at',
         'ALTER TABLE 202_notification_pending DROP KEY user_receipt, DROP COLUMN acknowledgement_sequence,'
             . ' DROP COLUMN transport_lease_until, DROP COLUMN attempt_evidence',

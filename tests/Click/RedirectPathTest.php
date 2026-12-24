@@ -58,10 +58,10 @@ final class RedirectPathTest extends TestCase
         // Libraries by other people: the user agent parser and the GeoIP database's reader.
         'foreign tracking202/redirect/offrtr.php::{main}' => 1,
         'foreign tracking202/redirect/rtr.php::{main}' => 1,
-        'foreign 202-config/connect2.php::parseUserAgentInfo' => 1,
+        'foreign 202-config/functions-click-visitor.php::parseUserAgentInfo' => 1,
         'foreign 202-config/Click/ClickBotDetector.php::deviceFamily' => 1,
-        'foreign 202-config/connect2.php::getGeoData' => 1,
-        'foreign 202-config/connect2.php::getIspData' => 1,
+        'foreign 202-config/functions-click-visitor.php::getGeoData' => 1,
+        'foreign 202-config/functions-click-visitor.php::getIspData' => 1,
         'foreign 202-config/Http/EuropeanVisitor.php::forMany' => 1,
         // Lookups by a column no index serves: the whole table, when memcache does not have the answer.
         'unbounded 202-config/Rotator/RuleOrder.php::activeRules' => 1,
@@ -114,7 +114,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Click/Filter/ClickFilterDecision.php::decide' => [3, self::OWN],
         'calls a value 202-config/Click/MysqlClickRepository.php::recordClick' => [1, self::OWN],
         'calls a value 202-config/Click/MysqlClickRepository.php::recordExitLocked' => [1, self::OWN],
-        'calls a value 202-config/Click/MysqlClickRepository.php::recordReClick' => [1, self::OWN],
+        'calls a value 202-config/Click/MysqlClickRepository.php::recordReClick' => [2, self::OWN],
         'calls a value 202-config/Click/OpenAiBrowserRef.php::proof' => [1, self::OWN],
         'calls a value 202-config/Click/PageUpdate.php::clickScript' => [1, self::OWN],
         'calls a value 202-config/Click/PurLinkPageview.php::script' => [1, self::OWN],

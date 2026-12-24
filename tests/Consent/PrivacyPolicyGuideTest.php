@@ -85,6 +85,8 @@ final class PrivacyPolicyGuideTest extends TestCase
         '202_users_pref' => null,
         '202_inbound_log' => 'log of requests',
         '202_held_payment_notifications' => 'A payment notification',
+        '202_edge_state' => null,
+        '202_edge_refusals' => null, // an id no click has, and why; no address and no URL
         '202_provider_receipt_claims' => 'a hash of its receipt number',
         '202_shopify_pending_refunds' => null,
     ];

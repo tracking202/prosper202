@@ -15,6 +15,7 @@ use Prosper202\Database\Tables\CampaignTables;
 use Prosper202\Database\Tables\ClickTables;
 use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\Database\Tables\CoreTables;
+use Prosper202\Database\Tables\EdgeTables;
 use Prosper202\Database\Tables\GoalTables;
 use Prosper202\Database\Tables\IdentityTables;
 use Prosper202\Database\Tables\LtvTables;
@@ -183,6 +184,7 @@ final class PrereleaseRepair
             ...SecretTables::getDefinitions(),
             ...MiscTables::getDefinitions(),
             ...BenchmarkTables::getDefinitions(),
+            ...EdgeTables::getDefinitions(),
         ]);
     }
 

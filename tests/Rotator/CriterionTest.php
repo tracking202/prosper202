@@ -172,6 +172,7 @@ final class CriterionTest extends TestCase
         $expected = [
             'tracking202/redirect/rtr.php', 'tracking202/redirect/offrtr.php', 'tracking202/redirect/dl.php',
             'tracking202/static/record_simple.php', 'tracking202/static/record_adv.php',
+            '202-config/Edge/EdgeVisitReader.php',
         ];
         $found = [];
         $problems = [];

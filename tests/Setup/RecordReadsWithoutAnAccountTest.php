@@ -82,6 +82,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Click/MysqlClickRepository.php', // keepUnrecordedVerdict(): the one click it is given, by FirstVisit::of()
         '202-config/Conversion/ConversionLog.php',
         '202-config/Conversion/Ledger/LedgerReportSql.php',
+        '202-config/Conversion/Ledger/MysqlConversionLedger.php',
         '202-config/Conversion/Ledger/RevenueCurrencies.php',
         '202-config/Conversion/Ledger/RowCurrency.php',
         '202-config/Conversion/MysqlConversionRepository.php',

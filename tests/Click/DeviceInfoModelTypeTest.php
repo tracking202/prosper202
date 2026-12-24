@@ -16,7 +16,7 @@ use Tests\Support\DeviceRepositoryStandIn;
  * every tablet "K", and the model was found by its name alone, so every later
  * click took the type of the first: a tablet first made every Android phone
  * after it a Tablet in the reports. Runs the real PLATFORMS class extracted
- * from connect2.php, as DeviceInfoCarriesUaFamilyTest does.
+ * from functions-click-visitor.php, as DeviceInfoCarriesUaFamilyTest does.
  *
  * @runTestsInSeparateProcesses
  * @preserveGlobalState disabled
@@ -40,7 +40,7 @@ final class DeviceInfoModelTypeTest extends TestCase
         $root = dirname(__DIR__, 2);
         require_once $root . '/202-config/DeviceDetect.php';
         require_once __DIR__ . '/../Config/fixtures/lift-function.php';
-        eval('use UAParser\Parser; ' . lift_class($root . '/202-config/connect2.php', 'PLATFORMS'));
+        eval('use UAParser\Parser; ' . lift_class($root . '/202-config/functions-click-visitor.php', 'PLATFORMS'));
 
         self::$devices = new InMemoryDeviceRepository();
         self::$db = DeviceRepositoryStandIn::connectionFor(self::$devices);

@@ -6386,6 +6386,12 @@ class UPGRADE
                 \Prosper202\Database\Tables\RotatorTables::rotatorRulesCriteria(),
                 \Prosper202\Database\Tables\RotatorTables::rotatorRulesRedirects(),
                 \Prosper202\Database\Tables\GoalTables::goalEvents(),
+                \Prosper202\Database\Tables\EdgeTables::edgeKeys(),
+                \Prosper202\Database\Tables\EdgeTables::edgeClicks(),
+                \Prosper202\Database\Tables\EdgeTables::edgeState(),
+                \Prosper202\Database\Tables\EdgeTables::edgeRefusals(),
+                // late_from: the clicks an edge sent late, for fraud scoring.
+                \Prosper202\Database\Tables\UserTables::ipqsProgress(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // device_name, on the keys apps sign in for (AppSignIn).

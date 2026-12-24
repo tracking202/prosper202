@@ -110,6 +110,7 @@ final class ClickRetention
         '202_click_openai_refs',
         '202_click_request_flags',
         '202_click_agents',
+        '202_edge_clicks',
         '202_click_latest_visits',
         '202_clicks',
     ];
@@ -140,6 +141,8 @@ final class ClickRetention
         '202_users_pref' => 'user_delete_data_clickid is the scheduled deletion\'s marker (an earlier version\'s form)',
         '202_inbound_log' => 'the inbound log names the click a request asked for, which may never have existed; it is pruned to its own bound',
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
+        '202_edge_state' => 'the running count of the clicks an edge sent and their highest ids: what the install has recorded, whatever is deleted since',
+        '202_edge_refusals' => 'clicks an edge sent that were refused, so no click has the id; pruned to its own bound',
         '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
