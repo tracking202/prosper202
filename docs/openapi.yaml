@@ -3739,6 +3739,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - name: click_lead
           in: query
@@ -5571,6 +5573,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -5786,6 +5790,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6031,6 +6037,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6315,6 +6323,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6811,6 +6821,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7052,6 +7064,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - name: model
           in: query
@@ -7348,6 +7362,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7681,6 +7697,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7890,6 +7908,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8755,6 +8775,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8996,6 +9018,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -9468,6 +9492,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10022,6 +10048,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10427,7 +10455,12 @@ paths:
         a publisher link credited the click to (its user id and name; a click
         on no publisher link is in no row), `publisher_link` the tracking
         link such a click came on (its `t202id`; clicks credited before
-        1.9.80 stored it are in no row). Names of visitor-authored
+        1.9.80 stored it are in no row). `agent` is the AI agent the click
+        came from, `agent_kind` whether it acts for a person (`person`, id 1),
+        crawls (`crawler`, 2) or is `unknown` (3), and `agent_proof` whether
+        only the request says so (`declared`, 1) or its address is one the
+        operator publishes (`verified`, 2); a click from no agent, or recorded
+        before 1.9.82, is in no row of the three. Names of visitor-authored
         dimensions (keyword, city, region, isp, browser, platform, device,
         ip, referer, referer_url, c1-c4, utm_*) are sanitized on the way out.
 
@@ -10481,6 +10514,9 @@ paths:
               - rotator_rule
               - publisher
               - publisher_link
+              - agent
+              - agent_kind
+              - agent_proof
         - name: sort
           in: query
           description: Any metric a row carries; anything else is a 422 naming them.
@@ -10542,6 +10578,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10676,6 +10714,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10830,6 +10870,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11041,6 +11083,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11336,6 +11380,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11655,6 +11701,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -11725,6 +11773,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -11798,6 +11848,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -19036,6 +19088,8 @@ paths:
       - $ref: '#/components/parameters/filterIp'
       - $ref: '#/components/parameters/filterReferer'
       - $ref: '#/components/parameters/filterPublisherId'
+      - $ref: '#/components/parameters/filterAgentId'
+      - $ref: '#/components/parameters/filterAgentKind'
       - $ref: '#/components/parameters/filterClickId'
       responses:
         '200':
@@ -23621,6 +23675,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -23699,6 +23755,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -23784,6 +23842,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -25542,6 +25602,27 @@ components:
       schema:
         type: string
         pattern: '^(0|([1-9][0-9]*|none)(,([1-9][0-9]*|none))*)$'
+    filterAgentId:
+      name: agent_id
+      in: query
+      description: >-
+        Clicks from this AI agent (the `id` of a `breakdown=agent` row), or
+        `none` for the clicks from no AI agent. Several separated by commas
+        (`10,13`) select the clicks any of them selects, at most 100; 0 or
+        absent is no filter and stands alone.
+      schema:
+        type: string
+        pattern: '^(0|([1-9][0-9]*|none)(,([1-9][0-9]*|none))*)$'
+    filterAgentKind:
+      name: agent_kind
+      in: query
+      description: >-
+        Clicks from AI agents of this kind: `person` (it acts for a person),
+        `crawler` or `unknown`. Several separated by commas
+        (`person,unknown`) select the clicks any of them selects.
+      schema:
+        type: string
+        pattern: '^(person|crawler|unknown)(,(person|crawler|unknown))*$'
     filterClickId:
       name: click_id
       in: query
@@ -29115,6 +29196,32 @@ components:
           type: integer
           nullable: true
           description: The list entry of a `filter_list` click; null otherwise.
+        agent_id:
+          type: integer
+          nullable: true
+          description: >-
+            The AI agent the click came from (the `id` of a `breakdown=agent`
+            row); null for a click from none, and for every click recorded
+            before 1.9.82.
+        agent:
+          type: string
+          nullable: true
+          description: That agent's name, `Unknown agent` for one Prosper202 does not know.
+        agent_kind:
+          type: string
+          nullable: true
+          enum: [person, crawler, unknown, null]
+          description: >-
+            Whether the agent acts for a person or crawls on its own; `unknown`
+            for an agent Prosper202 does not know.
+        agent_proof:
+          type: string
+          nullable: true
+          enum: [declared, verified, null]
+          description: >-
+            `verified` when the click came from an address the agent's operator
+            publishes for it; `declared` when only the request says so, which
+            anyone's can.
         click_alp:
           type: integer
         click_time:

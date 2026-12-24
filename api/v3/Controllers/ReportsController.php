@@ -20,6 +20,7 @@ use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\VisitorEstimate;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Prosper202\Click\AgentCatalog;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
@@ -99,6 +100,11 @@ class ReportsController
      *    with the credit since 1.9.80. No join onto 202_trackers: the public
      *    id is not unique, and a link since removed still names its clicks.
      *    A credited click from before the id was stored is in no row.
+     *  - agent, agent_kind, agent_proof: the AI agent a click came from
+     *    (202_click_agents, Prosper202\Click\AgentCatalog): which one, whether
+     *    it acts for a person (1), crawls (2) or is unknown (3), and whether
+     *    only the request says so (1) or its address is one the operator
+     *    publishes (2). A click from no agent is in no row.
      */
     private const array BREAKDOWNS = [
         'campaign'     => ['table' => '202_aff_campaigns',      'id' => 'aff_campaign_id',  'name' => 'aff_campaign_name',  'de_id' => 'aff_campaign_id'],
@@ -196,7 +202,25 @@ class ReportsController
             'join' => 'INNER JOIN 202_clicks_publisher ref ON ref.click_id = de.click_id AND ref.tracker_id_public <> 0',
             'name_sql' => 'CAST(ref.tracker_id_public AS CHAR)',
         ],
+        'agent' => [
+            'table' => '202_click_agents', 'id' => 'agent_id', 'name' => 'agent_id', 'de_id' => 'click_id',
+            'join' => self::AGENT_JOIN,
+            'name_sql' => AgentCatalog::NAME_SQL,
+        ],
+        'agent_kind' => [
+            'table' => '202_click_agents', 'id' => 'kind_id', 'name' => 'kind_id', 'de_id' => 'click_id',
+            'join' => 'INNER JOIN (SELECT ref.click_id, ' . AgentCatalog::KIND_SQL . ' AS kind_id'
+                . ' FROM 202_click_agents ref) ref ON ref.click_id = de.click_id',
+            'name_sql' => "CASE ref.kind_id WHEN 1 THEN 'person' WHEN 2 THEN 'crawler' WHEN 3 THEN 'unknown' END",
+        ],
+        'agent_proof' => [
+            'table' => '202_click_agents', 'id' => 'proof', 'name' => 'proof', 'de_id' => 'click_id',
+            'join' => self::AGENT_JOIN,
+            'name_sql' => "CASE ref.proof WHEN 1 THEN 'declared' WHEN 2 THEN 'verified' END",
+        ],
     ];
+
+    private const string AGENT_JOIN = 'INNER JOIN 202_click_agents ref ON ref.click_id = de.click_id';
 
     /**
      * Breakdown dimensions whose `name` values are visitor-authored or

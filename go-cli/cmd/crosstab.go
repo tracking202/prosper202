@@ -27,6 +27,7 @@ var dimensionFilterParam = map[string]string{
 	"platform":     "platform_id",
 	"device_type":  "device_type",
 	"publisher":    "publisher_id",
+	"agent":        "agent_id",
 }
 
 // crosstabRowDimensions are the dimensions with an id filter, the only

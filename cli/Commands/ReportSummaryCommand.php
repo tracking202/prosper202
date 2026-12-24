@@ -13,7 +13,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 class ReportSummaryCommand extends BaseCommand
 {
     /** Filters shared by every report command, as the API names them (collectOptions() reads their options). */
-    public const array FILTER_PARAMS = ['period', 'time_from', 'time_to', 'aff_campaign_id', 'ppc_account_id', 'aff_network_id', 'ppc_network_id', 'landing_page_id', 'country_id'];
+    public const array FILTER_PARAMS = ['period', 'time_from', 'time_to', 'aff_campaign_id', 'ppc_account_id', 'aff_network_id', 'ppc_network_id', 'landing_page_id', 'country_id', 'agent_id', 'agent_kind'];
 
     protected static $defaultName = 'report:summary';
 
@@ -26,7 +26,9 @@ class ReportSummaryCommand extends BaseCommand
             ->addOption('time-from', null, InputOption::VALUE_REQUIRED, 'Start timestamp (unix)')
             ->addOption('time-to', null, InputOption::VALUE_REQUIRED, 'End timestamp (unix)')
             ->addOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED, 'Filter by campaign ID')
-            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID');
+            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID')
+            ->addOption('agent-id', null, InputOption::VALUE_REQUIRED, 'Filter by AI agent (the id of an agent breakdown row), or none for clicks from no AI agent')
+            ->addOption('agent-kind', null, InputOption::VALUE_REQUIRED, 'Filter by kind of AI agent: person (acting for a person), crawler, unknown; several separated by commas');
     }
 
     protected function handle(InputInterface $input, OutputInterface $output): int
