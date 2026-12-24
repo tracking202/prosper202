@@ -363,6 +363,10 @@ so `GET /conversions?match_method=same_ip` lists them.
   privacy setting holds back, one whose pixel request carries a
   `p202_consent` other than `1`, and one on a campaign whose
   `identity_signals` is `0`.
+- **Not from an address a visitor refused at.** When a click of the account's
+  from that address refused consent in the last 30 days, or was made in them
+  and refused, nothing is guessed for the address: the pixel may be that
+  visitor's, and it does not say so.
 - **Whose clicks.** The account whose campaign the pixel names: `px.php`'s
   `acip`, and `cid` on `gpx.php` and `upx.php` (the advanced pixel). A
   `gpx.php` or `upx.php` request with no `cid` (the simple pixel, and the

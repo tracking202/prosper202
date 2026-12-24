@@ -116,6 +116,13 @@ jobs:
       # drifted from composer.json would ship the old set with only a warning.
       - name: composer.lock matches composer.json
         run: composer validate --no-check-publish --no-check-all
+      # The tag build refuses a zip whose code names a class that is not in it.
+      # PHPStan is set not to report those, so without this a wrong import
+      # would first show when a release is tagged.
+      - name: Every class the shipped code names is in the release
+        run: |
+          composer install --no-dev --optimize-autoloader --no-interaction --no-progress --prefer-dist
+          php build/scripts/release-tree.php check-refs
 
       # Each pull request adds its changelog entries as a fragment under
       # changelogs.d/, folded into changelogs.txt and changelogs.json at

@@ -115,7 +115,7 @@ final class EventBridgeTest extends TestCase
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
         $read->whenQueryContainsReturnRows('FROM 202_users WHERE', [['install_hash' => 'hash-1234']]);
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5, 'status' => 'active']]);
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['click_id' => 77, 'payout' => 1.5]);
 
@@ -147,7 +147,7 @@ final class EventBridgeTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5, 'status' => 'active']]);
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['a' => 1], ['trace_id' => 'abc']);
 
@@ -245,7 +245,7 @@ final class EventBridgeTest extends TestCase
         $read->whenQueryContainsReturnRows('lpo_bridge_config', [
             ['lpo_bridge_config' => '{"webhook_id":3,"config":{"enabled_events":["engagement.recorded"]}}'],
         ]);
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 3]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 3, 'status' => 'active']]);
         $repo = new MysqlEngagementRepository(new Connection($write, $read));
         $eventId = $repo->recordEvent(7, 501, 'pricing_viewed', 'api', 88, 1700000000, 12.5);
 

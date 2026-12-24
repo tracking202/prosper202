@@ -34,8 +34,8 @@ import (
 // permission (access_to_settings; access_to_api_integrations for the
 // integrations). None of the writes can be staged: the server refuses
 // staged=1 on them, and the commands refuse --staged before any request
-// (CLAUDE.md #14). AutoCron and "update available" are not here: the page
-// reaches a remote Prosper202 service for both.
+// (CLAUDE.md #14). AutoCron is system_autocron.go; "update available" is not
+// here: the page asks a remote Prosper202 service for it.
 
 const (
 	systemSettingsNeeds     = "Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks)"

@@ -130,9 +130,19 @@ final class PageUpdate
     public function apply(string $proof, array $values, int $now, string $key): string
     {
         $claims = PurLinkProof::verify($proof, PurLinkProof::UPDATE, $now, $key);
-        if ($claims === null) {
-            return 'refused';
-        }
+
+        return $claims === null ? 'refused' : $this->write($claims, $values);
+    }
+
+    /**
+     * Change the click a verified proof names (AiStepAnswer verifies its own).
+     *
+     * @param array{click_id: int, landing_page_id: int, user_id: int, expires: int} $claims PurLinkProof::verify()'s
+     * @param array<string, string> $values the click's value it changes => its text
+     * @return 'updated'|'unchanged'|'refused'
+     */
+    public function write(array $claims, array $values): string
+    {
         $ids = $this->valueIds($values);
         if ($ids === []) {
             return 'unchanged';

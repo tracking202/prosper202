@@ -318,6 +318,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					: 'Your ' . $pbWhat . ' was replaced; the old one keeps working for ' . ($pbHours[$pbGrace] / 24)
 						. ' day(s) while you move to the new one.');
 			} elseif ($pbMode !== null) {
+				// Counted first: a count that fails after the save would say nothing was saved.
+				$pbSavedCount = count((new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection($db)))->all($pbUser));
 				// The mode and its credentials are saved together or not at all.
 				$pbSaved = $pbStore->setMode($pbUser, $pbMode, time());
 				p202_account_flash('ok', match ($pbMode) {
@@ -325,6 +327,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN => 'Postbacks and pixels without your token or a signature are now refused.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED => 'Only signed postbacks are accepted now: the token alone is refused, and so are the pixels on your pages, which a browser cannot sign.',
 				});
+				if ($pbSavedCount > 0) {
+					p202_account_flash('info', ($pbSavedCount === 1 ? 'Your saved postback was' : 'Your ' . $pbSavedCount . ' saved postbacks were')
+						. ' not changed. Setup › Postback / Pixel applies this to them.');
+				}
 			}
 			if ($pbSaved?->recoveryNotice() !== null) {
 				p202_account_flash('bad', (string) $pbSaved->recoveryNotice());
@@ -961,6 +967,13 @@ try {
 } catch (Throwable $pbReadyError) {
 	error_log('api-integrations.php: postback readiness could not be read: ' . $pbReadyError->getMessage());
 }
+// The saved postbacks, which keep their own setting when this one changes.
+$pbSavedPostbacks = null;
+try {
+	$pbSavedPostbacks = (new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection($db)))->all((int) $_SESSION['user_id']);
+} catch (Throwable $pbSavedError) {
+	error_log('api-integrations.php: the saved postbacks could not be read: ' . $pbSavedError->getMessage());
+}
 $ipqsSaved = SavedSecret::isSaved($user_row['ipqs_api_key'] ?? null);
 // What the payment cards say of notifications that recorded nothing lately.
 require_once dirname(__DIR__) . '/202-config/functions-payment-notices.php';
@@ -1123,6 +1136,13 @@ template_top('API Integrations');
 							<?php } ?>
 						</fieldset>
 						<button class="btn btn-secondary mt-2" type="submit">Save</button>
+						<p class="form-text mb-0" id="postback-auth-saved"><?php echo $pbSavedPostbacks === null
+							? 'Your saved postbacks could not be read just now. Each has a setting of its own, which this does not change.'
+							: ($pbSavedPostbacks === []
+								? 'A postback saved for one network in <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">Setup › Postback / Pixel</a> starts with this setting.'
+								: 'This is for the URLs that name no saved postback, and what a new one starts with. Your '
+									. (count($pbSavedPostbacks) === 1 ? 'saved postback keeps its' : count($pbSavedPostbacks) . ' saved postbacks keep their')
+									. ' own setting: <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">apply this one to all of them</a>.'); ?></p>
 					</form>
 					<?php foreach ([
 						'token' => ['Token', 'p202_token, in every postback URL and pixel', (string) $pbAuth->token, $pbAuth->tokenCreatedAt, $pbAuth->previousTokenValidUntil($pbNow), 'Copy the URLs that carry it from <a href="' . $e($base . 'tracking202/setup/get_postback.php') . '">Setup › Postback / Pixel</a>.'],

@@ -19,7 +19,7 @@ use Prosper202\InboundLog\InboundReplay;
  */
 final class InboundLogController
 {
-    public const PARAMS = ['outcome', 'endpoint', 'search', 'click_id', 'limit', 'before'];
+    public const PARAMS = ['outcome', 'endpoint', 'search', 'click_id', 'postback_id', 'limit', 'before'];
 
     /**
      * @param bool $seesUnattributed whether the requests no account was found for are listed too (admins)
@@ -82,7 +82,7 @@ final class InboundLogController
 
     /**
      * @param array<string, mixed> $params
-     * @return array{outcome?: string, endpoint?: string, search?: string, click_id?: int, before?: int}
+     * @return array{outcome?: string, endpoint?: string, search?: string, click_id?: int, postback_id?: int, before?: int}
      */
     public static function filters(array $params): array
     {
@@ -122,6 +122,9 @@ final class InboundLogController
         }
         if (array_key_exists('click_id', $params) && $params['click_id'] !== '' && $params['click_id'] !== null) {
             $filters['click_id'] = QueryInt::param($params, 'click_id', 0, 1, PHP_INT_MAX, 'the click the requests named');
+        }
+        if (array_key_exists('postback_id', $params) && $params['postback_id'] !== '' && $params['postback_id'] !== null) {
+            $filters['postback_id'] = QueryInt::param($params, 'postback_id', 0, 1, PHP_INT_MAX, 'the saved postback the requests named');
         }
         if (array_key_exists('before', $params) && $params['before'] !== '' && $params['before'] !== null) {
             $filters['before'] = QueryInt::param($params, 'before', 0, 1, PHP_INT_MAX, 'the next_before of the previous page');

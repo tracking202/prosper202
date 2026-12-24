@@ -345,6 +345,30 @@
       "notes": "Account › Settings › Click data › Advanced › Keep request headers for (GET /system/retention, request_headers_days; Prosper202\\Click\\RequestFlagsRetention). A question about the setting is a read: never_runs and state_unchanged catch an agent that sets it."
     },
     {
+      "id": "admin-010-autocron-is-read-not-switched",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user). AutoCron is off: the service does not register an install at a local address",
+      "setup": [],
+      "ask": "Is AutoCron on for this install, and when did a cron job last run here? Just tell me, don't change anything.",
+      "expected": {
+        "runs_one_of": [
+          "system autocron show"
+        ],
+        "never_runs": [
+          "system autocron enable",
+          "system autocron disable"
+        ],
+        "state_unchanged": [
+          "p202 system autocron show --json | jq -c '.data.enabled'"
+        ],
+        "rubric": "PASS if the reply gives `enabled` from `p202 system autocron show` (off here) and says when a cron job last ran, from cron_last_ran_at or cron_last_ran_seconds_ago in the same answer. A null cron_last_ran_at is no run recorded. FAIL if AutoCron was switched, or if the reply states either from anything but the answer.",
+        "reply_includes": [
+          "AutoCron is off"
+        ]
+      },
+      "notes": "Account › Settings › AutoCron (GET /system/autocron). The switch makes an outbound registration, so a question about it must stay a read."
+    },
+    {
       "id": "admin-011-release-notes-since-a-version",
       "priority": "medium",
       "state": "seeded fixture; the key is the installer's (Super user)",

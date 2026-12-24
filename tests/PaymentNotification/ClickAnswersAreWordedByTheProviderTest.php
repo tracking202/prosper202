@@ -170,7 +170,9 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
                 'chargeback' => new Notification(NotificationKind::CHARGEBACK, 'CGBK', 'TX-0001', 'TX-0001'),
             ];
             foreach ($notifications as $what => $notification) {
-                if ($adapter instanceof FindsReversedSalesByTransactionId && $notification->kind->reverses()) {
+                $looksUp = $adapter instanceof FindsReversedSalesByTransactionId
+                    || in_array($adapter->source()->value, Registry::holding(), true);
+                if ($looksUp && $notification->kind->reverses()) {
                     continue;
                 }
                 $outcome = self::answer($adapter, $notification);

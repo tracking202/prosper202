@@ -113,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !array_key_exists('inbound_id', $_P
 $flash = $_SESSION['p202_inbound_log_flash'] ?? null;
 unset($_SESSION['p202_inbound_log_flash']);
 
-$params = array_intersect_key($_GET, array_flip(['outcome', 'endpoint', 'search', 'click_id', 'before']));
+$params = array_intersect_key($_GET, array_flip(['outcome', 'endpoint', 'search', 'click_id', 'postback_id', 'before']));
 $params = array_filter($params, static fn (mixed $v): bool => is_string($v) && $v !== '');
 $rows = [];
 $errors = [];
@@ -233,6 +233,11 @@ echo p202_setup_error_flashes($errors, ['outcome', 'endpoint', 'search', 'before
 if (isset($filters['click_id'])) {
     echo '<div class="alert alert-info p202-flash" role="status"><i class="bi bi-info-circle"></i><div class="p202-flash__body">'
         . p202_setup_e('Showing the requests for click ' . $filters['click_id'] . '.')
+        . ' <a class="alert-link" href="' . p202_setup_e($self) . '">Show every request</a></div></div>';
+}
+if (isset($filters['postback_id'])) {
+    echo '<div class="alert alert-info p202-flash" role="status"><i class="bi bi-info-circle"></i><div class="p202-flash__body">'
+        . p202_setup_e('Showing the requests that named ' . ($rows === [] ? 'saved postback ' . $filters['postback_id'] : (string) $rows[0]['postback']['name']) . '.')
         . ' <a class="alert-link" href="' . p202_setup_e($self) . '">Show every request</a></div></div>';
 }
 if (is_array($flash) && is_string($flash[0] ?? null) && is_string($flash[1] ?? null)) {
@@ -388,7 +393,10 @@ if ($seesUnattributed) {
                     ?>
                     <tr class="<?php echo $row['accepted'] ? '' : 'table-warning'; ?>">
                         <td><?php echo p202_setup_e($when((int) $row['received_at'])); ?></td>
-                        <td><?php echo p202_setup_e($endpointLabels[$row['endpoint']] ?? $row['endpoint']); ?><?php echo $row['user_id'] === null ? ' <span class="text-body-secondary">(account —)</span>' : ''; ?></td>
+                        <td><?php echo p202_setup_e($endpointLabels[$row['endpoint']] ?? $row['endpoint']); ?><?php echo $row['user_id'] === null ? ' <span class="text-body-secondary">(account —)</span>' : ''; ?>
+                            <?php if ($row['postback'] !== null) { ?><div class="form-text" data-inbound-postback="<?php echo (int) $row['postback']['postback_id']; ?>"><?php
+                                echo $row['postback']['postback_id'] === null ? 'on a saved postback that is not yours'
+                                    : p202_setup_e('on ' . $row['postback']['name'] . ($row['postback']['deleted'] ? ' (deleted)' : '')); ?></div><?php } ?></td>
                         <td class="num"><?php echo (int) $row['http_status']; ?></td>
                         <td><?php echo p202_setup_e(str_replace('_', ' ', (string) $row['outcome'])); ?>
                             <?php if ($row['auth'] !== null) { ?><div class="form-text"><?php echo p202_setup_e($carried[$row['auth']] ?? $row['auth']); ?></div><?php } ?></td>

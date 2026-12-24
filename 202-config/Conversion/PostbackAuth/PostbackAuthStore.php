@@ -6,7 +6,6 @@ namespace Prosper202\Conversion\PostbackAuth;
 
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
-use Prosper202\InboundLog\InboundLog;
 use Prosper202\OfflineConversion\StoredRow;
 
 /**
@@ -106,6 +105,18 @@ final class PostbackAuthStore
         if ($row === null) {
             return PostbackAuthSettings::none();
         }
+
+        return PostbackAuthSettings::modeOnly(self::modeOf($userId, $row), self::switchOf($row), self::checkedOf($row));
+    }
+
+    /**
+     * requirement() under the account's row lock, held to the end of the
+     * caller's transaction (the row is made when missing): what a saved
+     * postback takes its mode from. No due switch is looked at.
+     */
+    public function lockedRequirement(int $userId, int $now): PostbackAuthSettings
+    {
+        $row = $this->lockRow($userId, $now);
 
         return PostbackAuthSettings::modeOnly(self::modeOf($userId, $row), self::switchOf($row), self::checkedOf($row));
     }
@@ -426,32 +437,15 @@ final class PostbackAuthStore
         return $this->row($userId, true);
     }
 
-    /**
-     * Hold when the account's Inbound Log lacks full coverage since $since
-     * or a postback or pixel in that window lacked verified credentials.
-     * The log stores an empty classification when verification could not be
-     * completed. Like missing rows, that cannot show the sender is ready.
-     */
+    /** Whether the switch must wait for the account's own URLs (PostbackSwitchEvidence). */
     private function shouldHoldSwitch(int $userId, int $since, int $now): bool
     {
         $start = $this->conn->prepareWrite('SELECT switch_evidence_from FROM `' . TableRegistry::POSTBACK_AUTH
             . '` WHERE user_id = ? LOCK IN SHARE MODE');
         $this->conn->bind($start, 'i', [$userId]);
-        $evidenceFrom = StoredRow::nullableInt($this->conn->fetchOne($start) ?? [], 'switch_evidence_from');
-        if ($evidenceFrom === null) {
-            return true;
-        }
-        $stmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND received_at <= ?"
-            . " AND auth NOT IN ('token', 'signed')"
-            . " AND endpoint IN ('" . implode("', '", InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1 LOCK IN SHARE MODE"
-        );
-        $this->conn->bind($stmt, 'iii', [$userId, $since, $now]);
-        if ($this->conn->fetchOne($stmt) !== null) {
-            return true;
-        }
 
-        return !InboundLog::completeForAuthSwitch($this->conn, $userId, $since, $now, $evidenceFrom);
+        return PostbackSwitchEvidence::mustHold($this->conn, $userId, null, $since, $now,
+            StoredRow::nullableInt($this->conn->fetchOne($start) ?? [], 'switch_evidence_from'));
     }
 
     /** @param array<string, mixed> $row */
