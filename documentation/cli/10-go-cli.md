@@ -119,14 +119,15 @@ mentions") and makes the match weaker.
 The action asked for is checked after the ranking. For a request that adds or turns
 on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
 commands that take something away move down; so does a command the request says not to
-use ("don't", "shouldn't", "nobody can", "before I apply it"). A command that takes
-something away, or replaces something for good (a token rotation, a customer merge,
-`change apply`), is a confident answer only to one plain order ("delete tracker 9",
-"how do I revoke an API key"). A question ("should I delete it"), a part of a thing
-("remove tracker cost", "remove the payout from campaign 4") or two tasks at once ("add an API key and
-revoke the old one") get candidates and no confident answer: ask for each on its own.
-The name of a thing alone ("campaign") finds its list. All this reads words, not
-meaning, so check a command with `--help` before a script runs it.
+use ("don't", "shouldn't", "nobody can", "before I apply it"). Before a command that
+takes something away, or replaces something for good (a token rotation, a customer
+merge, `change apply`), is a confident answer, search looks for one plain order
+("delete tracker 9", "how do I revoke an API key"). A question ("should I delete
+it"), a part of a thing ("remove tracker cost", "remove the payout from campaign 4")
+or two tasks at once ("add an API key and revoke the old one") get candidates and no
+confident answer: ask for each on its own. The name of a thing alone ("campaign")
+finds its list. All this reads words, not meaning, and can misread a request, so check
+a command with `--help` before a script runs it.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No

@@ -359,8 +359,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	request := requestWords(query)
 	said := statedActions(request)
 	keepActionInCharge(ranked, said)
-	parts := partWords(tree)
-	liftNamedThing(ranked, request, said, parts)
+	known := thingWordsOf(tree)
+	liftNamedThing(ranked, request, said, known)
 	// "Campaign 7" is one campaign, not the Campaigns page.
 	if !containsString(asked, numberWord) {
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(ranked, terms)
@@ -375,7 +375,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		answer.share = likelihoodShare(ranked)
 		first := ranked[0].command
 		answer.GoodMatch = said.asksFor(first) && (answer.named || ranked[0].score >= goodScore &&
-			(!replacesOrTakesAway(first) || namesTheThing(first, request, said.plain, parts)) &&
+			(!replacesOrTakesAway(first) || namesTheThing(first, request, said.plain, known)) &&
 			!onlyNamesAThing(first, terms))
 	}
 	// "No command does this" is a refusal, so it answers only a query that
@@ -499,7 +499,7 @@ func putListFirst(ranked []tableScore, terms []string) bool {
 			continue
 		}
 		words := strings.Fields(group)
-		own, last := termSetOf(searchTokens(group)), searchTokens(words[len(words)-1])
+		own, last := termSetOf(searchTokens(group+" "+thingNames[group])), searchTokens(words[len(words)-1])
 		whole := true
 		for _, w := range last {
 			whole = whole && set[w]
@@ -601,10 +601,10 @@ var searchCmd = &cobra.Command{
 		"\"who are my best customers\" finds ltv customers. No server is contacted and\n" +
 		"nothing you type is kept.\n\n" +
 		"The action you ask for counts: a request that adds a thing, or says not to do\n" +
-		"something, moves the commands that do the opposite down, and a command that\n" +
-		"deletes, stops or replaces something is a confident answer only to one plain\n" +
-		"order for that (\"delete tracker 9\", not \"should I delete it\" or \"delete the\n" +
-		"tracker's cost\").\n\n" +
+		"something, moves the commands that do the opposite down, and before a command\n" +
+		"that deletes, stops or replaces something is a confident answer, search looks for\n" +
+		"one plain order for that (\"delete tracker 9\", not \"should I delete it\" or\n" +
+		"\"delete the tracker's cost\"). It reads words, not meaning, and can misread one.\n\n" +
 		"good_match says whether the first is a confident answer; a table says so above the\n" +
 		"list when it is not. Words no command knows are listed above the results\n" +
 		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +

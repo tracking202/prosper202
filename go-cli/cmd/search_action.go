@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -140,8 +141,9 @@ func requestWords(query string) []string {
 			out = append(out, words...)
 		}
 	}
+	query = strings.NewReplacer("&", " and ", " + ", " and ").Replace(query)
 	for i, r := range query {
-		if !strings.ContainsRune(",;:.!?\u2013\u2014\n", r) {
+		if !strings.ContainsRune(",;:.!?()\u2013\u2014\n", r) {
 			continue
 		}
 		after := i + utf8.RuneLen(r)
@@ -215,6 +217,8 @@ func negates(tokens []string, j int) bool {
 		return next == "than" || next == "of"
 	case tokens[j] == "no" && j == 0: // "no, delete it" is not "no need to"
 		return next == "need" || next == "one"
+	case tokens[j] == "hold": // "hold off on applying it"
+		return next == "off"
 	case tokens[j] == "from": // "stop them from deleting it"
 		return next == "being" || strings.HasSuffix(next, "ing") && actionAt(tokens, j+1) != actionUnknown
 	}
@@ -232,12 +236,15 @@ func tellsNotTo(tokens []string, j int) bool {
 		before = tokens[j-1]
 	}
 	switch tokens[j] {
-	case "don", "dont", "shouldn", "shouldnt", "mustn", "mustnt", "never", "avoid", "before", "without", "nobody", "noone", "refuse", "refusing":
+	case "don", "dont", "shouldn", "shouldnt", "mustn", "mustnt", "never", "avoid", "before", "without", "nobody", "noone", "refuse", "refusing", "hold":
 		return true
 	case "no": // "no one can", "no need to"
 		return true
 	case "not":
-		return before == "do" || before == "to" || before == "should" || before == "must" || before == "please"
+		if j > 1 && tokens[j-2] == "let" { // "let's not"
+			return true
+		}
+		return before == "lets" || before == "do" || before == "to" || before == "should" || before == "must" || before == "please"
 	}
 	return false
 }
@@ -464,7 +471,7 @@ func deletes(path string) bool {
 
 func takesAway(path string) bool {
 	if path == "p202 agent-guard reset" {
-		return false // it lifts the kill switch
+		return false // it lifts the kill switch, and is asked for in its own words
 	}
 	return deletes(path) || stopVerbs[commandVerbs(path)[0]]
 }
@@ -495,6 +502,8 @@ var askedInOwnWords = func() map[string]string {
 		"close settle":                                               "conversion shopify-refunds close",
 		"discard reject cancel undo delete remove trash":             "change discard",
 		"kill turnon":                                                "agent-guard kill",
+		"off reset disable deactivate lift release clear stop":       "agent-guard reset",
+		"replace rewrite swap change update edit switch undo revert": "campaign replace-url",
 		"set change keep delete purge limit extend shorten schedule": "system retention set",
 	} {
 		for _, p := range strings.Split(paths, "|") {
@@ -570,7 +579,7 @@ func (r statedRequest) asksFor(path string) bool {
 		return r.mentions(path) && r.plain != "" && sharesWord(words, " "+r.plain+" ")
 	}
 	if !takesAway(path) {
-		return r.opens != actionDelete || !writes(path) // "delete the product's price" is no update
+		return r.opens != actionDelete // "delete the error log" is not to read it
 	}
 	if !deletes(path) {
 		return takesAwayWord(r.plain)
@@ -584,9 +593,9 @@ var thingNames = map[string]string{
 	"ppc-network": "traffic source", "ppc-account": "ad account", "aff-network": "category affiliate network",
 	"campaign": "offer", "landing-page": "lander lp page", "rotator": "redirector redirect", "tracker": "tracking link",
 	"text-ad": "ad", "click": "traffic visit", "conversion": "sale lead", "user": "member teammate", "user apikey": "api key",
-	"change": "staged pending proposal proposed agent edit update", "agent-guard": "kill switch agent", "maxx experiment": "test", "maxx site": "ingest key",
+	"change": "staged pending proposal proposed agent edit update", "agent-guard": "kill switch", "maxx experiment": "test", "maxx site": "ingest key", "app integrity credential": "service account",
 	"ad-connection": "openai chatgpt ads", "ad-campaign": "chatgpt ad", "conversion shopify-refunds": "shopify refund",
-	"ltv fields": "custom field customer", "ltv offer-pools": "offer pool", "ltv integrations": "stripe paddle", "mcp": "claude cursor codex prosper202 connector",
+	"ltv fields": "custom field customer", "ltv offer-pools": "offer pool", "ltv integrations": "stripe paddle", "mcp": "claude cursor codex desktop prosper202 connector",
 	"system retention": "click data", "app": "mobile", "click-filter list": "ip address filter", "spend sync": "hourly pull chatgpt account",
 	"config": "server default", "forecast-event": "event",
 }
@@ -599,11 +608,20 @@ var aside = wordSet("old new test duplicate unused wrong bad extra whole entire 
 // the commands and flags.
 var otherParts = wordSet("session log report history price phone note token secret key copy stat headline subscription delivery upload limit cost order service link expiry expiration restriction permission icon scope label name title description url value amount statu setting")
 
-// partWords are the words commands and flags use: in "delete the campaign's
-// cost" and "remove tracker cost", cost is one, and tracker delete is no
-// answer.
-func partWords(tree commandTree) map[string]bool {
-	out := map[string]bool{}
+// thingWords tell the thing a request names from a part of it.
+type thingWords struct {
+	// parts are the words commands and flags use: in "remove tracker cost",
+	// cost is one, and tracker delete is no answer.
+	parts map[string]bool
+	// summary is what each command that takes away or replaces says of
+	// itself, up to its first aside.
+	summary map[string]map[string]bool
+}
+
+var summaryEnds = regexp.MustCompile(`[(:;,]| and | with `)
+
+func thingWordsOf(tree commandTree) thingWords {
+	out, summary := map[string]bool{}, map[string]map[string]bool{}
 	add := func(text string) {
 		for _, w := range searchTokens(text) {
 			out[w] = true
@@ -612,6 +630,9 @@ func partWords(tree commandTree) map[string]bool {
 	for i := range tree.Commands {
 		c := &tree.Commands[i]
 		add(strings.TrimPrefix(c.Path, "p202 "))
+		if replacesOrTakesAway(c.Path) {
+			summary[c.Path] = termSetOf(searchTokens(summaryEnds.Split(c.Short, 2)[0]))
+		}
 		for _, f := range c.Flags {
 			add(f.Name)
 		}
@@ -619,14 +640,45 @@ func partWords(tree commandTree) map[string]bool {
 	for w := range otherParts {
 		out[w] = true
 	}
-	return out
+	return thingWords{parts: out, summary: summary}
+}
+
+// joinsTwoThings reports whether "and" stands between two different things
+// the command's name speaks of: "delete the api key and the user".
+func joinsTwoThings(tokens []string, own, summary map[string]bool) bool {
+	before, side := map[string]bool{}, map[string]bool{}
+	differ := func() bool {
+		if len(before) == 0 || len(side) == 0 {
+			return false
+		}
+		for w := range side {
+			if !before[w] {
+				return true
+			}
+		}
+		return len(side) < len(before)
+	}
+	for _, t := range tokens {
+		switch {
+		case t == "and" || t == "then" || t == clauseBreak:
+			if differ() {
+				return true
+			}
+			if len(side) > 0 {
+				before, side = side, map[string]bool{}
+			}
+		case (own[t] || summary[t]) && actionWords[baseOf(t)] == actionUnknown:
+			side[t] = true
+		}
+	}
+	return differ()
 }
 
 // namesTheThing reports whether the request names what the command acts on,
 // and no part of it or other thing: "remove tracker cost" does not ask for
 // tracker delete. A plain noun right after the thing is a part of it, known
 // or not ("api key expiry"); a word search has never met may be its name.
-func namesTheThing(path string, tokens []string, verb string, parts map[string]bool) bool {
+func namesTheThing(path string, tokens []string, verb string, known thingWords) bool {
 	words := strings.Fields(path)[1:]
 	group := strings.Join(words[:len(words)-1], " ")
 	if group == "" {
@@ -640,9 +692,15 @@ func namesTheThing(path string, tokens []string, verb string, parts map[string]b
 	for _, w := range commandVerbs(path)[1:] { // rule-delete, reset-subids
 		thing[stemWord(w)] = true
 	}
+	if joinsTwoThings(tokens, own, known.summary[path]) {
+		return false
+	}
+	if group == "click-filter list" && strings.Contains(strings.Join(tokens, " "), "from the click") && !containsString(tokens, "filter") {
+		return false // off the click, not off the filter
+	}
 	named, after := false, false // after: right behind the thing
 	for _, t := range tokens {
-		if t == "called" || t == "named" || t == "titled" {
+		if named && (t == "called" || t == "named" || t == "titled") {
 			break
 		}
 		behind := after
@@ -650,8 +708,9 @@ func namesTheThing(path string, tokens []string, verb string, parts map[string]b
 		named = named || thing[t]
 		switch base := baseOf(t); {
 		case own[t], searchStopwordSet[t], courtesies[t], beforeAPlainOrder[t], aside[t], isNumber(t), t == clauseBreak, len(t) < 2:
-		case sureVerbs[base], base == verb, actionWords[base] == actionDelete, actionWords[base] == actionStop:
-		case parts[t], behind && loadedSearchIndex().has(t):
+		case sureVerbs[base], base == verb, sharesWord(askedInOwnWords[path], " "+base+" "), actionWords[base] == actionDelete, actionWords[base] == actionStop:
+		case known.summary[path][t] && !otherParts[t]:
+		case known.parts[t], behind && loadedSearchIndex().has(t):
 			return false
 		}
 	}
@@ -666,13 +725,13 @@ func replacesOrTakesAway(path string) bool {
 
 // liftNamedThing moves first the command that takes away or replaces exactly
 // what the request names, when the first one does so to another thing.
-func liftNamedThing(ranked []tableScore, tokens []string, said statedRequest, parts map[string]bool) {
-	if len(ranked) == 0 || !replacesOrTakesAway(ranked[0].command) || namesTheThing(ranked[0].command, tokens, said.plain, parts) {
+func liftNamedThing(ranked []tableScore, tokens []string, said statedRequest, known thingWords) {
+	if len(ranked) == 0 || !replacesOrTakesAway(ranked[0].command) || namesTheThing(ranked[0].command, tokens, said.plain, known) {
 		return
 	}
 	for i := 1; i < min(actionDepth, len(ranked)); i++ {
 		p := ranked[i].command
-		if replacesOrTakesAway(p) && said.mentions(p) && !said.rulesOut(p) && namesTheThing(p, tokens, said.plain, parts) {
+		if replacesOrTakesAway(p) && said.mentions(p) && !said.rulesOut(p) && namesTheThing(p, tokens, said.plain, known) {
 			moveFirst(ranked, i)
 			return
 		}

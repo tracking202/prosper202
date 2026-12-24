@@ -371,7 +371,7 @@ func TestSearchIsSureOfADeleteOnlyForAPlainOrder(t *testing.T) {
 		}
 	}
 	tree, sure := buildCommandTree(rootCmd), 0
-	parts := partWords(tree)
+	known := thingWordsOf(tree)
 	things := takeAwayThings(t)
 	// A part of a thing: no command that takes the whole thing away.
 	for c, thing := range things {
@@ -386,13 +386,13 @@ func TestSearchIsSureOfADeleteOnlyForAPlainOrder(t *testing.T) {
 		}
 	}
 	for q, c := range map[string]string{"remove tracker cost": "p202 tracker delete", "delete user session": "p202 user delete", "rotate secret": "p202 user identity-key rotate"} {
-		if namesTheThing(c, requestWords(q), "remove", parts) {
+		if namesTheThing(c, requestWords(q), "remove", known) {
 			t.Errorf("%q names what %s acts on", q, c)
 		}
 	}
 	for q, c := range map[string]string{"delete campaign 4": "p202 campaign delete", "remove the traffic source facebook": "p202 ppc-network delete",
 		"revoke the api key": "p202 user apikey delete", "delete the old text ad": "p202 text-ad delete", "delete the user bjorn": "p202 user delete"} {
-		if !namesTheThing(c, requestWords(q), "delete", parts) {
+		if !namesTheThing(c, requestWords(q), "delete", known) {
 			t.Errorf("%q does not name what %s acts on", q, c)
 		}
 	}
@@ -552,7 +552,8 @@ func TestSearchReadsADontOfAnyCommand(t *testing.T) {
 func TestSearchAnswersABareNameWithItsList(t *testing.T) {
 	tree := buildCommandTree(rootCmd)
 	for q, want := range map[string]string{"campaign": "p202 campaign list", "trackers": "p202 tracker list", "experiments": "p202 maxx experiment list",
-		"attribution model": "p202 attribution model list", "integration": "p202 ltv integrations list"} {
+		"attribution model": "p202 attribution model list", "integration": "p202 ltv integrations list",
+		"destination": "p202 destination list", "custom fields": "p202 ltv fields list", "staged changes": "p202 change list"} {
 		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%q: sure %v, %+v, want %s", q, a.GoodMatch, a.Results, want)
 		}
@@ -572,13 +573,20 @@ func TestSearchActionRules(t *testing.T) {
 		{"don't edit campaign 4", "p202 campaign clone"},               // no change is asked for at all
 		{"delete the product's price", "p202 ltv product update"},      // an update is no delete
 		{"delete the footnotes of campaign 4", "p202 campaign delete"}, // a part, by "of"
+		{"delete the error log", "p202 system errors"},                 // to read it
+		{"is the kill switch off", "p202 agent-guard reset"},
+		{"the kill switch was turned off", "p202 agent-guard reset"},
+		{"should we turn off the agent kill switch", "p202 agent-guard reset"},
+		{"should I replace the offer urls in bulk", "p202 campaign replace-url"},
+		{"let's not publish the experiment yet", "p202 maxx experiment publish"},
+		{"hold off on applying the staged change", "p202 change apply"},
 	} {
 		if statedActions(requestWords(c.query)).asksFor(c.command) {
 			t.Errorf("%q asks for %s", c.query, c.command)
 		}
 	}
-	parts := partWords(buildCommandTree(rootCmd))
-	if parts["photo"] || !loadedSearchIndex().has("photo") {
+	known := thingWordsOf(buildCommandTree(rootCmd))
+	if known.parts["photo"] || !loadedSearchIndex().has("photo") {
 		t.Fatal("photo must be a word people use and no command does")
 	}
 	for query, want := range map[string]bool{
@@ -588,15 +596,53 @@ func TestSearchActionRules(t *testing.T) {
 		"delete the campaign's payout": false,
 		"delete it":                    false,
 	} {
-		if got := namesTheThing("p202 campaign delete", requestWords(query), "delete", parts); got != want {
+		if got := namesTheThing("p202 campaign delete", requestWords(query), "delete", known); got != want {
 			t.Errorf("%q names the campaign: %v, want %v", query, got, want)
+		}
+	}
+	for _, c := range []struct {
+		query, command string
+		want           bool
+	}{
+		{"delete the api key and the user", "p202 user apikey delete", false},
+		{"delete user 5 (and revoke the key)", "p202 user apikey delete", false},
+		{"delete the user's api key", "p202 user apikey delete", true},
+		{"delete rotator 2 & its rules", "p202 rotator rule-delete", false},
+		{"delete the variable from the traffic source and then the source", "p202 ppc-network variable delete", false},
+		{"find and delete tracker 9", "p202 tracker delete", true},
+		{"delete trackers 3 and 4", "p202 tracker delete", true},
+		{"remove the ip address from the click 9912", "p202 click-filter list remove", false},
+		{"remove the ip address from the click filter", "p202 click-filter list remove", true},
+		{"undo revenue upload 6", "p202 conversion undo-upload", true}, // the command's own summary
+		{"remove a named profile", "p202 config remove-profile", true},
+		{"delete the custom field's value", "p202 ltv fields delete", false},
+	} {
+		request := requestWords(c.query)
+		if got := namesTheThing(c.command, request, statedActions(request).plain, known); got != c.want {
+			t.Errorf("%q names what %s acts on: %v, want %v", c.query, c.command, got, c.want)
 		}
 	}
 	ranked := []tableScore{{command: "p202 rotator delete", score: 9}, {command: "p202 rotator list", score: 8}, {command: "p202 rotator rule-delete", score: 7}}
 	request := requestWords("delete the rotator rule")
-	liftNamedThing(ranked, request, statedActions(request), parts)
+	liftNamedThing(ranked, request, statedActions(request), known)
 	if ranked[0].command != "p202 rotator rule-delete" || ranked[1].command != "p202 rotator delete" {
 		t.Errorf("the rule's own delete is not first: %v", ranked)
+	}
+	for query, command := range map[string]string{
+		"turn off the kill switch":                        "p202 agent-guard reset",
+		"replace old.com with new.com in every offer url": "p202 campaign replace-url",
+	} {
+		if !statedActions(requestWords(query)).asksFor(command) {
+			t.Errorf("%q does not ask for %s", query, command)
+		}
+	}
+	for query, command := range map[string]string{
+		"let's not publish the experiment yet":   "p202 maxx experiment publish",
+		"hold off on applying the staged change": "p202 change apply",
+	} {
+		if !statedActions(requestWords(query)).rulesOut(command) {
+			t.Errorf("%q does not rule out %s", query, command)
+		}
 	}
 	const credential = "p202 app integrity credential clear"
 	got := runSearch(buildCommandTree(rootCmd), []string{"remove app credential"}, 1).Results
