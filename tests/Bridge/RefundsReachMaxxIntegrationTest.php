@@ -254,8 +254,16 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
     {
         $this->sale(more: ['currency' => 'EUR']);
         self::q("UPDATE 202_users_pref SET user_account_currency='GBP' WHERE user_id=1");
-        $this->refund('-4', 'R1', more: ['currency' => 'JPY']);
+        foreach (['EUR' => '0.8', 'JPY' => '0.005'] as $from => $rate) {
+            self::q("REPLACE INTO 202_exchange_rates SET from_currency='$from', to_currency='GBP', rate=$rate, fetched_at=" . time());
+        }
+        try {
+            $refund = $this->refund('-640', 'R1', more: ['currency' => 'JPY']);
+        } finally {
+            self::q('DELETE FROM 202_exchange_rates');
+        }
 
+        self::assertSame([[$refund, -4.0]], self::amounts($this->refundsQueued()));
         self::assertSame(['EUR'], array_column($this->refundsQueued(), 'currency'));
     }
 
@@ -617,9 +625,9 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
      * @dataProvider goalRefundsThatAreNotQueued
      * @param array<string, bool> $how
      */
-    public function testARefundTakenOffAGoalButNotQueuedIsSentOnceItComesOffThePayment(bool $payable, int $worth, array $how): void
+    public function testARefundTakenOffAGoalButNotQueuedIsSentOnceItComesOffThePayment(int $worth, array $how): void
     {
-        [$engine] = $this->purchaseGoal('replace', $payable, $worth);
+        [$engine] = $this->purchaseGoal('replace', true, $worth);
         $this->reachGoal($engine, 'e1');
         $early = $this->reversed('-4', 'R1', $how);
         self::assertSame([], $this->refundsQueued());
@@ -629,12 +637,28 @@ final class RefundsReachMaxxIntegrationTest extends TestCase
         self::assertSame([[$early, -4.0]], self::amounts($this->refundsQueued()));
     }
 
-    /** @return iterable<string, array{bool, int, array<string, bool>}> */
+    /** @return iterable<string, array{int, array<string, bool>}> */
     public static function goalRefundsThatAreNotQueued(): iterable
     {
-        yield 'a goal that is only tracked' => [false, 10, []];
-        yield 'a goal of 0' => [true, 0, []];
-        yield 'a refund that is not counted' => [true, 10, ['payable' => false]];
+        yield 'a goal of 0' => [0, []];
+        yield 'a refund that is not counted' => [10, ['payable' => false]];
+    }
+
+    public function testARefundOfAGoalThatIsOnlyTrackedIsRefusedAndSentOnceItComesOffThePayment(): void
+    {
+        [$engine] = $this->purchaseGoal('replace', false);
+        $this->reachGoal($engine, 'e1');
+        try {
+            $this->reversed('-4', 'R1');
+            self::fail('a refund of a goal that paid nothing was recorded');
+        } catch (ReversalException $e) {
+            self::assertSame(ReversalException::NO_TARGET, $e->kind);
+        }
+        self::assertSame([], $this->refundsQueued());
+        $this->sale();
+        $refund = $this->reversed('-4', 'R1');
+
+        self::assertSame([[$refund, -4.0]], self::amounts($this->refundsQueued()));
     }
 
     /** @return list<array<string, mixed>> the refunds the dispatcher now hands the transport */
