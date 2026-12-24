@@ -1204,9 +1204,19 @@ envelope, so an agent reads structured fields instead of parsing prose:
 | `http_status` | API errors | The server's status code |
 | `api_code` | API errors from a server that sends one | The server's stable error code (`version_conflict`, `name_taken`, `upgrade_pending`, …; the list is in the API's Errors section) |
 | `field_errors` | 422 responses | Per-field messages from the server |
+| `request_id` | when a request was sent | The id every request of the command carried (`X-P202-Request-Id`); the install's PHP error log has a line for each under it |
 | `connect_access` | A scope refusal that connecting the AI app again would lift | The access to choose on the approval page: `read`, `propose` or `write` |
 | `connect_customer_records` | Beside `connect_access`, when needed | `true`: the approval page's "Also read my customers' records" must be ticked too |
 | `retry_after_seconds` | 429 responses that say | Seconds to wait before running the same command again: the server's `retry_after_seconds`, else its `Retry-After` header |
+
+Each command sends one request id with everything it asks the install, and an
+error says it (`request_id`, or a `Request id:` line in human mode). Search
+the install's PHP error log for it to see what was asked and how each request
+was answered ([Request Ids](../api/00-api-integrations.md#request-ids); an
+install before 1.9.82 does not log it). `P202_REQUEST_ID` in the environment
+chooses it (8 to 64 characters: letters, digits, `.`, `_`, `-`); one that
+breaks that rule is replaced. `p202 mcp` gives each tool call its own, and
+answers it in the result's `_meta` as `com.tracking202/request_id`.
 
 A multi-profile report whose profiles all fail, in different ways, names
 each profile's category in `message`; its `category` and `exit_code` are

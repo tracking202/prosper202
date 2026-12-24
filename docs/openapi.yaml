@@ -137,6 +137,17 @@ info:
     `features.app_postbacks`; every `/apps` route lives in the `apps` scope
     area, separate from `attribution` (multi-touch attribution models).
 
+    ## Request ids
+    Every answer carries `X-P202-Request-Id`. Send the header yourself to
+    choose it (8 to 64 characters: letters, digits, `.`, `_`, `-`, starting
+    with a letter or digit); anything else is replaced by one made here. A
+    request that sent the header leaves one line in the server's PHP error
+    log when it ends, and a 5xx is logged under its id either way:
+    `p202 api request id=… method=GET route=/campaigns/12 status=200 user=1
+    key=apikey:… ms=35`. The route is written without its query string or
+    any value that is not a number, and the key as the digest conversions
+    record. The id is a label: it is not unique, and nothing is decided by it.
+
     ## Errors
     Error responses use a consistent format:
     ```json

@@ -121,7 +121,11 @@ func TestServerSidePathsStopOnARefusedProfileURL(t *testing.T) {
 				if fields, _ := env["field_errors"].(map[string]string); fields[field] == "" {
 					t.Errorf("the envelope does not carry the server's %s: %v", field, env["field_errors"])
 				}
+				if id, _ := env["request_id"].(string); id == "" {
+					t.Error("the envelope does not say the request's id")
+				}
 				delete(env, "command")
+				delete(env, "request_id") // each run's own
 				if first == nil {
 					first = env
 				} else if !reflect.DeepEqual(env, first) {

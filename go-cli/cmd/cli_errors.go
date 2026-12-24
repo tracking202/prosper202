@@ -263,6 +263,9 @@ func errorEnvelope(err error) map[string]interface{} {
 	if activeCommandPath != "" {
 		env["command"] = activeCommandPath
 	}
+	if id := api.RequestID(); id != "" {
+		env["request_id"] = id
+	}
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) {
 		env["http_status"] = apiErr.Status

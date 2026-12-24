@@ -563,6 +563,7 @@ func (c *Client) ensureCapabilities() {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
+	nameRequest(req)
 
 	// Capabilities vouch for the server a preview or proposal is sent to, so
 	// another server's answer, reached by a redirect, vouches for nothing.
@@ -631,6 +632,7 @@ func (c *Client) negotiateVersionLocked() {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
+	nameRequest(req)
 
 	resp, err := c.unredirected().Do(req)
 	if err != nil {
@@ -988,6 +990,7 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
+	nameRequest(req)
 	if idx := strings.LastIndex(baseURL, "/api/v"); idx != -1 {
 		req.Header.Set("X-P202-API-Version", baseURL[idx+5:])
 	}
