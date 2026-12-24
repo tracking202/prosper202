@@ -445,7 +445,7 @@ func TestDiscoveryGrammarRefusesOnlyArgumentsTheCLIRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	// These take none in cobra's eyes and ask for one when they run.
-	inRunE := map[string]bool{"p202 ad-connection delete": true, "p202 destination delete": true, "p202 system traffic-source-owners split": true, "p202 exec": true}
+	inRunE := map[string]bool{"p202 ad-connection delete": true, "p202 conversion saved-postback delete": true, "p202 destination delete": true, "p202 system traffic-source-owners split": true, "p202 exec": true}
 	refused := 0
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
