@@ -76,13 +76,15 @@ $currency = 'USD';
 if ($fieldErrors === []) {
     try {
         $reports = new ReportsController($db, $accountId);
-        $currency = $reports->accountCurrency();
-        $report = $reports->waste(array_filter([
-            'breakdown' => $breakdown,
-            'time_from' => (string) $time['from'],
-            'time_to' => (string) $time['to'],
-            'limit' => '100',
-        ] + $targets, static fn (string $v): bool => $v !== ''));
+        [$currency, $report] = (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => [
+            $reports->accountCurrency(),
+            $reports->waste(array_filter([
+                'breakdown' => $breakdown,
+                'time_from' => (string) $time['from'],
+                'time_to' => (string) $time['to'],
+                'limit' => '100',
+            ] + $targets, static fn (string $v): bool => $v !== '')),
+        ]);
     } catch (ValidationException $invalid) {
         $fieldErrors = $invalid->getFieldErrors() ?: ['breakdown' => $invalid->getMessage()];
     } catch (\Throwable $failure) {
@@ -236,7 +238,7 @@ template_top('Wasted Spend');
                             <td class="num"><?php echo $money((float) $row['total_cost']); ?></td>
                             <td class="num"><?php echo $money((float) $row['matured_cost']); ?></td>
                             <td class="num"><?php echo number_format((float) $row['total_leads']); ?></td>
-                            <td class="num"><?php echo $money((float) $row['total_income']); ?></td>
+                            <td class="num"><?php echo $money((float) $row['total_income']) . p202_other_income($row['other_currencies'] ?? []); ?></td>
                             <td class="num"><?php echo $money((float) $row['target_cpa']); ?></td>
                         </tr>
                     <?php } ?>

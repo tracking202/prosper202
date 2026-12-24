@@ -91,26 +91,30 @@ refund is converted first and then taken off each goal's amount in turn.
   conversions** panel show each amount in its own currency. An amount that
   was converted shows what was sent beside it; one that is not in your
   account's currency says so.
-- **Reports** add each click's value, which carries no currency of its own.
-  When part of a period's revenue is not in your account's currency, the
-  Overview, Group Overview, Breakdown, Day Parting, Week Parting, Rotator
-  Breakdown and Analyze reports say so above their figures, with the amount
-  and number of conversions in each other currency. The totals below add
-  those amounts as recorded; nothing converts them. The figure is your
-  account's for the period, whatever else the report is filtered by.
-- **Downloads and the chart** are read without the page around them, so
-  each says it in itself. Every row of a report download ends with two
-  columns, `Currency` (your account's) and `Other currencies in period`
-  (for example `USD 12.50 (1 conversion)`; empty when there are none). The
-  Group Overview download says the same in its heading, and the Overview
-  chart in its subtitle.
+- **Reports** never add amounts in different currencies. When part of a
+  period's revenue is not in your account's currency, the Overview, Group
+  Overview, Breakdown, Day Parting, Week Parting, Rotator Breakdown and
+  Analyze reports say so above their figures. A row's income is what it
+  earned in your account's currency, with each other currency's amount on a
+  line below it, and the totals have a row for each other currency. Clicks,
+  leads and cost are counted once. Payout, EPC, profit and ROI show a dash
+  where a row earned in two currencies: nothing converts the amounts, so the
+  profit is not known. A sale refunded in full does not count against that.
+- **Downloads** have a `Currency` column, and a row that earned in another
+  currency is followed by a line for it, with that currency and what was
+  earned in it (clicks and cost are on the first line only). Report downloads
+  also end with `Other currencies in period` (for example
+  `USD 12.50 (1 conversion)`; empty when there are none).
+- **The Overview chart** draws each other currency's income as a line of its
+  own.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
   every report answer lists `other_currencies` beside the account's
-  `currency`: empty when everything is in one currency.
-- **`p202`** prints a note under a report when its totals hold more than one
-  currency, and `p202 report summary --profiles` does not add the money of a
-  profile whose own revenue is in more than one.
+  `currency`: empty when everything is in one currency. No total includes
+  what it lists ([Reports API](../api/11-reports.md)).
+- **`p202`** prints a note under a report that has revenue in another
+  currency, and `p202 report summary --profiles` adds several accounts' money
+  within each currency.
 - **Offline conversion files** and **destinations** (GA4, Google Ads) send
   each conversion with the currency it recorded. A conversion with no
   currency recorded is left out of a file (`no_currency`) and not sent to a
@@ -202,6 +206,14 @@ conversion recorded with its own currency, as every conversion has been
 since the upgrade, is never changed, and you can say it again if you got
 it wrong. If you changed currency more than once, record each period: open
 **Advanced** and give the date it starts in **From**.
+
+Reports read the same record (from 1.9.82). A click that last converted
+before the conversion ledger holds its income under the currency of its
+newest conversion's row: the upgrade's, or the one you recorded for the
+period. Where no row was left, the income is in the currency your account
+counted in at the click, or listed with no currency recorded while the
+account has conversions with none. A later conversion on the click does not
+move it.
 
 From 1.9.80 each change of the account's currency is recorded when it is
 made (when, from and to), and Personal settings lists them. That history,

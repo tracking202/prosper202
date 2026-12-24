@@ -169,39 +169,43 @@ final class FatigueController
             $params['time_to'] = (string) ($todayStart - 1);
             [$from, $to] = ReportFilter::bounds($params, static fn (): string => $timezone);
         }
-        $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
         $byIsDefault = $by === '';
-        if ($byIsDefault) {
-            $useLedger = $this->clickFiltersAsked($params) === [] && $this->ledgerHasImpressions($currency, $from, $to);
-            $by = $useLedger ? 'ad' : 'utm_content';
-        }
-
-        if ($by === 'ad') {
-            $asked = $this->clickFiltersAsked($params);
-            if ($asked !== []) {
-                throw new ValidationException(
-                    'by=ad cannot filter by ' . implode(', ', $asked),
-                    array_fill_keys($asked, 'The spend ledger\'s ads are read by the window and show alone;'
-                        . ' use a click dimension (by=utm_content, c1..c4, text_ad) to filter by it')
-                );
+        [$currency, $by, $read, $stored] = (new Connection($this->db))->atOneMoment(function () use ($params, $by, $byIsDefault, $timezone, $from, $to, $todayStart): array {
+            $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
+            if ($byIsDefault) {
+                $useLedger = $this->clickFiltersAsked($params) === [] && $this->ledgerHasImpressions($currency, $from, $to);
+                $by = $useLedger ? 'ad' : 'utm_content';
             }
-            // Read first: the days kept of each ad hang on the last day whose sales are in.
-            $lag = $this->salesLag($todayStart, $timezone);
-            $read = $this->ledgerAds($params, $timezone, $currency, $from, $to, $lag['settled']);
-            if ($read['data']['has_conv']) {
-                $read['meta'] += self::settledMeta($lag, $read['data']['last'], false);
-            }
-        } else {
-            $lag = $this->salesLag($todayStart, $timezone);
-            $read = $this->clickAds($params, $timezone, $currency, $by, $lag['settled']);
-            $read['meta'] += self::settledMeta($lag, $read['data']['last'], true);
-        }
 
-        // What the account's own history taught the report: learned from
-        // the ledger's ads (clicks per impression), so applied to them alone.
-        $stored = $by === 'ad'
-            ? (new FatigueLearningStore(new Connection($this->db)))->find($this->userId, FatigueLearningStore::LEDGER)
-            : null;
+            if ($by === 'ad') {
+                $asked = $this->clickFiltersAsked($params);
+                if ($asked !== []) {
+                    throw new ValidationException(
+                        'by=ad cannot filter by ' . implode(', ', $asked),
+                        array_fill_keys($asked, 'The spend ledger\'s ads are read by the window and show alone;'
+                            . ' use a click dimension (by=utm_content, c1..c4, text_ad) to filter by it')
+                    );
+                }
+                // Read first: the days kept of each ad hang on the last day whose sales are in.
+                $lag = $this->salesLag($todayStart, $timezone);
+                $read = $this->ledgerAds($params, $timezone, $currency, $from, $to, $lag['settled']);
+                if ($read['data']['has_conv']) {
+                    $read['meta'] += self::settledMeta($lag, $read['data']['last'], false);
+                }
+            } else {
+                $lag = $this->salesLag($todayStart, $timezone);
+                $read = $this->clickAds($params, $timezone, $currency, $by, $lag['settled']);
+                $read['meta'] += self::settledMeta($lag, $read['data']['last'], true);
+            }
+
+            // What the account's own history taught the report: learned from
+            // the ledger's ads (clicks per impression), so applied to them alone.
+            $stored = $by === 'ad'
+                ? (new FatigueLearningStore(new Connection($this->db)))->find($this->userId, FatigueLearningStore::LEDGER)
+                : null;
+
+            return [$currency, $by, $read, $stored];
+        });
         $learned = $stored['learned'] ?? null;
 
         // The ledger's events are its clicks, all in on the day: only the
@@ -337,8 +341,15 @@ final class FatigueController
         $from = (new \DateTimeImmutable('@' . $todayStart))->setTimezone($zone)
             ->modify('-' . self::LEARNING_DAYS . ' days')->getTimestamp();
         $params = ['time_from' => (string) $from, 'time_to' => (string) ($todayStart - 1)];
-        $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
-        $read = $this->ledgerAds($params, $timezone, $currency, $from, $todayStart - 1, null, keepEveryDay: true);
+        $read = (new Connection($this->db))->atOneMoment(fn (): array => $this->ledgerAds(
+            $params,
+            $timezone,
+            (new ReportsController($this->db, $this->userId))->accountCurrency(),
+            $from,
+            $todayStart - 1,
+            null,
+            keepEveryDay: true
+        ));
         $data = $read['data'];
         if ($data['ads'] === []) {
             return false;

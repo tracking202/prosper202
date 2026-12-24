@@ -139,25 +139,28 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(true));
         $settings = self::settings($params);
-        // Before the versions are read, so a change made in between shows (SplitTestWinner::refusal()).
-        $winner = $this->landingPageWinner($landingPageId);
-        $read = $this->landingPageVersions($landingPageId, $params, self::metric($params), true);
-        $data = [
-            'test' => $read['test'],
-            'counted_from' => $read['counted_from'],
-            'split_set_at' => $read['split_set_at'],
-            'clicks_outside_test' => $read['outside'],
-        ] + $this->analysis(
-            $read['versions'],
-            $params,
-            $settings,
-            $read['counted_from'],
-            $read['weights_known'],
-            $read['clicks_of'],
-            $read['cost']
-        );
 
-        return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, [])]];
+        // One snapshot, so the winner offered is of the split the versions were read under.
+        return (new Connection($this->db))->atOneMoment(function () use ($landingPageId, $params, $settings): array {
+            $winner = $this->landingPageWinner($landingPageId);
+            $read = $this->landingPageVersions($landingPageId, $params, self::metric($params), true);
+            $data = [
+                'test' => $read['test'],
+                'counted_from' => $read['counted_from'],
+                'split_set_at' => $read['split_set_at'],
+                'clicks_outside_test' => $read['outside'],
+            ] + $this->analysis(
+                $read['versions'],
+                $params,
+                $settings,
+                $read['counted_from'],
+                $read['weights_known'],
+                $read['clicks_of'],
+                $read['cost']
+            );
+
+            return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, [])]];
+        });
     }
 
     /** The page's split as it is stored; null when the page has none. */
@@ -255,20 +258,23 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(false));
         $settings = self::settings($params);
-        $winner = $this->rotatorRuleWinner($rotatorId, $ruleId);
-        $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params, true);
-        $data = ['test' => $read['test'], 'counted_from' => $read['counted_from'], 'split_set_at' => $read['split_set_at']] + $this->analysis(
-            $read['versions'],
-            $params,
-            $settings,
-            $read['counted_from'],
-            $read['weights_known'],
-            $read['clicks_of'],
-            $read['cost']
-        );
 
-        // A reader may say the day a rule's split was set, for one that has none recorded.
-        return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, ['time_from'], $read['by_day'])]];
+        return (new Connection($this->db))->atOneMoment(function () use ($rotatorId, $ruleId, $params, $settings): array {
+            $winner = $this->rotatorRuleWinner($rotatorId, $ruleId);
+            $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params, true);
+            $data = ['test' => $read['test'], 'counted_from' => $read['counted_from'], 'split_set_at' => $read['split_set_at']] + $this->analysis(
+                $read['versions'],
+                $params,
+                $settings,
+                $read['counted_from'],
+                $read['weights_known'],
+                $read['clicks_of'],
+                $read['cost']
+            );
+
+            // A reader may say the day a rule's split was set, for one that has none recorded.
+            return ['data' => $data + ['send_to_winner' => $winner?->offer($data, $read['versions'], $params, ['time_from'], $read['by_day'])]];
+        });
     }
 
     /**

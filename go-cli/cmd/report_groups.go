@@ -133,7 +133,11 @@ var reportGroupsCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = reportGroupsColumns
 		}
-		return output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
+		noteTableMoney(cmd, data, encoded)
+		return nil
 	},
 }
 

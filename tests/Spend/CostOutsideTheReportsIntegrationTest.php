@@ -9,6 +9,7 @@ use Api\V3\Controllers\LtvController;
 use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionReports;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\ClickRollupSql;
 use Tests\Attribution\Support\AttributionDatabase;
 use Tracking202\Report\RotatorBreakdown;
@@ -161,6 +162,51 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
         self::assertSame(self::note($api), self::note(['spend_ledger' => $page->spendLedger('UTC')]));
         $page->rotators(1, $from - 86400, $from - 1, 'all');
         self::assertNull($page->spendLedger('UTC'), 'nothing is billed in that window');
+    }
+
+    /** Billed spend and income in a second currency are two joins of one read, with staged figures and with derived tables. */
+    public function testTheRotatorPageCostsAWindowWithASecondCurrency(): void
+    {
+        require_once dirname(__DIR__, 2) . '/tracking202/Report/RotatorBreakdown.php';
+        self::fixture("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE click_id = 5");
+        $this->bill();
+        [$from, $to] = array_map('intval', array_values($this->window()));
+        $unstaged = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public int $derived = 0;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (str_contains($query, 'AS counted') && !str_contains($query, 'p202_ledger_')) {
+                    $this->derived++;
+                }
+
+                return parent::prepare(str_replace('ENGINE=MyISAM', 'ENGINE=InnoDB', $query));
+            }
+        };
+        $was = ini_set('error_log', '/dev/null');
+        try {
+            foreach (['staged' => self::$db, 'derived' => $unstaged] as $how => $db) {
+                $page = new RotatorBreakdown($db);
+                $rotator = $page->rotators(1, $from, $to, 'all')[0];
+                $mobile = $rotator['rules'][0]['figures'];
+                $default = $rotator['default'];
+
+                self::assertEqualsWithDelta(self::BILLED['1'], $mobile['cost'], 1e-5, $how);
+                self::assertEqualsWithDelta(self::BILLED['2'], $default['cost'], 1e-5, $how);
+                self::assertSame([40.0, 0.0], [$mobile['income'], $default['income']], $how);
+                self::assertSame([], ClickCurrencies::others($mobile['others']), $how);
+                self::assertSame([['EUR', 12.0]], array_map(
+                    static fn (array $o): array => [$o['currency'], (float) $o['amount']],
+                    ClickCurrencies::others($default['others'])
+                ), $how);
+                self::assertSame([7, 2], [$rotator['totals']['clicks'], $rotator['totals']['leads']], $how);
+                self::assertNotNull($page->spendLedger('UTC'), $how);
+            }
+            self::assertSame(1, $unstaged->derived, 'the second read joined the derived tables');
+        } finally {
+            ini_set('error_log', (string) $was);
+            $unstaged->close();
+        }
     }
 
     public function testAttributionCostsADimensionsClicksAsTheCampaignReportDoes(): void

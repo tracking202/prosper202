@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\LedgerClicks;
+
 /**
  * The report levels that split a click by its counted conversions
  * (Transaction ID, Goal / source, Match method), over a report's
@@ -30,13 +33,14 @@ final class LedgerLevels
 
     /**
      * The parts of the clicks `$clickScope` selects (partsTable()'s
-     * argument), joined to their click within its account.
+     * argument), joined to their click within its account. $withCurrency for
+     * sums() given the window's other currencies.
      */
-    public static function join(string $click, string $clickScope): string
+    public static function join(string $click, string $clickScope, bool $withCurrency = false): string
     {
         $p = self::PART;
 
-        return ' LEFT JOIN ' . LedgerReportSql::partsTable($clickScope)
+        return ' LEFT JOIN ' . LedgerReportSql::partsTable($clickScope, $withCurrency)
             . " AS $p ON ($p.click_id = $click.click_id AND $p.user_id = $click.user_id) ";
     }
 
@@ -92,23 +96,40 @@ final class LedgerLevels
     }
 
     /**
-     * The five sums every report figure is made from, over the parts.
+     * The five sums every report figure is made from, over the parts. With
+     * $currencies, income is the account's currency's alone and the sum of
+     * each of ClickCurrencies::columnNames() follows, both by the part's own
+     * currency.
      *
      * @param string $cost the click's cost: its own CPC, or the spend ledger's share
-     * @return array{clicks: string, click_out: string, leads: string, income: string, cost: string}
+     * @param ?\mysqli $db quotes the currencies, which are the ledger's text; needed with $currencies
+     * @param ?callable(string): string $own a click's own `income`, or its value for one of those columns: $click's column by default
+     * @return array{clicks: string, click_out: string, leads: string, income: string, cost: string, ...<string, string>}
      */
-    public static function sums(string $click, string $cost): array
+    public static function sums(string $click, string $cost, ?ClickCurrencies $currencies = null, ?\mysqli $db = null, ?callable $own = null): array
     {
         $p = self::PART;
         $whole = self::carriesTheClick();
+        $own ??= static fn (string $column): string => "$click.$column";
+        $binds = [];
+        $partIncome = $currencies?->partIncomeSql($p, $binds) ?? "$p.amount";
+        $money = ['income' => "SUM(IF($p.conv_id IS NULL, {$own('income')}, $partIncome))"]
+            + ($currencies?->partSums($p, $own, $binds) ?? []);
+        if ($binds !== []) {
+            $db ?? throw new \LogicException('The currencies of a report are quoted by its connection');
+            $money = array_combine(array_keys($money), explode(
+                "\n",
+                LedgerClicks::inline($db, implode("\n", $money), str_repeat('s', count($binds)), $binds)
+            ));
+        }
 
         return [
             'clicks' => "SUM(IF($whole, $click.clicks, 0))",
             'click_out' => "SUM(IF($whole, $click.click_out, 0))",
             'leads' => "SUM(IF($whole, $click.leads, 0))",
-            'income' => "SUM(IF($p.conv_id IS NULL, $click.income, $p.amount))",
+            'income' => $money['income'],
             'cost' => "SUM(IF($whole, $cost, 0))",
-        ];
+        ] + $money;
     }
 
     /** The transaction id a key carries, or a bracketed label for the two groups that have none. Plain text. */

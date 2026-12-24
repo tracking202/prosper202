@@ -190,6 +190,10 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | {$t[\'from\']} | AS refund_unverified FROM {{$t[\'from\']}} {$join} LEFT JOIN 202_conversion_logs l ON l.click_id =' =>
                 'SplitTestVersions supplies the rollup shape and binds its owner in clicks(); report breakdown joins are shared lookup tables',
         ],
+        '202-config/Click/FacebookPixelAssistantScript.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND cl.currency IN ( {$in} ) AND {LedgerReportSql::countedPredicate(\'cl\')}' =>
+                'the conversion is tied to the rollup click and its owner; the runtime parts, placeholders and the counted predicate, only narrow its ledger rows',
+        ],
         '202-config/Alerts/ClickIdsMissingDetector.php' => [
             'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
                 . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
@@ -237,12 +241,13 @@ final class AccountScopedJoinTest extends TestCase
                 . ' LedgerCost::forReport()\'s join, which ties the variable sets to the account\'s own traffic sources',
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
-            'subquery table built at runtime | self::TABLE | AS cost FROM {self::TABLE} AS de '
-                . '{self::inline($db, $ledger->join, $ledger->types, $ledger->binds)} WHERE de.user_id = {$userId} AND'
+            'subquery table built at runtime | self::TABLE | SELECT {$select} FROM {self::TABLE} AS de {$joins}'
+                . ' WHERE de.user_id = {$userId} AND'
                 => 'self::TABLE is 202_dataengine, read for one account (de.user_id = the account) in the window; the'
                 . ' ledger join is LedgerCost::forReport()\'s, which ties the variable sets to the account\'s'
-                . ' own traffic sources; LedgerPagesIntegrationTest runs it beside another account\'s ledger'
-                . ' and clicks',
+                . ' own traffic sources, and the currency join ClickCurrencies::forReport()\'s, of the account\'s own'
+                . ' conversions; LedgerPagesIntegrationTest and PageCurrenciesIntegrationTest run them beside another'
+                . ' account\'s ledger, sales and clicks',
         ],
         '202-config/class-dataengine.php' => [
             'subquery table built at runtime | {{$this->overviewTable}} | '
@@ -302,7 +307,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_users | p.user_id = g.publisher_user_id' => self::PUBLISHER_GRANT,
         ],
         '202-config/Conversion/Ledger/LedgerLevels.php' => [
-            'table built at runtime | LedgerReportSql::partsTable($clickScope) | LEFT JOIN {LedgerReportSql::partsTable($clickScope)} AS {$p} ON ( {$p}.click_id = {$click}.click_id' => self::LEDGER_PARTS,
+            'table built at runtime | LedgerReportSql::partsTable($clickScope, $withCurrency) | LEFT JOIN {LedgerReportSql::partsTable($clickScope, $withCurrency)} AS {$p} ON ( {$p}.click_id = {$click}.click_id' => self::LEDGER_PARTS,
         ],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [
             'alias built at runtime | 202_conversion_logs | $t' => self::SAME_CLICK_CONVERSIONS,

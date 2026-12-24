@@ -62,7 +62,7 @@ $states = static function (mixed $counts): array {
     ); ?>
 <?php } else { ?>
 
-    <?php if ($totals !== null && $C::otherRevenue($totals['combined'] ?? $totals) !== []) { ?>
+    <?php if ($totals !== null && \Prosper202\DataEngine\ClickCurrencies::hasMoney((array)(($totals['combined'] ?? $totals)['other_currencies'] ?? []))) { ?>
         <div class="alert alert-warning p202-flash" role="status">
             <i class="bi bi-exclamation-triangle"></i>
             <div class="p202-flash__body">

@@ -273,21 +273,21 @@ final class SplitTestWinnerIntegrationTest extends TestCase
         foreach ($sends as $send) {
             $late = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
                 (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
-                public ?\Closure $first = null;
+                public ?\Closure $meanwhile = null;
+                private int $begun = 0;
 
                 public function begin_transaction(int $flags = 0, ?string $name = null): bool
                 {
-                    $first = $this->first;
-                    $this->first = null;
-                    if ($first !== null) {
-                        $first();
+                    // The first is the snapshot the test is read from, the second the write's.
+                    if (++$this->begun === 2 && $this->meanwhile !== null) {
+                        ($this->meanwhile)();
                     }
 
                     return parent::begin_transaction($flags, $name);
                 }
             };
             $twin = null;
-            $late->first = static function () use (&$twin, $send): void {
+            $late->meanwhile = static function () use (&$twin, $send): void {
                 $twin = $send(self::$db);
             };
             try {

@@ -61,6 +61,7 @@ var friendlyHeaders = map[string]string{
 	"total_refunds":        "Refunds",
 	"total_refund_amount":  "Refunded",
 	"refund_rate":          "Refund %",
+	"other_currencies":     "Other currencies",
 }
 
 // metricOrder is the fixed business sequence for metric columns so the row
@@ -483,8 +484,28 @@ func renderTable(items []interface{}, opts Opts) {
 	_ = w.Flush()
 }
 
-// tableCell is a value as its column shows it.
+// tableCell is a value as its column shows it, but a list of amounts by
+// currency (a row's other_currencies) as "EUR 720.00; 4.00 not recorded",
+// which the column's width cut off as JSON before either was said.
 func tableCell(v interface{}, kind Kind) string {
+	if list, ok := v.([]interface{}); ok && len(list) > 0 {
+		parts := make([]string, 0, len(list))
+		for _, item := range list {
+			o, _ := item.(map[string]interface{})
+			code, named := o["currency"]
+			amount, ok := o["amount"]
+			if !named || !ok {
+				return trimLongDecimal(formatKind(v, kind))
+			}
+			shown := trimLongDecimal(formatKind(amount, KindMoney))
+			if code == nil || code == "" {
+				parts = append(parts, shown+" not recorded")
+			} else {
+				parts = append(parts, formatValue(code)+" "+shown)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
 	return trimLongDecimal(formatKind(v, kind))
 }
 

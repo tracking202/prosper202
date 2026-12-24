@@ -12,6 +12,7 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\Database\Connection;
 use Prosper202\Stats\PriceTestAnalysis;
 use Prosper202\Stats\SplitTestAnalysis;
 
@@ -129,7 +130,9 @@ final class PriceTestsController
         ReportFilter::rejectUnknown($params, self::params());
         $settings = self::settings($params);
 
-        return ['data' => $this->answer($this->versions()->landingPage($landingPageId), $params, $settings)];
+        return ['data' => (new Connection($this->db))->atOneMoment(
+            fn (): array => $this->answer($this->versions()->landingPage($landingPageId), $params, $settings)
+        )];
     }
 
     /**
@@ -143,7 +146,9 @@ final class PriceTestsController
         ReportFilter::rejectUnknown($params, self::params());
         $settings = self::settings($params);
 
-        return ['data' => $this->answer($this->versions()->rotatorRule($rotatorId, $ruleId), $params, $settings)];
+        return ['data' => (new Connection($this->db))->atOneMoment(
+            fn (): array => $this->answer($this->versions()->rotatorRule($rotatorId, $ruleId), $params, $settings)
+        )];
     }
 
     private function versions(): SplitTestVersions

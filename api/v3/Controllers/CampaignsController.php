@@ -63,10 +63,28 @@ class CampaignsController extends Controller
             $sortable[$metric] = "COALESCE($metric, 0)";
         }
         $orderBy = \Api\V3\Support\ListQuery::orderBy($params, $sortable, $this->primaryKey()) ?? $this->listOrderBy();
+        // It writes, so before the snapshot, which holds what it locks until the report is read.
+        $this->beforeListRead();
 
+        return (new \Prosper202\Database\Connection($this->db))->atOneMoment(
+            fn (): array => $this->overviewNow($params, $where, $binds, $types, $orderBy, $limit, $offset)
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array<string, mixed>
+     */
+    private function overviewNow(array $params, array $where, array $binds, string $types, string $orderBy, int $limit, int $offset): array
+    {
         $figures = (new ReportsController($this->db, $this->userId))
             ->campaignFigures(array_intersect_key($params, array_flip(['time_from', 'time_to', 'period', 'show'])));
-        $this->beforeListRead();
+        if ($figures['others'] !== [] && in_array($params['sort'] ?? '', ReportsController::metricFields(), true)) {
+            // A figure another currency's money leaves unknown sorts last either way, as the breakdown's.
+            $orderBy = "(figures_campaign_id IS NOT NULL AND {$params['sort']} IS NULL), $orderBy";
+        }
 
         $whereClause = implode(' AND ', $where);
         $stmt = $this->prepare("SELECT COUNT(*) AS total FROM 202_aff_campaigns WHERE $whereClause");
@@ -77,7 +95,7 @@ class CampaignsController extends Controller
         $stmt->close();
 
         $columns = implode(', ', $this->selectColumns());
-        $stmt = $this->prepare("SELECT $columns, " . implode(', ', ReportsController::metricFields()) . "
+        $stmt = $this->prepare("SELECT $columns, " . implode(', ', [...ReportsController::metricFields(), ...$figures['others']]) . "
             FROM 202_aff_campaigns
             LEFT JOIN ({$figures['sql']}) figures ON figures.figures_campaign_id = aff_campaign_id
             WHERE $whereClause
@@ -88,8 +106,8 @@ class CampaignsController extends Controller
         $result = $this->resultOf($stmt, 'Campaign overview failed');
         $rows = [];
         while ($row = $result->fetch_assoc()) {
-            $metrics = ReportsController::typedMetrics($row);
-            $rows[] = $this->withVersionMetadata(array_diff_key($row, $metrics)) + $metrics;
+            $metrics = $figures['row']($row);
+            $rows[] = $this->withVersionMetadata(array_diff_key(\Prosper202\DataEngine\ClickCurrencies::withoutColumns($row), $metrics)) + $metrics;
         }
         $stmt->close();
         [$rows, $truncated] = \Api\V3\Support\PageRows::cut($rows, $limit);

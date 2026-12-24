@@ -102,7 +102,7 @@ final class ReviewPlanRunner
             // A check that throws is answered and recorded as failed, so the
             // runs already recorded above it are not answered as a 500 (#13).
             try {
-                $answer = $runner->run($plan, $check, $now, $zone);
+                $answer = $this->conn->atOneMoment(static fn (): array => $runner->run($plan, $check, $now, $zone));
             } catch (\Throwable $e) {
                 error_log('Review plan ' . $planId . ' check ' . $check['id'] . ' (account ' . $userId . ') failed: '
                     . $e::class . ': ' . $e->getMessage());
@@ -142,7 +142,8 @@ final class ReviewPlanRunner
                 return CheckRunner::STATUS_UNAVAILABLE;
             }
             $zone = new \DateTimeZone(AccountZone::read($this->conn, $userId));
-            $answer = (new CheckRunner(($this->reportsFor)($userId), $this->installRoot))->run($plan, $check, $now, $zone);
+            $runner = new CheckRunner(($this->reportsFor)($userId), $this->installRoot);
+            $answer = $this->conn->atOneMoment(static fn (): array => $runner->run($plan, $check, $now, $zone));
             $store->recordRun($userId, $planId, $checkId, $answer, $now, Cadence::nextRunAt($check['cadence'], $now, $zone, true));
 
             return $answer['status'];

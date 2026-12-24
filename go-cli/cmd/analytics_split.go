@@ -245,7 +245,51 @@ type splitAgg struct {
 	key           string
 	id, name      interface{}
 	before, after [3]float64 // in splitMetrics order
+	others        [2]otherSums
 }
+
+// otherSums is revenue in other currencies than the account's, by code ("" where none was recorded): amount and
+// conversions. The revenue beside it leaves it out, and nothing converts it.
+type otherSums map[string][2]float64
+
+func (o *otherSums) add(row map[string]interface{}) {
+	list, _ := row[summaryOtherCurrenciesField].([]interface{})
+	for _, item := range list {
+		entry, _ := item.(map[string]interface{})
+		if !hasOtherMoney([]interface{}{item}) {
+			continue
+		}
+		amount := toFloat(entry["amount"])
+		if *o == nil {
+			*o = otherSums{}
+		}
+		code, _ := entry[summaryCurrencyField].(string)
+		sum := (*o)[code]
+		(*o)[code] = [2]float64{sum[0] + amount, sum[1] + toFloat(entry["conversions"])}
+	}
+}
+
+// list is the sums as the server's other_currencies lists them.
+func (o otherSums) list() []map[string]interface{} {
+	codes := make([]string, 0, len(o))
+	for code := range o {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	out := make([]map[string]interface{}, 0, len(o))
+	for _, code := range codes {
+		entry := map[string]interface{}{summaryCurrencyField: code, "conversions": o[code][1], "amount": roundTo(o[code][0], 5)}
+		if code == "" {
+			entry[summaryCurrencyField] = nil
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// revenueChangeKnown: a row that also earned in another currency has no change in revenue. A sale that moved from one
+// currency to the other would read as one lost or won.
+func (a *splitAgg) revenueChangeKnown() bool { return len(a.others[0])+len(a.others[1]) == 0 }
 
 func perDay(v float64, s splitSpan) float64 { return v / s.days() }
 
@@ -258,6 +302,10 @@ const splitLateSalesDays = 30
 // low. A count, not a guess: the account's delay is not read here.
 const splitLateSalesNote = "Sales are counted on the click's day, so a side ending in the last 30 days may still be collecting sales: " +
 	"its conversions and revenue read low until they arrive. Compare clicks, or read each day's expected final count with `p202 report late-sales`."
+
+// splitCurrencyNote is said when part of the revenue compared is in another currency than the account's.
+const splitCurrencyNote = "%d value(s) also earned in another currency than the account's. Nothing converts it, so revenue leaves it out " +
+	"and their revenue change is empty; --json lists it in other_currencies_before and other_currencies_after. Compare conversions, which count every currency."
 
 // salesStillComing reports whether a side ends recently enough that sales
 // on its clicks may still be arriving.
@@ -296,7 +344,11 @@ func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *
 	aggs := mergeSplitSides(sides[0].rows, sides[1].rows)
 	sortSplitAggs(aggs, plan)
 	var totals [2][3]float64
+	mixed := 0
 	for _, a := range aggs {
+		if !a.revenueChangeKnown() {
+			mixed++
+		}
 		for i := range splitMetrics {
 			totals[0][i] += a.before[i]
 			totals[1][i] += a.after[i]
@@ -337,11 +389,25 @@ func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *
 	if salesStillComing(plan.after, now) {
 		meta["note"] = splitLateSalesNote
 	}
+	if mixed > 0 {
+		var others [2]otherSums
+		for i := range sides {
+			for _, r := range sides[i].rows {
+				others[i].add(r)
+			}
+			meta[sides[i].name].(map[string]interface{})[summaryOtherCurrenciesField] = others[i].list()
+		}
+		meta["currency_note"] = fmt.Sprintf(splitCurrencyNote, mixed)
+	}
 	payload, err := json.Marshal(map[string]interface{}{"data": rows, "meta": meta})
 	if err != nil {
 		return fmt.Errorf("encoding the comparison: %w", err)
 	}
 	if !jsonOutput {
+		// Before the totals, whose revenue is the account's currency's alone.
+		if mixed > 0 {
+			fmt.Fprintf(os.Stderr, "Note: "+splitCurrencyNote+"\n", mixed)
+		}
 		printSplitSummary(os.Stderr, plan, totals, len(aggs), len(rows), now)
 	}
 	return renderWithColumns(payload, splitTableColumns(), splitAllColumns())
@@ -367,6 +433,7 @@ func mergeSplitSides(before, after []map[string]interface{}) []*splitAgg {
 			if scalarString(a.name) == "" {
 				a.name = r["name"]
 			}
+			a.others[side].add(r)
 			for i, m := range splitMetrics {
 				if side == 0 {
 					a.before[i] += toFloat(r[m.field])
@@ -389,6 +456,13 @@ func sortSplitAggs(aggs []*splitAgg, plan *splitPlan) {
 		}
 	}
 	key := func(a *splitAgg) float64 {
+		if plan.sortMetric == "revenue" && !a.revenueChangeKnown() {
+			// No change to rank by: after every row with one, in either direction.
+			if plan.sortDir == "ASC" {
+				return math.Inf(1)
+			}
+			return -1
+		}
 		if plan.sortPerDay {
 			return math.Abs(perDay(a.after[idx], plan.after) - perDay(a.before[idx], plan.before))
 		}
@@ -429,6 +503,12 @@ func splitRow(a *splitAgg, plan *splitPlan) map[string]interface{} {
 		row[m.name+"_per_day_after"] = roundTo(pa, 4)
 		row[m.name+"_per_day_change"] = roundTo(pa-pb, 4)
 		row[m.name+"_per_day_change_pct"] = pctChange(pb, pa)
+	}
+	if !a.revenueChangeKnown() {
+		for _, f := range []string{"revenue_change", "revenue_change_pct", "revenue_per_day_change", "revenue_per_day_change_pct"} {
+			row[f] = nil
+		}
+		row["other_currencies_before"], row["other_currencies_after"] = a.others[0].list(), a.others[1].list()
 	}
 	return row
 }

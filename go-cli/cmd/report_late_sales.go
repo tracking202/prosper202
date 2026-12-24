@@ -120,6 +120,9 @@ var reportLateSalesCmd = &cobra.Command{
 			for _, note := range resp.notes() {
 				fmt.Fprintln(os.Stderr, "Note: "+note)
 			}
+			if note := otherCurrenciesNote(data); note != "" {
+				fmt.Fprintln(os.Stderr, "Note: "+note)
+			}
 		}
 		return nil
 	},

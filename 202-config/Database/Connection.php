@@ -499,12 +499,13 @@ final class Connection
      * @template T
      * @param callable(): T $fn
      * @param bool $consistentRead Use a read-only repeatable snapshot for this transaction.
+     * @param bool $ownTables With $consistentRead: not read-only, for reads that write to temporary tables of their own.
      * @return T
      * @throws LogicException inside another transaction on this connection
      * @throws Throwable re-throws whatever the callback threw after rollback
      * @throws QueryException when the rollback itself fails
      */
-    public function transaction(callable $fn, bool $consistentRead = false): mixed
+    public function transaction(callable $fn, bool $consistentRead = false, bool $ownTables = false): mixed
     {
         $this->refuseAfterFailedRollback();
         if ($this->inTransaction()) {
@@ -515,7 +516,7 @@ final class Connection
             );
         }
         if ($consistentRead) {
-            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ' . ($ownTables ? '' : ', READ ONLY'));
             if ($configured === false) {
                 throw $this->boundaryFailed('Unable to configure a consistent read transaction');
             }
@@ -562,6 +563,43 @@ final class Connection
                     unset(self::$rollbackOnly[$this->write]);
                 }
             }
+        }
+    }
+
+    /** ER_CANT_CHANGE_TX_CHARACTERISTICS: a transaction is open on the handle. */
+    private const TRANSACTION_IN_PROGRESS = 1568;
+
+    /**
+     * Run $fn's reads against one snapshot, so what one statement read still
+     * holds for the next: in the transaction the caller holds, or in one of
+     * its own. One begun on the handle itself, which this class does not
+     * know, is the server's to name: it refuses to configure another inside
+     * it, before anything is begun. $fn writes nothing but temporary tables: a report on
+     * the spend ledger makes some (LedgerCost::stage()), which the server
+     * refuses in a read-only transaction.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public function atOneMoment(callable $fn): mixed
+    {
+        if ($this->inTransaction()) {
+            return $fn();
+        }
+        $began = false;
+        try {
+            return $this->transaction(static function () use ($fn, &$began): mixed {
+                $began = true;
+
+                return $fn();
+            }, consistentRead: true, ownTables: true);
+        } catch (QueryException | \mysqli_sql_exception $e) {
+            if ($began || $e->getCode() !== self::TRANSACTION_IN_PROGRESS) {
+                throw $e;
+            }
+
+            return $fn();
         }
     }
 

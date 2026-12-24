@@ -265,6 +265,63 @@ final class RowCurrency
     }
 
     /**
+     * inForceAt() over [$from, $to] (inclusive, null for no bound), as spans
+     * in order. What is after the last entry of the account's history is in
+     * its currency now, and is left out.
+     *
+     * @return list<array{from: ?int, to: ?int, currency: string}>
+     */
+    public static function inForceDuring(Connection $conn, int $userId, ?int $from, ?int $to): array
+    {
+        try {
+            $stmt = $conn->prepareRead(
+                'SELECT changed_at, from_currency FROM 202_currency_changes WHERE user_id = ? AND changed_at > ?'
+                . " ORDER BY changed_at, CASE kind WHEN 'change' THEN 0 WHEN 'owner' THEN 1 ELSE 2 END, change_id"
+            );
+        } catch (\RuntimeException $e) {
+            if (!self::historyMissing($e)) {
+                throw $e;
+            }
+
+            return [];
+        }
+        $conn->bind($stmt, 'ii', [$userId, $from ?? -1]);
+        $spans = [];
+        $start = $from;
+        $last = null;
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $until = (int) $row['changed_at'];
+            if ($until === $last) {
+                continue;
+            }
+            $last = $until;
+            $spans[] = ['from' => $start, 'to' => $to === null ? $until - 1 : min($to, $until - 1),
+                'currency' => UsersController::normalizeCurrency($row['from_currency'] ?? null)];
+            if ($to !== null && $until > $to) {
+                break;
+            }
+            $start = $until;
+        }
+
+        return $spans;
+    }
+
+    /**
+     * Every value the account's ledger rows hold in `currency`, '' for none
+     * recorded among them.
+     *
+     * @return list<string>
+     */
+    public static function recorded(Connection $conn, int $userId): array
+    {
+        // Grouped by the key's own columns, so it reads one index entry a currency.
+        $stmt = $conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return array_map(static fn (array $row): string => (string) ($row['currency'] ?? ''), $conn->fetchAll($stmt));
+    }
+
+    /**
      * Whether 202_conversion_logs has the currency columns yet. The pixels
      * and postbacks do not wait for the upgrade, so a writer can run before
      * it: then the row is written as before 1.9.80, without a currency, and

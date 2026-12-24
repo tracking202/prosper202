@@ -248,6 +248,11 @@ p202 forecast --all-metrics --horizon 3 --json
 Check the identities yourself: 382.93 − 212.28 = 170.65 = `total_net`, and
 39.72 ÷ 497.94 × 100 = 7.98, the forecast `click_conv_rate`.
 
+**Revenue in more than one currency.** Nothing converts it, so what the traffic earned as a whole is not known.
+`--metric profit`, `epc` and `roi` are refused when the history holds revenue in another currency than the
+account's; `--all-metrics` leaves `total_net` out; `--metric revenue` forecasts the account's currency alone. Both
+say so in `meta.currency_note`, with the amounts in `meta.other_currencies`.
+
 ### Bands on derived metrics are backtested too
 
 Multiplying or subtracting the drivers' band endpoints would not give a band
