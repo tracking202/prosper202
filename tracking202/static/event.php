@@ -114,7 +114,9 @@ try {
         'properties' => $p202Props === [] ? null : $p202Props,
         'revenue' => $p202Revenue,
         'revenue_trusted' => false,
-    ], static fn ($v): bool => $v !== null), 'event')->clockedByServer();
+    ], static fn ($v): bool => $v !== null), 'event')->clockedByServer()
+        // A page's script proves nothing about who sent the event.
+        ->confirmedBy(\Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING);
 } catch (\Prosper202\Goals\InvalidGoalDefinition $p202Invalid) {
     foreach ($p202Invalid->errors() as $p202Path => $p202Message) {
         $p202EventErrors[str_starts_with($p202Path, 'event.properties') ? 'props' . substr($p202Path, strlen('event.properties')) : substr($p202Path, strlen('event.'))] ??= $p202Message;

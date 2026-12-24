@@ -49,7 +49,8 @@ final class TrafficSourceRepairRunnerIsNotServedTest extends TestCase
         $port = (int) substr($name, strrpos($name, ':') + 1);
         fclose($probe);
         // A database it cannot reach, had it got that far: port 1 refuses.
-        $env = ['PATH' => (string) getenv('PATH'), 'P202_TEST_DB_HOST' => '127.0.0.1', 'P202_TEST_DB_PORT' => '1'];
+        $env = ['PATH' => (string) getenv('PATH'), 'P202_TEST_DB_HOST' => '127.0.0.1', 'P202_TEST_DB_PORT' => '1']
+            + \Tests\Support\OfflineRun::variables();
         $server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:$port", '-t', (string) realpath(self::REPO)],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],

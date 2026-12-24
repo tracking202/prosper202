@@ -8,7 +8,9 @@ use Prosper202\Attribution\CountedAmount;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
+use Prosper202\Conversion\BotHold;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
@@ -44,7 +46,8 @@ use Prosper202\Report\AccountZone;
  * ledger, so no secret and no identifier is ever stored in a row.
  *
  * Before a send (owner, 2026-11-04): a conversion whose click was guessed
- * (not named: MatchMethod::namesTheClick()) is withheld; so is every visitor under
+ * (not named: MatchMethod::namesTheClick()) is withheld; so is one on a bot's
+ * click that nothing confirmed (BotHold); so is every visitor under
  * privacy 'all', and a visitor who may be in the EEA or UK (EuropeanVisitor)
  * unless the setting is 'disabled' and the destination states both consent
  * signals granted. Withheld rows are never retried by the worker; the
@@ -467,7 +470,9 @@ final class DestinationQueue
                     continue;
                 }
                 $out[$status === 'pending' ? 'retrying' : $status]++;
-
+                if ($status === 'withheld' && str_starts_with($result->reason, BotHold::HELD)) {
+                    BotHold::releasedMeanwhile($this->conn, (int) $row['user_id'], (int) $row['conv_id'], $now);
+                }
             }
         }
         foreach ($destinations as $destination) {
@@ -601,18 +606,32 @@ final class DestinationQueue
      * Put conversions and corrections that ended failed or withheld back in
      * the queue with all their tries: one ($deliveryId), or the destination's of $status made in the
      * last RESEND_DAYS, at most RESEND_BATCH a call. The send's checks run
-     * again, so a row still held back is withheld again. Null when the
-     * account has no such destination.
+     * again, so a row still held back is withheld again. $realSale is the
+     * operator saying that one delivery, held back because its click looks
+     * like a bot, is a real sale (BotHold::callReal()): refused for any
+     * other, and for more than one. Null when the account has no such
+     * destination.
      *
      * @return array{queued: int, more: bool}|null
      */
-    public function resend(int $userId, int $destinationId, ?int $deliveryId, string $status, int $now): ?array
+    public function resend(int $userId, int $destinationId, ?int $deliveryId, string $status, int $now, bool $realSale = false): ?array
     {
+        if ($realSale && $deliveryId === null) {
+            throw new DestinationInputException('real_sale', 'real_sale is said of one delivery: name it with delivery_id.');
+        }
         if ($deliveryId === null && !in_array($status, self::RESENDABLE, true)) {
             throw new DestinationInputException('status', 'status must be one of: ' . implode(', ', self::RESENDABLE) . '.');
         }
         if ($this->store->get($userId, $destinationId) === null) {
             return null;
+        }
+        if ($realSale) {
+            if (!BotHold::callReal($this->conn, $userId, $destinationId, (int) $deliveryId, $now)) {
+                throw new DestinationInputException('real_sale', 'Delivery ' . $deliveryId . ' of this destination is not held back because its click'
+                    . ' looks like a bot (its reason would begin "' . trim(BotHold::HELD) . '"), so nothing was changed. Leave real_sale out to send any other again.');
+            }
+
+            return ['queued' => 1, 'more' => false];
         }
         $set = "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL
              WHERE user_id = ? AND destination_id = ?";
@@ -1109,7 +1128,8 @@ final class DestinationQueue
     private function orderValue(int $destinationId, int $userId, int $clickId, array $order): array
     {
         $sale = $this->googleOrderSale($userId, $clickId, $order['conv_id']);
-        $stmt = $this->conn->prepareWrite('SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, transaction_id, currency, source, match_method
+        $stmt = $this->conn->prepareWrite('SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, transaction_id, currency, source, match_method, '
+            . (ConfirmedBy::columnPresent($this->conn) ? 'confirmed_by' : "''") . ' AS confirmed_by
             FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND reverses_conv_id IS NULL AND deleted = 0 AND superseded_by IS NULL ORDER BY conv_id');
         $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
         $units = null;
@@ -1134,6 +1154,13 @@ final class DestinationQueue
             if ($counted === null) {
                 continue;
             }
+            // A value Google was never sent, from a bot's click and confirmed by nothing, restates nothing.
+            // What it was sent can still be lowered.
+            $held = $counted > 0 && !$this->wasSent($destinationId, $userId, (int) $row['conv_id'])
+                ? BotHold::reasonFor($this->conn, $userId, $clickId, ConfirmedBy::fromStored($row['confirmed_by'])) : null;
+            if ($held !== null) {
+                return [null, RowCurrency::UNKNOWN, $held, ''];
+            }
             $own = RowCurrency::read($row['currency'] ?? null);
             if ($owner['event_id'] !== $order['event_id']) {
                 if ($own === RowCurrency::UNKNOWN || $own !== $owner['order_currency']) {
@@ -1147,6 +1174,16 @@ final class DestinationQueue
         }
 
         return [$units, $currency ?? RowCurrency::UNKNOWN, null, hash('sha256', json_encode($revision, JSON_THROW_ON_ERROR))];
+    }
+
+    /** Whether the conversion's own delivery to the destination went. */
+    private function wasSent(int $destinationId, int $userId, int $convId): bool
+    {
+        $stmt = $this->conn->prepareWrite("SELECT 1 AS sent FROM 202_destination_deliveries
+            WHERE destination_id = ? AND conv_id = ? AND kind = 'conversion' AND user_id = ? AND status = 'sent'");
+        $this->conn->bind($stmt, 'iii', [$destinationId, $convId, $userId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -1531,6 +1568,8 @@ final class DestinationQueue
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
         // 202_clicks_advance and 202_clicks_site are one row per click, written by its latest visit.
         $stmt = $this->conn->prepareWrite('SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.payable, cl.reverses_conv_id, cl.superseded_reason, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
+            // Before the 1.9.82 upgrade nothing was recorded.
+            . (ConfirmedBy::columnPresent($this->conn) ? 'cl.confirmed_by' : "''") . ' AS confirmed_by, '
             . ConsentWithheld::partsSql() . ', '
             . IpAddressSql::address('ip', 'ip6') . ' AS ip_address, landing.site_url_address AS landing_url, outbound.site_url_address AS outbound_url,
                    ac.aff_campaign_id AS campaign_found, ac.identity_signals
@@ -1586,6 +1625,11 @@ final class DestinationQueue
         $matchRefusal = self::unnamedClickReason($conv['match_method'] ?? null);
         if ($matchRefusal !== null) {
             return ['withheld', new SendResult(false, false, null, $matchRefusal)];
+        }
+        // A bot's or a fraud's click, and nothing confirmed the sale: held until the operator says it is real.
+        $held = BotHold::reasonFor($this->conn, $userId, (int) $conv['click_id'], ConfirmedBy::fromStored($conv['confirmed_by']));
+        if ($held !== null) {
+            return ['withheld', new SendResult(false, false, null, $held)];
         }
         $privacy = $this->privacyRefusal($userId, $ip, $destination['adapter']->takesConsent(), $destination['settings']);
         if ($privacy !== null) {
@@ -1797,7 +1841,8 @@ final class DestinationQueue
                 unset($preparedClick['tokens'][$macro], $freshClick['tokens'][$macro]);
             }
             if ($fresh !== $prepared || $freshClick !== $preparedClick
-                || ($identified && !$this->latestVisitSignalled($clickId, $userId))) {
+                || ($identified && !$this->latestVisitSignalled($clickId, $userId))
+                || BotHold::reasonFor($this->conn, $userId, $clickId, ConfirmedBy::fromStored($fresh['confirmed_by'])) !== null) {
                 throw new DestinationSaleChanged();
             }
             // Backfills can have refunds already on file. Commit their queue

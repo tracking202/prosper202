@@ -22,6 +22,9 @@ A key with no customer API key saved is a `409` with `details.reason`
 
 ## Sites
 
+A site's snippet keeps a visitor id in the visitor's browser:
+[what to put in your privacy policy](../features/privacy-policy.md#maxx-the-landing-page-optimizer).
+
 | Method | Path | |
 | ------ | ---- | - |
 | `GET` | `/maxx/sites` | List the account's sites |

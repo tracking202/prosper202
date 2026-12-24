@@ -154,6 +154,32 @@ a manual upgrade to learn a new one). The portal must serve each install the
 `-upgrade.zip` byte for byte, with its `.sig` in the feed: a rebuilt zip,
 however identical its files, does not verify.
 
+### The public signatures (Sigstore), the checksums and the SBOM
+
+The Ed25519 `.sig` files are for the 1-click upgraders. For everyone else the
+`publish` job also signs both zips, the SBOM and `SHA256SUMS` with Sigstore and
+attaches each signature as `<file>.sigstore.json`; the `docker-image` job signs
+the image by digest. There is no key to keep: Sigstore certifies the workflow's
+own GitHub identity
+(`https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/v<version>`)
+and records the signature in its public log. Renaming `release.yml` or moving
+the repository changes that identity, so change the command in the README
+("Verify a download") with it; `ReleaseWorkflowTest` compares the two. The job
+runs that same command on every file before it publishes.
+
+`package-release.sh` writes `dist/SHA256SUMS` over the two zips and the SBOM,
+and the publish job checks the files against it before signing.
+
+**The SBOM** (`prosper202-<version>.cdx.json`, CycloneDX 1.6) is written by
+`build/scripts/release-sbom.php` from what the zip carries: the packages in
+`vendor/composer/installed.json`, the modules recorded in the Go binaries, the
+assets in `202-config/assets.php`, and the fonts and geo databases listed in
+`Sbom::BUNDLED`. A third-party file that none of these name stops the build:
+add a front-end asset to `assets.php`, anything else to `Sbom::BUNDLED`. It
+recognises such files by their place (`vendor/`) and extension, so third-party
+code pasted into a file of ours is not seen. The mobile SDKs ship as source
+and their build dependencies are not listed.
+
 ## The single source of truth: `202-config/version.php`
 
 The version lives in **one** place — the `$version_string` in
@@ -261,12 +287,15 @@ This is the normal path. CI builds and publishes; you only tag.
      pinned to a commit SHA; Dependabot proposes the updates,
    - runs `build/scripts/package-release.sh` (no build logic is duplicated in
      YAML),
-   - writes a job summary with the artifact name, size, and SHA256, and
-   - publishes a GitHub Release for the tag with the zip attached and
+   - writes a job summary with the artifact name, size, and SHA256s,
+   - signs the files (see "Signed releases"), and
+   - publishes a GitHub Release for the tag with the zips, their signatures,
+     the SBOM and `SHA256SUMS` attached and
      `.github/release-notes/<version>.md` as its notes.
 
 6. **Verify on the Releases page.** Confirm `prosper202-<version>.zip` is
-   attached and the version in the filename matches the tag. The build has
+   attached and the version in the filename matches the tag, and run the
+   README's "Verify a download" on the downloaded zip and on the image. The build has
    already run `release-tree.php verify` on its contents; a spot check that
    `vendor/autoload.php` and `go-cli/dist/linux-amd64/p202` exist, and that
    `tests/` holds only `fixtures/agent-eval` and `fixtures/app-sdk-contract`
@@ -274,9 +303,9 @@ This is the normal path. CI builds and publishes; you only tag.
    release asset rather than GitHub's auto-generated "Source code" archive,
    which has no `vendor/` and the whole test suite.
 
-> No GitHub secrets are required — the workflow uses the auto-provided
-> `GITHUB_TOKEN` (with `contents: write`) to create the release and upload the
-> asset.
+> The only secret to set is `P202_RELEASE_SIGNING_KEY` ("Signed releases").
+> The workflow creates the release with the auto-provided `GITHUB_TOKEN`, and
+> Sigstore needs no secret.
 
 7. **Do a full docs pass when the release goes live.** Going live is the
    GitHub Release being published (for a security release, once the owner has
@@ -300,15 +329,25 @@ This is the normal path. CI builds and publishes; you only tag.
        API, partner pages, runbooks), plus the release facts on the home and
        Pro pages. Each guide's meta description is in `GUIDE_DESCRIPTIONS` in
        `build.py`. Then run `build.py --check` and `check-links.py`.
-   - **prosper202.readme.io:** every summary in
-     `marketing202/scripts/readme-io/pages/`, kept in line with its site page.
-     Check them with `check_pages.py`, then publish them with
-     `readme_io.py push`.
+   - **prosper202.readme.io:** every release has its own ReadMe version, and
+     the newest is the one readers land on. In this order:
+     1. In the ReadMe dashboard, Settings › Versions › New Version: fork from
+        the version marked Default (the previous release) and name the new one
+        `<version>`. Fork before publishing anything, or the previous
+        version's pages get this release's text.
+     2. Set `<version>`'s visibility to Default, then the previous version's
+        to Hidden. Check both: exactly one version is Default.
+     3. Check the summaries in `marketing202/scripts/readme-io/pages/`, each
+        kept in line with its site page, with `check_pages.py`, then publish
+        them with `readme_io.py push`.
+     4. Open `https://prosper202.readme.io` signed out. It names `<version>`,
+        a page changed for this release shows its new text, and the version
+        menu does not offer the previous version.
    - **The portal download** updates itself: `p202:sync-release` in
      backend-api picks up the release within 10 minutes. Confirm
      `browser-latest.txt` names the new zip. It does not touch the installs'
-     update feed (`/api/v2/premium-p202/version`), so installs are not
-     prompted to upgrade. Decide on each release whether they should be.
+     update feed (`/api/v2/premium-p202/version`), so no install is prompted
+     to upgrade yet: see "Offering a release through 1-Click" below.
    - **For a security release,** the docs describe how the new version
      behaves. They never say what earlier versions allowed.
 
@@ -340,6 +379,61 @@ This is the normal path. CI builds and publishes; you only tag.
    - **For a security release,** the post says to update and describes the
      new behaviour only, as the docs do.
 
+### Offering a release through 1-Click
+
+A new release is a download first. Installs are offered it through 1-Click
+Upgrade about two weeks after its GitHub Release is published, if no serious
+bug has been reported in it by then. The upgrade cannot be undone without a
+backup, so the first two weeks belong to people who chose to install it.
+
+**The owner decides**, on each release, and a person then moves the update
+feed. Nothing moves it on a timer or when a release is published. Put a
+reminder in the calendar on publication day.
+
+**Check before asking the owner:**
+
+1. **Two weeks have passed** since the date on the Releases page.
+2. **No serious bug is open.** Read the GitHub issues, the support messages and
+   the next version's changelog fragments since that date. Serious means: an
+   upgrade that fails or stops half way; tracking links, clicks, conversions,
+   revenue or cost lost or wrong; people locked out; anything a stranger could
+   exploit. If there is one, do not offer this release. Fix it in a new
+   version, whose own two weeks start when that is published.
+3. **The signed upgrade is the published one.** Both
+   `prosper202-<version>-upgrade.zip` and its `.sig` are on the Releases page,
+   and the zip the portal will serve is that file byte for byte (compare the
+   SHA-256).
+
+Give the owner the three answers and what was reported, serious or not.
+
+**After the owner says yes:**
+
+1. Note the version and signature the feed names now, and keep the upgrade zip
+   served with them. They are what a withdrawal puts back.
+2. Move the feed to the new version, with its signature, and have the portal
+   serve that release's upgrade zip. In backend-api: put the zip on the server
+   under its own name, with its `.sig` file beside it as `<zip name>.sig`,
+   which the feed sends as `signature`. Then change the version in
+   `ApiController::getVersion()` and `P202Release::INSTALLS_ZIP` in one pull
+   request, because a zip that does not match the feed is refused. 1.9.79 does
+   not ask for a signature; every later version refuses a release without one.
+3. Read `https://my.tracking202.com/api/v2/premium-p202/version` and compare
+   both values with the release.
+4. On a test install of the version offered until now, with its database
+   backed up, sign in, take the offer, and finish the upgrade. The install
+   names the new version and records a test click and conversion. If this
+   fails, withdraw the offer.
+
+**To withdraw an offer**, put back the version, signature and zip noted in
+step 1, then read the feed again to confirm. Do it as soon as a serious bug is
+reported, and tell the owner. An install reads the feed again when its upgrade
+page opens and when the upgrade starts, so one that has not started is no
+longer offered the release (a notice already on someone's screen may stay until
+they sign in again). An install that has already upgraded stays on it: nothing
+here takes it back, and the upgrader never installs an older version. Those
+installs need the fix as a new release, so say in the release's notes on GitHub
+what is wrong and what to do until then.
+
 ### Re-running a release
 
 You can also trigger the workflow manually from the Actions tab
@@ -355,7 +449,8 @@ is unavailable:
 
 ```bash
 build/scripts/package-release.sh
-# -> dist/prosper202-<version>.zip and dist/prosper202-<version>-upgrade.zip   (+ printed SHA256s)
+# -> dist/prosper202-<version>.zip, dist/prosper202-<version>-upgrade.zip,
+#    dist/prosper202-<version>.cdx.json (SBOM) and dist/SHA256SUMS
 ```
 
 Prerequisites (the script preflights for these and fails loudly if any is
@@ -377,7 +472,7 @@ docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c '
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     php8.3-cli php8.3-curl php8.3-xml php8.3-mbstring composer git zip unzip golang-go make ca-certificates
   git config --global --add safe.directory /src   # the mount is owned by another uid
-  git clone -q /src /work && cd /work && bash build/scripts/package-release.sh && cp dist/*.zip /out/'
+  git clone -q /src /work && cd /work && bash build/scripts/package-release.sh && cp dist/* /out/'
 ```
 
 ## Troubleshooting
