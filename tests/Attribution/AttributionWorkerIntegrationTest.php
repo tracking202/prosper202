@@ -487,6 +487,7 @@ final class AttributionWorkerIntegrationTest extends TestCase
             self::assertSame('the run failed first', $e->getMessage(), get_class($e) . ': ' . $e->getMessage());
         }
         @$victim->close();
+        FreedLock::await(self::$db, AttributionWorker::lockName($this->conn));
         self::assertNotNull(AttributionWorker::runExclusive($this->conn, 1), 'the dead session took its lock with it');
     }
 
