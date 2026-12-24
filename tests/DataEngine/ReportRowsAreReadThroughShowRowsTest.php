@@ -22,6 +22,7 @@ final class ReportRowsAreReadThroughShowRowsTest extends TestCase
 
     /** file => [reads, why]. An entry only goes. */
     private const READS = [
+        '202-config/Click/RepeatVisitOutcomes.php' => [1, 'whose the clicks just stored are, by click id, whatever is shown'],
         '202-config/Alerts/AccountActivity.php' => [3, 'conversions counted whatever the filter; clicks that are real; today\'s cost of every click'],
         '202-config/Click/FacebookPixelAssistantScript.php' => [1, 'finds a campaign, no figure of it'],
         '202-config/Conversion/Ledger/CarriedValues.php' => [1, 'which clicks hold a value from before the ledger, each on its own row'],

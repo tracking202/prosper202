@@ -303,6 +303,11 @@ final class AccountScopedJoinTest extends TestCase
                 'asks only whether any conversion is on the click, to choose the clicks the cron job works out'
                 . ' (every account\'s, on purpose); RepeatVisitOutcomes then reads each click with its own account',
         ],
+        '202-config/Click/RepeatVisitOutcomes.php' => [
+            'no user_id tie | 202_dataengine | click_id IN ( {implode(\',\', array_fill(0, count($clickIds), \'?\'))} )' =>
+                'the clicks this request has just stored, each under its own account: the account is read from the'
+                . ' row, and it is the one whose hours are queued',
+        ],
         '202-config/class-dataengine.php' => [
             'subquery table built at runtime | {{$this->overviewTable}} | '
                 . 'SELECT * FROM {{{$this->overviewTable}}} AS `2st` {$where} ) AS `2st`' =>
