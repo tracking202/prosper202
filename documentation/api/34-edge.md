@@ -113,6 +113,9 @@ many of them); nothing of it is stored. `?dry_run` and `?staged` are a 422:
 there is no preview. 503 with
 `code: upgrade_pending` means the database is waiting for its upgrade.
 
+`clicks_recorded` in `GET /system/info`, and Clicks recorded on
+Account > Settings, are the install's own clicks and the edge's together.
+
 ### How it is stored
 
 Clicks are written 500 to a transaction, one INSERT a table. A click the

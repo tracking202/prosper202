@@ -105,6 +105,8 @@ final class ClickIdOrderIsDecidedTest extends TestCase
         '202-config/Click/ClickId.php::isEdge' => [1, 'Which allocator an id came from, the one thing its size says.'],
         '202-config/Edge/EdgeLedger.php::count' => [1, 'The highest id stored from each of the edge\'s own two ranges, kept'
             . ' apart: which ids were used, for the edge\'s allocators, never which click is the latest.'],
+        '202-config/Click/ClicksRecorded.php::total' => [1, 'The last id the install\'s own counter gave out, which is how'
+            . ' many it did; an edge\'s clicks are counted beside it.'],
         '202-config/Click/PublicClickId.php::assertClickId' => [1, 'The largest id a public id has digits for.'],
 
         // A deletion an earlier version scheduled by id (ClickRetention's docblock). Nothing schedules one now.

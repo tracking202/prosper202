@@ -691,6 +691,7 @@ paths:
                       clicks_recorded:
                         type: integer
                         nullable: true
+                        description: Every click ever recorded, those an edge sent included; deleting old clicks does not lower it
                       database_size_bytes:
                         type: integer
                       cron_last_ran_at:

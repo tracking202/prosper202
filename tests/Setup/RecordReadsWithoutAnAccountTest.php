@@ -44,6 +44,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Bridge/PaidConfirmation.php' => [1, 'asks whether a column exists'],
         '202-config/Click/AdClickIdIndex.php' => [2, 'clicks carrying one ad platform id, and the index of them; a test click carries none'],
         '202-config/Click/ClickRetention.php' => [1, 'which accounts have clicks old enough to delete; test clicks are deleted with the rest'],
+        '202-config/Click/ClicksRecorded.php' => [1, 'the last click id given out, for the number of clicks this install recorded; a test click took one'],
         '202-config/Click/PublisherCredit.php' => [1, 'a subquery of clicks one publisher is credited with; the caller compares the account, and a test link credits nobody'],
         '202-config/Click/PurLinkPaidCarryOver.php' => [2, 'the purlink rows of an old upgrade; a test link has no landing page'],
         '202-config/Click/ReClickBackfill.php' => [2, 'fills a column of old clicks'],
