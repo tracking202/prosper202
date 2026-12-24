@@ -493,10 +493,10 @@ var askedInOwnWords = func() map[string]string {
 	out := map[string]string{}
 	for words, paths := range map[string]string{
 		"rotate roll regenerate renew replace cycle reset swap revoke expire": "app rotate-token|maxx site rotate-ingest|" +
-			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate",
+			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate|conversion saved-postback rotate",
 		"merge combine join unify consolidate dedupe":                "ltv customer merge|ltv company merge",
 		"set replace reorder change edit update rewrite split":       "rotator set-rules|maxx experiment set-sections",
-		"apply approve accept confirm publish push":                  "change apply|ltv offer-pools apply",
+		"apply approve accept confirm publish push":                  "change apply|ltv offer-pools apply|conversion saved-postback apply-mode",
 		"repair fix split move":                                      "system traffic-source-owners repair|system traffic-source-owners split",
 		"publish launch start":                                       "maxx experiment publish",
 		"close settle":                                               "conversion shopify-refunds close",
@@ -709,7 +709,7 @@ func namesTheThing(path string, tokens []string, verb string, known thingWords) 
 		switch base := baseOf(t); {
 		case own[t], searchStopwordSet[t], courtesies[t], beforeAPlainOrder[t], aside[t], isNumber(t), t == clauseBreak, len(t) < 2:
 		case sureVerbs[base], base == verb, sharesWord(askedInOwnWords[path], " "+base+" "), actionWords[base] == actionDelete, actionWords[base] == actionStop:
-		case known.summary[path][t] && !otherParts[t]:
+		case known.summary[path][t] && (!otherParts[t] || !deletes(path)): // rotate replaces a token
 		case known.parts[t], behind && loadedSearchIndex().has(t):
 			return false
 		}

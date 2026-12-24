@@ -616,6 +616,8 @@ func TestSearchActionRules(t *testing.T) {
 		{"undo revenue upload 6", "p202 conversion undo-upload", true}, // the command's own summary
 		{"remove a named profile", "p202 config remove-profile", true},
 		{"delete the custom field's value", "p202 ltv fields delete", false},
+		{"rotate the token of saved postback 12", "p202 conversion saved-postback rotate", true},
+		{"delete the token of saved postback 12", "p202 conversion saved-postback delete", false},
 	} {
 		request := requestWords(c.query)
 		if got := namesTheThing(c.command, request, statedActions(request).plain, known); got != c.want {
