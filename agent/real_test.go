@@ -26,6 +26,9 @@ type throwaway struct {
 	ca      string
 }
 
+// unmarked reads a crontab without the mark, which is new each time its line is added.
+const unmarked = "sed 's/P202_CRON_MARK=[0-9a-f]*/P202_CRON_MARK/'"
+
 func newThrowaway(t *testing.T) *throwaway {
 	t.Helper()
 	if os.Getenv("P202_AGENT_THROWAWAY") != "yes" || os.Geteuid() != 0 {
@@ -168,7 +171,7 @@ func TestOnARealServer(t *testing.T) {
 		}
 	}
 	command("", "/usr/local/bin/p202-agent", "rotate")
-	crontab := func() string { return command("", "sh", "-c", "crontab -u www-data -l 2> /dev/null || :") }
+	crontab := func() string { return command("", "sh", "-c", "crontab -u www-data -l 2> /dev/null | "+unmarked) }
 	scheduled := crontab()
 	m.job(deployment, "suspend", map[string]any{"keep_redirects": false})
 	if got := owner("/srv/prosper202"); got != "root 700" || strings.Contains(crontab(), "202-cronjobs") {
@@ -212,7 +215,7 @@ func TestOnAWHMServer(t *testing.T) {
 	state := func() string {
 		return m.command("", "sh", "-c", `sha256sum "$1"/public_html/p202/202-config.php /var/lib/p202-agent-helper/installs/*.json
 stat -c "%n %U %a %Y" "$1"/public_html/p202 "$1"/public_html/p202/202-config.php
-crontab -u "$2" -l; /usr/local/cpanel/bin/uapi --user="$2" --output=json Mysql list_databases`, "sh", home, username)
+crontab -u "$2" -l | `+unmarked+`; /usr/local/cpanel/bin/uapi --user="$2" --output=json Mysql list_databases`, "sh", home, username)
 	}
 	before := state()
 	if !strings.Contains(before, "202-cronjobs/index.php") {

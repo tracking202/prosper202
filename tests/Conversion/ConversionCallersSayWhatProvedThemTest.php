@@ -34,6 +34,7 @@ final class ConversionCallersSayWhatProvedThemTest extends TestCase
         '202-config/PaymentNotification/Processor.php' => 'PROVIDER',
         '202-config/InboundLog/InboundReplay.php' => 'OPERATOR',
         '202-config/Update/SubidBatch.php' => 'ACCOUNT',
+        '202-config/Install/RecordingCheck.php' => 'OPERATOR',
         '202-config/Conversion/RevenueUploadImporter.php' => 'ACCOUNT',
         'api/v3/Controllers/ConversionsController.php' => 'ACCOUNT',
         'api/v3/Controllers/EventsController.php' => 'ACCOUNT',

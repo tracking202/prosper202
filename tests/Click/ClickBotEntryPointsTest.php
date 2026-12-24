@@ -27,6 +27,8 @@ final class ClickBotEntryPointsTest extends TestCase
     private const LIBRARIES = [
         '202-config/click/',
         '202-config/connect2.php',
+        // p202-install's test click: no visitor to judge, and undone in its own transaction.
+        '202-config/install/recordingcheck.php',
     ];
 
     /** A click's id comes from allocateClickId(); recordClick() writes a click that has one. */

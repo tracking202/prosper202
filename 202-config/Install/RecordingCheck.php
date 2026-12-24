@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Prosper202\Install;
 
 use Prosper202\Click\ClickRecord;
+use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Database\Connection;
 
 /**
@@ -30,6 +33,7 @@ final readonly class RecordingCheck
         $conn = new Connection($this->db);
         $clicks = new MysqlClickRepository($conn);
         $clickId = $clicks->allocateClickId();
+        PostbackWorker::settleClick($conn, $clickId);
         $undo = new RecordingUndone();
         $found = null;
         try {
@@ -42,6 +46,7 @@ final readonly class RecordingCheck
                         'conv_time' => $now,
                         'transaction_id' => 'p202-verify-' . $clickId,
                         'skip_ltv' => true,
+                        'confirmed_by' => ConfirmedBy::OPERATOR,
                     ], MatchMethod::CLICK_ID);
                     $found = $this->found($clickId, (int) $result['convId']);
                     throw $undo;
@@ -69,8 +74,9 @@ final readonly class RecordingCheck
         $result = DatabaseLogin::run(
             $this->db,
             self::STEP,
-            'SELECT v.conv_id FROM 202_clicks c JOIN 202_conversion_logs v ON v.click_id = c.click_id AND v.user_id = c.user_id'
-                . " WHERE c.click_id = {$clickId} AND c.user_id = 1 AND c.click_lead = 1 AND v.conv_id = {$convId} AND v.deleted = 0",
+            'SELECT v.conv_id FROM ' . LatestVisit::of((string) $clickId) . ' AS c'
+                . ' JOIN 202_conversion_logs v ON v.click_id = c.click_id AND v.user_id = c.user_id'
+                . " WHERE c.user_id = 1 AND c.click_lead = 1 AND v.conv_id = {$convId} AND v.deleted = 0",
             'Reading the test click and sale'
         );
         $row = $result instanceof \mysqli_result ? $result->fetch_assoc() : null;

@@ -30,6 +30,8 @@ final class ClickPathNeverReadsTheLicenceTest extends TestCase
         '202-config/Audit/AuditTables.php' => 'the tables\' names, which the audit log leaves out',
         '202-config/Database/Schema/TableRegistry.php' => 'the tables\' names',
         '202-config/Database/Tables/SecretTables.php' => 'the tables',
+        '202-config/Install/ConfigFile.php' => 'writes the two ids a hosted tenant\'s licence names',
+        '202-config/Install/InstallerCommand.php' => 'p202-install licence: puts one in',
         '202-config/User/SignInPageAd.php' => 'the sign-in page\'s paid-only switch',
         '202-config/functions-account-ui.php' => 'the key forms\' recording of the answer',
         '202-config/functions-auth.php' => 'the web gate',

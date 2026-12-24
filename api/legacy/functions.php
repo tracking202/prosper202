@@ -5,10 +5,11 @@ declare(strict_types=1);
 // The report helpers GET /api/v1/reports/ and /api/v2/reports/ share, loaded
 // by each version's functions.php. Declared here only: DuplicateGlobalFunctionTest.
 
+require_once dirname(__DIR__, 2) . '/202-config/Install/HostPause.php';
 if (\Prosper202\Install\HostPause::isOn(dirname(__DIR__, 2))) {
     http_response_code(403);
     header('Content-Type: application/json');
-    echo json_encode(['msg' => \Prosper202\Install\HostPause::MESSAGE, 'error' => true, 'status' => 403], JSON_THROW_ON_ERROR);
+    echo legacy_api_json(['msg' => \Prosper202\Install\HostPause::MESSAGE, 'error' => true, 'status' => 403]);
     exit;
 }
 

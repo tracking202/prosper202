@@ -72,7 +72,7 @@ M() { mysql -h 127.0.0.1 -u "${P202_DB_USER:-root}" -N "$@"; }
 databases() { M -e "SHOW DATABASES LIKE '${PREFIX//_/\\_}%'"; }
 users() { M -e "SELECT user FROM mysql.user WHERE user LIKE '${PREFIX//_/\\_}%'"; }
 cleanup() {
-    kill "${PIDS[@]}" 2> /dev/null
+    kill "${PIDS[@]}" 2> /dev/null; wait "${PIDS[@]}" 2> /dev/null # the port is free again
     [ -z "${DROP:-}" ] || {
         socat "TCP-LISTEN:3306,bind=127.0.0.1,fork,reuseaddr" "UNIX-CONNECT:$SOCKET" & s=$!; sleep 1
         for name in $(databases); do M -e "DROP DATABASE \`$name\`"; done
