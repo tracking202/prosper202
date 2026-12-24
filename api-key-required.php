@@ -152,7 +152,7 @@ if ($success) {
 <?php } ?>
 			<button class="btn btn-primary w-100" type="submit">Save license key</button>
 		</form>
-		<p class="mt-3 mb-0 text-center small">No key yet? <a href="https://my.tracking202.com/api/customers/login?redirect=get-api" target="_blank" rel="noopener">Get your API key</a></p>
+		<p class="mt-3 mb-0 text-center small">No key yet? <a href="https://my.tracking202.com/api/customers/login?redirect=get-api" target="_blank" rel="noopener" referrerpolicy="origin">Get your API key</a></p>
 <?php
 	echo $licence_file_link;
 	echo p202_standalone_card_end();

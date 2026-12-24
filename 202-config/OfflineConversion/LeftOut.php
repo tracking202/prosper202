@@ -26,6 +26,7 @@ enum LeftOut: string
     case CLICK_TOO_OLD = 'click_too_old';
     case BEFORE_CLICK = 'before_click';
     case NOT_ACCOUNTS_CLICK = 'not_accounts_click';
+    case BOT_CLICK = 'bot_click';
     case CLICK_TOO_RECENT = 'click_too_recent';
     case NEGATIVE_VALUE = 'negative_value';
     case NO_CURRENCY = 'no_currency';
@@ -75,6 +76,9 @@ enum LeftOut: string
                 . ' that long after its click.',
             self::BEFORE_CLICK => 'Its conversion time is before its click, which the platforms refuse.',
             self::NOT_ACCOUNTS_CLICK => 'It names a click of another account.',
+            self::BOT_CLICK => 'Its click was filtered as a bot or as fraud, or for a reason nothing recorded, and nothing'
+                . ' confirmed the sale: it came from a pixel, a page, an app, or a postback with no valid token or signature.'
+                . ' A postback with your token or a subid upload that repeats the sale confirms it.',
             self::CLICK_TOO_RECENT => 'Its click is less than 6 hours old, which the platforms may not have processed'
                 . ' yet. A later fetch whose window still covers it sends it.',
             self::NEGATIVE_VALUE => 'Its value is below zero, which the platforms refuse.',

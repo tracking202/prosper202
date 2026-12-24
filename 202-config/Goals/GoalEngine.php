@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\LedgerIntegrityException;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
@@ -601,6 +602,9 @@ final class GoalEngine
                 $duplicates[] = $id;
                 if ($event->consentWithheld) {
                     $this->tightenStoredEvent($userId, $subject, $id);
+                }
+                if ($event->confirmedBy->authenticated()) {
+                    $this->confirmStoredEvent($userId, $subject, $id, $event->confirmedBy);
                 }
                 continue;
             }
@@ -1569,6 +1573,9 @@ final class GoalEngine
             // stored with the event: the row is never sent to a destination.
             $data['consent_withheld'] = true;
         }
+        if ($event !== null) {
+            $data['confirmed_by'] = $event->confirmedBy;
+        }
         $recorded = $this->conversions->recordInTransaction($userId, $data, $matchedBy);
         if (!$recorded['clickFound']) {
             throw new GoalEngineException('click ' . $subject->clickId . ' is gone; its outcome cannot be recorded', GoalEngineException::INTEGRITY);
@@ -2208,6 +2215,13 @@ final class GoalEngine
         if ($event->consentWithheld) {
             $this->refuseSubjectsClick($subject, $event->occurredAt);
         }
+        // What its request proved, for every later evaluation to carry too.
+        if ($event->confirmedBy !== ConfirmedBy::NOT_RECORDED && ConfirmedBy::goalEventsColumnPresent($this->conn)) {
+            $proved = $this->conn->prepareWrite('UPDATE 202_goal_events SET confirmed_by = ?'
+                . ' WHERE subject_type = ? AND subject_id = ? AND event_id = ? AND user_id = ?');
+            $this->conn->bind($proved, 'ssisi', [$event->confirmedBy->value, $subject->type, $subject->id, $event->eventId, $userId]);
+            $this->conn->executeUpdate($proved);
+        }
     }
 
     /**
@@ -2257,6 +2271,29 @@ final class GoalEngine
             $this->conn->bind($stmt, 'sisi', [$subject->type, $subject->id, $eventId, $userId]);
             $this->conn->executeUpdate($stmt);
         }
+        $this->conversions->withholdGoalRowsInTransaction($userId, $this->conversionsReachedBy($userId, $subject, $eventId));
+    }
+
+    /**
+     * A stored event an authenticated request reported again: it, and every
+     * ledger row its outcomes wrote, are confirmed from now on (BotHold), in
+     * the ingest's transaction. Nothing takes that back.
+     */
+    private function confirmStoredEvent(int $userId, GoalSubject $subject, string $eventId, ConfirmedBy $by): void
+    {
+        if (ConfirmedBy::goalEventsColumnPresent($this->conn)) {
+            $stmt = $this->conn->prepareWrite('UPDATE 202_goal_events SET confirmed_by = ?'
+                . ' WHERE subject_type = ? AND subject_id = ? AND event_id = ? AND user_id = ?'
+                . " AND confirmed_by IN ('', 'none')");
+            $this->conn->bind($stmt, 'ssisi', [$by->value, $subject->type, $subject->id, $eventId, $userId]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->conversions->confirmGoalRowsInTransaction($userId, $this->conversionsReachedBy($userId, $subject, $eventId), $by);
+    }
+
+    /** @return list<int> the ledger rows of the outcomes this stored event reached that stand */
+    private function conversionsReachedBy(int $userId, GoalSubject $subject, string $eventId): array
+    {
         $convIds = [];
         $filters = ['subject_type' => $subject->type, 'subject_id' => $subject->id];
         foreach ($this->allLiveOutcomes($userId, $subject, $filters, false) as $row) {
@@ -2264,7 +2301,8 @@ final class GoalEngine
                 $convIds[] = (int) $row['conversion_id'];
             }
         }
-        $this->conversions->withholdGoalRowsInTransaction($userId, $convIds);
+
+        return $convIds;
     }
 
     /** @return list<GoalEvent> */
@@ -2334,6 +2372,8 @@ final class GoalEngine
             // A refusal stored with it; no column (before the 1.9.80 upgrade) is none.
             consentWithheld: (string) ($row['consent_withheld'] ?? '0') !== '0',
             viaApi: $api,
+            // No column (before the 1.9.82 upgrade) is not recorded.
+            confirmedBy: ConfirmedBy::fromStored($row['confirmed_by'] ?? null),
         );
     }
 

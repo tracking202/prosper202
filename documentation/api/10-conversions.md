@@ -368,9 +368,11 @@ under the first that does not:
    documents it; Google documents no form for its ids, which are held to
    base64url characters);
 5. the click is at most 90 days old (`click_too_old`), before the conversion
-   (`before_click`), this account's (`not_accounts_click`) and at least 6
-   hours old (`click_too_recent`: a later fetch whose window still covers it
-   sends it);
+   (`before_click`), this account's (`not_accounts_click`), not a bot's or a
+   fraud's unless the sale was confirmed (`bot_click`, the rule
+   [destinations](../features/destinations.md#a-click-that-looks-like-a-bot)
+   follow) and at least 6 hours old (`click_too_recent`: a later fetch whose
+   window still covers it sends it);
 6. its value is not negative (`negative_value`), its currency was recorded
    (`no_currency`; see [Currencies](../features/conversion-currency.md)), and it has a conversion name:
    its campaign's or the account's, set on the Setup page, or `conversion_name`

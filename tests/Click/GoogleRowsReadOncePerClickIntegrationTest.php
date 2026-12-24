@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRecordBuilder;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\ParallelTrackingClick;
@@ -258,6 +259,31 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
             );
         }
         self::assertNull(ParallelTrackingClick::find($conn, self::USER, self::LANDING_PAGE, 'G-NONE', self::IP, time()));
+    }
+
+    /** The view's click is the latest that carries its gclid: an edge click's id is above every later one. */
+    public function testParallelTrackingTakesTheLatestClickNotTheHighestId(): void
+    {
+        $conn = new Connection(self::requireScratch());
+        $edge = ClickId::EDGE_FIRST + self::USER;
+        (new MysqlClickRepository($conn))->recordClick(ClickRecordBuilder::fromLegacyArray([
+            'user_id' => (string) self::USER,
+            'click_time' => (string) (time() - 300),
+            'landing_page_id' => (string) self::LANDING_PAGE,
+            'ip_id' => (string) self::IP,
+            'click_id_public' => (string) ($edge + 1000),
+            'gclid' => 'G-ONE',
+        ], $edge));
+        try {
+            self::assertSame(
+                self::ONE,
+                ParallelTrackingClick::find($conn, self::USER, self::LANDING_PAGE, 'G-ONE', self::IP, time())?->clickId
+            );
+        } finally {
+            foreach (self::CLICK_TABLES as $table) {
+                self::q("DELETE FROM $table WHERE click_id = $edge");
+            }
+        }
     }
 
     /** The Visitors download, run as the signed-in account (tests/Setup/fixtures/page-runner.php). */

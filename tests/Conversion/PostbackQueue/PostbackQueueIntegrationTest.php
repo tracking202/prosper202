@@ -9,6 +9,8 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\PostbackSignature;
 use Prosper202\Conversion\PostbackQueue\PostbackQueue;
 use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Database\Connection;
@@ -228,6 +230,35 @@ final class PostbackQueueIntegrationTest extends TestCase
             }
         }
         self::assertSame($answers[0], $answers[1]);
+    }
+
+    /** What the request proved is kept with it, so BotHold reads the queued sale as it does one recorded at once. */
+    public function testWhatProvedThePostbackIsRecordedWithIt(): void
+    {
+        $auth = (new PostbackAuthStore(new Connection(self::$db)))->ensureCredentials(self::USER, time());
+        [$byToken, $idless, $signed, $by, $none] = [self::click(), self::click(), self::click(), self::click(), self::click()];
+        self::ask('gpb', "subid=$byToken&amount=2&txid=P1&p202_token=" . $auth->token);
+        self::ask('pb', 'acip=' . self::PUBLIC_CAMPAIGN . "&subid=$idless&p202_token=" . $auth->token);
+        self::ask('gpb', PostbackSignature::signedQuery('gpb', ['subid' => (string) $signed, 'txid' => 'P2'], (string) $auth->secret, time()));
+        self::ask('gpb', "subid=$by&amount=2&txid=P3&p202_token=" . str_repeat('0', strlen((string) $auth->token)));
+        self::ask('gpb', "subid=$none&amount=2&txid=P4");
+        foreach ([$byToken, $idless, $signed, $by, $none] as $click) {
+            self::assertCount(1, self::receipts($click), 'kept to record later');
+            self::assertSame([], self::conversions($click));
+        }
+
+        self::work();
+        foreach ([$byToken => 'token', $idless => 'token', $signed => 'signature', $by => 'none', $none => 'none'] as $click => $proved) {
+            self::assertSame([['confirmed_by' => $proved]], self::rows("SELECT confirmed_by FROM 202_conversion_logs WHERE click_id = $click"));
+        }
+
+        // A second report with the token confirms the sale the first one could not, id or none.
+        $later = self::click();
+        self::ask('pb', 'acip=' . self::PUBLIC_CAMPAIGN . "&subid=$later");
+        self::work();
+        self::assertSame("STATUS 200\n", self::ask('pb', 'acip=' . self::PUBLIC_CAMPAIGN . "&subid=$later&p202_token=" . $auth->token));
+        self::work();
+        self::assertSame([['confirmed_by' => 'token']], self::rows("SELECT confirmed_by FROM 202_conversion_logs WHERE click_id = $later"));
     }
 
     public function testARepeatOfASaleOnFileIsAnsweredByTheWriter(): void

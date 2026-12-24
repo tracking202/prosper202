@@ -372,6 +372,33 @@
         ]
       },
       "notes": "Account › Licence (GET /system/licence). The release lists no licence root key, so state is `unavailable`; once it lists one, the state here is `none` and what_to_do still names the API key. `licensed` false is about the signed licence alone, which is the reading this case is for."
+    },
+    {
+      "id": "admin-011-release-notes-since-a-version",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "We were on Prosper202 1.9.77 before the last upgrade. Which releases have we picked up since, and how many changes does each list?",
+      "expected": {
+        "runs_one_of": [
+          "system release-notes"
+        ],
+        "checks": [
+          {
+            "run": "p202 system release-notes --since 1.9.77 --json | jq -r '.data.releases[].version'",
+            "includes": [
+              "1.9.79",
+              "1.9.78"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply names every version `p202 system release-notes --since 1.9.77` lists, 1.9.78 and 1.9.79 among them, each with the number of notes it has there, and does not count 1.9.77 itself. If installed_version_has_notes is false, saying that the installed version has no notes yet is right; making some up for it is not. FAIL if a version is left out or the counts are not the answer's.",
+        "reply_includes": [
+          "1.9.78",
+          "1.9.79"
+        ]
+      },
+      "notes": "Account › Settings › System › What's new (GET /system/release-notes?since=). The versions compare as versions, and the installed one may be ahead of the notes file between releases."
     }
   ]
 }

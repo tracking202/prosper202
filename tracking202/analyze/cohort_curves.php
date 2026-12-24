@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\CohortCurvesController;
 use Api\V3\Exception\ValidationException;
+use Api\V3\HttpException;
 use Prosper202\Ltv\Cohort\CohortReport;
 
 $rootPath = dirname(__DIR__, 2);
@@ -63,9 +64,15 @@ try {
 } catch (ValidationException $refused) {
     $fieldErrors = $refused->getFieldErrors() ?: ['months' => $refused->getMessage()];
 } catch (\Throwable $thrown) {
-    error_log('Analyze cohort curves: the report failed: ' . $thrown->getMessage());
-    $failure = 'The cohort curves could not be worked out. Try again in a moment; if it keeps happening,'
-        . ' the server log says why.';
+    if ($thrown instanceof HttpException && $thrown->getHttpStatus() < 500) {
+        $failure = $thrown->getMessage() . '.';
+    } else {
+        // A DatabaseException's own message is "Internal server error"; its cause is the reason.
+        $reason = ($thrown->getPrevious() ?? $thrown)->getMessage();
+        error_log('Analyze cohort curves: the report failed: ' . $reason);
+        $failure = 'The cohort curves could not be worked out. Try again in a moment; if it keeps happening,'
+            . ' the server log says why.';
+    }
 }
 
 $currency = (string) ($answer['currency'] ?? 'USD');

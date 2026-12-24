@@ -11,6 +11,7 @@ import (
 
 	"p202/internal/api"
 	"p202/internal/forecast"
+	"p202/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -18,6 +19,8 @@ import (
 // forecastMetricEnum is what --metric takes: a timeseries metric column,
 // or one of forecastMetricAliases.
 var forecastMetricEnum = newEnum(metricColumns, enumAliases(forecastMetricAliases), enumFoldCase())
+
+var forecastQuantiles = []string{"p05", "p10", "p25", "p50", "p75", "p90", "p95"}
 
 // forecastSignedMetrics can legitimately go negative; all other metrics
 // are clamped at zero in the forecast output.
@@ -340,7 +343,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 			if boErr != nil {
 				return boErr
 			}
-			return render(output)
+			return renderWithKinds(output, forecastBoundKinds(metric))
 		}
 		coherentFallback = "composition unavailable"
 		if rcErr != nil {
@@ -449,7 +452,12 @@ func runForecast(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return render(output)
+	return renderWithKinds(output, forecastBoundKinds(metric))
+}
+
+// forecastBoundKinds: the band and quantile columns are in the metric's unit.
+func forecastBoundKinds(metric string) map[string]output.Kind {
+	return inMetricUnit(metric, append([]string{"lower_bound", "upper_bound"}, forecastQuantiles...)...)
 }
 
 // collectForecastFilters gathers entity filter flags.
@@ -838,7 +846,7 @@ func buildForecastOutput(result *forecast.Result, metric string, opts forecastOu
 		// except the pair already shown as lower/upper. Users can trim
 		// columns with --fields.
 		if len(p.Quantiles) > 0 {
-			for _, q := range []string{"p05", "p10", "p25", "p50", "p75", "p90", "p95"} {
+			for _, q := range forecastQuantiles {
 				if q == lowerName || q == upperName {
 					continue
 				}

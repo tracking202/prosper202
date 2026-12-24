@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Revenue report upload",
+  "description": "Body of POST /conversions/uploads: a CSV whose lines each name a click by its SubID (click-subid) and an amount. The newest upload that names a click replaces the earlier value of that click. A line that cannot be read is skipped and listed with the reason.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "csv"
+  ],
+  "properties": {
+    "csv": {
+      "description": "The report, with a header line.",
+      "type": "string",
+      "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+    },
+    "file_name": {
+      "type": "string",
+      "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+    },
+    "subid_column": {
+      "description": "A 0-based column index or a header name; found from the header line when absent.",
+      "type": [
+        "integer",
+        "string"
+      ],
+      "minimum": 0,
+      "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+    },
+    "amount_column": {
+      "description": "A 0-based column index or a header name; found from the header line when absent.",
+      "type": [
+        "integer",
+        "string"
+      ],
+      "minimum": 0,
+      "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+    }
+  }
+}

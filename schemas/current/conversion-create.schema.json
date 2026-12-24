@@ -1,0 +1,378 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Conversion",
+  "description": "Body of POST /conversions. A transaction_id already recorded on the click is that conversion again; one that states another payout, time or customer is refused. Texts are limited in bytes, which this schema counts in characters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "click_id"
+  ],
+  "properties": {
+    "click_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999999999999
+        },
+        {
+          "type": "string",
+          "pattern": "^0*[1-9][0-9]*$",
+          "maxLength": 18
+        }
+      ]
+    },
+    "transaction_id": {
+      "description": "The network's id for the sale. For a reversal, the id of the sale reversed.",
+      "type": [
+        "string",
+        "integer",
+        "null"
+      ],
+      "maxLength": 255
+    },
+    "conv_time": {
+      "description": "Unix second; now when absent, null or empty.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9]{0,18}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "payout": {
+      "description": "In the account's currency, rounded to five decimals.",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": -999999.99999,
+          "maximum": 999999.99999
+        },
+        {
+          "type": "string",
+          "pattern": "^ *-?0*[0-9]{1,6}(\\.[0-9]+)? *$"
+        }
+      ]
+    },
+    "status": {
+      "const": "reversed"
+    },
+    "reversal_id": {
+      "description": "The network's id for the reversal; only with status.",
+      "type": [
+        "string",
+        "integer",
+        "null"
+      ],
+      "maxLength": 255
+    },
+    "customer_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "customer_ref": {
+      "description": "Your id for the customer.",
+      "type": [
+        "string",
+        "integer",
+        "null"
+      ],
+      "maxLength": 255,
+      "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+    },
+    "customer_ref_type": {
+      "enum": [
+        "email_md5",
+        "email_sha256",
+        "esp_id",
+        "merchant_id",
+        "subid",
+        "custom",
+        "",
+        null
+      ]
+    },
+    "customer_crm": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "first_name": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "last_name": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 255,
+          "pattern": "^( *|[^@\\s]+@[^@\\s]+)$"
+        },
+        "phone": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 50
+        },
+        "company": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "address_line1": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "address_line2": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "city": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "region": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "postal_code": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 20
+        },
+        "country": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 2,
+          "minimum": -9,
+          "maximum": 99
+        }
+      }
+    },
+    "items": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "if": {
+    "required": [
+      "reversal_id"
+    ],
+    "properties": {
+      "reversal_id": {
+        "not": {
+          "type": "null"
+        }
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "status"
+    ],
+    "properties": {
+      "reversal_id": {
+        "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "external_product_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 191
+        },
+        "sku": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 191,
+          "description": "At most 187 characters when there is no external_product_id."
+        },
+        "name": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "quantity": {
+          "description": "1 when absent.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 999999999.999
+            },
+            {
+              "type": "string",
+              "pattern": "^(0*[1-9][0-9]{0,8}(\\.[0-9]+)?|0+\\.(?=[0-9]{0,2}[1-9])[0-9]+)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_price": {
+          "description": "Per unit.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -999999999.99999,
+              "maximum": 999999999.99999
+            },
+            {
+              "type": "string",
+              "pattern": "^-?0*[0-9]{1,9}(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "amount": {
+          "description": "For the line; unit_price times quantity when absent.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -99999999999.99998,
+              "maximum": 99999999999.99998
+            },
+            {
+              "type": "string",
+              "pattern": "^-?0*[0-9]{1,11}(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price": {
+          "description": "The product's list price.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 999999999.99999
+            },
+            {
+              "type": "string",
+              "pattern": "^0*[0-9]{1,9}(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "external_product_id"
+          ],
+          "properties": {
+            "external_product_id": {
+              "type": [
+                "string",
+                "integer"
+              ],
+              "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+            }
+          }
+        },
+        {
+          "required": [
+            "sku"
+          ],
+          "properties": {
+            "sku": {
+              "type": [
+                "string",
+                "integer"
+              ],
+              "maxLength": 187,
+              "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

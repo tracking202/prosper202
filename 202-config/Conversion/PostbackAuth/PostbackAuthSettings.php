@@ -119,7 +119,7 @@ final class PostbackAuthSettings
         return ($this->keyRecreated
             ? 'The key that encrypts postback credentials was missing from this install, so a new key was made and your '
             : 'Your stored ')
-            . $what . ' could not be read, so new ' . (count($names) > 1 ? 'ones were' : 'one was')
+            . $what . ' could not be read, so ' . (count($names) > 1 ? 'new ones were' : 'a new one was')
             . ' made. The previous ' . (count($names) > 1 ? 'ones' : 'one') . ' stopped working: copy your postback URLs and pixels again from'
             . ' Setup › Postback / Pixel' . (in_array(PostbackCredential::SIGNING_SECRET, $this->replacedUnreadable, true)
                 ? ', and give the new signing secret to everything that signs.' : '.');

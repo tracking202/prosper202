@@ -182,7 +182,7 @@ func deleteArgsValidatorN(base int) cobra.PositionalArgs {
 
 // deleteDryRunFlagDesc is the shared help text for --dry-run on every delete
 // command, so the contract reads identically across the whole CLI.
-const deleteDryRunFlagDesc = "Preview what the delete would remove (record + cascade counts) without deleting"
+const deleteDryRunFlagDesc = "Preview what would be removed (record + cascade counts) without deleting"
 
 // registerDeleteFlags attaches the flag set every bulk-capable delete shares:
 // --force to skip the confirmation prompt, --ids for bulk deletes, and
@@ -1569,47 +1569,7 @@ func init() {
 	}
 
 	if campaignCmd != nil {
-		cloneCmd := &cobra.Command{
-			Use:   "clone <id>",
-			Short: "Clone a campaign",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				c, err := api.NewFromConfig()
-				if err != nil {
-					return err
-				}
-
-				if err := c.BindTaskReads(); err != nil {
-					return err
-				}
-				sourceData, err := c.Get("campaigns/"+args[0], nil)
-				if err != nil {
-					return err
-				}
-				sourceObj, err := parseDataObject(sourceData)
-				if err != nil {
-					return fmt.Errorf("failed to parse source campaign: %w", err)
-				}
-
-				payload := cloneMutableFields(sourceObj, campaignEntity.Fields)
-				overrideName, _ := cmd.Flags().GetString("name")
-				if overrideName != "" {
-					payload["aff_campaign_name"] = overrideName
-				} else if name, ok := payload["aff_campaign_name"].(string); ok && name != "" {
-					payload["aff_campaign_name"] = name + " (Clone)"
-				}
-
-				idemKey, _ := cmd.Flags().GetString("idempotency-key")
-				clonedData, err := c.PostIdempotent("campaigns", payload, idemKey)
-				if err != nil {
-					return err
-				}
-				return render(clonedData)
-			},
-		}
-		cloneCmd.Flags().String("name", "", "Optional name override for the cloned campaign")
-		registerIdempotencyKeyFlag(cloneCmd)
-		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
+		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
 		campaignCmd.AddCommand(newCampaignEconomicsCmd())
 	}

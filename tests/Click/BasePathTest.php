@@ -6,6 +6,7 @@ namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\TrackingBaseUrl;
+use Tests\Support\OfflineRun;
 use Tests\Support\ScratchDir;
 
 /** Path mode: the install served under a configured path of the brand's own domain. */
@@ -142,7 +143,7 @@ final class BasePathTest extends TestCase
         $code = 'require ' . var_export(self::root() . '/202-config/session-settings.php', true) . ';'
             . ' $_SERVER = []; p202_session_settings(); echo json_encode([session_name(), ini_get("session.cookie_path")]);';
         $run = static function (string $path) use ($code): string {
-            $process = proc_open([PHP_BINARY, '-d', 'session.name=PHPSESSID', '-r', $code], [1 => ['pipe', 'w']], $pipes, null, [TrackingBaseUrl::PATH_ENV => $path]);
+            $process = proc_open([PHP_BINARY, '-d', 'session.name=PHPSESSID', '-r', $code], [1 => ['pipe', 'w']], $pipes, null, [TrackingBaseUrl::PATH_ENV => $path] + OfflineRun::variables());
             self::assertIsResource($process);
             $out = (string) stream_get_contents($pipes[1]);
             self::assertSame(0, proc_close($process));

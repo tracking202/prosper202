@@ -11,6 +11,7 @@ use Prosper202\Install\DatabaseTarget;
 use Prosper202\Install\ExistingProvisioner;
 use Prosper202\Install\InstallProblem;
 use Prosper202\Install\InstallState;
+use Tests\Support\OfflineRun;
 use Tests\Support\ScratchDir;
 
 /**
@@ -283,7 +284,7 @@ final class InstallEngineIntegrationTest extends TestCase
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->directory,
-            $env
+            $env + OfflineRun::variables()
         );
         self::assertIsResource($process);
         $raw = (string) stream_get_contents($pipes[1]);

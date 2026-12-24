@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Conversion\PostbackQueue;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\PostbackQueue\Receipt;
 use Prosper202\Conversion\PostbackQueue\UnreadableReceipt;
@@ -15,6 +16,7 @@ final class ReceiptTest extends TestCase
         'click_id' => 7, 'user_id' => '3', 'conv_time' => 1700000000, 'ip' => '192.0.2.0', 'pixel_type' => 2, 'user_agent' => 'net',
         'click_payout' => '5.10', 'source' => 'postback', 'once_per_click' => false, 'notify_traffic_source' => true,
         'reversal' => false, 'reversal_ref' => '', 'event_name' => null, 'expected_campaign_id' => null, 'consent_withheld' => false,
+        'once_per_click_strict' => false, 'confirmed_by' => ConfirmedBy::SIGNATURE,
     ];
 
     private static function receipt(array $log = [], string $amount = '5.10', string $id = 'T', array $request = []): ?Receipt
@@ -32,6 +34,28 @@ final class ReceiptTest extends TestCase
             [MatchMethod::AD_CLICK_ID, '1.5', true, '5.10', 'T', ['customer_ref' => 'c-9'], [['sku' => 'A', 'quantity' => 2]], ['cust' => 'c-9', 'cust_sig' => 'aa']],
             [$kept->matchedBy, $kept->clickCpa, $kept->usePixelPayout, $kept->clickPayout, $kept->transactionId, $kept->customer, $kept->items, $kept->identity]
         );
+    }
+
+    public function testWhatProvedTheRequestIsKept(): void
+    {
+        foreach (ConfirmedBy::cases() as $by) {
+            self::assertSame($by, Receipt::decode(self::receipt(['confirmed_by' => $by])?->encode())->confirmedBy);
+        }
+        $log = self::LOG;
+        unset($log['confirmed_by']);
+        $kept = Receipt::of($log, MatchMethod::CLICK_ID, '', false, '', 'T', [], [], []);
+        self::assertSame(ConfirmedBy::NOT_RECORDED, $kept?->confirmedBy);
+        $said = json_decode((string) $kept->encode(), true);
+        foreach (['yes', null, 1, 'TOKEN'] as $unknown) {
+            try {
+                Receipt::decode((string) json_encode(['confirmed_by' => $unknown] + $said));
+                self::fail('read ' . var_export($unknown, true));
+            } catch (UnreadableReceipt $e) {
+                self::assertStringContainsString('what proved it', $e->getMessage());
+            }
+        }
+        $this->expectException(\InvalidArgumentException::class);
+        self::receipt(['confirmed_by' => 'token']);
     }
 
     /** @return iterable<string, array{0: array<string, mixed>, 1?: string, 2?: string}> */

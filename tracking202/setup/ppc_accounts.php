@@ -879,8 +879,8 @@ if ($error) {
 								<span class="p202-pill"><?php echo count($accounts) . ' ' . (count($accounts) === 1 ? 'account' : 'accounts'); ?></span>
 								<span class="p202-list__actions">
 									<a class="p202-list__action" href="<?php echo p202_setup_e($self . '?edit_ppc_network_id=' . $sid . '&edit_ppc_network_name=' . rawurlencode($sname)); ?>">edit</a>
+									<button type="button" class="p202-list__action" data-bs-toggle="modal" data-bs-target="#variables-modal" data-ppc-network-id="<?php echo $sid; ?>" data-ppc-network-name="<?php echo p202_setup_e($sname); ?>" data-variables="<?php echo p202_setup_e(json_encode($variablesBySource[$sid] ?? [], JSON_THROW_ON_ERROR)); ?>">variables</button>
 									<?php if ($userObj->hasPermission("remove_traffic_source")) { ?>
-										<button type="button" class="p202-list__action" data-bs-toggle="modal" data-bs-target="#variables-modal" data-ppc-network-id="<?php echo $sid; ?>" data-ppc-network-name="<?php echo p202_setup_e($sname); ?>" data-variables="<?php echo p202_setup_e(json_encode($variablesBySource[$sid] ?? [], JSON_THROW_ON_ERROR)); ?>">variables</button>
 										<?php echo p202_setup_remove_form($self, [
 											'delete_ppc_network_id' => $sid,
 											'delete_ppc_network_name' => $sname,
@@ -920,6 +920,7 @@ if ($error) {
 	</div>
 </div>
 
+<?php $mayRemoveVariables = $userObj->hasPermission('remove_traffic_source'); ?>
 <div class="modal fade" id="variables-modal" tabindex="-1" aria-labelledby="variables-modal-title" aria-hidden="true">
 	<div class="modal-dialog modal-lg">
 		<div class="modal-content">
@@ -927,9 +928,12 @@ if ($error) {
 				<h5 class="modal-title" id="variables-modal-title">Custom variables</h5>
 				<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 			</div>
-			<form id="variables-form" data-variables-url="<?php echo p202_setup_e($base . 'tracking202/ajax/custom_variables.php'); ?>">
+			<form id="variables-form" data-can-remove="<?php echo $mayRemoveVariables ? '1' : '0'; ?>" data-variables-url="<?php echo p202_setup_e($base . 'tracking202/ajax/custom_variables.php'); ?>">
 				<div class="modal-body">
 					<p class="text-body-secondary">Extra parameters this source's tracking links carry, each with the placeholder the traffic source fills in, as in <code>p202.com?parameter=[[placeholder]]</code>.</p>
+					<?php if (!$mayRemoveVariables) { ?>
+						<p class="form-text">Your role can add and change variables. A Super user or Admin removes one.</p>
+					<?php } ?>
 					<div data-variables-error></div>
 					<div id="variable-rows"></div>
 					<template id="variable-row-template">

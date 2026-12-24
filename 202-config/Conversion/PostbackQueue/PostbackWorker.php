@@ -229,7 +229,7 @@ final class PostbackWorker
 
         return p202RecordConversion(
             $this->conn->writeConnection(),
-            ['ip' => (string) ($receipt->log['ip'] ?? '')] + $receipt->log,
+            ['ip' => (string) ($receipt->log['ip'] ?? ''), 'confirmed_by' => $receipt->confirmedBy] + $receipt->log,
             $matchedBy,
             $receipt->clickCpa,
             $receipt->usePixelPayout,
@@ -357,12 +357,11 @@ final class PostbackWorker
         return 0;
     }
 
-    /** A lock, an outage, a missing table: it says nothing about the receipt. */
+    /** Any server error but the ones about a row's own values: a lock, an outage, a missing table. It says nothing about the receipt. */
     private static function isTheServers(\Throwable $e): bool
     {
         $errno = self::errno($e);
 
-        return in_array($errno, ReClickBackfill::MOMENT_ERRNOS, true) || in_array($errno, ReClickBackfill::INSTALL_ERRNOS, true)
-            || ($errno >= 2000 && $errno <= 2999);
+        return $errno > 0 && !in_array($errno, ReClickBackfill::CLICK_ERRNOS, true);
     }
 }

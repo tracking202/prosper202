@@ -30,10 +30,10 @@ ROOT=$(cd "$HERE/../.." && pwd)
 PREFIX=${P202_DB_PREFIX:-p202_whm_test_}
 SOCKET=${P202_DB_SOCKET:-/run/mysqld/mysqld.sock}
 stop() { echo "stopped: $1" >&2; exit 2; }
+# shellcheck source=tests/live/guard.sh
+. "$HERE/guard.sh"
 
 if [ "${P202_INSIDE:-}" != 1 ]; then
-    # shellcheck source=tests/live/guard.sh
-    . "$HERE/guard.sh"
     p202_require_scratch_db "$PREFIX" || exit 2
     [[ $PREFIX =~ ^[a-z0-9_]{4,20}$ ]] || stop "P202_DB_PREFIX is 4 to 20 of a-z, 0-9 and _"
     [ "$(id -u)" = 0 ] || stop "root is required: the pass makes namespaces of its own"
@@ -155,7 +155,7 @@ server = http.server.ThreadingHTTPServer(('127.0.0.1', 443), Licence)
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
 PY
-(cd "$SITE" && PHP_INI_SCAN_DIR=:/mnt/ini exec runuser -u whmshop -- php -S 127.0.0.1:8140 -t "$SITE") > /mnt/server.log 2>&1 & PIDS+=($!)
+(cd "$SITE" && PHP_INI_SCAN_DIR=:/mnt/src/tests/Support/offline:/mnt/ini exec runuser -u whmshop -- php -S 127.0.0.1:8140 -t "$SITE") > /mnt/server.log 2>&1 & PIDS+=($!)
 sleep 1
 BASE=http://127.0.0.1:8140/p202
 page() { curl -sS -m 900 -c /mnt/jar -b /mnt/jar "$@"; }

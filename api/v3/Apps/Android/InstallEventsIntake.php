@@ -7,6 +7,7 @@ namespace Api\V3\Apps\Android;
 use Api\V3\Apps\AppRegistration;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\QuotaStore;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalEngine;
@@ -301,7 +302,8 @@ final class InstallEventsIntake
                 $raw['revenue_trusted'] = $revenueTrusted;
             }
             try {
-                $events[] = GoalEvent::fromArray($raw, $path);
+                // An app on a visitor's device: its token is in the app.
+                $events[] = GoalEvent::fromArray($raw, $path)->confirmedBy(ConfirmedBy::NOTHING);
             } catch (InvalidGoalDefinition $e) {
                 $errors += $e->errors();
             }

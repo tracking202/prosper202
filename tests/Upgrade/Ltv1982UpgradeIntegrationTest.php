@@ -108,6 +108,48 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         }
     }
 
+    /** The RevContent credentials nothing uses go, whichever of the two is there, and the account's row stays. */
+    public function test1981RevContentCredentialsAreDroppedAsTheInstallerHasThem(): void
+    {
+        $db = self::requireScratch();
+        $installed = self::prefColumns();
+        self::assertSame([], preg_grep('/^revcontent/', array_column($installed, 'Field')), 'a fresh install has neither');
+        self::q("INSERT INTO 202_users_pref SET user_id = 97083, user_pref_limit = 37, ipqs_api_key = 'kept'");
+        $id = 'ADD COLUMN revcontent_user_id varchar(250) DEFAULT NULL AFTER ipqs_api_key';
+        $secret = 'ADD COLUMN revcontent_user_secret varchar(250) DEFAULT NULL';
+        try {
+            foreach (["$id, $secret", $secret, null] as $left) {
+                self::version('1.9.81');
+                if ($left !== null) {
+                    self::q("ALTER TABLE 202_users_pref $left");
+                    self::q("UPDATE 202_users_pref SET revcontent_user_secret = 'rc-stored' WHERE user_id = 97083");
+                }
+                [$out, $err] = self::upgrade();
+                self::assertSame('RETURNED true', $out, $err);
+                self::assertSame('1.9.82', self::storedVersion());
+                self::assertSame($installed, self::prefColumns(), 'the upgraded table is the installed one');
+                self::assertSame(
+                    [['37', 'kept']],
+                    $db->query('SELECT user_pref_limit, ipqs_api_key FROM 202_users_pref WHERE user_id = 97083')->fetch_all()
+                );
+            }
+        } finally {
+            foreach (preg_grep('/^revcontent/', array_column(self::prefColumns(), 'Field')) as $column) {
+                self::q("ALTER TABLE 202_users_pref DROP COLUMN `$column`");
+            }
+            self::q('DELETE FROM 202_users_pref WHERE user_id = 97083');
+        }
+    }
+
+    /** @return list<array<string, ?string>> */
+    private static function prefColumns(): array
+    {
+        $found = self::$db->query('SHOW COLUMNS FROM 202_users_pref');
+        self::assertInstanceOf(\mysqli_result::class, $found);
+
+        return $found->fetch_all(MYSQLI_ASSOC);
+    }
+
     private static function version(string $version): void
     {
         self::q('DELETE FROM 202_version');

@@ -213,8 +213,9 @@ final class OutboundFlows
         ],
         'sign_in_ad' => [
             'title' => 'Ad on the sign-in page',
-            'to' => 'Google (googletagservices.com)',
-            'sends' => 'Nothing from this install: the browser loads the ad, so Google sees its address and may use its own cookies.',
+            'to' => 'Tracking202 (tracking202.com)',
+            'sends' => 'Nothing from this install: it comes with the picture behind the page. The browser loads it as an image, so the server'
+                . ' sees the browser\'s address, and not which page it is on.',
             'when' => 'When the sign-in page opens.',
             'group' => self::UNTIL_OFF,
             'switch' => ['Settings › Sign-in page ad (Pro)', '202-account/administration.php#sign-in-ad'],
@@ -256,6 +257,13 @@ final class OutboundFlows
             'to' => 'Your own landing page',
             'sends' => 'A visit to the page\'s address.',
             'when' => 'When you check a page.',
+            'group' => self::IN_USE,
+        ],
+        'address_check' => [
+            'title' => 'Address check during setup',
+            'to' => 'This install\'s own address, wherever it leads',
+            'sends' => 'A request for one small file with a random name, which is written for the check and removed after it.',
+            'when' => 'When setup checks the server before there is an account, and when you run bin/p202-preflight with an address.',
             'group' => self::IN_USE,
         ],
         'redirector_suggestions' => [

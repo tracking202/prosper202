@@ -332,28 +332,25 @@ detect_php() {
     return 1
 }
 
+# The oldest PHP and the extensions Prosper202 needs, from the files the web
+# installer and bin/p202-preflight read them from.
+PHP_FLOOR=$(sed -nE "s/.*PROSPER202_MIN_PHP_VERSION', '([0-9.]+)'.*/\1/p" "$SCRIPT_DIR/202-config/version.php" 2>/dev/null)
+PHP_FLOOR_LINE=${PHP_FLOOR%.*}
+REQUIRED_EXTENSIONS=$(sed -nE '/array REQUIRED_EXTENSIONS/{s/.*\[(.*)\].*/\1/;s/[^a-z0-9_]+/ /g;p;}' \
+    "$SCRIPT_DIR/202-config/Setup/Preflight.php" 2>/dev/null)
+
 check_php_version() {
     if [ -z "$DETECTED_PHP" ]; then
         return 1
     fi
 
-    local major=$(echo "$DETECTED_PHP" | cut -d. -f1)
-    local minor=$(echo "$DETECTED_PHP" | cut -d. -f2)
-
-    # Require PHP 8.3+
-    if [ "$major" -lt 8 ]; then
-        return 1
-    elif [ "$major" -eq 8 ] && [ "$minor" -lt 3 ]; then
-        return 1
-    fi
-    return 0
+    php -r 'exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);' "$PHP_FLOOR"
 }
 
 check_php_extensions() {
-    local required_extensions=("mysqli" "pdo" "curl" "json" "mbstring")
     local missing=()
 
-    for ext in "${required_extensions[@]}"; do
+    for ext in $REQUIRED_EXTENSIONS; do
         if ! php -m 2>/dev/null | grep -qi "^${ext}$"; then
             missing+=("$ext")
         fi
@@ -1016,26 +1013,30 @@ run_preflight_checks() {
     STEP_COUNT=1
     if [ "$DOCKER_MODE" = true ] || [ "$IN_DOCKER" = true ]; then
         print_step "PHP Version" "skip" ""
+    elif [ -z "$PHP_FLOOR" ] || [ -z "$REQUIRED_EXTENSIONS" ]; then
+        print_step "PHP Version" "fail" "Not checked"
+        print_error "202-config/version.php or 202-config/Setup/Preflight.php is missing or cannot be read, so what Prosper202 needs is not known. Download it whole and try again."
+        exit 1
     elif detect_php; then
         if check_php_version; then
             print_step "PHP Version" "ok" "$DETECTED_PHP"
         else
-            print_step "PHP Version" "fail" "$DETECTED_PHP (8.3+ required)"
+            print_step "PHP Version" "fail" "$DETECTED_PHP ($PHP_FLOOR_LINE+ required)"
             if [ "$CI_MODE" = true ]; then
                 return 1
             fi
         fi
     else
         print_step "PHP Version" "fail" "Not found"
-        print_error "PHP is required. Install PHP 8.3+ and try again."
+        print_error "PHP is required. Install PHP $PHP_FLOOR_LINE+ and try again."
 
         # Suggest installation based on OS
         case "$DETECTED_OS" in
             macOS)
-                print_info "Install with: brew install php@8.3"
+                print_info "Install with: brew install php@$PHP_FLOOR_LINE"
                 ;;
             Ubuntu*|Debian*)
-                print_info "Install with: sudo apt install php8.3-cli php8.3-mysqli php8.3-curl php8.3-mbstring"
+                print_info "Install with: sudo apt install php$PHP_FLOOR_LINE-{cli,mysql,curl,mbstring,xml}"
                 ;;
         esac
 

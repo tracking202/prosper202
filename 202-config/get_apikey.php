@@ -33,7 +33,7 @@ if ($html['user_api'] == '') {
 			<div class="invalid-feedback d-block" id="getapikey-error" role="alert"></div>
 		</div>
 		<?php if ($html['user_api'] == '') { ?>
-			<a class="btn btn-primary btn-lg w-100" href="https://my.tracking202.com/api/customers/login?redirect=get-api">Get my API key</a>
+			<a class="btn btn-primary btn-lg w-100" href="https://my.tracking202.com/api/customers/login?redirect=get-api" referrerpolicy="origin">Get my API key</a>
 		<?php } else { ?>
 			<button class="btn btn-primary btn-lg w-100" type="submit">Save the key and continue</button>
 		<?php } ?>

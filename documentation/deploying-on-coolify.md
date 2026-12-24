@@ -115,7 +115,7 @@ can claim the install.
   `COOLIFY_*` variables), so the upgrade pages refuse to run and the "new
   version" banner points at the redeploy flow instead.
 - **MySQL settings** — from 1.9.80 the template's `db` service runs with
-  `--max-connections=400` (the web container's 150 Apache workers each hold
+  `--max-connections=400` (the web container's 150 PHP workers each hold
   one connection while they answer a request; MySQL's default of 151 refused
   clicks under load, and a refused click is sent on without being saved) and
   with the binary log off (`--skip-log-bin`: nothing replicates from this
@@ -129,10 +129,16 @@ can claim the install.
   by default. A deployment made from an earlier template is not changed by
   this one: it keeps the `command` it has until you edit its compose file
   in Coolify.
-- **Apache** — the image sets `KeepAliveTimeout 2` (Apache's default is 5,
-  which held every worker idle at 30-40 clicks per second) and
-  `MaxRequestWorkers 150`, in every deployment that rebuilds the image.
-  A proxy in front of the container that keeps its connections to Apache
+- **Apache and PHP** — from 1.9.82 the image runs the README's Apache tuning
+  for click traffic: the event MPM with PHP-FPM in place of mod_php, so a
+  visitor's idle connection holds no PHP worker; no `.htaccess` lookups;
+  `KeepAliveTimeout 2`; and access-log lines written 4 KB at a time. A line
+  shows in the container's log once its process has filled that buffer, or when
+  the container stops, so on a quiet install the log runs behind; errors are
+  written at once. Up to 150 PHP requests run together: set `P202_PHP_WORKERS`
+  on the web service to change it (about 30 MB each when busy, and above 150
+  raise `--max-connections` too). `tests/live/image-load.sh <image>` is the
+  load test. A proxy in front of the container that keeps its connections to Apache
   open for longer than that can send a request on one Apache has just
   closed; how Coolify's proxy handles that has not been measured.
 - **Clicks redirected unsaved** — counted on Account › Settings and

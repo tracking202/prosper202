@@ -125,7 +125,7 @@ openssl req -newkey rsa:2048 -nodes -keyout tls.key -out tls.csr -subj '/CN=p202
 printf 'subjectAltName=IP:%s,DNS:my.tracking202.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$ADDR" > tls.cnf
 openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out tls.pem -days 1 -extfile tls.cnf 2>/dev/null || stop "no certificate"
 mkdir ini && printf 'curl.cainfo=%s/ca.pem\nopenssl.cafile=%s/ca.pem\n' "$WORK" "$WORK" > ini/pass.ini
-export PHP_INI_SCAN_DIR=":$WORK/ini"
+export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-}:$WORK/ini"
 cat > licence.py <<'PY'
 import http.server, json, ssl, sys
 class Stub(http.server.BaseHTTPRequestHandler):

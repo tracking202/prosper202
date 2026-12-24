@@ -9,6 +9,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\WebhookDispatcher;
+use Tests\Support\FreedLock;
 
 /**
  * The LTV webhook dispatcher on a real server, with a receiver on loopback
@@ -492,9 +493,10 @@ final class WebhookDispatchIntegrationTest extends TestCase
     }
 
     /**
-     * Through the real POST: a URL the guard refuses and a host that does not
-     * resolve each fail their own delivery, recorded with the reason, and the
-     * run goes on to the next (CLAUDE.md #24). So does a send that throws.
+     * Through the real POST: a URL the guard refuses and a host with no
+     * address (no nameserver is asked in a test run, OfflineRun) each fail
+     * their own delivery, recorded with the reason, and the run goes on to
+     * the next (CLAUDE.md #24). So does a send that throws.
      */
     public function testARefusedOrUnresolvableDeliveryFailsOnlyItself(): void
     {
@@ -536,8 +538,10 @@ final class WebhookDispatchIntegrationTest extends TestCase
             $byHook[$loopback['webhookId']]['last_response_body']
         );
         $nowhereRow = $byHook[$nowhere['webhookId']];
-        self::assertStringStartsWith('blocked: ', $nowhereRow['last_response_body']);
-        self::assertStringContainsString('does not resolve to an address', $nowhereRow['last_response_body']);
+        self::assertStringStartsWith(
+            'blocked: p202-no-such-host.invalid was not looked up: no nameserver',
+            $nowhereRow['last_response_body']
+        );
         $throwsRow = $byHook[$throws['webhookId']];
         self::assertSame('pending/1', $throwsRow['status'] . '/' . $throwsRow['attempts']);
         self::assertSame('error: the send broke', $throwsRow['last_response_body']);
@@ -587,6 +591,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
+        FreedLock::await(self::$db, $name);
         self::assertSame([], self::receiver()->requests());
         self::assertSame('0', self::deliveries()[0]['attempts']);
 

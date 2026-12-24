@@ -56,6 +56,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
+        '202-config/Setup/PreflightProbe.php' => [
+            1,
+            "the install's own address, asked for a file just written here (the server check):"
+            . " WebhookGuard::checkPostback(), PostbackSender's options ("
+            . self::ROUTED . '), no redirects, body capped',
+            self::GUARDED,
+        ],
         '202-config/Attribution/WebhookSender.php' => [
             1,
             'an export webhook, an LTV webhook delivery or a Slack notice (SlackWebhook): WebhookGuard::check(), '
@@ -253,7 +260,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(6, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, GuardedCurlTransport, RemoteApiClient, CurlLicencePortal');
+        self::assertSame(7, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+            . ' PreflightProbe, GuardedCurlTransport, RemoteApiClient, CurlLicencePortal');
     }
 
     private static function code(string $source): string

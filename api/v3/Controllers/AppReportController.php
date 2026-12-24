@@ -6,6 +6,8 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Apps\Android\InstallReport;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Database\Connection;
 
 /**
  * GET /apps/report: the cross-platform app report (plan §5.6).
@@ -34,6 +36,13 @@ use Api\V3\Exception\ValidationException;
  * `events` — beside its own. Totals are per platform; with both platforms
  * they are `{ios, android, combined}`, the combined figure labelled as
  * such and made only of metrics that mean the same on both.
+ *
+ * Money is in the account's `currency`, which every row and total names;
+ * what the ledger credited in another is never added to it but listed in
+ * `other_currencies`, on the row or total that earned it (InstallReport) and
+ * beside `data` for the whole answer, as in GET /reports/*. A postback's
+ * decoded revenue is the amount set on its goal or encoding: it has no
+ * ledger row and no currency but the account's.
  */
 final class AppReportController
 {
@@ -98,12 +107,17 @@ final class AppReportController
         if ($platform === 'ios') {
             return [
                 'data' => ['group_by' => $groupBy, 'platform' => 'ios', 'groups' => $ios['groups'], 'totals' => $ios['totals']],
+                'currency' => $ios['totals']['currency'],
+                'other_currencies' => [],
                 'meta' => $ios['meta'] + ['platform' => 'ios'],
             ];
         }
+        $others = $android['totals']['other_currencies'] ?? [];
         if ($platform === 'android') {
             return [
                 'data' => ['group_by' => $groupBy, 'platform' => 'android', 'groups' => $android['groups'], 'totals' => $android['totals']],
+                'currency' => $android['totals']['currency'],
+                'other_currencies' => $others,
                 'meta' => [
                     'timezone' => 'UTC',
                     'platform' => 'android',
@@ -132,6 +146,8 @@ final class AppReportController
                     'combined' => self::combine($ios['totals'], $android['totals']),
                 ],
             ],
+            'currency' => $android['totals']['currency'],
+            'other_currencies' => $others,
             'meta' => [
                 'timezone' => 'UTC',
                 'platform' => 'all',
@@ -162,9 +178,10 @@ final class AppReportController
         $iosParams = self::only($params, [...self::SHARED_PARAMS, ...self::IOS_FILTERS]);
         $answer = $postbacks->report($iosParams + ['group_by' => $groupBy]);
 
+        $currency = UsersController::normalizeCurrency(RowCurrency::ofAccount(new Connection($this->db), $this->userId));
         $groups = [];
         foreach ($answer['data']['groups'] as $group) {
-            $groups[] = self::iosShared($group);
+            $groups[] = self::iosShared($group) + ['currency' => $currency];
         }
 
         if ($groupBy === 'platform') {
@@ -178,6 +195,7 @@ final class AppReportController
         }
         $totals['decoded_revenue'] = (float)($whole['decoded_revenue'] ?? 0.0);
         $totals['revenue'] = $totals['decoded_revenue'];
+        $totals['currency'] = $currency;
         $totals['goals_reached'] = $totals['decoded'];
         $totals['events'] = $whole['events'] ?? (object)[];
 
@@ -213,8 +231,9 @@ final class AppReportController
             $out[$key] = (int)($ios[$key] ?? 0) + (int)($android[$key] ?? 0);
         }
         $out['revenue'] = round((float)($ios['revenue'] ?? 0) + (float)($android['revenue'] ?? 0), 5);
+        $out['currency'] = $android['currency'];
 
-        return $out;
+        return $out + array_intersect_key($android, ['other_currencies' => true]);
     }
 
     /** @param array<string, mixed> $params */
@@ -297,7 +316,7 @@ final class AppReportController
         return 'installs are distinct trusted (attributed) installs; organic, refuted_count, unvouched_count, test_count, pending and the match_states / integrity_states breakdowns count every install beside them'
             . '; figures are by install (a cohort): a goal an install reached counts in the group of its install, however much later it was reached'
             . '; events, goals_reached and revenue count the goals trusted installs reached (trusted= recomputes installs and these over that class)'
-            . '; revenue is the value of payable outcomes, what the campaigns were credited'
+            . '; revenue is the value of payable outcomes, what the campaigns were credited, in the account\'s currency; other_currencies lists what was credited in another, and nothing adds or converts it'
             . '; group_by=goal counts distinct installs per goal (installs, and each trust class) and orders busiest first — sort by after for a funnel'
             . '; ctit_measured, ctit_short and ctit_long count every install whose click-to-install time was measured, and the ones below the app\'s ctit_min_seconds or above its ctit_max_seconds'
             . '; fast_goals counts the outcomes among goals_reached reached sooner after the install than the app\'s fast_goal_seconds (paid unless the app\'s fast_goal_policy is hold)';

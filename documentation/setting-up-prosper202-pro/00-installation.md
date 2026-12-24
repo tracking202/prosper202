@@ -24,6 +24,11 @@ Below is a sample screenshot of what you'll need with your hosting company to in
 ![Screen Shot 2015-12-16 at 2.40.37 PM.png](../images/installation-1.png)
 If you are not using one of our recommended hosts and are unsure if your host supports the above, please ask your hosting company. Every host should be able to host the requirements above, just maybe not by default.
 
+With a terminal on the server, `bin/p202-preflight` checks all of it, the
+domain included, and says what to fix; run it as the web server's user (see
+"Check a server first" in the README). The installer's first page shows the
+same checks.
+
 ## Things You Need For The Installation
 
 You need access to your site and its directory and software to proceed with the installation.

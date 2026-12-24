@@ -909,6 +909,13 @@ a.p202-pill:focus-visible {
     padding: 0.85rem;
 }
 
+/* A long list (a release's notes) scrolls inside its section. */
+.p202-disclosure__body--scroll {
+    max-height: 18rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 .p202-decided {
     display: inline-flex;
     align-items: center;
@@ -1130,9 +1137,11 @@ a.p202-pill:focus-visible {
     background: var(--bs-secondary-bg);
 }
 
-/* A wide table scrolls inside its own box rather than taking the page. */
+/* A wide table scrolls inside its own box rather than taking the page:
+   with .p202-doc's anywhere, its columns shrink to a letter instead. */
 .p202-doc .doc-table {
     display: block;
+    overflow-wrap: break-word;
     max-width: 100%;
     overflow-x: auto;
     margin: 1rem 0 1.5rem;
@@ -1282,10 +1291,29 @@ a.p202-sort:hover {
 }
 
 .p202-standalone__ad {
-    /* The sign-in page's 288x200 placement; empty when nothing is served. */
     width: 288px;
     max-width: 100%;
     margin: 0 auto 1rem;
+}
+
+.p202-standalone__ad img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
+/* The mark the Home page's Special offers give their ad. */
+.p202-standalone__ad-label {
+    display: inline-block;
+    margin-bottom: 0.25rem;
+    padding: 0 5px;
+    border: 1px solid #8a9aa9;
+    border-radius: 3px;
+    background-color: #f5f9fc;
+    color: #3d4b58;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
 }
 
 .p202-standalone__foot {

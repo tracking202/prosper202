@@ -70,7 +70,7 @@ return [
         'docs',
         'documentation',
         'install.sh',           // terminal installer for VPS users
-        'schemas',              // the extension manifest's JSON Schema, which documentation/ links
+        'schemas',              // only the extension manifest's; see 'keep_only'
         // The iOS and Android SDK sources (56 tracked files; the build output
         // beside them is untracked and never exported). README.md calls the
         // Swift helper bundled and documentation/api/ links both directories,
@@ -139,6 +139,8 @@ return [
             'onboard-prosper202',
             'p202-agent-evals',
         ],
+        // The one documentation/ links; those of the API's formats are for the repository.
+        'schemas' => ['extension-manifest.v1.schema.json'],
         // Pre-built binaries only; the Go source is not needed to run them.
         'go-cli' => ['dist'],
         // The two fixtures the shipped SDKs and CLI point at; every test

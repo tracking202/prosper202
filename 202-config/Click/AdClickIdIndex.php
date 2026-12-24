@@ -47,12 +47,12 @@ final class AdClickIdIndex
     }
 
     /**
-     * The clicks with a row for $id that have a visit since $since, newest id
-     * first, at most $limit + 1 of them (one more than the limit says there
-     * are more). The window is asked before the limit, so old clicks
-     * carrying the id never crowd out a recent one; the visit is read
-     * with its click_time bound, which keeps the probe to the window's
-     * partitions. On the write handle: a replica may not have the click yet.
+     * The clicks with a row for $id that have a visit since $since, highest
+     * id first (not the newest: ids are not in time order), at most
+     * $limit + 1 of them (one more than the limit says there are more). The
+     * window is asked before the limit, so old clicks carrying the id never
+     * crowd out a recent one; the visit is read with its click_time bound,
+     * which keeps the probe to the window's partitions. On the write handle: a replica may not have the click yet.
      *
      * @return list<int>
      */

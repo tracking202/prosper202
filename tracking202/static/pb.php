@@ -82,15 +82,19 @@ if ($pbSignedSubid === null && ($pbLegacy ?? null) === null) {
     \Prosper202\InboundLog\RequestLog::current()?->matched($click_id, $matchedBy);
 }
 
+// What the request proved is kept with what it records, whatever the account's mode.
+$confirmedBy = p202PostbackConfirmedBy($db, $aff_campaign_row['user_id'] ?? null, 'pb');
+
 // An event (plan §2.2), on a click of this campaign: stored and evaluated
 // by the campaign's goals. A campaign without goals records its plain
 // conversion below, as always, with the event's name kept on the row.
 try {
 	$webEvent = $pbSignedSubid !== null
-		? p202RecordPurLinkWebEvent($db, (string) $pbRawSubid, $pbSignedSubid['key'], $_GET)
+		? p202RecordPurLinkWebEvent($db, (string) $pbRawSubid, $pbSignedSubid['key'], $_GET, $confirmedBy)
         : p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, [
             'campaign_id' => (int) $aff_campaign_row['aff_campaign_id'],
             'browser' => false,
+            'confirmed_by' => $confirmedBy,
         ]);
 } catch (\Throwable $webEventError) {
 	error_log('pb: event recording failed for click ' . $click_id . ': ' . $webEventError->getMessage());
@@ -126,6 +130,7 @@ try {
 		'notify_traffic_source' => true,
         // The visitor's refusal, relayed: no destination is sent it.
         'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+        'confirmed_by' => $confirmedBy,
         // An account that asks for it is answered once the postback is kept; it is recorded below.
         'accept' => static fn (array $recording): ?int => p202AcceptPostback($db, 'pb', $recording, $_GET),
 	] + p202ExtractReversal($_GET));
@@ -135,6 +140,9 @@ try {
 	// Not a failure to retry: the same amount would be refused again (Y5N2).
     \Prosper202\InboundLog\RequestLog::current()?->refuse('amount_out_of_range', $amountError->getMessage(), 422);
 	p202RespondJsonError(422, $amountError->getMessage());
+} catch (\InvalidArgumentException | \Prosper202\Ltv\LtvInputException $valueError) {
+	// An amount, order number or customer that cannot be read: sent again, it would be refused again.
+	p202RespondJsonError(422, $valueError->getMessage());
 } catch (\Prosper202\Conversion\Ledger\ReversalException $reversalError) {
 	// Said to the sender in its own words: which transaction, and for a
 	// second reversal of one sale, the reversal already on file.

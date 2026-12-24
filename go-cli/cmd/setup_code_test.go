@@ -186,8 +186,8 @@ func TestSetupErrorsNameTheNextStep(t *testing.T) {
 			[]string{"ppc-network", "variable", "delete", "3", "7", "--force"}, ExitValidation, "`p202 ppc-network variable list 3`"},
 		{"a role without the Setup section", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'access_to_setup_section' permission.","status":403}`,
 			[]string{"ppc-account", "pixel", "list", "3"}, ExitAuth, "access_to_setup_section (Super user, Admin or Campaign manager)"},
-		{"a role without the variables dialog", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'remove_traffic_source' permission.","status":403}`,
-			[]string{"ppc-network", "variable", "create", "3", "--name", "Ad", "--parameter", "adid", "--placeholder", "{ad_id}"}, ExitAuth, "remove_traffic_source (Super user or Admin)"},
+		{"a role that may not remove a variable", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'remove_traffic_source' permission.","status":403}`,
+			[]string{"ppc-network", "variable", "delete", "3", "7", "--force"}, ExitAuth, "remove_traffic_source (Super user or Admin)"},
 		{"Add ChatGPT Ads by a role without the Setup section", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'access_to_setup_section' permission.","status":403}`,
 			[]string{"ppc-network", "add-chatgpt-ads"}, ExitAuth, "access_to_setup_section (Super user, Admin or Campaign manager)"},
 		{"Add ChatGPT Ads when the server fails", setupFeatures, 500, `{"error":true,"message":"Internal server error","status":500}`,
@@ -232,6 +232,21 @@ func TestPostbackURLSaysWhyTheTokenIsLeftOut(t *testing.T) {
 		}
 		if !strings.Contains(stderr, withheld) || strings.Contains(stdout, withheld) {
 			t.Errorf("%v: the reason belongs on stderr; stdout %q stderr %q", args, stdout, stderr)
+		}
+	}
+}
+
+func TestPostbackURLAndPixelSayTheTokenWasReplaced(t *testing.T) {
+	notice := "Your stored postback token could not be read, so a new one was made."
+	answer := strings.Replace(postbackAnswer, `"campaign_id":3,`, `"campaign_id":3,"postback_auth_recovered":"`+notice+`",`, 1)
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+	for _, args := range [][]string{{"conversion", "postback-url"}, {"conversion", "postback-url", "-q"}, {"conversion", "pixel"}, {"conversion", "pixel", "-q"}} {
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(stderr, notice) || strings.Contains(stdout, notice) {
+			t.Errorf("%v: the notice belongs on stderr; stdout %q stderr %q", args, stdout, stderr)
 		}
 	}
 }

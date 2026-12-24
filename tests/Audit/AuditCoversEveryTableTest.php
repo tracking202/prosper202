@@ -24,6 +24,7 @@ final class AuditCoversEveryTableTest extends TestCase
         '202-config-sample.php' => 'the read replica; the primary is of the class the bootstrap names',
         '202-config/Audit/AuditTrail.php' => 'the audited connections',
         '202-config/Install/DatabaseLogin.php' => 'the installer, before there is an account, and the server\'s administrator',
+        '202-config/Setup/PreflightProbe.php' => 'asks the server its version and whether it partitions; writes nothing',
         '202-config/connect2.php' => 'the click path and the public endpoints',
         '202-config/functions-setup-config.php' => 'tries the credentials an install is given',
         '202-config/setup-config.php' => 'before there is a database',
