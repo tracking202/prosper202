@@ -850,6 +850,12 @@ Checks that quietly fail to check:
   `GOENV`, `GOPATH`, `GOMODCACHE`, `GOCACHE`); validate flags before
   building a client. Run a new scratch-DB integration test alone against a
   database created for the run.
+- **The clock is ambient state too.** A fixture pinned to a clock time
+  (`'-3 days 20:00'`) measured from `time()` spans a different length at
+  every hour: the test-plan fixture sat at the ten-year refusal and failed
+  only after about 21:00 UTC, so a green CI run proved nothing. Run a
+  time-relative suite at several hours (`faketime -f "@2026-12-21 22:00:00"`)
+  and keep its fixture far from any threshold, asserting the margin.
 
 </verify_assumptions>
 
