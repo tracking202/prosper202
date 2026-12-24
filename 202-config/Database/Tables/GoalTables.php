@@ -207,6 +207,7 @@ final class GoalTables
                 `fingerprint` char(64) NOT NULL,
                 `match_method` varchar(16) NOT NULL DEFAULT 'unknown',
                 `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `confirmed_by` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
                 PRIMARY KEY (`event_row_id`),
                 UNIQUE KEY `subject_event` (`subject_type`,`subject_id`,`event_id`),
                 KEY `user_id` (`user_id`)

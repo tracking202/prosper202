@@ -6,6 +6,8 @@ namespace Tests\OfflineConversion;
 
 use Api\V3\Controllers\ClicksController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\BotHold;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
@@ -88,7 +90,8 @@ final class OfflineExportIntegrationTest extends TestCase
         }
         $tables = ['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_click_latest_visits', '202_aff_campaigns',
             '202_attribution_pending', '202_dataengine', '202_google', '202_offline_conversion_names',
-            '202_offline_conversion_feeds', '202_notification_pending', '202_click_consent_refusals'];
+            '202_offline_conversion_feeds', '202_notification_pending', '202_click_consent_refusals',
+            '202_clicks_filter_reason'];
         foreach ($tables as $t) {
             self::assertTrue(self::$db->query('TRUNCATE TABLE ' . $t), $t . ': ' . self::$db->error);
         }
@@ -373,7 +376,7 @@ final class OfflineExportIntegrationTest extends TestCase
             'not_counted' => 3, 'refused_consent' => 0,
             'visitor_id' => 1, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
             'gbraid_wbraid_only' => 0, 'malformed_click_id' => 1, 'click_too_old' => 1, 'before_click' => 0,
-            'not_accounts_click' => 1, 'click_too_recent' => 1, 'negative_value' => 0, 'no_currency' => 0,
+            'not_accounts_click' => 1, 'bot_click' => 0, 'click_too_recent' => 1, 'negative_value' => 0, 'no_currency' => 0,
             'no_conversion_name' => 0, 'over_row_limit' => 0,
         ], $summary->leftOut);
         self::assertSame(['EUR', 'America/New_York'], [$summary->currency, $summary->zone]);
@@ -401,6 +404,53 @@ final class OfflineExportIntegrationTest extends TestCase
         (new ConversionNames(new Connection(self::$db)))->save(self::USER, [ConversionNames::GOOGLE => [0 => '']], $this->now);
         [, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
         self::assertSame([1, 4], [$summary->rows, $summary->leftOut['no_conversion_name']]);
+    }
+
+    /**
+     * A conversion on a click with a bot or fraud verdict is in no file
+     * unless something authenticated confirmed it (BotHold); a click
+     * filtered for another reason is no bot, and one filtered for a reason
+     * nothing recorded may be.
+     */
+    public function testABotsConversionIsInAFileOnlyWhenItWasConfirmed(): void
+    {
+        $this->names();
+        $filter = static function (int $click, int $bot, ?string $reason): void {
+            self::fixture("UPDATE 202_clicks SET click_filtered = 1, click_bot = $bot WHERE click_id = $click");
+            if ($reason !== null) {
+                self::fixture("INSERT INTO 202_clicks_filter_reason SET click_id = $click, filter_reason = '$reason', entry_id = 0");
+            }
+        };
+        $cases = [
+            // click => [bot, reason, what proved the sale, sent]
+            300 => [1, null, ConfirmedBy::NOTHING, false],
+            301 => [0, 'crawler_range', ConfirmedBy::NOTHING, false],
+            302 => [0, 'fraud_score', ConfirmedBy::NOTHING, false],
+            303 => [0, null, ConfirmedBy::NOTHING, false],
+            304 => [1, null, ConfirmedBy::NOT_RECORDED, false],
+            305 => [0, 'not_recorded', ConfirmedBy::NOTHING, false],
+            306 => [0, 'repeat_visit', ConfirmedBy::NOTHING, true],
+            307 => [0, 'filter_list', ConfirmedBy::NOT_RECORDED, true],
+            308 => [1, null, ConfirmedBy::TOKEN, true],
+            309 => [0, 'fraud_score', ConfirmedBy::OPERATOR, true],
+        ];
+        $sent = $held = [];
+        foreach ($cases as $click => [$bot, $reason, $by, $goes]) {
+            $this->click($click, 7, ['gclid' => 'EAIaIQ_' . $click]);
+            $filter($click, $bot, $reason);
+            $conv = $this->record($click, MatchMethod::CLICK_ID, ['payout' => '5', 'conv_time' => $this->now - 86400 + $click, 'confirmed_by' => $by]);
+            $goes ? $sent[] = 'EAIaIQ_' . $click : $held[$click] = $conv;
+        }
+        [$lines, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
+        $ids = array_map(static fn (string $line): string => explode(',', $line)[0], array_slice($lines, 1));
+        sort($ids);
+        self::assertSame($sent, $ids);
+        self::assertSame(count($held), $summary->leftOut['bot_click']);
+
+        // The destinations ask the same rule of one conversion.
+        foreach ($cases as $click => [, , $by, $goes]) {
+            self::assertSame($goes, BotHold::reasonFor(new Connection(self::$db), self::USER, $click, $by) === null, (string) $click);
+        }
     }
 
     /**

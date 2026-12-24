@@ -1185,21 +1185,20 @@ function changelog(): array
 
 function changelog_bundled(): array
 {
-    $changelog_file = __DIR__ . '/changelogs.json';
+    // The upgrade screens go on without notes; what was wrong with the file is logged.
+    try {
+        $notes = \Prosper202\Release\ReleaseNotes::read()->all();
+    } catch (\RuntimeException $e) {
+        error_log('changelog: ' . $e->getMessage());
 
-    if (!is_readable($changelog_file)) {
         return [];
     }
-
-    $result = file_get_contents($changelog_file);
-    if ($result === false) {
-        return [];
+    $entries = [];
+    foreach ($notes as $version => $logs) {
+        $entries[(string) $version] = ['version' => (string) $version, 'logs' => $logs];
     }
 
-    $decoded = json_decode($result, true);
-    // Fail safe with an empty list rather than returning null and triggering a
-    // TypeError against the declared : array return type.
-    return is_array($decoded) ? $decoded : [];
+    return $entries;
 }
 
 function changelog_remote(): array
