@@ -585,7 +585,10 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
     {
         $u = self::USER;
         [$scored, $sameAddress, $ruled, $real] = self::CLICKS;
-        $time = time() - 600;
+        // Visitors lists today in the account's zone (UTC here) and Spy the last 24 hours:
+        // ten minutes ago is yesterday for the first ten minutes after midnight.
+        $now = time();
+        $time = max($now - 600, (new \DateTimeImmutable('@' . $now))->setTime(0, 0, 0)->getTimestamp());
         foreach (self::CLICKS as $click) {
             $filtered = $click === $real ? 0 : 1;
             foreach (['202_clicks', '202_clicks_spy'] as $table) {
