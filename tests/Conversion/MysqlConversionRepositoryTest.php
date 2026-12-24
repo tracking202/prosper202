@@ -62,8 +62,8 @@ final class MysqlConversionRepositoryTest extends TestCase
 
         // The transactional write path must never touch the read connection —
         // it has to see the locked/uncommitted state. The ONLY reads allowed
-        // are the post-commit Landing Page Optimizer bridge emit lookups (install context +
-        // webhook subscriber match), which run after the transaction returns.
+        // are the Landing Page Optimizer bridge event's lookups (install context +
+        // webhook subscriber match), which decide nothing the lock protects.
         foreach ($read->statements as $stmt) {
             self::assertMatchesRegularExpression(
                 '/202_users|202_ltv_webhooks/', // users/users_pref (install ctx) + webhook match
@@ -110,9 +110,9 @@ final class MysqlConversionRepositoryTest extends TestCase
         $repo = new MysqlConversionRepository(new Connection($write, $read));
         $result = $repo->record(7, ['click_id' => 10, 'transaction_id' => $transactionId, 'conv_time' => 1700000100], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
 
-        $deliveries = $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries');
+        $deliveries = $write->statementsContaining('INSERT INTO 202_outbox');
         self::assertCount(1, $deliveries, 'a new conversion with a subscriber must queue exactly one delivery');
-        $wire = json_decode((string) $deliveries[0]->boundValues[3], true);
+        $wire = json_decode((string) $deliveries[0]->boundValues[5], true);
         self::assertIsArray($wire);
 
         return ['result' => $result, 'payload' => $wire['data']['payload'], 'write' => $write];

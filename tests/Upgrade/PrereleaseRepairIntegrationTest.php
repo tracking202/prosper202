@@ -38,7 +38,8 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_offer_decisions, 202_offer_tests, 202_revenue_receipts, 202_click_agents, 202_host_survey,'
             . ' 202_proposal_notices, 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
             . ' 202_edge_state, 202_edge_refusals, 202_edge_deliveries, 202_edge_config, 202_edge_config_changes,'
-            . ' 202_repeat_visit_outcomes, 202_repeat_visit_superseded, 202_repeat_visit_backfill',
+            . ' 202_repeat_visit_outcomes, 202_repeat_visit_superseded, 202_repeat_visit_backfill,'
+            . ' 202_outbox, 202_delivery_receivers',
         'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',
         'ALTER TABLE 202_attribution_rollup DROP PRIMARY KEY, DROP COLUMN currency,'
@@ -48,12 +49,13 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' DROP COLUMN reversal_requested, DROP COLUMN ingested_at, DROP COLUMN maxx_paid_confirmed, DROP COLUMN confirmed_by',
         'ALTER TABLE 202_conversion_uploads DROP COLUMN undone_at, DROP COLUMN undone_rows',
         'ALTER TABLE 202_customers DROP KEY user_company_string',
+        'ALTER TABLE 202_destination_deliveries DROP KEY receiver_due, DROP KEY user_log, DROP KEY user_status',
         'ALTER TABLE 202_goal_events DROP COLUMN confirmed_by',
         'ALTER TABLE 202_goals DROP COLUMN every_campaign_since',
         'ALTER TABLE 202_held_payment_notifications DROP COLUMN uniquely_verified',
         'ALTER TABLE 202_ipqs_progress DROP COLUMN late_from',
         'ALTER TABLE 202_ltv_webhooks DROP COLUMN previous_secret, DROP COLUMN previous_secret_expires_at',
-        'ALTER TABLE 202_notification_pending DROP KEY user_receipt, DROP COLUMN acknowledgement_sequence,'
+        'ALTER TABLE 202_notification_pending DROP KEY user_receipt, DROP KEY receiver_due, DROP KEY user_status, DROP COLUMN acknowledgement_sequence,'
             . ' DROP COLUMN transport_lease_until, DROP COLUMN attempt_evidence',
         'ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at,'
             . ' DROP COLUMN switch_checked_at, DROP COLUMN switch_evidence_from',

@@ -89,7 +89,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         $db = self::requireScratch();
         self::q('DELETE FROM 202_shopify_pending_refunds WHERE user_id IN (' . self::ACCOUNT . ', ' . self::OTHER . ')');
         self::q('DELETE FROM 202_shopify_refund_transactions WHERE user_id IN (' . self::ACCOUNT . ', ' . self::OTHER . ')');
-        foreach (['202_ltv_webhook_deliveries', '202_ltv_webhooks'] as $table) {
+        foreach (['202_outbox', '202_ltv_webhook_deliveries', '202_ltv_webhooks'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::ACCOUNT . ', ' . self::OTHER . ')');
         }
         $range = 'BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99);
@@ -134,7 +134,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         $users = self::ACCOUNT . ', ' . self::OTHER;
         self::q("DELETE FROM 202_shopify_pending_refunds WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_shopify_refund_transactions WHERE user_id IN ($users)");
-        self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_outbox WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_ltv_webhooks WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
@@ -438,7 +438,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             ]);
             self::assertTrue($record['recorded']);
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
-            $pending = $db->query("SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE event_name='conversion.paid_confirmed' AND user_id=" . self::ACCOUNT);
+            $pending = $db->query("SELECT COUNT(*) FROM 202_outbox WHERE event_name='conversion.paid_confirmed' AND user_id=" . self::ACCOUNT);
             self::assertSame(1, (int) $pending->fetch_row()[0]);
             $attempts = 0;
             $send = static function (array $row) use (&$attempts): array {
@@ -528,8 +528,8 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             $result = WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
             self::assertSame(1, $result['deferred']);
             self::assertArrayNotHasKey($paired, $seen);
-            $queued = $db->query("SELECT delivery_id, status, attempts, next_attempt_at FROM 202_ltv_webhook_deliveries
-                WHERE webhook_id=$paired ORDER BY delivery_id DESC LIMIT 1")->fetch_assoc();
+            $queued = $db->query("SELECT delivery_id, status, attempts, next_attempt_at FROM 202_outbox
+                WHERE endpoint_id=$paired ORDER BY delivery_id DESC LIMIT 1")->fetch_assoc();
             self::assertSame('pending', $queued['status']);
             self::assertSame(0, (int) $queued['attempts']);
             self::assertGreaterThan(time(), (int) $queued['next_attempt_at']);
@@ -540,11 +540,11 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
             self::assertSame([], $store->forOrder($user, $tx));
             self::assertSame(['59.00000', number_format(-(float) $amount, 5, '.', '')], array_column(self::conversions(), 'click_payout'));
-            self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at=1 WHERE delivery_id=' . (int) $queued['delivery_id']);
+            self::q('UPDATE 202_outbox SET next_attempt_at=created_at WHERE delivery_id=' . (int) $queued['delivery_id']);
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
             if ($generic) {
                 self::assertArrayNotHasKey($paired, $seen);
-                $delivery = $db->query('SELECT status, attempts, last_response_body FROM 202_ltv_webhook_deliveries
+                $delivery = $db->query('SELECT status, attempts, last_response_body FROM 202_outbox
                     WHERE delivery_id=' . (int) $queued['delivery_id'])->fetch_assoc();
                 self::assertSame('failed', $delivery['status']);
                 self::assertSame(0, (int) $delivery['attempts']);
@@ -621,7 +621,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::assertSame(1, $done['recorded'], $done['first_refusal']);
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $paid));
             self::assertSame(['59.00000'], array_column(self::conversions(), 'click_payout'));
-            $events = $db->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook")->fetch_all(MYSQLI_ASSOC);
+            $events = $db->query("SELECT event_name, payload FROM 202_outbox WHERE endpoint_id=$hook")->fetch_all(MYSQLI_ASSOC);
             self::assertSame(['conversion.recorded'], array_column($events, 'event_name'));
             self::assertFalse(json_decode($events[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['paid_order']);
         } finally {
@@ -678,7 +678,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::assertGreaterThan(0, $lead['convId']);
             self::assertTrue($sale['recorded']);
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
-            $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
+            $paid = $db->query("SELECT payload FROM 202_outbox WHERE endpoint_id=$hook
                 AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
             self::assertCount(1, $paid);
             self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
@@ -739,16 +739,16 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         try {
             $order = self::order();
             if ($queueFails) {
-                self::q("CREATE TRIGGER test_direct_paid_queue BEFORE INSERT ON 202_ltv_webhook_deliveries FOR EACH ROW
+                self::q("CREATE TRIGGER test_direct_paid_queue BEFORE INSERT ON 202_outbox FOR EACH ROW
                     BEGIN
-                        IF NEW.webhook_id = $paired THEN
+                        IF NEW.endpoint_id = $paired THEN
                             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Fixture prevents the direct paid delivery';
                         END IF;
                     END");
                 try {
                     self::assertOutcome(OutcomeKind::FAILED, 500, $this->deliver('orders/paid', $order));
                     self::assertSame([], self::conversions());
-                    foreach (['202_provider_receipt_claims', '202_ltv_webhook_deliveries'] as $table) {
+                    foreach (['202_provider_receipt_claims', '202_outbox', '202_ltv_webhook_deliveries'] as $table) {
                         self::assertSame(0, (int) $db->query("SELECT COUNT(*) FROM $table WHERE user_id=$user")->fetch_row()[0]);
                     }
                 } finally {
@@ -761,7 +761,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             }
             self::assertCount(1, self::conversions());
             self::assertSame(1, (int) $db->query("SELECT COUNT(*) FROM 202_provider_receipt_claims WHERE user_id=$user")->fetch_row()[0]);
-            $queued = $db->query("SELECT webhook_id, event_name FROM 202_ltv_webhook_deliveries WHERE user_id=$user ORDER BY delivery_id")
+            $queued = $db->query("SELECT endpoint_id AS webhook_id, event_name FROM 202_outbox WHERE user_id=$user ORDER BY delivery_id")
                 ->fetch_all(MYSQLI_ASSOC);
             self::assertSame([$paired, $ordinary], array_map('intval', array_column($queued, 'webhook_id')));
             self::assertSame(['conversion.recorded', 'conversion.recorded'], array_column($queued, 'event_name'));
@@ -777,7 +777,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             if ($retry) {
                 WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
                 self::assertCount(1, $seen[$paired]);
-                self::q("UPDATE 202_ltv_webhook_deliveries SET next_attempt_at=1 WHERE webhook_id=$paired");
+                self::q("UPDATE 202_outbox SET next_attempt_at=created_at WHERE endpoint_id=$paired");
             }
             if ($refund) {
                 self::assertOutcome(OutcomeKind::REVERSED, 200, $this->deliver('refunds/create', ShopifyAdapterTest::refund([
@@ -829,7 +829,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
         }
         self::assertCount(1, self::conversions());
-        self::assertSame(0, (int) $db->query("SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE user_id=$user")->fetch_row()[0]);
+        self::assertSame(0, (int) $db->query("SELECT COUNT(*) FROM 202_outbox WHERE user_id=$user")->fetch_row()[0]);
     }
 
     /** @return iterable<string, array{string}> */
@@ -1527,7 +1527,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         (new \Prosper202\Ltv\MysqlWebhookRepository(new Connection(self::requireScratch())))
             ->create(self::ACCOUNT, 'https://8.8.8.8/v1/hooks/p202?site=pk_live_test', ['*']);
         $bridged = static function (): array {
-            $result = self::requireScratch()->query('SELECT payload FROM 202_ltv_webhook_deliveries'
+            $result = self::requireScratch()->query('SELECT payload FROM 202_outbox'
                 . ' WHERE user_id = ' . self::ACCOUNT . " AND event_name = 'conversion.recorded' ORDER BY delivery_id");
             self::assertInstanceOf(\mysqli_result::class, $result);
 

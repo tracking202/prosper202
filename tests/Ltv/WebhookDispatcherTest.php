@@ -93,8 +93,8 @@ final class WebhookDispatcherTest extends TestCase
         ];
         self::assertTrue(WebhookDispatcher::didWork($busy));
         self::assertSame(
-            '3 delivered, 1 failed or retrying, 4 held for a dead webhook, 1000 expired unsent, 2 left for the next'
-            . ' run (their webhook was slow to fail), 1 sent by another run; more due, next run',
+            '3 delivered, 1 failed or retrying, 4 held for a webhook that is not active, 1000 expired unsent, 2 left for the next'
+            . ' run (their webhook is failing or asked for a pause), 1 sent by another run; more due, next run',
             WebhookDispatcher::summary($busy)
         );
         foreach (['failed', 'held', 'expired', 'deferred', 'taken'] as $key) {

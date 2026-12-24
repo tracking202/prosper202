@@ -83,7 +83,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::$receiver = null;
         if (self::$db !== null) {
             self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
-            self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+            self::$db->query('TRUNCATE TABLE 202_outbox');
             self::$db->query('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
             self::$db->query('DELETE FROM 202_clicks WHERE user_id = ' . self::USER);
             self::$db->query('DELETE FROM 202_users_pref WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
@@ -98,7 +98,8 @@ final class WebhookReviveIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
         }
         self::q('TRUNCATE TABLE 202_ltv_webhooks');
-        self::q('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+        self::q('TRUNCATE TABLE 202_delivery_receivers');
+        self::q('TRUNCATE TABLE 202_outbox');
         self::q('DELETE FROM 202_users_pref WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
         self::receiver()->forget();
         $log = tempnam(sys_get_temp_dir(), 'p202-ltv-revive-log');
@@ -189,7 +190,7 @@ final class WebhookReviveIntegrationTest extends TestCase
     /** @return array<string, array<string, string|null>> by delivery id */
     private static function deliveries(): array
     {
-        $result = self::$db?->query('SELECT * FROM 202_ltv_webhook_deliveries ORDER BY delivery_id');
+        $result = self::$db?->query('SELECT *, endpoint_id AS webhook_id FROM 202_outbox ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
         $rows = [];
         foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
@@ -226,7 +227,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::receiver()->down(true);
         self::queue();
         $last = (string) array_key_last(self::deliveries());
-        self::q('UPDATE 202_ltv_webhook_deliveries SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
+        self::q('UPDATE 202_outbox SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
             . ' WHERE delivery_id = ' . $last);
         self::dispatch();
         self::assertSame('dead', self::status($webhookId), 'the last attempt failed and marked it dead');
@@ -254,7 +255,7 @@ final class WebhookReviveIntegrationTest extends TestCase
             [$report['held'], $report['delivered'], $report['failed']],
             WebhookDispatcher::summary($report)
         );
-        self::assertStringContainsString('2 held for a dead webhook', WebhookDispatcher::summary($report));
+        self::assertStringContainsString('2 held for a webhook that is not active', WebhookDispatcher::summary($report));
         $held = array_map(strval(...), array_slice(array_keys(self::deliveries()), 2));
         foreach ($held as $id) {
             $row = self::deliveries()[$id];
@@ -310,7 +311,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::kill($hook['webhookId']);
         self::queue(2);
         [$unseen, $backingOff] = self::lastIds(2);
-        self::q('UPDATE 202_ltv_webhook_deliveries SET attempts = 2, next_attempt_at = ' . (time() + 240)
+        self::q('UPDATE 202_outbox SET attempts = 2, next_attempt_at = ' . (time() + 240)
             . ' WHERE delivery_id = ' . $backingOff);
 
         self::assertSame(
@@ -328,7 +329,7 @@ final class WebhookReviveIntegrationTest extends TestCase
 
         self::queue();
         [$new] = self::lastIds(1);
-        self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = ' . time()
+        self::q('UPDATE 202_outbox SET next_attempt_at = ' . time()
             . ' WHERE delivery_id = ' . $backingOff);
         self::assertSame(1, self::dispatch()['delivered']);
         self::assertSame([$new], self::received(), 'only the event queued after the revival is sent');
@@ -338,9 +339,7 @@ final class WebhookReviveIntegrationTest extends TestCase
     /**
      * With requeue, the deliveries still pending are sent too, each once:
      * one no run had held yet in its place among the ones sent again (oldest
-     * first), and one waiting out a retry's backoff at its time, its attempts
-     * from 0. That time is left as it is because a claim (claimDelivery())
-     * reads the same as a backoff.
+     * first), and so is one waiting out a retry's backoff, its attempts from 0.
      */
     public function testWithRequeueTheDeliveriesStillPendingAreSentOnce(): void
     {
@@ -349,30 +348,21 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::queue(2);
         [$unseen, $backingOff] = self::lastIds(2);
         $now = time();
-        self::q('UPDATE 202_ltv_webhook_deliveries SET created_at = ' . ($now - 300)
+        self::q('UPDATE 202_outbox SET created_at = ' . ($now - 300)
             . ' WHERE delivery_id = ' . $killer);
-        self::q('UPDATE 202_ltv_webhook_deliveries SET created_at = ' . ($now - 120) . ', next_attempt_at = '
+        self::q('UPDATE 202_outbox SET created_at = ' . ($now - 120) . ', next_attempt_at = '
             . ($now - 120) . ' WHERE delivery_id = ' . $unseen);
-        self::q('UPDATE 202_ltv_webhook_deliveries SET created_at = ' . ($now - 60) . ', attempts = 3,'
+        self::q('UPDATE 202_outbox SET created_at = ' . ($now - 60) . ', attempts = 3,'
             . ' next_attempt_at = ' . ($now + 240) . ' WHERE delivery_id = ' . $backingOff);
 
         self::assertSame(
             ['revived' => true, 'requeued' => 1, 'attempts_reset' => 1, 'held' => 0],
             self::repo()->revive(self::USER, $hook['webhookId'], true, $now)
         );
-        self::assertSame(2, self::dispatch()['delivered']);
-        self::assertSame([$killer, $unseen], self::received(), 'what it missed, oldest first');
         $row = self::deliveries()[$backingOff];
-        self::assertSame(
-            ['pending', '0', (string) ($now + 240)],
-            [$row['status'], $row['attempts'], $row['next_attempt_at']],
-            'a delivery waiting out a backoff keeps its time'
-        );
-
-        self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = ' . time()
-            . ' WHERE delivery_id = ' . $backingOff);
-        self::assertSame(1, self::dispatch()['delivered']);
-        self::assertSame([$killer, $unseen, $backingOff], self::received());
+        self::assertSame(['pending', '0', (string) ($now - 60)], [$row['status'], $row['attempts'], $row['next_attempt_at']]);
+        self::assertSame(3, self::dispatch()['delivered']);
+        self::assertSame([$killer, $unseen, $backingOff], self::received(), 'what it missed, oldest first');
         self::assertFalse(WebhookDispatcher::didWork(self::dispatch()));
     }
 
@@ -393,13 +383,12 @@ final class WebhookReviveIntegrationTest extends TestCase
 
         $refused = null;
         $clock = function () use (&$refused, $hook, $webRepo, $sending): int {
-            // Asked as the send starts: claimed, not yet recorded. The
+            // Once the delivery is claimed and before it is recorded. The
             // webhook has died meanwhile, as another delivery's last failure
             // in the same run would make it.
-            if ($refused === null) {
-                $row = self::deliveries()[$sending];
+            $row = self::deliveries()[$sending];
+            if ($refused === null && (int) $row['lease_until'] > time()) {
                 self::assertSame('pending', $row['status']);
-                self::assertGreaterThan(time(), (int) $row['next_attempt_at'], 'claimed');
                 self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . $hook['webhookId']);
                 try {
                     $webRepo->revive(self::USER, $hook['webhookId'], false, time(), 1);
@@ -433,7 +422,7 @@ final class WebhookReviveIntegrationTest extends TestCase
     {
         $hook = self::hook();
         self::queue(2);
-        self::q('UPDATE 202_ltv_webhook_deliveries SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1));
+        self::q('UPDATE 202_outbox SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1));
         self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . $hook['webhookId']);
 
         self::assertSame(2, self::repo()->revive(self::USER, $hook['webhookId'], true, time())['attempts_reset']);
@@ -454,11 +443,36 @@ final class WebhookReviveIntegrationTest extends TestCase
         $old = (string) array_key_last(self::deliveries());
         self::dispatch();
         $weekAgo = time() - WebhookDispatcher::MAX_AGE_SECONDS - 60;
-        self::q('UPDATE 202_ltv_webhook_deliveries SET created_at = ' . $weekAgo . ' WHERE delivery_id = ' . $old);
+        self::q('UPDATE 202_outbox SET created_at = ' . $weekAgo . ' WHERE delivery_id = ' . $old);
 
         self::assertSame(1, self::repo()->revive(self::USER, $hook['webhookId'], true, time())['requeued']);
         self::assertSame('pending', self::deliveries()[$killer]['status']);
         self::assertSame('failed', self::deliveries()[$old]['status'], 'older than 7 days: not sent');
+    }
+
+    /** @return array<string, array{string, int}> what the webhook's death left of it: its status and tries */
+    public static function replayedRows(): array
+    {
+        return ['held while it was dead' => ['failed', 0], 'waiting out a retry' => ['pending', 3]];
+    }
+
+    /** @dataProvider replayedRows */
+    public function testAnOldDeliverySentAgainSinceIsPartOfTheRevival(string $status, int $attempts): void
+    {
+        $hook = self::hook();
+        $killer = self::kill($hook['webhookId']);
+        self::q("DELETE FROM 202_outbox WHERE delivery_id = $killer");
+        self::queue();
+        $old = (string) array_key_last(self::deliveries());
+        $now = time();
+        self::q("UPDATE 202_outbox SET status = '$status', attempts = $attempts, created_at = " . ($now - 10 * 86400)
+            . ', replayed_at = ' . ($now - 86400) . ', next_attempt_at = ' . ($now + 3600) . " WHERE delivery_id = $old");
+
+        self::assertSame([$hook['webhookId'] => 1], self::repo()->missedCounts(self::USER, $now));
+        self::repo()->revive(self::USER, $hook['webhookId'], true, $now);
+        self::dispatch();
+        self::assertSame([$old], self::received());
+        self::assertSame('delivered', self::deliveries()[$old]['status']);
     }
 
     public function testAnActiveWebhookIsLeftAsItIsAndAnotherAccountsIsNotFound(): void

@@ -75,7 +75,7 @@ final class WebhookSecretRotationIntegrationTest extends TestCase
         self::$receiver = null;
         if (self::$db !== null) {
             self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
-            self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+            self::$db->query('TRUNCATE TABLE 202_outbox');
             self::$db->query('DELETE FROM 202_users_pref WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
             self::$db->close();
             self::$db = null;
@@ -88,7 +88,8 @@ final class WebhookSecretRotationIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
         }
         self::q('TRUNCATE TABLE 202_ltv_webhooks');
-        self::q('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+        self::q('TRUNCATE TABLE 202_delivery_receivers');
+        self::q('TRUNCATE TABLE 202_outbox');
         self::q('DELETE FROM 202_users_pref WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
         self::receiver()->forget();
     }
@@ -181,7 +182,7 @@ final class WebhookSecretRotationIntegrationTest extends TestCase
         $send = static fn (array $delivery): array => LocalWebhookReceiver::send($base, $delivery);
         $conn = new Connection(self::$db ?? throw new \LogicException());
         WebhookDispatcher::runExclusive($conn, time() + 30, $send);
-        self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = 0');
+        self::q('UPDATE 202_outbox SET next_attempt_at = created_at');
         WebhookDispatcher::runExclusive($conn, time() + 30, $send);
         $ids = array_column(self::receiver()->requests(), 'webhook_id');
         self::assertCount(2, $ids);
@@ -191,8 +192,10 @@ final class WebhookSecretRotationIntegrationTest extends TestCase
         // A delivery queued by 1.9.80, whose body has no id.
         self::receiver()->forget();
         self::q("UPDATE 202_ltv_webhooks SET webhook_url = '" . LocalWebhookReceiver::url(200) . "'");
-        self::q("UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = 0, payload = '"
-            . '{"event":"revenue.recorded","occurred_at":1,"data":{}}' . "'");
+        self::q("DELETE FROM 202_outbox");
+        self::q('INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = ' . $hook['webhookId'] . ', user_id = ' . self::USER
+            . ", event_name = 'revenue.recorded', status = 'pending', attempts = 0, next_attempt_at = " . time() . ", created_at = "
+            . time() . ", updated_at = 0, payload = '" . '{"event":"revenue.recorded","occurred_at":1,"data":{}}' . "'");
         WebhookDispatcher::runExclusive($conn, time() + 30, $send);
         $request = self::receiver()->requests()[0] ?? null;
         self::assertIsArray($request);

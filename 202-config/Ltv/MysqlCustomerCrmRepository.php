@@ -172,8 +172,9 @@ final class MysqlCustomerCrmRepository
      * @param array<string, mixed> $payload customer_id OR customer_ref
      *        (+customer_ref_type); optional CRM columns, email, aliases
      *        (list of {type, value}), custom_fields (map key => value).
+     * @param (callable(int): void)|null $also run last, in the transaction, with the customer's id
      */
-    public function upsert(int $userId, array $payload): int
+    public function upsert(int $userId, array $payload, ?callable $also = null): int
     {
         $now = time();
 
@@ -182,7 +183,7 @@ final class MysqlCustomerCrmRepository
         // freshly created customer/alias back with it instead of leaving a
         // committed partial record. Connection::transaction() refuses to
         // nest, so every step below runs in this one.
-        return $this->conn->transaction(function () use ($userId, $payload, $now): int {
+        return $this->conn->transaction(function () use ($userId, $payload, $now, $also): int {
             $customerId = $this->resolveTarget($userId, $payload, $now);
 
             $this->applyCrmFields($userId, $customerId, $payload, $now);
@@ -221,6 +222,9 @@ final class MysqlCustomerCrmRepository
             }
 
             $this->applyCustomFields($userId, $customerId, $payload, $now);
+            if ($also !== null) {
+                $also($customerId);
+            }
 
             return $customerId;
         });
@@ -231,8 +235,10 @@ final class MysqlCustomerCrmRepository
      * click links, subscriptions and custom-field values; set the merge
      * pointer; reconcile the target's rollups from the ledger. One
      * transaction.
+     *
+     * @param (callable(): void)|null $also run last, in the transaction
      */
-    public function merge(int $userId, int $sourceId, int $targetId): void
+    public function merge(int $userId, int $sourceId, int $targetId, ?callable $also = null): void
     {
         if ($sourceId === $targetId) {
             throw new LtvInputException('source_customer_id', 'Cannot merge a customer into itself');
@@ -257,7 +263,7 @@ final class MysqlCustomerCrmRepository
         }
 
         $now = time();
-        $this->conn->transaction(function () use ($userId, $sourceId, $targetId, $terminalTarget, $now): void {
+        $this->conn->transaction(function () use ($userId, $sourceId, $targetId, $terminalTarget, $now, $also): void {
             // Lock every involved customer row in ascending id order and
             // re-validate: two concurrent merges of the same pair (either
             // direction) would otherwise both pass the prechecks above and
@@ -407,6 +413,9 @@ final class MysqlCustomerCrmRepository
             $this->conn->executeUpdate($stmt);
 
             $this->reconcileCustomer($userId, $terminalTarget, $now);
+            if ($also !== null) {
+                $also();
+            }
         });
     }
 
@@ -414,15 +423,17 @@ final class MysqlCustomerCrmRepository
      * Erasure (GDPR-shaped): remove CRM fields, aliases and custom-field
      * values; anonymize the record. Ledger amounts are kept for revenue
      * integrity — they no longer reference any personal data.
+     *
+     * @param (callable(): void)|null $also run last, in the transaction
      */
-    public function erase(int $userId, int $customerId): void
+    public function erase(int $userId, int $customerId, ?callable $also = null): void
     {
         if (!$this->customers->customerBelongsToUser($customerId, $userId)) {
             throw new RecordNotFoundException('Customer not found for this account');
         }
 
         $now = time();
-        $this->conn->transaction(function () use ($userId, $customerId, $now): void {
+        $this->conn->transaction(function () use ($userId, $customerId, $now, $also): void {
             // Take the same customer lock as delivery before clearing the
             // decisions, so an in-flight assignment cannot survive erasure.
             $customer = $this->conn->prepareWrite(
@@ -458,6 +469,9 @@ final class MysqlCustomerCrmRepository
             );
             $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);
             $this->conn->executeUpdate($stmt);
+            if ($also !== null) {
+                $also();
+            }
         });
     }
 

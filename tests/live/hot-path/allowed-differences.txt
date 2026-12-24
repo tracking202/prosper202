@@ -57,3 +57,6 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_schema_repairs -- the three repeat visit tables are table definitions of this version, so they change its revision
 (at the end) 202_schema_repairs -- the attribution rollup's currency columns are in this version's table definitions, and the step that puts the currency in its key is one the revision names
 (at the end) 202_schema_repairs -- 202_revenue_events and 202_subscriptions gained an index by currency, which is part of the revision
+(at the end) 202_outbox -- a new table: the deliveries owed to webhooks, and what became of them
+(at the end) 202_delivery_receivers -- a new table: how the receivers of queued deliveries have answered lately
+(at the end) 202_schema_repairs -- 202_outbox, 202_delivery_receivers and the indexes the older queues are read by are table definitions of this version, and numbering the first is a step the revision names

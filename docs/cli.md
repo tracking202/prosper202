@@ -937,6 +937,23 @@ them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
 `conversion inbound-log --postback-id 3` lists the requests that named it. See
 the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
+### Delivery log: what was sent to webhooks, traffic sources and destinations
+
+```bash
+p202 delivery list --status failed
+p202 delivery list --channel postback --limit 20 --json
+p202 delivery replay postback 4812
+```
+
+One log over the three channels (`webhook`, `postback`, `destination`), newest
+first: where each went, its event, status, tries, the receiver's last answer
+and when the next try is. A delivery that fails is tried up to 21 times over
+about three days, no sooner than the receiver's `Retry-After` asks; one that
+still fails stays `failed`, and `delivery replay <channel> <delivery_id>` sends
+it again under the same id (rows with `can_replay`). A stopped webhook is
+revived first (`p202 ltv webhooks revive`), which sends what it missed; the
+row's `replay_note` says so. Same as Setup › Outbound Log.
+
 ### Inbound log: postbacks, pixels and payment notifications received
 
 ```bash

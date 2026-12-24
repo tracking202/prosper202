@@ -32,6 +32,9 @@ final class DeliveryReasonTest extends TestCase
         yield 'set-cookie keeps its attributes' => ['Set-Cookie: a=b; Path=/', 'Set-Cookie: [removed]; Path=/'];
         yield 'an x_token' => ['access_token=zz end', 'access_token=[removed]'];
         yield 'a bare bearer' => ['expected Bearer eyJhbGci.x-y_z here', 'expected Bearer [removed] here'];
+        yield 'an email address' => ['unknown customer jane.doe+x@mail.example.co.uk, skipped', 'unknown customer [removed], skipped'];
+        yield 'an email address in a URL' => ['GET https://crm.example/c?e=jane%40example.com&x=1 404', 'GET https://crm.example/c?e=[removed]&x=1 404'];
+        yield 'an email address in json' => ['{"email":"jané@example.com","ok":false}', '{"email":"[removed]","ok":false}'];
         yield 'the webhook secret in prose' => [
             'signed with ' . self::SECRET . ' wrongly',
             'signed with [removed] wrongly',
@@ -53,6 +56,7 @@ final class DeliveryReasonTest extends TestCase
         yield 'a token that was refused' => ['invalid token: expired'];
         yield 'held' => [\Prosper202\Ltv\MysqlWebhookRepository::HELD_REASON];
         yield 'expired' => [\Prosper202\Ltv\WebhookDispatcher::EXPIRED_REASON];
+        yield 'an at sign that is no address' => ['line 4 @ 10:30, see https://user:pw@hooks.example/x'];
         yield 'not UTF-8' => ["\xff\xfe" . str_repeat("\xc3\xa9", 10)];
     }
 
@@ -85,7 +89,7 @@ final class DeliveryReasonTest extends TestCase
 
     public function testRedactSafelyHandlesAnAnswerOfAnySizeWithoutThrowing(): void
     {
-        foreach ([str_repeat('a', 2_000_000), 'Bearer ' . str_repeat('A', 2_000_000), str_repeat("\xff", 100_000)] as $answer) {
+        foreach ([str_repeat('a', 2_000_000), str_repeat('a@', 1_000_000), 'a@' . str_repeat('a.', 1_000_000), 'Bearer ' . str_repeat('A', 2_000_000), str_repeat("\xff", 100_000)] as $answer) {
             $out = DeliveryReason::redactSafely($answer, self::SECRET);
             self::assertLessThanOrEqual(DeliveryReason::SCAN_BYTES, strlen($out));
             self::assertStringNotContainsString(self::SECRET, $out);

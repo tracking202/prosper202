@@ -141,7 +141,8 @@ abstract class ConversionsApiDestination implements DestinationType
             return new SendResult(false, false, null, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], $summary);
         }
 
-        return $this->answer((int) $sent['status'], (string) $sent['body'], $sent['error'] ?? null, $test, $summary, $redact, $warnings);
+        return $this->answer((int) $sent['status'], (string) $sent['body'], $sent['error'] ?? null, $test, $summary, $redact, $warnings)
+            ->askedToWait($sent['retry_after'], $now);
     }
 
     /**

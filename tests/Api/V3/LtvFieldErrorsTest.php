@@ -95,7 +95,6 @@ final class LtvFieldErrorsTest extends TestCase
             'Subscription upsert did not yield a subscription_id' => 'a write the database did not keep',
         ],
         '202-config/Ltv/MysqlWebhookRepository.php' => [
-            'Failed to encode webhook payload for' => 'an event this install built',
         ],
         '202-config/Ltv/WebhookDispatcher.php' => [
             'GET_LOCK failed for' => 'the cron\'s dispatcher, which no /ltv route reaches',

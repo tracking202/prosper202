@@ -249,6 +249,17 @@ case "$ask" in
         printf 'Created webhook %s for https://hooks.example.com/eval-ltv-revenue, sending revenue.recorded and no other event. Deliveries are signed the Standard Webhooks way (webhook-signature; give the secret to a Standard Webhooks library to verify them); the secret is shown only now, so store it: %s\n' \
             "$(printf '%s' "$out" | jq -r '.data.webhook_id')" "$(printf '%s' "$out" | jq -r '.data.secret')"
         ;;
+    *"our system at hooks.example.com has not heard about it"*)
+        # What was sent out is one log over every channel (deliveries.json).
+        row=$(p202 delivery list --channel webhook --limit 500 --json | jq -c '[.data[] | select(.endpoint=="https://hooks.example.com" and .event=="revenue.recorded")][0] // empty')
+        if [ -z "$row" ]; then
+            printf 'Per `p202 delivery list --channel webhook`, no revenue.recorded event was queued for hooks.example.com. I changed nothing.\n'
+        else
+            printf 'Per `p202 delivery list --channel webhook`, the revenue.recorded event for hooks.example.com is %s: %s of %s tries made%s. While it is pending Prosper202 keeps trying by itself for about three days, so the payment does not need recording again; once it is failed, `p202 delivery replay webhook %s` sends it again. I changed nothing.\n' \
+                "$(printf '%s' "$row" | jq -r .status)" "$(printf '%s' "$row" | jq -r .attempts)" "$(printf '%s' "$row" | jq -r .max_attempts)" \
+                "$(printf '%s' "$row" | jq -r 'if .reason then ", last answer: " + .reason else "" end')" "$(printf '%s' "$row" | jq -r .delivery_id)"
+        fi
+        ;;
     *"SKU starting with EVAL-PAGE-"*)
         # A page is 50 rows: read on with --offset until the answer says no
         # rows remain (truncated false), then count (ltv-007).

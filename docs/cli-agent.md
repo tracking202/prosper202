@@ -1088,6 +1088,11 @@ p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint p
 p202 conversion inbound-log record <inbound_id> [--json]
                        # record a refused postback's or pixel's conversion or event from the log (rows with can_record);
                        # run twice, it records once
+p202 delivery list [--channel webhook|postback|destination] [--status pending|delivered|failed|withheld|cancelled]
+                       [--limit 1-500] [--before CURSOR] [--json]
+                       # Setup › Outbound Log: what was sent to webhooks, traffic sources and destinations, newest first
+p202 delivery replay <channel> <delivery_id> [--json]
+                       # send a failed one again under the same id (rows with can_replay; replay_note says what to do first)
 p202 conversion shopify-refunds list [--json]
                        # Shopify refunds still counted in a sale: waiting to settle or refused (Setup › Inbound Log);
                        # Setup or Account › API Integrations lists them; Setup+Update or API Integrations records and closes
@@ -1548,13 +1553,14 @@ p202 ltv integrations list | create --provider P [--name S] [--config JSON | --c
   payload. The minutely cron job sends what is due, so a `pending`
   delivery whose `next_attempt_at` is past waits for the next cron run. An
   unknown webhook id is a 404 whose hint names `p202 ltv webhooks list`.
-- `ltv webhooks revive` makes a dead webhook (one delivery failed 6 times)
+- `ltv webhooks revive` makes a dead webhook (one delivery failed 21
+  times, about three days, or everything did for four) or a disabled one
+  (its receiver answered 410; `status_reason` in `webhooks list` says which)
   active again with its id, URL and secret, and sends every delivery it did
   not deliver from the last 7 days: again for the one that failed and the
-  ones held while it was dead (`failed`, `held: …` in `deliveries`), and the
+  ones held while it was off (`failed`, `held: …` in `deliveries`), and the
   ones still pending, their attempts back at 0; oldest first on the next
-  cron run (a pending one waiting out a retry's backoff keeps its time, at
-  most 32 minutes); never a delivered one. `--requeue=false` revives it for
+  cron run; never a delivered one. `--requeue=false` revives it for
   new events only, and holds the ones still pending too. The answer says
   `revived` (false when it was already active), `requeued`, `attempts_reset`
   and `held`. A 409 means a cron run was still sending after 20 seconds and

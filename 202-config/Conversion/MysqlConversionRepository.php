@@ -275,8 +275,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * caller's, Connection::joinTransaction(), and is refused outside one)
      * and does not retry on a deadlock (the caller retries its whole
      * transaction). After the caller commits it must hand the result
-     * to afterRecordCommit(), which refreshes the report row and emits the
-     * post-commit bridge event exactly as record() does.
+     * to afterRecordCommit(), which refreshes the report row exactly as
+     * record() does.
      *
      * Lock order: the caller may hold its own locks, but must take them before
      * this call locks the click and never lock anything after it that another
@@ -306,8 +306,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
     /**
      * The post-commit half of a recordInTransaction() call: run it once the
-     * caller's transaction has committed, never before (the report row and
-     * the bridge event describe committed state).
+     * caller's transaction has committed, never before (the report row
+     * describes committed state).
      *
      * @param array<string, mixed> $result what recordInTransaction() returned
      */
@@ -1059,7 +1059,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'convId' => $convId, 'duplicate' => false, 'clickFound' => true, 'customerId' => $customerId,
             'dedupeKey' => $dedupeKey,
             'reversesConvId' => $reverses !== null ? (int) $reverses['conv_id'] : null,
-            // threaded out for the post-commit bridge emit (closure locals)
+            // for the bridge's payload
             'campaignId' => $campaignId, 'clickTime' => $clickTime, 'payout' => $payout,
             // The currency the amount is in (RowCurrency), and whether it is
             // an amount sent in another currency that no kept rate converted.
@@ -1076,6 +1076,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 // must roll back both, so a provider retry can safely do all three.
                 $result['pairedWebhookId'] = PaidConfirmation::enqueueRecorded($this->conn, $userId, $payload);
             }
+        }
+        // The accounts' other webhooks. A reversal or a negative amount is never a conversion.
+        if (empty($data['skip_bridge']) && $reverses === null && (float) $payout >= 0) {
+            $this->queueConversionEvent($userId, $prepared, $result);
         }
 
         return $result;
@@ -1688,7 +1692,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
-     * What follows a committed record(): the report row and the bridge event.
+     * What follows a committed record(): the report row.
      *
      * @param array<string, mixed> $prepared
      * @param array<string, mixed> $result
@@ -1702,29 +1706,33 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($result['clickFound'] && !$result['duplicate']) {
             $this->refreshReportRollup($clickId);
         }
+    }
 
-        // Landing Page Optimizer bridge: post-commit, NEW conversions only (duplicates and
-        // missing clicks never emit). EventBridge swallows its own failures, so a
-        // bridge hiccup never breaks recording. A reversal or a negative amount is never a conversion.
-        if (
-            $result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])
-            && ($result['reversesConvId'] ?? null) === null && (float) ($result['payout'] ?? 0) >= 0
-        ) {
-            $consentWithheld = true;
-            try {
-                $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, $clickId, (int) $result['convId']);
-            } catch (Throwable $e) {
-                error_log('p202 conversion bridge: consent could not be confirmed for conversion '
-                    . (int) $result['convId'] . ': ' . $e->getMessage());
+    /**
+     * Queue conversion.recorded in this conversion's transaction.
+     *
+     * @param array<string, mixed> $prepared
+     * @param array<string, mixed> $result
+     */
+    private function queueConversionEvent(int $userId, array $prepared, array $result): void
+    {
+        $consentWithheld = true;
+        try {
+            $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, (int) $prepared['clickId'], (int) $result['convId']);
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e)) {
+                throw $e;
             }
-            EventBridge::emit(
-                $this->conn,
-                $userId,
-                'conversion.recorded',
-                self::bridgePayload($prepared, $result, $consentWithheld),
-                excludeWebhookId: $result['pairedWebhookId'] ?? null
-            );
+            error_log('p202 conversion bridge: consent could not be confirmed for conversion '
+                . (int) $result['convId'] . ': ' . $e->getMessage());
         }
+        EventBridge::emit(
+            $this->conn,
+            $userId,
+            'conversion.recorded',
+            self::bridgePayload($prepared, $result, $consentWithheld),
+            excludeWebhookId: $result['pairedWebhookId'] ?? null
+        );
     }
 
     /** Compose the same conversion event for paired and ordinary subscribers. */

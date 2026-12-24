@@ -1,0 +1,265 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Delivery;
+
+use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Destinations\Ga4Destination;
+use Prosper202\Ltv\DeliveryReason;
+use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\Notifications\NotificationAttemptEvidence;
+use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Notifications\PostbackSender;
+
+/**
+ * What the account sent to other systems, newest first, across the three
+ * queues that hold it: LTV webhooks (202_outbox), traffic source postbacks
+ * (202_notification_pending) and destinations (202_destination_deliveries).
+ * One shape and one set of status names; never a payload, a secret, or more
+ * of a URL than its host.
+ */
+final class DeliveryLog
+{
+    public const WEBHOOK = Outbox::WEBHOOK;
+    public const POSTBACK = 'postback';
+    public const DESTINATION = 'destination';
+    public const CHANNELS = [self::WEBHOOK, self::POSTBACK, self::DESTINATION];
+    public const STATUSES = ['pending', 'delivered', 'failed', 'withheld', 'cancelled'];
+    public const DEFAULT_LIMIT = 50;
+    public const MAX_LIMIT = 500;
+
+    /** Each status as a queue stores it. */
+    private const STORED = [
+        self::WEBHOOK => ['pending' => ['pending'], 'delivered' => ['delivered'], 'failed' => ['failed']],
+        self::POSTBACK => ['pending' => ['pending'], 'delivered' => ['sent'], 'failed' => ['failed'],
+            'withheld' => ['withheld', 'suppressed'], 'cancelled' => ['cancelled']],
+        self::DESTINATION => ['pending' => ['pending'], 'delivered' => ['sent'], 'failed' => ['failed'],
+            'withheld' => ['withheld'], 'cancelled' => ['cancelled']],
+    ];
+
+    private Connection $conn;
+
+    public function __construct(\mysqli $db)
+    {
+        $this->conn = new Connection($db);
+    }
+
+    /**
+     * One page across $channels, each read by id and the pages merged by when
+     * each delivery was queued. $before is the previous page's next_before.
+     *
+     * @param list<string> $channels
+     * @param array<string, int> $before the id each channel is read below (cursor())
+     * @return array{rows: list<array<string, mixed>>, next: array<string, int>|null}
+     */
+    public function page(int $userId, array $channels, ?string $status, int $limit, array $before = []): array
+    {
+        $found = [];
+        foreach ($channels as $channel) {
+            if ($status === null || isset(self::STORED[$channel][$status])) {
+                $found[$channel] = $this->read($userId, $channel, $status, $limit + 1, $before[$channel] ?? null);
+            }
+        }
+        $rows = [];
+        $next = $before;
+        while (count($rows) < $limit) {
+            $newest = null;
+            foreach ($found as $channel => $list) {
+                if ($list !== [] && ($newest === null || $list[0]['created_at'] > $found[$newest][0]['created_at'])) {
+                    $newest = $channel;
+                }
+            }
+            if ($newest === null) {
+                break;
+            }
+            $row = array_shift($found[$newest]);
+            $next[$newest] = $row['delivery_id'];
+            $rows[] = $row;
+        }
+        $more = false;
+        foreach ($found as $channel => $list) {
+            if ($list !== []) {
+                $more = true;
+                // A channel this page showed nothing of starts where it stood, not at what is queued since.
+                $next[$channel] ??= $list[0]['delivery_id'] + 1;
+            }
+        }
+
+        return ['rows' => $rows, 'next' => $more ? $next : null];
+    }
+
+    /** One delivery of the account, or null. @return array<string, mixed>|null */
+    public function find(int $userId, string $channel, int $deliveryId): ?array
+    {
+        return $this->read($userId, $channel, null, 1, $deliveryId + 1, $deliveryId)[0] ?? null;
+    }
+
+    /**
+     * Put a failed delivery back in its queue, under the same idempotency key
+     * and with all its tries. Null when it is queued, else why it is not.
+     *
+     * @param array<string, mixed> $row find()'s
+     */
+    public function replay(int $userId, array $row, int $now): ?string
+    {
+        if ($row['status'] !== 'failed') {
+            return 'only a failed delivery is sent again, and this one is ' . $row['status'];
+        }
+        $id = (int) $row['delivery_id'];
+        $endpoint = (int) $row['endpoint_id'];
+        if ($row['channel'] === self::POSTBACK) {
+            return (new NotificationOutbox($this->conn, static fn (): int => $now))->replay($userId, $id);
+        }
+        if ($row['channel'] === self::DESTINATION) {
+            $queued = (new DestinationQueue($this->conn, new DestinationStore($this->conn)))->resend($userId, $endpoint, $id, 'failed', $now);
+
+            return match (true) {
+                $queued === null => 'its destination was deleted',
+                $queued['queued'] !== 1 => 'it is not sent again: ' . ($row['reason'] ?? 'its status changed'),
+                default => null,
+            };
+        }
+        $webhook = (new MysqlWebhookRepository($this->conn))->get($userId, $endpoint)['status'] ?? null;
+        if ($webhook !== 'active') {
+            return $webhook === null ? 'its webhook was deleted'
+                : self::reviveFirst($webhook, $endpoint);
+        }
+
+        return (new Outbox($this->conn))->replay($userId, self::WEBHOOK, $id, $now) ? null : 'its status changed; read the log again';
+    }
+
+    /** @param array<string, int> $next */
+    public static function cursor(array $next): string
+    {
+        return implode('.', array_map(static fn (string $channel, int $id): string => $channel . '-' . $id, array_keys($next), $next));
+    }
+
+    /** A cursor() read back, or null when it is not one. @return array<string, int>|null */
+    public static function readCursor(string $cursor): ?array
+    {
+        $next = [];
+        foreach (explode('.', $cursor) as $part) {
+            if (preg_match('/^(webhook|postback|destination)-([1-9][0-9]{0,17})$/D', $part, $m) !== 1 || isset($next[$m[1]])) {
+                return null;
+            }
+            $next[$m[1]] = (int) $m[2];
+        }
+
+        return $next;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function read(int $userId, string $channel, ?string $status, int $limit, ?int $below, ?int $from = null): array
+    {
+        // Named, since MySQL may sort the account's every row through another index of the same account.
+        $index = 'FORCE INDEX (' . ($status !== null ? 'user_status' : ($channel === self::POSTBACK ? 'user_id' : 'user_log')) . ')';
+        [$sql, $id] = match ($channel) {
+            self::WEBHOOK => ["SELECT d.delivery_id, d.endpoint_id, d.event_name AS event, NULL AS conversion_id, d.status, d.attempts,
+                    d.next_attempt_at, d.last_status_code, d.last_response_body AS reason, d.created_at,
+                    IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, w.webhook_url AS endpoint, w.status AS endpoint_status, NULL AS last_try, 1 AS live
+                FROM 202_outbox d $index LEFT JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id AND w.user_id = d.user_id
+                WHERE d.channel = 'webhook' AND d.user_id = ?", 'd.delivery_id'],
+            self::POSTBACK => ["SELECT d.notification_id AS delivery_id, d.pixel_id AS endpoint_id, d.kind AS event, d.conv_id AS conversion_id,
+                    d.status, d.attempts, d.next_attempt_at, NULL AS last_status_code, d.last_error AS reason, d.created_at,
+                    d.sent_at AS settled_at, d.url AS endpoint, d.attempt_evidence AS last_try,
+                    IF(d.kind = 'retraction', 1, cl.deleted = 0) AS live
+                FROM 202_notification_pending d $index
+                LEFT JOIN 202_conversion_logs cl ON cl.conv_id = d.conv_id AND cl.user_id = d.user_id
+                WHERE d.user_id = ?", 'd.notification_id'],
+            self::DESTINATION => ["SELECT d.delivery_id, d.destination_id AS endpoint_id, d.kind AS event, d.conv_id AS conversion_id,
+                    d.status, d.attempts, d.next_attempt_at, d.last_status_code, d.last_error AS reason, d.created_at,
+                    d.sent_at AS settled_at, t.name AS endpoint, NULL AS last_try, t.deleted_at IS NULL AS live
+                FROM 202_destination_deliveries d $index
+                LEFT JOIN 202_destinations t ON t.destination_id = d.destination_id AND t.user_id = d.user_id
+                WHERE d.user_id = ?", 'd.delivery_id'],
+            default => throw new \LogicException('no delivery channel ' . $channel),
+        };
+        $types = 'i';
+        $values = [$userId];
+        if ($status !== null) {
+            $stored = self::STORED[$channel][$status];
+            $sql .= " AND d.status IN (" . implode(',', array_fill(0, count($stored), '?')) . ')';
+            $types .= str_repeat('s', count($stored));
+            array_push($values, ...$stored);
+        }
+        if ($below !== null) {
+            $sql .= " AND $id < ?";
+            $types .= 'i';
+            $values[] = $below;
+        }
+        if ($from !== null) {
+            $sql .= " AND $id >= ?";
+            $types .= 'i';
+            $values[] = $from;
+        }
+        try {
+            $stmt = $this->conn->prepareWrite($sql . " ORDER BY $id DESC LIMIT ?");
+        } catch (\Throwable $e) {
+            // Code deployed before the upgrade made the queue: it holds nothing yet.
+            if ($channel === self::WEBHOOK && Outbox::isMissing($e)) {
+                return [];
+            }
+            throw $e;
+        }
+        $this->conn->bind($stmt, $types . 'i', [...$values, $limit]);
+
+        return array_map(static fn (array $row): array => self::shape($channel, $row), $this->conn->fetchAll($stmt));
+    }
+
+    private static function reviveFirst(string $status, int $webhookId): string
+    {
+        return 'its webhook is ' . $status . ', so nothing is sent to it: revive webhook ' . $webhookId
+            . ' (Customer LTV › Settings, or p202 ltv webhooks revive ' . $webhookId . '), which sends what it missed in the last 7 days';
+    }
+
+    /** The stored answer without credentials, and with any URL cut to its host: a path or query can carry a key. */
+    private static function reason(string $stored): string
+    {
+        return preg_replace('#(https?://)(?:[^\s/?\#@"\'<>]*@)?([^\s/?\#@"\'<>]+)[^\s"\'<>]*#i', '$1$2', DeliveryReason::redactSafely($stored))
+            ?? DeliveryReason::WITHHELD;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function shape(string $channel, array $row): array
+    {
+        $number = static fn (string $key): ?int => ($row[$key] ?? null) === null ? null : (int) $row[$key];
+        $stored = (string) $row['status'];
+        $status = $stored;
+        foreach (self::STORED[$channel] as $name => $names) {
+            if (in_array($stored, $names, true)) {
+                $status = $name;
+            }
+        }
+        $reason = ($row['reason'] ?? null) === null || $row['reason'] === '' ? null : self::reason((string) $row['reason']);
+        $endpoint = $row['endpoint'] ?? null;
+        $replayable = $status === 'failed' && (int) $row['live'] === 1 && $endpoint !== null && $row['event'] !== 'test'
+            && !($channel === self::DESTINATION && str_starts_with((string) $row['reason'], Ga4Destination::REFUND_UNCONFIRMED));
+        $off = in_array($row['endpoint_status'] ?? 'active', ['active', null], true) ? null : (string) $row['endpoint_status'];
+
+        return [
+            'channel' => $channel,
+            'delivery_id' => (int) $row['delivery_id'],
+            'endpoint_id' => (int) $row['endpoint_id'],
+            'endpoint' => $endpoint === null || $channel === self::DESTINATION ? $endpoint : PostbackSender::origin((string) $endpoint),
+            'event' => (string) $row['event'],
+            'conversion_id' => $number('conversion_id'),
+            'status' => $status,
+            'attempts' => (int) $row['attempts'],
+            'max_attempts' => $channel === self::POSTBACK
+                ? NotificationAttemptEvidence::lastTry($row['last_try']) : RetryPolicy::MAX_ATTEMPTS,
+            'next_attempt_at' => $status === 'pending' ? $number('next_attempt_at') : null,
+            'last_status_code' => $number('last_status_code'),
+            'reason' => $reason,
+            'created_at' => (int) $row['created_at'],
+            'settled_at' => $number('settled_at'),
+            'can_replay' => $replayable && $off === null,
+            'replay_note' => $replayable && $off !== null ? self::reviveFirst($off, (int) $row['endpoint_id']) : null,
+        ];
+    }
+}

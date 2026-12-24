@@ -15,7 +15,7 @@
 #      the same event and body as the API's twin, and nothing for the old one;
 #   4. the next run announces nothing.
 #
-# The bodies are read from 202_ltv_webhook_deliveries: the API's delivery log
+# The bodies are read from 202_outbox: the API's delivery log
 # leaves the payload out. The webhook's address answers nothing, so the
 # minutely sender only records its attempts. The hourly tier runs once an
 # hour: each run here deletes this hour's and this minute's records from
@@ -80,7 +80,7 @@ cron() {
 }
 # The body queued for the webhook about subscription $1, as "event action keys:types" (one line per delivery).
 queued() {
-    Q "SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = $HOOK
+    Q "SELECT payload FROM 202_outbox WHERE endpoint_id = $HOOK
         AND JSON_EXTRACT(payload, '\$.data.subscription_id') = $1 ORDER BY delivery_id" \
         | "$PHP" -r 'while (($l = fgets(STDIN)) !== false) { $b = json_decode($l, true); $d = $b["data"]; echo $b["event"], " ", $d["action"], " ", implode(",", array_map(fn ($k, $v) => $k . ":" . get_debug_type($v), array_keys($d), $d)), " ", implode(",", array_keys($b)), "\n"; }'
 }
@@ -106,7 +106,7 @@ for name in sweep_due api_due sweep_cancel api_cancel sweep_old; do
     Q "UPDATE 202_subscriptions SET current_period_start = ${END[$name]} - 30 * $DAY, current_period_end = ${END[$name]}
         WHERE subscription_id = ${SUB[$name]}"
 done
-Q "DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id = $HOOK"
+Q "DELETE FROM 202_outbox WHERE endpoint_id = $HOOK"
 ok "the period ends moved into the past; the recording's own events set aside"
 
 say "2. one of each twin changed through the API"
@@ -132,9 +132,9 @@ eq "$(queued "${SUB[sweep_old]}")" '' 'the one that lapsed 400 days ago: no even
 echo "  (as queued: $(queued "${SUB[sweep_due]}"))"
 
 say "4. the next run announces nothing"
-BEFORE=$(Q "SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE webhook_id = $HOOK")
+BEFORE=$(Q "SELECT COUNT(*) FROM 202_outbox WHERE endpoint_id = $HOOK")
 cron
-eq "$(Q "SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE webhook_id = $HOOK")" "$BEFORE" 'no new delivery'
+eq "$(Q "SELECT COUNT(*) FROM 202_outbox WHERE endpoint_id = $HOOK")" "$BEFORE" 'no new delivery'
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

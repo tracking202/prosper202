@@ -6385,6 +6385,8 @@ class UPGRADE
         if ($prosper202_version == '1.9.81') {
             $dropped_ok = _upgrade_drop_revcontent_credentials();
             $partitions_ok = _upgrade_edge_partitions();
+            // Before the tables below, which would number it from 1.
+            $outbox_ok = \Prosper202\Delivery\OutboxSchema::repair(DB::getInstance()->getConnection());
             // Reconcile all 1.9.82 tables before advancing the stored version.
             // Everything here is safe to repeat, as in the 1.9.81 step.
             $step_ok = _upgrade_measurement_tables([
@@ -6449,7 +6451,12 @@ class UPGRADE
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // device_name, on the keys apps sign in for (AppSignIn).
                 \Prosper202\Database\Tables\UserTables::apiKeys(),
-            ]) && $dropped_ok && $partitions_ok;
+                // The delivery queue, how its receivers answer, and the indexes the older queues are read by.
+                \Prosper202\Database\Tables\MiscTables::outbox(),
+                \Prosper202\Database\Tables\MiscTables::deliveryReceivers(),
+                \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
+            ]) && $dropped_ok && $partitions_ok && $outbox_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
                     $prosper202_version = '1.9.82';

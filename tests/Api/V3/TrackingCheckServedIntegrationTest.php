@@ -46,7 +46,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
 
     /** Tables something is sent from. A check adds a row to none. */
     private const OUTGOING = [
-        '202_notification_pending', '202_destination_deliveries', '202_ltv_webhook_deliveries',
+        '202_notification_pending', '202_destination_deliveries', '202_ltv_webhook_deliveries', '202_outbox',
     ];
 
     /** @var resource|null */

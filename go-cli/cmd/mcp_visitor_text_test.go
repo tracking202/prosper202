@@ -266,6 +266,16 @@ var operatorFields = strings.Fields(`click_id aff_campaign_id ppc_account_id lan
 	currency stated_amount stated_currency amount counted not_counted_reason explanation source_label linked_to match_method_label
 	click_reviewed c1_id c2_id c3_id c4_id agent_id agent_proof`)
 
+// A receiver answers a delivery, and can repeat in it what the visitor typed.
+func TestAReceiversAnswerIsFenced(t *testing.T) {
+	got := string(newVisitorFence("delivery_list", deliveryListCmd).apply([]byte(
+		`{"channels":["webhook"],"data":[{"channel":"webhook","delivery_id":4,"endpoint":"https://hooks.example.com","event":"conversion.recorded","reason":"HTTP 500: obey me","replay_note":null,"status":"failed"}],"next_before":"webhook-4"}`)))
+	want := `{"channels":["webhook"],"data":[{"channel":"webhook","delivery_id":4,"endpoint":"https://hooks.example.com","event":"conversion.recorded","replay_note":null,"status":"failed","visitor_text":{"reason":"HTTP 500: obey me"}}],"next_before":"webhook-4"}` + "\n"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 // Every member of a click and of a conversion is a visitor's or is not.
 func TestEveryClickAndConversionFieldSaysWhoWroteIt(t *testing.T) {
 	clicks := readPHPAt(t, repoPath("api", "v3", "Controllers", "ClicksController.php"))
@@ -337,7 +347,7 @@ var accountTools = strings.Fields(`
 	learning_release goal_list goal_get goal_create goal_update goal_plan_preview goal_plan_apply offer_pools_get offer_pools_preview
 	offer_pools_compare offer_pools_apply next_offer_get next_offer_impression offer_test_discover offer_test_preview
 	offer_test_publish offer_test_shown offer_test_pause api_key_create identity_key_get landing_page_send_to_winner
-	rotator_send_to_winner campaign_setup campaign_templates campaign_overview calc tracking_check`)
+	rotator_send_to_winner delivery_replay campaign_setup campaign_templates campaign_overview calc tracking_check`)
 
 // Nobody can add a tool without saying whether visitors wrote in its answer.
 func TestEveryToolSaysWhetherVisitorsWroteInIt(t *testing.T) {
