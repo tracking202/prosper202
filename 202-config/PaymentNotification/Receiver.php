@@ -244,10 +244,10 @@ final class Receiver
             $line .= ', verified by the stored secret of accounts ' . implode(', ', $this->verifiedFor);
         }
         if ($this->refused['type'] !== null) {
-            $line .= ', ' . $this->refused['type'];
+            $line .= ', ' . Redactor::sentence($this->refused['type']);
         }
         if ($this->refused['receipt'] !== null) {
-            $line .= ', transaction ' . $this->refused['receipt'];
+            $line .= ', transaction ' . Redactor::scalar($this->refused['receipt']);
         }
         if ($notification !== null) {
             $parts = [Redactor::sentence($notification->event) . ' (' . $notification->kind->value . ')'];

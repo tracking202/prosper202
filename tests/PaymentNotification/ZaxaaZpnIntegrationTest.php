@@ -234,6 +234,19 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         self::assertSame([['malformed', self::RECEIPT]], $logged->fetch_all(MYSQLI_NUM));
     }
 
+    /** A buyer's address sent as the type or the receipt stays out of the server's log, as out of the Inbound Log. */
+    public function testARefusalLogsNoAddressSentAsItsTypeOrReceipt(): void
+    {
+        $fields = self::fields(['trans_type' => 'buyer@example.com', 'trans_receipt' => 'buyer@example.com']);
+        $fields['products'][0]['custom'] = 'not-a-click';
+        $refused = $this->post($fields, self::KEY);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('Zaxaa notification from 203.0.113.9: ' . $refused->kind->value, $log);
+        self::assertStringContainsString(', [redacted], transaction [redacted]: ', $log);
+        self::assertStringNotContainsString('buyer@example.com', $log);
+    }
+
     public function testASaleIsRecordedOnTheCustomClickUnderItsReceiptAtItsAmount(): void
     {
         $outcome = $this->post(self::fields(), self::KEY);
