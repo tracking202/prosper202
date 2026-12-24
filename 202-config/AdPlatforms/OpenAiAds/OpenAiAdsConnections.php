@@ -25,7 +25,8 @@ use Prosper202\Destinations\DestinationStore;
  *
  * Pixel and key creation can be off for an account: OpenAI then answers 404
  * there, and the step asks for the pixel id or key from Ads Manager and says
- * why. A step that ran before is kept, so setup can be run again.
+ * why. A step that ran before is kept, so setup can be run again; a run that
+ * names another pixel or key than the last one moves the destination to it.
  *
  * Nothing here holds a database lock across a request to OpenAI.
  */
@@ -46,7 +47,7 @@ final class OpenAiAdsConnections
     public const KEY_NAME = 'Prosper202 server events';
     private const MAX_PAGES = 10;
     /** A step with one of these outcomes got a usable answer from OpenAI or stored what it was given. */
-    private const DONE_OUTCOMES = ['created', 'found', 'given'];
+    private const DONE_OUTCOMES = ['created', 'found', 'given', 'changed'];
     private const NOT_ENABLED = 'OpenAI answered 404 Not found: %s is not switched on for this ad account. Ask your OpenAI partner representative to enable it, or %s';
 
     /** @var list<string> the kinds of the answers a setup run did not get from OpenAI (an outage, its limit) */
@@ -174,14 +175,16 @@ final class OpenAiAdsConnections
 
         $reread = fn (): array => $this->store->forCalling($userId, $connectionId) ?? throw new \RuntimeException('ad connection ' . $connectionId . ' was deleted during its setup');
 
-        $steps[] = $skip('pixel') ? self::step('pixel', 'skipped', 'Skipped: no pixel was looked for or made.') : $this->pixelStep($userId, $connection, $key, $options, $now);
+        $steps[] = $pixelRun = $skip('pixel') ? self::step('pixel', 'skipped', 'Skipped: no pixel was looked for or made.') : $this->pixelStep($userId, $connection, $key, $options, $now);
         $setup = $reread()['setup'];
         $pixel = is_array($setup['pixel'] ?? null) ? $setup['pixel'] : [];
+        // Only a pixel this run was asked for moves a destination: one its owner pointed elsewhere stays there.
+        $chosen = ($options['pixel_id'] ?? $options['pixel_source_id']) !== null && in_array($pixelRun['outcome'], self::DONE_OUTCOMES, true);
 
         $steps[] = $skip('conversions_key') ? self::step('conversions_key', 'skipped', 'Skipped: no Conversions API key was made.') : $this->keyStep($userId, $connection, $key, $options, $now);
         $conversionsKey = $reread()['credentials']['conversions_api_key'] ?? null;
 
-        $steps[] = $skip('destination') ? self::step('destination', 'skipped', 'Skipped: no destination was made.') : $this->destinationStep($userId, $connection, $setup, $pixel, $conversionsKey, $options, $now);
+        $steps[] = $skip('destination') ? self::step('destination', 'skipped', 'Skipped: no destination was made.') : $this->destinationStep($userId, $connection, $pixel, $chosen, $conversionsKey, $options, $now);
 
         $steps[] = $skip('event_settings') ? self::step('event_settings', 'skipped', 'Skipped: no event settings were made.') : $this->eventSettingsStep($userId, $connection, $key, $setup, $pixel, $options, $now);
 
@@ -375,12 +378,12 @@ final class OpenAiAdsConnections
 
     /**
      * @param array<string, mixed> $connection
-     * @param array<string, mixed> $setup
      * @param array<string, mixed> $pixel
+     * @param bool $chosen whether this run was asked for $pixel, rather than keeping the one it had
      * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
-    private function destinationStep(int $userId, array $connection, array $setup, array $pixel, #[\SensitiveParameter] ?string $conversionsKey, array $options, int $now): array
+    private function destinationStep(int $userId, array $connection, array $pixel, bool $chosen, #[\SensitiveParameter] ?string $conversionsKey, array $options, int $now): array
     {
         $id = (int) $connection['connection_id'];
         if (!isset($this->destinations->types()[self::DESTINATION_TYPE])) {
@@ -397,6 +400,7 @@ final class OpenAiAdsConnections
         $work = function (array $stored) use (
             $userId,
             $pixelId,
+            $chosen,
             $conversionsKey,
             $keyGiven,
             $haveKey,
@@ -413,9 +417,18 @@ final class OpenAiAdsConnections
             );
             $recorded = $stored['destination_id'] ?? null;
             $existing = is_int($recorded) ? $this->destinations->get($userId, $recorded) : null;
-            if ($existing !== null) {
-                $existingId = (int) $existing['destination_id'];
+            $existingId = (int) ($existing['destination_id'] ?? 0);
+            $settings = is_array($existing['settings'] ?? null) ? $existing['settings'] : [];
+            $sendsTo = is_string($settings['pixel_id'] ?? null) ? $settings['pixel_id'] : '';
+            $moves = $existing !== null && $chosen && $pixelId !== null && $sendsTo !== $pixelId;
+            $stays = !$moves ? '' : ' Destination ' . $existingId . ' (' . $existing['name'] . ') still sends to pixel ' . $sendsTo . '.';
+            $again = !$moves ? '' : $stays . ' Give pixel ' . $pixelId . ' again on the run that should move it.';
+            if ($existing !== null && !$moves) {
                 $said = 'Conversions go to destination ' . $existingId . ' (' . $existing['name'] . '), set up before.';
+                if ($pixelId !== null && $sendsTo !== '' && $sendsTo !== $pixelId) {
+                    $said .= ' It sends to pixel ' . $sendsTo . ', not to this connection\'s pixel ' . $pixelId
+                        . '; give that pixel to a setup run to change it.';
+                }
                 if ($keyGiven) {
                     // The key given this run is the one the destination sends with, not only the connection's copy.
                     $sendsWith($existingId);
@@ -427,7 +440,7 @@ final class OpenAiAdsConnections
             if ($pixelId === null || !$haveKey) {
                 $missing = $pixelId === null ? 'there is no pixel yet' : 'there is no Conversions API key yet';
                 $said = 'A destination needs the pixel id and a Conversions API key; ' . $missing
-                    . '. Run the step above, or give them from Ads Manager.';
+                    . '. Run the step above, or give them from Ads Manager.' . $again;
 
                 return [self::step('destination', 'needs_input', $said), []];
             }
@@ -449,7 +462,8 @@ final class OpenAiAdsConnections
                 $foundId = (int) $destination['destination_id'];
                 $sendsWith($foundId);
                 $said = 'Destination ' . $foundId . ' (' . $destination['name'] . ') already sends to this pixel, so'
-                    . ' no second one was made. Its Conversions API key was replaced with this connection\'s.';
+                    . ' no second one was made. Its Conversions API key was replaced with this connection\'s.' . $stays
+                    . ($moves ? ' Switch that one off or delete it if it should send no more.' : '');
 
                 $record = ['destination_id' => $foundId];
 
@@ -459,9 +473,27 @@ final class OpenAiAdsConnections
                 $offId = (int) $switchedOff['destination_id'];
                 $said = 'Destination ' . $offId . ' (' . $switchedOff['name'] . ') is for this pixel and is switched'
                     . ' off, so it was left as it is and no second one was made. Switch it on (Setup › Destinations,'
-                    . ' or p202 destination update ' . $offId . ' --enable), or delete it, then run setup again.';
+                    . ' or p202 destination update ' . $offId . ' --enable), or delete it, then run setup again.' . $again;
 
                 return [self::step('destination', 'needs_input', $said), []];
+            }
+            if ($moves) {
+                // The pixel and its key change in one write, so no conversion goes to one with the other's.
+                $patch = ['settings' => ['pixel_id' => $pixelId], 'credentials' => ['conversions_api_key' => $conversionsKey]];
+                $this->destinations->update($userId, $existingId, $patch, $now, true, true);
+                $queued = $this->destinations->queued($userId, $existingId);
+                $said = 'Destination ' . $existingId . ' (' . $existing['name'] . ') now sends to pixel ' . $pixelId
+                    . ($sendsTo === '' ? '' : ' instead of pixel ' . $sendsTo) . ', with '
+                    . ($keyGiven ? 'the Conversions API key given here' : 'this connection\'s Conversions API key') . '; '
+                    . match ($queued) {
+                        0 => 'nothing was waiting to be sent.',
+                        1 => '1 conversion was waiting to be sent and goes to pixel ' . $pixelId . '.',
+                        default => $queued . ' conversions were waiting to be sent and go to pixel ' . $pixelId . '.',
+                    }
+                    . ' What was sent before is not sent again.'
+                    . ($existing['enabled'] === true ? '' : ' It is switched off, so it sends nothing until you switch it on.');
+
+                return [self::step('destination', 'changed', $said, ['destination_id' => $existingId]), []];
             }
             try {
                 $settings = ['pixel_id' => $pixelId, 'event_type' => $eventType];
@@ -477,8 +509,14 @@ final class OpenAiAdsConnections
             return [self::step('destination', 'created', $said, $record), $record];
         };
 
-        return $this->store->withSetupLocked($userId, $id, $work, $now)
-            ?? throw new \RuntimeException('ad connection ' . $id . ' was deleted during its setup');
+        try {
+            return $this->store->withSetupLocked($userId, $id, $work, $now)
+                ?? throw new \RuntimeException('ad connection ' . $id . ' was deleted during its setup');
+        } catch (DestinationInputException $e) {
+            // Rolled back whole: the destination has the pixel and key it had.
+            return self::step('destination', 'failed', 'The destination was not changed: ' . $e->getMessage()
+                . ' Mend it under Setup › Destinations, then run setup again with the same pixel or key.');
+        }
     }
 
     /**

@@ -1125,9 +1125,11 @@
             var amount = field('amount_value');
             var cid = field('aff_campaign_id');
             var subid = field('subid_value');
-            // The account's postback token (Prosper202\\Conversion\\PostbackAuth), as PostbackCode writes it.
+            // The saved postback the URLs name, if one, and its token or else the
+            // account's (Prosper202\\Conversion\\PostbackAuth), as PostbackCode writes them.
+            var named = root.getAttribute('data-postback-id') || '';
             var token = root.getAttribute('data-postback-token') || '';
-            var t = token === '' ? '' : '&p202_token=' + token;
+            var t = (named === '' ? '' : '&p202_postback=' + named) + (token === '' ? '' : '&p202_token=' + token);
             put('unsecure_pixel', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&subid=' + subid + t + '" />');
             put('unsecure_postback', base + 'gpb.php?amount=' + amount + '&subid=' + subid + t);
             put('unsecure_pixel_2', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&cid=' + cid + '&subid=' + subid + t + '" />');

@@ -140,12 +140,14 @@ if ($hasMargin && $failure === '') {
         $answer = (new PaybackController($db, $accountId))->payback($params);
     } catch (ValidationException $refused) {
         $fieldErrors = $refused->getFieldErrors() ?: ['gross_margin_pct' => $refused->getMessage()];
-    } catch (HttpException $refused) {
-        $failure = $refused->getMessage() . '.';
     } catch (\Throwable $thrown) {
-        error_log('Analyze payback: the report failed: ' . $thrown->getMessage());
-        $failure = 'The payback could not be worked out. Try again in a moment; if it keeps happening,'
-            . ' the server log says why.';
+        if ($thrown instanceof HttpException && $thrown->getHttpStatus() < 500) {
+            $failure = $thrown->getMessage() . '.';
+        } else {
+            error_log(p202UncaughtLogLine('Analyze payback: the report failed', $thrown));
+            $failure = 'The payback could not be worked out. Try again in a moment; if it keeps happening,'
+                . ' the server log says why.';
+        }
     }
 }
 

@@ -100,6 +100,8 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         self::q("DELETE FROM 202_locations_country WHERE country_id IN ($places)");
         self::q("DELETE FROM 202_locations_city WHERE city_id IN ($places)");
         self::q("DELETE FROM 202_locations_isp WHERE isp_id IN ($places)");
+        self::q('DELETE FROM 202_site_urls WHERE site_url_id = ' . self::USER);
+        self::q('DELETE FROM 202_site_domains WHERE site_domain_id = ' . self::USER);
     }
 
     private static function seed(): void
@@ -139,6 +141,15 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
                 'city_id' => $named, 'platform_id' => 0, 'browser_id' => 0, 'device_id' => 0, 'isp_id' => $named]);
             self::row('202_clicks_record', ['click_id' => $click, 'click_id_public' => $click, 'click_out' => 1]);
         }
+        // A's own click came from a site; the bare one from none, written as the
+        // redirects write that (0); the third has no row to say.
+        self::row('202_site_domains', ['site_domain_id' => self::USER, 'site_domain_host' => 'blog.example']);
+        self::row('202_site_urls', [
+            'site_url_id' => self::USER, 'site_domain_id' => self::USER, 'site_url_address' => 'https://blog.example/post',
+        ]);
+        foreach ([[self::OWN_CLICK, self::USER], [self::BARE_CLICK, 0]] as [$click, $referer]) {
+            self::row('202_clicks_site', ['click_id' => $click, 'click_referer_site_url_id' => $referer]);
+        }
         // c1 "0" on A's own click alone: a real value, which a filter on it finds.
         self::row('202_tracking_c1', ['c1_id' => self::USER, 'c1' => '0']);
         self::row('202_clicks_tracking', [
@@ -146,10 +157,14 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         ]);
     }
 
-    /** What a reader returned, as the runner printed it. */
-    private static function read(string $reader, bool $errorExpected = false): array
+    /**
+     * What a reader returned, as the runner printed it.
+     *
+     * @param array{int, int}|null $window from and to, the two hours around now when null
+     */
+    private static function read(string $reader, bool $errorExpected = false, ?array $window = null): array
     {
-        $out = self::output($reader);
+        $out = self::output($reader, $window);
         self::assertStringStartsWith('RETURNED ', $out, $out);
         $result = json_decode(substr(trim($out), 9), true);
         self::assertIsArray($result, $out);
@@ -160,14 +175,19 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         return $result;
     }
 
-    /** Everything a reader printed, refusals included. */
-    private static function output(string $reader): string
+    /**
+     * Everything a reader printed, refusals included.
+     *
+     * @param array{int, int}|null $window
+     */
+    private static function output(string $reader, ?array $window = null): string
     {
         self::requireScratch();
+        [$from, $to] = $window ?? [self::$now - 3600, self::$now + 3600];
         $env = [
             'P202_TEST_REPORT_USER' => (string) self::USER,
-            'P202_TEST_FROM' => (string) (self::$now - 3600),
-            'P202_TEST_TO' => (string) (self::$now + 3600),
+            'P202_TEST_FROM' => (string) $from,
+            'P202_TEST_TO' => (string) $to,
         ] + getenv();
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/account-scope-runner.php', $reader],
@@ -218,6 +238,70 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         self::assertNamesNothingOfTheOtherAccount($report, "$version landing_pages");
         self::assertEquals(3, $report['totals']['clicks'] ?? null, "$version: every click is counted: " . json_encode($report));
         self::assertContains('My Page', array_column($report['landing_pages'] ?? [], 'landing_page'));
+    }
+
+    /** @dataProvider versions */
+    public function testTheReferersReportCountsVisitsWithNoReferer(string $version): void
+    {
+        $report = self::read("api-$version:referers");
+        $rows = array_column($report['referers'] ?? [], 'clicks', 'referer');
+        ksort($rows);
+        self::assertEquals(['[no referer]' => 2, 'blog.example' => 1], $rows, json_encode($report));
+        self::assertEquals(3, $report['totals']['clicks'] ?? null, "$version: the total counts them too");
+        self::assertSame('$0.30', $report['totals']['cost'] ?? null, json_encode($report['totals'] ?? null));
+    }
+
+    /**
+     * A click naming a keyword or carrier with no record of its own is counted
+     * in the row that lists it, beside those that name none.
+     *
+     * @dataProvider versions
+     */
+    public function testAClickNamingARecordThatIsGoneIsCountedInItsRow(string $version): void
+    {
+        self::q('UPDATE 202_clicks_advance SET keyword_id = ' . self::OTHER . ' WHERE click_id = ' . self::FOREIGN_CLICK);
+        self::q('DELETE FROM 202_locations_isp WHERE isp_id = ' . self::OTHER);
+        try {
+            $keywords = self::read("api-$version:keywords");
+            $carriers = self::read("api-$version:carriers");
+        } finally {
+            self::q('UPDATE 202_clicks_advance SET keyword_id = 0 WHERE click_id = ' . self::FOREIGN_CLICK);
+            self::row('202_locations_isp', ['isp_id' => self::OTHER, 'isp_name' => 'There ISP']);
+        }
+        self::assertSame(['[no keyword]'], array_column($keywords['keywords'] ?? [], 'keyword'), json_encode($keywords));
+        self::assertEquals(3, $keywords['totals']['clicks'] ?? null, json_encode($keywords));
+        // The carriers report leaves out clicks with no ISP: two of the three.
+        self::assertCount(2, $carriers['carriers'] ?? [], json_encode($carriers));
+        self::assertEquals(2, $carriers['totals']['clicks'] ?? null, json_encode($carriers));
+    }
+
+    /**
+     * A day's report holds the whole day: its first and its last second, and
+     * neither neighbour's.
+     *
+     * @dataProvider versions
+     */
+    public function testADaysReportHoldsItsFirstAndItsLastSecond(string $version): void
+    {
+        $day = (int) gmmktime(0, 0, 0, 3, 10, 2026);
+        $times = [$day - 1, $day, $day + 43200, $day + 86399, $day + 86400];
+        $ids = [];
+        try {
+            foreach ($times as $i => $time) {
+                $ids[] = $click = self::BARE_CLICK + 1 + $i;
+                self::row('202_clicks', ['click_id' => $click, 'user_id' => self::USER, 'aff_campaign_id' => 0,
+                    'ppc_account_id' => 0, 'landing_page_id' => 0, 'click_cpc' => 0.1, 'click_payout' => 0, 'click_time' => $time]);
+            }
+            $one = self::read("api-$version:report?", false, [$day, $day]);
+            $before = self::read("api-$version:report?", false, [$day - 86400, $day - 86400]);
+            $both = self::read("api-$version:report?", false, [$day - 86400, $day]);
+        } finally {
+            self::q('DELETE FROM 202_clicks WHERE click_id IN (' . implode(', ', $ids) . ')');
+        }
+        self::assertSame(['03/10/2026', '03/10/2026'], [$one['date_range']['date_from'], $one['date_range']['date_to']]);
+        self::assertEquals(3, $one['totals']['clicks'] ?? null, json_encode($one));
+        self::assertEquals(1, $before['totals']['clicks'] ?? null, json_encode($before));
+        self::assertEquals(4, $both['totals']['clicks'] ?? null, 'two days add up to their days: ' . json_encode($both));
     }
 
     /**

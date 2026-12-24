@@ -96,7 +96,8 @@ event with its `where` conditions holding, or a goal it waits for) are counted
 by goals there: a `purchase` that goal takes becomes a tracked outcome, not a
 paid conversion, until the campaign pays for the goal. An event it takes that
 reaches no outcome yet (the third of three purchases, a goal it waits for, an
-expired window) is still recorded as the plain conversion. A campaign that has goals of its own, or pays for one,
+expired window) is still recorded as the plain conversion; if recording it
+failed, the network's retry of the same event records it. A campaign that has goals of its own, or pays for one,
 counts every event by its goals.
 
 A share starts when it is made: events received before it are not

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\InboundLog;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\InboundLog\InboundReplay;
 
 /**
@@ -85,6 +86,8 @@ final class InboundReplayQuestionTest extends TestCase
             ['txid' => '  ORD-1 ', 'status' => ' Reversed ', 'reversal_id' => 'R1', 'amount' => '-3'],
             ['order_id' => 'ORD-2', 'transaction_id' => '', 'oid' => 'ORD-3', 'status' => 'reversal'],
             ['t202txid' => 'ORD-4', 'amount' => 'abc'],
+            ['txid' => 'ORD-5', 'amount' => '.50'],
+            ['txid' => 'ORD-6', 'amount' => '{payout}'],
             [],
         ];
         foreach (['pb', 'gpb', 'px', 'gpx', 'upx'] as $endpoint) {
@@ -95,9 +98,21 @@ final class InboundReplayQuestionTest extends TestCase
                 $reversal = p202ExtractReversal($request);
                 self::assertSame($reads[1] ? p202ExtractTransactionId($request) : '', $plan['transaction'], $endpoint);
                 self::assertSame($reads[2] && $reversal['reversal'], $plan['reversal'], $endpoint);
-                self::assertSame($reads[0] && is_numeric($request['amount'] ?? null) ? trim($request['amount']) : null, $plan['amount'], $endpoint);
+                self::assertSame($reads[0] ? SentAmount::of($request['amount'] ?? null)->value : null, $plan['amount'], $endpoint);
             }
         }
+    }
+
+    public function testARequestWhoseAmountCannotBeReadIsNotOfferedWhereTheAmountIsRead(): void
+    {
+        $sent = ['subid' => '5002', 'acip' => '11', 'txid' => 'ORD-7'];
+
+        self::assertStringContainsString('amount must be a decimal number',
+            (string) InboundReplay::refusalOf(['user_id' => 1, 'outcome' => 'unauthenticated', 'method' => 'GET'] + self::row(['amount' => '12,50'] + $sent)));
+        self::assertNull(InboundReplay::refusalOf(['user_id' => 1, 'outcome' => 'unauthenticated', 'method' => 'GET'] + self::row(['amount' => '.50'] + $sent)));
+        self::assertNull(InboundReplay::refusalOf(['user_id' => 1, 'outcome' => 'unauthenticated', 'method' => 'GET'] + self::row(['amount' => '{payout}'] + $sent)));
+        self::assertNull(InboundReplay::refusalOf(['user_id' => 1, 'outcome' => 'unauthenticated', 'method' => 'GET'] + self::row(['amount' => '12,50'] + $sent, 'none', null, 'pb')),
+            'pb.php reads no amount');
     }
 
     public function testAnAnalyticsDestinationIsNamedWhenTheRequestIsTooOldForIt(): void

@@ -7,6 +7,11 @@
  *   php build/scripts/release-tree.php check-manifest
  *       Classify the repository's tracked files. Runs on every pull request so
  *       a new top-level path is classified in the PR that adds it.
+ *   php build/scripts/release-tree.php check-refs
+ *       Resolve the namespaced classes the tracked files that ship import or
+ *       name, as verify does on a built tree. Runs on every pull request after
+ *       composer install --no-dev, so a wrong class name fails there and not
+ *       when a release is tagged.
  *   php build/scripts/release-tree.php prune <stage>
  *       Remove everything the manifest excludes from a staged release tree.
  *       Refuses, before deleting anything, when a path is unclassified.

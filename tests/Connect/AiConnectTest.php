@@ -321,7 +321,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $broken = new FakeMysqliConnection();
         $broken->whenQueryContainsResultFails("SHOW COLUMNS FROM 202_api_keys LIKE 'label'");
@@ -352,7 +353,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $code);
 
@@ -386,7 +388,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $stored = (string) shell_exec('cat ' . escapeshellarg($this->stateDir) . '/tokens/connect.json');
         self::assertStringContainsString(hash('sha256', $code), $stored);
