@@ -3903,7 +3903,7 @@ paths:
         visitor the p202vid cookie belongs to, of the campaign when the
         pixel names one),
         `same_ip` (nor did that cookie: the latest click from the
-        visitor's address) or `unknown` (recorded before 1.9.79).
+        visitor's address, of the campaign when the pixel names one) or `unknown` (recorded before 1.9.79).
 
         Per campaign and method, `conversions` counts the conversions that
         are not reversals, `counted` those that count toward their click's
@@ -4062,8 +4062,10 @@ paths:
                         accepted:
                           type: boolean
                           description: >-
-                            True for recorded, reversed, duplicate, test,
-                            ignored and event_recorded; every other outcome
+                            True for queued, recorded, reversed, duplicate,
+                            test, ignored, event_recorded and counted (the sale
+                            of a visitor who refused, credited to no click;
+                            GET /reports/refused-sales); every other outcome
                             recorded nothing.
                         outcome:
                           type: string
@@ -12175,6 +12177,84 @@ paths:
                     type: integer
                     description: The most buckets one response carries (2000).
                     example: 2000
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/refused-sales:
+    get:
+      tags: [Reports]
+      summary: Sales from visitors who refused tracking
+      description: >-
+        How many sales the account's pixels reported for visitors who refused
+        tracking, and their amount, by the account's day and the campaign the
+        pixel names. Such a pixel is matched to no click, so its sale is in no
+        other report and belongs to no ad or traffic source. Nothing of the
+        visitor or of the one sale is kept, so a reloaded thank-you page counts
+        again. A pixel or postback that names its click records the conversion
+        on that click instead, with consent_withheld. Counted by day: a window
+        that starts or ends inside a day takes all of it, and no window is all
+        time. Asks for access_to_campaign_data (403 without it). Servers that
+        serve it say `features.report_refused_sales` in /capabilities (1.9.83
+        and later).
+      operationId: reportRefusedSales
+      parameters:
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/filterCampaign"
+        - name: limit
+          in: query
+          description: Rows (days and campaigns) to list, newest first
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5000
+            default: 500
+      responses:
+        "200":
+          description: The counts, newest day first, and the whole window's totals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, totals, window, truncated]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [day, aff_campaign_id, aff_campaign_name, currency, sales, without_amount, amount]
+                      properties:
+                        day: {type: string, format: date}
+                        aff_campaign_id: {type: integer, nullable: true, description: The campaign the pixel names; null when it names none}
+                        aff_campaign_name: {type: string, nullable: true}
+                        currency: {type: string, nullable: true, description: What amount is in; null when the account's currency is not recorded}
+                        sales: {type: integer}
+                        without_amount: {type: integer, description: Those of sales whose pixel sent no amount and named no campaign to take one from}
+                        amount: {type: number}
+                  totals:
+                    type: array
+                    description: The whole window, one row per currency
+                    items:
+                      type: object
+                      required: [currency, sales, without_amount, amount]
+                      properties:
+                        currency: {type: string, nullable: true}
+                        sales: {type: integer}
+                        without_amount: {type: integer}
+                        amount: {type: number}
+                  window:
+                    type: object
+                    required: [from_day, to_day, timezone]
+                    properties:
+                      from_day: {type: string, format: date, nullable: true}
+                      to_day: {type: string, format: date, nullable: true}
+                      timezone: {type: string}
+                  truncated: {type: boolean, description: More rows than limit; totals covers them all}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -31604,7 +31684,7 @@ components:
         click it was last seen on; visitor_cookie the latest click of the
         visitor the p202vid cookie belongs to when nothing named one, of the
         campaign when the pixel names one (inferred, sent to no ad platform); same_ip the latest click from the
-        visitor's address when nothing named one; unknown a conversion
+        visitor's address when nothing named one, likewise; unknown a conversion
         recorded before 1.9.79, the value carried in from before the ledger,
         or a goal reached by an event stored before then.
       enum: [click_id, ad_click_id, cookie, visitor_id, visitor_cookie, same_ip, unknown]
@@ -35781,7 +35861,7 @@ components:
           minimum: 1
           maximum: 395
           description: >-
-            How many days the p202vid cookie lasts, 90 unless set. Each visit
+            How many days the p202vid cookie lasts, 180 unless set. Each visit
             that may set the cookie starts it again.
         user_retention_clicks_days:
           type: integer
@@ -35833,7 +35913,8 @@ components:
           description: >-
             1 lets a pixel that names no click (no subid, no cookie) credit the
             account's latest click from the visitor's IP address in the last 30
-            days, recorded as match_method same_ip; 0 credits none. An account
+            days, of the campaign the pixel names when it names one, recorded
+            as match_method same_ip; 0 credits none. An account
             made from 1.9.79 on starts at 0, one from before the upgrade at 1.
             Never made for a visitor given no p202vid cookie (the privacy
             setting, a p202_consent other than 1, a campaign's identity_signals 0),

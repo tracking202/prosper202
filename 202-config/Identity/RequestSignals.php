@@ -92,6 +92,17 @@ final class RequestSignals
         return is_string($cookies) && preg_match('/(?:^|;)\s*' . self::OPT_OUT_COOKIE . '=1\s*(?:;|$)/', $cookies) === 1;
     }
 
+    /**
+     * Whether the browser refuses for every link and page: Global Privacy
+     * Control, or the opt-out it was given.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function browserRefuses(array $server): bool
+    {
+        return self::globalPrivacyControl($server) || self::optedOut($server);
+    }
+
     /** The opt-out holds no id. SameSite=None where it can, so a page on another site's request brings it too. */
     public static function setOptOut(bool $secure): void
     {
@@ -126,7 +137,7 @@ final class RequestSignals
      */
     public static function withGlobalPrivacyControl(array $get, array $server): array
     {
-        if (self::globalPrivacyControl($server) || self::optedOut($server)) {
+        if (self::browserRefuses($server)) {
             $get[self::CONSENT_PARAM] = '0';
         }
 
@@ -220,7 +231,7 @@ final class RequestSignals
     }
 
     /**
-     * Whether the request refuses: by Global Privacy Control, or by a
+     * Whether the request refuses: by the browser (browserRefuses()), or by a
      * p202_consent other than 1 in any of $parameters (its query, its body).
      *
      * @param array<string, mixed> $server
@@ -228,7 +239,7 @@ final class RequestSignals
      */
     public static function refused(array $server, array ...$parameters): bool
     {
-        if (self::globalPrivacyControl($server)) {
+        if (self::browserRefuses($server)) {
             return true;
         }
         foreach ($parameters as $sent) {

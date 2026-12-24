@@ -479,7 +479,7 @@ final class GoalEngine
             // its refusal back with it: the click's refusal is stored on its own.
             $refusing = array_filter($events, static fn (GoalEvent $event): bool => $event->consentWithheld);
             if ($refusing !== [] && $subject->clickId !== null) {
-                ConsentRefusal::recordAfterFailure($this->conn, $subject->clickId, $userId, $this->now());
+                ConsentRefusal::recordOnItsOwn($this->conn, $subject->clickId, $userId, $this->now());
             }
             throw $failure;
         }
@@ -1489,6 +1489,32 @@ final class GoalEngine
             'payable' => $payable, 'units' => $amountUnits, 'source' => $source, 'note' => $note,
             'notify' => $notify, 'install' => $isInstallGoal, 'name' => $meta['name'], 'too_fast' => $tooFast,
         ];
+    }
+
+    /**
+     * What $event would be paid as the only event of a new click on the
+     * campaign: the units of each payable outcome it reaches on its own.
+     * Stores nothing. For an event whose click may not be looked for
+     * (Prosper202\Conversion\RefusedSales): a goal that needs an earlier
+     * event, or more than one, is not reached.
+     *
+     * @return array{outcomes: int, paid: list<int>}
+     */
+    public function paidByItself(int $userId, int $campaignId, GoalEvent $event): array
+    {
+        // The id is only ever compared: nothing of a click is read.
+        $subject = new GoalSubject(GoalSubject::CLICK, 1, $event->occurredAt, null, campaignId: $campaignId);
+        $terms = $this->goals->campaignTerms($campaignId, $userId);
+        $outcomes = GoalEvaluator::evaluateAll($this->goals->specsForCampaign($userId, $campaignId), $subject, [$event])->outcomes;
+        $paid = [];
+        foreach ($outcomes as $outcome) {
+            $value = $this->valuation($userId, $subject, $outcome, $terms[$outcome->goalId] ?? null, $event);
+            if ($value['payable']) {
+                $paid[] = (int) $value['units'];
+            }
+        }
+
+        return ['outcomes' => count($outcomes), 'paid' => $paid];
     }
 
     private static function dedupeKeyFor(Outcome $o, bool $isInstallGoal, GoalSubject $subject): string

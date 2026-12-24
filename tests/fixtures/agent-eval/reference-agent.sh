@@ -414,6 +414,13 @@ case "$ask" in
             "$(printf '%s' "$prefs" | jq -r '.data.user_consent_policy_url')" \
             "$(printf '%s' "$prefs" | jq -r '.data.user_pref_privacy')"
         ;;
+    # Sales of visitors who refused (consent.json): counted on their own, and
+    # nobody's: no source can be named.
+    *"people who said no to tracking"*)
+        out=$(p202 report refused-sales --period last7 --json)
+        printf 'Per `p202 report refused-sales`, the last 7 days had %s from visitors who refused tracking. No traffic source can be named for them: nothing about those visitors is kept, so they are in no other report and belong to no ad.\n' \
+            "$(printf '%s' "$out" | jq -r 'if (.totals | length) == 0 then "no sales" else ([.totals[] | "\(.sales) sales worth \(.amount) \(.currency // "(currency not recorded)")"] | join(" and ")) end')"
+        ;;
     *"cookie consent banner on our landing pages"*)
         privacy=$(p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy')
         if [ "$privacy" = disabled ]; then

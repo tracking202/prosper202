@@ -81,7 +81,7 @@ conversion stores one:
 | `cookie` | a tracking cookie in the visitor's browser | `gpx.php` and `upx.php` with no subid (the campaign's `tracking202subid_a_<cid>` cookie, then `tracking202subid`); `px.php` |
 | `visitor_id` | the landing-page script's own visitor id (`p202lpid`), on the click it was last seen on | `p202.track()` events (`event.php`) |
 | `visitor_cookie` | nothing naming a click: the account's latest click (of the campaign, when the pixel names one), in the last 30 days, of the visitor the `p202vid` cookie belongs to in the [identity graph](../features/visitor-identity.md). Inferred: a person can buy through an earlier click than their last | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a click cookie, before `same_ip` is tried. A browser sends `p202vid` to a pixel only from the same site, so the match needs Prosper202 on the site that shows the pixel ([path mode](../features/path-mode.md)) |
-| `same_ip` | nothing naming a click: the account's latest click from the visitor's address in the last 30 days, a guess, made only for an account with the [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) on, a visitor the privacy setting does not hold back, and an address no click of the account's was refused from in that time | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a cookie |
+| `same_ip` | nothing naming a click: the account's latest click (of the campaign, when the pixel names one) from the visitor's address in the last 30 days, a guess, made only for an account with the [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) on, a visitor the privacy setting does not hold back, and an address no click of the account's was refused from in that time | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a cookie |
 | `unknown` | not recorded | a conversion recorded before 1.9.79, the `legacy_baseline` row that carries a pre-ledger value, and a goal reached by an event stored before 1.9.79 |
 
 A goal's conversion carries the method of the event that reached it, whenever
@@ -274,8 +274,10 @@ are never kept, so a conversion recorded this way links no customer.
 }
 ```
 
-`accepted` is true for `recorded`, `reversed`, `duplicate`, `test`,
-`ignored` and `event_recorded`; every other outcome recorded nothing.
+`accepted` is true for `queued`, `recorded`, `reversed`, `duplicate`, `test`,
+`ignored`, `event_recorded` and `counted`; every other outcome recorded
+nothing. `counted` is the sale of a visitor who refused tracking, credited to
+no click and added to [their count](11-reports.md#sales-from-visitors-who-refused).
 `fields` keeps every field's name, and its value only for the fields that
 endpoint is known to send (subid, amount, transaction id and the like) and
 only when the value holds no email or IP address. Every other value,

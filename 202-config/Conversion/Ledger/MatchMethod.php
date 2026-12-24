@@ -30,7 +30,8 @@ use Prosper202\Database\Connection;
  *    person the visitor cookie (p202vid) belongs to in the identity graph
  *    (Prosper202\Click\LastClickOfVisitor): inferred;
  *  - same_ip: nothing named a click, and it is the account's latest click
- *    from the visitor's address (Prosper202\Click\LastClickFromAddress);
+ *    from the visitor's address, of the campaign when the pixel names one
+ *    (Prosper202\Click\LastClickFromAddress);
  *  - unknown: a row from before 1.9.79, the legacy baseline that carries a
  *    pre-ledger value, or a goal reached by an event stored before 1.9.79.
  *    It is the column's default, and the one spelling every reader uses for

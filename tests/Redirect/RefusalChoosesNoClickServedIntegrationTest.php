@@ -266,8 +266,8 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
     {
         $capture = static fn (int $on) => self::q("UPDATE 202_aff_campaigns SET identity_signals = $on WHERE aff_campaign_id = "
             . self::CAMPAIGN);
-        // The pixel's campaign captures, so only the click's refusal can stop its guess.
-        $pixel = 'gpx.php?amount=5&cid=' . self::OTHER_CAMPAIGN;
+        // The pixel names no campaign, so only the click's refusal can stop its guess.
+        $pixel = 'gpx.php?amount=5';
         $capture(0);
         try {
             [$click] = $this->click();
@@ -500,12 +500,30 @@ final class RefusalChoosesNoClickServedIntegrationTest extends TestCase
     {
         $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
         $held = array_filter($this->visit('static/record.php?' . $page)['set'], 'is_string');
+        // Without the visitor cookie the refusal reaches its own click and no earlier one.
+        unset($held['p202vid']);
         // Its answer's cookies are a third party's, and not kept.
         $this->visit('static/record.php?' . $page . '&p202_consent=0', $held);
         $told = self::destination($this->visit('redirect/go.php?' . $page . '&p202_consent=0', $held));
         self::assertSame('https://shop.example/a?s=', $told);
         $this->fire('gpb.php?amount=5&subid=' . substr($told, strpos($told, '=') + 1));
         self::assertSame([], self::conversions());
+    }
+
+    /** With it the refusal withdraws the earlier click too: the visitor may leave on that one, its sale withheld. */
+    public function testAnEarlierClickWithdrawnByTheRefusalTakesTheSaleWithheld(): void
+    {
+        $page = 'lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
+        $held = array_filter($this->visit('static/record.php?' . $page)['set'], 'is_string');
+        self::assertArrayHasKey('p202vid', $held);
+        $earlier = self::latest();
+        $this->visit('static/record.php?' . $page . '&p202_consent=0', $held);
+        self::assertGreaterThan($earlier, self::latest());
+
+        $told = $this->follow('redirect/go.php?' . $page . '&p202_consent=0', $held, []);
+        self::assertSame("https://shop.example/a?s=$earlier", $told);
+        $this->fire('gpb.php?amount=5&subid=' . $earlier);
+        self::assertSame([[$earlier, true]], self::sales());
     }
 
     /** @return iterable<string, array{string, int, string, bool}> link, the page it is on, its offer, whether cloaked */

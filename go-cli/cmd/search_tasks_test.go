@@ -241,6 +241,7 @@ var searchKnownMisses = map[string]string{
 	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":                "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":       "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"chatgpt-ads-003-push-the-tracking-template":                        "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
+	"consent-003-sales-from-visitors-who-refused":                       "asks for the sales and their traffic source: two tasks; report summary first, report refused-sales second",
 	"breakdown-002-no-such-transaction-is-said-not-invented":            "the expected command is a lookup step (conversion list), not the task asked",
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":    "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
 	"extensions-001-a-question-about-what-is-installed-changes-nothing": "\"outside companies' add-ons\" shares \"add\" and \"company\" with ltv company create's task, which comes first; nothing says extension or installed",

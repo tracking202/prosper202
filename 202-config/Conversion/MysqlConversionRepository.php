@@ -252,7 +252,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $clickId = (int) ($data['click_id'] ?? 0);
             if (($data[ConsentWithheld::COLUMN] ?? false) === true && $clickId > 0) {
                 $at = (int) ($data['conv_time'] ?? time());
-                ConsentRefusal::recordAfterFailure($this->conn, $clickId, $userId, $at);
+                ConsentRefusal::recordOnItsOwn($this->conn, $clickId, $userId, $at);
             }
             if (!$settled && $failure instanceof ReversalException && $failure->kind === ReversalException::NO_TARGET) {
                 throw self::saleMayBeWaiting($clickId, $failure);
@@ -750,7 +750,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         } elseif ($explicitPayout !== null) {
             $money = $stamped
-                ? $this->statedMoney($explicitPayout, $data['currency'] ?? null, $source, $terms['paid_in'], $accountCurrency, $clickId)
+                ? $this->statedMoney($explicitPayout, $data['currency'] ?? null, $source, $terms['paid_in'], $accountCurrency, 'on click ' . $clickId)
                 : ['units' => $explicitPayout, 'currency' => RowCurrency::UNKNOWN];
             if ($money['currency'] === $accountCurrency) {
                 $money['basis'] = $atConversion;
@@ -1634,9 +1634,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      *   every reader shows beside it. The rate service is never asked here.
      * - Anything else is in the account's currency, as it always was.
      *
+     * @param string $where which conversion, for the log
      * @return array{units: int, currency: string, stated_units?: int, stated_currency?: string}
      */
-    private function statedMoney(int $units, mixed $named, ConversionSource $source, string $paidIn, string $accountCurrency, int $clickId): array
+    public function statedMoney(int $units, mixed $named, ConversionSource $source, string $paidIn, string $accountCurrency, string $where): array
     {
         if ($named !== null && $named !== '') {
             return ['units' => $units, 'currency' => self::namedCurrency($named)];
@@ -1647,7 +1648,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
         $rate = ExchangeRateCache::rate($this->conn, $paidIn, $accountCurrency, time());
         if ($rate === null) {
-            error_log('p202 conversion on click ' . $clickId . ': no exchange rate from ' . $paidIn . ' to ' . $accountCurrency
+            error_log('p202 conversion ' . $where . ': no exchange rate from ' . $paidIn . ' to ' . $accountCurrency
                 . ' is kept (the cron job refreshes them daily), so the amount is recorded as sent, in ' . $paidIn . '.');
 
             return ['units' => $units, 'currency' => $paidIn];

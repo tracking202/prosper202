@@ -173,6 +173,6 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         self::assertSame('restricted', $rules(5922)->signals);
         self::assertSame('off', $rules(5923)->signals, 'an account that turned its consent tools off');
         self::assertSame('disabled', $rules(5921)->switches->consent, 'nobody is asked who was not');
-        self::assertSame(90, $rules(5921)->cookieDays);
+        self::assertSame(180, $rules(5921)->cookieDays);
     }
 }

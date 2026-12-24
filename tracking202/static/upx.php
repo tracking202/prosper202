@@ -60,18 +60,39 @@ if ($requestedClick['click_id'] !== null) {
     $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::AD_CLICK_ID;
 } else {
             // Nothing named a click: in the account whose pixel this is
-            // (pixelAccount()), the latest click, of the campaign it names, of the visitor the p202vid
+            // (pixelAccount()), the latest click of the visitor the p202vid
             // cookie belongs to (p202VisitorCookieClick()), else the latest
             // from this address, when that account has the fallback on
-            // (p202SameIpFallbackClick()). Both are inferred, and both only
-            // for a visitor who may be recognised.
+            // (p202SameIpFallbackClick()): of the campaign the pixel names,
+            // when it names one. Both are inferred, and both only for a
+            // visitor who may be recognised.
             $pixelAccount = \Prosper202\Conversion\SameIpFallback::pixelAccount(
                 new \Prosper202\Database\Connection($db),
                 $_GET['cid'] ?? null,
                 'upx'
             );
-            $visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, \Prosper202\Click\ClickId::parse($_GET['cid'] ?? null));
-            $click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET) : null;
+            $pixelCampaign = \Prosper202\Click\ClickId::parse($_GET['cid'] ?? null);
+            if ($pixelAccount !== null) {
+                p202ApplyOwnerPrivacy($pixelAccount['user_id']);
+            }
+            if (!\Prosper202\Identity\RequestSignals::consentGiven($_GET)) {
+                // A visitor who refused: no click is looked for, and the sale is only counted.
+                $notCounted = p202CountRefusedSale(
+                    $db,
+                    'upx',
+                    $pixelAccount,
+                    $pixelCampaign,
+                    $_GET,
+                    \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null),
+                    \Prosper202\Conversion\Ledger\ConversionSource::UNIVERSAL_PIXEL
+                );
+                if ($notCounted !== null) {
+                    p202RespondJsonError(...$notCounted);
+                }
+                exit;
+            }
+            $visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, $pixelCampaign);
+            $click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET, $pixelCampaign) : null;
 
             if ($visitorClick !== null) {
                 $mysql['click_id'] = (string) $visitorClick;
@@ -124,6 +145,23 @@ $source_row = p202FetchRow($source_result, $source_sql);
 // the conversion stores the address.
 p202ApplyOwnerPrivacy($cvar_sql_row['user_id'] ?? null);
 \Prosper202\InboundLog\RequestLog::current()?->account($cvar_sql_row['user_id'] ?? null);
+if ($matchedBy === \Prosper202\Conversion\Ledger\MatchMethod::COOKIE && !\Prosper202\Identity\RequestSignals::consentGiven($_GET)) {
+    // Only a cookie names the click, and the visitor refuses: the click keeps the refusal, and the sale is only counted.
+    \Prosper202\Identity\ConsentRefusal::recordOnItsOwn(new \Prosper202\Database\Connection($db), $clickId, (int) $cvar_sql_row['user_id'], time());
+    $notCounted = p202CountRefusedSale(
+        $db,
+        'upx',
+        \Prosper202\Conversion\SameIpFallback::pixelAccount(new \Prosper202\Database\Connection($db), $_GET['cid'] ?? null, 'upx'),
+        \Prosper202\Click\ClickId::parse($_GET['cid'] ?? null),
+        $_GET,
+        \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null),
+        \Prosper202\Conversion\Ledger\ConversionSource::UNIVERSAL_PIXEL
+    );
+    if ($notCounted !== null) {
+        p202RespondJsonError(...$notCounted);
+    }
+    exit;
+}
 $mysql['payout'] = (string) ($cvar_sql_row['click_payout'] ?? '0');
 $mysql['cpc'] = (string) ($source_row['click_cpc'] ?? '0');
 $mysql['ppc_account_id'] = (string) ($source_row['ppc_account_id'] ?? '');

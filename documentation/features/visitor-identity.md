@@ -9,7 +9,7 @@ behind the same office or carrier network.
 
 | Signal | Set by | Links |
 |---|---|---|
-| `p202vid` cookie | The tracking domain, on every redirect (`dl.php`, `rtr.php`). Random, `HttpOnly`, `SameSite=Lax`, kept 90 days from the last visit unless you set another lifetime (`user_pref_visitor_cookie_days`, at most 395 days) | Clicks through your tracking links in one browser |
+| `p202vid` cookie | The tracking domain, on every redirect (`dl.php`, `rtr.php`). Random, `HttpOnly`, `SameSite=Lax`, kept 180 days from the last visit unless you set another lifetime (`user_pref_visitor_cookie_days`, at most 395 days) | Clicks through your tracking links in one browser |
 | `p202lpid` | `landing.php`, the script your landing pages already load. It keeps a random id in the landing page's own storage, sends it with the pageview and adds it to links into your tracker when they are followed | Clicks on your own sites, even where the tracking domain's cookie is cleared |
 | Signed customer id | `cust` with `cust_sig` on a tracking link, pixel or postback, or `customer_ref` on `POST /api/v3/conversions` | One person across browsers and devices |
 
@@ -134,7 +134,11 @@ link followed before that is stored, or on a page whose choice did not reach the
 tracker, sends no `subid`.
 
 A conversion pixel then finds the click only if it names it, by the `subid` or an
-ad platform's click id. A postback finds it by the `subid` the offer was sent, so
+ad platform's click id. One that names none, in a browser that refuses, is
+credited to no click: its sale is
+[counted apart](../api/11-reports.md#sales-from-visitors-who-refused), by day and
+campaign, with nothing of the visitor kept. A click cookie the browser still holds
+is not used for it; the click it names is refused from then on. A postback finds it by the `subid` the offer was sent, so
 a click-out that sent none is not credited with its sale. That is the case above,
 and a page's link that names no click in its URL (`go.php`, `off.php`) in a browser
 that keeps no cookie of your tracker from the page (Safari, Firefox).
@@ -198,12 +202,6 @@ override.
 A visitor's consent cookies (IAB TCF v2, GPP, US Privacy) can answer for them
 too: see [Consent cookies on clicks](consent.md#consent-cookies-on-clicks).
 
-A visitor who refuses is set no click cookie either, on the tracking domain or
-on your page. Their click is recorded, and an offer reached straight from the
-link is handed its id, so a postback credits the sale. What only a cookie would
-connect is not credited: a pixel that names no click, and the way from a landing
-page to the offer, which then gets an empty `[[subid]]`.
-
 ### When a visitor withdraws
 
 A refusal (`p202_consent=0`, Global Privacy Control, a consent cookie's no,
@@ -233,7 +231,7 @@ your own record of a customer and stays; delete the customer to remove it.
 
 The cookie's lifetime starts again on each visit that may set it. A visitor
 whom a switch now holds back, without refusing, is sent none, so it runs out.
-Upgrading to 1.9.83 shortens it from 400 days to 90 at the visitor's next
+Upgrading to 1.9.83 shortens it from 400 days to 180 at the visitor's next
 visit; set `user_pref_visitor_cookie_days` for longer, up to 13 months.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any

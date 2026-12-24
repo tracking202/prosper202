@@ -30,7 +30,7 @@ sets the platform's own cookies, which its documentation lists.
 
 | Name | Set by | Purpose | Duration | Category |
 |---|---|---|---|---|
-| `p202vid` | [tracking domain] | A random number that recognises a browser that comes back, so its visits count as one visitor's | [90] days from the last visit | Marketing |
+| `p202vid` | [tracking domain] | A random number that recognises a browser that comes back, so its visits count as one visitor's | [180] days from the last visit | Marketing |
 | `tracking202subid`, `tracking202subid-legacy` | [tracking domain] | The number of the visit, so a sale is credited to the advertisement that led to it | 30 days | Marketing |
 | `tracking202subid_a_[campaign id]`, `tracking202subid_a_[campaign id]-legacy` | [tracking domain] | The same, for one campaign | 30 days | Marketing |
 | `tracking202itok`, `tracking202itok_a_[campaign id]` | [tracking domain] | Proof that this browser made the visit, so an app install is credited to it | 30 days | Marketing |
@@ -40,21 +40,27 @@ sets the platform's own cookies, which its documentation lists.
 | `tracking202subid`, `tracking202pci`, `tracking202outbound`, `tracking202ctx` | [landing page's site] | The same as above, on the page's own site; `tracking202ctx` also holds the visit's campaign, keyword and country, for the landing page optimizer | Until the browser closes | Marketing |
 | `tracking202p13n`, `tracking202p13nh` | [landing page's site] | A random token that lets the page greet a customer you know. Only with personalization on | 30 days | Functional |
 | `_t202SubidOrig` | [landing page's site] | The number of the visitor's first visit. Only where the page uses it | [7] days | Marketing |
+| `_t202SubidOrig_[offer id]`, `_t202SubidOrig_p[page id]` | [landing page's site] | The same, for one offer or page. Only where the page turns it on | [7] days | Marketing |
 
-Laws on cookies usually cover a page's local storage too:
+Laws on cookies usually cover a page's local and session storage too:
 
 | Name | Kept on | Purpose | Duration | Category |
 |---|---|---|---|---|
 | `p202lpid` | [landing page's site] | A random number that recognises a visitor who comes back to your site | Until the visitor clears it | Marketing |
 | `p202_consent`, `p202_consent_at` | [landing page's site] | The visitor's answer to the consent question | A yes for 395 days, a refusal until they change it | Necessary |
 | `p202variant_[page id]` | [landing page's site] | Which version of a page the visitor saw. Only with a split test | Until the visitor clears it | Functional |
+| `p202aistep_[page id]` | [landing page's site] | That the visitor answered or closed the question for visitors from an AI ad. Only with [that question](ai-ad-visitors.md) on | Until the tab closes | Functional |
+| `t202subid` | [your Shopify store] | The number of the visit, put on the order so the sale is credited. Only with the snippet for your store, which does not ask for consent | 30 days | Marketing |
 
-`p202vid` lasts 90 days from the last visit unless you set another lifetime,
+`p202vid` lasts 180 days from the last visit unless you set another lifetime,
 1 to 395 days, under Personal Settings, Visitor consent, Advanced, or with
 `p202 user prefs update <user_id> --user-pref-visitor-cookie-days <days>`.
 Declare the one you set. Your privacy
 switches hold back every marketing row until the visitor agrees, or for good;
-[Visitor consent](consent.md) says how.
+[Visitor consent](consent.md) says how. A refusal stops them all but two:
+`tracking202pci` and `tracking202outbound` on [tracking domain], which name the
+page's own visit to its links until the browser closes. A sale that visit leads
+to is sent to no advertising platform.
 
 ## Pseudonymous, not anonymous
 

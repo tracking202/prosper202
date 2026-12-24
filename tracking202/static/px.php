@@ -43,14 +43,41 @@ $mysql['user_id'] = $db->real_escape_string((string)$aff_campaign_row['user_id']
 p202ApplyOwnerPrivacy($aff_campaign_row['user_id'] ?? null);
 \Prosper202\InboundLog\RequestLog::current()?->account($aff_campaign_row['user_id'] ?? null);
 
-// The click the cookie names, kept on the log row so a refused request can be recorded from it.
-\Prosper202\InboundLog\RequestLog::current()?->matched(
-    p202ParseClickId((string) (getCookie202('tracking202subid') ?? '')),
-    \Prosper202\Conversion\Ledger\MatchMethod::COOKIE
-);
+$pxRefused = !\Prosper202\Identity\RequestSignals::consentGiven($_GET);
+if (!$pxRefused) {
+    // The click the cookie names, kept on the log row so a refused request can be recorded from it.
+    \Prosper202\InboundLog\RequestLog::current()?->matched(
+        p202ParseClickId((string) (getCookie202('tracking202subid') ?? '')),
+        \Prosper202\Conversion\Ledger\MatchMethod::COOKIE
+    );
+}
 
 // Postback authentication: the campaign's account's token or signature, before anything is written.
 p202RequirePostbackAuth($db, $aff_campaign_row['user_id'] ?? null, 'px');
+
+if ($pxRefused) {
+    // Only a cookie could name the click, and the visitor refuses: a click it
+    // names keeps the refusal, and the sale is only counted.
+    $pxRefusedClick = p202ParseClickId((string) (getCookie202('tracking202subid') ?? '')) ?? 0;
+    if ($pxRefusedClick > 0) {
+        \Prosper202\Identity\ConsentRefusal::recordOnItsOwn(
+            new \Prosper202\Database\Connection($db),
+            $pxRefusedClick,
+            (int) $aff_campaign_row['user_id'],
+            time()
+        );
+    }
+    p202CountRefusedSale(
+        $db,
+        'px',
+        \Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px'),
+        (int) $aff_campaign_row['aff_campaign_id'],
+        $_GET,
+        null,
+        \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL
+    );
+    exit;
+}
 
 //see if it has the cookie, do whatever we can to grab to grab SOMETHING to tie this lead to
 // A cookie is untrusted input: only an exact positive integer names a click
@@ -72,14 +99,15 @@ if ($cookie !== '') {
 	}
 } else {
 
-	// Nothing named a click: in the campaign's account, the latest click of
-	// the visitor the p202vid cookie belongs to (p202VisitorCookieClick()),
+	// Nothing named a click: of the campaign's, the latest click of the
+	// visitor the p202vid cookie belongs to (p202VisitorCookieClick()),
 	// else the latest from this address, when the account has the fallback on
 	// (p202SameIpFallbackClick()). Both are inferred, and both only for a
 	// visitor who may be recognised.
 	$pixelAccount = \Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px');
-	$visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, (int) $aff_campaign_row['aff_campaign_id']);
-	$click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET) : null;
+	$pixelCampaign = (int) $aff_campaign_row['aff_campaign_id'];
+	$visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, $pixelCampaign);
+	$click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET, $pixelCampaign) : null;
 	if ($visitorClick !== null) {
 		$click_id = $visitorClick;
 		$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_COOKIE;

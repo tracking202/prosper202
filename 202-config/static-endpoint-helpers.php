@@ -699,7 +699,7 @@ if (!function_exists('p202RefuseAmount')) {
     {
         \Prosper202\InboundLog\RequestLog::current()?->refuse('invalid_amount', $refusal, 422);
         if (!\Prosper202\Identity\RequestSignals::consentGiven($request)) {
-            \Prosper202\Identity\ConsentRefusal::recordAfterFailure(
+            \Prosper202\Identity\ConsentRefusal::recordOnItsOwn(
                 new \Prosper202\Database\Connection($db),
                 $clickId,
                 $userId,
@@ -1445,7 +1445,8 @@ if (!function_exists('p202VisitorCookieClick')) {
 if (!function_exists('p202SameIpFallbackClick')) {
     /**
      * The click a pixel credits when its request names none: $account's
-     * latest click from the visitor's address in the last 30 days
+     * latest click, of $campaignId when the pixel names a campaign, from
+     * the visitor's address in the last 30 days
      * (Prosper202\Conversion\SameIpFallback), recorded as
      * MatchMethod::SAME_IP. Null when nothing says whose pixel this is,
      * when the account has the fallback off, and when the visitor may not
@@ -1462,9 +1463,10 @@ if (!function_exists('p202SameIpFallbackClick')) {
      * @param array{user_id: int, campaign_allows: bool}|null $account the
      *        pixel's (SameIpFallback::pixelAccount(), ::ofCampaign())
      * @param array<string, mixed> $get
+     * @param int|null $campaignId the campaign the pixel names: only its clicks are credited
      * @return array{click_id: int, ppc_account_id: int, click_id_public: string, keyword_id: int}|null
      */
-    function p202SameIpFallbackClick(mysqli $db, ?array $account, array $get): ?array
+    function p202SameIpFallbackClick(mysqli $db, ?array $account, array $get, ?int $campaignId): ?array
     {
         if ($account === null) {
             return null;
@@ -1483,8 +1485,79 @@ if (!function_exists('p202SameIpFallbackClick')) {
             p202StoredVisitorIp(),
             $account['user_id'],
             time() - \Prosper202\Conversion\SameIpFallback::LOOKBACK,
-            p202AddressMasked()
+            p202AddressMasked(),
+            $campaignId
         );
+    }
+}
+
+if (!function_exists('p202CountRefusedSale')) {
+    /**
+     * A pixel whose request refuses tracking and names no click itself: its
+     * sale is credited to no click, not to one a cookie names either, and is
+     * added to the campaign's and day's count of such sales
+     * (Prosper202\Conversion\RefusedSales). The inbound log's line says
+     * whether it was. The caller has put the account's privacy setting in
+     * force, as its consent cookies can be what refuses.
+     *
+     * @param array{user_id: int, campaign_allows: bool}|null $account the
+     *        pixel's (SameIpFallback::pixelAccount(), ::ofCampaign())
+     * @param int|null $campaignId the campaign the pixel names
+     * @param array<string, mixed> $get
+     * @param \Prosper202\Conversion\SentAmount|null $amount null for a pixel that takes none
+     * @return array{0: int, 1: string}|null null when it was counted; else the status and why not
+     */
+    function p202CountRefusedSale(
+        mysqli $db,
+        string $endpoint,
+        ?array $account,
+        ?int $campaignId,
+        array $get,
+        ?\Prosper202\Conversion\SentAmount $amount,
+        \Prosper202\Conversion\Ledger\ConversionSource $source
+    ): ?array {
+        $log = \Prosper202\InboundLog\RequestLog::current();
+        $log?->withoutVisitor();
+        $not = static function (string $outcome, int $status, string $reason) use ($log): array {
+            $log?->refuse($outcome, $reason, $status);
+
+            return [$status, $reason];
+        };
+        $refused = 'The visitor refused tracking and the request names no click, so the sale is credited to none';
+        if ($account === null) {
+            return $not('no_click', 404, $refused . ', and not counted: the pixel names no campaign (cid), so nothing says whose it is.');
+        }
+        $log?->account($account['user_id']);
+        $unauthenticated = p202PostbackAuthRefusal($db, $account['user_id'], $endpoint);
+        if ($unauthenticated !== null) {
+            return $unauthenticated;
+        }
+        if ($amount?->refusal !== null) {
+            return $not('invalid_amount', 422, $amount->refusal);
+        }
+        $campaign = $campaignId ?? \Prosper202\Conversion\RefusedSales::NO_CAMPAIGN;
+        $now = time();
+        try {
+            $counts = new \Prosper202\Conversion\RefusedSales(new \Prosper202\Database\Connection($db));
+            $sales = $counts->reported($account['user_id'], $campaign, $get, $amount?->value, p202ExtractTransactionId($get), $source, $now);
+            foreach ($sales as $sale) {
+                $counts->add($account['user_id'], $campaign, $sale['units'], $sale['currency'], $now);
+            }
+        } catch (\Prosper202\Conversion\Ledger\AmountOutOfRange $amountError) {
+            return $not('amount_out_of_range', 422, $amountError->getMessage());
+        } catch (\Prosper202\Goals\InvalidGoalDefinition $eventError) {
+            return $not('event_invalid', 422, $eventError->getMessage());
+        } catch (\Throwable $countError) {
+            error_log($endpoint . ': the sale of a visitor who refused could not be counted: ' . $countError->getMessage());
+
+            return $not('failed', 500, $refused . '. It could not be counted just now.');
+        }
+        if ($sales === []) {
+            return $not('no_click', 404, $refused . ', and not counted: it is a refund, or an event that reaches no goal the campaign pays for by itself.');
+        }
+        $log?->converted('counted', null, null, $refused . '. It was added to the count of sales from visitors who refused.');
+
+        return null;
     }
 }
 

@@ -9,11 +9,11 @@ use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\SchemaVersion;
 
 /**
- * A database the first 1.9.81 or 1.9.82 build stamped, repaired by this one
+ * A database the first 1.9.81, 1.9.82 or 1.9.83 build stamped, repaired by this one
  * (PrereleaseRepair). FIRST_BUILD turns this build's schema into the first
  * 1.9.81 build's: it is the difference between a database installed from
  * commit 3af8d198, that version's bump, and one installed from this checkout.
- * The first 1.9.82 build's had every table and column that one had.
+ * The first builds of the later versions had every table and column that one had.
  *
  * @group integration
  */
@@ -21,7 +21,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const VERSION = '1.9.82';
+    private const VERSION = '1.9.83';
 
     private const FIRST_BUILD = [
         'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_assistant_ranges, 202_benchmark_reads,'
@@ -59,6 +59,25 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' DROP COLUMN user_consent_link, DROP COLUMN user_consent_policy_url, DROP COLUMN user_payback_margin_pct,'
             . ' DROP COLUMN user_request_headers_days',
         'DELETE FROM 202_pixel_types WHERE pixel_type_id = 7',
+        // What 1.9.83 adds.
+        'DROP TABLE 202_agent_journal, 202_audit_chain, 202_audit_log, 202_audit_state, 202_click_consent_states,'
+            . ' 202_extension_events, 202_extension_versions, 202_extensions, 202_ip_retention, 202_ledger_checkpoints,'
+            . ' 202_ledger_entries, 202_ledger_records, 202_ledger_state, 202_licence_entitlement, 202_licence_revocations,'
+            . ' 202_postback_queue, 202_privacy_requests, 202_referral_claims, 202_referral_documents, 202_referral_install,'
+            . ' 202_referral_keys, 202_referral_merchant_keys, 202_referral_registry, 202_referral_settings, 202_refused_sales',
+        'ALTER TABLE 202_api_keys DROP COLUMN extension_id',
+        'ALTER TABLE 202_click_consent_refusals DROP KEY refused_at',
+        'ALTER TABLE 202_clicks_visitor DROP KEY user_time',
+        'ALTER TABLE 202_conversion_logs DROP COLUMN consent_state',
+        'ALTER TABLE 202_identity_keys DROP COLUMN hash_key_no, DROP COLUMN old_hash_key, DROP COLUMN hash_rotated_at',
+        'ALTER TABLE 202_identity_signals DROP KEY withdrawn, DROP COLUMN withdrawn_at, DROP COLUMN key_no',
+        'ALTER TABLE 202_ltv_webhooks DROP COLUMN extension_id',
+        'ALTER TABLE 202_users_pref DROP COLUMN user_pref_fast_postbacks, DROP COLUMN user_pref_privacy_masking,'
+            . ' DROP COLUMN user_pref_privacy_cookies, DROP COLUMN user_pref_privacy_consent,'
+            . ' DROP COLUMN user_pref_consent_signals, DROP COLUMN user_pref_visitor_cookie_days,'
+            . ' DROP COLUMN user_retention_clicks_days, DROP COLUMN user_retention_conversions_days,'
+            . ' DROP COLUMN user_retention_ips_days, DROP COLUMN user_retention_identity_days,'
+            . ' DROP COLUMN user_retention_deliveries_days',
     ];
 
     /** @var array<string, string> the installed schema */
@@ -123,7 +142,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         self::assertNotSame([], SchemaDiff::compare(self::schema(), self::$fresh));
         self::assertTrue(PrereleaseRepair::needed($db, $stamp));
         self::assertSame('RETURNED true', self::upgrade('--needed')[0]);
-        self::assertStringContainsString($stamp === self::VERSION ? 'an earlier build of version 1.9.82' : 'its schema is version ' . $stamp,
+        self::assertStringContainsString($stamp === self::VERSION ? 'an earlier build of version ' . self::VERSION : 'its schema is version ' . $stamp,
             (string) SchemaVersion::mismatch($db, self::VERSION));
         self::assertStringContainsString('upgrade.php', (string) SchemaVersion::pendingUpgrade($db, self::VERSION));
 
@@ -155,7 +174,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 
         self::assertSame('RETURNED false', $out, $err);
         self::assertStringContainsString('202_pixel_types holds another type at id 7', $err);
-        self::assertStringContainsString('the 1.9.82 step did not finish', $err);
+        self::assertStringContainsString('the ' . self::VERSION . ' step did not finish', $err);
         self::assertTrue(PrereleaseRepair::needed($db, self::VERSION));
         self::assertSame('0', self::value('SELECT COUNT(*) FROM 202_schema_repairs'));
 
@@ -177,7 +196,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED false', $out, $err);
-        self::assertStringContainsString('the 1.9.82 step did not finish', $err);
+        self::assertStringContainsString('the ' . self::VERSION . ' step did not finish', $err);
         self::assertSame('ChatGPT Ads Pixel', self::value('SELECT pixel_type FROM 202_pixel_types WHERE pixel_type_id = 7'), 'the 1.9.81 step ran');
         self::assertSame(self::VERSION, self::value('SELECT version FROM 202_version'));
         self::assertTrue(PrereleaseRepair::needed($db, self::VERSION));

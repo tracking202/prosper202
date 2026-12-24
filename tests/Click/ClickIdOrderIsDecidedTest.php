@@ -60,7 +60,7 @@ final class ClickIdOrderIsDecidedTest extends TestCase
         '202-config/Attribution/JourneyBuilder.php::earlierClicks' => [2, self::TIE . ' A touch of the converting'
             . ' click\'s own second is before it or after it by id, the same way at every rebuild.'],
         '202-config/Click/ClickByAdClickId.php::decide' => [1, self::TIE],
-        '202-config/Click/LastClickFromAddress.php::find' => [2, self::TIE . ' MAX(click_id_public) reads the one'
+        '202-config/Click/LastClickFromAddress.php::latest' => [2, self::TIE . ' MAX(click_id_public) reads the one'
             . ' value a grouped click has.'],
         '202-config/Click/LastClickOfVisitor.php::find' => [1, self::TIE],
         '202-config/Click/ParallelTrackingClick.php::read' => [1, self::TIE],

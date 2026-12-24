@@ -46,7 +46,7 @@ third-party cookies, and many browsers block them.
 | `tracking202itok`, `tracking202itok_a_<campaign id>` | Proof that this browser made that click, so an app install can be credited to it. Scripts cannot read it. | 30 days | As above |
 | `tracking202pci`, `tracking202pci-legacy` | The public number of the click, on an advanced landing page, so its links lead to the right offer. | Until the browser closes | Held back |
 | `tracking202outbound`, `tracking202outbound-legacy` | The offer address the page's link leads to, on a simple landing page. | Until the browser closes | Held back |
-| `p202vid` | A random number that recognises a browser that returns, so its clicks count as one visitor. Scripts cannot read it. | 90 days, or what you set (*Visitor consent*, Advanced), 395 at most; renewed at each click | Held back; refused (removed); the campaign's identity capture is off (`identity_signals`) |
+| `p202vid` | A random number that recognises a browser that returns, so its clicks count as one visitor. Scripts cannot read it. | 180 days, or what you set (*Visitor consent*, Advanced), 395 at most; renewed at each click | Held back; refused (removed); the campaign's identity capture is off (`identity_signals`) |
 | `p202optout` | Remembers that the visitor opted out on your visitors' page. The same for everyone, so it recognises nobody. | 395 days | The visitor did not opt out |
 
 ## Cookies on your landing pages
@@ -266,6 +266,17 @@ and phone stay empty. The Google files hold the Google click ids, the same
 facts, an order id and the consent you state. Both leave out visitors who
 refused. See [offline conversions](offline-conversions.md).
 
+## Sales from visitors who refused
+
+When your thank-you page's pixel fires for a visitor who refused and names no
+click, the sale is credited to no visit. Prosper202 adds one to that day's and
+campaign's count of such sales, with the amount, and keeps nothing else: no
+cookie is read to find a visit, and no order number, address or time is kept
+with the count (Overview › Untracked Sales). The request's line in the Inbound
+Log keeps the time, the campaign and the amount, and blanks the rest, the order
+number included. The count holds nothing about a person, but whether your policy
+should mention it is a question for your lawyer.
+
 ## Other places data can go
 
 - **Your traffic source's own pixel or postback**, if you set one up: it is
@@ -283,7 +294,9 @@ refused. See [offline conversions](offline-conversions.md).
   (visitors who refused included, marked `consent_withheld`), and the number
   of each customer, order and subscription that changes.
 - **Extensions** you installed get the events you allowed them, on the same
-  terms as a webhook.
+  terms as a webhook. Their publishers may count the sale of a visitor who
+  refused and must not pass it on ([the rule](extensions.md#sales-of-visitors-who-refused-tracking)).
+  Prosper202 cannot check that.
 - **An AI assistant** you connected through Tracking202's MCP server
   ([how](../cli/10-go-cli.md)) reads your clicks, with their IP addresses, and
   your conversions through `mcp.tracking202.com`, so both Tracking202 and the

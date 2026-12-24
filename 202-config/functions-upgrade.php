@@ -6391,6 +6391,8 @@ class UPGRADE
                 ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
                 // Postbacks answered before they are recorded.
                 \Prosper202\Database\Tables\ConversionTables::postbackQueue(),
+                // Sales of visitors who refused, counted without them (Conversion\RefusedSales).
+                \Prosper202\Database\Tables\ConversionTables::refusedSales(),
                 // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
                 // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules). Also the
                 // switch for postbacks answered at once.

@@ -212,7 +212,7 @@ final class StoredVisitorIpSourceTest extends TestCase
                 }
                 $calls++;
                 $masked = preg_replace('/\s+/', '', CallArgs::text($call['args'][4] ?? []));
-                if (count($call['args']) !== 5 || $masked !== 'p202AddressMasked()') {
+                if (!in_array(count($call['args']), [5, 6], true) || $masked !== 'p202AddressMasked()') {
                     $wrong[] = $path . ':' . $call['line'] . ' passes ' . var_export($masked, true);
                 }
             }

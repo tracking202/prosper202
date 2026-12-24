@@ -203,7 +203,7 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
 | `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
 | `user_pref_consent_signals` | `off`, `restricted`, `all`: what clicks do with a visitor's consent cookies (see [Consent cookies](../features/consent.md#consent-cookies-on-clicks)) | Personal settings |
-| `user_pref_visitor_cookie_days` | `1` to `395`: days the `p202vid` cookie lasts, `90` unless set | Personal settings |
+| `user_pref_visitor_cookie_days` | `1` to `395`: days the `p202vid` cookie lasts, `180` unless set | Personal settings |
 | `user_retention_clicks_days`, `user_retention_conversions_days`, `user_retention_ips_days`, `user_retention_identity_days`, `user_retention_deliveries_days` | days this account's records are kept, `0` (the default) to keep them: [Retention](#retention) | Personal settings |
 | `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
 | `user_consent_policy_url` | the privacy policy the banner links to: an `http://` or `https://` address of at most 255 characters, or `""` for no link | Personal settings |
@@ -415,6 +415,10 @@ so `GET /conversions?match_method=same_ip` lists them.
   from that address refused consent in the last 30 days, or was made in them
   and refused, nothing is guessed for the address: the pixel may be that
   visitor's, and it does not say so.
+- **Of the same campaign.** A pixel that names a campaign is credited only with
+  a click of that campaign: a visitor who clicked another of your offers last
+  does not hand this sale to it. With no campaign named, the latest click of
+  the account.
 - **Whose clicks.** The account whose campaign the pixel names: `px.php`'s
   `acip`, and `cid` on `gpx.php` and `upx.php` (the advanced pixel). A
   `gpx.php` or `upx.php` request with no `cid` (the simple pixel, and the

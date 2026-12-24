@@ -16,7 +16,8 @@ use Tests\Support\SourceScan;
  * that answer and knows nothing of the visitor's own, so it is asked only
  * where ASKS_THE_SWITCHES says why. A function that only removes cookies
  * (REMOVES) asks nothing; a setter may call one first, for a visitor who
- * refused (REFUSED_FIRST).
+ * refused (REFUSED_FIRST). Two session cookies are set after a refusal as
+ * well (OF_THE_PAGES_CLICK).
  *
  * It reads that the question comes first, not what is asked of its answer.
  */
@@ -30,10 +31,13 @@ final class CookieSettersAskTheVisitorTest extends TestCase
     ];
 
     private const ASKS_THE_SWITCHES = [
-        '202-config/connect2.php' => [3, 'p202MayRecogniseVisitor() itself, p202ClickIdentity(), which asks whether the visitor is asked first, and p202MayGuessClickByAddress(), which reads the refusal itself'],
+        '202-config/connect2.php' => [5, 'the two setters of OF_THE_PAGES_CLICK, p202MayRecogniseVisitor() itself, p202ClickIdentity(), which asks whether the visitor is asked first, and p202MayGuessClickByAddress(), which reads the refusal itself'],
         'tracking202/redirect/lp.php' => [1, 'whether the visitor is asked first'],
         'tracking202/redirect/lpc.php' => [1, 'whether the visitor is asked first'],
     ];
+
+    /** They name the page's own click to its links, so a refused visitor's sale is withheld with it (RefusedVisitClick). */
+    private const OF_THE_PAGES_CLICK = ['setPCIdCookie', 'setOutboundCookie'];
 
     private const QUESTION = 'if (p202MayRecogniseVisitor($_GET, true)) {';
 
@@ -96,7 +100,8 @@ final class CookieSettersAskTheVisitorTest extends TestCase
         foreach ($setters as $name => $body) {
             $asks = ltrim($body);
             $asks = str_starts_with($asks, self::REFUSED_FIRST) ? substr($asks, strlen(self::REFUSED_FIRST)) : $asks;
-            self::assertStringStartsWith(self::QUESTION, $asks, "$name() asks first");
+            $question = in_array($name, self::OF_THE_PAGES_CLICK, true) ? 'if (p202CookiesAllowed($_GET)) {' : self::QUESTION;
+            self::assertStringStartsWith($question, $asks, "$name() asks first");
             self::assertMatchesRegularExpression('/\n    \}\n\z/', $body, "$name() does nothing after the question");
             self::assertStringNotContainsString("\n    }\n", substr($body, 0, -strlen("    }\n")), "$name() has one block");
         }

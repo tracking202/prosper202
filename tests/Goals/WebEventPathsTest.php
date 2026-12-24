@@ -220,6 +220,12 @@ final class WebEventPathsTest extends TestCase
                     // outbox itself (PR 5).
                     continue;
                 }
+                if ($relative === '202-config/Conversion/RefusedSales.php') {
+                    // Counts the sale of a visitor who refused: there is no click, and nobody may be told.
+                    self::assertSame(1, substr_count($source, 'new GoalEngine('), $relative);
+                    self::assertMatchesRegularExpression('/\(new GoalEngine\(\$this->conn\)\)\s*->paidByItself\(/', $source);
+                    continue;
+                }
                 [$args, $named] = self::arguments($tokens, $i);
                 self::assertTrue($args >= 5 || in_array('notifier', $named, true),
                     $relative . ' builds a GoalEngine without a notifier: payable goals the campaign notifies for would be told to no one. '

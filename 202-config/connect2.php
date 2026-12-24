@@ -1805,9 +1805,11 @@ function getIspData($ip)
     return "Unknown ISP/Carrier";
 }
 
+// Set after a refusal too, as the outbound cookie is: it names the page's own
+// click to its links, so the sale is withheld with that click (RefusedVisitClick).
 function setPCIdCookie($click_id_public)
 {
-    if (p202MayRecogniseVisitor($_GET, true)) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;
@@ -1825,7 +1827,7 @@ function setPCIdCookie($click_id_public)
 
 function setOutboundCookie($outbound_site_url)
 {
-    if (p202MayRecogniseVisitor($_GET, true)) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;

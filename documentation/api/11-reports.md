@@ -28,6 +28,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 | `GET` | `/reports/channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit, what its next dollar returns, and the budget move the model can stand behind (see [Channel mix](#channel-mix)) |
+| `GET` | `/reports/refused-sales` | Sales from visitors who refused tracking, counted by day and campaign with nothing of the visitor kept (see [Sales from visitors who refused](#sales-from-visitors-who-refused)) |
 
 ## Common Query Parameters
 
@@ -626,6 +627,52 @@ platform, and the answer holds totals only, no customer records. It asks for
 serve it list `features.report_channel_mix` in `/capabilities` (1.9.81 and
 later). A mix model shows what moved with sales over time; pausing a source in
 some places and comparing is how to prove it caused them.
+
+## Sales from visitors who refused
+
+`GET /reports/refused-sales?period=last30` counts the sales your pixels
+reported for visitors who refused tracking (a no in a consent notice, Global
+Privacy Control, the opt-out page or `p202_consent=0`). Such a pixel is matched
+to no click, by cookie or by address, so its sale is in no other report. It
+adds one to its campaign's and day's count here, with its amount.
+
+```json
+{
+  "data": [
+    {"day": "2026-12-24", "aff_campaign_id": 12, "aff_campaign_name": "Offer A", "currency": "USD", "sales": 3, "without_amount": 0, "amount": 120.0}
+  ],
+  "totals": [{"currency": "USD", "sales": 14, "without_amount": 0, "amount": 620.0}],
+  "window": {"from_day": "2026-11-24", "to_day": "2026-12-24", "timezone": "America/New_York"},
+  "truncated": false
+}
+```
+
+- **What is kept** is the row above and nothing else: no click, cookie,
+  address, order number or time of day. So a repeat cannot be told from a new
+  sale, and a visitor who reloads the thank-you page is counted again.
+- **Which campaign** is the one the pixel names (`cid`, or `acip` on the older
+  pixel). `aff_campaign_id` is `null` when a pixel names none on an install
+  with one account; with several accounts such a sale is not counted, as
+  nothing says whose it is. The Inbound Log says so.
+- **The amount** is the pixel's `amount`, else the campaign's payout. A sale
+  with neither is counted in `without_amount`. An event (`event=`) counts when
+  it reaches, by itself, a goal the campaign pays for; a goal that needs an
+  earlier event is not reached, because the earlier one is not looked for.
+- **What is not counted:** refunds, postbacks and pixels that name the click
+  themselves (those record the conversion on that click, marked
+  `consent_withheld`), `p202.track()` events, and a visitor who refused on
+  another site whose pixel does not say so.
+- **Do not add these to an ad's results.** Nothing says which ad, if any,
+  brought the visitor.
+
+It takes the window (`time_from`, `time_to`, `period`; all time without one),
+`aff_campaign_id` and `limit` (1 to 5000 rows, 500 by default, newest first;
+`truncated` says when there are more, and `totals` always covers the whole
+window). Sales are counted by the account's days, so a window that starts or
+ends inside a day takes all of it. Any other parameter is a `422` naming it. It
+asks for `access_to_campaign_data` (a `403` without it) and reports scope.
+Servers that serve it list `features.report_refused_sales` in `/capabilities`
+(1.9.83 and later).
 
 ## A campaign's payout
 

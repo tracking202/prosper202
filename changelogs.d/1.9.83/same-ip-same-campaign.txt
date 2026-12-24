@@ -1,0 +1,2 @@
+-- Changed: A pixel that names a campaign (cid on gpx.php and upx.php, acip on px.php) and no click is credited by the same-IP fallback only with the visitor address's latest click on that campaign. It took the latest click on any of the account's campaigns, so a visitor who had clicked another offer since handed the sale, and its payout, to that one. A pixel that names no campaign is unchanged.
+app: Fixed: A sale matched by IP address no longer goes to another campaign's click

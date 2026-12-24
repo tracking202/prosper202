@@ -1112,6 +1112,13 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
             return $crud(\Api\V3\Controllers\ChannelMixController::class)->channelMix($queryParams);
         });
+        // Sales of visitors who refused tracking, counted by day and campaign
+        // with no visitor kept: counts and money throughout, so asked for and
+        // not masked, as Overview › Untracked Sales is.
+        $router->get('/reports/refused-sales', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\RefusedSalesController::class)->refusedSales($queryParams);
+        });
         // Retention and lifetime value by first-payment month, per cohort or
         // traffic source: counts and money, no customer's details, so it is
         // the reports'. Revenue a role without access_to_campaign_data would
@@ -2309,7 +2316,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
-                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
+                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|refused-sales|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]|journal[/export|/{id}]}',
                 'privacy'       => '/privacy/{requests|export|delete}',
                 'referral'      => '/referral/{settings|key[/rotate]|ledger[/verify]|clicks/{click}|claims[/{id}]|receipts|resolve/{referrer}|register|registry[/{referrer}]}',

@@ -173,7 +173,7 @@ final class UserTables
                 `user_pref_privacy_cookies` varchar(8) DEFAULT NULL,
                 `user_pref_privacy_consent` varchar(8) DEFAULT NULL,
                 `user_pref_consent_signals` varchar(10) DEFAULT NULL,
-                `user_pref_visitor_cookie_days` smallint(5) unsigned NOT NULL DEFAULT '90',
+                `user_pref_visitor_cookie_days` smallint(5) unsigned NOT NULL DEFAULT '180',
                 `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '1',
                 `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1',
                 `user_consent_title` varchar(80) NOT NULL DEFAULT '',

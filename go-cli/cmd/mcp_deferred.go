@@ -443,6 +443,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
 		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. A verdict of follows_demand or moves_with_sales means spend rises with sales and its return may be demand: no budget goes to it. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
 		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
+	// Overview › Untracked Sales: sales of visitors who refused, counted with no visitor kept.
+	{Name: "report_refused_sales", Command: []string{"report", "refused-sales"}, Title: "Sales from visitors who refused tracking", Kind: mcpRead,
+		Note:  "Sales pixels reported for visitors who refused tracking, by day and campaign (aff_campaign_id null: the pixel named none), with totals per currency. In no other report: never add them to an ad's or source's results. A reloaded thank-you page counts again. Counts only",
+		Words: []string{"refused tracking", "declined cookies", "no consent sales", "untracked sales", "opted out sales", "sales without a click", "consent refused conversions"}},
 
 	// What Prosper202 learned (My Account › What Prosper202 Learned): values learned from the account's own
 	// data that replaced an expert default only where they did better on its past results. The learning

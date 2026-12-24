@@ -882,7 +882,8 @@ such as a gclid, that a click carries), `cookie` (a tracking cookie did),
 latest click in 30 days of the visitor whose `p202vid` cookie came with the
 pixel: inferred), `same_ip` (nothing named a click, so the latest
 click from the visitor's address: a guess) or `unknown` (recorded before
-1.9.79). `conversions` leaves out reversals, `counted` is how many count
+1.9.79). A pixel that names a campaign is credited by the last two only with a
+click of that campaign. `conversions` leaves out reversals, `counted` is how many count
 toward their click's value and `income` what those add up to. The window is
 the conversions' time (`--period`, `--time-from`, `--time-to`). The table ends
 with every method's totals over the campaigns it lists; `--json` is
@@ -2089,7 +2090,7 @@ request. A free-text flag given `""` clears it.
 | `--user-daily-email` | `never`, `00`-`23`; no effect since 1.9.79, when Tracking202 switched the hosted daily email report off. Still accepted and stored, so existing scripts run |
 | `--user-account-currency` | 3-letter code; re-prices every campaign's payout into it |
 | `--user-keyword-searched-or-bidded`, `--user-pref-referer-data`, `--user-pref-dynamic-bid`, `--user-pref-privacy`, `--user-pref-cloak-referer`, `--user-pref-ad-settings` | Personal settings' choices |
-| `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address (a guess, `same_ip`); `0`: none. New accounts start at `0` |
+| `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address, on the pixel's campaign when it names one (a guess, `same_ip`); `0`: none. New accounts start at `0` |
 | `--user-pref-click-id-params` | The postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`): read when a global postback's SubID is empty or unfilled, and matched among your clicks (`ad_click_id`). `""` for none |
 | `--user-pref-time-predefined`, `--user-pref-limit`, `--user-cpc-or-cpv`, `--chart-time-range` | report and chart defaults |
 | `--user-slack-incoming-webhook`, `--ipqs-api-key`, `--cb-key`, `--zaxaa-api-signature`, `--jvzoo-ipn-secret-key` | Integrations (a value here stays in shell history) |

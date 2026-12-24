@@ -448,7 +448,7 @@ func registerPostbackCodeFlags(cmd *cobra.Command, types []string, typeHint stri
 	cmd.Flags().String("subid", "", "Your network's sub id macro, such as {aff_sub}, #s1#, xxC1xx or [=SID=]; empty leaves subid= for you to fill")
 	cmd.Flags().String("scheme", "", "http or https (default: the scheme the tracking domain is reached on)")
 	enumFlag(cmd, "scheme", newEnum([]string{"http", "https"}))
-	cmd.Flags().String("postback-id", "", "A saved postback whose id and token it carries (from p202 conversion saved-postback list); default your account's")
+	cmd.Flags().String("postback-id", "", "A saved postback whose id and token it carries (from `p202 conversion saved-postback list`); default your account's")
 	emptyHint(cmd, "postback-id", "Omit --postback-id for your account's own token.")
 }
 

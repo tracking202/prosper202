@@ -70,7 +70,7 @@ and the list may only shrink.
   rule that matched on every request.
 - **The same-address guess reads the address's whole history.** `off.php`,
   for a request that names no click, and `rtr.php`, for a re-click link
-  (`lpr`), look for the address's last click (`find` in
+  (`lpr`), look for the address's last click (`latest` in
   `LastClickFromAddress`). The read goes by the address, so one
   shared by many visitors, or masked by the privacy setting, costs a read of
   every click it made. A click found is then checked against the refusals

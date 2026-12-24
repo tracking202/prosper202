@@ -85,6 +85,7 @@ final class ConversionTables
             self::legacyGoogleFeedFetches(),
             self::postbackAuth(),
             self::savedPostbacks(),
+            self::refusedSales(),
             self::destinations(),
             self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
@@ -582,6 +583,31 @@ final class ConversionTables
                 PRIMARY KEY (`postback_id`),
                 UNIQUE KEY `public_id` (`public_id`),
                 KEY `user_live` (`user_id`,`deleted_at`,`postback_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Sales a pixel reported for a visitor who refused tracking, with no click
+     * of theirs named (Prosper202\Conversion\RefusedSales): how many and how
+     * much, by the account's day and the campaign the pixel names. A row holds
+     * nothing of one sale or visitor: no time, click, address or order number.
+     * aff_campaign_id 0: the pixel named no campaign. without_amount: those of
+     * `sales` whose pixel named no amount and no campaign to take one from.
+     */
+    public static function refusedSales(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REFUSED_SALES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REFUSED_SALES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `sale_day` date NOT NULL,
+                `aff_campaign_id` mediumint(8) unsigned NOT NULL DEFAULT '0',
+                `currency` char(3) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `sales` int(10) unsigned NOT NULL DEFAULT '0',
+                `without_amount` int(10) unsigned NOT NULL DEFAULT '0',
+                `amount` decimal(18,5) NOT NULL DEFAULT '0.00000',
+                PRIMARY KEY (`user_id`,`sale_day`,`aff_campaign_id`,`currency`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

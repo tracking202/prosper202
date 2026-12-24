@@ -43,7 +43,7 @@ final class InboundLog
     public const PRUNE_BATCH = 5000;
 
     /** Outcomes that leave nothing to fix; every other one is listed as refused. */
-    public const ACCEPTED_OUTCOMES = ['queued', 'recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded'];
+    public const ACCEPTED_OUTCOMES = ['queued', 'recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded', 'counted'];
 
     /**
      * Accepted outcomes that wrote a conversion or event, or a receipt that is

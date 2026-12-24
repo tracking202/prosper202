@@ -178,7 +178,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err);
-            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame('1.9.83', self::storedVersion());
             self::assertSame($fresh, $shape());
             $row = $db->query("SELECT postback_id, auth FROM 202_inbound_log WHERE inbound_id = $id")->fetch_assoc();
             self::assertSame(['postback_id' => null, 'auth' => 'none'], $row, 'a request kept before named none');

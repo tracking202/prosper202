@@ -30,6 +30,7 @@ final class RequestLog
     /** @var array<array-key, mixed>|null the request as the endpoint read it, when that is more than its query */
     private ?array $request = null;
     private string $clickFoundBy = '';
+    private bool $withoutVisitor = false;
 
     /**
      * @param array<array-key, mixed> $fields
@@ -112,6 +113,21 @@ final class RequestLog
         if ($clickId !== null && $clickId > 0) {
             $this->clickId = $clickId;
         }
+    }
+
+    /** What a line of a visitor who refused keeps the value of: whose sale, how much, and the refusal. */
+    private const WITHOUT_VISITOR = ['cid', 'acip', 'amount', 'event', 'p202_consent'];
+
+    /**
+     * The request is a refused visitor's and credited to no click
+     * (RefusedSales): its line keeps no click, no order number and no other
+     * value that could tell which visitor or sale it was.
+     */
+    public function withoutVisitor(): void
+    {
+        $this->clickId = null;
+        $this->matchMethod = null;
+        $this->withoutVisitor = true;
     }
 
     /** How the click was found, or why none was, when no SubID named it: a sentence added to the reason. */
@@ -218,6 +234,14 @@ final class RequestLog
             }
         }
 
+        $fields = Redactor::fields($this->request ?? $this->fields, $this->endpoint);
+        if ($this->withoutVisitor) {
+            $fields = array_replace(
+                array_fill_keys(array_keys($fields), Redactor::REDACTED),
+                array_intersect_key($fields, array_flip(self::WITHOUT_VISITOR))
+            );
+        }
+
         return new Entry(
             $this->endpoint,
             $this->method,
@@ -228,7 +252,7 @@ final class RequestLog
             $this->clickId,
             $this->conversionId,
             $this->transactionId,
-            Redactor::fields($this->request ?? $this->fields, $this->endpoint),
+            $fields,
             $auth,
             $this->matchMethod,
             $postbackId,

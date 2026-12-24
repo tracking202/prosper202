@@ -76,7 +76,7 @@ final class RedirectPathTest extends TestCase
         // A source's last seven days, summed when the hour's answer is not in memcache.
         'unbounded 202-config/Click/FacebookPixelAssistantScript.php::dynamicEpv' => 1,
         // Every click an address ever made, to find its last one within the day or the month.
-        'unbounded 202-config/Click/LastClickFromAddress.php::find' => 1,
+        'unbounded 202-config/Click/LastClickFromAddress.php::latest' => 1,
         // The same clicks, to see whether one of them refused tracking.
         'unbounded 202-config/Identity/ConsentRefusal.php::standsAtAddress' => 1,
     ];

@@ -239,6 +239,11 @@ class CapabilitiesController
                     // (`p202 report channel-mix`, the connector's
                     // report_channel_mix).
                     'report_channel_mix' => true,
+                    // GET /reports/refused-sales: the sales of visitors who
+                    // refused tracking, counted by day and campaign with no
+                    // visitor kept (`p202 report refused-sales`, the
+                    // connector's report_refused_sales).
+                    'report_refused_sales' => true,
                     // GET /reports/pacing: this month's spend forecast and
                     // the daily budget that lands it on budget or target
                     // (`p202 report pacing`, the connector's report_pacing).

@@ -270,9 +270,9 @@ final class OwnerPrivacyTest extends TestCase
         self::assertSame(30, $lifetime(90, '30'));
         self::assertSame(90, $lifetime('90', 395));
         self::assertSame(395, $lifetime(395, 395));
-        self::assertSame(90, $lifetime(395, 396), 'longer than 13 months is no setting');
-        self::assertSame(90, $lifetime(395, 0));
-        self::assertSame(90, $lifetime(null, null), 'before the upgrade the row has no such column');
+        self::assertSame(180, $lifetime(395, 396), 'longer than 13 months is no setting');
+        self::assertSame(180, $lifetime(395, 0));
+        self::assertSame(180, $lifetime(null, null), 'before the upgrade the row has no such column');
     }
 
     public function testAVisitorWhoWithdrewIsNotRecognisedUntilTheySayYes(): void
