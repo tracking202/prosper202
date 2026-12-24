@@ -32,7 +32,8 @@ https://track.example.com/tracking202/static/gpb.php?subid=[[subid]]&event=upsel
 
 When your account requires it, every postback and pixel carries your postback
 token (under Signed postbacks only, a signature instead): copy it from Setup › Postback / Pixel, or read it with
-`GET /conversions/postback-auth`.
+`GET /conversions/postback-auth`. A [saved postback](27-setup.md#saved-postbacks)'s
+URL carries its own id and token instead.
 
 | Parameter | |
 |---|---|

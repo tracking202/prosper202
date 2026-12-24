@@ -106,7 +106,7 @@ if (!$cvar_sql_row || $notTheListingAccounts || $notThePurLinksAccount) {
 }
 
 // Postback authentication: the click's account's token or signature, before anything is written.
-p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
+p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb', $request);
 // What the request proved is kept with what it records, whatever the account's mode.
 $confirmedBy = p202PostbackConfirmedBy($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
 

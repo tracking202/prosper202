@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackSchema;
 use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\PaymentNotification\Shopify\SettlementSchema;
 
@@ -147,6 +148,55 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
             self::assertNull($row['ingested_at']);
         } finally {
             self::q("DELETE FROM 202_conversion_logs WHERE conv_id=$id");
+        }
+    }
+
+    /** @dataProvider ledgerUpgradeVersions */
+    public function testTheUpgradeMakesSavedPostbacksAsInstalledAndKeepsWhatTheLogHolds(string $version): void
+    {
+        $db = self::requireScratch();
+        $shape = static fn (): array => array_map(
+            static fn (string $table): array => [
+                $db->query("SELECT COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLLATION_NAME, EXTRA
+                    FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$table' ORDER BY ORDINAL_POSITION")->fetch_all(MYSQLI_ASSOC),
+                $db->query("SELECT INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$table' ORDER BY INDEX_NAME, SEQ_IN_INDEX")->fetch_all(MYSQLI_ASSOC),
+            ],
+            ['202_saved_postbacks', '202_inbound_log']
+        );
+        $fresh = $shape();
+        self::assertNotSame([], $fresh[0][0]);
+        self::assertFalse(SavedPostbackSchema::needsRepair($db), 'the installer makes both');
+        self::q('DROP TABLE 202_saved_postbacks');
+        self::q('ALTER TABLE 202_inbound_log DROP COLUMN postback_id');
+        self::assertTrue(SavedPostbackSchema::needsRepair($db));
+        $id = self::insert("INSERT INTO 202_inbound_log SET user_id = 8900872, received_at = 12345, endpoint = 'gpb', method = 'GET',"
+            . " http_status = 200, outcome = 'recorded', accepted = 1, fields = '[]', auth = 'none'");
+        self::version($version);
+        try {
+            [$out, $err] = self::upgrade();
+            self::assertSame('RETURNED true', $out, $err);
+            self::assertStringNotContainsString('Prosper202 upgrade', $err);
+            self::assertSame('1.9.81', self::storedVersion());
+            self::assertSame($fresh, $shape());
+            $row = $db->query("SELECT postback_id, auth FROM 202_inbound_log WHERE inbound_id = $id")->fetch_assoc();
+            self::assertSame(['postback_id' => null, 'auth' => 'none'], $row, 'a request kept before named none');
+            self::q("INSERT INTO 202_saved_postbacks SET user_id = 8900872, public_id = 'aaaaaaaaaaaaaaaaaaaaaaaa', name = 'kept',"
+                . " auth_mode = 'signed', mode_is_own = 1, created_at = 1, updated_at = 1");
+
+            // Half of it missing, and a second run over a whole one.
+            self::q('ALTER TABLE 202_inbound_log DROP COLUMN postback_id');
+            self::assertTrue(SavedPostbackSchema::needsRepair($db));
+            foreach ([1, 2] as $run) {
+                self::version('1.9.81');
+                [$out, $err] = self::upgrade();
+                self::assertSame('RETURNED true', $out, $err);
+                self::assertSame($fresh, $shape(), "run $run");
+            }
+            self::assertSame('signed', $db->query('SELECT auth_mode FROM 202_saved_postbacks WHERE user_id = 8900872')->fetch_row()[0]);
+        } finally {
+            self::q('DELETE FROM 202_inbound_log WHERE user_id = 8900872');
+            self::q('DELETE FROM 202_saved_postbacks WHERE user_id = 8900872');
         }
     }
 

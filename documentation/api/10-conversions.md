@@ -23,6 +23,8 @@ List, inspect, manually create, and delete conversions.
 | `GET` | `/conversions/postback-auth` | The mode, the postback token those URLs carry, the signing secret, and how to sign ([Setup API](27-setup.md#postback-authentication)) |
 | `PUT` | `/conversions/postback-auth` | Choose what postbacks and pixels must carry: `off`, `token` (token or signature) or `signed` (signatures only; unsigned pixels refused) |
 | `POST` | `/conversions/postback-auth/rotate` | Replace the token or the signing secret, the old one working for a grace period |
+| `GET`, `POST`, `PUT`, `DELETE` | `/conversions/postbacks[/{id}]` | Saved postbacks: one per network, each with its own URL id, mode, token and signing secret ([Setup API](27-setup.md#saved-postbacks)) |
+| `POST` | `/conversions/postbacks/{id}/rotate`, `/conversions/postbacks/apply-mode` | Replace one saved postback's token or secret; put the account's mode on the ones not set individually |
 
 Each conversion is answered with `currency`, the currency its
 `click_payout` is in as the conversion recorded it (`null` when none was
@@ -215,6 +217,11 @@ per account.
 | `before` | Only requests older than this `inbound_id`: the previous page's `next_before` |
 | `search` | A subid (click id), conversion id or transaction id, given whole: the row's own, or the one the request carried. For a role that does not manage users it covers only the account's own requests |
 | `click_id` | Only the requests the endpoint found this click for |
+| `postback_id` | Only the requests whose URL named this [saved postback](27-setup.md#saved-postbacks) |
+
+`postback` is the saved postback the request's URL named (`postback_id`,
+`name`, `deleted`): `null` when it named none, and with a `postback_id` of
+`null` when the one named is not the account's.
 
 A row that recorded nothing carries `fix` (what to do, and the page that does
 it) and `can_record`. `POST /conversions/inbound-log/{id}/record` records what
