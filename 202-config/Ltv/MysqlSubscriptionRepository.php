@@ -210,17 +210,10 @@ final class MysqlSubscriptionRepository
             ];
         });
 
-        try {
-            return $write();
-        } catch (\Throwable $e) {
-            if (!Connection::isRetryableLockError($e)) {
-                throw $e;
-            }
-            // Two concurrent FIRST-TIME upserts of the same external_sub_id
-            // can deadlock on the FOR UPDATE gap + insert-intention locks;
-            // the retry sees the winner's committed row and updates it.
-            return $write();
-        }
+        // Concurrent first-time upserts deadlock on the FOR UPDATE gap +
+        // insert-intention locks; one that runs again sees the winner's
+        // committed row and updates it.
+        return Connection::retryLockErrors($write);
     }
 
     /**
@@ -252,7 +245,7 @@ final class MysqlSubscriptionRepository
         $occurredAt = (int) ($payload['occurred_at'] ?? $now);
         $currency = $this->validateCurrency($userId, $payload['currency'] ?? null);
 
-        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
+        $write = function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
             // Lock the subscription row so concurrent renewals serialize.
             $stmt = $this->conn->prepareWrite(
                 'SELECT subscription_id, customer_id, amount, billing_interval, billing_interval_count,
@@ -436,7 +429,12 @@ final class MysqlSubscriptionRepository
                 'status' => $status,
                 'previousStatus' => (string) $sub['status'],
             ];
-        });
+        };
+
+        // The import lookup locks the gap its reference would be in, where
+        // the renewal of another subscription may be inserting: a deadlock
+        // runs again, a lock wait timeout does not (#34).
+        return Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
     }
 
     /**

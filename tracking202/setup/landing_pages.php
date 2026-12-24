@@ -172,6 +172,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	);
 	// The page's split test, refused here too, and saved with the page.
 	$splitTest = \Prosper202\Setup\LandingPageSplitTest::fromForm($_POST, $error);
+	// What the page asks and says to visitors from an AI ad, the same way.
+	$aiStep = \Prosper202\Setup\LandingPageAiStep::fromForm($_POST, $error, $splitTest['status'] === 1);
 
 	$savedId = 0;
 	$saveCampaignId = 0;
@@ -206,9 +208,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$saveTypes,
 				$saveValues,
 				$saveType,
-				$splitTest
+				$splitTest,
+				$aiStep
 			): array {
 				$splitStore = new \Prosper202\Setup\LandingPageSplitTest($saveConn);
+				$aiStepStore = new \Prosper202\Setup\LandingPageAiStep($saveConn);
 				if ($editing) {
 					if ($saveType === 0) {
 						$refusal = \Prosper202\Setup\AdvancedPageMadeSimple::setupPageRefusal(
@@ -223,6 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
 					$saveConn->executeUpdate($stmt);
 					$splitStore->save($saveUserId, (int) $postedPageId, $splitTest);
+					$aiStepStore->save($saveUserId, (int) $postedPageId, $aiStep);
 
 					return [(int) $postedPageId, null];
 				}
@@ -234,6 +239,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$saveConn->bind($public, 'iii', [(int) (random_int(1, 9) . $newId . random_int(1, 9)), $newId, $saveUserId]);
 				$saveConn->executeUpdate($public);
 				$splitStore->save($saveUserId, $newId, $splitTest);
+				$aiStepStore->save($saveUserId, $newId, $aiStep);
 
 				return [$newId, null];
 			};
@@ -475,6 +481,27 @@ if ($posted) {
 		$splitText = \Prosper202\Setup\LandingPageSplitTest::formText($splitLoaded['variants']);
 	}
 }
+// The step for AI ad visitors: as posted (its lines as typed), or the edited or copied page's.
+$aiStepForm = \Prosper202\Setup\LandingPageAiStep::formValues(\Prosper202\Setup\LandingPageAiStep::defaults());
+if ($posted) {
+	foreach ($aiStepForm as $aiStepField => $aiStepDefault) {
+		$aiStepForm[$aiStepField] = is_string($_POST[$aiStepField] ?? null) ? $_POST[$aiStepField] : $aiStepDefault;
+	}
+} elseif ($row !== []) {
+	try {
+		$aiStepLoaded = (new \Prosper202\Setup\LandingPageAiStep(new \Prosper202\Database\Connection($db)))
+			->load((int) $_SESSION['user_id'], (int) ($row['landing_page_id'] ?? 0));
+		if ($aiStepLoaded !== null) {
+			$aiStepForm = \Prosper202\Setup\LandingPageAiStep::formValues($aiStepLoaded);
+		}
+	} catch (\Throwable $aiStepLoadError) {
+		error_log('landing_pages.php: the AI ad step of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $aiStepLoadError->getMessage());
+		$error['ai_step_load'] = 'This page\'s questions and wording for AI ad visitors could not be read, so their fields below show none. Saving the page replaces them with what they hold.';
+	}
+}
+$aiStepFields = array_keys($aiStepForm);
+$aiStepOpen = $aiStepForm['ai_step_status'] === '1' || isset($error['ai_step_load']) || array_intersect_key($error, $aiStepForm) !== [];
 // What the edited page's split test has found so far, from its real clicks
 // (GET /landing-pages/{id}/split-test's answer). Counts show as '?' to a
 // role without campaign data, as the reports show them.
@@ -600,7 +627,7 @@ if (isset($_GET['https']) && (string) $_GET['https'] === '1') {
 	echo p202_flash('info', 'The URL was typed without http:// or https://, so it was saved with https://. If the page is served over plain http, edit it and write http://.');
 }
 if ($error) {
-	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants']);
+	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants', ...$aiStepFields]);
 }
 ?>
 
@@ -810,6 +837,56 @@ if ($error) {
 								<?php } ?>
 								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best.<?php echo $priceHeld ? ' Chances show once the test has run a week and its prices have ' . (int) \Prosper202\Stats\SplitTestAnalysis::MIN_CONVERSIONS . ' buyers each between them.' : ''; ?> To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
 							<?php } ?>
+						</div>
+					</details>
+
+					<details class="p202-disclosure mb-3"<?php echo $aiStepOpen ? ' open' : ''; ?>>
+						<summary>ChatGPT and AI ad visitors <span class="p202-disclosure__hint">a short question, and wording that matches the ad</span></summary>
+						<div class="p202-disclosure__body">
+							<div class="form-text mb-2">Shown only to visitors from a ChatGPT Ads tracker, or from a link that names an AI assistant as a paid source. Everyone else sees your page as it is. OpenAI reports no search terms, so ask what you would have learned from them.</div>
+							<input type="hidden" name="ai_step_status" value="0">
+							<div class="form-check form-switch mb-3">
+								<input class="form-check-input<?php echo p202_setup_invalid($error, 'ai_step_status'); ?>" type="checkbox" role="switch" id="ai_step_status" name="ai_step_status" value="1"<?php echo $aiStepForm['ai_step_status'] === '1' ? ' checked' : ''; ?>>
+								<label class="form-check-label" for="ai_step_status">Show these to AI ad visitors on this page</label>
+							</div>
+							<?php echo p202_setup_feedback($error, 'ai_step_status'); ?>
+							<?php
+							// The first question, then the others closed until one is written.
+							for ($aiStepN = 1; $aiStepN <= \Prosper202\Setup\LandingPageAiStep::MAX_QUESTIONS; $aiStepN++) {
+								$aiStepAsk = 'ai_step_question_' . $aiStepN;
+								$aiStepAnswers = 'ai_step_answers_' . $aiStepN;
+								$aiStepVariable = 'ai_step_variable_' . $aiStepN;
+								if ($aiStepN > 1) {
+									$aiStepShown = $aiStepForm[$aiStepAsk] . $aiStepForm[$aiStepAnswers] !== '' || isset($error[$aiStepAsk]) || isset($error[$aiStepAnswers]) || isset($error[$aiStepVariable]); ?>
+								<details class="p202-disclosure mb-3"<?php echo $aiStepShown ? ' open' : ''; ?>>
+									<summary>Question <?php echo $aiStepN; ?> <span class="p202-disclosure__hint">optional</span></summary>
+									<div class="p202-disclosure__body">
+								<?php } ?>
+							<label class="form-label" for="<?php echo $aiStepAsk; ?>">Question</label>
+							<input type="text" class="form-control<?php echo p202_setup_invalid($error, $aiStepAsk); ?>" id="<?php echo $aiStepAsk; ?>" name="<?php echo $aiStepAsk; ?>" value="<?php echo p202_setup_e($aiStepForm[$aiStepAsk]); ?>" maxlength="<?php echo \Prosper202\Setup\LandingPageAiStep::QUESTION_MAX; ?>"<?php echo $aiStepN === 1 ? ' placeholder="What are you looking for today?"' : ''; ?>>
+							<?php echo p202_setup_feedback($error, $aiStepAsk); ?>
+							<label class="form-label mt-3" for="<?php echo $aiStepAnswers; ?>">Answers</label>
+							<textarea class="form-control<?php echo p202_setup_invalid($error, $aiStepAnswers); ?>" id="<?php echo $aiStepAnswers; ?>" name="<?php echo $aiStepAnswers; ?>" rows="3"<?php echo $aiStepN === 1 ? ' placeholder="Compare prices&#10;Find a gift"' : ''; ?>><?php echo p202_setup_e($aiStepForm[$aiStepAnswers]); ?></textarea>
+							<?php echo p202_setup_feedback($error, $aiStepAnswers); ?>
+							<div class="form-text">One a line, 2 to <?php echo \Prosper202\Setup\LandingPageAiStep::MAX_ANSWERS; ?>, each at most <?php echo \Prosper202\Setup\LandingPageAiStep::ANSWER_MAX; ?> characters.</div>
+							<label class="form-label mt-3" for="<?php echo $aiStepVariable; ?>">Record the answer in</label>
+							<select class="form-select mb-3<?php echo p202_setup_invalid($error, $aiStepVariable); ?>" id="<?php echo $aiStepVariable; ?>" name="<?php echo $aiStepVariable; ?>">
+								<?php echo p202_setup_options(\Prosper202\Setup\LandingPageAiStep::VARIABLES, $aiStepForm[$aiStepVariable]); ?>
+							</select>
+							<?php echo p202_setup_feedback($error, $aiStepVariable); ?>
+								<?php if ($aiStepN > 1) { ?>
+									</div>
+								</details>
+								<?php }
+							} ?>
+							<div class="form-text mb-3">Any report grouped by that variable shows the answers. A visit that already has a value there is not asked.</div>
+							<label class="form-label" for="ai_step_thanks">After the last answer</label>
+							<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ai_step_thanks'); ?>" id="ai_step_thanks" name="ai_step_thanks" value="<?php echo p202_setup_e($aiStepForm['ai_step_thanks']); ?>" maxlength="<?php echo \Prosper202\Setup\LandingPageAiStep::QUESTION_MAX; ?>">
+							<?php echo p202_setup_feedback($error, 'ai_step_thanks'); ?>
+							<label class="form-label mt-3" for="ai_step_themes">Wording by ad theme</label>
+							<textarea class="form-control<?php echo p202_setup_invalid($error, 'ai_step_themes'); ?>" id="ai_step_themes" name="ai_step_themes" rows="4" placeholder="gifts: Gifts that arrive by Friday&#10;gifts.button: See the gifts"><?php echo p202_setup_e($aiStepForm['ai_step_themes']); ?></textarea>
+							<?php echo p202_setup_feedback($error, 'ai_step_themes'); ?>
+							<div class="form-text">One a line: the theme the ad's link names in <code><?php echo \Prosper202\Setup\LandingPageAiStep::THEME_PARAM; ?>=</code>, a colon, and the wording for the element your page marks <code>data-p202-theme-text</code>. For a second element, mark it <code>data-p202-theme-text="button"</code> and write <code>gifts.button:</code>. A theme not listed leaves the page's own wording.</div>
 						</div>
 					</details>
 

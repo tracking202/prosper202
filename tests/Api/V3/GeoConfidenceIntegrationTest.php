@@ -585,8 +585,9 @@ final class GeoConfidenceIntegrationTest extends TestCase
      */
     public function testUnverifiedIncomeSetsNoBreakEvenTarget(): void
     {
-        $day = ['time_from' => (string) (self::$seededAt - 43200), 'time_to' => (string) (self::$seededAt + 43199)];
+        // One instant for every answer, so late_sales.as_of cannot tick between them.
         $now = time() + 60 * 86400;
+        $day = ['time_from' => (string) (self::$seededAt - 43200), 'time_to' => (string) (self::$seededAt + 43199)];
         $verified = $this->geo($day, self::SAME_NAME, $now);
         self::assertTrue($verified['judged']);
         self::assertSame('break_even', $verified['model']['target_basis']);

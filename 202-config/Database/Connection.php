@@ -25,6 +25,9 @@ use Throwable;
  */
 final class Connection
 {
+    /** How often retryLockErrors() runs a transaction that keeps deadlocking. */
+    public const DEADLOCK_TRIES = 6;
+
     /**
      * The connections a transaction() is open on. One handle is wrapped by
      * many Connections, so it is kept per handle, not per wrapper. The value
@@ -212,6 +215,33 @@ final class Connection
     {
         return self::isMysqlError($e, 1213, 'Deadlock found')
             || self::isMysqlError($e, 1205, 'Lock wait timeout');
+    }
+
+    /**
+     * Runs $work, one whole transaction, again when MySQL rolled it back for
+     * a lock: a deadlock up to DEADLOCK_TRIES times in all, since each one
+     * lets one of its transactions through and N at once can take N turns; a
+     * lock wait timeout, which has waited already, once more, or not at all
+     * where $timeoutTries is 1. The pause between keeps the losers from
+     * starting together again.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function retryLockErrors(callable $work, int $timeoutTries = 2): mixed
+    {
+        for ($try = 1;; $try++) {
+            try {
+                return $work();
+            } catch (Throwable $e) {
+                $tries = self::isMysqlError($e, 1213, 'Deadlock found') ? self::DEADLOCK_TRIES : $timeoutTries;
+                if ($try >= $tries || !self::isRetryableLockError($e)) {
+                    throw $e;
+                }
+                usleep(random_int(1_000, 10_000) * $try);
+            }
+        }
     }
 
     /**

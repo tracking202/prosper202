@@ -122,7 +122,7 @@ var searchCompounds = map[[2]string]string{
 	// update, and "up" began update, upload and upgrade.
 	{"set", "up"}: "set up",
 	// "get" alone names the commands that show one record.
-	{"get", "rid"}: "remove",
+	{"get", "rid"}: "delete",
 }
 
 // searchSameWords are a second name the web UI has for a thing the commands
@@ -234,6 +234,178 @@ func plainWords(text string) string {
 	}), " ")
 }
 
+// commandNamed is the command the query names: by its path as written
+// (`attribution journeys` and `attribution journey` are two), or by the path's
+// words in any order, with a synonym for the verb: "remove a goal" is `goal
+// delete`. The group above may go unsaid ("rename a company" for `ltv company
+// update`) when no other group has the thing. "" when it names none.
+func commandNamed(tree commandTree, query string, terms []string) string {
+	written := "p202 " + strings.TrimPrefix(plainWords(query), "p202 ")
+	said := saidWords{plain: map[string]bool{}, plural: map[string]bool{}}
+	for _, t := range terms {
+		if strings.Trim(t, "0123456789") != "" {
+			said.plain[t] = true
+		}
+	}
+	// The pages call `aff-network` a category and `ppc-network` a traffic source.
+	if said.plain["category"] {
+		delete(said.plain, "category")
+		said.plain["aff"], said.plain["network"] = true, true
+	}
+	if trafficSource.MatchString(plainWords(query)) && !said.plain["owner"] { // traffic-source-owners
+		delete(said.plain, "traffic")
+		delete(said.plain, "source")
+		said.plain["ppc"] = true
+		if !said.plain["account"] {
+			said.plain["network"] = true
+		}
+	}
+	more := false
+	for _, w := range strings.Fields(askingFor.ReplaceAllString(plainWords(query), "$1$2")) {
+		if stemWord(w) != w {
+			said.plural[searchTokens(w)[0]] = true
+		}
+		more = more || searchStopwordSet[stemWord(w)] && !fillers[w] || w == "s"
+	}
+	if len(terms) > 0 {
+		said.first = terms[0]
+	}
+	if m := beforeFrom.FindStringSubmatch(plainWords(query)); m != nil {
+		said.from = stemWord(m[1])
+		if said.from == "source" || said.from == "category" {
+			said.from = "network"
+		}
+	}
+	groups := map[string]map[string]bool{}
+	for _, c := range tree.Commands {
+		segments := strings.Fields(c.Path)
+		words := searchTokens(strings.Join(segments[1:], " "))
+		for _, w := range words[:len(words)-1] {
+			if groups[w] == nil {
+				groups[w] = map[string]bool{}
+			}
+			groups[w][segments[1]] = true
+		}
+	}
+	var exact, others []string
+	for _, c := range tree.Commands {
+		if !c.Runnable {
+			continue
+		}
+		if plainWords(c.Path) == written {
+			return c.Path
+		}
+		if more {
+			continue
+		}
+		segments := strings.Fields(c.Path)[1:]
+		switch {
+		case said.all(segments, false):
+			exact = append(exact, c.Path)
+		case said.all(segments, true):
+			others = append(others, c.Path)
+		case ofOneGroup(segments[1:], groups) && said.all(segments[1:], true):
+			others = append(others, c.Path)
+		}
+	}
+	for _, commands := range [][]string{exact, others} {
+		if len(commands) > 0 {
+			if len(commands) == 1 {
+				return commands[0]
+			}
+			break
+		}
+	}
+	return ""
+}
+
+// fillers say no more than the command's words beside them do. The rest do:
+// "delete a campaign and its goal", "users by role", "a campaign's goals" and
+// "did my campaign change" name no command.
+var fillers = termSetOf([]string{"a", "an", "the", "my", "our", "all", "every", "each", "some", "me", "us", "please", "to", "from", "on", "p202"})
+
+// askingFor is what says nothing more: how a request opens, the "of" of "get
+// rid of", and the "and" of "campaigns 41 and 42".
+var askingFor = regexp.MustCompile(`( \d+) and\b|(\brid) of\b|^(?:(?:please|let s|help me|how to|how (?:do|can) (?:i|we)|(?:can|could|would|will) you|(?:i|we) (?:want|need|would like) to) )+`)
+
+var trafficSource = regexp.MustCompile(`\btraffic sources?\b`)
+
+// beforeFrom is the thing taken from another: "delete a rule from a rotator".
+var beforeFrom = regexp.MustCompile(`([a-z]+)(?: \d+)* from\b`)
+
+// ofOneGroup reports whether the segments below a group say what they act on,
+// and in no other group's words: "show postbacks" can be `app postbacks list`
+// or a conversion's, "delete a list" and "run a sync" say too little.
+func ofOneGroup(segments []string, groups map[string]map[string]bool) bool {
+	words := searchTokens(strings.Join(segments, " "))
+	if len(words) < 2 {
+		return false
+	}
+	things := words[:len(words)-1]
+	if endsInPlural(segments) { // set-rules
+		things = words[1:]
+	}
+	return slices.ContainsFunc(things, func(w string) bool { return len(groups[w]) <= 1 })
+}
+
+func endsInPlural(segments []string) bool {
+	last := segments[len(segments)-1]
+	ending := last[strings.LastIndexByte(last, '-')+1:]
+	return stemWord(ending) != ending
+}
+
+// saidWords are a query's words, those of them said as a plural, the first, and
+// the one before "from".
+type saidWords struct {
+	plain, plural map[string]bool
+	first, from   string
+}
+
+// all reports whether the words said are those of the path's segments and no
+// others; with synonyms, another word for the last, a verb: "show" lists
+// several and gets one. A verb is not said as a plural ("campaign changes"),
+// and a plural that ends the path is: `conversion uploads` uploads nothing.
+func (said saidWords) all(segments []string, synonyms bool) bool {
+	words := searchTokens(strings.Join(segments, " "))
+	if len(words) < 2 || len(words) != len(said.plain) {
+		return false
+	}
+	verb := words[len(words)-1]
+	if verb == "delete" && said.from != "" && said.from != words[len(words)-2] {
+		return false // `rotator rule-delete` deletes a rule from a rotator, not the reverse
+	}
+	for _, w := range words[:len(words)-1] {
+		if !said.plain[w] {
+			return false
+		}
+	}
+	if said.plain[verb] {
+		return said.plural[verb] == endsInPlural(segments) && (verb != "show" && verb != "get" || !said.several() || slices.ContainsFunc(segments, func(s string) bool { return endsInPlural([]string{s}) }))
+	}
+	if !synonyms {
+		return false
+	}
+	shows := said.plain["show"] || said.plain["get"] || said.plain["view"] || said.plain["display"]
+	switch {
+	case verb == "list":
+		return said.several() && shows
+	case verb == "get":
+		return !said.several() && shows
+	case verb == "create" && said.several() && said.plain["new"]:
+		return false // "new conversions" are ones there are
+	case verb == "update" && said.plain["rename"]:
+		return true
+	case verb == "create" || verb == "add" || verb == "update" || removalNames[verb]:
+		return slices.ContainsFunc(searchSynonyms[verb], func(s string) bool {
+			// "Set a goal" may be a new one, and "campaign changes" is a noun.
+			return s != "set" && said.first == s && (removalNames[verb] || !said.plural[s])
+		})
+	}
+	return false
+}
+
+func (said saidWords) several() bool { return len(said.plural) > 0 }
+
 // creatable is something a create command makes, as its words.
 type creatable struct {
 	words   []string
@@ -288,12 +460,15 @@ var (
 	makeVerbs       = termSetOf([]string{"make", "build"})
 	needVerbs       = termSetOf([]string{"need", "want"})
 	askers          = termSetOf([]string{"i", "we", "please"})
-	leadIns         = termSetOf([]string{"let", "help", "now", "also", "s", "d", "ll", "re", "ve"})
+	leadIns         = termSetOf([]string{"let", "help", "now", "also", "s", "ll"})
 	indefiniteWords = termSetOf([]string{"a", "an", "another", "new", "two", "three", "several", "more", "one"})
 	// thingEnds may follow the thing asked for. A noun may not: "I need a
 	// campaign report" asks for no campaign.
-	thingEnds = termSetOf([]string{"for", "with", "that", "which", "where", "whose", "to", "so", "and", "called", "named",
-		"on", "in", "at", "using", "from", "by", "please"})
+	thingEnds = termSetOf([]string{"for", "with", "without", "that", "which", "where", "whose", "to", "so", "and", "called", "named",
+		"on", "in", "at", "using", "please", "today", "now", "when", "before"})
+	// "I want a goal to pay 5 dollars", "a campaign by name" and "a campaign and
+	// its clicks" are about one there is.
+	ofOneThereIs = termSetOf([]string{"to", "and", "in", "on", "at"})
 	sentenceEnds = regexp.MustCompile(`[.!?]\s+\S`)
 	// into, after "add a landing page", puts one there is somewhere.
 	into = termSetOf([]string{"to", "in", "on"})
@@ -334,7 +509,7 @@ func newThingAsked(words []string, things []creatable) (string, []string) {
 		}
 		rest := withoutLeading(tokens[verb+1:], termSetOf([]string{"me", "us"}))
 		named := withoutLeading(rest, indefiniteWords)
-		if needs && len(named) == len(rest) {
+		if needs && (len(named) == len(rest) || slices.ContainsFunc(rest, asksToRemove)) {
 			continue
 		}
 		several := func(thing creatable) bool {
@@ -347,6 +522,7 @@ func newThingAsked(words []string, things []creatable) (string, []string) {
 			for skip := 0; skip <= 1 && skip+len(thing.words) <= len(named); skip++ {
 				after := named[skip+len(thing.words):]
 				if !slices.Equal(named[skip:skip+len(thing.words)], thing.words) || (len(after) > 0 && !thingEnds[after[0]]) ||
+					(needs && len(after) > 0 && ofOneThereIs[after[0]]) ||
 					(tokens[verb] == "add" && len(after) > 0 && into[after[0]]) ||
 					(tokens[verb] == "new" && several(thing)) {
 					continue
@@ -400,6 +576,10 @@ type searchAnswer struct {
 	// doubt is why the first result is no confident answer although it
 	// matches the query's words.
 	doubt string
+	// elsewhere is the web UI's name for a thing (searchSameWords) that the
+	// query says and the first result's name does not: "make landing page 5 the
+	// default for redirector 9" is all in `report breakdown`'s flags.
+	elsewhere string
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
@@ -427,18 +607,19 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		answer.notInCLI = fused[0].notInCLI
 		return answer
 	}
-	// A command's own name is that command, whatever else has the same words
-	// (`attribution journeys` and `attribution journey` are two).
-	commandNamed := func(key string) bool {
-		return plainWords(key) == "p202 "+strings.TrimPrefix(plainWords(answer.Query), "p202 ")
-	}
-	if i := slices.IndexFunc(fused, func(f fusedCommand) bool { return f.cmd != nil && commandNamed(f.key) }); i > 0 {
-		fused = withFirst(fused, fused[i].key, nil, len(terms))
+	// A command's own name is that command, whatever else has the same words.
+	named := commandNamed(tree, strings.Join(read, " "), terms)
+	if named != "" {
+		fused = withFirst(fused, named, slices.Concat(byBM25F, bySummed), len(terms))
 	}
 	// So is the command that makes the new thing asked for, whatever the rest of
 	// the query says about it.
-	if creates != "" && len(fused) > 0 && !commandNamed(fused[0].key) {
+	if creates != "" && named == "" {
 		fused = withFirst(fused, creates, slices.Concat(byBM25F, bySummed), len(terms))
+	}
+	if named == "" && len(fused) > 1 && fused[0].cmd != nil && fused[1].cmd != nil &&
+		renamesAnother(fused[0].cmd, answer.Query, terms) && !renamesAnother(fused[1].cmd, answer.Query, terms) {
+		fused[0], fused[1] = fused[1], fused[0]
 	}
 	for _, f := range fused {
 		if f.notInCLI != nil || f.cmd == nil {
@@ -459,17 +640,33 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	if len(answer.Results) > 0 {
 		first := answer.Results[0].Command
 		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
-		answer.named = first == creates || commandNamed(first) || namesAGroupExactly(docs[first], termSetOf(terms))
+		answer.named = first == creates || first == named || namesAGroupExactly(docs[first], termSetOf(terms))
 		switch {
+		case replacesAll(first, answer.Query):
+			answer.doubt = "the first replaces every one there is"
+		case strings.HasSuffix(first, "update") && slices.Contains(strings.Fields(plainWords(answer.Query)), "changes"):
+			answer.doubt = "the query asks what changed, and the first changes something"
 		case answer.named:
+		case removesSomething(first) && len(terms) == 1 && isRemovalWord(terms[0]):
+			answer.doubt = "the query does not say what to remove"
 		case removesSomething(first) && !asksFor(docs[first].cmd, words):
 			answer.doubt = "the first removes something, which the query does not ask for"
-		case opensWithARemoval(answer.Query) && removesNothing(docs[first].cmd):
+		case removesSomething(first) && !namesWhatItRemoves(docs[first].cmd, terms):
+			answer.doubt = "the first does not say it removes that"
+		case wantsARemoval(answer.Query) && removesNothing(docs[first].cmd):
 			answer.doubt = "the query asks to remove something, which the first does not"
-		case renamesAnother(docs[first], termSetOf(terms)):
+		case undoesAnother(docs[first].cmd, termSetOf(terms)):
+			answer.doubt = "the first undoes something else"
+		case renamesAnother(docs[first].cmd, answer.Query, terms):
 			answer.doubt = "the first renames something else"
 		}
-		answer.GoodMatch = answer.Results[0].Coverage >= confidentCoverage && answer.doubt == ""
+		for said, thing := range searchSameWords {
+			if !answer.named && slices.ContainsFunc(strings.Fields(plainWords(answer.Query)), func(w string) bool { return stemWord(w) == said }) &&
+				!slices.Contains(searchTokens(first), thing) {
+				answer.elsewhere = said
+			}
+		}
+		answer.GoodMatch = first == named || answer.Results[0].Coverage >= confidentCoverage && answer.doubt == ""
 	}
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
@@ -485,11 +682,11 @@ var (
 	// something away.
 	removalNames = termSetOf([]string{"delete", "remove", "erase", "revoke", "discard", "clear", "archive", "reset", "merge", "undo"})
 	// removalStems are how a query asks for any removal ("delete", "deleting").
-	removalStems = []string{"delet", "remov", "eras", "revok", "discard", "clear", "archiv", "drop", "purg", "wip", "forget", "cancel"}
+	removalStems = []string{"delet", "remov", "eras", "revok", "discard", "clear", "archiv", "drop", "purg", "wip", "forget", "cancel", "clean"}
 	// notRemovalVerbs open a removal's help or phrases and ask for none.
 	notRemovalVerbs = termSetOf([]string{"preview", "schedule"})
 	// refusals turn a removal word into the opposite ("do not delete").
-	refusals = termSetOf([]string{"not", "don", "dont", "never", "without", "avoid", "prevent", "restore", "recover"})
+	refusals = termSetOf([]string{"cannot", "cant", "not", "t", "dont", "never", "without", "avoid", "prevent", "restore", "recover"})
 )
 
 // removesSomething reads the last word of a command's path. A removal's help
@@ -518,15 +715,26 @@ func withFirst(fused []fusedCommand, key string, ranked []rankedCommand, terms i
 	return fused
 }
 
-// opensWithARemoval reports whether the first word of text that carries a
-// meaning asks for a removal.
-func opensWithARemoval(text string) bool {
+// wantsARemoval reports whether the first word of text that carries a meaning
+// asks for a removal ("drop a pixel" does not), or something is wanted removed.
+func wantsARemoval(text string) bool {
 	words := meaningfulTokens(text)
-	return len(words) > 0 && isRemovalWord(words[0])
+	return len(words) > 0 && isRemovalWord(words[0]) && (words[0] != "drop" || slices.Contains(searchTokens(text), "from")) || wantsItRemoved(searchTokens(text))
+}
+
+// wantsItRemoved reads "I need a goal deleted".
+func wantsItRemoved(tokens []string) bool {
+	i := slices.IndexFunc(tokens, func(t string) bool { return !askers[t] })
+	return i >= 0 && needVerbs[tokens[i]] && slices.ContainsFunc(tokens[i:], asksToRemove)
 }
 
 func isRemovalWord(t string) bool {
-	return !strings.HasSuffix(t, "ed") && slices.ContainsFunc(removalStems, func(stem string) bool { return strings.HasPrefix(t, stem) })
+	return !strings.HasSuffix(t, "ed") && asksToRemove(t)
+}
+
+// asksToRemove takes "deleted" too: "I need a goal deleted".
+func asksToRemove(t string) bool {
+	return slices.ContainsFunc(removalStems, func(stem string) bool { return strings.HasPrefix(t, stem) })
 }
 
 // removesNothing reports whether neither the command's name nor its help nor a
@@ -539,6 +747,10 @@ func removesNothing(c *commandInfo) bool {
 	return !removesSomething(c.Path) && !slices.ContainsFunc(searchTokens(text), isRemovalWord)
 }
 
+// questionWords open a question, which asks for no removal: "should i delete a
+// campaign".
+var questionWords = termSetOf([]string{"did", "do", "does", "is", "are", "was", "were", "has", "have", "should", "what", "which", "why", "when", "who"})
+
 // asksFor reports whether the query's words, as typed, ask for this removal:
 // with a word for any removal, or with the verb the command's own name, help
 // or phrases open with ("stop a campaign paying for a goal", "clean up my test
@@ -546,7 +758,12 @@ func removesNothing(c *commandInfo) bool {
 func asksFor(removal *commandInfo, words []string) bool {
 	verbs := map[string]bool{}
 	for _, t := range lastPathWords(removal.Path) {
-		verbs[t] = removalNames[t]
+		if removalNames[t] {
+			verbs[t] = true
+			for _, s := range searchSynonyms[t] {
+				verbs[s] = true
+			}
+		}
 	}
 	openings := []string{removal.Short}
 	for _, task := range removal.Tasks {
@@ -557,8 +774,13 @@ func asksFor(removal *commandInfo, words []string) bool {
 			verbs[first[0]] = true
 		}
 	}
-	asked := false
-	for _, t := range searchTokens(strings.Join(words, " ")) {
+	tokens := searchTokens(strings.Join(words, " "))
+	if first, _, _ := strings.Cut(plainWords(strings.Join(words, " ")), " "); questionWords[first] {
+		return false // "should i delete a campaign"
+	}
+	verbs["roll"] = verbs["rollback"] // "roll back an upload"
+	asked := wantsItRemoved(tokens)
+	for _, t := range tokens {
 		if refusals[t] {
 			return false
 		}
@@ -567,20 +789,59 @@ func asksFor(removal *commandInfo, words []string) bool {
 	return asked
 }
 
-// renamesAnother reports whether the query renames something the command does
-// not say it renames: "rename a site" matched `maxx experiment update` in
-// full, by its --site. The last word of a phrase is the thing: "rename a rule"
-// is "rename a rotator rule". So is the last word of a rename command's name.
-func renamesAnother(d *rankDoc, terms map[string]bool) bool {
-	if !terms["rename"] {
-		return false
+// namesWhatItRemoves reports whether the command's name, help or tasks have a
+// word of what the query wants removed: "delete a run" matched `click delete` by
+// its --dry-run.
+func namesWhatItRemoves(c *commandInfo, terms []string) bool {
+	text := c.Path + " " + c.Short
+	for _, task := range c.Tasks {
+		text += " " + strings.Join(task.Phrases, " ")
 	}
-	if own := lastPathWords(d.cmd.Path); own[0] == "rename" && terms[own[len(own)-1]] {
-		return false
-	}
-	return !slices.ContainsFunc(d.groups, func(g searchGroup) bool {
-		return slices.Contains(g.tokens, "rename") && terms[g.tokens[len(g.tokens)-1]]
+	has := termSetOf(meaningfulTokens(text))
+	return !slices.ContainsFunc(terms, func(t string) bool {
+		return !has[t] && !asksToRemove(t) && t != "roll" && t != "back" && strings.Trim(t, "0123456789") != "" && !slices.ContainsFunc(searchSynonyms[t], func(s string) bool { return has[s] })
 	})
+}
+
+// replacesAll reports whether the command sets a whole list and the query says
+// one: "add one more rule to a rotator" is not `rotator set-rules`.
+func replacesAll(path, query string) bool {
+	last := lastPathWords(path)
+	one := last[len(last)-1]
+	rest := strings.ReplaceAll(plainWords(query), one+" order", "") // "rule order" is that of them all
+	return last[0] == "set" && endsInPlural(strings.Fields(path)) && slices.Contains(strings.Fields(rest), one)
+}
+
+// undoesAnother reports whether the command says what it undoes and the query
+// does not: "roll back a delete" is not `conversion undo-upload`.
+func undoesAnother(c *commandInfo, terms map[string]bool) bool {
+	last := lastPathWords(c.Path)
+	if last[0] != "undo" || len(last) < 2 || terms[last[1]] {
+		return false
+	}
+	return !slices.ContainsFunc(c.Tasks, func(task taskInfo) bool {
+		return slices.ContainsFunc(task.Phrases, func(phrase string) bool {
+			words := searchTokens(phrase)
+			return words[0] == "undo" && terms[words[len(words)-1]]
+		})
+	})
+}
+
+// renamesAnother reports whether the query renames something and the command
+// neither renames nor updates what the query names: "rename a key" matched
+// `user update` in full.
+func renamesAnother(c *commandInfo, query string, terms []string) bool {
+	path := searchTokens(c.Path)
+	if !slices.Contains(terms, "rename") || slices.Contains(path, "rename") {
+		return false
+	}
+	last := len(path) - 1
+	if path[last] != "update" {
+		return true
+	}
+	thing := path[last-1]
+	return !slices.Contains(terms, thing) &&
+		(thing != "network" || !slices.Contains(path, "ppc") || !trafficSource.MatchString(plainWords(query)))
 }
 
 // weakness is why the first result is not a confident answer.
@@ -622,6 +883,8 @@ func quietRefusal(a searchAnswer) string {
 		return a.weakness()
 	case len(a.UnknownTerms) > 0:
 		return "no command mentions " + strings.Join(a.UnknownTerms, ", ")
+	case a.elsewhere != "":
+		return "the first is no " + a.elsewhere + " command"
 	case !a.named && a.lead < quietLead:
 		return "the first two results are too close to call"
 	}
@@ -705,22 +968,25 @@ var searchCmd = &cobra.Command{
 		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url,\n" +
 		"create/add/new/set up, delete/remove/get rid), the web UI's own names (redirector\n" +
 		"for rotator), inflected forms (imported, charged) and split words (real time,\n" +
-		"real-time) match. Asking for a new thing (\"create a\", \"make a\", \"I need a\")\n" +
-		"puts the command that makes it first.\n" +
+		"real-time) match. Asking for a new thing by its name (\"create a campaign for\n" +
+		"push traffic\", \"I need a goal\") puts first the one command ending in create\n" +
+		"that makes it; a tracker has two.\n" +
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +
 		"good_match says whether the first is a confident answer (it matched at least three\n" +
-		"quarters of your words, deletes or removes something only when your words have\n" +
-		"one asking for that, and removes or renames what you asked to); a table and the\n" +
-		"JSON's hint say why when it is not. A command's own name finds it first. --quiet\n" +
-		"prints that first command alone, and asks more before it does, so a script never\n" +
-		"runs a guess: a confident answer, every word one a command has, and a first\n" +
-		"result scoring at least 1.25 times the next command (unless your words are a\n" +
-		"page's or a task's own name). Otherwise it exits 1 with the candidates in its\n" +
-		"hint. Without --quiet it fails (exit 1) only when nothing matches, or when the\n" +
-		"words name a web UI page no command does, and then it says where that is done\n" +
-		"instead.\n\n" +
+		"quarters of your words, removes something only when one of your words asks for\n" +
+		"that and it names what goes, and renames or undoes nothing else than you said);\n" +
+		"a table and the hint say why when it is not. A command's own words, and nothing\n" +
+		"more, are that command in any order (\"remove a goal\" is goal delete).\n" +
+		"--quiet prints that first command alone, and asks more before it does, so a\n" +
+		"script never runs a guess: a confident answer, every word one a command has,\n" +
+		"and a first result scoring at least 1.25 times the next command (unless your\n" +
+		"words are a page's, a task's or a command's own, or ask for a new thing).\n" +
+		"Otherwise it exits 1 with the candidates in its hint. Without --quiet it fails\n" +
+		"(exit 1) only when nothing matches, or when the words name a web UI page no\n" +
+		"command does, and then it says where that is done instead.\n" +
+		"\n" +
 		"Search matches words, not meaning: on 36 tasks as an agent phrased them, written\n" +
 		"before this version was measured, the first result was right for 27 and the first\n" +
 		"five held the right command for 34. A model reading `p202 commands --brief` chose\n" +

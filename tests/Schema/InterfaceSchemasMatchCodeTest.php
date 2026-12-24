@@ -15,6 +15,7 @@ use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\ServerStateStore;
 use Prosper202\Alerts\Alert;
 use Prosper202\Alerts\AlertNotifier;
+use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Click\ClickRef;
 use Prosper202\Click\PublicClickId;
 use Prosper202\Ltv\MysqlWebhookRepository;
@@ -428,7 +429,7 @@ final class InterfaceSchemasMatchCodeTest extends TestCase
     {
         self::assertAnswers('webhook-event', MysqlWebhookRepository::envelope(
             $alert->kind->value,
-            $alert->payload() + ['url' => null],
+            $alert->payload() + ['url' => null, 'incident' => MysqlAlertStore::incidentId($alert) . ':' . $alert->incidentKey],
             1798020000,
             StandardWebhook::newMessageId()
         ));

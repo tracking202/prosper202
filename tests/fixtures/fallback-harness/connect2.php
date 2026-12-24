@@ -94,6 +94,7 @@ register_shutdown_function(static function () use ($p202Harness): void {
     $result = [
         'reads' => $memcache->reads, 'writes' => (object) $memcache->writes,
         'status' => http_response_code(), 'url' => $GLOBALS['new_url'] ?? null,
+        'forgot' => $GLOBALS['p202HarnessForgot'] ?? [],
     ];
     file_put_contents($p202Harness['out'], json_encode($result));
 });

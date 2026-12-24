@@ -42,6 +42,7 @@ record links only to the caller's own records
 | Get LP Code › Check my page, and each page's code check on Landing Pages | `POST /landing-pages/{id}/check` | `p202 landing-page check <id>` | ✅ |
 | Get Links | `POST /trackers`, `GET /trackers/{id}/url` (`t202kw`, `c1`–`c4`, `utm_*`, the source's custom variables) | `p202 tracker create`, `tracker create-with-url`, `tracker get-url`, `tracker bulk-urls` | ✅ |
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |
+| Postback/Pixel: Saved postbacks | `/conversions/postbacks[/{id}[/readiness\|/rotate]\|/apply-mode]`, `GET /conversions/postback-code?postback_id=` | `p202 conversion saved-postback list/get/create/update/delete/rotate/readiness/apply-mode`, `p202 conversion postback-url --postback-id` | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
 | Offline Conversions: the download | `GET /conversions/offline-export`, `GET /conversions/offline-export/summary` | `p202 conversion offline-export` (`--summary`) | ◐ the conversion names and the fetch URLs are set on the page only: a URL's key is shown once, there |
@@ -114,7 +115,8 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
 | Settings: ISP lookup | `/system/isp-lookup` | `p202 system isp-lookup show/enable/disable` | ✅ |
 | Settings: traffic sources in another user's account (the notice and its panel) | `/system/traffic-source-owners`, `/system/traffic-source-owners/repair`, `/system/traffic-source-owners/split` | `p202 system traffic-source-owners show/repair/split` | ✅ |
-| Settings: AutoCron, "update available" | — | — | — hosted service |
+| Settings: AutoCron | `/system/autocron` | `p202 system autocron show/enable/disable` | ✅ |
+| Settings: "update available" | — | — | — hosted service |
 | 3rd Party API Integrations: JVZoo's affiliate server-to-server postback URL | `GET /conversions/postback-code?amount={affiliate_amount}&subid={tid}` | `p202 conversion postback-url --amount '{affiliate_amount}' --subid '{tid}'` | ◐ add `&txid={transaction_id}&status={transaction_type}` to it by hand; the page's URL has them |
 | 3rd Party API Integrations: secrets (IPQS, ClickBank, JVZoo, Zaxaa, Slack, PayKickstart's IPN keys) | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
 | 3rd Party API Integrations: the URLs to paste into each network | `/system/integrations` | `p202 system integrations` | ✅ |

@@ -70,17 +70,19 @@ web UI page that does the same ("Spy") and the words people use for it ("realtim
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
 undo/revert, link/url, create/add/new/set up, delete/remove/get rid), the web UI's
-"redirector" reads as `rotator`, a query that asks for a new thing ("create a", "make a", "I need
-a") gets the command that makes it first, and "per"/"by" ask for a breakdown. Misspellings are not
+"redirector" reads as `rotator`, a command's own words and nothing more
+find it, in any order or opening with another word for the verb ("remove a goal" is `goal delete`),
+one sentence that asks for a new thing by its name, alone or with "for", "with" or "that" next
+("create a campaign for ...", "I need a goal"), finds the one command ending in `create` that makes it (a tracker has two), and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
 JSON: it matched under three quarters of your words, it deletes something your words do not
-ask to delete, or it removes or renames something else than you asked); `--quiet` prints the first path
+ask to delete, or it removes, renames, replaces or undoes something else than you asked); `--quiet` prints the first path
 alone, and only for a confident match with no unknown word whose first result scores at
-least 1.25 times the next (or whose words are a page's or a task's own name); otherwise it
+least 1.25 times the next (or whose words are a page's, a task's or a command's own, or ask for a new thing); otherwise it
 exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
@@ -873,6 +875,26 @@ start at `off`, later ones at `token`. `rotate` replaces the token (the
 default) or the signing secret; the old one keeps working for
 `--grace-hours` (0 stops it at once). `conversion simulate` sends the token
 with its postback, or signs it when the account accepts only signed ones.
+
+### Saved postbacks: one per network
+
+```bash
+p202 conversion saved-postback create --name "MaxBounty"
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}' --amount '{payout}'
+p202 conversion saved-postback rotate 3 --grace-hours 0
+p202 conversion saved-postback apply-mode --dry-run
+```
+
+A saved postback has an id its URLs carry (`p202_postback`) and its own mode,
+token and signing secret, so one network's can be required, replaced or
+stopped without touching the others. A request naming one is checked against
+that one alone, and a deleted or unknown id is refused. Without `--mode` a new
+one takes the account's mode; `--mode account` makes one take it again.
+`apply-mode` puts the account's mode on every one not set individually and
+lists the ones it leaves alone; name those with `--override-ids` to change
+them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
+`conversion inbound-log --postback-id 3` lists the requests that named it. See
+the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
 ### Inbound log: postbacks, pixels and payment notifications received
 
@@ -2140,7 +2162,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `autocron …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 
@@ -2178,7 +2200,18 @@ p202 system retention delete-before --date 2026-01-01             # previews, th
 p202 system isp-lookup show         # on/off, and whether the MaxMind ISP database is in place
 p202 system isp-lookup enable       # refused while GeoIP2-ISP.mmdb / GeoIPISP.dat is missing
 p202 system isp-lookup disable
+
+p202 system autocron show           # on/off, and when a cron job or AutoCron last ran the cron
+p202 system autocron enable         # left off when a cron job ran here in the last five minutes
+p202 system autocron enable --no-own-cron-job   # that run was not your own cron job's: turn it on
+p202 system autocron disable
 ```
+
+The AutoCron switch asks the hosted AutoCron service first and saves the
+setting here only once the service has taken the change. A refusal names which
+of the two stopped it and what to do next; when the service switched and the
+setting could not be saved, it says so, and running the command again puts the
+two back in line.
 
 Retention applies to every account's clicks on the install (the cron job
 reads it from user 1's preferences). `delete-before` deletes nothing itself:
@@ -2190,8 +2223,8 @@ always previews first (counts per table) and asks before scheduling;
 `--force` skips the question, never the preview, and the write carries the
 cutoff time the preview named, so it never schedules a different cutoff than
 was shown. None of these writes can be staged: `--staged` is refused before any
-request. AutoCron and "update available" are not here: the page reaches a
-remote Prosper202 service for both.
+request. "update available" is not here: the page asks a remote Prosper202
+service for it.
 
 `retention set --days N` makes the cron job delete every click recorded
 before midnight that began the day N days ago (server time), from every
