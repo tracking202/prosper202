@@ -3,10 +3,9 @@ declare(strict_types=1);
 //include mysql settings
 include_once(__DIR__ . '/connect.php');
 
-// Initialize variables
-$version_error = [];
-$memcacheInstalled = (extension_loaded('memcache') || extension_loaded('memcached'));
-$db = $db ?? null;
+use Prosper202\Click\TrackingBaseUrl;
+use Prosper202\Setup\Preflight;
+use Prosper202\Setup\PreflightProbe;
 
 //check to see if this is already installed, if so don't do anything
 if (is_installed() == true) {
@@ -14,67 +13,40 @@ if (is_installed() == true) {
 			  <small>You appear to have already installed Prosper202. To reinstall please clear your old database tables first. <a href='/202-login.php'>Login Now</a></small>");
 }
 
-    // Database floors: database_version_check() in version.php
-	$dbCheck = database_version_check($db ? (string) $db->server_info : '');
-	$mysqlversion = $dbCheck['version'];
-	$dbwording = $dbCheck['product'] . ' >= ' . $dbCheck['floor'];
-	if ($dbCheck['error'] !== null) {
-	    $version_error['mysqlversion'] = $dbCheck['error'];
-	}
+$db = $db ?? null;
+$report = (new Preflight(
+    new PreflightProbe(dirname(__DIR__), $db instanceof mysqli ? $db : null),
+    TrackingBaseUrl::requestOrigin($_SERVER) . rtrim(get_absolute_url(), '/')
+))->report();
+$stopped = Preflight::stopsInstall($report['checks']);
+$notRun = count(array_filter($report['checks'], static fn (array $check): bool => $check['status'] === Preflight::NOT_RUN));
 
-	$html['mysqlversion'] = htmlentities((string) $mysqlversion, ENT_QUOTES, 'UTF-8');
-
-        if (!php_version_supported()) {
-                $version_error['phpversion'] = 'Prosper202 requires PHP ' . PROSPER202_MIN_PHP_VERSION . ', or newer.';
-        }
-
-
-	if (!function_exists('curl_version')) { 
-		$version_error['curl'] = 'Prosper202 requires CURL to be installed.';
-	}  
-	
-	if (!function_exists('xml_parser_create')) {
-		$version_error['xml_parser_create'] = 'Prosper202 requires xml_parser_create() function to be installed.';
-	}
-
-	// Check if partitioning is supported by querying INFORMATION_SCHEMA.PARTITIONS
-	// Whether the table can be read at all (a COUNT answers one row whatever
-	// it counts), asked of this database's tables: unscoped, MySQL lists every
-	// table's partitions on the server, seconds on a host with many databases.
-	$sql = "SELECT COUNT(*) as partition_support FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()";
-    // null: not known (no database, or the check failed and is logged).
-    $partition_support = null;
-    if ($db) {
-        $result = $db->query($sql);
-        if ($result === false) {
-            p202LogFailedQuery($db, $sql, ['file' => __FILE__, 'line' => __LINE__]);
-        } else {
-            $partition_support = $result->num_rows > 0 ? 1 : 0;
-        }
-    }
- 
 $partners_data = getData('https://my.tracking202.com/api/v2/hostings');
 $partners = $partners_data ? json_decode((string) $partners_data, true) : null;
-$tone = static fn (bool $ok, string $whenNot = 'bad'): string => $ok ? 'good' : $whenNot;
 
 info_top(['title' => 'Server check - Prosper202 ClickServer', 'wide' => true]);
-if ($version_error) {
+if ($stopped) {
 	echo p202_standalone_card('This server does not meet the requirements', 'Prosper202 cannot be installed here until the items marked below are fixed. An Official Hosting Partner runs it without changes.');
+} elseif ($report['verdict'] !== Preflight::READY) {
+    echo p202_standalone_card(
+        'Prosper202 can be installed here',
+        'Step 1 of 3: this server meets the requirements, but '
+            . ($report['verdict'] === Preflight::NOT_READY ? 'an item marked below needs fixing before you send traffic'
+                : 'a check this install needs could not run') . '. Next, your license key.'
+    );
 } else {
 	echo p202_standalone_card('Your server is ready', 'Step 1 of 3: Prosper202 checked what it needs from this server. Next, your license key.');
 }
-echo p202_standalone_requirements([
-    ['PHP >= ' . PROSPER202_MIN_PHP_VERSION, phpversion(), $tone(!isset($version_error['phpversion']))],
-    [$dbwording, $mysqlversion, $tone(!isset($version_error['mysqlversion']))],
-    ['CURL', isset($version_error['curl']) ? $version_error['curl'] : 'Installed', $tone(!isset($version_error['curl']))],
-    ['xml_parser_create()', isset($version_error['xml_parser_create']) ? $version_error['xml_parser_create'] : 'Installed', $tone(!isset($version_error['xml_parser_create']))],
-    ['MySQL partitioning', $partition_support === null ? 'Could not be checked' : ($partition_support === 0 ? 'Disabled' : 'Enabled'), $tone($partition_support === 1, 'neutral'), 'Recommended for better performance with large datasets'],
-    ['PHP Memcache or Memcached', $memcacheInstalled ? 'Installed' : 'Missing', $tone($memcacheInstalled, 'warn'), 'Recommended for BlazerCache'],
-    ['PHP ZipArchive', class_exists('ZipArchive') ? 'Available' : 'Not available', $tone(class_exists('ZipArchive'), 'neutral'), 'Required for the 1-Click Upgrade feature'],
-    ['PHP sodium', function_exists('sodium_crypto_sign_verify_detached') ? 'Available' : 'Not available', $tone(function_exists('sodium_crypto_sign_verify_detached'), 'neutral'), 'Required for the 1-Click Upgrade feature (checks the release signature)'],
-    ['PHP OpenSSL', extension_loaded('openssl') ? 'Installed' : 'Missing', $tone(extension_loaded('openssl'), 'warn'), 'Required for Enhanced Account Security and ClickBank sales notifications'],
-]);
-if (!$version_error) { ?>
+if ($notRun > 0) {
+	echo '<p class="small text-secondary">' . $notRun . ($notRun === 1 ? ' check' : ' checks')
+		. ' could not run from this page; each says why. <code>bin/p202-preflight</code> on the server runs them all.</p>';
+}
+$tones = [Preflight::PASS => 'good', Preflight::WARN => 'warn', Preflight::FAIL => 'bad', Preflight::NOT_RUN => 'neutral'];
+echo p202_standalone_requirements(array_map(
+    static fn (array $check): array => [$check['label'], $check['observed'], $tones[$check['status']], $check['message']],
+    $report['checks']
+));
+if (!$stopped) { ?>
 	<a href="<?php echo get_absolute_url(); ?>202-config/get_apikey.php" class="btn btn-primary btn-lg w-100 mt-3" target="_blank" id="202_lb_install_btn">Install Prosper202 ClickServer now</a>
 <?php }
 echo p202_standalone_card_end();

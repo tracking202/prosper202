@@ -1337,6 +1337,7 @@ template_top('API Integrations');
 					<?php } else { ?>
 						<p class="mb-3">The snippet for your landing pages could not be built from this install's pairing. Copy it from <a href="<?php echo $e($lpo_saas_base); ?>/api/customers/sites" target="_blank" rel="noopener">Sites</a> in the optimizer, or disconnect and connect again.</p>
 					<?php } ?>
+					<p class="mb-3">The snippet keeps a visitor id in your visitors' browsers: <a href="<?php echo $e($base . '202-account/docs.php?doc=privacy-policy#maxx-the-landing-page-optimizer'); ?>">what to say in your privacy policy</a>.</p>
 					<p class="mb-3"><span class="text-secondary">Site key:</span>
 						<span data-saved-secret><?php echo $e(SavedSecret::hint($lpo_site_key)); ?></span></p>
 					<div class="p202-toolbar">
