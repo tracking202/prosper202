@@ -68,8 +68,7 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// at 105,331.
 	// The instructions' line on which questions these tools answer, and which
 	// tool answers each (mcpJobs), about 470, which met it at 105,805.
-	// The instructions' line on visitor_text about 310, which met it at 106,117.
-	const budget = 106150
+	const budget = 105850
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
