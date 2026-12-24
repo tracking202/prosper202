@@ -459,7 +459,8 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
      * subid — the tracker and the LP are usually different domains, so a
      * Set-Cookie header here would be invisible to the LP's JS).
      *
-     * Returns '' when personalization is disabled, the visitor is unknown,
+     * Returns '' when the request refuses consent (p202_consent, Global
+     * Privacy Control), personalization is disabled, the visitor is unknown,
      * or anything fails — the beacon response must never break.
      *
      * @param array<string,mixed> $get The beacon's $_GET (carries c1-c4/cust).
@@ -475,6 +476,10 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
         int $clickId,
         bool $cookiesAllowed = true
     ): string {
+        // A visitor who refused is linked to no customer: no stamp, no token.
+        if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $get)) {
+            return '';
+        }
         try {
             $conn = new \Prosper202\Database\Connection($db);
             $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
@@ -1234,7 +1239,10 @@ if (!function_exists('p202SameIpFallbackClick')) {
      * when the account has the fallback off, and when the visitor may not
      * be recognised (p202MayRecogniseVisitor(), the decision that withholds
      * the p202vid cookie: held back by the privacy setting, consent
-     * withheld, the campaign's identity capture off).
+     * withheld, the campaign's identity capture off), and when a visitor of
+     * the account's from this address refused in those 30 days: the refusal
+     * took their click cookie, so this pixel may be theirs
+     * (LastClickFromAddress).
      *
      * Puts the account's privacy setting in force first: the address is
      * looked up as its clicks were stored.

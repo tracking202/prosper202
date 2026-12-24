@@ -477,6 +477,10 @@ if ($rsParallelClick !== null) {
     }
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $rsParallelLock);
+// A refusal the click's other hit stored holds for everything answered below.
+if ($rsParallelClick !== null && p202VisitorRefused($click_id, $_GET)) {
+    $_GET['p202_consent'] = '0';
+}
 
 //update the click summary table if this is a 'real click'
 #if ($click_filtered == 0) {
@@ -500,9 +504,7 @@ $mysql['click_time'] = $db->real_escape_string((string) $click_time);
 //$old_lp_site_url = 'http://'.$_SERVER['SERVER_NAME'].'/tracking202/redirect/lp.php\\\?lpip='.$landing_page_id_public;  
 
 //set the cookie
-if (p202MayRecogniseVisitor($_GET, true)) {
-    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
-}
+setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
 // It names its page: the visitor may see another before leaving this one.

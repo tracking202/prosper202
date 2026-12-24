@@ -167,7 +167,8 @@ The landing page snippet (`tracking202/static/landing.php`) defines
 
 The intake is `POST /tracking202/static/event.php` (form-encoded: `lpip`,
 `p202lpid`, `event_id`, `name`, `props`, `revenue`): `202` when stored,
-`204` when no click can be tied to the visitor (nothing stored), `422`
+`204` when no click can be tied to the visitor or the request refuses, by
+Global Privacy Control or `p202_consent` on its URL (nothing stored), `422`
 naming a bad field, `409` for an event id reused with other content. Any
 origin may post; no cookie is read.
 

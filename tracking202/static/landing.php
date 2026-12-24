@@ -244,6 +244,7 @@ function createCookie(name, value, days) {
             if (name === 'tracking202subid' && context.subid !== value) { return; }
 		}
 	}
+	if ((name === 'tracking202p13n' || name === 'tracking202p13nh') && value !== '' && p202VisitorRefused()) { return; }
 	var expires = "";
 	if (days) {
 		var date = new Date();
@@ -1038,11 +1039,22 @@ function p202SubidOrigForget() {
         if (name.indexOf('_t202SubidOrig') === 0) { eraseCookie(name); }
     }
 }
+// Whether this visitor refused; one still to be asked has not.
+function p202VisitorRefused() {
+    return !!p202PurLinkRevoked || p202ConsentState() === 'refused';
+}
+// The known customer's token (tracking202p13n) and its digest: a refusal
+// leaves none to send an event or fetch their fields with.
+function p202CustomerForget() {
+    eraseCookie('tracking202p13n');
+    eraseCookie('tracking202p13nh');
+}
 // The click's signed context (tracking202ctx, set by record.php's answer for
 // the Landing Page Optimizer): a refusal leaves none for the loader to send.
 function p202ClickContextForget(identifiers) {
     eraseCookie('tracking202ctx');
     if (!identifiers) { return; }
+    if (p202VisitorRefused()) { p202CustomerForget(); }
     p202SubidOrigForget();
     var all = document.cookie ? document.cookie.split(';') : [];
     for (var i = 0; i < all.length; i++) {
@@ -1783,7 +1795,7 @@ if (document.readyState === 'loading') {
 // e.g. t202Track('video_viewed', 75) — to record an engagement event for the
 // recognized customer. Authenticated by the personalization token cookie
 // (a random bearer capability — no enumerable id is ever exposed); a visitor
-// without a token is simply not tracked. Fire-and-forget: never throws,
+// without a token, or who refused, is simply not tracked. Fire-and-forget: never throws,
 // never blocks the page.
 var t202EventUrl = "<?php echo $baseUrl; ?>tracking202/static/p13n_event.php";
 
@@ -1798,7 +1810,7 @@ function t202EventBody(eventName, value) {
 window.t202Track = function(eventName, value) {
 	try {
 		if (typeof eventName !== 'string' || eventName === '') { return; }
-		if (!readCookie('tracking202p13n')) { return; }
+		if (p202VisitorRefused() || !readCookie('tracking202p13n')) { return; }
 		var xhr = new XMLHttpRequest();
 		xhr.open('POST', t202EventUrl, true);
 		xhr.timeout = 3000;
@@ -1811,7 +1823,7 @@ window.t202Track = function(eventName, value) {
 // time-on-page metric below.
 function t202TrackBeacon(eventName, value) {
 	try {
-		if (!readCookie('tracking202p13n')) { return; }
+		if (p202VisitorRefused() || !readCookie('tracking202p13n')) { return; }
 		var body = t202EventBody(eventName, value);
 		if (navigator.sendBeacon) {
 			navigator.sendBeacon(t202EventUrl, new Blob([body], { type: 'application/x-www-form-urlencoded' }));
@@ -1946,7 +1958,7 @@ window.t202TrackVideo = function(videoEl) {
 			xhr.timeout = 3000;
 			xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
 			xhr.onload = function() {
-				if (xhr.status !== 200) { return; }
+				if (xhr.status !== 200 || p202VisitorRefused()) { return; }
 				try {
 					var payload = JSON.parse(xhr.responseText);
 					if (payload && typeof payload === 'object') { applyPayload(payload); }
@@ -1961,6 +1973,7 @@ window.t202TrackVideo = function(videoEl) {
 	// defaults are already rendered — a late token only upgrades the copy.
 	var attempts = 0;
 	(function waitForToken() {
+		if (p202VisitorRefused()) { return; }
 		var token = readCookie('tracking202p13n');
 		if (token) { redeem(token); return; }
 		if (++attempts < 8) { setTimeout(waitForToken, 400); }
