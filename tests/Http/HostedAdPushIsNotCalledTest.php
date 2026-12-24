@@ -15,8 +15,9 @@ use Tests\Support\SourceScan;
  * to 1.9.79 or since, and a new one would only ever reach a retired
  * endpoint.
  *
- * The columns and tables those features wrote (202_users_pref's
- * revcontent_user_id, revcontent_user_secret and facebook_ads_linked,
+ * 1.9.82 dropped the RevContent credentials (202_users_pref's
+ * revcontent_user_id and revcontent_user_secret). The other columns and
+ * tables those features wrote (202_users_pref.facebook_ads_linked,
  * 202_ad_network_feeds' revcontent_boost_id and facebook_ad_set_id,
  * 202_ad_feed_revcontent_tokens, 202_ad_feed_facebook_tokens) stay until an
  * upgrade step drops them.

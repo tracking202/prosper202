@@ -69,7 +69,7 @@ saved.
 
 The Shopify webhook secret is the first. These are still plaintext and move
 in later releases: the ClickBank, JVZoo, Zaxaa and PayKickstart keys, the
-IPQualityScore and RevContent credentials and the Slack webhook URL in
+IPQualityScore key and the Slack webhook URL in
 `202_users_pref`; the DNI network API keys (`202_dni_networks.apiKey`); the
 LTV webhook and attribution export signing secrets. The Play Integrity
 credentials, destination and ad platform credentials, postback credentials

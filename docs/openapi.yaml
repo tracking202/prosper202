@@ -32158,8 +32158,6 @@ components:
         zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
         ipqs_api_key: {$ref: "#/components/schemas/StoredSecret"}
         user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
-        revcontent_user_id: {$ref: "#/components/schemas/StoredSecret"}
-        revcontent_user_secret: {$ref: "#/components/schemas/StoredSecret"}
         lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
         lpo_bridge_config: {$ref: "#/components/schemas/StoredSecret"}
         paykickstart_ipn_secret_keys: {$ref: "#/components/schemas/StoredSecret"}
