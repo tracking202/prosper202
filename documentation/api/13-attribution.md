@@ -33,7 +33,7 @@ way around a read the role does not allow.
 | `GET` | `/attribution/exports/{id}` | One export job |
 | `POST` | `/attribution/exports` | Queue an export: a breakdown written to CSV, now or at `run_at`, optionally to a webhook (honors `Idempotency-Key`; supports `?staged=1`) |
 | `GET` | `/attribution/exports/{id}/download` | The export's CSV (`text/csv`) |
-| `POST` | `/attribution/exports/{id}/retry` | Queue a failed export again |
+| `POST` | `/attribution/exports/{id}/retry` | Run a failed export again, or send the file its webhook did not take again |
 | `DELETE` | `/attribution/exports/{id}` | Delete an export and its file (`?dry_run=1` previews); not while it runs |
 
 ## Models
@@ -244,19 +244,26 @@ and, with http:// allowed, the traffic sources' server-to-server postbacks
 
 Each delivery is signed the [Standard Webhooks](https://www.standardwebhooks.com/)
 way, as an LTV webhook's is ([Verifying a delivery](20-ltv.md#verifying-a-delivery)):
-`webhook-id` (the same on every attempt at one export), `webhook-timestamp`
+`webhook-id` (the same on every try to send one export), `webhook-timestamp`
 and `webhook-signature`, which a Standard Webhooks library verifies with the
 export's secret. The secret generated for an export is a `whsec_` one; one you
 choose is used as its own bytes (a library takes it as `whsec_` followed by its
 base64), and one starting `whsec_` must be base64 after the prefix. It also
 carries `X-P202-Export-Id` and `X-P202-Delivery-Attempt`, and, through 1.9.82,
 `X-P202-Timestamp` and `X-P202-Signature: sha256=<hex>`, the HMAC-SHA256 of
-`<timestamp>.<body>` under the export's secret, which 1.9.83 stops sending. A
-2xx answer completes the export; no connection, a timeout, 5xx, 408 or 429, a
-host that does not resolve, or a `P202_WEBHOOK_ALLOW_NETWORKS` that does not
-parse is retried after one minute and then two (three runs in all); a redirect,
-another 4xx or a refused address fails the export at once. The file stays downloadable
-whatever the webhook did.
+`<timestamp>.<body>` under the export's secret, which 1.9.83 stops sending.
+
+An export is `completed` once its file is written, whatever the webhook does;
+`webhook_delivery` says how sending the file went (null without a webhook). No
+connection, a timeout, 5xx, 408 or 429, a host that does not resolve, or a
+`P202_WEBHOOK_ALLOW_NETWORKS` that does not parse is tried again up to 21 times
+over about three days, by the rules of every
+[outbound delivery](../features/outbound-deliveries.md); a redirect, another
+4xx or a refused address fails the delivery at once. Each try sends the same
+file: the export does not run again. `reason` has the status the receiver
+answered, never its text or where it redirects to. A failed delivery is sent again by
+`POST /attribution/exports/{id}/retry` or `POST /deliveries/export/{id}/replay`,
+unless its file is gone.
 
 ```bash
 curl -H "Authorization: Bearer $KEY" -X POST "$URL/api/v3/attribution/exports" \

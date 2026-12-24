@@ -75,6 +75,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
             '1.9.82 without the pixels\' order' => ['1.9.82', 'ALTER TABLE 202_notification_pending DROP INDEX receiver_due'],
             '1.9.82 without the destinations\' order' => ['1.9.82', 'ALTER TABLE 202_destination_deliveries DROP INDEX receiver_due'],
             '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN replayed_at'],
+            '1.9.82 without when a delivery first failed' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN first_failed_at'],
         ];
     }
 

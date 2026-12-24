@@ -13,8 +13,8 @@ use Api\V3\Support\QueryInt;
 use Prosper202\Delivery\DeliveryLog;
 
 /**
- * GET /deliveries: what the account sent to webhooks, traffic sources and
- * destinations, newest first; POST /deliveries/{channel}/{id}/replay sends a
+ * GET /deliveries: what the account sent to webhooks, Slack, traffic sources
+ * and destinations, newest first; POST /deliveries/{channel}/{id}/replay sends a
  * failed one again (Prosper202\Delivery\DeliveryLog). The same list as
  * Setup › Outbound Log.
  */
@@ -31,18 +31,24 @@ final class DeliveriesController
     }
 
     /**
-     * The channels a role sees: webhooks are Account › API Integrations',
-     * the others Setup's, and carry campaign data.
+     * The channels a role sees: webhooks and Slack notices are Account › API
+     * Integrations', exports Analyze › Attribution's, and the others Setup's,
+     * which carry campaign data.
      *
      * @param callable(string): bool $may
      * @return list<string>
      */
     public static function channelsFor(callable $may): array
     {
-        $channels = $may('access_to_api_integrations') ? [DeliveryLog::WEBHOOK] : [];
+        $setup = $may('access_to_setup_section') && $may('access_to_campaign_data');
 
-        return $may('access_to_setup_section') && $may('access_to_campaign_data')
-            ? [...$channels, DeliveryLog::POSTBACK, DeliveryLog::DESTINATION] : $channels;
+        return array_keys(array_filter([
+            DeliveryLog::WEBHOOK => $may('access_to_api_integrations'),
+            DeliveryLog::POSTBACK => $setup,
+            DeliveryLog::DESTINATION => $setup,
+            DeliveryLog::SLACK => $may('access_to_api_integrations'),
+            DeliveryLog::EXPORT => $may('view_attribution_reports'),
+        ]));
     }
 
     /**
@@ -123,13 +129,13 @@ final class DeliveriesController
             }
         }
         if (($params['endpoint_id'] ?? '') !== '' && !isset(DeliveryLog::ENDPOINT[$filters['channel'] ?? ''])) {
-            $errors['endpoint_id'] = 'names one webhook or destination, so send channel=' . implode(' or channel=', array_keys(DeliveryLog::ENDPOINT)) . ' with it';
+            $errors['endpoint_id'] = 'names one webhook, destination or export, so send channel=' . implode(' or channel=', array_keys(DeliveryLog::ENDPOINT)) . ' with it';
         }
         if ($errors !== []) {
             throw new ValidationException('Invalid delivery log filter', $errors);
         }
         if (($params['endpoint_id'] ?? '') !== '') {
-            $filters['endpoint_id'] = QueryInt::param($params, 'endpoint_id', 0, 1, PHP_INT_MAX, 'the webhook or destination the deliveries are to');
+            $filters['endpoint_id'] = QueryInt::param($params, 'endpoint_id', 0, 1, PHP_INT_MAX, 'the webhook, destination or export the deliveries are of');
         }
 
         return $filters;
@@ -139,7 +145,11 @@ final class DeliveriesController
     {
         if (!in_array($channel, $this->channels, true)) {
             throw new AuthException('Your role may not see ' . $channel . ' deliveries: that needs '
-                . ($channel === DeliveryLog::WEBHOOK ? 'access to Account › API Integrations' : 'access to Setup and to campaign data') . '.', 403);
+                . match ($channel) {
+                    DeliveryLog::WEBHOOK, DeliveryLog::SLACK => 'access to Account › API Integrations',
+                    DeliveryLog::EXPORT => 'permission to view attribution reports',
+                    default => 'access to Setup and to campaign data',
+                } . '.', 403);
         }
     }
 }

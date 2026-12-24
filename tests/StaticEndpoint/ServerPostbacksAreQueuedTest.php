@@ -220,6 +220,9 @@ final class ServerPostbacksAreQueuedTest extends TestCase
                 '202-config/static-endpoint-helpers.php',
                 // Slack notices: sent by the cron job, or at the request's end once its answer has gone (below).
                 '202-config/Notifications/SlackNoticeQueue.php',
+                // Attribution exports' files: sent by the export runner, which nothing here makes (below).
+                '202-config/Attribution/ExportDeliveries.php',
+                '202-config/Attribution/ExportRunner.php',
             ];
             if (in_array($file, $senders, true)) {
                 continue;
@@ -228,6 +231,10 @@ final class ServerPostbacksAreQueuedTest extends TestCase
             $t = self::tokens((string) file_get_contents(self::ROOT . $file));
             foreach ($t as $i => $token) {
                 if (strcasecmp($token[1], 'sendDue') === 0 && ($t[$i + 1][1] ?? null) === '(' && strcasecmp($t[$i - 1][1] ?? '', 'function') !== 0) {
+                    $sending[] = $file . ':' . $token[2];
+                }
+                $made = strrchr('\\' . $token[1], '\\');
+                if (in_array(strtolower($made), ['\\exportrunner', '\\exportdeliveries'], true) && ($t[$i - 1][0] ?? null) === T_NEW) {
                     $sending[] = $file . ':' . $token[2];
                 }
             }

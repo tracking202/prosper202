@@ -386,7 +386,7 @@ final class DestinationQueue
         $destinations = [];
         try {
             // A switched-off destination's rows are not read at all: they wait, however many there are.
-            $stmt = ReceiverTurns::prepare($this->conn, "SELECT d.destination_id, (
+            $stmt = ReceiverTurns::prepare($this->conn, "SELECT d.destination_id, d.user_id, (
                     SELECT q.next_attempt_at FROM 202_destination_deliveries q FORCE INDEX (receiver_due)
                     WHERE q.status = 'pending' AND q.destination_id = d.destination_id AND q.user_id = d.user_id
                     ORDER BY q.destination_id, q.next_attempt_at LIMIT 1) AS due
@@ -400,7 +400,7 @@ final class DestinationQueue
             }
             throw $e;
         }
-        $due = ReceiverTurns::due(array_column($this->conn->fetchAll($stmt), 'due', 'destination_id'), $now);
+        $due = ReceiverTurns::due($this->conn->fetchAll($stmt), 'destination_id', $now);
         $turns = new ReceiverTurns($this->conn, self::RECEIVERS, $this->clock, ($this->clock)() + $seconds, $limit, $seconds / $limit);
         $page = function (int $destinationId, array $after, int $rows) use ($now): array {
             $stmt = ReceiverTurns::prepare($this->conn, "SELECT q.delivery_id, q.delivery_id AS turn_id,

@@ -144,9 +144,9 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 			"are sales reaching facebook", "conversions sent to meta and google"}},
 	// Setup › Outbound Log: every channel's deliveries.
 	{Name: "delivery_list", Command: []string{"delivery", "list"}, Title: "What was sent out, on every channel", Kind: mcpRead, NotHosted: true,
-		Words: []string{"delivery log", "outbound log", "failed webhooks", "postback to the traffic source not sent", "webhook deliveries"}},
+		Words: []string{"delivery log", "outbound log", "failed webhooks", "postback to the traffic source not sent", "webhook deliveries", "slack notices", "export not sent"}},
 	{Name: "delivery_replay", Command: []string{"delivery", "replay"}, Title: "Send a failed delivery again", Kind: mcpCreate, NotHosted: true, NotStaged: true, OpenWorld: true,
-		Args:  []mcpArg{{Name: "channel", Description: "webhook, postback or destination (from delivery_list).", Required: true, Pattern: deliveryChannelPattern, Form: "webhook, postback or destination"}, idArg("delivery_id", "delivery_id (from delivery_list).", true)},
+		Args:  []mcpArg{{Name: "channel", Description: "webhook, postback, destination, slack or export (from delivery_list).", Required: true, Pattern: deliveryChannelPattern, Form: "webhook, postback, destination, slack or export"}, idArg("delivery_id", "delivery_id (from delivery_list).", true)},
 		Words: []string{"replay webhook", "resend postback", "retry failed delivery"}},
 	// Account › API integrations: every connection.
 	{Name: "integration_list", Command: []string{"integration", "list"}, Title: "Every connection and how it is doing", Kind: mcpRead, NotHosted: true,

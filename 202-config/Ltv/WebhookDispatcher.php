@@ -66,7 +66,7 @@ final class WebhookDispatcher
     private const LOOK_AGAIN_SECONDS = 300;
 
     /** A delivery not sent this long after it was queued is expired instead. */
-    public const MAX_AGE_SECONDS = 7 * 86400;
+    public const MAX_AGE_SECONDS = RetryPolicy::MAX_AGE_SECONDS;
 
     /** Deliveries expired per statement. */
     public const EXPIRE_BATCH = 1000;
@@ -199,14 +199,7 @@ final class WebhookDispatcher
             'more' => false,
         ];
         $asOf = $this->now();
-        try {
-            $repo->waitingSince($asOf);
-        } catch (\Throwable $e) {
-            if (!Outbox::isMissing($e)) {
-                throw $e;
-            }
-
-            // The upgrade has not made the queue yet; what waits, waits for it.
+        if (!$this->outbox->isReady()) {
             return $report;
         }
         // A third of the run at most: the new queue's own deliveries wait behind it.

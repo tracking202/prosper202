@@ -6,10 +6,9 @@ namespace Prosper202\Integrations\Providers;
 
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Database\Connection;
-use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Delivery\DeliveryLog;
 use Prosper202\Integrations\AuthMethod;
 use Prosper202\Integrations\Card;
-use Prosper202\Integrations\Health;
 use Prosper202\Integrations\Manifest;
 use Prosper202\Integrations\Outbound;
 use Prosper202\Integrations\Provider;
@@ -33,7 +32,7 @@ final class Slack implements Provider
                 rule: 'an `https://` URL at a public address: refused when it names a private, loopback, link-local or'
                     . ' metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in'
                     . ' `202-config.php` admits the operator\'s own network). Each notice is checked again when it is'
-                    . ' sent and gives up after 2 seconds',
+                    . ' sent, and one that fails is tried again for about three days',
                 maxLength: null,
                 storage: SecretStorage::COLUMN,
                 parse: static fn (string $url): string => SlackWebhook::accepted($url),
@@ -46,23 +45,10 @@ final class Slack implements Provider
             ),
             outbound: new Outbound(
                 testSends: 'one message to your Slack channel',
-                health: self::health(...),
                 test: self::test(...),
+                health: DeliveryLog::SLACK,
             ),
         );
-    }
-
-    /** A notice sent is deleted, so only one still waiting after a failed try is known of. */
-    private static function health(Connection $conn, int $userId): Health
-    {
-        $stmt = $conn->prepareRead('SELECT last_error FROM ' . TableRegistry::SLACK_NOTICES
-            . ' WHERE user_id = ? AND last_error IS NOT NULL ORDER BY notice_id DESC LIMIT 1');
-        $conn->bind($stmt, 'i', [$userId]);
-        $waiting = $conn->fetchOne($stmt);
-
-        return $waiting === null
-            ? new Health(Health::NO_HISTORY, 'Set up. Prosper202 keeps no list of the notices it sent; test it to see one arrive.')
-            : new Health(Health::FAILING, 'A notice is waiting to be tried again: ' . $waiting['last_error']);
     }
 
     private static function test(Connection $conn, #[\SensitiveParameter] string $url, ?WebhookSender $sender): TestReport

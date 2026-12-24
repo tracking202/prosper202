@@ -38,9 +38,10 @@ final class PostbackResult
         return new self(self::FAILED, $reason, $status, $definitiveNonDelivery ?? ($status === 422), $retryAfter);
     }
 
-    public static function refused(string $reason, bool $definitiveNonDelivery = false): self
+    /** @param int|null $status the answer that says so, when it was asked */
+    public static function refused(string $reason, bool $definitiveNonDelivery = false, ?int $status = null): self
     {
-        return new self(self::REFUSED, $reason, null, $definitiveNonDelivery);
+        return new self(self::REFUSED, $reason, $status, $definitiveNonDelivery);
     }
 
     /**

@@ -22,8 +22,8 @@ use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Http\PostedId;
 
 /*
- * Setup › Outbound Log: what the account sent to webhooks, traffic sources and
- * destinations, newest first, and a button to send a failed one again. The same
+ * Setup › Outbound Log: what the account sent to webhooks, Slack, traffic sources
+ * and destinations, newest first, and a button to send a failed one again. The same
  * list and replay as GET /api/v3/deliveries and POST .../replay; a role sees the
  * channels DeliveriesController::channelsFor() gives it.
  */
@@ -77,8 +77,11 @@ try {
     $errors['log'] = 'The log could not be read just now. If it keeps failing, the server\'s error log says why (an upgrade may be pending).';
 }
 
-$channels = [DeliveryLog::WEBHOOK => 'Webhook', DeliveryLog::POSTBACK => 'Traffic source postback', DeliveryLog::DESTINATION => 'Destination'];
-$channelPages = [DeliveryLog::WEBHOOK => 'analyze/ltv.php?view=settings', DeliveryLog::POSTBACK => 'setup/ppc_accounts.php', DeliveryLog::DESTINATION => 'setup/destinations.php'];
+$channels = [DeliveryLog::WEBHOOK => 'Webhook', DeliveryLog::POSTBACK => 'Traffic source postback', DeliveryLog::DESTINATION => 'Destination',
+    DeliveryLog::SLACK => 'Slack notice', DeliveryLog::EXPORT => 'Attribution export'];
+$channelPages = [DeliveryLog::WEBHOOK => 'tracking202/analyze/ltv.php?view=settings', DeliveryLog::POSTBACK => 'tracking202/setup/ppc_accounts.php',
+    DeliveryLog::DESTINATION => 'tracking202/setup/destinations.php', DeliveryLog::SLACK => '202-account/api-integrations.php#slack',
+    DeliveryLog::EXPORT => '202-account/attribution.php?view=exports'];
 $pills = ['pending' => ' p202-pill--accent', 'delivered' => ' p202-pill--good', 'failed' => ' p202-pill--bad', 'withheld' => ' p202-pill--warn', 'cancelled' => ''];
 $when = static fn (?int $ts): string => $ts === null ? '' : date('Y-m-d H:i:s', $ts);
 
@@ -90,7 +93,7 @@ template_top('Outbound Log');
     <div class="p202-page-header__icon"><i class="bi bi-send"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Outbound Log</h1>
-        <p class="p202-page-header__desc">What was sent to your webhooks, traffic sources and destinations, and how each was answered. A delivery that fails is tried up to <?php echo RetryPolicy::MAX_ATTEMPTS; ?> times over about three days; after that you can send it again here.</p>
+        <p class="p202-page-header__desc">What was sent to your webhooks, Slack, traffic sources and destinations, and how each was answered. A delivery that fails is tried up to <?php echo RetryPolicy::MAX_ATTEMPTS; ?> times over about three days; after that you can send it again here.</p>
     </div>
 </div>
 
@@ -141,11 +144,13 @@ if (is_array($flash) && is_string($flash[0] ?? null) && is_string($flash[1] ?? n
                     <tr>
                         <td><?php echo p202_setup_e($when($row['created_at'])); ?></td>
                         <td><?php echo p202_setup_e($row['endpoint'] ?? 'deleted'); ?>
-                            <div class="form-text"><a href="<?php echo p202_setup_e($base . 'tracking202/' . $channelPages[$row['channel']]); ?>"><?php echo p202_setup_e($channels[$row['channel']]); ?></a></div></td>
+                            <div class="form-text"><a href="<?php echo p202_setup_e($base . $channelPages[$row['channel']]); ?>"><?php echo p202_setup_e($channels[$row['channel']]); ?></a></div></td>
                         <td><?php echo p202_setup_e($row['event']); ?>
-                            <?php if ($row['conversion_id'] !== null) { ?><div class="form-text">Conversion <?php echo (int) $row['conversion_id']; ?></div><?php } ?></td>
+                            <?php if ($row['conversion_id'] !== null) { ?><div class="form-text">Conversion <?php echo (int) $row['conversion_id']; ?></div><?php } ?>
+                            <?php if ($row['channel'] === DeliveryLog::EXPORT) { ?><div class="form-text">Export <?php echo (int) $row['endpoint_id']; ?></div><?php } ?></td>
                         <td><span class="p202-pill<?php echo $pills[$row['status']]; ?>"><?php echo p202_setup_e(ucfirst($row['status'])); ?></span>
-                            <?php if ($row['next_attempt_at'] !== null) { ?><div class="form-text">Next try <?php echo p202_setup_e($when($row['next_attempt_at'])); ?></div><?php } ?></td>
+                            <?php if ($row['next_attempt_at'] !== null) { ?><div class="form-text">Next try <?php echo p202_setup_e($when($row['next_attempt_at'])); ?></div><?php } ?>
+                            <?php if ($row['first_failed_at'] !== null) { ?><div class="form-text">First failed <?php echo p202_setup_e($when($row['first_failed_at'])); ?></div><?php } ?></td>
                         <td class="num"><?php echo (int) $row['attempts']; ?></td>
                         <td><?php echo $row['last_status_code'] === null ? '' : 'HTTP ' . (int) $row['last_status_code'] . ' '; ?><?php echo p202_setup_e(mb_strimwidth((string) $row['reason'], 0, 300, '…', 'UTF-8')); ?></td>
                         <td><?php if ($row['can_replay']) { ?>

@@ -44,8 +44,8 @@ final class IPQualityScore implements Provider
             ),
             outbound: new Outbound(
                 testSends: 'one lookup of a public address, which uses one of your IPQualityScore credits',
-                health: self::health(...),
                 test: self::test(...),
+                health: self::health(...),
             ),
         );
     }

@@ -14,7 +14,7 @@ use Prosper202\Delivery\DeliveryLog;
 use Tests\Report\ScratchReportDatabase;
 
 /**
- * One log over the three queues: each row in one shape, in the order it was
+ * One log over the queues: each row in one shape, in the order it was
  * queued, paged without losing or repeating one, the account's own only.
  *
  * @group integration
@@ -26,7 +26,7 @@ final class DeliveryLogIntegrationTest extends TestCase
     private const USER = 990810;
     private const OTHER = 990811;
     private const TABLES = ['202_ltv_webhooks', '202_outbox', '202_notification_pending', '202_destination_deliveries', '202_destinations',
-        '202_conversion_logs'];
+        '202_conversion_logs', '202_attribution_exports', '202_users_pref'];
 
     public static function setUpBeforeClass(): void
     {
@@ -133,7 +133,11 @@ final class DeliveryLogIntegrationTest extends TestCase
 
     public function testARoleSeesAndReplaysOnlyItsChannels(): void
     {
-        self::assertSame(['webhook'], DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'access_to_api_integrations'));
+        self::assertSame(['webhook', 'slack'], DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'access_to_api_integrations'));
+        self::assertSame(['export'], DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'view_attribution_reports'));
+        self::assertSame(['postback', 'destination'], DeliveriesController::channelsFor(
+            static fn (string $p): bool => in_array($p, ['access_to_setup_section', 'access_to_campaign_data'], true)));
+        self::assertSame(DeliveryLog::CHANNELS, DeliveriesController::channelsFor(static fn (string $p): bool => true));
         self::assertSame([], DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'access_to_setup_section'), 'without campaign data');
         $id = self::postback(self::conversion(), 100, 'failed');
         $webhooksOnly = new DeliveriesController(self::requireScratch(), self::USER, [DeliveryLog::WEBHOOK]);
@@ -219,6 +223,36 @@ final class DeliveryLogIntegrationTest extends TestCase
         self::assertSame('failed', self::status('202_notification_pending', 'notification_id', $id));
     }
 
+    /** A Slack notice and an export's file, in the shape of the others: a host, a name, and nothing of either's secret or text. */
+    public function testSlackNoticesAndExportsReadAsTheOthersDo(): void
+    {
+        self::row('202_users_pref', ['user_id' => self::USER, 'user_slack_incoming_webhook' => ' https://hooks.slack.com/services/T0/SECRETVALUE ']);
+        self::row('202_attribution_exports', ['user_id' => self::USER, 'model_id' => 1, 'group_by' => 'campaign', 'range_start' => 1, 'range_end' => 2,
+            'status' => 'completed', 'webhook_url' => 'https://bi.example/in?key=SECRETVALUE', 'webhook_secret' => 'SECRETVALUE-SECRETVALUE',
+            'queued_at' => 1, 'created_at' => 1, 'updated_at' => 1]);
+        $export = (int) self::requireScratch()->insert_id;
+        self::delivery(self::USER, 100, 'failed', ['channel' => 'slack', 'event_name' => 'failed_login', 'payload' => 'SECRETVALUE', 'attempts' => 21, 'first_failed_at' => 101]);
+        self::delivery($export, 102, 'delivered', ['channel' => 'export', 'event_name' => 'attribution.export.completed', 'payload' => '']);
+        // Another account's export named by this account's row reads as none.
+        self::delivery($export, 103, 'delivered', ['channel' => 'export', 'user_id' => self::OTHER]);
+
+        $rows = $this->api()->list([])['data'];
+        self::assertSame([
+            ['export', $export, 'https://bi.example', 'attribution.export.completed', 'delivered', null],
+            ['slack', self::USER, 'https://hooks.slack.com', 'failed_login', 'failed', 101],
+        ], array_map(static fn (array $r): array => [$r['channel'], $r['endpoint_id'], $r['endpoint'], $r['event'], $r['status'], $r['first_failed_at']], $rows));
+        self::assertStringNotContainsString('SECRETVALUE', json_encode($rows, JSON_THROW_ON_ERROR));
+        self::assertNull($this->api(self::OTHER)->list([])['data'][0]['endpoint']);
+        self::assertSame([$export], array_column($this->api()->list(['channel' => 'export', 'endpoint_id' => (string) $export])['data'], 'endpoint_id'));
+        try {
+            $this->api()->list(['channel' => 'slack', 'endpoint_id' => (string) self::USER]);
+            $refused = [];
+        } catch (ValidationException $e) {
+            $refused = array_keys($e->getFieldErrors());
+        }
+        self::assertSame(['endpoint_id'], $refused);
+    }
+
     /** A page costs what it shows, not what the account or the install has sent. */
     public function testAPageReadsOnlyWhatItShows(): void
     {
@@ -227,10 +261,14 @@ final class DeliveryLogIntegrationTest extends TestCase
         $destination = self::destination();
         for ($i = 0; $i < 60; $i++) {
             self::delivery($webhook, 100 + $i, 'delivered');
+            self::delivery(self::USER, 100 + $i, 'delivered', ['channel' => 'slack']);
+            self::delivery(1 + $i, 100 + $i, 'delivered', ['channel' => 'export']);
             self::postback($conv, 100 + $i, 'sent', ['destination' => $i]);
             self::sent($destination, 100 + $i, 'sent', ['conv_id' => $conv + $i]);
             // What failed for others must not be read to find this account's.
             self::delivery($webhook + 1, 100 + $i, 'failed', ['user_id' => self::OTHER]);
+            self::delivery(self::OTHER, 100 + $i, 'failed', ['user_id' => self::OTHER, 'channel' => 'slack']);
+            self::delivery(100 + $i, 100 + $i, 'failed', ['user_id' => self::OTHER, 'channel' => 'export']);
             self::postback($conv + 1 + $i, 100 + $i, 'failed', ['user_id' => self::OTHER]);
             self::sent($destination + 1, 100 + $i, 'failed', ['conv_id' => $conv + $i, 'user_id' => self::OTHER]);
         }

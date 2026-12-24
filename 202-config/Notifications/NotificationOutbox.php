@@ -951,7 +951,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * Each receiver with a pending row, and when its oldest is due: one
      * step through the index a receiver, however many rows wait.
      *
-     * @return array<int, int>
+     * @return list<array{receiver: int, user_id: int, due: int}>
      */
     private function oldestOfEach(): array
     {
@@ -960,7 +960,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
         while (true) {
             $row = null;
             foreach (['n.pixel_id = ? AND n.destination > ?' => [$pixel, $destination], 'n.pixel_id > ?' => [$pixel]] as $where => $values) {
-                $stmt = ReceiverTurns::prepare($this->conn, "SELECT n.pixel_id, n.destination, n.next_attempt_at FROM 202_notification_pending n FORCE INDEX (receiver_due)
+                $stmt = ReceiverTurns::prepare($this->conn, "SELECT n.pixel_id, n.destination, n.user_id, n.next_attempt_at FROM 202_notification_pending n FORCE INDEX (receiver_due)
                     WHERE n.status = 'pending' AND $where ORDER BY n.status, n.pixel_id, n.destination, n.next_attempt_at LIMIT 1");
                 $this->conn->bind($stmt, str_repeat('i', count($values)), $values);
                 if (($row = $this->conn->fetchOne($stmt)) !== null) {
@@ -971,7 +971,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 return $oldest;
             }
             [$pixel, $destination] = [(int) $row['pixel_id'], (int) $row['destination']];
-            $oldest[$pixel * self::URLS_PER_PIXEL + $destination] = (int) $row['next_attempt_at'];
+            $oldest[] = ['receiver' => $pixel * self::URLS_PER_PIXEL + $destination, 'user_id' => (int) $row['user_id'], 'due' => (int) $row['next_attempt_at']];
         }
     }
 
@@ -979,17 +979,18 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * oldestOfEach() of these conversions.
      *
      * @param non-empty-list<int> $convIds
-     * @return array<int, int>
+     * @return list<array{receiver: int, user_id: int, due: int}>
      */
     private function oldestOfEachFor(array $convIds): array
     {
-        $stmt = $this->conn->prepareWrite("SELECT n.pixel_id, n.destination, MIN(n.next_attempt_at) AS due FROM 202_notification_pending n
+        $stmt = $this->conn->prepareWrite("SELECT n.pixel_id, n.destination, MIN(n.user_id) AS user_id, MIN(n.next_attempt_at) AS due FROM 202_notification_pending n
             WHERE n.status = 'pending' AND n.conv_id IN (" . implode(',', array_fill(0, count($convIds), '?')) . ')
             GROUP BY n.pixel_id, n.destination');
         $this->conn->bind($stmt, str_repeat('i', count($convIds)), $convIds);
         $oldest = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            $oldest[(int) $row['pixel_id'] * self::URLS_PER_PIXEL + (int) $row['destination']] = (int) $row['due'];
+            $oldest[] = ['receiver' => (int) $row['pixel_id'] * self::URLS_PER_PIXEL + (int) $row['destination'],
+                'user_id' => (int) $row['user_id'], 'due' => (int) $row['due']];
         }
 
         return $oldest;
@@ -1084,7 +1085,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
 
             return $found;
         };
-        $due = ReceiverTurns::due($convIds === null ? $this->oldestOfEach() : $this->oldestOfEachFor($convIds), $now);
+        $due = ReceiverTurns::due($convIds === null ? $this->oldestOfEach() : $this->oldestOfEachFor($convIds), 'receiver', $now);
         $limit = max(1, $limit);
         $seconds = max(1, $seconds);
         $clock = $this->clock === null ? static fn (): float => microtime(true) : \Closure::fromCallable($this->clock);

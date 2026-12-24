@@ -18,6 +18,7 @@ use Prosper202\InboundLog\InboundLog;
 use Prosper202\Lpo\PairingWebhook;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Notifications\PostbackSender;
+use Prosper202\Notifications\SlackNoticeQueue;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\Security\IntegrationSecretStore;
 use Prosper202\Security\UnreadableSecret;
@@ -230,8 +231,12 @@ final class Connections
             // What came before the secret was removed is still its history.
             $health = $this->received([$manifest->id], $inbound->noun, true);
         } else {
-            $health = $set && $manifest->outbound !== null ? $manifest->outbound->health($this->conn, $this->userId)
-                : new Health(Health::NOT_SET_UP, '');
+            $channel = $manifest->outbound?->channel();
+            $health = match (true) {
+                !$set || $manifest->outbound === null => new Health(Health::NOT_SET_UP, ''),
+                $channel !== null => $this->delivered($channel, null, 'notice'),
+                default => $manifest->outbound->health($this->conn, $this->userId),
+            };
         }
         $health = match (true) {
             $problem !== null => $health->but(Health::FAILING, $problem),
@@ -247,7 +252,11 @@ final class Connections
             $health,
             $secret,
             $set ? ($manifest->outbound->testSends ?? '') : null,
-            $inbound === null ? null : $this->inboundLog($manifest->id),
+            match (true) {
+                $inbound !== null => $this->inboundLog($manifest->id),
+                isset($channel) => $this->outboundLog($channel, null),
+                default => null,
+            },
             self::PAGE . '#' . $manifest->id
         );
     }
@@ -482,6 +491,11 @@ final class Connections
         $log = new DeliveryLog($this->db);
         $recent = $log->recent($this->userId, $channel, $endpointId, Health::TRIES);
         $tries = $recent['tries'];
+        if ($tries === [] && !$recent['queued'] && $channel === DeliveryLog::SLACK) {
+            // Its log forgets: nothing in it is not nothing sent.
+            return new Health(Health::NO_HISTORY, 'Set up. The log keeps '
+                . intdiv(SlackNoticeQueue::KEEP_SECONDS, 86400) . ' days of notices, and has none now.');
+        }
         if ($tries === []) {
             return self::counted(Health::WAITING, $recent['queued']
                 ? 'Its ' . $noun . 's are queued and go out within a minute or two.'
@@ -515,7 +529,8 @@ final class Connections
     private function events(array $connection): ?array
     {
         [$kind, $id] = self::parse((string) $connection['key']) ?? [null, null];
-        $channel = ['traffic_sources' => DeliveryLog::POSTBACK, 'webhook' => DeliveryLog::WEBHOOK, 'destination' => DeliveryLog::DESTINATION][$kind] ?? null;
+        $channel = ['traffic_sources' => DeliveryLog::POSTBACK, 'webhook' => DeliveryLog::WEBHOOK, 'destination' => DeliveryLog::DESTINATION][$kind]
+            ?? ($kind === 'integration' ? Registry::find((string) $connection['key'])?->outbound?->channel() : null);
         if ($channel !== null) {
             $page = (new DeliveryLog($this->db))->page($this->userId, [$channel], null, self::EVENTS, [], $id);
 

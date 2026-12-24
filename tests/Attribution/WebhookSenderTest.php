@@ -248,8 +248,8 @@ final class WebhookSenderTest extends TestCase
         self::assertFalse($result->delivered);
         self::assertFalse($result->retryable);
         self::assertSame(302, $result->status);
-        self::assertStringContainsString('Redirects are not followed', (string) $result->error);
-        self::assertStringContainsString('169.254.169.254', (string) $result->error, 'the message says where it tried to go');
+        self::assertSame('The receiver answered 302 (a redirect). Redirects are not followed; point the webhook at the final URL.', $result->error,
+            'and not where to: a Location can repeat the URL');
         self::assertCount(1, $this->sent, 'one request, no second one to the Location');
     }
 

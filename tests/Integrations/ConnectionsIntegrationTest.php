@@ -283,8 +283,18 @@ final class ConnectionsIntegrationTest extends TestCase
         $answer = $this->api()->test('slack')['data'];
         self::assertTrue($answer['passed'], json_encode($answer, JSON_THROW_ON_ERROR));
         self::assertSame([self::SECRETS['slack']], array_column($this->posted, CURLOPT_URL));
-        self::row('202_slack_notices', ['user_id' => self::USER, 'notice' => 'x', 'body' => '', 'attempts' => 1, 'next_attempt_at' => 1, 'last_error' => 'the webhook answered 404', 'created_at' => 1]);
-        self::assertSame('failing', $this->seen()['slack']['status']);
+        self::assertSame('no_history', $this->seen()['slack']['status'], 'a log that forgets does not say that nothing was sent');
+        $notice = ['channel' => 'slack', 'endpoint_id' => self::USER, 'user_id' => self::USER, 'event_name' => 'failed_login', 'payload' => 'buyer SECRETVALUE',
+            'attempts' => 1, 'next_attempt_at' => 1, 'updated_at' => 100];
+        self::row('202_outbox', $notice + ['message_id' => 'a', 'status' => 'delivered', 'created_at' => 100]);
+        self::row('202_outbox', ['user_id' => self::OTHER, 'endpoint_id' => self::OTHER] + $notice + ['message_id' => 'b', 'status' => 'failed', 'created_at' => 101]);
+        self::assertSame(['working', 100], [$this->seen()['slack']['status'], $this->seen()['slack']['last_out_at']]);
+        self::row('202_outbox', $notice + ['message_id' => 'c', 'status' => 'pending', 'created_at' => 102, 'last_response_body' => 'the webhook answered 503']);
+        $slack = $this->api()->get('slack', [])['data'];
+        self::assertSame(['failing', 'The newest notice did not go through: the webhook answered 503'], [$slack['status'], $slack['detail']]);
+        self::assertSame([['failed_login', null], ['failed_login', true]], array_map(static fn (array $e): array => [$e['event'], $e['ok']], $slack['events']));
+        self::assertStringContainsString('channel=slack', $slack['log']['api']);
+        self::assertStringNotContainsString('SECRETVALUE', json_encode($slack, JSON_THROW_ON_ERROR));
         $answer = $this->api(status: 404, body: 'no_service')->test('slack')['data'];
         self::assertFalse($answer['passed']);
         self::assertStringNotContainsString('SECRETVALUE', json_encode($answer, JSON_THROW_ON_ERROR));
