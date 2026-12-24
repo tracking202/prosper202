@@ -182,6 +182,7 @@ class Service(BaseHTTPRequestHandler):
             return
         message = json.loads(body)
         if self.path == "/events" and message["type"] == "conversion.recorded.v1":
+            # Every sale is counted. One whose payload's consent_withheld is not false must never be passed on.
             self.count(self.headers["webhook-id"], message["data"]["payload"]["campaign_id"])
             self.answer(200, {"received": True})
         elif self.path == "/migrate" and message["type"] == "extension.migrate.v1":
