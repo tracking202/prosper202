@@ -117,6 +117,8 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Click/PurLinkPageview.php::script' => [1, self::OWN],
         'calls a value 202-config/Consent/ConsentProof.php::script' => [1, self::OWN],
         'calls a value 202-config/Conversion/Ledger/MysqlConversionLedger.php::clickTransaction' => [1, self::OWN],
+        'calls a value 202-config/DataEngine/ClickCurrencies.php::columns' => [1, self::OWN],
+        'calls a value 202-config/Database/Connection.php::atOneMoment' => [3, self::OWN],
         'calls a value 202-config/Database/Connection.php::bind' => [1, 'mysqli_stmt::bind_param(), with the'
             . ' values by reference.'],
         'calls a value 202-config/Database/Connection.php::number' => [1, self::OWN],
@@ -166,6 +168,13 @@ final class RedirectPathTest extends TestCase
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateKeyword' => [1, self::BY_NAME],
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateVariable' => [1, self::BY_NAME],
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateVariableSet' => [1, self::BY_NAME],
+        'unbounded 202-config/Conversion/Ledger/LedgerReportSql.php::countedPredicate' => [1, 'By the primary key: the one'
+            . ' row a ledger row reverses.'],
+        'unbounded 202-config/Conversion/Ledger/RowCurrency.php::inForceDuring' => [1, 'By an index, the times the'
+            . ' account\'s currency was changed since the window began.'],
+        'unbounded 202-config/Conversion/Ledger/RowCurrency.php::recorded' => [1, 'By the index it groups by, one'
+            . ' entry of it for each currency the account has recorded.'],
+        'unbounded 202-config/DataEngine/ClickCurrencies.php::builtOnce' => [1, 'An empty row: it reads no table.'],
         'unbounded 202-config/Click/EdgeClickIdRefused.php::__construct' => [1, 'A sentence, not a statement.'],
 
         'unread 202-config/connect2.php::include' => [2, 'The operator\'s 202-config.php, and Composer\'s autoloader.'],
