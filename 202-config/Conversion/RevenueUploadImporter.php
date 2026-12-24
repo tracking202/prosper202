@@ -106,6 +106,7 @@ final class RevenueUploadImporter
                     'dedupe_key' => DedupeKey::upload($batchId, $lineNo),
                     'user_agent' => 'revenue-upload',
                     'pixel_type' => 0,
+                    'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
                     // A network's report of revenue already counted is not a new
                     // sale: it writes no LTV purchase and emits no bridge event,
                     // exactly as the upload never did.

@@ -690,16 +690,36 @@ class MobileAppsReportController
     }
 
     /**
+     * What a group, total or event earned in other currencies than the
+     * account's, which no figure adds, as text: one amount a line on the
+     * page, joined in the CSV.
+     *
+     * @param array<string, mixed> $group
+     * @return list<string>
+     */
+    public static function otherRevenue(array $group): array
+    {
+        $out = [];
+        foreach ((array)($group['other_currencies'] ?? []) as $other) {
+            $other = (array)$other;
+            $amount = number_format((float)($other['amount'] ?? 0), 2, '.', '');
+            $out[] = ($other['currency'] ?? null) === null ? $amount . ' (no currency recorded)' : $other['currency'] . ' ' . $amount;
+        }
+
+        return $out;
+    }
+
+    /**
      * The totals' per-goal events, biggest first.
      *
-     * @param array<string, mixed> $events name => {count, revenue}
-     * @return list<array{name: string, count: int, revenue: float}>
+     * @param array<string, mixed> $events name => {count, revenue, other_currencies?}
+     * @return list<array{name: string, count: int, revenue: float, other_currencies: array<mixed>}>
      */
     private static function eventList(array $events): array
     {
         $out = [];
         foreach ($events as $name => $event) {
-            $out[] = ['name' => (string)$name, 'count' => (int)($event['count'] ?? 0), 'revenue' => (float)($event['revenue'] ?? 0)];
+            $out[] = ['name' => (string)$name, 'count' => (int)($event['count'] ?? 0), 'revenue' => (float)($event['revenue'] ?? 0), 'other_currencies' => (array)($event['other_currencies'] ?? [])];
         }
         usort($out, static fn (array $a, array $b): int => $b['count'] <=> $a['count'] ?: strcmp($a['name'], $b['name']));
 
@@ -845,6 +865,7 @@ class MobileAppsReportController
                 'unvouched' => (int)($row['unvouched_count'] ?? 0),
                 'goals_reached' => (int)($row['goals_reached'] ?? 0),
                 'revenue' => (float)($row['revenue'] ?? 0),
+                'other_currencies' => (array)($row['other_currencies'] ?? []),
                 // A share of nothing is not zero percent, it is no share.
                 'of_first' => $first > 0 ? (float)$installs / $first : null,
                 'of_previous' => $previous !== null && $previous > 0 ? (float)$installs / $previous : null,
@@ -1100,8 +1121,12 @@ class MobileAppsReportController
             foreach ($columns as $field) {
                 // The bare number, not dollar_format's rendering: a
                 // spreadsheet should get something it can add up.
-                $row[] = $field === 'revenue' ? round(self::groupRevenue($group), 5)
-                    : ($field === 'platform' ? (string)($group['platform'] ?? '') : (int)($group[$field] ?? 0));
+                $row[] = match ($field) {
+                    'revenue' => round(self::groupRevenue($group), 5),
+                    'platform', 'currency' => (string)($group[$field] ?? ''),
+                    'other_currencies' => implode('; ', self::otherRevenue($group)),
+                    default => (int)($group[$field] ?? 0),
+                };
             }
             $rows[] = $row;
         }
@@ -1160,6 +1185,7 @@ class MobileAppsReportController
                 'Postbacks' => 'postbacks', 'Installs' => 'installs', 'Re-downloads' => 'redownloads', 'Re-engagements' => 'reengagements',
                 'Losses' => 'losses', 'Revenue' => 'revenue', 'Decoded' => 'decoded', 'Ambiguous encoding' => 'ambiguous_encoding',
                 'Trusted' => 'trusted_count', 'Refuted' => 'refuted_count', 'Unvouched' => 'unvouched_count', 'Development-signed' => 'test_count',
+                'Currency' => 'currency',
             ],
             'android' => [
                 'Received' => 'received', 'Installs' => 'installs', 'Organic' => 'organic', 'Pending' => 'pending',
@@ -1167,10 +1193,12 @@ class MobileAppsReportController
                 'Goals reached' => 'goals_reached', 'Revenue' => 'revenue',
                 'Click-to-install measured' => 'ctit_measured', 'Click-to-install short' => 'ctit_short', 'Click-to-install long' => 'ctit_long',
                 'Goals reached too fast' => 'fast_goals',
+                'Currency' => 'currency', 'Revenue in other currencies' => 'other_currencies',
             ],
             default => [
                 'Platform' => 'platform', 'Installs' => 'installs', 'Goals reached' => 'goals_reached', 'Revenue' => 'revenue',
                 'Trusted' => 'trusted_count', 'Refuted' => 'refuted_count', 'Unvouched' => 'unvouched_count', 'Test' => 'test_count',
+                'Currency' => 'currency', 'Revenue in other currencies' => 'other_currencies',
             ],
         };
     }
