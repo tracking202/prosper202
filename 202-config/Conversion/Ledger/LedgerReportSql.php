@@ -105,7 +105,9 @@ final class LedgerReportSql
         $goalId = self::goalIdSql();
         $later = 'NOT EXISTS (SELECT 1 ' . $shown->logsOf('lx', 's') . ' AND lx.conv_id > lp.conv_id'
             . ' AND lx.reverses_conv_id IS NULL AND ' . $shown->counted('lx') . ')';
-        $parts = 'SELECT lp.conv_id, s.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
+        // From the clicks to their rows: a combined row is tied by an expression over the
+        // click, and MySQL 8 otherwise pairs every row with every click before it asks.
+        $parts = 'SELECT STRAIGHT_JOIN lp.conv_id, s.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
             . " $goalId AS goal_id, lg.name AS goal_name,"
             . " IF(lp.reverses_conv_id IS NULL AND $later, 1, 0) AS primary_part"
             . " FROM $clicks " . $shown->logs('INNER', 'lp', 's')
@@ -113,7 +115,7 @@ final class LedgerReportSql
             . ' WHERE ' . $shown->counted('lp');
         if ($shown->combinesClicks()) {
             // What a click's combined income has beyond its counted rows.
-            $parts .= ' UNION ALL SELECT NULL, rv.click_id, rv.income - SUM(lp.click_payout), NULL, NULL, NULL, 0, NULL, 0'
+            $parts .= ' UNION ALL SELECT STRAIGHT_JOIN NULL, rv.click_id, rv.income - SUM(lp.click_payout), NULL, NULL, NULL, 0, NULL, 0'
                 . " FROM $clicks " . $shown->logs('INNER', 'lp', 's')
                 . ' INNER JOIN 202_repeat_visit_outcomes rv ON rv.click_id = s.click_id AND rv.user_id = s.user_id WHERE ' . $shown->counted('lp')
                 . ' GROUP BY rv.click_id, rv.income HAVING rv.income <> SUM(lp.click_payout)';

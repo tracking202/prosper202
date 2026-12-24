@@ -6,7 +6,9 @@ namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\Filter\ClickFilterVerdict;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\DataEngine\ShowRows;
 
 require_once dirname(__DIR__, 2) . '/202-config/static-endpoint-helpers.php';
 
@@ -179,6 +181,28 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
                 self::assertEquals([$leads, $level === 'MATCH_METHOD' ? $once : $income],
                     [array_sum(array_column($rows, 'leads')), array_sum(array_column($rows, 'income'))], "$level, show=$show");
             }
+        }
+    }
+
+    /**
+     * MySQL 8 otherwise starts from the ledger, where the expression that ties
+     * a combined row uses no index: every row beside every click, minutes for
+     * 60,000 clicks.
+     */
+    public function testTheLedgerIsReadFromTheClicksOn(): void
+    {
+        $on = ['campaign' => self::ACCUMULATE_CAMPAIGN];
+        self::convert(self::click(1, 0, $on), '4', ['transaction_id' => 'a']);
+        self::convert(self::click(2, 15, $on + ['reason' => ClickFilterVerdict::REPEAT_VISIT]), '6', ['transaction_id' => 'b']);
+        $table = LedgerReportSql::partsTable('s.user_id = ' . self::USER, shown: ShowRows::forPage(self::$db, self::USER, 'real'));
+        $orders = [];
+        foreach (self::$db->query("EXPLAIN SELECT * FROM $table p")->fetch_all(MYSQLI_ASSOC) as $step) {
+            $orders[$step['id']][] = $step['table'];
+        }
+        $orders = array_filter($orders, static fn (array $order): bool => in_array('lp', $order, true));
+        self::assertCount(2, $orders);
+        foreach ($orders as $order) {
+            self::assertStringStartsWith('<derived', (string) $order[0], implode(', ', $order));
         }
     }
 
