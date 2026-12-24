@@ -20,6 +20,8 @@ import (
 // or one of forecastMetricAliases.
 var forecastMetricEnum = newEnum(metricColumns, enumAliases(forecastMetricAliases), enumFoldCase())
 
+var forecastQuantiles = []string{"p05", "p10", "p25", "p50", "p75", "p90", "p95"}
+
 // forecastSignedMetrics can legitimately go negative; all other metrics
 // are clamped at zero in the forecast output.
 var forecastSignedMetrics = map[string]bool{
@@ -317,7 +319,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 		if boErr != nil {
 			return boErr
 		}
-		return others.render(cmd, output, forecastAllMetricsCurrencyNote)
+		return others.render(cmd, output, forecastAllMetricsCurrencyNote, nil)
 	}
 
 	series := parsed[metric]
@@ -358,7 +360,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 			if metric != forecast.MetricIncome {
 				others = nil
 			}
-			return others.render(cmd, output, forecastRevenueCurrencyNote)
+			return others.render(cmd, output, forecastRevenueCurrencyNote, forecastBoundKinds(metric))
 		}
 		coherentFallback = "composition unavailable"
 		if rcErr != nil {
@@ -470,7 +472,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 	if metric != forecast.MetricIncome {
 		others = nil
 	}
-	return others.render(cmd, output, forecastRevenueCurrencyNote)
+	return others.render(cmd, output, forecastRevenueCurrencyNote, forecastBoundKinds(metric))
 }
 
 // forecastNeedsOneCurrency are the metrics worked out from the revenue as a whole.
@@ -518,9 +520,9 @@ func forecastOtherCurrencies(data []byte) (*forecastOthers, error) {
 }
 
 // render prints the forecast, with what it leaves out in its meta and in a note under a table.
-func (o *forecastOthers) render(cmd *cobra.Command, forecasted []byte, note string) error {
+func (o *forecastOthers) render(cmd *cobra.Command, forecasted []byte, note string, kinds map[string]output.Kind) error {
 	if o == nil {
-		return render(forecasted)
+		return renderWithKinds(forecasted, kinds)
 	}
 	var answer map[string]interface{}
 	if err := json.Unmarshal(forecasted, &answer); err != nil {
@@ -534,11 +536,16 @@ func (o *forecastOthers) render(cmd *cobra.Command, forecasted []byte, note stri
 	if err != nil {
 		return fmt.Errorf("encoding the forecast: %w", err)
 	}
-	if err := render(encoded); err != nil {
+	if err := renderWithKinds(encoded, kinds); err != nil {
 		return err
 	}
 	noteForPeople(cmd, "Note: "+said)
 	return nil
+}
+
+// forecastBoundKinds: the band and quantile columns are in the metric's unit.
+func forecastBoundKinds(metric string) map[string]output.Kind {
+	return inMetricUnit(metric, append([]string{"lower_bound", "upper_bound"}, forecastQuantiles...)...)
 }
 
 // collectForecastFilters gathers entity filter flags.
@@ -927,7 +934,7 @@ func buildForecastOutput(result *forecast.Result, metric string, opts forecastOu
 		// except the pair already shown as lower/upper. Users can trim
 		// columns with --fields.
 		if len(p.Quantiles) > 0 {
-			for _, q := range []string{"p05", "p10", "p25", "p50", "p75", "p90", "p95"} {
+			for _, q := range forecastQuantiles {
 				if q == lowerName || q == upperName {
 					continue
 				}

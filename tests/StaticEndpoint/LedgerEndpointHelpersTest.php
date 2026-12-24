@@ -128,6 +128,9 @@ final class LedgerEndpointHelpersTest extends TestCase
     public function testReversalIsMarkedByStatusAndCarriesTheNetworksRef(): void
     {
         self::assertSame(['reversal' => true, 'reversal_ref' => 'R-9'], p202ExtractReversal(['status' => ' Reversed ', 'reversal_id' => 'R-9']));
+        self::assertTrue(p202ExtractReversal(['status' => 'RFND'])['reversal'], 'JVZoo\'s {transaction_type} on a refund');
+        self::assertFalse(p202ExtractReversal(['status' => 'SALE'])['reversal'], 'and on a sale');
+        self::assertFalse(p202ExtractReversal(['status' => '{transaction_type}'])['reversal'], 'a placeholder nobody filled');
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal(['status' => 'approved']));
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal([]));
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal(['status' => ['reversed']]));

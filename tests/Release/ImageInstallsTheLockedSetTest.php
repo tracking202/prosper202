@@ -351,7 +351,7 @@ final class ImageInstallsTheLockedSetTest extends TestCase
             'P202_TEST_APP_DIR' => "{$root}/app",
             'P202_TEST_COMPOSER_LOG' => "{$root}/calls.log",
             'P202_TEST_REAL_COMPOSER' => $composer,
-        ];
+        ] + \Tests\Support\OfflineRun::variables();
         $process = proc_open(
             ['bash', self::REPO . '/build/scripts/docker-entrypoint.sh', 'touch', "{$root}/started"],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
