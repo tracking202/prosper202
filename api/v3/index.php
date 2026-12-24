@@ -541,6 +541,39 @@ try {
             'landing-pages' => static function () use ($auth, $db): void { $auth->requirePermission($db, 'remove_landing_page'); },
             'text-ads'      => static function () use ($auth, $db): void { $auth->requirePermission($db, 'remove_text_ad'); },
         ];
+        // ── Campaign figures ─────────────────────────────────────────────
+        // A role without access_to_campaign_data reads the reports, the clicks
+        // and the conversions with the absolute clicks, leads and money null
+        // and `masked: true` (CampaignFigures), as every report page prints
+        // them as '?' (CampaignDataMask); ratios stay. RolePermissionTest
+        // holds which routes pass through this.
+        $campaignFigures = static function (mixed $response, array $keys) use ($auth, $db): mixed {
+            if (!is_array($response) || $auth->hasPermission($db, 'access_to_campaign_data')) {
+                return $response;
+            }
+            return \Api\V3\Support\CampaignFigures::mask($response, $keys);
+        };
+
+        $recordMoney = \Api\V3\Support\CampaignFigures::RECORD;
+        $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
+        $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
+        $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
+        $priceTestFigures = [...\Api\V3\Support\CampaignFigures::PRICE_TEST, ...$otherCurrencies];
+        $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
+        // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
+        $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
+
+        // Every campaign with its figures for a window, the ones with no clicks
+        // too. Ahead of /campaigns/{id}, which would take `overview` for an id.
+        // It answers what the list and the campaign breakdown do, so a key
+        // needs read scope on both.
+        $router->get('/campaigns/overview', function () use ($crud, $queryParams, $auth, $setupSection, $campaignFigures, $reportFigures) {
+            $setupSection();
+            $auth->requireScope('reports:read');
+
+            return $campaignFigures($crud(\Api\V3\Controllers\CampaignsController::class)->overview($queryParams), $reportFigures);
+        });
+
         // Reads too: the Setup pages are the only place these records are
         // shown, and every one of them asks for access_to_setup_section first
         // (SetupController). The reports name a campaign or a source to any
@@ -726,27 +759,6 @@ try {
             $r->put('/{pixelId}', fn($ctx) => $crud($pixels)->update(PathId::of($ctx), PathId::of($ctx, 'pixelId'), $payload));
             $r->delete('/{pixelId}', fn($ctx) => tap($crud($pixels), fn($c) => $c->delete(PathId::of($ctx), PathId::of($ctx, 'pixelId'))));
         }, [$setupSection]);
-
-        // ── Campaign figures ─────────────────────────────────────────────
-        // A role without access_to_campaign_data reads the reports, the clicks
-        // and the conversions with the absolute clicks, leads and money null
-        // and `masked: true` (CampaignFigures), as every report page prints
-        // them as '?' (CampaignDataMask); ratios stay. RolePermissionTest
-        // holds which routes pass through this.
-        $campaignFigures = static function (mixed $response, array $keys) use ($auth, $db): mixed {
-            if (!is_array($response) || $auth->hasPermission($db, 'access_to_campaign_data')) {
-                return $response;
-            }
-            return \Api\V3\Support\CampaignFigures::mask($response, $keys);
-        };
-        $recordMoney = \Api\V3\Support\CampaignFigures::RECORD;
-        $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
-        $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
-        $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
-        $priceTestFigures = [...\Api\V3\Support\CampaignFigures::PRICE_TEST, ...$otherCurrencies];
-        $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
-        // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
-        $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
 
         // ── Clicks (read-only) ───────────────────────────────────────────
         $router->get('/clicks', fn() => $campaignFigures($crud(\Api\V3\Controllers\ClicksController::class)->list($queryParams), $recordMoney));
@@ -2167,6 +2179,7 @@ try {
                 'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /conversions/postbacks[/{id}[/readiness|/rotate]|/apply-mode], /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
+                'campaign_overview' => '/campaigns/overview',
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',

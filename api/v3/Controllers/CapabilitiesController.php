@@ -271,6 +271,9 @@ class CapabilitiesController
                     // owner gives it (BidReport). `report breakeven` stays
                     // payout-based: lifetime value is this report's.
                     'report_bids' => true,
+                    // GET /campaigns/overview: every campaign with its figures
+                    // for a window, the ones with no clicks included.
+                    'campaign_overview' => true,
                     // POST /campaigns/{id}/clone: a copy of a campaign's own
                     // settings in one transaction, with ?dry_run=1.
                     'campaign_clone' => true,

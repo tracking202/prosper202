@@ -367,6 +367,9 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Required: []string{"export"},
 		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source (the account the export names, else every account; export_time_zone is the Google Ads account's zone). A row with spend and no sales is flagged only beyond chance at the others' rate; its money is likely_waste. fix_list lists the fixes, biggest first.",
 		Words:    []string{"google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score"}},
+	{Name: "campaign_overview", Command: []string{"campaign", "overview"}, Title: "Every campaign with its figures", Kind: mcpRead,
+		Note:  "One row per campaign, those with no clicks in the period included as zeros; report_breakdown lists only campaigns with clicks.",
+		Words: []string{"campaigns with no traffic", "all campaigns with stats", "campaigns table", "dead campaigns", "idle campaigns", "campaign list with profit"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",

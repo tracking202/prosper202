@@ -142,6 +142,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rename category", "rename partner network"}},
 	{Run: "p202 campaign list", Pages: []string{"Setup › Campaigns"},
 		Phrases: []string{"all campaigns", "my offers"}},
+	{Run: "p202 campaign overview", Pages: []string{"Overview › Campaign Overview"},
+		Phrases: []string{"campaigns with no traffic", "every campaign with its stats", "campaigns that got no clicks", "campaigns table with profit and roi", "idle campaigns"}},
 	{Run: "p202 campaign optimize",
 		Phrases: []string{"redirect losing campaign traffic", "pick a better offer by earnings per click",
 			"rank alternative campaigns by revenue per click", "find a higher epc destination"}},
@@ -351,8 +353,8 @@ var searchTasks = []searchTask{
 			"ipn log", "rejected pixel", "inbound requests"}},
 
 	// Overview
-	{Run: "p202 report breakdown --breakdown campaign", Pages: []string{"Overview › Campaign Overview"},
-		Phrases: []string{"campaign performance", "stats per campaign"}},
+	{Run: "p202 report breakdown --breakdown campaign",
+		Phrases: []string{"campaign performance", "stats per campaign", "clicks by campaign"}},
 	{Run: "p202 report timeseries", Pages: []string{"Overview › Breakdown Analysis"},
 		Phrases: []string{"performance over time", "daily stats", "trend"}},
 	{Run: "p202 report timeseries --group-by campaign",

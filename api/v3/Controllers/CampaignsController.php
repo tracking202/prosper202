@@ -36,6 +36,69 @@ class CampaignsController extends Controller
 
     protected function deletedColumn(): ?string { return 'aff_campaign_deleted'; }
 
+    /** What the overview takes from the list, and from the reports. */
+    private const array OVERVIEW_PARAMS = ['q', 'filter', 'sort', 'sort_dir', 'limit', 'offset', 'time_from', 'time_to', 'period', 'show'];
+
+    /**
+     * GET /campaigns/overview: the campaigns the list answers for the same
+     * `q` and `filter[...]`, each with its figures for the window as the
+     * campaign breakdown computes them, all 0 for one with no clicks in it.
+     * It sorts by the list's fields and by any figure.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function overview(array $params): array
+    {
+        // filter[...] is a list, which rejectUnknown() refuses; listConditions() reads it.
+        \Api\V3\Support\ReportFilter::rejectUnknown(array_diff_key($params, ['filter' => 1]), self::OVERVIEW_PARAMS);
+        $limit = \Api\V3\Support\QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
+        $offset = \Api\V3\Support\QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        [$where, $binds, $types] = $this->listConditions($params);
+        $sortable = $this->listSortFields();
+        foreach (ReportsController::metricFields() as $metric) {
+            // A campaign with no clicks has no row of figures: it sorts as the 0 it answers.
+            $sortable[$metric] = "COALESCE($metric, 0)";
+        }
+        $orderBy = \Api\V3\Support\ListQuery::orderBy($params, $sortable, $this->primaryKey()) ?? $this->listOrderBy();
+
+        $figures = (new ReportsController($this->db, $this->userId))
+            ->campaignFigures(array_intersect_key($params, array_flip(['time_from', 'time_to', 'period', 'show'])));
+        $this->beforeListRead();
+
+        $whereClause = implode(' AND ', $where);
+        $stmt = $this->prepare("SELECT COUNT(*) AS total FROM 202_aff_campaigns WHERE $whereClause");
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Campaign count failed');
+        $total = (int) ($this->resultOf($stmt, 'Campaign count failed')->fetch_assoc()['total']
+            ?? throw new \Api\V3\Exception\DatabaseException('Campaign count returned no row'));
+        $stmt->close();
+
+        $columns = implode(', ', $this->selectColumns());
+        $stmt = $this->prepare("SELECT $columns, " . implode(', ', ReportsController::metricFields()) . "
+            FROM 202_aff_campaigns
+            LEFT JOIN ({$figures['sql']}) figures ON figures.figures_campaign_id = aff_campaign_id
+            WHERE $whereClause
+            ORDER BY $orderBy
+            LIMIT ? OFFSET ?");
+        $this->bind($stmt, $figures['types'] . $types . 'ii', ...[...$figures['binds'], ...$binds, \Api\V3\Support\PageRows::fetchLimit($limit), $offset]);
+        $this->execute($stmt, 'Campaign overview failed');
+        $result = $this->resultOf($stmt, 'Campaign overview failed');
+        $rows = [];
+        while ($row = $result->fetch_assoc()) {
+            $metrics = ReportsController::typedMetrics($row);
+            $rows[] = $this->withVersionMetadata(array_diff_key($row, $metrics)) + $metrics;
+        }
+        $stmt->close();
+        [$rows, $truncated] = \Api\V3\Support\PageRows::cut($rows, $limit);
+
+        return [
+            'data' => $rows,
+            'truncated' => $truncated,
+            'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
+        ] + $figures['answer'];
+    }
+
     protected function fields(): array
     {
         return [

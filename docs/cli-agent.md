@@ -79,8 +79,9 @@ p202 commands report --json             # one subtree
 **Choosing a command: read `p202 commands --brief`.** It prints every command an agent can run on one line -- its path, its summary, and the web UI pages it does with each page's command line -- then the pages no command does, with where they are done instead:
 
 ```text
+p202 campaign overview — Every campaign with its clicks, leads, revenue, cost, profit and ROI for a period [UI: Overview › Campaign Overview]
 p202 click list — List tracked clicks with optional filters by campaign, time range, or bot status [UI: Spy = p202 click list --follow; Visitors]
-p202 report breakdown — Get stats broken down by a dimension (campaign, traffic source, country, landing page, etc.) [UI: Overview › Campaign Overview = p202 report breakdown --breakdown campaign; Analyze › Keywords = p202 report breakdown --breakdown keyword; ...]
+p202 report breakdown — Get stats broken down by a dimension (campaign, traffic source, country, landing page, etc.) [UI: Analyze › Keywords = p202 report breakdown --breakdown keyword; Analyze › Text Ads = p202 report breakdown --breakdown text_ad; ...]
 (no command) upgrade — upgrades run from the web UI's upgrade page. `p202 system info` says which version is installed and whether an upgrade is needed.
 ```
 

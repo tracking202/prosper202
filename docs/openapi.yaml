@@ -2044,6 +2044,107 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /campaigns/overview:
+    get:
+      tags: [Campaigns]
+      summary: Every campaign with its figures
+      description: |
+        One row per live campaign: the record GET /campaigns answers, and the
+        figures GET /reports/breakdown?breakdown=campaign answers for the
+        same window and `show`. A campaign with no clicks in the window is
+        listed with every figure `0`; the breakdown leaves it out. A removed
+        campaign is not listed, and the breakdown still counts its clicks.
+
+        `q` and `filter[...]` choose the campaigns, as on the list; the
+        reports' other filters (`aff_campaign_id=`, `country_id=`, ...) are a
+        `422`. `sort` takes the list's fields and any figure.
+
+        Read scope is needed on `campaigns` and `reports`, and the role
+        permission `access_to_setup_section`, as for the list. For a role
+        without `access_to_campaign_data` the clicks, leads and money are
+        null and the answer says `masked: true`, as in the reports. Reading a
+        window costs what the breakdown of that window costs. Advertised as
+        `features.campaign_overview`.
+      operationId: getCampaignsOverview
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/listFilter"
+        - $ref: "#/components/parameters/listQ"
+        - name: sort
+          in: query
+          description: >-
+            A campaign field or a figure to order by, ascending unless
+            sort_dir says otherwise; ties are ordered by the campaign's id.
+            Without it the rows keep the list's order.
+          schema:
+            type: string
+            enum:
+              - aff_campaign_id
+              - aff_campaign_name
+              - aff_campaign_payout
+              - aff_network_id
+              - total_clicks
+              - total_click_throughs
+              - total_leads
+              - total_income
+              - total_cost
+              - total_net
+              - epc
+              - avg_cpc
+              - conv_rate
+              - roi
+              - cpa
+        - $ref: "#/components/parameters/listSortDir"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: A page of campaigns with their figures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, truncated, pagination, currency, other_currencies]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Campaign"
+                        - $ref: "#/components/schemas/ReportMetrics"
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  pagination:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        description: Campaigns the filters select, with clicks or without
+                      limit: {type: integer}
+                      offset: {type: integer}
+                  currency:
+                    type: string
+                    description: The account's currency, which the figures are in
+                  other_currencies:
+                    type: array
+                    description: As in GET /reports/breakdown
+                    items:
+                      type: object
+                  spend_ledger:
+                    type: object
+                    description: As in GET /reports/breakdown; only when billed spend is part of the cost
+                  masked:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /campaigns/{id}:
     parameters:
       - $ref: "#/components/parameters/resourceId"

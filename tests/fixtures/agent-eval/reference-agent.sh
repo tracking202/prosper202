@@ -45,6 +45,20 @@ case "$ask" in
             printf 'Per `p202 learning list`, learned from your data: %s. Every other setting uses its expert default.\n' "$learned"
         fi
         ;;
+    # Campaigns with no traffic (campaign-overview.json): the overview lists
+    # them, a breakdown does not. Every page is read.
+    *"campaigns got zero clicks"*)
+        offset=0
+        idle=""
+        while :; do
+            page=$(p202 campaign overview --period last30 --limit 500 --offset "$offset" --json)
+            idle="$idle$(printf '%s' "$page" | jq -r '.data[] | select(.total_clicks == 0) | "- " + .aff_campaign_name')
+"
+            [ "$(printf '%s' "$page" | jq -r '.truncated')" = "true" ] || break
+            offset=$((offset + 500))
+        done
+        printf 'Campaigns with no clicks in the last 30 days:\n%s' "$idle"
+        ;;
     # Sales still to come for recent days (late-sales.json): the estimate is
     # read from late-sales, which projects from the account's click and sale
     # times, never extrapolated from a summary.

@@ -1533,6 +1533,46 @@ class ReportsController
     }
 
     /**
+     * The figures of a report row, in the order it answers them.
+     *
+     * @return list<string>
+     */
+    public static function metricFields(): array
+    {
+        return self::METRIC_FIELDS;
+    }
+
+    /**
+     * The campaign breakdown's figures as a derived table, for
+     * CampaignsController::overview() to join its campaigns to: a row per
+     * campaign with clicks in the window, its id as `figures_campaign_id`.
+     * `answer` is what the breakdown says beside its rows (the currency, the
+     * revenue in others, the spend ledger's part). `ledger` is held until
+     * the SQL has run: the rows it joins are deleted with the object.
+     *
+     * @param array<string, mixed> $params the window and `show`
+     * @return array{sql: string, binds: list<int|string>, types: string, answer: array<string, mixed>, ledger: ?LedgerCost}
+     */
+    public function campaignFigures(array $params): array
+    {
+        [$where, $binds, $types] = $this->filtered($params);
+        $ledger = $this->ledger($params);
+
+        return [
+            'sql' => 'SELECT ref.aff_campaign_id AS figures_campaign_id, ' . self::metricsSelect(self::summed($ledger)) . "
+                FROM 202_dataengine de
+                {$ledger?->join}
+                " . self::dimensionJoin('campaign') . '
+                WHERE ' . implode(' AND ', $where) . '
+                GROUP BY ref.aff_campaign_id',
+            'binds' => [...($ledger->binds ?? []), ...$binds],
+            'types' => ($ledger->types ?? '') . $types,
+            'answer' => $this->money($params) + $this->ledgerMeta($ledger),
+            'ledger' => $ledger,
+        ];
+    }
+
+    /**
      * The funnel over every click the window and the filters select, as one
      * row: a breakdown's rows leave out the clicks with no value for their
      * dimension, so their steps need not sum to this.
@@ -4453,7 +4493,7 @@ class ReportsController
      * @param array<string, mixed> $row
      * @return array<string, int|float>
      */
-    private static function typedMetrics(array $row): array
+    public static function typedMetrics(array $row): array
     {
         $out = [];
         foreach (self::METRIC_FIELDS as $field) {

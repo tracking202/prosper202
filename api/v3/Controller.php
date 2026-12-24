@@ -768,25 +768,15 @@ abstract class Controller
         return null;
     }
 
-    public function list(array $params): array
+    /**
+     * The records a list answers, before its time filters: the caller's own
+     * live ones that `filter[...]` and `q` select.
+     *
+     * @param array<string, mixed> $params
+     * @return array{list<string>, list<mixed>, string} WHERE terms, binds, bind types
+     */
+    protected function listConditions(array $params): array
     {
-        $library = $this->libraryResource();
-        $with = $library === null ? [] : LibraryUsage::withOf($library, $params);
-        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
-        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
-        // Absent and '' are no cursor; anything else is decoded or refused.
-        // This was !empty(), and empty('0') is true, so cursor=0 was no
-        // cursor and answered page one, where every other malformed cursor
-        // is a 422 — a pager handed it would restart instead of stopping.
-        $cursor = $params['cursor'] ?? '';
-        if ($cursor !== '') {
-            $offset = $this->decodeOffsetCursor(is_string($cursor) ? $cursor : '');
-        }
-        $cursorTtl = QueryInt::param($params, 'cursor_ttl', 3600, 60, 86400, 'seconds the next_cursor stays valid');
-        $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
-        $deletedSince = QueryInt::param($params, 'deleted_since', -1, 0, PHP_INT_MAX, 'a unix time');
-        $selectExpr = implode(', ', $this->selectColumns());
-
         $where = [];
         $binds = [];
         $types = '';
@@ -824,6 +814,30 @@ abstract class Controller
             array_push($binds, ...$searchBinds);
             $types .= $searchTypes;
         }
+
+        return [$where, $binds, $types];
+    }
+
+    public function list(array $params): array
+    {
+        $library = $this->libraryResource();
+        $with = $library === null ? [] : LibraryUsage::withOf($library, $params);
+        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
+        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        // Absent and '' are no cursor; anything else is decoded or refused.
+        // This was !empty(), and empty('0') is true, so cursor=0 was no
+        // cursor and answered page one, where every other malformed cursor
+        // is a 422 — a pager handed it would restart instead of stopping.
+        $cursor = $params['cursor'] ?? '';
+        if ($cursor !== '') {
+            $offset = $this->decodeOffsetCursor(is_string($cursor) ? $cursor : '');
+        }
+        $cursorTtl = QueryInt::param($params, 'cursor_ttl', 3600, 60, 86400, 'seconds the next_cursor stays valid');
+        $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
+        $deletedSince = QueryInt::param($params, 'deleted_since', -1, 0, PHP_INT_MAX, 'a unix time');
+        $selectExpr = implode(', ', $this->selectColumns());
+
+        [$where, $binds, $types] = $this->listConditions($params);
         $orderBy = ListQuery::orderBy($params, $this->listSortFields(), $this->primaryKey()) ?? $this->listOrderBy();
 
         // A time filter applies where the records keep that time, or it is
