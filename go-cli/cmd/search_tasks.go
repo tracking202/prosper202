@@ -184,7 +184,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 rotator price-test",
 		Phrases: []string{"rotator price test", "which price wins in my rotator"}},
 	{Run: "p202 rotator set-rules",
-		Phrases: []string{"rotator rules", "rule order", "reorder rules", "weighted split", "split traffic by weight", "add a rotator rule"}},
+		Phrases: []string{"rotator rules", "rule order", "reorder rules", "weighted split", "split traffic by weight", "set the rotator rules"}},
 	{Run: "p202 app list", Pages: []string{"Setup › Mobile Apps"},
 		Phrases: []string{"registered apps"}},
 	{Run: "p202 landing-page code", Pages: []string{"Setup › Get LP Code"},

@@ -407,6 +407,16 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 	for query, want := range map[string]string{
 		"modify a redirect rule":   "p202 rotator rule-update",
 		"remove a redirector rule": "p202 rotator rule-delete",
+		// Never the command that replaces every rule: one left out is removed.
+		"add a rule to a rotator":          "p202 rotator rule-create",
+		"add a rule to the redirector":     "p202 rotator rule-create",
+		"add a rule to redirector 3":       "p202 rotator rule-create",
+		"add another rule to redirector 3": "p202 rotator rule-create",
+		"set rotator rules":                "p202 rotator set-rules",
+		"set redirector rules":             "p202 rotator set-rules",
+		"set the redirector rules":         "p202 rotator set-rules",
+		"set the rules of a rotator":       "p202 rotator set-rules",
+		"set the rules of a redirector":    "p202 rotator set-rules",
 	} {
 		if stdout, _, err := executeCommand("search", "--quiet", query); err != nil || stdout != want+"\n" {
 			t.Errorf("%s --quiet: want %s, got %q, %v", query, want, stdout, err)
@@ -472,6 +482,12 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
+		}
+	}
+	// The command's name says it, and no phrase.
+	for _, query := range []string{"rename a profile", "rename profile", "rename my config profile"} {
+		if stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...); err != nil || stdout != "p202 config rename-profile\n" {
+			t.Errorf("%s --quiet: want p202 config rename-profile, got %q, %v", query, stdout, err)
 		}
 	}
 	// Nothing renames these.

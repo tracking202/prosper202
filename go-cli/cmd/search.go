@@ -570,9 +570,12 @@ func asksFor(removal *commandInfo, words []string) bool {
 // renamesAnother reports whether the query renames something the command does
 // not say it renames: "rename a site" matched `maxx experiment update` in
 // full, by its --site. The last word of a phrase is the thing: "rename a rule"
-// is "rename a rotator rule".
+// is "rename a rotator rule". So is the last word of a rename command's name.
 func renamesAnother(d *rankDoc, terms map[string]bool) bool {
 	if !terms["rename"] {
+		return false
+	}
+	if own := lastPathWords(d.cmd.Path); own[0] == "rename" && terms[own[len(own)-1]] {
 		return false
 	}
 	return !slices.ContainsFunc(d.groups, func(g searchGroup) bool {
