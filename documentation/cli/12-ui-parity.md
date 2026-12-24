@@ -58,10 +58,10 @@ record links only to the caller's own records
 | Analyze › Bot Clicks | `/reports/bot-clicks` | `p202 report bot-clicks` (`--print request\|exclusions\|placement-exclusions` for the texts to copy) | ✅ |
 | Analyze › Bot Clicks, the AI agents table | `/reports/groups?by=agent_kind,agent,agent_proof`, `agent_id` and `agent_kind` on every `/reports/*` | `p202 report groups --by agent_kind,agent,agent_proof`, `--agent-id`, `--agent-kind` | ✅ |
 | Analyze › Hour by Day | `/reports/hour-by-day` | `p202 report hour-by-day` (`--paste google\|microsoft\|meta` for the schedules) | ✅ |
-| Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` | `p202 report groups --by …` | ✅ |
+| Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` (Goal / source is `goal`, Transaction ID `transaction`) | `p202 report groups --by …` | ◐ every level but Publisher/User, which is one group in an account's own report: the user its clicks belong to. The publishers its links credited are `publisher` |
 | Channel Mix (what each traffic source's spend adds to total sales, and the budget move to make) | `GET /reports/channel-mix` | `p202 report channel-mix` (`--weekly`) | ✅ |
 | Pacing (this month's spend against a budget and a target cost per sale, and the daily budget to set) | `GET /reports/pacing` | `p202 report pacing` (`--schedule`) | ✅ |
-| Group Overview's Match method level (conversions by how their click was found) | `GET /conversions/match-methods`, `GET /conversions?match_method=…` | `p202 conversion match-methods`, `conversion list --match-method …` | ≈ by campaign and conversion time; the page splits by click time, with each group's clicks and cost |
+| Group Overview's Match method level (conversions by how their click was found) | `GET /reports/groups?by=match_method`, `GET /conversions/match-methods`, `GET /conversions?match_method=…` | `p202 report groups --by match_method`, `conversion match-methods`, `conversion list --match-method …` | ✅ the two `conversions` answers go by conversion time, not click time |
 | Late Sales (sales still to come for the recent days, by day and by traffic source) | `GET /reports/late-sales` | `p202 report late-sales` (`--by-source`) | ✅ |
 | Rotator breakdown | `GET /rotators/{id}/stats` | `p202 rotator stats` | ✅ each rule by the rule the click matched, offer-rotator clicks included, as the page counts them |
 
@@ -70,7 +70,7 @@ record links only to the caller's own records
 | Page | API | CLI | |
 | ---- | --- | --- | - |
 | Keywords, Text Ads, Countries, Cities, Regions, ISP/Carrier, Landing Pages, Devices, Browsers, Platforms | `/reports/breakdown?breakdown=…` | `p202 report breakdown --breakdown …`, `p202 analytics --group-by …` | ✅ |
-| Referers, IPs, Custom Variables (`c1`–`c4`, UTM), device type, rotator and rule | `/reports/breakdown?breakdown=referer\|referer_url\|ip\|c1…c4\|utm_*\|device_type\|rotator\|rotator_rule` | `p202 report breakdown --breakdown …` | ✅ |
+| Referers, IPs, Custom Variables (`c1`–`c4`, UTM, a source's own as `var:<parameter>`), device type, rotator and rule | `/reports/breakdown?breakdown=referer\|referer_url\|ip\|c1…c4\|utm_*\|var:…\|device_type\|rotator\|rotator_rule` | `p202 report breakdown --breakdown …` | ✅ |
 | Analyze › Publishers (what each publisher's links did) | `/reports/breakdown?breakdown=publisher`, `/reports/groups?by=publisher,publisher_link,campaign`, `publisher_id` on every `/reports/*` | `p202 report breakdown --breakdown publisher`, `p202 report groups --by publisher,publisher_link,campaign`, `--publisher-id` | ✅ |
 | Analyze › Geo Confidence (how sure each country's, region's or city's results are, and what to scale, pull back or exclude) | `/reports/geo` | `p202 report geo`, connector `report_geo` | ✅ |
 | Analyze › Geo Confidence › Apply to Google Ads (the calls written to a Google Ads campaign) | `/destinations/{id}/google-ads/campaigns`, `/destinations/{id}/google-ads/geo-bids` | `p202 destination campaigns`, `p202 destination geo-bids` | ✅ |

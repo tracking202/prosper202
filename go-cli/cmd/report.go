@@ -452,7 +452,7 @@ func init() {
 	enumFlag(reportSummaryCmd, "compare", newEnum(summaryCompare, enumFoldCase()))
 
 	addReportFilters(reportBreakdownCmd)
-	reportBreakdownCmd.Flags().StringP("breakdown", "b", "", "Dimension (rows are one per stored value; clicks without one, e.g. no referer, are in `report summary` only)")
+	reportBreakdownCmd.Flags().StringP("breakdown", "b", "", "Dimension (rows are one per stored value; clicks without one, e.g. no referer, are in `report summary` only; var:<parameter> is a traffic source's custom variable)")
 	enumFlag(reportBreakdownCmd, "breakdown", dimensionEnum(breakdownDimensions))
 	reportBreakdownCmd.Flags().String("group-by", "", "Alias for --breakdown (matches `analytics --group-by`)")
 	enumFlag(reportBreakdownCmd, "group-by", dimensionEnum(breakdownDimensions))

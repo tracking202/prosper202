@@ -1004,12 +1004,21 @@ try {
                     $auth->requireScope('goals:read');
                     $setupSection();
                 }
+                // Its rows name conversions, as GET /conversions does.
+                if ($cls::readsConversions($queryParams)) {
+                    $auth->requireScope('conversions:read');
+                }
                 return $campaignFigures($crud($cls)->breakdown($queryParams), $breakdownFigures);
             });
             $r->get('/timeseries', fn() => $campaignFigures($crud($cls)->timeseries($queryParams), $reportFigures));
             $r->get('/daypart',    fn() => $campaignFigures($crud($cls)->daypart($queryParams), $reportFigures));
             $r->get('/weekpart',   fn() => $campaignFigures($crud($cls)->weekpart($queryParams), $reportFigures));
-            $r->get('/groups',     fn() => $campaignFigures($crud($cls)->groups($queryParams), $reportFigures));
+            $r->get('/groups', function () use ($crud, $cls, $queryParams, $campaignFigures, $reportFigures, $auth) {
+                if ($cls::readsConversions($queryParams)) {
+                    $auth->requireScope('conversions:read');
+                }
+                return $campaignFigures($crud($cls)->groups($queryParams), $reportFigures);
+            });
             $r->get('/late-sales', fn() => $campaignFigures($crud($cls)->lateSales($queryParams), $lateSalesFigures));
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.

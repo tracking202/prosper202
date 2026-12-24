@@ -62,7 +62,7 @@ final class LedgerReportSql
     /**
      * A derived table of the counted rows of the clicks `$clickScope`
      * selects (an SQL predicate over `202_dataengine` aliased `s`), one row
-     * per part: conv_id, click_id, amount, transaction_id, source,
+     * per part: conv_id, click_id, user_id, amount, transaction_id, source,
      * match_method, goal_id (0 unless a goal row), goal_name, primary_part.
      *
      * `$clickScope` is inlined: callers pass SQL they built from integers
@@ -70,13 +70,13 @@ final class LedgerReportSql
      */
     public static function partsTable(string $clickScope): string
     {
-        $later = "NOT EXISTS (SELECT 1 FROM 202_conversion_logs lx WHERE lx.click_id = lp.click_id AND lx.conv_id > lp.conv_id"
+        $later = "NOT EXISTS (SELECT 1 FROM 202_conversion_logs lx WHERE lx.click_id = lp.click_id AND lx.user_id = lp.user_id AND lx.conv_id > lp.conv_id"
             . " AND lx.reverses_conv_id IS NULL AND lx.deleted = 0 AND lx.payable = 1"
             . " AND (lx.superseded_reason IS NULL OR lx.superseded_reason = ''))";
         $goalId = "IF(lp.source = '" . ConversionSource::GOAL->value . "' AND lp.source_ref REGEXP '^goal:[0-9]+:[0-9]+\$',"
             . " CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(lp.source_ref, ':', 2), ':', -1) AS UNSIGNED), 0)";
 
-        return '(SELECT lp.conv_id, lp.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
+        return '(SELECT lp.conv_id, lp.click_id, lp.user_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
             . " $goalId AS goal_id, lg.name AS goal_name,"
             . " IF(lp.reverses_conv_id IS NULL AND $later, 1, 0) AS primary_part"
             . ' FROM 202_conversion_logs lp'

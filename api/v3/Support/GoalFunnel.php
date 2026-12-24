@@ -156,16 +156,18 @@ final class GoalFunnel
 
     /**
      * The aggregates a grouped query over join() selects: per step,
-     * goal_reached_<i> and goal_continued_<i>.
+     * goal_reached_<i> and goal_continued_<i>. When the query repeats a
+     * click, $only is true on the one of its rows that counts it.
      */
-    public function select(): string
+    public function select(?string $only = null): string
     {
+        $flag = static fn (string $sql): string => $only === null ? $sql : "IF($only, $sql, 0)";
         $out = [];
         $chain = [];
         foreach (array_keys($this->steps) as $i) {
             $chain[] = "gf.g$i";
-            $out[] = "COALESCE(SUM(gf.g$i), 0) AS goal_reached_$i";
-            $out[] = 'COALESCE(SUM(' . implode(' * ', $chain) . "), 0) AS goal_continued_$i";
+            $out[] = "COALESCE(SUM(" . $flag("gf.g$i") . "), 0) AS goal_reached_$i";
+            $out[] = 'COALESCE(SUM(' . $flag(implode(' * ', $chain)) . "), 0) AS goal_continued_$i";
         }
 
         return implode(",\n                ", $out);

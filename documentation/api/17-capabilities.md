@@ -108,7 +108,7 @@ API version and feature detection.
 | `features.ad_copy_check` | boolean | `POST /text-ads/check-copy` checks ad copy, or the account's saved text ads, against the platforms' limits and rules (1.9.81 and later). See [Text Ads](08-text-ads.md#checking-ad-copy). |
 | `features.campaign_clone` | boolean | `POST /campaigns/{id}/clone` copies a campaign's settings in one request, with `?dry_run=1` (1.9.82 and later). See [Campaigns](02-campaigns.md). |
 | `features.campaign_setup` | boolean | `POST /campaigns/setup` creates a campaign with its parts and its tracking link in one request, with `?dry_run=1` (1.9.82 and later). See [Campaigns](02-campaigns.md). |
-| `features.report_breakdowns` | array | The dimensions `GET /reports/breakdown` accepts as `breakdown`, read from the report controller's own map. The Go CLI checks a dimension it does not know against this list before refusing it. |
+| `features.report_breakdowns` | array | The dimensions `GET /reports/breakdown` accepts as `breakdown`, read from the report controller's own list; `var:<parameter>` is accepted besides. The Go CLI checks a dimension it does not know against this list before refusing it. |
 | `limits.max_bulk_rows` | integer | Maximum rows per bulk-upsert request. |
 | `limits.max_job_concurrency` | integer | Maximum concurrent async jobs. |
 | `limits.max_job_events_page` | integer | Maximum job events returned per page. |

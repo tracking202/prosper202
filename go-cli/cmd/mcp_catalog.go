@@ -774,7 +774,13 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 			schema.Properties[p.property] = *p.schema
 			continue
 		}
-		prop := mcpProperty{Type: p.kind, Description: mcpText(info.Usage)}
+		// Six report tools list the dimensions; the words that mean one
+		// (offer=campaign) are on report_breakdown only.
+		usage := info.Usage
+		if spec := enumSpecs[flags[p.property]]; spec != nil && spec.prefix == variablePrefix && s.Name != "report_breakdown" {
+			usage = strings.Replace(usage, spec.aliasText(), "", 1)
+		}
+		prop := mcpProperty{Type: p.kind, Description: mcpText(usage)}
 		// A full example on each of the report tools costs thousands of
 		// characters. Keep their time units and account-day semantics.
 		switch {
@@ -794,7 +800,7 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 		if len(info.AllowedValues) > 0 && !mcpListsAll(prop.Description, info.AllowedValues) {
 			if info.ValueList {
 				prop.Description += " Comma-separated, each one of: " + strings.Join(info.AllowedValues, ", ") + "."
-			} else if p.kind == "string" {
+			} else if p.kind == "string" && info.ValuePrefix == "" {
 				prop.Enum = info.AllowedValues
 			}
 		}
