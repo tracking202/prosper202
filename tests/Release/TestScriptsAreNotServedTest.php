@@ -24,7 +24,7 @@ use Tests\TestCase;
  *
  * build/ is held to the same: its release tools and the Docker config writer
  * (write-config.php writes 202-config.php from the environment, before the
- * setup wizard has run) are runnable scripts too. The image sends only the two
+ * setup wizard has run) are runnable scripts too. The image sends only the
  * files its Dockerfile copies out of the docroot by name, and removes build/
  * from the docroot after its `COPY .`.
  *
