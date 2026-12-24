@@ -1558,6 +1558,38 @@ template_top('API Integrations');
 						paste this URL into Affiliate IPN.</li>
 				</ol>
 				<?php echo $endpoint('Affiliate IPN URL', JVZooRole::AFFILIATE->url($trackingBase)); ?>
+				<details class="p202-disclosure mb-3" data-jvzoo-s2s>
+					<summary>Use JVZoo’s server-to-server postback instead
+						<span class="p202-disclosure__hint">one URL for every product you promote</span></summary>
+					<div class="p202-disclosure__body">
+						<p><strong>Use this or the Affiliate IPN URL for a product, not both.</strong> JVZoo’s help pages do not
+							say that the two give a sale the same transaction id. If they do not, the sale is
+							recorded twice.</p>
+						<ol class="ps-3">
+							<li>Keep <code class="text-nowrap">?tid=[[subid]]</code> on your affiliate link, as in step 1 above.</li>
+							<li>In JVZoo, open My Account › Account Details › Affiliate Settings › Manage S2S Postbacks and
+								choose Add New Postback.</li>
+							<li>Set Type to Purchase. Initiated fires when a visitor only opens the checkout, and each
+								would be recorded here as a sale.</li>
+							<li>Paste this URL, choose All Products (or the ones that do not use the Affiliate IPN URL),
+								leave “Exclude refunded transactions” off so refunds are taken back, and set it to
+								Active.</li>
+						</ol>
+						<?php if ($pbAuth === null) { ?>
+						<p class="text-danger">Your postback token could not be read just now, so this URL cannot be shown. Reload the page.</p>
+						<?php } else {
+							echo $endpoint('Affiliate postback URL', \Prosper202\Setup\PostbackCode::jvzooAffiliate($trackingBase . 'tracking202/static/', (string) $pbAuth->token));
+							if ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED) { ?>
+						<p class="text-danger" data-jvzoo-s2s-refused>Your account accepts only signed postbacks, so this URL is refused as it is:
+							JVZoo documents no way to sign one. Use the Affiliate IPN URL, or choose “Token or signature” under
+							<a href="#postback-auth">Postback authentication</a>.</p>
+						<?php }
+						} ?>
+						<p class="mb-0">JVZoo documents no signature for these postbacks: the token in the URL is what shows
+							they are yours, so keep the URL private. JVZIPN is signed with your secret key. JVZoo sends no refund
+							postback for CPA campaigns.</p>
+					</div>
+				</details>
 				<p class="mb-1"><strong>Selling your own product on JVZoo</strong></p>
 				<ol class="ps-3">
 					<li>Make the campaign’s offer URL your product’s JVZoo buy link with

@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spend ledger write",
+  "description": "Body of POST /spend-ledger: what an ad platform billed per ad per hour. A row replaces the hour it names, so sending it again changes nothing. Two rows with one platform, account, ad and hour are refused, which this schema cannot say.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rows"
+  ],
+  "properties": {
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2000,
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    }
+  },
+  "$defs": {
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "account_ref",
+        "ad_ref",
+        "hour_start",
+        "impressions",
+        "clicks",
+        "spend",
+        "currency"
+      ],
+      "properties": {
+        "platform": {
+          "description": "The ad platform, e.g. openai_ads.",
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "account_ref": {
+          "description": "The platform's ad account id. A whole number is read as its digits.",
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)[^\\x00-\\x1F\\x7F]+(?<!\\s)$"
+        },
+        "campaign_ref": {
+          "description": "The platform's campaign id; null, empty or absent for none.",
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^((?!\\s)[^\\x00-\\x1F\\x7F]+(?<!\\s))?$"
+        },
+        "ad_group_ref": {
+          "description": "The platform's ad group (ad set) id; null, empty or absent for none.",
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^((?!\\s)[^\\x00-\\x1F\\x7F]+(?<!\\s))?$"
+        },
+        "ad_ref": {
+          "description": "The platform's ad id, printable ASCII: clicks are matched to it byte for byte.",
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?! )[\\x20-\\x7E]+(?<! )$"
+        },
+        "hour_start": {
+          "description": "Unix second a UTC hour starts at. An hour that has not started is refused.",
+          "type": "integer",
+          "minimum": 946684800,
+          "multipleOf": 3600
+        },
+        "impressions": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,17})$"
+            }
+          ]
+        },
+        "clicks": {
+          "description": "Clicks the platform counted.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,17})$"
+            }
+          ]
+        },
+        "spend": {
+          "description": "In the currency's major units, at most six decimals. Send a string to be exact.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9999999999.999998
+            },
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,9})(\\.[0-9]{1,6})?$"
+            }
+          ]
+        },
+        "currency": {
+          "description": "ISO 4217. Another currency than the account's is refused.",
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    }
+  }
+}

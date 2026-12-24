@@ -11,6 +11,7 @@ Manage campaigns.
 | `POST` | `/campaigns` | Create a campaign |
 | `PUT` | `/campaigns/{id}` | Update a campaign |
 | `DELETE` | `/campaigns/{id}` | Delete a campaign |
+| `POST` | `/campaigns/{id}/clone` | Copy a campaign's settings into a new one |
 | `POST` | `/campaigns/bulk-upsert` | Bulk create/update campaigns |
 
 ## Fields
@@ -70,6 +71,50 @@ curl -X POST https://your-domain.com/api/v3/campaigns \
     "aff_network_id": 3
   }'
 ```
+
+## Clone a Campaign
+
+`POST /campaigns/{id}/clone` creates a campaign with every setting of this
+one: every field in the table above, `payout_mode`, `identity_signals` and
+`app_registration_id`. The copy gets its own `aff_campaign_id` and
+`aff_campaign_id_public`. The trackers, landing pages, text ads, goals, unit
+economics and clicks stay with the source.
+
+The body may name the copy with `aff_campaign_name`; without it the copy takes
+the source's name with ` (Clone)` after it, cut to fit 50 characters. It may
+also carry `source_version`, the campaign's `version` as the dry run or a `GET`
+answered it: if the campaign has changed since, the clone is a `409` and nothing
+is created. Any other field is a `422`.
+
+The source is read and the copy written in one transaction, so a failure at
+any step leaves nothing behind and the request can be sent again. An
+`Idempotency-Key` makes the retry safe when the answer was lost.
+
+```bash
+# What the copy would hold; nothing is written
+curl -X POST "https://your-domain.com/api/v3/campaigns/42/clone?dry_run=1" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+
+curl -X POST https://your-domain.com/api/v3/campaigns/42/clone \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Idempotency-Key: clone-42-spring" \
+  -H "Content-Type: application/json" \
+  -d '{"aff_campaign_name": "Summer Promo B"}'
+```
+
+The clone answers `201` with the new campaign, as a create does. The dry run
+answers `200`:
+
+```json
+{"data": {"dry_run": true, "action": "clone", "resource": "campaigns",
+          "source_id": 42, "source_version": "5f0c…", "record": {"aff_campaign_name": "Summer Promo (Clone)", "aff_campaign_payout": 2.5}}}
+```
+
+(`record` holds every field; two are shown.) A campaign that is not yours is a
+`404`. One whose category was removed is a `422` on `aff_network_id`. With
+`?staged=1` the clone is recorded as a proposal whose `preview` is the dry
+run's answer and which keeps its `source_version`: applying it after the
+campaign changed is a `409`, so stage it again. Since 1.9.82, advertised as `features.campaign_clone`.
 
 ## Bulk Upsert
 

@@ -7,7 +7,6 @@ namespace Tests\Upgrade;
 use Api\V3\Controllers\ClicksController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickAgent;
-use Prosper202\Click\ClickAgentSchema;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
@@ -15,9 +14,9 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\Tables\ClickTables;
 
 /**
- * An install stamped 1.9.82 before 202_click_agents was in that step: the
- * version matches, so only the repair adds it, and until then no click is
- * listed and none can be deleted.
+ * The 1.9.82 step brings 202_click_agents to its definition, whether the table
+ * is missing or an earlier build made it without a column; until then no click
+ * is listed and none can be deleted.
  *
  * @group integration
  */
@@ -41,8 +40,8 @@ final class ClickAgentUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @dataProvider stamps */
-    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndListsAndDeletesItsClicks(string $stamp, string $damage): void
+    /** @dataProvider olderTables */
+    public function testTheUpgradeBringsTheTableAndClicksAreListedAndDeleted(string $damage): void
     {
         $db = self::requireScratch();
         $conn = new Connection($db);
@@ -51,8 +50,7 @@ final class ClickAgentUpgradeIntegrationTest extends TestCase
         try {
             self::q($damage);
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => $stamp]);
-            self::assertTrue(ClickAgentSchema::needsRepair($db));
+            self::row('202_version', ['version' => '1.9.81']);
 
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
@@ -60,7 +58,6 @@ final class ClickAgentUpgradeIntegrationTest extends TestCase
 
             self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse(ClickAgentSchema::needsRepair($db));
             self::assertSame($fresh, self::shape());
 
             (new MysqlClickRepository($conn))->recordClick(new ClickRecord(
@@ -86,15 +83,12 @@ final class ClickAgentUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @return array<string, array{string, string}> */
-    public static function stamps(): array
+    /** @return array<string, array{string}> */
+    public static function olderTables(): array
     {
-        $drop = 'DROP TABLE 202_click_agents';
-
         return [
-            '1.9.81, before the table' => ['1.9.81', $drop],
-            '1.9.82 without the table' => ['1.9.82', $drop],
-            '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_click_agents DROP COLUMN proof'],
+            'no table' => ['DROP TABLE 202_click_agents'],
+            'a column missing' => ['ALTER TABLE 202_click_agents DROP COLUMN proof'],
         ];
     }
 

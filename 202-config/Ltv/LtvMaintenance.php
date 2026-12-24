@@ -403,11 +403,14 @@ final class LtvMaintenance
                         $counts[4]++;
                         continue;
                     }
-                    $webhooks->enqueue($userId, 'subscription.changed', [
-                        'subscription_id' => $subscriptionId,
-                        'customer_id' => $customerId,
-                        'action' => self::EVENT_ACTIONS[$newStatus],
-                    ]);
+                    // $status is what the rows locked above had, and the UPDATE asked again.
+                    $webhooks->enqueue($userId, 'subscription.changed', SubscriptionChange::body(
+                        $subscriptionId,
+                        $customerId,
+                        self::EVENT_ACTIONS[$newStatus],
+                        $newStatus,
+                        $status
+                    ));
                     $counts[3]++;
                 }
             }

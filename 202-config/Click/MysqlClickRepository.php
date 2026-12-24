@@ -668,6 +668,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * account's or whose reason is not fraud_score: a click one of the
      * account's own rules filtered is not this method's. Its report row is
      * the caller's to roll up after the commit, as filterAsFraud()'s is.
+     * What its conversions were held back from an ad platform for is gone,
+     * so they are queued again (BotHold).
      */
     public function unfilterFraud(int $userId, int $clickId): bool
     {
@@ -711,9 +713,44 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 'is',
                 [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::FRAUD_SCORE]
             );
+            // A conversion held back for the score is sent now, checked again.
+            \Prosper202\Conversion\BotHold::verdictLifted($this->conn, $userId, $clickId, time());
 
             return true;
         });
+    }
+
+    /**
+     * Before a click's filter flag is cleared because it converted: a
+     * filtered click that is no bot and has no reason recorded gets the
+     * marker ClickFilterVerdict::NOT_RECORDED, since the flag was the only
+     * thing that said it was filtered (Prosper202\Conversion\BotHold reads
+     * it). A failure costs the marker, logged, never the conversion, unless
+     * it ended the caller's transaction.
+     */
+    public function keepUnrecordedVerdict(int $clickId): void
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT 1 AS unrecorded FROM ' . FirstVisit::of('?') . ' AS c'
+                . ' LEFT JOIN 202_clicks_filter_reason AS fr ON fr.click_id = c.click_id'
+                . ' WHERE c.click_filtered <> 0 AND c.click_bot = 0 AND fr.click_id IS NULL');
+            $this->conn->bind($stmt, 'i', [$clickId]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return;
+            }
+            $this->write(
+                'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, 0)'
+                    . ' ON DUPLICATE KEY UPDATE filter_reason = filter_reason',
+                'is',
+                [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED]
+            );
+        } catch (\Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('Prosper202 click filter: click ' . $clickId . ' was filtered for a reason nothing recorded, and that was not noted'
+                . ' before it was counted for its conversion: ' . $e->getMessage());
+        }
     }
 
     /**
