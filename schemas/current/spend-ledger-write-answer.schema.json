@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spend ledger write answer",
+  "description": "Answer of POST /spend-ledger. With ?dry_run=1 the counts are what the write would do.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "data"
+  ],
+  "properties": {
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dry_run",
+        "received",
+        "inserted",
+        "replaced",
+        "unchanged"
+      ],
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "received": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "inserted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replaced": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
