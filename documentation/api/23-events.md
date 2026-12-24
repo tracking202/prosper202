@@ -39,7 +39,7 @@ token (under Signed postbacks only, a signature instead): copy it from Setup ›
 | `event` | The event name: 1–64 of letters, digits and `_ . : -` |
 | `event_id` | Optional: your id for the event, 1–128 printable characters, not starting with `@` |
 | `event_props` | Optional: a JSON object of properties (strings, numbers, booleans; at most 32) |
-| `amount` | Optional: what the event was worth, a plain decimal (no exponent, at most 5 places) |
+| `amount` | Optional: what the event was worth, a plain decimal (no exponent, at most 5 places; `.50`, `5.` and `+5` are read). Empty, or the network's unfilled macro (`{payout}`), is no amount |
 | `txid` (or `transaction_id`, `order_id`, …) | Optional: the network's id, kept on the conversion a goal writes |
 
 **Old setups keep working.** A request without `event=` is today's plain
@@ -69,7 +69,8 @@ On a campaign with goals, an `event=` hit is an event, not a conversion:
   `upx`) answer `422` with `field_errors`; the image pixels (`gpx`, `px`)
   have already answered with their image, and log the refusal. An event
   that is also a reversal (`status=reversed`) is refused: reverse a sale
-  with its transaction id and no event. An event id reused for a different
+  with its transaction id and no event. That takes back every paid goal the
+  sale reached, once; a refund that states an amount takes that much. An event id reused for a different
   event is `409`.
 - **The answer** from a postback is JSON: `{"msg": "Event recorded" |
   "Event already recorded", "event_id", "duplicate", "outcomes": [...],

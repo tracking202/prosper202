@@ -13,6 +13,8 @@ Select the appropriate options for Category and Campaign.
 
 This is OPTIONAL and overwrites the payout amount previously set in Step 3. If you do not wish to overwrite it, leave it blank.
 
+The network fills it in with a decimal number such as `12.50`. When it sends nothing, or its own macro unfilled, the conversion takes the campaign's payout. When it sends something that is not a decimal number (`12,50`, `$12.50`), nothing is recorded, and Setup › Inbound Log shows the request and why.
+
 ## SubID
 
 Finally enter the SubID parameter **type** as shown in the example. For our example, we would use {aff_sub} since HasOffers uses aff_sub as their parameter (as shown in Step 3). This is unique for each network and must match the one you used in Step 3 earlier. The setup may be slightly different but it should be the same parameter type.

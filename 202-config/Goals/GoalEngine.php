@@ -1223,6 +1223,16 @@ final class GoalEngine
             }
         }
 
+        // A refund reported before its sale is taken off it now that every
+        // goal the sale reached has its row.
+        if ($subject->clickId !== null) {
+            foreach ($writtenAll as [, $written]) {
+                if ($written['conversion_new'] && $written['payable'] && $written['transaction_id'] !== null) {
+                    $this->conversions->settleEarlyRefundsInTransaction($userId, $subject->clickId, $written['transaction_id']);
+                }
+            }
+        }
+
         // Run after the retirements, so the outbox sees what onReplaced()
         // just recorded and does not record it twice. What a network may
         // have heard for a new row (plan §5.7 (2)): every other row of its
