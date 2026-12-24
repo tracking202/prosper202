@@ -406,7 +406,9 @@ type postbackCode struct {
 		CampaignID *int   `json:"campaign_id"`
 		// Why the URLs leave out p202_token: a key without conversions:write.
 		TokenWithheld string `json:"postback_token_withheld"`
-		Simple        struct {
+		// This read replaced a credential it could not open: said once.
+		Recovered string `json:"postback_auth_recovered"`
+		Simple    struct {
 			Pixel       string `json:"pixel"`
 			PostbackURL string `json:"postback_url"`
 		} `json:"simple"`
@@ -526,7 +528,7 @@ var conversionPostbackURLCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "  cid= is empty: rerun with --campaign <id> for the campaign this postback reports under.")
 		}
 		fmt.Fprintln(os.Stderr, "  If the network only supports sid, change ?subid= to ?sid=.")
-		noteWithheldToken(code)
+		noteTokenChanges(code)
 		fmt.Println(url)
 		return nil
 	},
@@ -568,7 +570,7 @@ var conversionPixelCmd = &cobra.Command{
 		if setupMachineOutput() {
 			return render(data)
 		}
-		noteWithheldToken(code)
+		noteTokenChanges(code)
 		switch {
 		case kind == "simple":
 			fmt.Fprintln(os.Stderr, "Global tracking pixel (put it on the conversion or thank-you page):")
@@ -587,9 +589,13 @@ var conversionPixelCmd = &cobra.Command{
 	},
 }
 
-// noteWithheldToken says on stderr when the server left the postback token
-// out of the URLs because this key may not write conversions.
-func noteWithheldToken(code *postbackCode) {
+// noteTokenChanges says on stderr when the server left the postback token
+// out of the URLs because this key may not write conversions, and when this
+// read replaced a stored token it could not open.
+func noteTokenChanges(code *postbackCode) {
+	if code.Data.Recovered != "" {
+		fmt.Fprintln(os.Stderr, "  "+code.Data.Recovered)
+	}
 	if code.Data.TokenWithheld != "" {
 		fmt.Fprintln(os.Stderr, "  "+code.Data.TokenWithheld)
 	}
