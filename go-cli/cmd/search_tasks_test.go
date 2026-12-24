@@ -481,8 +481,6 @@ func TestSearchRemovesTheNumberedThing(t *testing.T) {
 	}
 }
 
-// "Rename" was in the text of a few commands only, so one of theirs was the
-// confident answer to renaming anything at all.
 func TestARenameIsOfTheThingTheCommandUpdates(t *testing.T) {
 	for _, c := range []struct {
 		path, query string
@@ -500,6 +498,8 @@ func TestARenameIsOfTheThingTheCommandUpdates(t *testing.T) {
 	}
 }
 
+// "Rename" was in the text of a few commands only, so one of theirs was the
+// confident answer to renaming anything at all.
 func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{
