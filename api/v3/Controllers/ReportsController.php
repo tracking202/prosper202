@@ -645,14 +645,16 @@ class ReportsController
         [$where, $binds, $types, $shown] = $this->filtered($params);
         $counted = $shown->counted('l');
         $counts = $shown->outcomeClick('l.click_id');
+        // Beside a repeat visit's rows, what the click's income has beyond them is its sale from before the ledger.
+        [$beside, $old] = $shown->combinesClicks() ? [$shown->columnJoin('de'), ' + IF(de_rv.income <> lc.amount, 1, 0)'] : ['', ''];
         $stmt = $this->prepare(
             "SELECT COALESCE(de.ppc_network_id, 0) AS id,
-                COALESCE(SUM(GREATEST(COALESCE(lc.sales, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
+                COALESCE(SUM(GREATEST(COALESCE(lc.sales$old, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
                 COALESCE(SUM(lc.refund_amount), 0) AS refund_amount
-            FROM {$shown->table()} de
+            FROM {$shown->table()} de $beside
             LEFT JOIN (
                 SELECT $counts AS click_id, l.user_id,
-                    SUM(l.reverses_conv_id IS NULL) AS sales,
+                    SUM(l.reverses_conv_id IS NULL) AS sales, SUM(l.click_payout) AS amount,
                     -SUM(CASE WHEN l.reverses_conv_id IS NOT NULL THEN l.click_payout ELSE 0 END) AS refund_amount
                 FROM 202_conversion_logs l
                 {$shown->outcomeJoin('l.click_id', 'l.user_id')}

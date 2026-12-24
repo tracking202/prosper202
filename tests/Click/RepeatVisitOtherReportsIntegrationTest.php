@@ -237,6 +237,36 @@ final class RepeatVisitOtherReportsIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * A sale from before the ledger has no row until its click converts
+     * again, and is one sale beside those a repeat visit moves to it.
+     */
+    public function testASaleFromBeforeTheLedgerIsCountedBesideAMovedOne(): void
+    {
+        $adds = self::ACCUMULATE_CAMPAIGN;
+        $cases = [
+            'the old sale alone' => [$adds, [], [1, 1, 0]],
+            'an own sale' => [$adds, [['own', 'a', '6']], [2, 2, 0]],
+            'a moved sale' => [$adds, [['moved', 'a', '6']], [2, 2, 0]],
+            'a moved sale that replaces it' => [self::CAMPAIGN, [['moved', 'a', '6']], [2, 1, 0]],
+            'two moved sales' => [$adds, [['moved', 'a', '6'], ['moved', 'b', '3']], [3, 3, 0]],
+            'a moved sale of 0' => [$adds, [['moved', 'a', '0']], [2, 2, 0]],
+            'a moved sale and its refund' => [$adds, [['moved', 'a', '6'], ['moved', 'a', '6', 'refund']], [2, 2, 0]],
+            'a moved sale, then an own one' => [$adds, [['moved', 'a', '6'], ['own', 'b', '3']], [3, 3, 0]],
+        ];
+        foreach ($cases as $name => [$campaign, $after, $expected]) {
+            self::cleanUp();
+            self::seedAccounts();
+            $clicks = ['own' => self::click(1, 0, ['campaign' => $campaign, 'lead' => 1, 'payout' => '20'])];
+            foreach ($after as $event) {
+                $clicks[$event[0]] ??= self::click(2, 15, self::REPEAT + ['campaign' => $campaign]);
+                self::convert($clicks[$event[0]], $event[2], ['transaction_id' => $event[1]] + (isset($event[3]) ? ['reversal' => true] : []));
+            }
+            $sales = static fn (string $show): int => (int) array_sum(array_column(self::reports()->salesBySource(self::params($show)), 'conversions'));
+            self::assertSame($expected, array_map($sales, ['all', 'real', 'filtered']), $name);
+        }
+    }
+
     public function testAFraudVerdictAndItsUndoMoveTheOutcomeWithTheRealClick(): void
     {
         $earlier = self::click(1, 0);
