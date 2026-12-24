@@ -58,6 +58,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Conversion/Ledger/RowCurrency.php' => [1, 'asks whether a column exists'],
         '202-config/Conversion/PostbackAuth/SavedPostbackSchema.php' => [2, 'asks whether a column exists'],
         '202-config/Destinations/DestinationQueue.php' => [1, 'the queue sent from; a test account has no destination, so nothing of its is queued'],
+        '202-config/Edge/EdgeLedger.php' => [1, 'edge ids whose click is deleted, to forget them; a test click has no edge id'],
         '202-config/Ltv/Cohort/CohortMeasures.php' => [1, 'an id to split a walk over clicks at; the walk compares the account'],
         '202-config/Ltv/LtvMaintenance.php' => [3, 'which customers and accounts to refresh, each under its own; a test conversion names no customer'],
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => [1, 'erases one person\'s signal wherever it is'],

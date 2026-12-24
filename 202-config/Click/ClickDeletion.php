@@ -45,7 +45,8 @@ use Prosper202\Notifications\NotificationOutbox;
  * What stays (KEPT): the conversion rows themselves, marked deleted, with
  * their voiding revenue events (the LTV ledger is append-only); a customer
  * whose first click this was; attribution journeys and credits, which the
- * reports read through the click and drop when it is gone.
+ * reports read through the click and drop when it is gone; the receipt of a
+ * click an edge sent, which keeps the edge from storing it again.
  */
 final class ClickDeletion
 {
@@ -58,6 +59,7 @@ final class ClickDeletion
         'revenue_events' => 'The LTV revenue ledger only adds: a deleted conversion\'s revenue is taken back by a voiding event.',
         'customers' => 'A customer whose first click this was stays; the revenue the deleted conversions gave it is voided.',
         'attribution' => 'Journeys and credits stay with their conversions; the reports read them through the click and drop a click that is gone.',
+        'edge_receipts' => 'The receipt of a click an edge sent stays, so that sending the click again does not bring it back.',
     ];
 
     public function __construct(
@@ -285,6 +287,9 @@ final class ClickDeletion
         }
 
         foreach (ClickRetention::TABLES as $table) {
+            if ($table === '202_edge_clicks') {
+                continue; // kept (KEPT)
+            }
             $stmt = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . $table . '` WHERE click_id ' . $in);
             $this->conn->bind($stmt, $idTypes, $ids);
             $count = $this->conn->fetchOne($stmt);
@@ -410,7 +415,7 @@ final class ClickDeletion
         $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
         $out['purlink_goal_subjects'] = $this->conn->executeUpdate($stmt);
 
-        $out['rows'] = $this->retention->deleteClicksInTransaction([$clickId]);
+        $out['rows'] = $this->retention->deleteClicksInTransaction([$clickId], keepingReceipts: true);
 
         return $out;
     }

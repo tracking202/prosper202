@@ -249,6 +249,10 @@ final class AccountScopedJoinTest extends TestCase
                 'the report row is tied to the click\'s own account; the runtime parts are the click\'s alias and'
                 . ' LedgerCost::forReport()\'s join, which ties the variable sets to the account\'s own traffic sources',
         ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'no user_id tie | 202_clicks | c.click_id = r.click_id'
+                => 'the retention run\'s, of every account: whether any row of the receipt\'s click is left; nothing of it is read',
+        ],
         '202-config/DataEngine/LedgerClicks.php' => [
             'subquery table built at runtime | self::TABLE | SELECT {$select} FROM {self::TABLE} AS de {$joins}'
                 . ' WHERE de.user_id = {$userId} AND'

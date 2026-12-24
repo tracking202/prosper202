@@ -12,8 +12,10 @@ use Api\V3\HttpException;
 use Api\V3\RequestContext;
 use Api\V3\Support\AiConnect;
 use Api\V3\Support\PayloadKeys;
+use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestLog;
 use Prosper202\Database\Connection;
+use Prosper202\Database\InstallId;
 use Prosper202\Edge\EdgeIngest;
 use Prosper202\Edge\EdgeKeys;
 use Prosper202\Edge\EdgeLedger;
@@ -37,6 +39,9 @@ final class EdgeEndpoints
 
     private const RETRY_AFTER = 5;
 
+    /** The longest span GET /edge/held counts, in seconds. */
+    private const MOST_HELD = 31 * 86400;
+
     public function __construct(private readonly \mysqli $db, private readonly Connection $conn)
     {
     }
@@ -55,12 +60,16 @@ final class EdgeEndpoints
         return $m[1];
     }
 
-    /** Answers the request. */
-    public static function serve(\mysqli $db, string $method, string $path, string $key, RequestLog $requestLog): void
+    /**
+     * Answers the request.
+     *
+     * @param array<string, mixed> $params the request's query
+     */
+    public static function serve(\mysqli $db, string $method, string $path, string $key, array $params, RequestLog $requestLog): void
     {
         try {
             $endpoints = new self($db, new Connection($db));
-            [$status, $body] = $endpoints->answer($method, $path, $key);
+            [$status, $body] = $endpoints->answer($method, $path, $key, $params);
             if ($status === 503) {
                 header('Retry-After: ' . self::RETRY_AFTER);
             }
@@ -83,8 +92,11 @@ final class EdgeEndpoints
         }
     }
 
-    /** @return array{int, array<string, mixed>} */
-    private function answer(string $method, string $path, string $key): array
+    /**
+     * @param array<string, mixed> $params
+     * @return array{int, array<string, mixed>}
+     */
+    private function answer(string $method, string $path, string $key, array $params): array
     {
         $now = time();
         $held = (new EdgeKeys($this->conn))->authenticate($key, $now);
@@ -94,9 +106,69 @@ final class EdgeEndpoints
         }
 
         return match ([$method, $path]) {
+            ['GET', '/edge/handshake'] => $this->handshake($held, $now),
+            ['GET', '/edge/held'] => $this->held($params),
             ['POST', '/edge/clicks'] => $this->clicks($now),
             default => throw new HttpException('Not found', 404),
         };
+    }
+
+    /**
+     * Which install this is, and what it has stored. A database restored from
+     * a backup answers what it had then; held() is what finds the gap.
+     *
+     * @param array{status: string, key_prefix: string, created_at: int, last_used_at: ?int, expires_at: ?int} $key
+     * @return array{int, array<string, mixed>}
+     */
+    private function handshake(array $key, int $now): array
+    {
+        $totals = (new EdgeLedger($this->conn))->totals();
+
+        return [200, ['data' => [
+            // The id itself keys signatures here (OfferTestsController), so its hash names the install.
+            'install_id' => hash('sha256', 'p202-edge-install|' . InstallId::of($this->db)),
+            'key' => ['status' => $key['status'], 'expires_at' => $key['expires_at']],
+            'clicks_stored' => $totals['clicks_stored'],
+            'highest_click_id' => $totals['highest_click_id'],
+            'highest_fallback_click_id' => $totals['highest_fallback_click_id'],
+            'last_stored_at' => $totals['updated_at'],
+            'clicks_deleted_before' => $totals['clicks_deleted_before'],
+            'time' => $now,
+        ]]];
+    }
+
+    /**
+     * What is held of the edge's clicks, by the hour, for it to compare with
+     * its own count. Whole hours only: part of one reads as an hour with
+     * clicks missing.
+     *
+     * @param array<string, mixed> $params
+     * @return array{int, array<string, mixed>}
+     */
+    private function held(array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['from', 'to'], 'a count of the clicks held');
+        $span = [];
+        foreach (['from', 'to'] as $name) {
+            $span[$name] = QueryInt::required($params, $name, 0, 4294967295, 'the unix time an hour (UTC) starts');
+            if ($span[$name] % 3600 !== 0) {
+                throw new ValidationException("Invalid $name", [$name => 'The unix time an hour (UTC) starts: a multiple of 3600']);
+            }
+        }
+        ['from' => $from, 'to' => $to] = $span;
+        if ($to <= $from || $to - $from > self::MOST_HELD) {
+            throw new ValidationException('Invalid to', ['to' => 'After from, by 31 days at most']);
+        }
+        $ledger = new EdgeLedger($this->conn);
+        $hours = $ledger->heldByHour($from, $to);
+
+        // Read after the counts: a deletion is noted before it deletes, so one the counts miss clicks for is in it.
+        return [200, ['data' => [
+            'from' => $from,
+            'to' => $to,
+            'clicks_deleted_before' => $ledger->totals()['clicks_deleted_before'],
+            'hours' => $hours,
+        ]]];
     }
 
     /** @return array{int, array<string, mixed>} */

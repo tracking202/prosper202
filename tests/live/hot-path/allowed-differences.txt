@@ -45,3 +45,4 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_edge_state -- a new table: how many clicks an edge has sent, and its highest ids
 (at the end) 202_edge_refusals -- a new table: the clicks an edge sent that were refused
 (at the end) 202_schema_repairs -- the four edge tables and 202_ipqs_progress.late_from are table definitions of this version, so they change its revision
+(at the end) 202_schema_repairs -- the edge's receipts gained an index and its state a column, which are part of the revision

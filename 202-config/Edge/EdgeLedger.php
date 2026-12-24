@@ -121,12 +121,15 @@ final class EdgeLedger
     }
 
     /**
-     * @return array{clicks_stored: int, highest_click_id: ?int, highest_fallback_click_id: ?int, updated_at: ?int}
+     * updated_at is when a click was last stored.
+     *
+     * @return array{clicks_stored: int, highest_click_id: ?int, highest_fallback_click_id: ?int,
+     *     clicks_deleted_before: ?int, updated_at: ?int}
      */
     public function totals(): array
     {
         $row = $this->conn->fetchOne($this->conn->prepareWrite(
-            'SELECT clicks_stored, highest_click_id, highest_fallback_click_id, updated_at FROM `'
+            'SELECT clicks_stored, highest_click_id, highest_fallback_click_id, clicks_deleted_before, updated_at FROM `'
                 . TableRegistry::EDGE_STATE . '` WHERE state_id = 1'
         ));
         $id = static fn (string $column): ?int => (int) ($row[$column] ?? 0) === 0 ? null : (int) $row[$column];
@@ -135,8 +138,108 @@ final class EdgeLedger
             'clicks_stored' => (int) ($row['clicks_stored'] ?? 0),
             'highest_click_id' => $id('highest_click_id'),
             'highest_fallback_click_id' => $id('highest_fallback_click_id'),
+            'clicks_deleted_before' => $id('clicks_deleted_before'),
             'updated_at' => $id('updated_at'),
         ];
+    }
+
+    /**
+     * How many clicks and re-clicks from $from up to $to are held, by the
+     * hour (UTC) they were made in; an hour with none is not in it.
+     *
+     * @return list<array{hour: int, clicks: int, reclicks: int}>
+     */
+    public function heldByHour(int $from, int $to): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT click_time DIV 3600 AS h, COUNT(*) AS n, COUNT(IF(kind = ' . self::RECLICK . ', 1, NULL)) AS again'
+                . ' FROM `' . TableRegistry::EDGE_CLICKS . '` WHERE click_time >= ? AND click_time < ? GROUP BY h ORDER BY h'
+        );
+        $this->conn->bind($stmt, 'ii', [$from, $to]);
+
+        return array_map(static fn (array $row): array => [
+            'hour' => (int) $row['h'] * 3600,
+            'clicks' => (int) $row['n'] - (int) $row['again'],
+            'reclicks' => (int) $row['again'],
+        ], $this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * The install is deleting its clicks from before $cutoff: one sent again
+     * from before then is not stored a second time (EdgeIngest). Noted before
+     * the first is deleted, and where no edge click was stored yet: one may
+     * still be sent late, or be under way.
+     */
+    public function clicksDeleted(int $cutoff): void
+    {
+        try {
+            $this->write(
+                'INSERT INTO `' . TableRegistry::EDGE_STATE . '` (state_id, clicks_deleted_before) VALUES (1, ?)'
+                    . ' ON DUPLICATE KEY UPDATE clicks_deleted_before = GREATEST(clicks_deleted_before, VALUES(clicks_deleted_before))',
+                'i',
+                [$cutoff]
+            );
+        } catch (\Throwable $e) {
+            // A database waiting for the upgrade that makes the table holds no edge click.
+            if (!Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * Clicks deleted by name, in the caller's transaction: their receipts
+     * stay, with nothing left to finish, so one sent again is answered as
+     * held and is not stored a second time, and the edge's count of their
+     * hour stays its own. dropReceipts() ends them.
+     *
+     * @param non-empty-list<int> $clickIds
+     */
+    public function keepReceipts(array $clickIds): void
+    {
+        $this->write(
+            'UPDATE `' . TableRegistry::EDGE_CLICKS . '` SET finished = 1 WHERE click_id IN ('
+                . implode(', ', array_fill(0, count($clickIds), '?')) . ')',
+            str_repeat('i', count($clickIds)),
+            $clickIds
+        );
+    }
+
+    /**
+     * Drops the receipts from before $cutoff whose click was deleted, of
+     * $limit clicks at a time. The cutoff is noted first (clicksDeleted()).
+     *
+     * @return int how many; 0 when none is left
+     */
+    public function dropReceipts(int $cutoff, int $limit): int
+    {
+        try {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT DISTINCT r.click_id FROM `' . TableRegistry::EDGE_CLICKS . '` AS r'
+                    . ' LEFT JOIN 202_clicks AS c ON c.click_id = r.click_id'
+                    . ' WHERE r.click_time < ? AND c.click_id IS NULL LIMIT ?'
+            );
+        } catch (\Throwable $e) {
+            // A database waiting for the upgrade that makes the table.
+            if (!Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                throw $e;
+            }
+
+            return 0;
+        }
+        $this->conn->bind($stmt, 'ii', [$cutoff, $limit]);
+        $ids = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+        if ($ids === []) {
+            return 0;
+        }
+        $this->clicksDeleted($cutoff);
+        $delete = $this->conn->prepareWrite(
+            'DELETE FROM `' . TableRegistry::EDGE_CLICKS . '` WHERE click_time < ? AND click_id IN ('
+                . implode(', ', array_fill(0, count($ids), '?')) . ')'
+        );
+        $this->conn->bind($delete, 'i' . str_repeat('i', count($ids)), [$cutoff, ...$ids]);
+
+        return $this->conn->executeUpdate($delete);
     }
 
     /** Notes a click refused; one refused again for the same reason is the same row. */

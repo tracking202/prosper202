@@ -213,9 +213,14 @@ final class EdgeIngest
         $unfinished = [];
         try {
             $held = $this->ledger->held(array_values(array_map(static fn (EdgeClick $c): int => $c->id, $chunk)));
+            $deletedBefore = $this->deletedBefore();
             foreach ($chunk as $n => $click) {
                 $before = $held[$click->id]['click'] ?? null;
                 if ($before === null) {
+                    if ($click->at < $deletedBefore) {
+                        $answers[$n] = $this->refused($click->id, $click->at, self::deleted($deletedBefore), $now);
+                        unset($chunk[$n]);
+                    }
                     continue;
                 }
                 $same = $before === $click->fingerprint();
@@ -542,6 +547,24 @@ final class EdgeIngest
     }
 
     /**
+     * Clicks from before this time were deleted here; 0 when none were. Read
+     * after held() has said a click is not held: a deletion notes its time
+     * before it deletes, so one that took the click is seen here.
+     */
+    private function deletedBefore(): int
+    {
+        return $this->ledger->totals()['clicks_deleted_before'] ?? 0;
+    }
+
+    private static function deleted(int $before): EdgeClickRefused
+    {
+        return new EdgeClickRefused(
+            EdgeClickRefused::DELETED,
+            'The install has deleted its clicks from before ' . gmdate('Y-m-d H:i', $before) . ' UTC'
+        );
+    }
+
+    /**
      * @param bool $ends whether waiting for the click ends here, when the install does not hold it
      * @return array{id: ?int, status: string, reason?: string, message?: string}
      */
@@ -562,14 +585,19 @@ final class EdgeIngest
                     'A visit that refuses (p202_consent or Sec-GPC) is never a re-click; send it as a new click, under an id of its own'
                 ), $now);
             }
-            if ($held['click'] === null && $ends) {
-                return $this->refused($click->id, $click->at, new EdgeClickRefused(
-                    EdgeClickRefused::CLICK,
-                    'A re-click of a click the install does not hold and is not being sent'
-                ), $now);
-            }
             if ($held['click'] === null) {
-                return self::retry($click->id, 'A re-click of a click the install does not hold; send the click first');
+                $deletedBefore = $this->deletedBefore();
+                if ($click->at < $deletedBefore) {
+                    return $this->refused($click->id, $click->at, self::deleted($deletedBefore), $now);
+                }
+                if ($ends) {
+                    return $this->refused($click->id, $click->at, new EdgeClickRefused(
+                        EdgeClickRefused::CLICK,
+                        'A re-click of a click the install does not hold and is not being sent'
+                    ), $now);
+                }
+
+                return self::retry($click->id, 'A re-click of a click the install does not hold; send the click first, or send both again');
             }
             $read = $this->reader->read([$click]);
             if ($read['visits'] === []) {
@@ -579,7 +607,7 @@ final class EdgeIngest
             if (!$this->clicks->isAccountsClick($visit->record->userId, $click->id)) {
                 return $this->refused($click->id, $click->at, new EdgeClickRefused(
                     EdgeClickRefused::NOT_ACCOUNTS,
-                    'The click re-clicked is not one of the tracking link\'s account'
+                    'The click re-clicked is not one of the tracking link\'s account, or was deleted here'
                 ), $now);
             }
             $lookups = new MysqlLookupBatch($this->conn);
