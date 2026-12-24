@@ -234,6 +234,19 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         self::assertSame([['malformed', self::RECEIPT]], $logged->fetch_all(MYSQLI_NUM));
     }
 
+    /** A buyer's address sent as the type or the receipt stays out of the server's log, as out of the Inbound Log. */
+    public function testARefusalLogsNoAddressSentAsItsTypeOrReceipt(): void
+    {
+        $fields = self::fields(['trans_type' => 'buyer@example.com', 'trans_receipt' => 'buyer@example.com']);
+        $fields['products'][0]['custom'] = 'not-a-click';
+        $refused = $this->post($fields, self::KEY);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('Zaxaa notification from 203.0.113.9: ' . $refused->kind->value, $log);
+        self::assertStringContainsString(', [redacted], transaction [redacted]: ', $log);
+        self::assertStringNotContainsString('buyer@example.com', $log);
+    }
+
     public function testASaleIsRecordedOnTheCustomClickUnderItsReceiptAtItsAmount(): void
     {
         $outcome = $this->post(self::fields(), self::KEY);
@@ -374,6 +387,75 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         }
     }
 
+    /** The server log names the receipt of a signed sale sent for another click, but for an address in it. */
+    public function testTheServerLogNamesNoAddressOfAReceiptSentForAnotherClick(): void
+    {
+        $sale = self::fields(['trans_receipt' => 'pat@contoso.example']);
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->post($sale, self::KEY));
+        $body = ZaxaaAdapterTest::signed($sale, self::KEY);
+        $body['products'] = self::fields([], self::CLICK + 1)['products'];
+        $this->deliver($body);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('transaction [redacted] on click ' . (self::CLICK + 1) . ' is signed like conversion', $log);
+        self::assertStringNotContainsString('contoso', $log);
+    }
+
+    /** @return iterable<string, array{bool, array<string, mixed>}> */
+    public static function refundsOfAHeldSale(): iterable
+    {
+        yield 'the currency was changed first' => [true, []];
+        yield 'the currency is changed later' => [false, []];
+        yield 'the refund states no currency' => [true, ['trans_currency' => '']];
+        yield 'the refund names no click' => [true, ['products' => []]];
+    }
+
+    /**
+     * A refund of a sale that is still held is held with it, also once the
+     * account counts in its currency, and is recorded once, after the sale.
+     *
+     * @dataProvider refundsOfAHeldSale
+     * @param array<string, mixed> $overrides
+     */
+    public function testARefundOfAHeldSaleIsHeldWithItAndRecordedOnceAfterIt(bool $switched, array $overrides): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $held = new HeldNotifications($db);
+        $sale = self::fields(['trans_currency' => 'EUR']);
+        $refund = $overrides + ['trans_type' => 'REFUND'] + $sale;
+        try {
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $this->post($sale, self::KEY));
+            if ($switched) {
+                self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+            }
+            $answer = $this->post($refund, self::KEY);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertStringContainsString('is held', $answer->message);
+            $this->post($refund, self::KEY);
+            self::assertSame([], self::conversions());
+            self::assertSame(2, $held->counts(self::ACCOUNT)['zaxaa']['EUR']['count'], 'sent again, it is the row already held');
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'zaxaa');
+            self::assertSame([2, 0, 0, 0, 0], [$done['recorded'], $done['on_file'], $done['refused'], $done['failed'], $done['left']],
+                $done['first_refusal']);
+            $rows = self::conversions();
+            self::assertSame(['47.00000', '-47.00000'], array_column($rows, 'click_payout'));
+            self::assertNotNull($rows[1]['reverses_conv_id']);
+            self::assertSame([], $held->counts(self::ACCOUNT));
+
+            $again = (new HeldReplay($db))->replay(self::ACCOUNT, 'zaxaa');
+            self::assertSame([0, 0, 0, 0], [$again['recorded'], $again['on_file'], $again['refused'], $again['failed']]);
+            $this->post($refund, self::KEY);
+            self::assertCount(2, self::conversions());
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = " . self::ACCOUNT);
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
     /** @return iterable<string, array{bool, bool}> */
     public static function heldVerificationEvidence(): iterable
     {
@@ -461,6 +543,9 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         $noClick = $this->post(self::fields([], null), self::KEY);
         self::assertOutcome(OutcomeKind::NO_CLICK, 200, $noClick);
         self::assertStringContainsString('custom=[[subid]]', $noClick->message);
+        $refund = $this->post(self::fields(['trans_type' => 'REFUND'], null), self::KEY);
+        self::assertOutcome(OutcomeKind::NO_CLICK, 200, $refund);
+        ClickAnswersAreWordedByTheProviderTest::assertNamesOnlyItsOwnField(new ZaxaaAdapter(), $refund->message);
         self::assertSame([], self::conversions());
     }
 }

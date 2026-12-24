@@ -284,6 +284,7 @@ template_top('Extensions'); ?>
             <ul>
                 <li>Its service: <?php echo $e($m['service']); ?></li>
                 <li>It is sent: <?php echo $m['events'] === [] ? 'no events' : $e(implode(', ', $m['events'])); ?></li>
+                <?php if (in_array('conversions:read', $m['permissions'], true)) { ?><li>The sales it may read include those of visitors who refused tracking, marked so. It must not pass these on to anyone. Prosper202 cannot check that, so install it only if you trust <?php echo $e($m['publisher']); ?> to keep to it.</li><?php } ?>
                 <?php foreach ($m['slots'] as $ui) { ?><li>It adds <?php echo $e($slotNames[$ui['slot']] ?? $ui['slot']); ?>: “<?php echo $e($ui['title']); ?>”</li><?php } ?>
                 <li>It keeps: <?php echo $e($m['data']['description']); ?>. When you uninstall it, its publisher says it will <?php echo $e($m['data']['on_uninstall']); ?> this.</li>
             </ul>

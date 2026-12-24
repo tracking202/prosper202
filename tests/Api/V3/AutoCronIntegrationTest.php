@@ -167,7 +167,7 @@ final class AutoCronIntegrationTest extends TestCase
         self::assertSame(['1', '0'], [self::stored(), self::stored(self::OTHER)]);
         self::assertCount(1, $this->sent);
         self::assertSame(
-            'https://my.tracking202.com/api/v2/autocron/register/' . base64_encode('https://owner.example/'),
+            'https://my.prosper202.com/api/v2/autocron/register/' . base64_encode('https://owner.example/'),
             $this->sent[0][0],
             'the stored address, not the request\'s Host'
         );

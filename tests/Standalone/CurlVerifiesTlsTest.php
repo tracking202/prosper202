@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * No request this install makes turns off TLS verification (#169).
  *
  * 202-resources/index.php and clickserver_api_key_validate() fetched from
- * my.tracking202.com with CURLOPT_SSL_VERIFYPEER false, and the sweep found
+ * my.prosper202.com with CURLOPT_SSL_VERIFYPEER false, and the sweep found
  * 27 more calls to the same host doing the same — while getData() and
  * ClickServerKeyValidator already verified the same host's certificate, so
  * nothing needed it off. A feed or an API answer a spoofed server can write
@@ -56,6 +56,6 @@ final class CurlVerifiesTlsTest extends TestCase
         }
         self::assertGreaterThan(200, $files, 'the scan read the tree');
         self::assertGreaterThan(30, $calls, 'and found the requests that set a peer check');
-        self::assertSame([], $found, 'TLS verification is off here; my.tracking202.com and every other host this install calls verify');
+        self::assertSame([], $found, 'TLS verification is off here; my.prosper202.com and every other host this install calls verify');
     }
 }

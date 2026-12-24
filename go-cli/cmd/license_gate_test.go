@@ -15,10 +15,10 @@ import (
 
 // freeLicenceRefusal is the 402 message a 1.9.80 install gives the Go CLI
 // (CapabilitiesController::notLicensedMessage('The Prosper202 CLI is free')).
-const freeLicenceRefusal = "The Prosper202 CLI is free, but it needs an active free ClickServer licence on this install, and Tracking202 did not accept the install's ClickServer API key as one. No paid subscription is needed. Get or reactivate your free licence at https://my.tracking202.com/api/customers/subscriptions/support (for accounts made since October 2026 it stays active with a CPM* newsletter subscription), then try again (the install checks a refusal again within five minutes). An install with no ClickServer API key enters a valid one on its api-key-required.php page."
+const freeLicenceRefusal = "The Prosper202 CLI is free, but it needs an active free ClickServer licence on this install, and Tracking202 did not accept the install's ClickServer API key as one. No paid subscription is needed. Get or reactivate your free licence at https://my.prosper202.com/api/customers/subscriptions/support (for accounts made since October 2026 it stays active with a CPM* newsletter subscription), then try again (the install checks a refusal again within five minutes). An install with no ClickServer API key enters a valid one on its api-key-required.php page."
 
 // paidLicenceRefusal is the message installs before 1.9.80 gave.
-const paidLicenceRefusal = "The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.tracking202.com/api/customers/subscriptions/support"
+const paidLicenceRefusal = "The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.prosper202.com/api/customers/subscriptions/support"
 
 func refusingServer(t *testing.T, message string) *httptest.Server {
 	t.Helper()
@@ -121,7 +121,7 @@ func TestNoHintOffersAPaidTier(t *testing.T) {
 	}
 	messages := []string{
 		"", freeLicenceRefusal, paidLicenceRefusal,
-		"This install's licence could not be checked with Tracking202. Make sure this server can reach my.tracking202.com over HTTPS; the CLI and AI assistants work again once it can.",
+		"This install's licence could not be checked with Tracking202. Make sure this server can reach my.prosper202.com over HTTPS; the CLI and AI assistants work again once it can.",
 		"scope", "' permission", "Admin access required", "deactivated", "still in flight", "idempotency-key",
 		"apply_interrupted", "chg_", "Version mismatch", "staged is not supported",
 	}
@@ -158,7 +158,7 @@ func TestNoHintOffersAPaidTier(t *testing.T) {
 func TestCliExplainsAnUnconfirmedLicence(t *testing.T) {
 	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(402)
-		w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"This install's licence could not be checked with Tracking202. Make sure this server can reach my.tracking202.com over HTTPS; Pro features come back once it can. For help, contact support@tracking202.com or the support chat."}`))
+		w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"This install's licence could not be checked with Tracking202. Make sure this server can reach my.prosper202.com over HTTPS; Pro features come back once it can. For help, contact support@tracking202.com or the support chat."}`))
 	}))
 	defer srv.Close()
 	tmp := t.TempDir()
@@ -168,7 +168,7 @@ func TestCliExplainsAnUnconfirmedLicence(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "could not be checked") {
 		t.Fatalf("want the unconfirmed-licence refusal, got %v", err)
 	}
-	if h := hintFor(err); !strings.Contains(h, "my.tracking202.com over HTTPS") || !strings.Contains(h, "support@tracking202.com") || strings.Contains(h, "active free ClickServer licence") {
+	if h := hintFor(err); !strings.Contains(h, "my.prosper202.com over HTTPS") || !strings.Contains(h, "support@tracking202.com") || strings.Contains(h, "active free ClickServer licence") {
 		t.Errorf("hint %q should point at reaching Tracking202, not at the licence page", h)
 	}
 	if got := exitCodeForError(err); got != ExitLicence {
@@ -189,7 +189,7 @@ func licenceServer(t *testing.T, hits *int) *httptest.Server {
 		default:
 			*hits++
 			w.WriteHeader(402)
-			w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.tracking202.com/api/customers/subscriptions/support"}`))
+			w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.prosper202.com/api/customers/subscriptions/support"}`))
 		}
 	}))
 }

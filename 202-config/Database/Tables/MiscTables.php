@@ -437,7 +437,7 @@ final class MiscTables
      * read again until it reads cleanly), the first hour the forward read has
      * not reached (pending_from) and the hour it has reached, kept once it
      * reaches now so a run after a pause reads the gap (read_to), the first hour whose conversions are still
-     * to read (conversions_from), and how long a rate-limited platform or a
+     * to read (conversions_from; the first run of a UTC day owes 30 days), and how long a rate-limited platform or a
      * refused key is left alone (rate_limited and key_refusals count each
      * kind's back-offs in a row).
      */

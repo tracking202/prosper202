@@ -135,7 +135,11 @@ range), `attributed_conversions` (Σ credit), `attributed_revenue`, `roi`,
 `assisted_conversions` (conversions in range whose journey has a touch in the
 dimension before the converting click). Money is an exact decimal string. The
 credited range is the conversions' `conv_time`; the cost range is the clicks'
-`click_time`. `totals.attributed_revenue` is the counted value of the
+`click_time`. `cost` is the reports': a click's share of what the platform
+billed where the [spend ledger](11-reports.md#cost-from-the-spend-ledger) has
+its ad and hour, its CPC otherwise. The answer then carries `spend_ledger`, as
+a report does, and `cost` is read from the clicks rather than the report
+rollup. Bot clicks are left out of `clicks` and `cost`. `totals.attributed_revenue` is the counted value of the
 conversions in range, the same under every model. A re-clicked click is
 read at its latest visit: its click and cost count once, at that visit's
 time and in its dimension (the cost is its first visit's, which it keeps),
@@ -210,7 +214,8 @@ reading, retrying and deleting exports needs `view_attribution_reports`.
 The CSV's columns are the breakdown row's: `key, name, clicks, cost,
 attributed_conversions, attributed_revenue, roi, assisted_conversions` (and
 `compare_attributed_conversions, compare_attributed_revenue, compare_roi`).
-Money and credit are exact decimals. A text cell starting with `=`, `+`, `-`
+`cost` is what the breakdown answers when the export is built, billed spend
+included. Money and credit are exact decimals. A text cell starting with `=`, `+`, `-`
 or `@` gets a leading apostrophe, because keywords and c1–c4 come from click
 URLs anyone can write.
 
@@ -242,7 +247,7 @@ up the name, and must allow CONNECT to the receiver's port. An address only
 `P202_WEBHOOK_ALLOW_NETWORKS` admits is reached directly, as without a proxy.
 A value that does not read as a proxy URL, or a saved one that cannot be
 read, stops every webhook, postback, Slack notice, sync and destination, and
-every call to my.tracking202.com and the other fixed services, until it is
+every call to my.prosper202.com and the other fixed services, until it is
 fixed; nothing is sent around the proxy instead. The same setting, and
 the same address rules, govern the LTV webhooks ([20-ltv.md](20-ltv.md#webhooks))
 and, with http:// allowed, the traffic sources' server-to-server postbacks

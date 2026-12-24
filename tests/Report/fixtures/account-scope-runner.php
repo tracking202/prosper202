@@ -19,7 +19,8 @@ declare(strict_types=1);
  *                   p202_overview_filter_lists()
  *   api-v1:<report> / api-v2:<report>
  *                   the legacy API's reportQuery() for text_ads,
- *                   landing_pages, countries, cities or carriers, and v1's
+ *                   landing_pages, countries, cities, carriers, referers or
+ *                   keywords, and v1's
  *                   getDataForWP() (get_data_for_wp); `refused` is the
  *                   keywords report grouped by a column no table has, a
  *                   statement the server refuses; `cid=<id>` is runReports()
@@ -248,6 +249,8 @@ try {
             'countries' => ['locations_country', 'country_id', 'country_name'],
             'cities' => ['locations_city', 'city_id', 'city_name'],
             'carriers' => ['locations_isp', 'isp_id', 'isp_name'],
+            'referers' => ['referers', 'site_domain_id', 'referer'],
+            'keywords' => ['keywords', 'keyword_id', 'keyword'],
             'refused' => ['keywords', 'no_such_column', 'keyword'],
         ];
         if (isset($reports[$m[2]])) {

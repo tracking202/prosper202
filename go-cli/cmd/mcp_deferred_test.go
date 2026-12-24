@@ -128,7 +128,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With offer experiments the catalogue measures 136,084 characters.
 	// Raised to 137,900 when 1.9.81 merged on top, bringing it to 137,813.
 	// Raised to 144,000 for the three journal tools, bringing it to 143,973.
-	const budget = 144000
+	// Raised to 145,300 for report_refused_sales, bringing it to 145,245.
+	const budget = 145300
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -477,6 +478,7 @@ var mcpDeferredAnswerSources = map[string][]string{
 var mcpDeferredAnswerSourcesByTool = map[string]string{
 	"report_fatigue":         "FatigueController.php",
 	"report_channel_mix":     "ChannelMixController.php",
+	"report_refused_sales":   "RefusedSalesController.php",
 	"report_bids":            "BidsController.php",
 	"campaign_economics_get": "BidsController.php",
 	"campaign_economics_set": "BidsController.php",
@@ -556,7 +558,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
-		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,journal_list,journal_create,journal_update,report_channel_mix,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,journal_list,journal_create,journal_update,report_channel_mix,report_refused_sales,"+
 		"learning_list,learning_refresh,learning_hold,learning_release,"+
 		"goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_plan_apply,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,offer_pools_apply,next_offer_get,next_offer_impression,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_apply,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_publish,offer_test_shown,offer_test_report,offer_test_pause,api_key_create,identity_key_get" {
 		t.Errorf("--deferred lists %s", got)
@@ -564,7 +566,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
-		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,learning_list,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,learning_list,"+
 		"goal_list,goal_get,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
@@ -573,7 +575,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
-		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,learning_list,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,learning_list,"+
 		"goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}

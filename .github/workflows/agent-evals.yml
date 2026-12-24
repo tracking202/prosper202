@@ -141,14 +141,14 @@ jobs:
           echo "MySQL did not become ready in time" >&2
           exit 1
 
-      # The install calls my.tracking202.com (licence check on every signed-in
+      # The install calls my.prosper202.com (licence check on every signed-in
       # page, plus a few feeds). Production rejects unknown licence keys (since
       # 2026-10-09) and CI's key is a test key, so for this job only, resolve
-      # my.tracking202.com to a local HTTPS stub whose throwaway certificate is
+      # my.prosper202.com to a local HTTPS stub whose throwaway certificate is
       # trusted by the runner's CA store: TLS verification stays fully on, no
       # product code knows about it (.github/ is not in release zips), and CI
       # stops sending traffic to production.
-      - name: Stub my.tracking202.com (CI only, verified TLS)
+      - name: Stub my.prosper202.com (CI only, verified TLS)
         run: bash tests/fixtures/agent-eval/ci/licence-stub.sh start "${{ runner.temp }}/p202-stub"
 
       # ChatGPT Ads (chatgpt-ads.json): the install's Advertiser API and
@@ -319,6 +319,6 @@ jobs:
             ${{ runner.temp }}/p202-eval/php-server.log
           if-no-files-found: ignore
 
-      - name: Stop the my.tracking202.com stub
+      - name: Stop the my.prosper202.com stub
         if: always()
         run: bash tests/fixtures/agent-eval/ci/licence-stub.sh stop "${{ runner.temp }}/p202-stub"

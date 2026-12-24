@@ -149,7 +149,7 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 'Privacy policy the consent banner links to, http:// or https:// ("" no link)'
             )
             ->addOption('user-pref-fast-postbacks', null, InputOption::VALUE_REQUIRED, 'Answer a network\'s postback: 1 once it is kept, recording it right after; 0 after it is recorded')
-            ->addOption('user-pref-same-ip-fallback', null, InputOption::VALUE_REQUIRED, 'When a pixel names no click: 1 credits your latest click from the visitor\'s IP address in the last 30 days (a guess), 0 none')
+            ->addOption('user-pref-same-ip-fallback', null, InputOption::VALUE_REQUIRED, 'When a pixel names no click: 1 credits your latest click from the visitor\'s IP address in the last 30 days, on the pixel\'s campaign when it names one (a guess), 0 none')
             ->addOption(
                 'user-pref-click-id-params',
                 null,

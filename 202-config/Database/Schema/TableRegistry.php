@@ -11,6 +11,7 @@ final class TableRegistry
 {
     // Core tables
     public const string VERSION = '202_version';
+    public const string SCHEMA_REPAIRS = '202_schema_repairs';
     public const string SESSIONS = '202_sessions';
     public const string CRONJOBS = '202_cronjobs';
     public const string CRONJOB_LOGS = '202_cronjob_logs';
@@ -114,6 +115,7 @@ final class TableRegistry
     public const string LANDING_PAGE_CHECKS = '202_landing_page_checks';
     public const string LANDING_PAGE_LAST_SEEN = '202_landing_page_last_seen';
     public const string LANDING_PAGE_SPLIT_TESTS = '202_landing_page_split_tests';
+    public const string LANDING_PAGE_AI_STEPS = '202_landing_page_ai_steps';
     public const string TEXT_ADS = '202_text_ads';
     public const string CAMPAIGN_ECONOMICS = '202_campaign_economics';
 
@@ -145,6 +147,8 @@ final class TableRegistry
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';
     public const string LEGACY_GOOGLE_FEED_FETCHES = '202_legacy_google_feed_fetches';
     public const string POSTBACK_AUTH = '202_postback_auth';
+    public const string SAVED_POSTBACKS = '202_saved_postbacks';
+    public const string REFUSED_SALES = '202_refused_sales';
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';

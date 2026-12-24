@@ -8,7 +8,7 @@ use PhpToken;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Requests to ads.tracking202.com (header logo, Special offers) and to the
+ * Requests to ads.prosper202.com (header logo, Special offers) and to the
  * TV202 feed carry nothing from the account: neither page reads a parameter,
  * and a URL is kept in logs and history. Every such URL is built from string
  * literals and constants alone, so no key (or any other session value) can
@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class AdAndFeedUrlsCarryNoKeyTest extends TestCase
 {
-    private const array MARKERS = ['TRACKING202_ADS_URL', 'ads.tracking202.com', 'api/feeds/tv202'];
+    private const array MARKERS = ['TRACKING202_ADS_URL', 'ads.prosper202.com', 'api/feeds/tv202'];
 
     /** Where the URLs are built today; a site that moves must still be read here. */
     private const array SITES = ['202-account/index.php', '202-config/template.php', '202-tv/index.php'];
@@ -46,7 +46,7 @@ final class AdAndFeedUrlsCarryNoKeyTest extends TestCase
             }
         }
 
-        self::assertSame([], $bad, 'an ads.tracking202.com or TV202 feed URL takes a value from the request, session or database');
+        self::assertSame([], $bad, 'an ads.prosper202.com or TV202 feed URL takes a value from the request, session or database');
         foreach (self::SITES as $site) {
             self::assertArrayHasKey($site, $seen, "$site no longer builds its URL where this test reads it");
         }

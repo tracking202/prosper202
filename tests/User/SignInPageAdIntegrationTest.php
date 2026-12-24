@@ -262,14 +262,14 @@ final class SignInPageAdIntegrationTest extends TestCase
             . '<a href="' . self::LINK . '" target="_blank" rel="noopener noreferrer sponsored" referrerpolicy="no-referrer">'
             . '<img src="' . self::BANNER['img'] . '" alt="Host &quot;with&quot; &lt;us&gt;" width="288" height="200"', $page);
         self::assertStringContainsString('<meta name="referrer" content="same-origin">', $page);
-        self::assertSame("CONNECT my.tracking202.com:443 HTTP/1.1 | POST /api/ads/wallpapers/extern HTTP/1.1\n", file_get_contents($log));
+        self::assertSame("CONNECT my.prosper202.com:443 HTTP/1.1 | POST /api/ads/wallpapers/extern HTTP/1.1\n", file_get_contents($log));
     }
 
     /** @return iterable<string, array{?string, bool}> the answer, and whether its wallpaper shows */
     public static function answersWithNoAd(): iterable
     {
         yield 'the service from before banners' => ['{"wallpaperImg":"https:\/\/dp5k1x6z3k332.cloudfront.net\/wallpaper202.jpg",'
-            . '"wallpaperUrl":"http:\/\/prosper.tracking202.com\/apps\/?utm_source=p202pro"}', true];
+            . '"wallpaperUrl":"http:\/\/prosper202.com\/apps\/?utm_source=p202pro"}', true];
         yield 'no banner live' => [json_encode(self::WALLPAPER, JSON_THROW_ON_ERROR), true];
         yield 'a banner from another host' => [json_encode(self::WALLPAPER + ['banner' => ['url' => 'https://evil.example/'] + self::BANNER], JSON_THROW_ON_ERROR), true];
         yield 'an error page' => ['<html>502 Bad Gateway</html>', true];

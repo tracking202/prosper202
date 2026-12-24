@@ -95,7 +95,7 @@ final class AccountProfileAndKeysTest extends TestCase
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'scope'", [['Field' => 'scope']]);
         $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'label'", [['Field' => 'label']]);
-        $row = ['api_key' => 'k1', 'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.tracking202.com'];
+        $row = ['api_key' => 'k1', 'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.prosper202.com'];
         $db->whenQueryContainsReturnRows('FROM 202_api_keys WHERE user_id', [$row]);
 
         $keys = p202_account_api_keys($db, 7);
@@ -104,7 +104,7 @@ final class AccountProfileAndKeysTest extends TestCase
             'prefix' => 'k1',
             'created_at' => 5,
             'scope' => 'reports:read',
-            'label' => 'AI: Claude via mcp.tracking202.com',
+            'label' => 'AI: Claude via mcp.prosper202.com',
             'watcher_token' => \Api\V3\Support\AiConnect::watcherToken('k1'),
         ] + self::NO_USE], $keys, 'a key not hashed yet is named by the hash it will get, and never returned');
         $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
@@ -125,7 +125,7 @@ final class AccountProfileAndKeysTest extends TestCase
         $token = str_repeat('cd', 32);
         $db->whenQueryContainsReturnRows('FROM 202_api_keys WHERE user_id', [
             ['api_key' => '', 'key_hash' => $hash, 'key_prefix' => '1a2b3c4d', 'watcher_token' => $token,
-                'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.tracking202.com'],
+                'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.prosper202.com'],
             ['api_key' => '', 'key_hash' => $hash, 'key_prefix' => '9f8e7d6c', 'watcher_token' => null,
                 'created_at' => 4, 'scope' => null, 'label' => null],
         ]);

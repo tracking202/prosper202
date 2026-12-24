@@ -53,10 +53,6 @@ final class RequestHostSourceTest extends TestCase
         // as its fallback, the address the server listens on rather than the
         // one a browser reaches; it is TrackingBaseUrl::domainForResponse()
         // now, and its callers are TRACKING_DOMAIN_CALLERS below.
-        '202-account/clickservers.php' => [
-            1,
-            "compared with the license service's click-server id, which is the Host header as sent",
-        ],
         '202-config/functions-auth.php' => [2, 'the list of request fields a security log records'],
         '202-config/Slack.class.php' => [4, "the Slack message's sender name (senderName() and payload()'s check for one)"],
         // 202-lost-pass.php read SERVER_NAME for the reset link, which goes to

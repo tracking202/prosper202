@@ -611,7 +611,7 @@ function p202_upgrade_failure_report(array $failures, ?string $storedVersion, st
         . '" class="form-control font-monospace mb-2" readonly>' . $h($text) . '</textarea>'
         . '<p><button type="button" class="btn btn-secondary btn-sm p202-copy" data-p202-copy="' . $h($text) . '">'
         . '<i class="bi bi-clipboard"></i> Copy</button>'
-        . ' <a class="ms-2" href="https://support.tracking202.com/" target="_blank" rel="noopener">Support docs</a>'
+        . ' <a class="ms-2" href="https://support.prosper202.com/" target="_blank" rel="noopener">Support docs</a>'
         . '</p>';
 }
 

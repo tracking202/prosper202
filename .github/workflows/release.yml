@@ -106,6 +106,12 @@ jobs:
           fi
           echo "path=${notes}" >> "$GITHUB_OUTPUT"
 
+      - name: Check that the addresses this version calls answer
+        # An install asks these for its licence, its updates and more; a
+        # release that names one that does not answer leaves it cut off.
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ./scripts/check-service-addresses.sh
+
       - name: Build release artifact
         id: build
         run: |

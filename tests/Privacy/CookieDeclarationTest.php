@@ -9,6 +9,7 @@ use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\VisitorCookieLifetime;
 use Prosper202\Lpo\ClickContext;
+use Tests\Support\CallArgs;
 use Tests\Support\SourceScan;
 
 /**
@@ -28,16 +29,35 @@ final class CookieDeclarationTest extends TestCase
     /** A cookie whose name setcookie() is handed in a variable => what it is. */
     private const BY_VARIABLE = [
         '$proofCookie' => 'tracking202itok',
-        "\$proofCookie . '_a_' . \$campaign_id" => 'tracking202itok_a_[campaign id]',
-        // VisitorPrivacy::forgetCookies() takes away what the others set.
-        '(string) $name' => null,
+        "\$proofCookie.'_a_'.\$campaign_id" => 'tracking202itok_a_[campaign id]',
     ];
 
     /** The page's own script, landing.php's createCookie() and p202Store(). */
     private const SCRIPT = [
         'tracking202subid', 'tracking202pci', 'tracking202outbound', ClickContext::COOKIE, 'tracking202p13n', 'tracking202p13nh',
-        '_t202SubidOrig', 'p202lpid', 'p202_consent', 'p202_consent_at', 'p202variant_[page id]',
+        '_t202SubidOrig', '_t202SubidOrig_[offer id]', '_t202SubidOrig_p[page id]', 'p202lpid', 'p202_consent', 'p202_consent_at', 'p202variant_[page id]', 'p202aistep_[page id]',
     ];
+
+    /** Kept by the store's snippet (Shopify\ThemeSnippet). */
+    private const OTHER_PAGES = ['t202subid'];
+
+    /** The guide to a privacy policy, which PrivacyPolicyGuideTest holds to the code, names the same. */
+    public function testItDeclaresWhatThePrivacyPolicyGuideNames(): void
+    {
+        $guide = (string) file_get_contents(SourceScan::repoRoot() . '/documentation/features/privacy-policy.md');
+        $from = strpos($guide, "\n## Cookies on your tracking domain\n");
+        $to = strpos($guide, "\n## Cookies for you and your team\n");
+        self::assertIsInt($from);
+        self::assertIsInt($to);
+        $named = array_map(
+            static fn (string $name): string => strtr($name, ['<' => '[', '>' => ']']),
+            self::namesIn(substr($guide, $from, $to - $from))
+        );
+        $declared = self::declared();
+        sort($named);
+        sort($declared);
+        self::assertSame($named, $declared);
+    }
 
     public function testItDeclaresEveryCookieTheServerSetsAndNoOther(): void
     {
@@ -53,7 +73,7 @@ final class CookieDeclarationTest extends TestCase
         $set = array_keys($set);
         self::assertGreaterThan(8, count($set), 'the scan saw the cookies');
 
-        $wanted = array_values(array_unique([...$set, ...self::SCRIPT]));
+        $wanted = array_values(array_unique([...$set, ...self::SCRIPT, ...self::OTHER_PAGES]));
         $declared = self::declared();
         sort($wanted);
         sort($declared);
@@ -70,6 +90,10 @@ final class CookieDeclarationTest extends TestCase
         foreach (self::SCRIPT as $name) {
             if ($name === ClickContext::COOKIE) {
                 self::assertStringContainsString('ClickContext::COOKIE', $landing);
+                continue;
+            }
+            if (str_starts_with($name, '_t202SubidOrig_')) {
+                self::assertStringContainsString("P202_SUBID_ORIG + (offer ? '_' + offer : '_p' + p202PurLinkPage)", $landing, $name);
                 continue;
             }
             self::assertStringContainsString("'" . explode('[', $name)[0], str_replace('"', "'", $landing), $name);
@@ -108,25 +132,19 @@ final class CookieDeclarationTest extends TestCase
         self::assertStringContainsString('/tracking202/static/privacy.php', $page);
     }
 
-    /** @return list<string> the first argument of each setcookie() and setrawcookie() call, as written */
+    /**
+     * The first argument of each setcookie() and setrawcookie() call that sets
+     * something, as written: PHP sends an empty value as a removal.
+     *
+     * @return list<string>
+     */
     private static function setcookies(string $source): array
     {
-        $tokens = array_values(array_filter(
-            token_get_all($source),
-            static fn (array|string $t): bool => !is_array($t) || !in_array($t[0], [T_COMMENT, T_DOC_COMMENT], true)
-        ));
         $found = [];
-        foreach ($tokens as $i => $token) {
-            if (!is_array($token) || !in_array(strtolower(ltrim($token[1], '\\')), ['setcookie', 'setrawcookie'], true)
-                || ($tokens[$i + 1] ?? null) !== '(') {
-                continue;
+        foreach (CallArgs::calls($source, ['setcookie', 'setrawcookie']) as $call) {
+            if ($call['operator'] === '' && !in_array(CallArgs::text($call['args'][1] ?? []), ["''", '""'], true)) {
+                $found[] = CallArgs::text($call['args'][0] ?? []);
             }
-            $argument = '';
-            for ($j = $i + 2, $depth = 0; isset($tokens[$j]) && !($depth === 0 && $tokens[$j] === ','); $j++) {
-                $depth += ['(' => 1, '[' => 1, ')' => -1, ']' => -1][is_string($tokens[$j]) ? $tokens[$j] : ''] ?? 0;
-                $argument .= is_array($tokens[$j]) ? $tokens[$j][1] : $tokens[$j];
-            }
-            $found[] = trim($argument);
         }
 
         return $found;
@@ -140,19 +158,24 @@ final class CookieDeclarationTest extends TestCase
         if (preg_match('/^self::([A-Z_]+)$/', $argument, $constant) === 1 && $file === '202-config/Identity/RequestSignals.php') {
             return (string) constant(RequestSignals::class . '::' . $constant[1]);
         }
-        $name = preg_replace("/' \. \\\$campaign_id( \. ')?/", '[campaign id]$1', $argument);
-        $name = str_replace("[campaign id] . '", '[campaign id]', (string) $name);
-        if (preg_match("/^'([a-z0-9_\[\] -]+)'?$/i", $name, $literal) === 1) {
+        $name = preg_replace("/'\.\\\$campaign_id(\.')?/", '[campaign id]', $argument);
+        if (preg_match("/^'([a-z0-9_\[\] -]+)'?$/i", (string) $name, $literal) === 1) {
             return $literal[1];
         }
         self::fail("$file sets a cookie this test cannot name: $argument");
     }
 
-    /** @return list<string> the names in the first cell of each row of the page's tables */
+    /** @return list<string> */
     private static function declared(): array
     {
+        return self::namesIn(self::page());
+    }
+
+    /** @return list<string> the names in the first cell of each row of a page's tables */
+    private static function namesIn(string $page): array
+    {
         $names = [];
-        foreach (explode("\n", self::page()) as $line) {
+        foreach (explode("\n", $page) as $line) {
             if (preg_match('/^\| (`[^|]+) \|/', $line, $row) === 1 && preg_match_all('/`([^`]+)`/', $row[1], $cell) > 0) {
                 array_push($names, ...$cell[1]);
             }

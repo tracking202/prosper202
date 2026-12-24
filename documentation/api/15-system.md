@@ -155,7 +155,7 @@ account's role does not have the 'access_to_settings' permission.` Reads need
 request.
 
 Not available here, because the page asks a remote Prosper202 service for it:
-"update available" (a feed on my.tracking202.com).
+"update available" (a feed on my.prosper202.com).
 
 ### Install details
 
@@ -478,13 +478,13 @@ company gives it the first one, by the page, the API or the CLI, and sets
 `P202_TENANT_ID` and `P202_DEPLOYMENT_ID` (in `202-config.php` or the
 environment), which the licence names. From then on the install asks the
 origin in the licence's `issued_by`, over HTTPS on port 443, and not
-my.tracking202.com: `POST /entitlements/v1/renew` with the licence it holds as
+my.prosper202.com: `POST /entitlements/v1/renew` with the licence it holds as
 the form field `entitlement`, and `GET /entitlements/v1/documents` for the
 list of withdrawn licences. The times and rules are the same as above. It asks
 nobody while it holds no such licence, and never an address on a private
 network that `P202_WEBHOOK_ALLOW_NETWORKS` does not list. The issuer must be one that Tracking202 lists as a partner.
 
-`POST /system/licence` installs the licence file my.tracking202.com shows for
+`POST /system/licence` installs the licence file my.prosper202.com shows for
 a server that cannot reach it. The body is the file as it is:
 `{"p202_licence": 1, "entitlement": "…", "key_document": "…", "revocations": "…" or null}`.
 A `422` says why it was refused; the licence installed stays.
@@ -598,7 +598,8 @@ days, and how the account reads that URL (`read_as`); `more` is true when
 the newest 499 JVZoo requests do not reach back that far, so the counts are
 at least these. Either key is left out when it cannot be read (before the
 upgrade has run), never served as zero. A notification is held for 90 days,
-and only in a currency an account can count in.
+and only in a currency an account can count in. A refund that arrives while
+its sale is held is held with it, whatever the account counts in by then.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
 (or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held

@@ -47,7 +47,7 @@ final class EventBridge
                 'payload' => $payload,
                 'ext' => $ext === [] ? new \stdClass() : $ext,
             ];
-            (new MysqlWebhookRepository($conn))->enqueueFor($userId, $event, [$event], $envelope, $excludeWebhookId, $extensionsOnly);
+            (new MysqlWebhookRepository($conn))->enqueueFor($userId, $event, [$event], $envelope, $excludeWebhookId, extensionsOnly: $extensionsOnly);
         } catch (\Throwable $e) {
             if ($extensionsOnly && Connection::isMysqlError($e, 1054, 'Unknown column')) {
                 // Before 1.9.83's upgrade there is no extension to send to.

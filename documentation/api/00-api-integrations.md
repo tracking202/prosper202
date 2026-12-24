@@ -56,8 +56,8 @@ await fetch('/api/v3/aff-networks', {
   wrong key is `401`, never answered by the session.
 - The remember-me cookie is not read here; a browser holding only that
   signs in by opening a page first.
-- `POST /connect/revoke` removes the key a request bears, so from a session
-  it is `400`.
+- `POST /connect/revoke` removes the key a request bears, and `POST
+  /connect/licence-proof` answers for it, so from a session each is `400`.
 - The cookie is the one PHP names by `session.name` (`PHPSESSID` by
   default). It is HttpOnly and SameSite Lax, so another site cannot send it
   with a write, and the token header is still required.
@@ -124,7 +124,7 @@ scope is missing and what grants it, in its message and in fields:
 | `code` | `insufficient_scope`: the key's scope, not the user's role, refused it |
 | `required_scope` | The token the request needed (`text-ads:write`; `write` for a staged change whose area cannot be told) |
 | `key_scope` | The key's own scope, comma-separated |
-| `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.tracking202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
+| `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.prosper202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
 | `connect_access` | Unless `key_source` is `api_key`: the approval page's access to choose when connecting the AI app again (`read`, `propose` or `write`; never less than the connection has now), or `null` when no connection's key can hold the scope (users, system, sync) |
 | `connect_customer_records` | Beside `connect_access`: `true` when the approval page's Advanced › "Also read my customers' records" must be ticked as well: the scope is Customer LTV's (`ltv:read`, which no connection gets unless the person approving ticks it), or the connection has them now and approving again should keep them |
 | `remedy` | What grants it: for a connection, connect the AI app again and choose that access; for any other key, a new key whose scope includes the missing token; for `unknown`, both. The message ends with it |
@@ -272,6 +272,17 @@ too. Send those rows again under a new `Idempotency-Key`, since the one you
 sent replays this answer. A failure before any row was stored is a `500`, and
 the key is not spent.
 
+The key is taken before the first row is written, so the same batch sent again
+never stores a row twice, whatever happened to the first request:
+
+| The first request | The same rows under the same key |
+| ----------------- | -------------------------------- |
+| Is still running (its client timed out, or the two were sent together) | `409` `idempotency_in_flight`. Wait, then send it again for the answer |
+| Finished, with every row stored or only some | Its answer, with `"idempotent_replay": true`. Rows answered `retryable` go under a new key |
+| Failed before any row was stored | Runs as a new request |
+| Stored rows, and could not record its answer (a `500` `write_committed`) | `409` `idempotency_indeterminate`. Read the records, then send the missing rows under a new key |
+| Died part-way (the server stopped, or the process was killed) | `409` `idempotency_in_flight` for up to five minutes, then `409` `idempotency_indeterminate`, as above |
+
 A hundred whose commit (or rollback) the database did not confirm may or may
 not be stored: each row it wrote is answered `error` with `"unconfirmed": true`
 (counted in `summary.unconfirmed`), never `retryable`, a row it skipped or
@@ -291,7 +302,7 @@ redirector's rules) when they build a body from another record.
 | `X-P202-CSRF: <token>` | Request | Required on every method but GET and HEAD from a signed-in session: the session's token, which `GET /me` answers as `auth.csrf_token`. |
 | `X-P202-API-Version` | Request | Optional version negotiation; defaults to `v3` if omitted. |
 | `X-P202-API-Version-Resolved: v3` | Response | Always present; reports the resolved API version. |
-| `Idempotency-Key: <string>` | Request | Required for bulk-upsert operations. Optional on single POST creates (CRUD entities, conversions, rotators + rules, attribution models + exports, users): a retry of the same request replays the recorded response (`idempotent_replay: true` in the body) instead of creating a duplicate. A key is scoped to the caller and identifies one request, so reusing it for anything else — a changed body, or a different endpoint — is refused with `422`; mint a new key for a different create. A retry sent while the first request is still running gets `409`; if the first request died outright without recording a response, whether it created the record is unknown, so the key is spent — later retries get `409` telling you to check state and use a new key rather than risking a duplicate. Not honored on API-key creation (secret responses are never stored) or LTV writes (they have their own upsert/dedup semantics). |
+| `Idempotency-Key: <string>` | Request | Required for bulk-upsert operations ([what a retry gets](#request-bodies)). Optional on single POST creates (CRUD entities, conversions, rotators + rules, attribution models + exports, users) and on sync jobs: a retry of the same request replays the recorded response (`idempotent_replay: true` in the body) instead of creating a duplicate. A key is scoped to the caller and identifies one request, so reusing it for anything else — a changed body, or a different endpoint — is refused with `422`; mint a new key for a different create. A retry sent while the first request is still running gets `409`; if the first request died outright without recording a response, whether it created the record is unknown, so the key is spent — later retries get `409` telling you to check state and use a new key rather than risking a duplicate. Not honored on API-key creation (secret responses are never stored) or LTV writes (they have their own upsert/dedup semantics). |
 | `If-Match: <etag>` | Request | Optional optimistic concurrency on updates. |
 
 ## Delete Dry-Run

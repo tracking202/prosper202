@@ -60,7 +60,7 @@ final class ClickIdOrderIsDecidedTest extends TestCase
         '202-config/Attribution/JourneyBuilder.php::earlierClicks' => [2, self::TIE . ' A touch of the converting'
             . ' click\'s own second is before it or after it by id, the same way at every rebuild.'],
         '202-config/Click/ClickByAdClickId.php::decide' => [1, self::TIE],
-        '202-config/Click/LastClickFromAddress.php::find' => [2, self::TIE . ' MAX(click_id_public) reads the one'
+        '202-config/Click/LastClickFromAddress.php::latest' => [2, self::TIE . ' MAX(click_id_public) reads the one'
             . ' value a grouped click has.'],
         '202-config/Click/LastClickOfVisitor.php::find' => [1, self::TIE],
         '202-config/Click/ParallelTrackingClick.php::read' => [1, self::TIE],
@@ -130,7 +130,7 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' latest visit.'],
         '202-config/Click/ReClickBackfill.php::moveCursor' => [1, 'Whether that walk is past the click it failed on.'],
         '202-config/Click/ReClickBackfill.php::progress' => [1, 'How far that walk is.'],
-        '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [3, self::BEFORE_EDGE],
+        '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [2, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_measurement_tables' => [1, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_reclick_backfill_mark' => [1, self::BEFORE_EDGE],
     ];

@@ -94,7 +94,7 @@ This file captures the API paths and payload/query expectations used by upcoming
   - `show`: `GET /api/v3/system/licence`; the answer rendered
   - `install --file F` (`-` is piped stdin): F is a JSON object with `p202_licence`, at most 300,000 bytes, checked before any request (exit 1); then `POST /api/v3/system/licence` with it as it is. The file is never printed
   - `renew`: `POST /api/v3/system/licence/renew` with `{}`
-  - writes refuse `--staged` before any request; `data.message` is required (missing = exit 4); 404 is an older server, 409 and 422 changed nothing, 503 is my.tracking202.com not answering the server
+  - writes refuse `--staged` before any request; `data.message` is required (missing = exit 4); 404 is an older server, 409 and 422 changed nothing, 503 is my.prosper202.com not answering the server
 - `ltv product update <id>`: `PATCH /api/v3/ltv/products/{id}` with only the fields given (`name` trimmed, never blank; `sku` as given, `""` clears; `price` a decimal JSON number, `""` sends null); `ltv product delete` is the shared delete (`DELETE …/ltv/products/{id}`, `?dry_run=1` for `--dry-run`), a 409 hinted with renaming instead
 - `ltv webhooks deliveries <id>`: `GET /api/v3/ltv/webhooks/{id}/deliveries` with `limit` (1-100) and `status` (pending, delivered, failed) checked first
 - `conversion import <file>`

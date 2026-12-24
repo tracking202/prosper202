@@ -65,7 +65,7 @@ final class AiConnectTest extends TestCase
             'client_domain' => 'claude.ai',
             'redirect_host' => 'claude.ai',
             'install' => 'https://track.example.com/',
-            'redirect_uri' => 'https://mcp.tracking202.com/callback',
+            'redirect_uri' => 'https://mcp.prosper202.com/callback',
         ];
     }
 
@@ -141,16 +141,40 @@ final class AiConnectTest extends TestCase
     {
         $elsewhere = [
             'https://evil.example/callback',
+            'https://mcp.prosper202.com.evil.example/callback',
             'https://mcp.tracking202.com.evil.example/callback',
-            'https://mcp.tracking202.com/callback/',
             'http://mcp.tracking202.com/callback',
+            'https://mcp.prosper202.com/callback/',
+            'http://mcp.prosper202.com/callback',
             '',
         ];
         foreach ($elsewhere as $uri) {
             self::assertIsString(AiConnect::readRequest(self::request(['redirect_uri' => $uri])), $uri);
         }
-        $asList = ['redirect_uri' => ['https://mcp.tracking202.com/callback']] + self::request();
+        $asList = ['redirect_uri' => ['https://mcp.prosper202.com/callback']] + self::request();
         self::assertIsString(AiConnect::readRequest($asList));
+    }
+
+    /** The MCP server gives its former name to an install it does not know to be 1.9.83 or later. */
+    public function testTheApprovalGoesToTheNameTheLinkGave(): void
+    {
+        foreach (['https://mcp.prosper202.com/callback', 'https://mcp.tracking202.com/callback'] as $uri) {
+            $read = AiConnect::readRequest(self::request(['redirect_uri' => $uri]));
+            self::assertIsArray($read, $uri);
+            self::assertSame($uri, $read['redirect_uri']);
+        }
+        $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
+        self::assertStringContainsString("header('Location: ' . \$request['redirect_uri'] . '?' .", $page);
+        self::assertStringContainsString('name="redirect_uri" value="<?php echo $e($request[\'redirect_uri\']); ?>"', $page);
+    }
+
+    /** @runInSeparateProcess */
+    public function testAReplacedMcpServerIsTheOnlyOne(): void
+    {
+        define('P202_MCP_RELAY_ORIGIN', 'http://127.0.0.1:8787');
+        self::assertSame(['http://127.0.0.1:8787/callback'], AiConnect::redirectUris());
+        self::assertIsString(AiConnect::readRequest(self::request()));
+        self::assertIsString(AiConnect::readRequest(self::request(['redirect_uri' => 'https://mcp.tracking202.com/callback'])));
     }
 
     public function testEveryOtherParameterIsChecked(): void
@@ -310,7 +334,7 @@ final class AiConnectTest extends TestCase
 
     public function testTheKeyIsLabelledWithTheApp(): void
     {
-        self::assertSame('AI: Claude via mcp.tracking202.com', AiConnect::label('Claude'));
+        self::assertSame('AI: Claude via mcp.prosper202.com', AiConnect::label('Claude'));
         self::assertSame(100, mb_strlen(AiConnect::label(str_repeat('é', 120))));
     }
 
@@ -350,7 +374,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $broken = new FakeMysqliConnection();
         $broken->whenQueryContainsResultFails("SHOW COLUMNS FROM 202_api_keys LIKE 'label'");
@@ -381,7 +406,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $code);
 
@@ -415,7 +441,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $stored = (string) shell_exec('cat ' . escapeshellarg($this->stateDir) . '/tokens/connect.json');
         self::assertStringContainsString(hash('sha256', $code), $stored);

@@ -66,13 +66,16 @@ and the list may only shrink.
   devices, countries, regions and providers (`findOrCreateBrowser`,
   `findOrCreatePlatform`, `findOrCreateDevice`, `findOrCreateCountry`,
   `findOrCreateRegion`, `findOrCreateIsp`). Each reads its whole table when
-  memcache does not have the answer.
+  memcache does not have the answer; `offrtr.php` reads the redirects of the
+  rule that matched on every request.
 - **The same-address guess reads the address's whole history.** `off.php`,
   for a request that names no click, and `rtr.php`, for a re-click link
-  (`lpr`), look for the address's last click (`find` in
+  (`lpr`), look for the address's last click (`latest` in
   `LastClickFromAddress`). The read goes by the address, so one
   shared by many visitors, or masked by the privacy setting, costs a read of
-  every click it made.
+  every click it made. A click found is then checked against the refusals
+  made from that address (`standsAtAddress` in `ConsentRefusal`), which reads
+  the same clicks again.
 - **One sum over a week.** A landing page with the Facebook Pixel
   Assistant's dynamic value sums its traffic source's last seven days
   (`dynamicEpv`), once an hour where memcache runs and on every such pageview

@@ -59,36 +59,20 @@ final class IdempotentCreate
         // Claim the key atomically: a plain read-then-write left a
         // window where two concurrent retries both missed the record and
         // both created a row.
-        $reservation = $this->store()->reserveIdempotent($scope, $key, $fingerprint);
-        if ($reservation['state'] === 'mismatch') {
-            throw (new ValidationException(
-                'This Idempotency-Key was already used for a different request. Resend the original '
-                . 'request — same endpoint, same body — to replay its recorded response, or send a '
-                . 'new Idempotency-Key to create something different.',
-                ['idempotency_key' => 'Already used for a different request']
-            ))->coded(ErrorCode::IDEMPOTENCY_KEY_REUSED);
-        }
-        if ($reservation['state'] === 'replay') {
-            $existing = $reservation['response'] ?? [];
-            $existing['idempotent_replay'] = true;
-            return $existing;
-        }
-        if ($reservation['state'] === 'in_flight') {
-            throw (new ConflictException(
-                'A request with this Idempotency-Key is still in flight; retry once it completes '
-                . 'to receive the recorded response.'
-            ))->coded(ErrorCode::IDEMPOTENCY_IN_FLIGHT);
-        }
-        if ($reservation['state'] === 'indeterminate') {
-            // A previous holder died without recording a response, so
-            // whether it created the record is unknowable. Replaying is
-            // impossible and re-executing could duplicate exactly what
-            // the key exists to prevent, so the key stays spent.
-            throw (new ConflictException(
-                'A previous request with this Idempotency-Key did not finish, so whether it created '
-                . 'the record is unknown and this key can be neither replayed nor reused. Check '
-                . 'whether the record exists, then retry with a new Idempotency-Key if it does not.'
-            ))->coded(ErrorCode::IDEMPOTENCY_INDETERMINATE);
+        $replay = self::claimOrReplay(
+            $this->store(),
+            $scope,
+            $key,
+            $fingerprint,
+            'This Idempotency-Key was already used for a different request. Resend the original '
+            . 'request — same endpoint, same body — to replay its recorded response, or send a '
+            . 'new Idempotency-Key to create something different.',
+            'A previous request with this Idempotency-Key did not finish, so whether it created '
+            . 'the record is unknown and this key can be neither replayed nor reused. Check '
+            . 'whether the record exists, then retry with a new Idempotency-Key if it does not.'
+        );
+        if ($replay !== null) {
+            return $replay;
         }
         try {
             $response = $op();
@@ -108,5 +92,44 @@ final class IdempotentCreate
         }
         $this->store()->putIdempotent($scope, $key, $response, $fingerprint);
         return $response;
+    }
+
+    /**
+     * Claim $key for the caller's operation, before its first write: null
+     * when the caller now holds it, or the response an earlier request
+     * recorded, to answer with. The caller ends its claim with
+     * putIdempotent(), or releaseIdempotent() when it wrote nothing, or
+     * markIdempotentIndeterminate() when it cannot say what it wrote.
+     *
+     * @return ?array<string, mixed>
+     * @throws ValidationException the key names a different request
+     * @throws ConflictException another request holds the key, or one did not finish ($indeterminate says what to check)
+     */
+    public static function claimOrReplay(
+        ServerStateStore $store,
+        string $scope,
+        string $key,
+        string $fingerprint,
+        string $mismatch,
+        string $indeterminate
+    ): ?array {
+        $reservation = $store->reserveIdempotent($scope, $key, $fingerprint);
+
+        return match ($reservation['state']) {
+            'claimed' => null,
+            'replay' => array_replace($reservation['response'] ?? [], ['idempotent_replay' => true]),
+            'mismatch' => throw (new ValidationException(
+                $mismatch,
+                ['idempotency_key' => 'Already used for a different request']
+            ))->coded(ErrorCode::IDEMPOTENCY_KEY_REUSED),
+            'in_flight' => throw (new ConflictException(
+                'A request with this Idempotency-Key is still in flight; retry once it completes '
+                . 'to receive the recorded response.'
+            ))->coded(ErrorCode::IDEMPOTENCY_IN_FLIGHT),
+            // The holder died without recording a response. Running it again
+            // could duplicate what the key exists to prevent, so it stays spent.
+            'indeterminate' => throw (new ConflictException($indeterminate))
+                ->coded(ErrorCode::IDEMPOTENCY_INDETERMINATE),
+        };
     }
 }

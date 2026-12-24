@@ -42,6 +42,8 @@ final class SignInAdsTest extends TestCase
         yield 'no scheme' => '//sponsors.tracking202.com/c/7';
         yield 'another host' => 'https://evil.example/c/7';
         yield 'a host that only ends alike' => 'https://eviltracking202.com/c/7';
+        yield 'a new name that only ends alike' => 'https://evilprosper202.com/c/7';
+        yield 'a new name that only starts alike' => 'https://prosper202.com.evil.example/c/7';
         yield 'a host that only starts alike' => 'https://tracking202.com.evil.example/c/7';
         yield 'a user name' => 'https://sponsors.tracking202.com@evil.example/c/7';
         yield 'a backslash host' => 'https://evil.example\\.tracking202.com/c/7';
@@ -76,6 +78,8 @@ final class SignInAdsTest extends TestCase
         foreach ([
             ['https://dp5k1x6z3k332.cloudfront.net/wallpaper202.jpg', 'http://prosper.tracking202.com/apps/?utm_source=p202pro'],
             ['https://tracking202-static.s3.amazonaws.com/wallpaper202.jpg', 'https://prosper.tracking202.com/apps/?utm_source=p202profb'],
+            ['https://tracking202-static.s3.amazonaws.com/wallpaper202.jpg', 'https://prosper202.com/apps/?utm_source=p202profb'],
+            ['https://my.prosper202.com/i/1', 'https://my.prosper202.com/c/1'],
             ['https://sponsors.tracking202.com/i/1', 'https://sponsors.tracking202.com/c/1'],
         ] as [$img, $url]) {
             self::assertSame(['img' => $img, 'url' => $url], SignInAds::wallpaper(['wallpaperImg' => $img, 'wallpaperUrl' => $url]));

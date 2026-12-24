@@ -6,7 +6,7 @@ namespace Prosper202\License\Entitlement;
 
 /**
  * Asks for this install's licence, from the cron job when it is time, and when
- * an administrator asks: my.tracking202.com, or for a partner's tenant the
+ * an administrator asks: my.prosper202.com, or for a partner's tenant the
  * service that issued the licence it holds. Never on the click
  * path and never while a page waits, save the page the person asked on.
  *

@@ -156,6 +156,26 @@ again:
 `health_path` is asked every hour and by **Check health**; any 2xx is healthy. A
 failing service is shown as failing and is not turned off.
 
+### Sales of visitors who refused tracking
+
+A sale whose visitor refused tracking is sent to you too, so that your totals
+agree with Prosper202's. It says so: `data.payload.consent_withheld` is `true`,
+and in `GET /conversions` its `consent_state` is `refused`.
+
+**Such a sale must not leave your service.** Count it. Do not send it, or
+anything in it (the click id, the transaction id, the IP address), to an ad
+platform, a data broker or anyone else, and do not use it to recognise the
+visitor. Read a `consent_withheld` that is missing or not `false` as `true`.
+
+The event says what was known when the sale was recorded. A visitor who
+refuses later is not announced to you. Prosper202 itself asks again before
+each send to an ad platform, so where you can, let its
+[destinations](destinations.md) do that sending.
+
+Prosper202 cannot check what a service does with what it was sent. This is a
+condition of using the extension API, and installing an extension means
+trusting its publisher to keep it.
+
 ### Pages
 
 | Slot | Where |

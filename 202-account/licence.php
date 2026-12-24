@@ -135,7 +135,7 @@ template_top('Licence');
     <div class="p202-panel__body">
         <p class="text-secondary"><?php echo $tenant
             ? 'For a first licence, or a server that cannot ask for the next one. Ask the company that hosts this install for the licence file and paste the whole of it here.'
-            : 'For a server that cannot reach my.tracking202.com. Sign in there, open this install\'s licence, copy the whole licence file and paste it here.'; ?></p>
+            : 'For a server that cannot reach my.prosper202.com. Sign in there, open this install\'s licence, copy the whole licence file and paste it here.'; ?></p>
         <form method="post" id="licence-install" action="<?php echo $e(get_absolute_url() . $self); ?>">
             <?php echo p202_account_token_field(); ?>
             <input type="hidden" name="licence_action" value="install">

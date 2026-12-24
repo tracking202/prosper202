@@ -24,7 +24,7 @@ use Prosper202\Notifications\PostbackSender;
  */
 final class CurlLicencePortal implements LicencePortal
 {
-    public const string ORIGIN = 'https://my.tracking202.com';
+    public const string ORIGIN = 'https://my.prosper202.com';
     public const string ENV_ORIGIN = 'P202_LICENCE_ORIGIN';
     public const string ENV_CA_FILE = 'P202_LICENCE_CA_FILE';
     public const int TIMEOUT = 10;

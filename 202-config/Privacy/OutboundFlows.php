@@ -33,7 +33,7 @@ final class OutboundFlows
         self::ALWAYS => ['Always', 'Part of how Prosper202 runs. There is no switch.'],
     ];
 
-    private const TRACKING202 = 'Tracking202 (my.tracking202.com)';
+    private const TRACKING202 = 'Tracking202 (my.prosper202.com)';
 
     /**
      * key => title, to, sends, when, group; switch: [label, page]; visitor:
@@ -178,7 +178,7 @@ final class OutboundFlows
         ],
         'ai_connector' => [
             'title' => 'AI app connections',
-            'to' => 'Tracking202 (mcp.tracking202.com)',
+            'to' => 'Tracking202 (mcp.prosper202.com)',
             'sends' => 'The connector reads and changes your data with the key you gave it, as the app you connected asks. This install also asks it which'
                 . ' watchers run under a key, naming the key by a token made from it.',
             'when' => 'When the app asks, and when you open the page.',
@@ -205,7 +205,7 @@ final class OutboundFlows
         ],
         'offers' => [
             'title' => 'Partner offers on the account home',
-            'to' => 'Tracking202 (ads.tracking202.com)',
+            'to' => 'Tracking202 (ads.prosper202.com)',
             'sends' => 'Nothing about you: your browser loads the panel, so the server sees its address and this install\'s.',
             'when' => 'When you open the account home.',
             'group' => self::UNTIL_OFF,
@@ -308,7 +308,7 @@ final class OutboundFlows
         'licence' => [
             'title' => 'Licence check',
             'to' => self::TRACKING202,
-            'sends' => 'Your customer API key. Managing the servers of a ClickServer key sends that key and the server\'s name.',
+            'sends' => 'Your customer API key.',
             'when' => 'When you sign in or save a key, and when the API or command line is used; the answer is remembered between.',
             'group' => self::ALWAYS,
         ],
@@ -365,7 +365,7 @@ final class OutboundFlows
         ],
         'logo' => [
             'title' => 'Logo at the top of each page',
-            'to' => 'Tracking202 (ads.tracking202.com)',
+            'to' => 'Tracking202 (ads.prosper202.com)',
             'sends' => 'Nothing about you: your browser loads it, so the server sees its address and this install\'s. Ad settings do not remove it.',
             'when' => 'On every signed-in page.',
             'group' => self::ALWAYS,

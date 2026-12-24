@@ -418,7 +418,7 @@ final class SetupPagesAccountScopeIntegrationTest extends TestCase
      */
     public function testRenamingATrafficSourceRenamesOnlyTheAccountsOwn(): void
     {
-        // The page tags the new name at my.tracking202.com once a save
+        // The page tags the new name at my.prosper202.com once a save
         // succeeds; that call goes to a closed port here, not out.
         $closed = 'http://127.0.0.1:9';
         $offline = ['https_proxy' => $closed, 'HTTPS_PROXY' => $closed, 'no_proxy' => '', 'NO_PROXY' => ''];

@@ -173,7 +173,7 @@ final class UserTables
                 `user_pref_privacy_cookies` varchar(8) DEFAULT NULL,
                 `user_pref_privacy_consent` varchar(8) DEFAULT NULL,
                 `user_pref_consent_signals` varchar(10) DEFAULT NULL,
-                `user_pref_visitor_cookie_days` smallint(5) unsigned NOT NULL DEFAULT '90',
+                `user_pref_visitor_cookie_days` smallint(5) unsigned NOT NULL DEFAULT '180',
                 `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '1',
                 `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1',
                 `user_consent_title` varchar(80) NOT NULL DEFAULT '',
@@ -354,6 +354,7 @@ final class UserTables
                 `last_used_api` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `last_used_client` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `ends_at` int(10) unsigned DEFAULT NULL,
+                `connect_install` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `extension_id` int(10) unsigned DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

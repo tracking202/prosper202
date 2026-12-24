@@ -42,6 +42,7 @@ record links only to the caller's own records
 | Get LP Code › Check my page, and each page's code check on Landing Pages | `POST /landing-pages/{id}/check` | `p202 landing-page check <id>` | ✅ |
 | Get Links | `POST /trackers`, `GET /trackers/{id}/url` (`t202kw`, `c1`–`c4`, `utm_*`, the source's custom variables) | `p202 tracker create`, `tracker create-with-url`, `tracker get-url`, `tracker bulk-urls` | ✅ |
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |
+| Postback/Pixel: Saved postbacks | `/conversions/postbacks[/{id}[/readiness\|/rotate]\|/apply-mode]`, `GET /conversions/postback-code?postback_id=` | `p202 conversion saved-postback list/get/create/update/delete/rotate/readiness/apply-mode`, `p202 conversion postback-url --postback-id` | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
 | Inbound Log: postbacks waiting or failed | `GET /conversions/postback-queue`, `POST /conversions/postback-queue/retry` | `p202 conversion postback-queue`, `p202 conversion postback-queue retry` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
@@ -58,6 +59,7 @@ record links only to the caller's own records
 | Analyze › Hour by Day | `/reports/hour-by-day` | `p202 report hour-by-day` (`--paste google\|microsoft\|meta` for the schedules) | ✅ |
 | Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` | `p202 report groups --by …` | ✅ |
 | Channel Mix (what each traffic source's spend adds to total sales, and the budget move to make) | `GET /reports/channel-mix` | `p202 report channel-mix` (`--weekly`) | ✅ |
+| Untracked Sales (sales from visitors who refused tracking, by day and campaign) | `GET /reports/refused-sales` | `p202 report refused-sales` | ✅ |
 | Pacing (this month's spend against a budget and a target cost per sale, and the daily budget to set) | `GET /reports/pacing` | `p202 report pacing` (`--schedule`) | ✅ |
 | Group Overview's Match method level (conversions by how their click was found) | `GET /conversions/match-methods`, `GET /conversions?match_method=…` | `p202 conversion match-methods`, `conversion list --match-method …` | ≈ by campaign and conversion time; the page splits by click time, with each group's clicks and cost |
 | Late Sales (sales still to come for the recent days, by day and by traffic source) | `GET /reports/late-sales` | `p202 report late-sales` (`--by-source`) | ✅ |
@@ -109,7 +111,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
 | Account › Referral tokens: token on the links, event ledger on or off | `GET`/`PUT /referral/settings`, `GET /referral/ledger` | `p202 referral settings`, `settings set`, `ledger` | ✅ |
-| Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
+| Personal Settings: the my.prosper202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: what's new in the installed version | `/system/release-notes` | `p202 system release-notes` (`--since` for every later version) | ✅ |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
@@ -132,7 +134,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Extensions: add, turn on and off, settings, new credentials, upgrade, go back, uninstall | `/extensions…` | `p202 extension …` | ✅ |
 | 1-click upgrade | — | — | ✗ run the upgrade from the page; `p202 system info` says when one is needed |
 | GeoIP database: MaxMind account, refresh now | — | — | ✗ set up and run in Settings › GeoIP database; `p202 system info` reads its age and how the last refresh ended (`geoip_database`, `geoip_refresh`) |
-| ClickServers, VIP Perks, App Store, Hot Deals, TV202, Help | — | — | — hosted services and content |
+| VIP Perks, App Store, Hot Deals, TV202, Help | — | — | — hosted services and content |
 
 ## Not on any page
 

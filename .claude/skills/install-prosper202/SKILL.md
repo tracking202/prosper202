@@ -116,7 +116,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' <address>/health/
 
 ## 5. The user creates the account
 
-Give them `claim_url`. They need a my.tracking202.com API key, which the pages
+Give them `claim_url`. They need a my.prosper202.com API key, which the pages
 walk them through. When it expired or was used, print another:
 
 ```bash

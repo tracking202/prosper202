@@ -33,7 +33,7 @@ if ($html['user_api'] == '') {
 			<div class="invalid-feedback d-block" id="getapikey-error" role="alert"></div>
 		</div>
 		<?php if ($html['user_api'] == '') { ?>
-			<a class="btn btn-primary btn-lg w-100" href="https://my.tracking202.com/api/customers/login?redirect=get-api" referrerpolicy="origin">Get my API key</a>
+			<a class="btn btn-primary btn-lg w-100" href="https://my.prosper202.com/api/customers/login?redirect=get-api" referrerpolicy="origin">Get my API key</a>
 		<?php } else { ?>
 			<button class="btn btn-primary btn-lg w-100" type="submit">Save the key and continue</button>
 		<?php } ?>
@@ -66,5 +66,5 @@ if ($html['user_api'] == '') {
 // server's own name), as on the account home: never the Host header this
 // request chose (CLAUDE.md #16; RequestHostSourceTest).
 ?>
-<img src="https://my.tracking202.com/api/v2/dni/deeplink/cookie/set/<?php echo htmlspecialchars(base64_encode(p202TrackingBaseUrl()), ENT_QUOTES, 'UTF-8'); ?>" alt="" width="1" height="1" class="d-block">
+<img src="https://my.prosper202.com/api/v2/dni/deeplink/cookie/set/<?php echo htmlspecialchars(base64_encode(p202TrackingBaseUrl()), ENT_QUOTES, 'UTF-8'); ?>" alt="" width="1" height="1" class="d-block">
 <?php info_bottom();

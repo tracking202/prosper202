@@ -13,7 +13,9 @@ namespace Prosper202\User;
  */
 final class SignInAds
 {
-    /** Where the wallpaper's image is, besides tracking202.com. */
+    private const DOMAINS = ['prosper202.com', 'tracking202.com'];
+
+    /** Where the wallpaper's image is, besides DOMAINS. */
     private const WALLPAPER_HOSTS = ['dp5k1x6z3k332.cloudfront.net', 'tracking202-static.s3.amazonaws.com'];
 
     private const ALT_LENGTH = 125;
@@ -55,7 +57,7 @@ final class SignInAds
     }
 
     /**
-     * Whether $url is an address on tracking202.com, or on one of $hosts:
+     * Whether $url is an address on one of DOMAINS, or on one of $hosts:
      * no user name, no port, no character that could end what holds it.
      *
      * @param list<string> $schemes
@@ -70,6 +72,8 @@ final class SignInAds
             return false;
         }
 
-        return $m[2] === 'tracking202.com' || str_ends_with($m[2], '.tracking202.com') || in_array($m[2], $hosts, true);
+        $domain = implode('.', array_slice(explode('.', $m[2]), -2));
+
+        return in_array($domain, self::DOMAINS, true) || in_array($m[2], $hosts, true);
     }
 }

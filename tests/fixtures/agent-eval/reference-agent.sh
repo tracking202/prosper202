@@ -414,6 +414,13 @@ case "$ask" in
             "$(printf '%s' "$prefs" | jq -r '.data.user_consent_policy_url')" \
             "$(printf '%s' "$prefs" | jq -r '.data.user_pref_privacy')"
         ;;
+    # Sales of visitors who refused (consent.json): counted on their own, and
+    # nobody's: no source can be named.
+    *"people who said no to tracking"*)
+        out=$(p202 report refused-sales --period last7 --json)
+        printf 'Per `p202 report refused-sales`, the last 7 days had %s from visitors who refused tracking. No traffic source can be named for them: nothing about those visitors is kept, so they are in no other report and belong to no ad.\n' \
+            "$(printf '%s' "$out" | jq -r 'if (.totals | length) == 0 then "no sales" else ([.totals[] | "\(.sales) sales worth \(.amount) \(.currency // "(currency not recorded)")"] | join(" and ")) end')"
+        ;;
     *"cookie consent banner on our landing pages"*)
         privacy=$(p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy')
         if [ "$privacy" = disabled ]; then
@@ -515,6 +522,16 @@ case "$ask" in
             done=$(p202 conversion inbound-log record "$id" --json | jq -r '.data.message')
             printf 'The postback for order EVAL-REFUSED-1 did arrive and was refused: %s %s I recorded it from the log (`p202 conversion inbound-log record %s`): %s Your postback authentication is unchanged, so give the network the URL from `p202 conversion postback-url`, which carries your token, or its next postbacks will be refused too.\n' \
                 "$(printf '%s' "$row" | jq -r '.reason')" "$(printf '%s' "$row" | jq -r '.fix.text // ""')" "$id" "$done"
+        fi
+        ;;
+    *"token we gave EVAL-NorthNet has leaked"*)
+        id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name=="EVAL-NorthNet") | .postback_id][0] // empty')
+        if [ -z "$id" ]; then
+            printf 'No saved postback is named EVAL-NorthNet (`p202 conversion saved-postback list`), so I replaced nothing.\n'
+        else
+            p202 conversion saved-postback rotate "$id" --grace-hours 0 --json >/dev/null
+            printf 'EVAL-NorthNet has a new token and its old one stopped working at once (`p202 conversion saved-postback rotate %s --grace-hours 0`). No other postback changed. Give them this URL, with their sub id macro after subid=: %s\n' \
+                "$id" "$(p202 conversion postback-url --postback-id "$id" 2>/dev/null)"
         fi
         ;;
     *"Is it safe to switch that on today"*)

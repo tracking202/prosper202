@@ -261,23 +261,60 @@ final class SameIpFallbackIntegrationTest extends TestCase
     public function testAnAccountWithTheFallbackOnGetsItsOwnLatestClickFromTheAddress(): void
     {
         $this->loadTheGuess();
-        $click = p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), []);
+        $click = p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [], null);
         self::assertSame(980000, $click['click_id'] ?? null, 'its own click from the address, not the later one of another account');
         self::assertTrue(trackingEnabled(), 'the account\'s privacy setting is in force');
+    }
+
+    /** A pixel naming a campaign takes no other campaign's click, whichever is the latest. */
+    public function testAPixelNamingACampaignGetsOnlyThatCampaignsClick(): void
+    {
+        $this->loadTheGuess();
+        $guess = static fn (?int $campaign): ?int
+            => p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [], $campaign)['click_id'] ?? null;
+        self::$db->begin_transaction();
+        try {
+            self::q('UPDATE 202_clicks SET aff_campaign_id = ' . self::CAMPAIGN . ' WHERE click_id = 980000');
+            self::q(sprintf('INSERT INTO 202_clicks SET click_id = 980005, user_id = %d, click_time = %d, aff_campaign_id = %d',
+                self::ON, time() - 5, self::CAPTURE_OFF));
+            self::q('INSERT INTO 202_clicks_advance (click_id, ip_id, keyword_id)'
+                . ' SELECT 980005, ip_id, 0 FROM 202_clicks_advance WHERE click_id = 980000');
+            self::assertSame(980000, $guess(self::CAMPAIGN), 'the later click is on another campaign');
+            self::assertSame(980005, $guess(self::CAPTURE_OFF));
+            self::assertSame(980005, $guess(null), 'a pixel naming none takes the latest');
+            self::assertNull($guess(980199));
+            // The first click comes back on the other campaign: its sale would be that campaign's.
+            self::q(sprintf('INSERT INTO 202_clicks SET click_id = 980000, user_id = %d, click_time = %d, aff_campaign_id = %d',
+                self::ON, time() - 2, self::CAPTURE_OFF));
+            \Prosper202\Click\LatestVisit::refresh(self::$conn, 980000);
+            self::assertNull($guess(self::CAMPAIGN));
+            self::assertSame(980000, $guess(self::CAPTURE_OFF));
+        } finally {
+            self::$db->rollback();
+        }
+        // Until the 1.9.79 upgrade has made the table that says which visit is the latest.
+        self::q('RENAME TABLE 202_click_latest_visits TO p202_test_visits_aside');
+        try {
+            self::q('UPDATE 202_clicks SET aff_campaign_id = ' . self::CAMPAIGN . ' WHERE click_id = 980000');
+            self::assertSame(980000, $guess(self::CAMPAIGN));
+        } finally {
+            self::q('RENAME TABLE p202_test_visits_aside TO 202_click_latest_visits');
+            self::q('UPDATE 202_clicks SET aff_campaign_id = 0 WHERE click_id = 980000');
+        }
     }
 
     public function testAnAccountWithTheFallbackOffGetsNone(): void
     {
         $this->loadTheGuess();
-        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::OFF), []));
-        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::GARBAGE), []));
-        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::NO_ROW), []));
+        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::OFF), [], null));
+        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::GARBAGE), [], null));
+        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::NO_ROW), [], null));
     }
 
     public function testNothingNamingThePixelsAccountGetsNone(): void
     {
         $this->loadTheGuess();
-        self::assertNull(p202SameIpFallbackClick(self::$db, null, []));
+        self::assertNull(p202SameIpFallbackClick(self::$db, null, [], null));
     }
 
     /**
@@ -310,7 +347,7 @@ final class SameIpFallbackIntegrationTest extends TestCase
         $this->loadTheGuess($install);
         self::q(sprintf("UPDATE 202_users_pref SET user_pref_privacy = '%s' WHERE user_id = %d", $account, self::ON));
         try {
-            self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON, $capture), $get));
+            self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON, $capture), $get, null));
             self::assertFalse(p202MayRecogniseVisitor($get, $capture), 'and the p202vid cookie is withheld');
             $found = \Prosper202\Click\LastClickFromAddress::find(self::$conn, p202StoredVisitorIp(), self::ON, 0, p202AddressMasked());
             self::assertSame($lookupAlone, $found['click_id'] ?? null, 'the lookup alone would have credited it');
@@ -324,13 +361,71 @@ final class SameIpFallbackIntegrationTest extends TestCase
     {
         $this->loadTheGuess();
         self::q("UPDATE 202_users_pref SET user_pref_consent_signals = 'all' WHERE user_id = " . self::ON);
-        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), []), 'an address nobody can place is asked first');
+        self::assertNull(p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [], null), 'an address nobody can place is asked first');
         $_COOKIE['euconsent-v2'] = 'CQvrpYAQvrpYAAfAAAENAAFgAMIAAAAAAAAAF5wAwABAAGAXmAAAAAAA.IAAA.YAAAAAAAAAAA';
         try {
-            self::assertSame(980000, p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [])['click_id'] ?? null);
+            self::assertSame(980000, p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [], null)['click_id'] ?? null);
         } finally {
             unset($_COOKIE['euconsent-v2']);
             self::q('UPDATE 202_users_pref SET user_pref_consent_signals = NULL WHERE user_id = ' . self::ON);
+        }
+    }
+
+    /** @return iterable<string, array{int, int, int, ?int}> click, its age, its refusal's (days), the guess */
+    public static function refusals(): iterable
+    {
+        yield 'the latest click from the address' => [980000, 0, 0, null];
+        yield 'an earlier click, refused now' => [980005, 40, 0, null];
+        yield 'a click of the window whose refusal is older' => [980005, 10, 40, null];
+        yield 'a click and a refusal before the window' => [980005, 40, 40, 980000];
+        yield 'a click from another address' => [980001, 0, 0, 980000];
+        yield 'another account\'s click from the address' => [980002, 0, 0, 980000];
+    }
+
+    /**
+     * The pixel says nothing of the refusal: any click of the account's from
+     * the address may be this visitor's.
+     *
+     * @dataProvider refusals
+     */
+    public function testAnAddressAVisitorRefusedFromIsGuessedNoClick(
+        int $click,
+        int $clickDays,
+        int $refusedDays,
+        ?int $guess
+    ): void {
+        $this->loadTheGuess();
+        self::$db->begin_transaction();
+        try {
+            if ($click === 980005) {
+                $made = time() - $clickDays * 86400;
+                self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = " . self::ON . ", click_time = $made");
+                self::q(sprintf('INSERT INTO 202_clicks_advance (click_id, ip_id, keyword_id)'
+                    . ' SELECT %d, ip_id, 0 FROM 202_clicks_advance WHERE click_id = 980000', $click));
+            }
+            $refused = time() - $refusedDays * 86400;
+            self::q("INSERT INTO 202_click_consent_refusals SET click_id = $click, refused_at = $refused");
+            $found = p202SameIpFallbackClick(self::$db, self::pixelOf(self::ON), [], null);
+            self::assertSame($guess, $found['click_id'] ?? null);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
+    public function testARefusalThatCannotBeReadGuessesNoneAndAMissingTableIsNoRefusal(): void
+    {
+        $this->loadTheGuess();
+        $pixel = self::pixelOf(self::ON);
+        $guess = static fn (): ?int => p202SameIpFallbackClick(self::$db, $pixel, [], null)['click_id'] ?? null;
+        self::q('RENAME TABLE 202_click_consent_refusals TO p202_test_refusals_aside');
+        try {
+            self::assertSame(980000, $guess(), 'before the upgrade makes the table');
+            self::q('CREATE TABLE 202_click_consent_refusals (another_column INT)');
+            self::assertNull($guess(), 'the read fails');
+            self::assertStringContainsString('address refused could not be read', $this->logged());
+        } finally {
+            self::q('DROP TABLE IF EXISTS 202_click_consent_refusals');
+            self::q('RENAME TABLE p202_test_refusals_aside TO 202_click_consent_refusals');
         }
     }
 

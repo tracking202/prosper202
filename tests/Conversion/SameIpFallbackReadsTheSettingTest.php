@@ -182,7 +182,11 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         foreach ($calls as $site => $args) {
             $path = substr($site, 0, (int) strrpos($site, ':'));
             self::assertArrayHasKey($path, $expected, "$site calls " . self::FALLBACK . '() from a file this test does not know');
-            self::assertSame(['$db', '$pixelAccount', '$_GET'], $args, "$site: the account is the pixel's campaign's, and the request is this one");
+            self::assertSame(
+                ['$db', '$pixelAccount', '$_GET', '$pixelCampaign'],
+                $args,
+                "$site: the account is the pixel's campaign's, and the request and the campaign are this pixel's"
+            );
             // The one write of $pixelAccount in the file, whatever its layout.
             $code = '';
             foreach (token_get_all((string) file_get_contents(SourceScan::repoRoot() . '/' . $path)) as $token) {
@@ -213,7 +217,7 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
             . "\$conn=new\\Prosper202\\Database\\Connection(\$db);"
             . "if(!\\Prosper202\\Conversion\\SameIpFallback::enabledFor(\$conn,\$account['user_id'])){returnnull;}"
             . "return\\Prosper202\\Click\\LastClickFromAddress::find(\$conn,p202StoredVisitorIp(),\$account['user_id'],"
-            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,p202AddressMasked());",
+            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,p202AddressMasked(),\$campaignId);",
             $body
         );
     }

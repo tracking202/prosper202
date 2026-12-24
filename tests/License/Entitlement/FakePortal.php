@@ -7,7 +7,7 @@ namespace Tests\License\Entitlement;
 use Tests\Support\ScratchDir;
 
 /**
- * tests/fixtures/licence/fake_portal.py, my.tracking202.com's licence
+ * tests/fixtures/licence/fake_portal.py, my.prosper202.com's licence
  * endpoints and a hosting partner's, over real TLS on 127.0.0.1, answering what the test signs. Null
  * when python3 or the openssl CLI is missing.
  */

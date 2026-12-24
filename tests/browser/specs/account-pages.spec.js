@@ -571,7 +571,7 @@ module.exports = {
           client_domain: 'claude.ai',
           redirect_host: 'claude.ai',
           install: ctx.config.base + '/',
-          redirect_uri: 'https://mcp.tracking202.com/callback',
+          redirect_uri: 'https://mcp.prosper202.com/callback',
         });
         await app.goto('/202-account/connect-ai.php?' + query);
         // What a person reads: rendered and visible, not the source.

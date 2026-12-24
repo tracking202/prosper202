@@ -241,6 +241,7 @@ var searchKnownMisses = map[string]string{
 	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":                "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":       "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"chatgpt-ads-003-push-the-tracking-template":                        "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
+	"consent-003-sales-from-visitors-who-refused":                       "asks for the sales and their traffic source: two tasks; report summary first, report refused-sales second",
 	"breakdown-002-no-such-transaction-is-said-not-invented":            "the expected command is a lookup step (conversion list), not the task asked",
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":    "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
 	"extensions-001-a-question-about-what-is-installed-changes-nothing": "\"outside companies' add-ons\" shares \"add\" and \"company\" with ltv company create's task, which comes first; nothing says extension or installed",
@@ -525,6 +526,7 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		"rename a rotator":         "p202 rotator update",
 		"rename a rotator rule":    "p202 rotator rule-update",
 		"rename a destination":     "p202 destination update",
+		"rename a postback":        "p202 conversion saved-postback update",
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
@@ -554,7 +556,7 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		}
 	}
 	// Nothing renames these.
-	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a postback", "rename a webhook", "rename a site", "rename a segment"} {
+	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a webhook", "rename a site", "rename a segment"} {
 		if stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...); err == nil {
 			t.Errorf("%s --quiet: no command does this, got %q", query, stdout)
 		}

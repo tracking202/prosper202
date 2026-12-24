@@ -28,12 +28,16 @@ final class OfferUrlClickIdsServedIntegrationTest extends TestCase
     private const PUBLIC = 100000;
     private const NAMED = 48911;
     private const UNNAMED = 48912;
+    private const CLOAKED_CAMPAIGN = 48913;
     private const DIRECT = 48921;
     private const CLOAKED = 48922;
     private const PLAIN = 48923;
     private const ROTATED = 48924;
     private const ROTATOR = 48931;
     private const PAGE = 48941;
+    private const CLOAKED_PAGE = 48942;
+    /** A value with every character that ends a query piece, a query or a header, and one base64 writes as '+'. */
+    private const VALUE = "50% & more #1 = a+b/c?~~~\r\nnext line \u{e9}";
 
     /** @var resource|null */
     private static $server = null;
@@ -116,23 +120,27 @@ final class OfferUrlClickIdsServedIntegrationTest extends TestCase
         $offers = [
             self::NAMED => 'https://offer.example/named?s=[[subid]]' . $tokens,
             self::UNNAMED => 'https://offer.example/plain?s=[[subid]]',
+            self::CLOAKED_CAMPAIGN => 'https://offer.example/plain?s=[[subid]]',
         ];
         foreach ($offers as $id => $url) {
             self::row('202_aff_campaigns', [
                 'aff_campaign_id' => $id, 'aff_campaign_id_public' => $id + self::PUBLIC, 'user_id' => self::OWNER,
                 'aff_network_id' => 0, 'aff_campaign_name' => "campaign $id", 'aff_campaign_url' => $url,
                 'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
+                'aff_campaign_cloaking' => $id === self::CLOAKED_CAMPAIGN ? 1 : 0,
             ]);
         }
         self::row('202_rotators', [
             'id' => self::ROTATOR, 'public_id' => self::ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
             'name' => 'rotator', 'default_url' => null, 'default_campaign' => self::NAMED, 'default_lp' => null,
         ]);
-        self::row('202_landing_pages', [
-            'landing_page_id' => self::PAGE, 'user_id' => self::OWNER, 'landing_page_id_public' => self::PAGE + self::PUBLIC,
-            'aff_campaign_id' => self::NAMED, 'landing_page_nickname' => 'page', 'landing_page_url' => 'https://shop.example/lp',
-            'landing_page_type' => 0, 'landing_page_time' => time(),
-        ]);
+        foreach ([self::PAGE => self::NAMED, self::CLOAKED_PAGE => self::CLOAKED_CAMPAIGN] as $page => $campaign) {
+            self::row('202_landing_pages', [
+                'landing_page_id' => $page, 'user_id' => self::OWNER, 'landing_page_id_public' => $page + self::PUBLIC,
+                'aff_campaign_id' => $campaign, 'landing_page_nickname' => 'page', 'landing_page_url' => 'https://shop.example/lp',
+                'landing_page_type' => 0, 'landing_page_time' => time(),
+            ]);
+        }
         $trackers = [
             [self::DIRECT, self::NAMED, 0, 0],
             [self::CLOAKED, self::NAMED, 0, 1],
@@ -273,5 +281,43 @@ final class OfferUrlClickIdsServedIntegrationTest extends TestCase
         foreach (['gbraid', 'wbraid', 'ttclid'] as $name) {
             self::assertSame('ID-' . $name, end($parameters[$name]), "$name in $offer" . $this->serverLog());
         }
+    }
+
+    /** @return iterable<string, array{string}> the scripts that send a visitor to the offer, each with its own link */
+    public static function links(): iterable
+    {
+        yield 'a direct link' => ['dl.php?t202id=' . (self::DIRECT + self::PUBLIC)];
+        yield 'a cloaked link' => ['dl.php?t202id=' . (self::CLOAKED + self::PUBLIC)];
+        yield 'a redirector' => ['rtr.php?t202id=' . (self::ROTATED + self::PUBLIC)];
+        yield 'a landing page' => ['lp.php?lpip=' . (self::PAGE + self::PUBLIC)];
+        yield 'a cloaked landing page' => ['lp.php?lpip=' . (self::CLOAKED_PAGE + self::PUBLIC)];
+        yield 'an advanced page\'s offer link' => ['off.php?acip=' . (self::UNNAMED + self::PUBLIC)];
+    }
+
+    /**
+     * A parameter the link passes on arrives as it was sent, whatever is in
+     * it, once decoded, and the ones after it still arrive.
+     *
+     * @dataProvider links
+     */
+    public function testAPassedOnValueArrivesAsItWasSent(string $link): void
+    {
+        $extra = '&adgroup=' . rawurlencode(self::VALUE) . '&place%2Bment=side%20bar&gbraid=G%26B&last=1';
+        [$status, $headers] = self::get('/tracking202/redirect/' . $link . $extra);
+        self::assertSame(302, $status, $headers . $this->serverLog());
+        $offer = self::location($headers);
+        if (str_contains($offer, '202vars=')) {
+            [$status, $headers, $body] = self::get($offer);
+            self::assertSame(200, $status, $headers . $body . $this->serverLog());
+            self::assertSame(1, preg_match('~http-equiv="refresh" content="\\d; url=([^"]*)"~', $body, $m), $body);
+            $offer = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5);
+        }
+
+        self::assertStringStartsWith('https://offer.example/', $offer);
+        $parameters = self::parameters($offer);
+        self::assertSame([self::VALUE], $parameters['adgroup'] ?? [], $offer);
+        self::assertSame(['side bar'], $parameters['place+ment'] ?? [], $offer);
+        self::assertSame('G&B', @end($parameters['gbraid']), $offer);
+        self::assertSame(['1'], $parameters['last'] ?? [], $offer);
     }
 }

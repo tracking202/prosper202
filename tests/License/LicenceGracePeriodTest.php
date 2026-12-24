@@ -472,7 +472,7 @@ final class LicenceGracePeriodTest extends TestCase
     {
         $message = CapabilitiesController::LICENCE_UNCONFIRMED_MESSAGE;
         self::assertStringContainsString('could not be checked with Tracking202', $message);
-        self::assertStringContainsString('reach my.tracking202.com over HTTPS', $message);
+        self::assertStringContainsString('reach my.prosper202.com over HTTPS', $message);
         self::assertStringContainsString('support@tracking202.com or the support chat', $message);
     }
 
@@ -501,7 +501,7 @@ final class LicenceGracePeriodTest extends TestCase
         $page = (string) file_get_contents(dirname(__DIR__, 2) . '/api-key-required.php');
         self::assertStringContainsString("=== 'unconfirmed'", $page, 'the page reads the gate\'s reason');
         self::assertStringContainsString('could not be checked with Tracking202', $page);
-        self::assertStringContainsString('reach my.tracking202.com over HTTPS', $page);
+        self::assertStringContainsString('reach my.prosper202.com over HTTPS', $page);
         self::assertStringContainsString('so Prosper202 stays locked until it', $page, 'it says the app is locked');
         self::assertStringContainsString('mailto:support@tracking202.com', $page);
         self::assertStringContainsString(' or the support chat', $page);

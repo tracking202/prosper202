@@ -14,7 +14,8 @@ use Prosper202\InboundLog\Redactor;
 
 /**
  * Who would be refused if the account required more than it does: the
- * account's postbacks and pixels of the last WINDOW_DAYS, by what each
+ * account's postbacks and pixels of the last WINDOW_DAYS that named no saved
+ * postback (each of those has a setting, and a readiness, of its own), by what each
  * presented (202_inbound_log.auth), grouped by endpoint and campaign.
  * Account › API Integrations shows it beside the choice, and GET
  * /conversions/postback-auth/readiness answers it.
@@ -57,6 +58,38 @@ final class PostbackAuthReadiness
      */
     public function forAccount(int $userId, int $now): array
     {
+        return $this->read($userId, null, $now);
+    }
+
+    /**
+     * forAccount() for the requests that named one saved postback.
+     *
+     * @return array{
+     *     window_days: int, since: int, covers_since: int, requests: int, unread: int,
+     *     without_credentials: int, token_only: int, signed: int, pixels: int,
+     *     safe_to_require_token: bool|null, safe_to_require_signature: bool|null,
+     *     senders: list<array{endpoint: string, presented: string, campaign_id: int|null, campaign_name: string|null,
+     *         network_name: string|null, subids: list<string>, requests: int, conversions: int, last_received_at: int}>,
+     *     more_senders: int
+     * }
+     */
+    public function forPostback(SavedPostback $postback, int $now): array
+    {
+        return $this->read($postback->userId, $postback, $now);
+    }
+
+    /**
+     * @return array{
+     *     window_days: int, since: int, covers_since: int, requests: int, unread: int,
+     *     without_credentials: int, token_only: int, signed: int, pixels: int,
+     *     safe_to_require_token: bool|null, safe_to_require_signature: bool|null,
+     *     senders: list<array{endpoint: string, presented: string, campaign_id: int|null, campaign_name: string|null,
+     *         network_name: string|null, subids: list<string>, requests: int, conversions: int, last_received_at: int}>,
+     *     more_senders: int
+     * }
+     */
+    private function read(int $userId, ?SavedPostback $postback, int $now): array
+    {
         if ($userId <= 0) {
             throw new \InvalidArgumentException('PostbackAuthReadiness: an account id is required');
         }
@@ -67,9 +100,10 @@ final class PostbackAuthReadiness
         $stmt = $this->conn->prepareRead(
             'SELECT endpoint, auth, click_id, conversion_id, received_at, IF(conversion_id IS NULL, fields, NULL) AS fields'
             . ' FROM ' . TableRegistry::INBOUND_LOG
-            . ' WHERE user_id = ? AND received_at >= ? AND endpoint IN (' . $in . ') ORDER BY inbound_id DESC'
+            . ' WHERE user_id = ? AND received_at >= ? AND endpoint IN (' . $in . ')'
+            . ($postback === null ? ' AND postback_id IS NULL' : ' AND postback_id = ?') . ' ORDER BY inbound_id DESC'
         );
-        $this->conn->bind($stmt, 'ii', [$userId, $since]);
+        $this->conn->bind($stmt, $postback === null ? 'ii' : 'iii', [$userId, $since, ...($postback === null ? [] : [$postback->id])]);
         $rows = $this->conn->fetchAll($stmt);
 
         $counts = ['' => 0, 'none' => 0, 'invalid' => 0, 'token' => 0, 'signed' => 0];
@@ -134,7 +168,8 @@ final class PostbackAuthReadiness
         $total = array_sum($counts);
         $without = $counts['none'] + $counts['invalid'];
         $known = $total > 0 && $counts[''] === 0 && $without === 0
-            && InboundLog::completeForAuthReadiness($this->conn, $userId, $since, $now);
+            && ($postback === null ? InboundLog::completeForAuthReadiness($this->conn, $userId, $since, $now)
+                : InboundLog::completeForPostbackReadiness($this->conn, $userId, $since, $now, $postback->createdAt));
 
         return [
             'window_days' => self::WINDOW_DAYS,

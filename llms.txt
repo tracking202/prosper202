@@ -4,12 +4,12 @@
 
 Prosper202 tracks paid traffic to any destination: an online store, a SaaS trial or demo-request page, or a lead form. It records each click with its source, keyword and sub-IDs, records conversions from server-to-server postbacks, pixels and its API, and reports profit and loss by campaign, source, keyword, landing page, country and device. It also does multi-touch attribution, customer lifetime value, split tests and redirect rules, and sends conversions server-side to Meta's Conversions API, TikTok's Events API, LinkedIn's Conversions API, GA4 and Google Ads.
 
-It is source-available under the Business Source License 1.1 (see LICENSE). The Go CLI and the MCP server need an active free ClickServer licence key from my.tracking202.com (from 1.9.80; no paid subscription), which the install checks with Tracking202.
+It is source-available under the Business Source License 1.1 (see LICENSE). The Go CLI and the MCP server need an active free ClickServer licence key from my.prosper202.com (from 1.9.80; no paid subscription), which the install checks with Tracking202.
 
 ## Connecting an AI app
 
 - On your own computer, `p202 mcp` serves the CLI's commands as MCP tools over stdin/stdout. `p202 mcp install --client claude-desktop|claude-code|cursor|codex` writes the setup into the app; its default `--access staged` makes every write a proposal. `--access read-only` reads only, and `--access full` reads and writes. `p202 mcp` itself records nothing.
-- Hosted AI apps (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector. You sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS) and choose read only (preselected), propose changes, or read and change. The approval makes an API key labelled `AI: <app> via mcp.tracking202.com` under My Account › Personal Settings › API keys; remove it there to disconnect. Answers pass from your install through Tracking202's server to the app. That server records the tools called, argument names (not values), whether each call worked and a one-line description of each request, kept up to two years; it does not record what the tools return.
+- Hosted AI apps (claude.ai and others) add `https://mcp.prosper202.com/mcp` as a connector. You sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS) and choose read only (preselected), propose changes, or read and change. The approval makes an API key labelled `AI: <app> via mcp.prosper202.com` under My Account › Personal Settings › API keys; remove it there to disconnect. Answers pass from your install through Tracking202's server to the app. That server records the tools called, argument names (not values), whether each call worked and a one-line description of each request, kept up to two years; it does not record what the tools return.
 
 ## What an AI app can and cannot do
 
@@ -29,7 +29,7 @@ It is source-available under the Business Source License 1.1 (see LICENSE). The 
 
 ## Optional
 
-- [Prosper202 for AI assistants](https://prosper.tracking202.com/ai/): connecting Claude and ChatGPT
+- [Prosper202 for AI assistants](https://prosper202.com/ai/): connecting Claude and ChatGPT
 - [Conversion destinations](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/features/destinations.md): sending conversions to ad platforms server-side
 - [Multi-touch attribution](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/tutorials-and-guides/14-advanced-attribution-engine.md)
 - [License](https://raw.githubusercontent.com/tracking202/prosper202/master/LICENSE): Business Source License 1.1

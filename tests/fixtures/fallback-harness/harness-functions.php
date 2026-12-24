@@ -78,6 +78,12 @@ function p202NoStore(): void
 {
 }
 
+/** What it was asked, for the run's result: its answer is RefusalSetsNoClickCookieServedIntegrationTest's. */
+function p202ForgetClickCookiesIfRefused(int|string $clickId, int|string $campaignId, array $request): void
+{
+    $GLOBALS['p202HarnessForgot'][] = [$clickId, $request];
+}
+
 // dl.php and off.php put the link owner's privacy setting in force before
 // they store an address or set a cookie; nothing here does either.
 function p202ApplyOwnerPrivacy($ownerId): void

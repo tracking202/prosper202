@@ -64,6 +64,12 @@ final readonly class DatabaseTarget
         return $this;
     }
 
+    /** Only by a name that can mean no other machine: what any other resolves to is its owner's to change. */
+    public function isOnThisServer(): bool
+    {
+        return preg_match('/\A(?:(?:localhost|127(?:\.[0-9]{1,3}){3}|\[::1\])(?::[0-9]{1,5})?|::1)\z/i', $this->host) === 1;
+    }
+
     /** @param array<string, string> $values as p202_setup_config_values() reads them */
     public static function fromConfig(array $values): ?self
     {

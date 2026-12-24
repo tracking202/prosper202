@@ -60,11 +60,12 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Pacing', 'tracking202/overview/pacing.php', ['pacing.php']];
     }
-    // Late Sales is counts and money throughout, and Channel Mix spend and
-    // sales throughout, so both need campaign data.
+    // Late Sales and Untracked Sales are counts and money throughout, and
+    // Channel Mix spend and sales throughout, so all need campaign data.
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Late Sales', 'tracking202/overview/late-sales.php', ['late-sales.php']];
         $p202StripItems[] = ['Channel Mix', 'tracking202/overview/channel-mix.php', ['channel-mix.php']];
+        $p202StripItems[] = ['Untracked Sales', 'tracking202/overview/refused-sales.php', ['refused-sales.php']];
     }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';

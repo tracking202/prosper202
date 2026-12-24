@@ -208,6 +208,18 @@ final class ReportFilter
     }
 
     /**
+     * aff_campaign_id's campaigns, for a reader with no clicks to filter
+     * (RefusedSalesController); none given is an empty list.
+     *
+     * @param array<string, mixed> $params already through rejectUnknown()
+     * @return list<int>
+     */
+    public static function campaigns(array $params): array
+    {
+        return self::ids($params, 'aff_campaign_id')['ids'] ?? [];
+    }
+
+    /**
      * The one-call form: the WHERE terms and binds the window and the filters
      * in $params add, over the columns $columns maps (the dataengine's `de`
      * by default). $params must have been through rejectUnknown().

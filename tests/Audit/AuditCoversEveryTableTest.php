@@ -7,6 +7,7 @@ namespace Tests\Audit;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Audit\AuditContext;
 use Prosper202\Audit\AuditTables;
+use Tests\Support\CallArgs;
 use Tests\Support\SourceScan;
 
 /**
@@ -17,7 +18,7 @@ use Tests\Support\SourceScan;
 final class AuditCoversEveryTableTest extends TestCase
 {
     /** How many tables AuditTables leaves out, the log's own three included. Lower it when one is added to the log. */
-    private const NOT_AUDITED = 158;
+    private const NOT_AUDITED = 160;
 
     /** Files that open a connection of their own, and why the log need not see it. */
     private const OPENS_A_CONNECTION = [
@@ -230,7 +231,12 @@ final class AuditCoversEveryTableTest extends TestCase
 
         foreach (['createJob' => 'SyncController', 'stageWriteChange' => 'StagedChangesController'] as $method => $class) {
             $code = self::code(SourceScan::phpFiles()["api/v3/Controllers/$class.php"]);
-            self::assertMatchesRegularExpression('/\$this->audited\([^;]*?->' . $method . '\(/s', $code, $method);
+            $audited = array_filter(CallArgs::calls($code, ['audited']), static fn (array $call): bool => array_filter(
+                $call['args'],
+                static fn (array $argument): bool => str_contains(CallArgs::text($argument), '->store->' . $method . '(')
+            ) !== []);
+            self::assertCount(1, $audited, $method);
+            self::assertSame(1, substr_count($code, '->store->' . $method . '('), "$method() is called through audited() alone");
         }
         $index = self::code(SourceScan::phpFiles()['api/v3/index.php']);
         self::assertSame(2, substr_count($index, '->auditedBy($auditLine)'));

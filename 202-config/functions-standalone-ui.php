@@ -83,7 +83,7 @@ function info_top(array $options = []): void
 function info_bottom(): void
 {
 ?>
-			<p class="p202-standalone__foot">Prosper202 ClickServer &middot; <a href="https://support.tracking202.com/" target="_blank" rel="noopener">Help</a></p>
+			<p class="p202-standalone__foot">Prosper202 ClickServer &middot; <a href="https://support.prosper202.com/" target="_blank" rel="noopener">Help</a></p>
 		</div>
 	</main>
 </body>
@@ -185,7 +185,7 @@ function p202_standalone_partners(mixed $partners): string
 		$partners = [[
 			'title' => 'Visit Official Hosting Partners',
 			'description' => 'Get recommended hosting for Prosper202',
-			'url' => 'https://my.tracking202.com/hosting',
+			'url' => 'https://my.prosper202.com/hosting',
 			'thumb' => '',
 		]];
 	}

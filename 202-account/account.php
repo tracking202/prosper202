@@ -55,7 +55,7 @@ $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 // Account/key settings require the same permission that gates their UI; reject
 // forged requests from users who lack it (the password-change flow is excluded
 // because every user may change their own password).
-$personalSettingsPost = ['add_rest_api_key', 'remove_rest_api_key', 'replace_rest_api_key', 'stop_ai_watcher', 'update_account_currency', 'record_earlier_currency', 'campaign_currency_notice', 'update_clickserver_api_key', 'change_user_api_key', 'change_user_stats202_app_key', 'update_p202_customer_api_key', 'update_click_filter', 'add_click_filter_entry', 'remove_click_filter_entry', 'update_money_loss_alerts', 'send_test_money_loss_alert'];
+$personalSettingsPost = ['add_rest_api_key', 'remove_rest_api_key', 'replace_rest_api_key', 'stop_ai_watcher', 'update_account_currency', 'record_earlier_currency', 'campaign_currency_notice', 'change_user_api_key', 'change_user_stats202_app_key', 'update_p202_customer_api_key', 'update_click_filter', 'add_click_filter_entry', 'remove_click_filter_entry', 'update_money_loss_alerts', 'send_test_money_loss_alert'];
 $personalSettingsPost[] = 'update_consent_banner';
 $personalSettingsGet = ['customers_api_key', 'remove_user_stats202_app_key', 'remove_user_api_key', 'test_click_filter'];
 $wantsPersonalSettingsAction = false;
@@ -224,7 +224,7 @@ if (isset($_POST['stop_ai_watcher'])) {
 	p202_account_redirect('202-account/account.php#api-keys');
 }
 
-// The customer-dashboard hand-back: my.tracking202.com returns the person
+// The customer-dashboard hand-back: my.prosper202.com returns the person
 // here with their key base64'd in the query string. A GET must not change
 // state: the dashboard cannot carry our session token, so writing here let
 // any site <img src="...account.php?customers_api_key=..."> rewrite the
@@ -235,7 +235,7 @@ $pendingCustomerApiKey = null;
 if (!empty($_GET['customers_api_key'])) {
 	$decodedCustomerApiKey = base64_decode((string) $_GET['customers_api_key'], true);
 	if ($decodedCustomerApiKey === false || trim($decodedCustomerApiKey) === '') {
-		$keyErrors['p202_customer_api_key'] = 'That API key link was malformed. Copy your key from my.tracking202.com and paste it in the field below.';
+		$keyErrors['p202_customer_api_key'] = 'That API key link was malformed. Copy your key from my.prosper202.com and paste it in the field below.';
 	} else {
 		$pendingCustomerApiKey = trim($decodedCustomerApiKey);
 	}
@@ -324,7 +324,6 @@ $accountShownColumns = [
         \Prosper202\Identity\VisitorCookieLifetime::COLUMN,
     ],
     'retention' => array_keys(\Prosper202\Privacy\RetentionWindows::SHORTEST),
-    'clickserver_api_key' => ['clickserver_api_key'],
     'p202_customer_api_key' => ['p202_customer_api_key'],
 ];
 $accountShown = static function (string $form, array $row) use ($accountShownColumns): array {
@@ -379,7 +378,7 @@ $fastPostbackChoices = ['0' => 'After its conversion is recorded', '1' => 'At on
 $fastPostbackHelp = 'At once: a network\'s postback (pb.php, gpb.php) is checked, kept and answered, then recorded. A server that'
     . ' cannot work after an answer records it with the next cron run, about a minute later. Setup › Inbound Log shows any that failed.';
 $sameIpHelp = 'When a pixel names no click, credit your latest click from the visitor\'s IP address in the last 30'
-    . ' days. A guess: on iPhones (iCloud Private Relay) and mobile networks many visitors share an address. Never'
+    . ' days, on the same campaign when the pixel names one. A guess: on iPhones (iCloud Private Relay) and mobile networks many visitors share an address. Never'
     . ' for a visitor your privacy setting holds back. Conversions it finds read Same IP.';
 $clickIdParamsHelp = 'For a network that cannot send the SubID back. Pass it the ad click id instead (the gclid, say)'
     . ' and name here the postback parameter it returns it in, such as aff_sub3. When a postback\'s SubID is empty,'
@@ -1002,51 +1001,6 @@ $alertsPost = $canPersonal
     : ['errors' => [], 'form' => [], 'flashes' => []];
 $pageFlashes = array_merge($pageFlashes, $alertsPost['flashes']);
 
-if (!empty($_POST['update_clickserver_api_key']) && $_POST['update_clickserver_api_key'] == '1') {
-
-	// The ClickServers page's empty state posts here and asks to go back
-	// there; only that one page is accepted as a destination.
-	$clickserverReturn = ($_POST['return_to'] ?? '') === 'clickservers' ? '202-account/clickservers.php' : '202-account/account.php';
-	if (!AUTH::check_csrf_token()) {
-		p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
-		p202_account_redirect($clickserverReturn);
-	}
-
-    $user_row = array_merge(
-        $user_row,
-        $accountRequireShown('clickserver_api_key', (int) $_SESSION['user_id'], $clickserverReturn)
-    );
-	$mysql['clickserver_api_key'] = $db->real_escape_string($csKey = trim((string) $_POST['clickserver_api_key']));
-
-	if (!preg_match('/\*/', (string) $_POST['clickserver_api_key'])) {
-		if (($csKeyError = p202_check_clickserver_key($csKey)) !== null) {
-			$keyErrors['clickserver_api_key'] = $csKeyError;
-		}
-
-		if (!$keyErrors || $mysql['clickserver_api_key'] == '') {
-
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-			$mysql['clickserver_api_key'] = $db->real_escape_string($csKey);
-			$user_sql = "	UPDATE 	`202_users`
-								SET     		`clickserver_api_key`='" . $mysql['clickserver_api_key'] . "'
-								WHERE  	`user_id`='" . $mysql['user_id'] . "'";
-			$clickserverKeySaved = _mysqli_query($db, $user_sql);
-			if (!$clickserverKeySaved) {
-				p202_account_flash('bad', 'The ClickServer API key could not be saved; try again.');
-			} else {
-				if ($slack && $csKey != ($user_row['clickserver_api_key'] ?? '')) {
-					$slack->push('user_updated_clickserver_api_key', ['user' => $username]);
-				}
-				p202_account_flash('ok', 'You have updated your Prosper202 ClickServer API Key.');
-				p202_account_redirect($clickserverReturn);
-			}
-		} elseif ($clickserverReturn !== '202-account/account.php') {
-			p202_account_flash('bad', $keyErrors['clickserver_api_key']);
-			p202_account_redirect($clickserverReturn);
-		}
-	}
-}
-
 if (!empty($_POST['change_user_api_key']) && $_POST['change_user_api_key'] == '1') {
 
 	if (!AUTH::check_csrf_token()) {
@@ -1437,9 +1391,9 @@ $extraFlashes = $pageFlashes;
 $customerKeySaved = \Prosper202\Setup\SavedSecret::isSaved($user_row['p202_customer_api_key'] ?? null);
 $customerKeyHint = \Prosper202\Setup\SavedSecret::hint($user_row['p202_customer_api_key'] ?? null);
 if ($pendingCustomerApiKey !== null) {
-	$extraFlashes[] = ['kind' => 'info', 'text' => 'Your customer API key from my.tracking202.com is ready under Prosper202 customer API key below. Press Save this key to connect it to this account; nothing is saved until you do.'];
+	$extraFlashes[] = ['kind' => 'info', 'text' => 'Your customer API key from my.prosper202.com is ready under Prosper202 customer API key below. Press Save this key to connect it to this account; nothing is saved until you do.'];
 }
-foreach (['clickserver_api_key', 'user_api_key', 'user_stats202_app_key'] as $keyField) {
+foreach (['user_api_key', 'user_stats202_app_key'] as $keyField) {
 	if (isset($keyErrors[$keyField])) {
 		$extraFlashes[] = ['kind' => 'bad', 'text' => $keyErrors[$keyField]];
 	}
@@ -1752,7 +1706,9 @@ echo p202_account_render_flashes($extraFlashes);
                                         name="user_pref_visitor_cookie_days" id="user_pref_visitor_cookie_days"
                                         value="<?php echo $e($consentValue('user_pref_visitor_cookie_days')); ?>">
                                     <div class="form-text">
-                                        Starts again on each visit that may set it. 90 by default, at most 395 (13 months).
+                                        Starts again on each visit that may set it.
+                                        <?php echo \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS; ?> by default,
+                                        at most <?php echo \Prosper202\Identity\VisitorCookieLifetime::MAX_DAYS; ?> (13 months).
                                     </div>
                                     <?php echo p202_account_field_error($consentErrors, 'user_pref_visitor_cookie_days'); ?>
                                 </div>
@@ -2061,7 +2017,7 @@ echo p202_account_render_flashes($extraFlashes);
 						<?php echo p202_account_shown_field('p202_customer_api_key', $accountShown('p202_customer_api_key', $user_row)); ?>
 						<?php // The hand-back's key, from this request's own URL, carried to the token-checked save. ?>
 						<input type="hidden" name="p202_customer_api_key" value="<?php echo $e($pendingCustomerApiKey); ?>">
-						<p class="mb-2">Key from my.tracking202.com: <span data-saved-secret><?php echo $e(str_replace('Saved', 'Ready to save', \Prosper202\Setup\SavedSecret::hint($pendingCustomerApiKey))); ?></span></p>
+						<p class="mb-2">Key from my.prosper202.com: <span data-saved-secret><?php echo $e(str_replace('Saved', 'Ready to save', \Prosper202\Setup\SavedSecret::hint($pendingCustomerApiKey))); ?></span></p>
 						<button class="btn btn-primary" type="submit">Save this key</button>
 					</form>
 					<?php } ?>
@@ -2077,7 +2033,7 @@ echo p202_account_render_flashes($extraFlashes);
 							<button class="btn btn-outline-danger" type="submit" name="remove_p202_customer_api_key" value="1" formnovalidate>Remove key</button>
 							<?php } ?>
 						</div>
-						<div class="form-text">From your <a href="https://my.tracking202.com/api/customers/register" target="_blank" rel="noopener">Prosper202 customer dashboard</a>. It is checked with the dashboard before it is saved<?php echo $customerKeySaved ? '; leave the field empty to keep the saved key' : ''; ?>.</div>
+						<div class="form-text">From your <a href="https://my.prosper202.com/api/customers/register" target="_blank" rel="noopener">Prosper202 customer dashboard</a>. It is checked with the dashboard before it is saved<?php echo $customerKeySaved ? '; leave the field empty to keep the saved key' : ''; ?>.</div>
 						<?php echo p202_account_field_error($keyErrors, 'p202_customer_api_key'); ?>
 					</form>
 				</div>

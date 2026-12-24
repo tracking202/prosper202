@@ -35,8 +35,14 @@ if (p202IsSpeculativeRequest()) {
 }
 
 
+// A request that refuses is taken for no click but one its link names (?pci=)
+// or a refused one its cookies name (below): none by the address.
+$offRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
+if ($offRefused && !isset($_GET['pci'])) {
+    $pci = '';
+}
 // The visitor's click by its subid cookie, read exactly (ClickId).
-$offSubidCookie = getCookie202('tracking202subid');
+$offSubidCookie = $offRefused ? null : getCookie202('tracking202subid');
 $click_id = $offSubidCookie === null ? '' : (string) (\Prosper202\Click\ClickId::parse($offSubidCookie) ?? '');
 
 $usedCachedRedirect = false;
@@ -69,6 +75,7 @@ if ($usedCachedRedirect == true) {
 
             // Counted where an operator looks: the visitor goes on, the click is lost.
             \Prosper202\Click\UnsavedClickRedirects::record(ROOT_PATH, 'off.php');
+            p202ForgetClickCookiesIfRefused(0, 0, $_GET);
             p202NoStore();
             header('location: ' . $new_url);
             die();
@@ -92,13 +99,24 @@ if ($offOfferId !== null) {
     }
 }
 
+if ($offRefused && $pci === '' && $offOffer !== null) {
+    $offRefusedClick = \Prosper202\Click\RefusedVisitClick::find(
+        new \Prosper202\Database\Connection($db),
+        $_COOKIE,
+        (int) $offOffer['user_id']
+    );
+    $pci = (string) ($offRefusedClick['public_id'] ?? '');
+    $click_id = (string) ($offRefusedClick['click_id'] ?? '');
+}
+
 // Nothing named the click: the visitor's last click by address. Only then —
 // a click the request names (?pci=, or the pci cookie) is the one below
 // resolves; this guess replaced it whenever the subid cookie was missing,
 // which is every visitor the privacy setting holds back (no cookies), and
 // their stored address is masked, so the guess was another visitor's click
 // in the same /24, or none.
-if ($offSubidCookie === null && $pci === '' && $offOffer !== null) {
+$offGuessed = false;
+if (!$offRefused && $offSubidCookie === null && $pci === '' && $offOffer !== null) {
     $mysql['user_id'] = $db->real_escape_string((string) $offOffer['user_id']);
     // The lookup is among the offer's account's clicks, stored under its
     // setting (p202ApplyOwnerPrivacy()).
@@ -113,6 +131,7 @@ if ($offSubidCookie === null && $pci === '' && $offOffer !== null) {
         $daysago,
         p202AddressMasked()
     ) : null) ?? [];
+    $offGuessed = $click_row1 !== [];
     $mysql['click_id'] = $db->real_escape_string((string)($click_row1['click_id'] ?? ''));
     $click_id = $mysql['click_id'];
     $mysql['ppc_account_id'] = $db->real_escape_string((string)($click_row1['ppc_account_id'] ?? ''));
@@ -158,6 +177,8 @@ if ($offPciId === null) {
         $click_id,
         (int) $aff_campaign_row['user_id']
     );
+    // A click taken by the address answers for no visitor's refusal.
+    p202ForgetClickCookiesIfRefused($click_id === '' || $offGuessed ? 0 : $click_id, $aff_campaign_row['aff_campaign_id'], $_GET);
     $urlvars = getPrePopVars($urlvarslist);
     if (isset($urlvars)) {
         $redirect_site_url = setPrePopVars($urlvars, $redirect_site_url, false);
@@ -277,6 +298,7 @@ if (!$info_row || !isset($info_row['click_id'])) {
             $urlvars = getPrePopVars($urlvarslist);
             // No click is recorded: the install token expands empty (plan §5.1).
             $new_url = setPrePopVars($urlvars, str_ireplace('[[p202_install_token]]', '', str_replace(['[[subid]]', '[[t202ref]]'], 'p202', $getUrl)), false);
+            p202ForgetClickCookiesIfRefused(0, 0, $_GET);
             p202NoStore();
             header('location: ' . $new_url);
             die();
@@ -396,8 +418,11 @@ $mysql['click_time'] = $db->real_escape_string((string)$click_time);
 // fresh install. Aggregation is handled by the DataEngine setDirtyHour() call below,
 // so the dead write is simply dropped.
 
-// set the cookie
-setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+// set the cookie; none of a click taken by the address and refused since,
+// another visitor's answer: this one keeps their own
+if (!$offGuessed || !p202VisitorRefused($mysql['click_id'], $_GET)) {
+    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+}
 // NOW LETS REDIRECT
 $urlvars = getPrePopVars($urlvarslist);
 

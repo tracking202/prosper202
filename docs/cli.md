@@ -882,7 +882,8 @@ such as a gclid, that a click carries), `cookie` (a tracking cookie did),
 latest click in 30 days of the visitor whose `p202vid` cookie came with the
 pixel: inferred), `same_ip` (nothing named a click, so the latest
 click from the visitor's address: a guess) or `unknown` (recorded before
-1.9.79). `conversions` leaves out reversals, `counted` is how many count
+1.9.79). A pixel that names a campaign is credited by the last two only with a
+click of that campaign. `conversions` leaves out reversals, `counted` is how many count
 toward their click's value and `income` what those add up to. The window is
 the conversions' time (`--period`, `--time-from`, `--time-to`). The table ends
 with every method's totals over the campaigns it lists; `--json` is
@@ -915,6 +916,26 @@ start at `off`, later ones at `token`. `rotate` replaces the token (the
 default) or the signing secret; the old one keeps working for
 `--grace-hours` (0 stops it at once). `conversion simulate` sends the token
 with its postback, or signs it when the account accepts only signed ones.
+
+### Saved postbacks: one per network
+
+```bash
+p202 conversion saved-postback create --name "MaxBounty"
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}' --amount '{payout}'
+p202 conversion saved-postback rotate 3 --grace-hours 0
+p202 conversion saved-postback apply-mode --dry-run
+```
+
+A saved postback has an id its URLs carry (`p202_postback`) and its own mode,
+token and signing secret, so one network's can be required, replaced or
+stopped without touching the others. A request naming one is checked against
+that one alone, and a deleted or unknown id is refused. Without `--mode` a new
+one takes the account's mode; `--mode account` makes one take it again.
+`apply-mode` puts the account's mode on every one not set individually and
+lists the ones it leaves alone; name those with `--override-ids` to change
+them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
+`conversion inbound-log --postback-id 3` lists the requests that named it. See
+the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
 ### Inbound log: postbacks, pixels and payment notifications received
 
@@ -2069,7 +2090,7 @@ request. A free-text flag given `""` clears it.
 | `--user-daily-email` | `never`, `00`-`23`; no effect since 1.9.79, when Tracking202 switched the hosted daily email report off. Still accepted and stored, so existing scripts run |
 | `--user-account-currency` | 3-letter code; re-prices every campaign's payout into it |
 | `--user-keyword-searched-or-bidded`, `--user-pref-referer-data`, `--user-pref-dynamic-bid`, `--user-pref-privacy`, `--user-pref-cloak-referer`, `--user-pref-ad-settings` | Personal settings' choices |
-| `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address (a guess, `same_ip`); `0`: none. New accounts start at `0` |
+| `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address, on the pixel's campaign when it names one (a guess, `same_ip`); `0`: none. New accounts start at `0` |
 | `--user-pref-click-id-params` | The postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`): read when a global postback's SubID is empty or unfilled, and matched among your clicks (`ad_click_id`). `""` for none |
 | `--user-pref-time-predefined`, `--user-pref-limit`, `--user-cpc-or-cpv`, `--chart-time-range` | report and chart defaults |
 | `--user-slack-incoming-webhook`, `--ipqs-api-key`, `--cb-key`, `--zaxaa-api-signature`, `--jvzoo-ipn-secret-key` | Integrations (a value here stays in shell history) |
@@ -2233,7 +2254,7 @@ p202 system isp-lookup enable       # refused while GeoIP2-ISP.mmdb / GeoIPISP.d
 p202 system isp-lookup disable
 
 p202 system licence show                          # licensed or not, until when, and what to do
-p202 system licence renew                         # ask my.tracking202.com for the licence now
+p202 system licence renew                         # ask my.prosper202.com for the licence now
 p202 system licence install --file licence.json   # for a server that cannot reach it; - reads stdin
 
 p202 system autocron show           # on/off, and when a cron job or AutoCron last ran the cron

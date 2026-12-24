@@ -134,9 +134,9 @@ grep -q 'create_user' /var/cpanel/fake/calls && ! grep 'create_user' /var/cpanel
 echo "== the customer's side"
 SITE=/home/whmshop/public_html
 CODE=$(sed -n 's/.*claim it at .*#code=\(p202own_[A-Za-z0-9_-]*\).*/\1/p' /mnt/out)
-openssl req -x509 -newkey rsa:2048 -nodes -keyout /mnt/tls.key -out /mnt/tls.pem -days 1 -subj /CN=my.tracking202.com \
-    -addext subjectAltName=DNS:my.tracking202.com 2> /dev/null || stop "no certificate for the licence stand-in"
-echo '127.0.0.1 localhost my.tracking202.com' > /etc/hosts
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /mnt/tls.key -out /mnt/tls.pem -days 1 -subj /CN=my.prosper202.com \
+    -addext subjectAltName=DNS:my.prosper202.com 2> /dev/null || stop "no certificate for the licence stand-in"
+echo '127.0.0.1 localhost my.prosper202.com' > /etc/hosts
 mkdir /mnt/ini && echo 'curl.cainfo=/mnt/tls.pem' > /mnt/ini/pass.ini
 python3 - <<'PY' & PIDS+=($!)
 import http.server, ssl

@@ -274,13 +274,15 @@ try {
     // exchanging a one-time approval for the connection's key, so it has no
     // key to present yet: the code and its verifier are the credential.
     // POST /connect/revoke (after authentication, below) is a connection's
-    // key removing itself. Neither write previews or proposes, so ?dry_run
-    // and ?staged are refused rather than ignored (CLAUDE.md #14).
+    // key removing itself, and POST /connect/licence-proof (there too) this
+    // install confirming its ClickServer API key for a connection. None
+    // previews or proposes, so ?dry_run and ?staged are refused rather than
+    // ignored (CLAUDE.md #14).
     if ($path === '/connect' && $method === 'GET') {
         Bootstrap::jsonResponse(['data' => ['connect' => 1]]);
         exit;
     }
-    if ($path === '/connect/token' || $path === '/connect/revoke') {
+    if ($path === '/connect/token' || $path === '/connect/revoke' || $path === '/connect/licence-proof') {
         $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
         if ($withheld !== null) {
             Bootstrap::errorResponse(
@@ -399,6 +401,22 @@ try {
         exit;
     }
 
+    // Any connection's key asks, whatever its scope: LicenceProof answers
+    // for what that key may do.
+    if ($path === '/connect/licence-proof' && $method === 'POST') {
+        if ($signedInBySession) {
+            Bootstrap::errorResponse('This request is signed in by its session. Send the connection\'s key in the Authorization header.', 400);
+            exit;
+        }
+        [$connectStatus, $connectBody] = (new \Api\V3\Controllers\ConnectController($db, ServerStateStore::forInstall($db)))->licenceProof(
+            $auth,
+            Auth::bearerKey($headers),
+            $_SERVER,
+            $payload
+        );
+        Bootstrap::jsonResponse($connectBody, $connectStatus);
+        exit;
+    }
     // Built by the first route that uses it: building it reads the install's
     // id from the database, which a route that keeps no API state need not.
     $stateStoreBuilt = null;
@@ -444,17 +462,17 @@ try {
     }
 
     // The Go CLI is free, but it needs an active free ClickServer licence:
-    // this install's ClickServer key must be one my.tracking202.com answers as
+    // this install's ClickServer key must be one my.prosper202.com answers as
     // valid (no paid subscription; the web sign-in asks the same question).
     // /capabilities, the API root and three diagnostic reads stay open, so the
-    // CLI can explain the refusal (isCliGateExempt). When my.tracking202.com
+    // CLI can explain the refusal (isCliGateExempt). When my.prosper202.com
     // can't be reached, a valid answer within the grace period still counts
     // (see CapabilitiesController::cliAccess). The PHP bin/p202 CLI is not
     // gated.
     // The check keys on the User-Agent the Go CLI sends — a licensing prompt,
     // not an access control (see isGoCliUserAgent) — and runs after the rate
     // limiter above, so a burst that is refused there never reaches
-    // my.tracking202.com on a cold cache.
+    // my.prosper202.com on a cold cache.
     $licenceGate = new \Api\V3\Controllers\CapabilitiesController($db, $userId);
     if (\Api\V3\Controllers\CapabilitiesController::isGoCliUserAgent((string)($_SERVER['HTTP_USER_AGENT'] ?? ''))
         && !\Api\V3\Controllers\CapabilitiesController::isCliGateExempt($method, $path)
@@ -680,6 +698,25 @@ try {
             $r->put('', fn() => $crud($cls)->update($payload));
             $r->post('/rotate', fn() => $crud($cls)->withCredentials($idempotent('conversions/postback-auth/rotate', $payload,
                 fn() => $cls::withoutCredentials($crud($cls)->rotate($payload)))));
+        }, [static function () use ($auth, $db): void {
+            $auth->requireScope('conversions:write');
+            $auth->requirePermission($db, 'access_to_api_integrations');
+        }]);
+        // Saved postbacks: the same access, reads included, for the same reason.
+        // apply-mode previews with ?dry_run=1; none is stageable (a create and a
+        // rotation answer with credentials, which no stored change may hold).
+        $router->group('/conversions/postbacks', function (Router $r) use ($crud, $idempotent, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\SavedPostbacksController::class;
+            $r->get('', fn() => $crud($cls)->list());
+            $r->post('', fn() => ['_status' => 201] + $crud($cls)->withCredentials($idempotent('conversions/postbacks', $payload,
+                fn() => $cls::withoutCredentials($crud($cls)->create($payload)))));
+            $r->post('/apply-mode', fn() => $crud($cls)->applyMode($payload, writeDryRunRequested($queryParams)));
+            $r->get('/{id}', fn($ctx) => $crud($cls)->get(PathId::of($ctx)));
+            $r->put('/{id}', fn($ctx) => $crud($cls)->update(PathId::of($ctx), $payload));
+            $r->delete('/{id}', fn($ctx) => tap($crud($cls), fn($c) => $c->delete(PathId::of($ctx))));
+            $r->get('/{id}/readiness', fn($ctx) => $crud($cls)->readiness(PathId::of($ctx)));
+            $r->post('/{id}/rotate', fn($ctx) => $crud($cls)->withCredentials($idempotent('conversions/postbacks/' . PathId::of($ctx) . '/rotate', $payload,
+                fn() => $cls::withoutCredentials($crud($cls)->rotate(PathId::of($ctx), $payload)))));
         }, [static function () use ($auth, $db): void {
             $auth->requireScope('conversions:write');
             $auth->requirePermission($db, 'access_to_api_integrations');
@@ -1078,6 +1115,13 @@ try {
         $router->get('/reports/channel-mix', function () use ($crud, $queryParams, $auth, $db) {
             $auth->requirePermission($db, 'access_to_campaign_data');
             return $crud(\Api\V3\Controllers\ChannelMixController::class)->channelMix($queryParams);
+        });
+        // Sales of visitors who refused tracking, counted by day and campaign
+        // with no visitor kept: counts and money throughout, so asked for and
+        // not masked, as Overview › Untracked Sales is.
+        $router->get('/reports/refused-sales', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\RefusedSalesController::class)->refusedSales($queryParams);
         });
         // Retention and lifetime value by first-payment month, per cohort or
         // traffic source: counts and money, no customer's details, so it is
@@ -2269,14 +2313,14 @@ try {
                 'ppc_accounts'  => '/ppc-accounts',
                 'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
-                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
+                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /conversions/postbacks[/{id}[/readiness|/rotate]|/apply-mode], /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
-                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
+                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|refused-sales|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]|journal[/export|/{id}]}',
                 'privacy'       => '/privacy/{requests|export|delete}',
                 'referral'      => '/referral/{settings|key[/rotate]|ledger[/verify]|clicks/{click}|claims[/{id}]|receipts|resolve/{referrer}|register|registry[/{referrer}]}',
@@ -2323,6 +2367,7 @@ try {
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/extensions/{key}', fn($ctx) => $extensions()->uninstallPreview((string) $ctx['key']));
         $previewRouter->delete('/maxx/experiments/{key}', fn($ctx) => $crud(\Api\V3\Controllers\MaxxController::class)->deleteExperiment((string) $ctx['key'], [], true));
+        $previewRouter->delete('/conversions/postbacks/{id}', fn($ctx) => $crud(\Api\V3\Controllers\SavedPostbacksController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/conversions/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ConversionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}/rules/{ruleId}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deleteRulePreview(PathId::of($ctx), PathId::of($ctx, 'ruleId')));
@@ -2448,6 +2493,7 @@ try {
         $r->post('/subids', $writePreview);
         $r->post('/subids/delete', $writePreview);
         $r->post('/subids/reset', $writePreview);
+        $r->post('/postbacks/apply-mode', $writePreview);
         $r->post('/uploads', $writePreview);
         $r->post('/uploads/{id}/undo', $writePreview);
     });

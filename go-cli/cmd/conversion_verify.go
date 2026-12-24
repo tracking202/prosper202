@@ -317,7 +317,7 @@ func malformedRecord(kind, id string, err error) error {
 }
 
 func subidHint(err error, offers trackerOffers) string {
-	page := "https://prosper.tracking202.com/documentation/tools-and-resources/common-network-subid-parameters"
+	page := "https://prosper202.com/documentation/tools-and-resources/common-network-subid-parameters"
 	var se *subidError
 	if !errors.As(err, &se) {
 		return "Open `p202 tracker get <id>` and confirm the landing page/redirect is configured."

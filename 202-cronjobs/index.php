@@ -688,7 +688,7 @@ function RefreshGeoIpDatabase(): void
 }
 
 /**
- * Asks for this install's signed licence when one is due: my.tracking202.com,
+ * Asks for this install's signed licence when one is due: my.prosper202.com,
  * or the service of the partner company that hosts the install
  * (Prosper202\License\Entitlement\Renewal). A failure leaves the held one as
  * it is and is shown on Account › Licence. Nothing is read or asked by a

@@ -13,7 +13,7 @@ namespace Prosper202\Identity;
 final class VisitorCookieLifetime
 {
     public const COLUMN = 'user_pref_visitor_cookie_days';
-    public const DEFAULT_DAYS = 90;
+    public const DEFAULT_DAYS = 180;
     /** 13 months. */
     public const MAX_DAYS = 395;
 

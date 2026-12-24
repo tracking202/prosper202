@@ -102,6 +102,9 @@ zip**, not a `git clone` — the release already bundles all PHP dependencies
 3. Browse to your site. The setup wizard runs automatically and walks you through
    every step — it checks requirements, **creates the database for you**, validates
    your API key, and creates your admin account. No config file editing, no terminal.
+   If your database is on another server or has no password, it also asks for a code
+   from `202-set-up-code.php`, a small file it makes beside `202-config-sample.php`,
+   to check that the server is yours.
 
 > Maintainers build this zip with `build/scripts/package-release.sh` (see
 > [Building a release](#building-a-release)).
@@ -199,7 +202,7 @@ Because anyone can deploy this compose file as-is, it ships with no known creden
 - MySQL and memcached are not published on any host port — they are reachable only from the other containers.
 - phpMyAdmin does not start by default. It requires the `debug` profile and binds to `127.0.0.1` only, so it is never reachable from another machine.
 - The web container denies all dotfile requests (keeping `/.well-known/` for ACME), so `.env` and `.git` in the bind-mounted document root are not servable over port 8000.
-- The application itself is published on port 8000 with **no account until you finish the install wizard** — anyone who can reach the port before you do can claim the install. Complete the wizard immediately after `docker compose up`, especially on a machine with a public address.
+- The application itself is published on port 8000 with **no account until you open the link in the web container's log** and finish the install. Nobody without that link, or the database password, can create the account.
 
 This stack is a development configuration (PHP `display_errors` is on). For production click servers, use the Manual Installation below with the tuned Nginx or Apache configs.
 
@@ -421,7 +424,7 @@ pages say the same above their button. From 1.9.55, the 1-click page replaces
 the files and then sends you to the upgrade page for the database step, which
 checks the database server's version before it changes anything.
 The 1-click upgrade installs only a release signed by Tracking202: it downloads
-over HTTPS from my.tracking202.com, checks the zip's signature before writing
+over HTTPS from my.prosper202.com, checks the zip's signature before writing
 anything, and refuses a download that does not verify, saying why. It needs
 PHP's sodium extension.
 
@@ -430,7 +433,7 @@ conversions takes one to two minutes). The upgrade keeps running on the server:
 wait a few minutes and reload the page, which sends you to sign in once it has
 finished. What changed in each release is in [`changelogs.txt`](changelogs.txt);
 the step-by-step guide is
-[Upgrading Prosper202](https://prosper.tracking202.com/documentation/tutorials-and-guides/upgrading).
+[Upgrading Prosper202](https://prosper202.com/documentation/tutorials-and-guides/upgrading).
 
 ## API v3
 
@@ -475,7 +478,7 @@ bin/p202 rotator:create --name "My Rotator"
 
 A single static binary for humans and AI agents. Every command has a table
 view for people and `--json` / `--csv` / `--ndjson` for scripts. Command
-reference: [p202 CLI reference](https://prosper.tracking202.com/documentation/cli/); guide: [Go CLI (p202)](documentation/cli/10-go-cli.md).
+reference: [p202 CLI reference](https://prosper202.com/documentation/cli/); guide: [Go CLI (p202)](documentation/cli/10-go-cli.md).
 
 <img src="documentation/images/readme/cli-report-summary.png" alt="Terminal running p202 report summary --period last30 --table: clicks, leads, cost, income, net, EPC and ROI for the last 30 days" width="640">
 
@@ -608,7 +611,7 @@ Your AI app works on your own install. The clicks, conversions and customer reco
 - **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person applies it with `p202 change apply`, which re-runs the write under that person's own key; a propose-only key cannot make the writes it proposes.
 - **Keys limited to the job:** an API key can be held to reading, proposing or writing, per area, and cannot make a broader key. A hosted connection never gets users, system settings or sync, and reads customer records only when you tick "Also read my customers' records" ([scopes](documentation/api/00-api-integrations.md#api-key-scopes)).
 - **Spend limits for AI agents:** Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign caps, step limits on budgets and bids, approval rules and a kill switch, with a log of every decision ([AI agent limits](documentation/api/32-agent-guard.md)).
-- **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.tracking202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).
+- **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.prosper202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).
 
 **On your computer**, `p202 mcp` serves the Go CLI's commands as MCP tools over stdin/stdout. Tools carry read/write hints, but approval prompts depend on the app's settings. Without `--read-only` or `--staged`, a write can run as soon as the app calls its tool; do not enable automatic approval for destructive tools:
 
@@ -627,9 +630,9 @@ p202 mcp install --client claude-code --access read-only  # reads only
 
 It also takes `--client cursor` and `--client codex`, and `--access full` for reads and writes.
 
-**Hosted AI apps** (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
+**Hosted AI apps** (claude.ai and others) add `https://mcp.prosper202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.prosper202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
 
-Overview: [Prosper202 for AI assistants](https://prosper.tracking202.com/ai/); command reference: [p202 mcp](https://prosper.tracking202.com/documentation/cli/mcp); tools, limits and what the hosted connector records: [MCP Server](documentation/cli/10-go-cli.md#mcp-server-ai-assistants).
+Overview: [Prosper202 for AI assistants](https://prosper202.com/ai/); command reference: [p202 mcp](https://prosper202.com/documentation/cli/mcp); tools, limits and what the hosted connector records: [MCP Server](documentation/cli/10-go-cli.md#mcp-server-ai-assistants).
 
 ## Development Setup
 
@@ -704,10 +707,10 @@ process — versioning, tagging, CI, local builds, and troubleshooting — see
 
 ## Documentation and support
 
-- Website: [prosper.tracking202.com](https://prosper.tracking202.com/)
-- User, API and CLI guides: [Documentation](https://prosper.tracking202.com/documentation/) ([introduction](https://prosper.tracking202.com/documentation/introduction)); source in [`documentation/`](documentation/)
+- Website: [prosper202.com](https://prosper202.com/)
+- User, API and CLI guides: [Documentation](https://prosper202.com/documentation/) ([introduction](https://prosper202.com/documentation/introduction)); source in [`documentation/`](documentation/)
 - API reference: [`docs/openapi.yaml`](docs/openapi.yaml); CLI references: [`docs/cli.md`](docs/cli.md), [`docs/cli-agent.md`](docs/cli-agent.md)
-- Help and paid support plans: [Help and Support](https://prosper.tracking202.com/documentation/tutorials-and-guides/help-and-support)
+- Help and paid support plans: [Help and Support](https://prosper202.com/documentation/tutorials-and-guides/help-and-support)
 - Security vulnerabilities: report them privately, as [SECURITY.md](SECURITY.md) says, not in a public issue
 
 ## License

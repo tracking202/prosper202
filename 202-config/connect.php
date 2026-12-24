@@ -56,8 +56,7 @@ if ($_is_ajax) {
 
 // withWritableSession() is in session-settings.php, required above.
 
-DEFINE('TRACKING202_RSS_URL', 'http://rss.tracking202.com');
-DEFINE('TRACKING202_ADS_URL', 'https://ads.tracking202.com');
+DEFINE('TRACKING202_ADS_URL', 'https://ads.prosper202.com');
 
 // The portal: product analytics (POST <MESSAGING_API_URL>/track, contract in
 // 202-config/Messaging/CENTRAL-API.md) and the chat pass the chat box takes to
@@ -66,16 +65,16 @@ DEFINE('TRACKING202_ADS_URL', 'https://ads.tracking202.com');
 // local stub without editing tracked config, e.g.
 // CHAT_PASS_URL=http://127.0.0.1:8787/api/v3/chat/pass (http only on loopback).
 if (!defined('MESSAGING_API_URL')) {
-    DEFINE('MESSAGING_API_URL', getenv('MESSAGING_API_URL') ?: 'https://my.tracking202.com/api/v3/messaging');
+    DEFINE('MESSAGING_API_URL', getenv('MESSAGING_API_URL') ?: 'https://my.prosper202.com/api/v3/messaging');
 }
 if (!defined('CHAT_PASS_URL')) {
-    DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.tracking202.com/api/v3/chat/pass');
+    DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.prosper202.com/api/v3/chat/pass');
 }
 // The shared benchmarks service (Prosper202\Benchmarks\BenchmarksClient), with
 // the same environment override, e.g.
 // BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks (http only on loopback).
 if (!defined('BENCHMARKS_API_URL')) {
-    DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.tracking202.com/api/v3/benchmarks');
+    DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.prosper202.com/api/v3/benchmarks');
 }
 if (!defined('MESSAGING_SYNC_THROTTLE')) {
     DEFINE('MESSAGING_SYNC_THROTTLE', (int) (getenv('MESSAGING_SYNC_THROTTLE') ?: 20)); // seconds between per-user analytics deliveries
@@ -386,7 +385,7 @@ try {
 				<li>Are you sure that the database server is running?</li>
 			</ul>
 			</small> 
-			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help you can always visit the <a href='http://support.tracking202.com'>Prosper202 Support Center</a>.</small></p>
+			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help you can always visit the <a href='https://support.prosper202.com'>Prosper202 Support Center</a>.</small></p>
 		");
 }
 
@@ -461,9 +460,13 @@ if ($skip_upgrade == false) {
         // and reading a segment it does not have printed a warning ahead of
         // the reason below.
         if ((upgrade_needed() == true) and ((($navigation[1] ?? '') != '202-config') and (($navigation[2] ?? '') != 'upgrade.php'))) {
-            p202_cli_fail('the database needs an upgrade: its schema is version ' . PROSPER202::prosper202_version()
-                . ' and this code is version ' . PROSPER202::php_version()
-                . '. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
+            $stored_version = (string) PROSPER202::prosper202_version();
+            $code_version = (string) PROSPER202::php_version();
+            p202_cli_fail(($stored_version === $code_version
+                ? \Prosper202\Database\SchemaVersion::unfinished($code_version)
+                : 'the database needs an upgrade: its schema is version ' . $stored_version
+                    . ' and this code is version ' . $code_version . '.')
+                . ' Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
             header('location: ' . get_absolute_url() . '202-config/upgrade.php');
             die();
         }

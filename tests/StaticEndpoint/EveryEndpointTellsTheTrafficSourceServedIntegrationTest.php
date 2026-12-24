@@ -117,7 +117,12 @@ final class EveryEndpointTellsTheTrafficSourceServedIntegrationTest extends Test
     {
         self::click(self::PPC);
         self::send($endpoint, '&p202_consent=0');
-        self::assertSame([1, ['withheld']], [self::kept()[0], array_column(self::kept()[1], 0)], 'refused by the request');
+        // px.php names its click by cookie alone, and a refusing visitor's cookie credits none (RefusedSales).
+        self::assertSame(
+            $endpoint === 'px' ? [0, []] : [1, ['withheld']],
+            [self::kept()[0], array_column(self::kept()[1], 0)],
+            'refused by the request'
+        );
 
         self::click(self::PPC);
         self::q('INSERT INTO 202_click_consent_refusals SET click_id = ' . self::CLICK . ', refused_at = ' . time());

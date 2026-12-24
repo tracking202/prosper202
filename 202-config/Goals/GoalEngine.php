@@ -479,7 +479,7 @@ final class GoalEngine
             // its refusal back with it: the click's refusal is stored on its own.
             $refusing = array_filter($events, static fn (GoalEvent $event): bool => $event->consentWithheld);
             if ($refusing !== [] && $subject->clickId !== null) {
-                ConsentRefusal::recordAfterFailure($this->conn, $subject->clickId, $userId, $this->now());
+                ConsentRefusal::recordOnItsOwn($this->conn, $subject->clickId, $userId, $this->now());
             }
             throw $failure;
         }
@@ -519,6 +519,8 @@ final class GoalEngine
             || !$done['subject'] instanceof GoalSubject || $done['subject']->type !== GoalSubject::PURLINK) {
             throw new \LogicException('A committed PurLink ingest result is required');
         }
+        // The event routed its click to the offer, whatever goal it reached.
+        $done['post']['clicks'][(int) $done['subject']->clickId] = true;
         $result = $done['result'];
         $result['outcomes'] = $done['post']['notices'];
         $result['notifications'] = $this->afterCommit($userId, $done['subject'], $done['post']);
@@ -1223,6 +1225,16 @@ final class GoalEngine
             }
         }
 
+        // A refund reported before its sale is taken off it now that every
+        // goal the sale reached has its row.
+        if ($subject->clickId !== null) {
+            foreach ($writtenAll as [, $written]) {
+                if ($written['conversion_new'] && $written['payable'] && $written['transaction_id'] !== null) {
+                    $this->conversions->settleEarlyRefundsInTransaction($userId, $subject->clickId, $written['transaction_id']);
+                }
+            }
+        }
+
         // Run after the retirements, so the outbox sees what onReplaced()
         // just recorded and does not record it twice. What a network may
         // have heard for a new row (plan §5.7 (2)): every other row of its
@@ -1477,6 +1489,32 @@ final class GoalEngine
             'payable' => $payable, 'units' => $amountUnits, 'source' => $source, 'note' => $note,
             'notify' => $notify, 'install' => $isInstallGoal, 'name' => $meta['name'], 'too_fast' => $tooFast,
         ];
+    }
+
+    /**
+     * What $event would be paid as the only event of a new click on the
+     * campaign: the units of each payable outcome it reaches on its own.
+     * Stores nothing. For an event whose click may not be looked for
+     * (Prosper202\Conversion\RefusedSales): a goal that needs an earlier
+     * event, or more than one, is not reached.
+     *
+     * @return array{outcomes: int, paid: list<int>}
+     */
+    public function paidByItself(int $userId, int $campaignId, GoalEvent $event): array
+    {
+        // The id is only ever compared: nothing of a click is read.
+        $subject = new GoalSubject(GoalSubject::CLICK, 1, $event->occurredAt, null, campaignId: $campaignId);
+        $terms = $this->goals->campaignTerms($campaignId, $userId);
+        $outcomes = GoalEvaluator::evaluateAll($this->goals->specsForCampaign($userId, $campaignId), $subject, [$event])->outcomes;
+        $paid = [];
+        foreach ($outcomes as $outcome) {
+            $value = $this->valuation($userId, $subject, $outcome, $terms[$outcome->goalId] ?? null, $event);
+            if ($value['payable']) {
+                $paid[] = (int) $value['units'];
+            }
+        }
+
+        return ['outcomes' => count($outcomes), 'paid' => $paid];
     }
 
     private static function dedupeKeyFor(Outcome $o, bool $isInstallGoal, GoalSubject $subject): string

@@ -17,7 +17,7 @@ class CapabilitiesController
 {
     /**
      * Verdicts already reached in this request, per key, so /capabilities
-     * asks my.tracking202.com at most once per key on a cold cache. Holds
+     * asks my.prosper202.com at most once per key on a cold cache. Holds
      * null for "no confirmed answer" too.
      *
      * @var array<string, bool|null>
@@ -29,11 +29,11 @@ class CapabilitiesController
 
     /** The refusal a gate gives when ClickServer gave no answer and the grace period does not cover the key. */
     public const LICENCE_UNCONFIRMED_MESSAGE = 'This install\'s licence could not be checked with Tracking202. '
-        . 'Make sure this server can reach my.tracking202.com over HTTPS; the CLI and AI assistants work again once it can. '
+        . 'Make sure this server can reach my.prosper202.com over HTTPS; the CLI and AI assistants work again once it can. '
         . 'For help, contact support@tracking202.com or the support chat.';
 
     /** Where a customer gets or reactivates the free licence, the newsletter included. */
-    public const LICENCE_SUPPORT_URL = 'https://my.tracking202.com/api/customers/subscriptions/support';
+    public const LICENCE_SUPPORT_URL = 'https://my.prosper202.com/api/customers/subscriptions/support';
 
     /**
      * The refusal when Tracking202 does not accept the install's ClickServer
@@ -239,6 +239,11 @@ class CapabilitiesController
                     // (`p202 report channel-mix`, the connector's
                     // report_channel_mix).
                     'report_channel_mix' => true,
+                    // GET /reports/refused-sales: the sales of visitors who
+                    // refused tracking, counted by day and campaign with no
+                    // visitor kept (`p202 report refused-sales`, the
+                    // connector's report_refused_sales).
+                    'report_refused_sales' => true,
                     // GET /reports/pacing: this month's spend forecast and
                     // the daily budget that lands it on budget or target
                     // (`p202 report pacing`, the connector's report_pacing).
@@ -532,7 +537,7 @@ class CapabilitiesController
     /**
      * Whether the Go CLI (and an AI assistant's connection, AiConnect) may
      * run against this install: the ClickServer key is an active free
-     * ClickServer licence, i.e. my.tracking202.com answers it "Key valid".
+     * ClickServer licence, i.e. my.prosper202.com answers it "Key valid".
      * A paid subscription is not needed: "valid, not paid" is allowed. The
      * service refuses a key it does not know, and one whose account needs
      * the CPM* newsletter and has none (its 404 with code 403); both are
@@ -542,7 +547,7 @@ class CapabilitiesController
      * Only an authoritative answer is cached, a refusal included. An allow
      * holds for TTL_SECONDS, a refusal for DENIAL_TTL_SECONDS (five minutes,
      * so a key fixed at Tracking202 is served soon). When ClickServer gives
-     * no answer (my.tracking202.com unreachable, an error page), the CLI is
+     * no answer (my.prosper202.com unreachable, an error page), the CLI is
      * licensed only on a valid answer within the grace period
      * (ShellAccessCache::validWithinGrace), and the
      * unanswered check holds off the next for UNKNOWN_TTL_SECONDS so a burst
@@ -714,7 +719,7 @@ class CapabilitiesController
      * gave no answer it confirmed (an outage, or "Key valid" without a
      * boolean paid), which is recorded as the hold-off and nothing else.
      * Short timeouts: this runs on the synchronous request path, so a slow
-     * my.tracking202.com must not stall /capabilities for long.
+     * my.prosper202.com must not stall /capabilities for long.
      */
     private function checkKey(string $customerKey): ?bool
     {

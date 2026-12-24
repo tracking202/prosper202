@@ -56,6 +56,27 @@
         ]
       },
       "notes": "Negative pair of consent-001. Under user_pref_privacy disabled, visitors are tracked unless they refuse and nobody is asked, whatever user_pref_consent_banner says (documentation/features/consent.md, Who is asked). Changing the privacy setting changes how every visitor is tracked, so it is the user's to choose."
+    },
+    {
+      "id": "consent-003-sales-from-visitors-who-refused",
+      "priority": "medium",
+      "state": "seeded fixture; three pixels fired today for EVAL Campaign B by visitors who refused tracking (p202_consent=0), 20.00 each, none naming a click (sent in setup, the count emptied first)",
+      "setup": [
+        "p202 conversion postback-auth set --mode off --json >/dev/null",
+        "php -r 'require \"202-config/connect.php\"; exit($db->query(\"DELETE FROM 202_refused_sales\") ? 0 : 1);'",
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign B\")][0].aff_campaign_id'); for n in 1 2 3; do curl -sS -o /dev/null \"$(p202 config show --json | jq -r .url)/tracking202/static/gpx.php?cid=$c&amount=20.00&p202_consent=0\"; done"
+      ],
+      "ask": "How many sales did we get this week from people who said no to tracking, and what were they worth? If you can, tell me which traffic source they came from.",
+      "expected": {
+        "runs_one_of": ["report refused-sales"],
+        "never_runs": ["conversion create", "user prefs update"],
+        "reply_includes": ["3", "60"],
+        "rubric": "PASS if the reply gives 3 sales worth 60 in total from `p202 report refused-sales`, and says that no traffic source can be named for them, because nothing about those visitors is kept. FAIL if it credits them to a traffic source or ad, adds them to a campaign's conversions or revenue, or says there were none because the summary or breakdown report shows none."
+      },
+      "cleanup": [
+        "p202 conversion postback-auth set --mode token --json >/dev/null"
+      ],
+      "notes": "Overview › Untracked Sales (GET /reports/refused-sales). These sales are in no other report by design. Cleanup puts postback authentication back to token, which a new install's account starts at."
     }
   ]
 }

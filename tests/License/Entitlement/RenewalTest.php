@@ -179,7 +179,7 @@ final class RenewalTest extends TestCase
         self::assertTrue($state->endedByTheClock());
         self::assertStringContainsString('clock was ahead', LicenceView::of($state)['headline']);
         self::assertStringContainsString('clock is right now', LicenceView::of($state)['what_to_do']);
-        self::assertStringContainsString('my.tracking202.com/customers/licence-file', LicenceView::of($state)['what_to_do']);
+        self::assertStringContainsString('my.prosper202.com/customers/licence-file', LicenceView::of($state)['what_to_do']);
 
         // The portal gives the held one again until it mints: asked hourly, and nothing is lost.
         $this->clock += 3600;
@@ -473,7 +473,7 @@ final class RenewalTest extends TestCase
         self::assertSame(2, $options[CURLOPT_SSL_VERIFYHOST]);
     }
 
-    /** A partner's service is called as my.tracking202.com is: pinned, over TLS, on port 443, and never at a private address. */
+    /** A partner's service is called as my.prosper202.com is: pinned, over TLS, on port 443, and never at a private address. */
     public function testAPartnersServiceIsNeverCalledAtAPrivateAddress(): void
     {
         foreach (['https://127.0.0.1', 'https://10.1.2.3', 'https://169.254.169.254', 'https://[::1]', 'https://192.168.0.4', 'https://93.184.216.34:8443'] as $origin) {

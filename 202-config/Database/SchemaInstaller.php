@@ -54,8 +54,10 @@ final class SchemaInstaller
         $startTime = microtime(true);
 
         $this->disableStrictMode();
+        $empty = false;
 
         try {
+            $empty = $this->holdsNoTables();
             $this->createCoreTables();
             $this->createSyncTables();
             $this->createAuditLogTables();
@@ -81,6 +83,17 @@ final class SchemaInstaller
             $this->errors[] = $e->getMessage();
         }
 
+        // CREATE TABLE IF NOT EXISTS leaves a table already there as it is, so
+        // only a database that had none is known to hold this build's schema.
+        if ($empty && $this->errors === []) {
+            try {
+                PrereleaseRepair::record($this->connection);
+            } catch (\RuntimeException $e) {
+                // Unrecorded, the first page asks for the upgrade, which records it.
+                error_log('SchemaInstaller: ' . $e->getMessage());
+            }
+        }
+
         $executionTime = microtime(true) - $startTime;
 
         if (count($this->errors) > 0) {
@@ -88,6 +101,21 @@ final class SchemaInstaller
         }
 
         return InstallResult::success($this->createdTables, $executionTime);
+    }
+
+    /**
+     * Whether no 202_ table is here yet.
+     *
+     * @throws SchemaInstallException when the server cannot say
+     */
+    private function holdsNoTables(): bool
+    {
+        $tables = _mysqli_query($this->connection, "SHOW TABLES LIKE '202\\_%'");
+        if (!$tables instanceof \mysqli_result) {
+            throw new SchemaInstallException('Could not read which tables the database has: ' . $this->connection->error);
+        }
+
+        return $tables->num_rows === 0;
     }
 
     /**

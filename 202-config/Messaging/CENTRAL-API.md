@@ -1,6 +1,6 @@
 # Prosper202 product analytics — portal API contract
 
-This document defines the HTTP endpoint the **portal** (`my.tracking202.com`)
+This document defines the HTTP endpoint the **portal** (`my.prosper202.com`)
 implements so that self-hosted Prosper202 installs can deliver product
 analytics: custom attributes and behavioural events, used to segment
 announcements and onboarding.
@@ -40,7 +40,7 @@ block, and only when it may be shared (below).
 ## Base URL
 
 ```
-https://my.tracking202.com/api/v3/messaging
+https://my.prosper202.com/api/v3/messaging
 ```
 
 Configured client-side as `MESSAGING_API_URL` in `202-config/connect.php`

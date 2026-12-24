@@ -15,8 +15,9 @@
 202-config/base-path.php*
 # This machine's count of clicks redirected unsaved (Prosper202\Click\UnsavedClickRedirects).
 202-config/temp/unsaved-click-redirects.json*
-# This checkout's own install: its owner's invitation, cron sighting, claim lock.
+# This checkout's own install: its owner's invitation, set-up code, cron sighting, claim lock.
 202-config/install-invitation.php*
+202-set-up-code.php*
 202-config/temp/cron-seen.json*
 202-config/temp/claim.lock
 202-config/terminal-install

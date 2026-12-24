@@ -75,7 +75,7 @@ const say = (good, text) => console.log((good ? '  PASS ' : '  FAIL ') + text);
   await theme.waitFor({ timeout: 5000 }).then(() => say(true, 'it follows the page into the dark theme'), () => say(false, 'it does not follow the dark theme'));
   const other = await outerFrame.evaluate(async () => {
     const frame = document.createElement('iframe');
-    frame.src = 'https://my.tracking202.com/';
+    frame.src = 'https://my.prosper202.com/';
     const refused = new Promise((resolve) => document.addEventListener('securitypolicyviolation', (event) => resolve(event.violatedDirective)));
     document.body.append(frame);
     return Promise.race([refused, new Promise((resolve) => setTimeout(() => resolve('framed'), 5000))]);

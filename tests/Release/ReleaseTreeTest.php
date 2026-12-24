@@ -361,6 +361,53 @@ final class ReleaseTreeTest extends TestCase
         self::assertSame([], array_values(preg_grep('/writable/', $tree->verify($stage))));
     }
 
+    /**
+     * The pull request's half of verify()'s reference check: a wrong import
+     * in a file that ships is named, a class only an unshipped file declares
+     * does not resolve, and what does not ship is not read.
+     */
+    public function testCheckReferencesReadsACheckoutAsTheReleaseItWouldMake(): void
+    {
+        $classLoader = realpath(self::REPO . '/vendor/composer/ClassLoader.php');
+        if ($classLoader === false) {
+            self::markTestSkipped('vendor/composer/ClassLoader.php is not installed');
+        }
+        $files = [
+            'app/Http/Refused.php' => "<?php\nnamespace App\\Http;\nclass Refused extends \\Exception {}\n",
+            'app/right.php' => "<?php\nuse App\\Http\\Refused;\nuse Lib\\Thing;\n",
+            'app/wrong.php' => "<?php\nuse App\\Errors\\Refused;\ntry {} catch (Refused) {}\n",
+            'app/dev.php' => "<?php\nuse App\\Dev\\Tool;\n",
+            'app/Dev/Tool.php' => "<?php\nnamespace App\\Dev;\nfinal class Tool {}\n",
+            'tests/T.php' => "<?php\nuse Nowhere\\AtAll;\n",
+        ];
+        $root = $this->tree($files + [
+            'vendor/lib/Thing.php' => "<?php\nnamespace Lib;\nfinal class Thing {}\n",
+            'vendor/autoload.php' => "<?php\n"
+                . "if (!class_exists(\\Composer\\Autoload\\ClassLoader::class, false)) {\n"
+                . '    require ' . var_export($classLoader, true) . ";\n}\n"
+                . "\$loader = new \\Composer\\Autoload\\ClassLoader();\n"
+                . "\$loader->setPsr4('App\\\\', dirname(__DIR__) . '/app');\n"
+                . "\$loader->setPsr4('Lib\\\\', __DIR__ . '/lib');\n"
+                . "return \$loader;\n",
+        ]);
+        $tree = new ReleaseTree($this->manifest(ship: ['app', 'vendor'], exclude: ['tests'], excludeNested: ['app/Dev']));
+
+        $problems = $tree->checkReferences($root, array_keys($files));
+
+        $named = [];
+        foreach ($problems as $problem) {
+            self::assertSame(1, preg_match("/^'([^']+)' \\(referenced at ([^)]+)\\)/", $problem, $m), $problem);
+            $named[$m[1]] = $m[2];
+        }
+        self::assertSame(['App\\Dev\\Tool' => 'app/dev.php:2', 'App\\Errors\\Refused' => 'app/wrong.php:2'], $named);
+
+        self::assertTrue(unlink("{$root}/vendor/autoload.php"));
+        self::assertSame(
+            ['vendor/autoload.php is missing; run composer install --no-dev first'],
+            $tree->checkReferences($root, array_keys($files))
+        );
+    }
+
     public function testShipsFollowsTheSameRulesAsPrune(): void
     {
         $tree = new ReleaseTree($this->manifest(

@@ -44,7 +44,7 @@ use Tests\Support\SourceScan;
  *    RIGHT(apiKey, 4)) is listed in READS_THE_KEY with where the key goes.
  *  - Every `['apiKey']` element read, and every read of the form's
  *    `['dni_network_api_key']`, is an argument of a call to a function that
- *    sends the key to my.tracking202.com (SENDERS, each checked to do only
+ *    sends the key to my.prosper202.com (SENDERS, each checked to do only
  *    that), or is listed in KEY_READS with where it goes.
  *
  * What it does not see: a table name built at runtime; a key copied into a
@@ -89,7 +89,7 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
         ],
     ];
 
-    /** The functions a key may be handed to: each sends it to my.tracking202.com and prints nothing. */
+    /** The functions a key may be handed to: each sends it to my.prosper202.com and prints nothing. */
     private const SENDERS = [
         'authdninetworks', 'getdnioffers', 'getdniofferbyid', 'requestdniofferaccess',
         'submitdniofferanswers', 'setupdnioffer', 'setupdnioffertrack',
@@ -270,8 +270,8 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
                 continue;
             }
             $found++;
-            $service = "'https://my.tracking202.com/api/v2/dni/'";
-            self::assertStringContainsString($service, $m[0], "$name() sends to my.tracking202.com");
+            $service = "'https://my.prosper202.com/api/v2/dni/'";
+            self::assertStringContainsString($service, $m[0], "$name() sends to my.prosper202.com");
             $prints = preg_match('/\b(?:echo|print|printf|var_dump|print_r)\b/', $m[0]);
             self::assertSame(0, $prints, "$name() prints nothing");
         }
@@ -309,7 +309,7 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
             }
         }
         self::assertGreaterThanOrEqual(9, $reads, 'the scan found too few key reads: it is blind');
-        $why = 'a DNI key goes to my.tracking202.com and nowhere else;'
+        $why = 'a DNI key goes to my.prosper202.com and nowhere else;'
             . ' list a read in KEY_READS only with where it goes';
         self::assertSame([], $problems, $why);
         foreach (self::KEY_READS as $file => $entries) {

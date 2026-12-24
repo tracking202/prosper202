@@ -38,12 +38,12 @@ final readonly class Bundle
         $file = json_decode($text, true, 8);
         if (!is_array($file) || array_is_list($file)) {
             throw new \InvalidArgumentException('That is not a licence file: it is one block that starts with { and ends'
-                . ' with }. Copy the whole of it from my.tracking202.com.');
+                . ' with }. Copy the whole of it from my.prosper202.com.');
         }
         $errors = self::fileErrors($file);
         if ($errors !== []) {
             throw new \InvalidArgumentException('That licence file cannot be read: ' . array_key_first($errors) . ' '
-                . reset($errors) . '. Copy the whole of it from my.tracking202.com again.');
+                . reset($errors) . '. Copy the whole of it from my.prosper202.com again.');
         }
 
         return self::fromFile($file);

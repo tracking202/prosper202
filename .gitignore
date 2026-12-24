@@ -92,9 +92,10 @@ PHPSTAN_AND_CODE_QUALITY_TOOLS.md
 /202-config/temp/unlisted-proxy.json*
 /202-config/temp/trusted-proxies-logged-*
 
-# The installer's (Prosper202\Install): the owner's invitation, the cron job's
-# sighting and the claim page's lock.
+# The installer's (Prosper202\Install): the owner's invitation, the setup
+# wizard's code, the cron job's sighting and the claim page's lock.
 /202-config/install-invitation.php*
+/202-set-up-code.php*
 /202-config/temp/cron-seen.json*
 /202-config/temp/claim.lock
 /202-config/terminal-install

@@ -44,6 +44,12 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
     /** @var array<string, string> the tables as the installer creates them */
     private static array $installed = [];
 
+    /** 202_clicks as this class found it: a test lays it out in partitions, and the class puts it back. */
+    private static string $clicksTable = '';
+
+    /** Whether the test filled the click tables with seedOnly(), whose rows go with it. */
+    private static bool $seeded = false;
+
     /** @var list<string>|null 202_version as this class found it, put back after */
     private static ?array $versions = null;
 
@@ -55,6 +61,7 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
         $found = self::$db->query('SELECT version FROM 202_version');
         $rows = $found instanceof \mysqli_result ? $found->fetch_all(MYSQLI_ASSOC) : [];
         self::$versions = array_column($rows, 'version');
+        self::$clicksTable = self::createTable('202_clicks');
         foreach (['202_clicks_ad_ids', '202_users_pref', '202_google'] as $table) {
             self::$installed[$table] = self::createTable($table);
         }
@@ -66,6 +73,8 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
             return;
         }
         self::removeClicks();
+        self::q('DROP TABLE 202_clicks');
+        self::q(self::$clicksTable);
         self::q('DELETE FROM 202_version');
         foreach (self::$versions ?? [] as $version) {
             self::row('202_version', ['version' => $version]);
@@ -77,6 +86,15 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
         self::requireScratch();
         self::q(\Prosper202\Database\Tables\ClickTables::clicksAdIds()->createStatement);
         self::removeClicks();
+    }
+
+    protected function tearDown(): void
+    {
+        if (self::$seeded) {
+            self::seedOnly([], false);
+            self::$seeded = false;
+        }
+        parent::tearDown();
     }
 
     private static function removeClicks(): void
@@ -115,11 +133,13 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
     private static function rows(): array
     {
         $result = self::$db->query(
-            'SELECT CONCAT(click_id, \':\', LOWER(HEX(id_hash))) FROM 202_clicks_ad_ids ORDER BY 1'
+            'SELECT CONCAT(click_id, \':\', LOWER(HEX(id_hash))) FROM 202_clicks_ad_ids'
         );
         self::assertInstanceOf(\mysqli_result::class, $result, self::$db->error);
+        $rows = array_column($result->fetch_all(MYSQLI_NUM), 0);
+        sort($rows);
 
-        return array_column($result->fetch_all(MYSQLI_NUM), 0);
+        return $rows;
     }
 
     /**
@@ -144,8 +164,15 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
     {
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.79']);
+
+        return self::runner();
+    }
+
+    /** @return array{0: string, 1: string} */
+    private static function runner(string ...$args): array
+    {
         $proc = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php'],
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php', ...$args],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             null,
@@ -228,6 +255,131 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
             self::FIRST_CLICK + 1 => ['re-' . self::GCLID],
             self::FIRST_CLICK + 5 => [self::GCLID],
         ]), self::rows(), 'the clicks visited in the 30 days, and not the ones between them');
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function layouts(): array
+    {
+        return ['one table' => [false], 'partitioned by week' => [true]];
+    }
+
+    /**
+     * Clicks of any age in any id order, each id with a gclid of its own.
+     *
+     * @param array<int, list<int>> $visits the ages of its visits in seconds, by click id
+     */
+    private static function seedOnly(array $visits, bool $partitioned): void
+    {
+        self::$seeded = true;
+        foreach (['202_clicks', '202_google', '202_clicks_ad_ids'] as $table) {
+            self::q("DELETE FROM $table");
+        }
+        $partitions = self::$db->query('SELECT COUNT(*) FROM information_schema.partitions WHERE table_schema = DATABASE()'
+            . " AND table_name = '202_clicks' AND partition_name IS NOT NULL");
+        self::assertInstanceOf(\mysqli_result::class, $partitions);
+        if ((int) $partitions->fetch_row()[0] > 0) {
+            self::q('ALTER TABLE 202_clicks REMOVE PARTITIONING');
+        }
+        $now = time();
+        if ($partitioned) {
+            $weeks = [];
+            for ($week = 12; $week >= 0; $week--) {
+                $weeks[] = "PARTITION p$week VALUES LESS THAN (" . ($now - $week * 604800) . ')';
+            }
+            self::q('ALTER TABLE 202_clicks PARTITION BY RANGE (click_time) (' . implode(', ', $weeks)
+                . ', PARTITION pmax VALUES LESS THAN MAXVALUE)');
+        }
+        $clicks = [];
+        $ids = [];
+        foreach ($visits as $click => $ages) {
+            $ids[] = "($click, 'gclid-$click', 0, 0, 0, 0, 0)";
+            foreach ($ages as $age) {
+                $clicks[] = "($click, " . self::USER . ', 0, 0, 0, 0, 0, ' . ($now - $age) . ')';
+            }
+        }
+        foreach (array_chunk($clicks, 2000) as $rows) {
+            self::q('INSERT INTO 202_clicks (click_id, user_id, aff_campaign_id, ppc_account_id, landing_page_id,'
+                . ' click_cpc, click_payout, click_time) VALUES ' . implode(',', $rows));
+        }
+        foreach (array_chunk($ids, 2000) as $rows) {
+            self::q('INSERT INTO 202_google (click_id, gclid, utm_source_id, utm_medium_id, utm_campaign_id,'
+                . ' utm_term_id, utm_content_id) VALUES ' . implode(',', $rows));
+        }
+        self::q('ANALYZE TABLE 202_clicks, 202_google');
+    }
+
+    /** @return array{filled: bool, read: int} */
+    private static function fill(): array
+    {
+        [$out, $err] = self::runner('--fill-click-ad-ids');
+        self::assertStringStartsWith('RETURNED ', $out, $err);
+
+        return json_decode(substr($out, 9), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /** @dataProvider layouts */
+    public function testEveryClickVisitedInTheWindowIsFilledWhateverItsId(bool $partitioned): void
+    {
+        $batch = AdClickIdIndex::BACKFILL_BATCH;
+        $day = 86400;
+        $recent = [
+            1 => [$day],                                     // the lowest id there is
+            $batch - 1 => [2 * $day],                        // either side of a batch's edge
+            $batch => [3 * $day],
+            2 * $batch + 7 => [60 * $day, $day],             // an old click visited again
+            5 * $batch + 1 => [29 * $day],                   // a higher id visited before lower ones
+            5 * $batch + 2 => [$day, 2 * $day],
+            900 * $batch + 123 => [4 * $day],                // far above the rest
+            200000 * $batch + 9 => [5 * $day],               // past 32 bits
+        ];
+        $old = [
+            2 => [31 * $day],
+            $batch + 1 => [90 * $day],
+            2 * $batch + 6 => [60 * $day],
+            3 * $batch + 5 => [45 * $day, 40 * $day],        // a batch with no recent click
+            5 * $batch + 3 => [31 * $day],
+            200000 * $batch + 10 => [70 * $day],             // the highest id is an old one
+        ];
+        self::seedOnly($recent + $old, $partitioned);
+
+        self::assertTrue(self::fill()['filled']);
+
+        $ids = [];
+        foreach (array_keys($recent) as $click) {
+            $ids[$click] = ["gclid-$click"];
+        }
+        self::assertSame(self::rowsFor($ids), self::rows());
+
+        // Run again, as a stopped upgrade is: the same rows.
+        self::assertTrue(self::fill()['filled']);
+        self::assertSame(self::rowsFor($ids), self::rows());
+    }
+
+    /**
+     * Twice the clicks is about twice the work, on an install with many
+     * clicks and on one where most came before the window.
+     *
+     * @dataProvider layouts
+     */
+    public function testTheFillReadsAboutTwiceAsMuchForTwiceTheClicks(bool $partitioned): void
+    {
+        $read = [];
+        foreach ([400, 800] as $count) {
+            $visits = [];
+            for ($i = 1; $i <= $count; $i++) {
+                $visits[$i * AdClickIdIndex::BACKFILL_BATCH] = [$i % 20 * 86400 + 60];
+            }
+            for ($i = 1; $i <= 10 * $count; $i++) {
+                $visits[$i] = [50 * 86400];
+            }
+            self::seedOnly($visits, $partitioned);
+            $fill = self::fill();
+            self::assertTrue($fill['filled']);
+            self::assertCount($count, self::rows());
+            $read[] = $fill['read'];
+        }
+
+        self::assertLessThan(2.5, $read[1] / $read[0], 'rows read: ' . implode(' then ', $read));
     }
 
     public function testTheStepMakesTheTableAndTheSettingAndKeysNoIdOfAClick(): void

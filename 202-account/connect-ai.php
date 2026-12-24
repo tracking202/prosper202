@@ -12,10 +12,10 @@ use Prosper202\Click\TrackingBaseUrl;
 /*
  * Connect an AI assistant: the approval step of Tracking202's MCP server.
  *
- * An AI app (Claude, ...) sends the person here from mcp.tracking202.com.
+ * An AI app (Claude, ...) sends the person here from mcp.prosper202.com.
  * Signed in as themselves, they choose what the assistant may do, and on
  * Allow this install gives the MCP server a one-time code at its fixed
- * address (AiConnect::redirectUri()), never at an address the link names.
+ * address (AiConnect::redirectUris()), never at another the link names.
  * The MCP server exchanges the code for a new API key of this user
  * (POST /api/v3/connect/token), so the user's own role decides what the
  * assistant can do. Minting a key needs access_to_personal_settings, as on
@@ -68,7 +68,7 @@ if (is_string($request)) {
                 $userId = (int) $_SESSION['user_own_id'];
                 $store = ServerStateStore::forInstall($db);
                 $challenge = $request['code_challenge'];
-                $code = AiConnect::approve($store, $userId, $scope, $challenge, $request['client_name']);
+                $code = AiConnect::approve($store, $userId, $scope, $challenge, $request['client_name'], $self);
                 $query = ['code' => $code] + $query;
             }
         } elseif ($decision === 'deny') {
@@ -77,7 +77,7 @@ if (is_string($request)) {
             $error = 'Choose Allow or Cancel.';
         }
         if ($error === '') {
-            header('Location: ' . AiConnect::redirectUri() . '?' . http_build_query($query), true, 303);
+            header('Location: ' . $request['redirect_uri'] . '?' . http_build_query($query), true, 303);
             exit;
         }
     }
@@ -92,7 +92,7 @@ if (is_string($request)) {
     exit;
 }
 
-$relayHost = (string) parse_url(AiConnect::relayOrigin(), PHP_URL_HOST);
+$relayHost = (string) parse_url($request['redirect_uri'], PHP_URL_HOST);
 // The three accesses, in the order shown. Anyone can write a link, so one that asks for more than the default
 // has nothing checked: Allow alone never gives more than AiConnect::DEFAULT_ACCESS.
 $preselected = in_array($request['ask_access'], ['', AiConnect::DEFAULT_ACCESS], true) ? AiConnect::DEFAULT_ACCESS : '';
@@ -164,7 +164,7 @@ if ($userObj->hasPermission('access_to_personal_settings')) {
         <input type="hidden" name="ask_access" value="<?php echo $e($request['ask_access']); ?>">
         <input type="hidden" name="ask_customer_records"
             value="<?php echo $request['ask_customer_records'] ? '1' : ''; ?>">
-        <input type="hidden" name="redirect_uri" value="<?php echo $e(AiConnect::redirectUri()); ?>">
+        <input type="hidden" name="redirect_uri" value="<?php echo $e($request['redirect_uri']); ?>">
         <fieldset class="mb-3">
             <legend class="form-label fs-6 fw-semibold">What may it do?</legend>
             <?php foreach ($accessChoices as $access => [$accessLabel, $accessHelp]) {

@@ -48,11 +48,11 @@ $apps = [
     ['Resources202', 'More applications to help you sell.', $base . '202-resources/', 'basket.svg', false],
 ];
 $resources = [
-    ['Blog', 'The latest updates.', 'https://blog.tracking202.com/', 'news.svg'],
+    ['Blog', 'The latest updates.', 'https://prosper202.com/blog/', 'news.svg'],
     ['Twitter', 'Follow along.', 'https://twitter.tracking202.com/', 'news.svg'],
     ['Newsletter', 'Updates in your inbox.', 'https://newsletter.tracking202.com/', 'news.svg'],
-    ['Community support', 'Talk with other users, and get help.', 'https://support.tracking202.com/', 'support.svg'],
-    ['Developers', 'Do cool things with the Tracking202 APIs.', 'https://developers.tracking202.com/', 'settings.svg'],
+    ['Community support', 'Talk with other users, and get help.', 'https://support.prosper202.com/', 'support.svg'],
+    ['Developers', 'Do cool things with the Tracking202 APIs.', 'https://prosper202.com/documentation/api/api-integrations', 'settings.svg'],
 ];
 
 template_top('Prosper202 ClickServer');  ?>
@@ -80,6 +80,7 @@ echo p202_postback_auth_home_notice(
     $userObj->hasPermission('access_to_api_integrations'),
     $base
 );
+echo p202_saved_postbacks_home_notice($db, (int) ($_SESSION['user_id'] ?? 0), $userObj->hasPermission('access_to_api_integrations'), $base);
 ?>
 <?php echo p202_postback_queue_notice($db, $gs_user_id, $base); ?>
 
@@ -188,6 +189,6 @@ echo p202_extension_panels('dashboard.widgets');
         </section>
     </div>
 </div>
-<img src="https://my.tracking202.com/api/v2/dni/deeplink/cookie/set/<?php echo base64_encode(p202TrackingBaseUrl()); ?>" width="1" height="1" alt="" class="position-absolute">
+<img src="https://my.prosper202.com/api/v2/dni/deeplink/cookie/set/<?php echo base64_encode(p202TrackingBaseUrl()); ?>" width="1" height="1" alt="" class="position-absolute">
 
 <?php template_bottom(); ?>

@@ -20,7 +20,7 @@ import (
 // licenceFileMax is longer than any licence file (Bundle::MAX_FILE_BYTES).
 const licenceFileMax = 300000
 
-const licenceFileHint = "Copy the whole licence file (it starts with { and ends with }) from my.tracking202.com into a file and name it with --file, or pipe it with --file -."
+const licenceFileHint = "Copy the whole licence file (it starts with { and ends with }) from my.prosper202.com into a file and name it with --file, or pipe it with --file -."
 
 func licenceError(err error) error {
 	var apiErr *api.APIError
@@ -33,9 +33,9 @@ func licenceError(err error) error {
 	case 409:
 		return withHint(err, "Nothing changed. `p202 system licence show` says what is installed and what to do.")
 	case 422:
-		return withHint(err, "Nothing changed. Copy the whole licence file for this install again, from my.tracking202.com or the company that hosts the install; `p202 system licence show` names the install_id and tracking_domain it has to be for.")
+		return withHint(err, "Nothing changed. Copy the whole licence file for this install again, from my.prosper202.com or the company that hosts the install; `p202 system licence show` names the install_id and tracking_domain it has to be for.")
 	case 503:
-		return withHint(err, "Nothing changed. Check that the server running Prosper202 can reach the host the message names over HTTPS and try again; if it cannot, get the licence file from my.tracking202.com, or from the company that hosts the install, and install it: `p202 system licence install --file licence.json`.")
+		return withHint(err, "Nothing changed. Check that the server running Prosper202 can reach the host the message names over HTTPS and try again; if it cannot, get the licence file from my.prosper202.com, or from the company that hosts the install, and install it: `p202 system licence install --file licence.json`.")
 	}
 	return err
 }
@@ -92,7 +92,7 @@ func postLicence(cmd *cobra.Command, path string, body map[string]interface{}) e
 var systemLicenceCmd = &cobra.Command{
 	Use:   "licence",
 	Short: "This install's signed licence",
-	Long: "Account › Licence. The install asks my.tracking202.com for its licence by itself, from the cron\n" +
+	Long: "Account › Licence. The install asks my.prosper202.com for its licence by itself, from the cron\n" +
 		"job, or the partner company that hosts it when that company issued the licence it holds;\n" +
 		"`install` is for a server that cannot reach them. These work on an install whose licence ran\n" +
 		"out. Clicks, conversions and redirects never depend on the licence.\n\n" + systemSettingsNeeds + ".",

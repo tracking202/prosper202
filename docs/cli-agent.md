@@ -317,7 +317,7 @@ In table mode (including `--table`, `--csv` and `-q`) the same information is tw
 | 3 | network | Connection timeout, DNS failure, unreachable server | Check the URL; `p202 config test` |
 | 4 | server | API returned a 5xx error, or a 402 that is not the install's licence refusal (a proxy, WAF or host in front of the install answered it) | Retry after a wait; `p202 system health` (for that 402, check what serves the URL in `p202 config show`) |
 | 5 | partial_failure | Bulk operation completed with some failures, or a check found a problem (`system health`, `system cron`, `rotator check`, `campaign check-urls`) | stderr lists the failed items; a check still prints its rows on stdout |
-| 6 | licence | The install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (installs before 1.9.80 asked for a paid subscription). The install recognises the Go CLI by its User-Agent; the API itself stays open to other clients with the same key, and `GET /capabilities` reports the verdict as `cli`. When the install cannot get an answer from Tracking202, it allows the Go CLI only if Tracking202 accepted the key within the last 30 days; otherwise the message says the licence could not be checked. An install with no ClickServer API key is also refused. A key the install cannot read (a missing row or failed read) is the install's own error, and the Go CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal. With any other failure among them, a shell batch or `exec` is a generic failure (exit 1) and each item's own error says what it needs; a multi-profile report whose every profile failed takes the category and exit code of the first of `validation` (1), `auth` (2), `network` (3) and `server` (4) among its failures, and exits 1 only when none of those is among them (a refusal beside a 401 or 403 exits 2, beside a 429 exits 1). Its message names each profile's category, and its hint names the profile that set the exit code | If no ClickServer key is stored, set the account owner's ClickServer API key on the install (its api-key-required.php page). If the message says the licence could not be checked, the server running Prosper202 must reach my.tracking202.com over HTTPS; retry once it can (support@tracking202.com or the support chat for help). Otherwise the key's account needs its free licence active again, at https://my.tracking202.com/api/customers/subscriptions/support (for accounts made since October 2026, an active CPM* newsletter subscription); then retry (the install re-checks a refusal within five minutes). Keep the CLI's REST API key and URL unchanged |
+| 6 | licence | The install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (installs before 1.9.80 asked for a paid subscription). The install recognises the Go CLI by its User-Agent; the API itself stays open to other clients with the same key, and `GET /capabilities` reports the verdict as `cli`. When the install cannot get an answer from Tracking202, it allows the Go CLI only if Tracking202 accepted the key within the last 30 days; otherwise the message says the licence could not be checked. An install with no ClickServer API key is also refused. A key the install cannot read (a missing row or failed read) is the install's own error, and the Go CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal. With any other failure among them, a shell batch or `exec` is a generic failure (exit 1) and each item's own error says what it needs; a multi-profile report whose every profile failed takes the category and exit code of the first of `validation` (1), `auth` (2), `network` (3) and `server` (4) among its failures, and exits 1 only when none of those is among them (a refusal beside a 401 or 403 exits 2, beside a 429 exits 1). Its message names each profile's category, and its hint names the profile that set the exit code | If no ClickServer key is stored, set the account owner's ClickServer API key on the install (its api-key-required.php page). If the message says the licence could not be checked, the server running Prosper202 must reach my.prosper202.com over HTTPS; retry once it can (support@tracking202.com or the support chat for help). Otherwise the key's account needs its free licence active again, at https://my.prosper202.com/api/customers/subscriptions/support (for accounts made since October 2026, an active CPM* newsletter subscription); then retry (the install re-checks a refusal within five minutes). Keep the CLI's REST API key and URL unchanged |
 | 7 | rate_limited | The server answered 429: a limit's window is spent (sync or bulk-upsert per minute, Google Ads reads, landing page checks per key). Nothing in the request is wrong | Wait `retry_after_seconds` (the envelope's field; the error text and the hint name it too). A single request: run the same command again, unchanged. A run that stopped part-way: only what the hint names. `sync --skip-errors`, `conversion import` and `import` stop at a 429; `import`'s hint names the records still to send (the first ones were imported, and the whole file again would send them twice). A shell batch or `exec` whose every failure was a 429 exits 7 too, naming the commands or profiles to run again, and so does a `shell --stop-on-error` batch a 429 stopped, naming the command it stopped at and the ones after it |
 
 Decision procedure for an agent:
@@ -1015,13 +1015,19 @@ p202 conversion postback-auth get [--json]   # mode, the URL token (p202_token),
 p202 conversion postback-auth readiness [--json]  # run before set --mode token: who came without the token in the last 7 days
 p202 conversion postback-auth set --mode off|token|signed  # token: token or signature; signed: signatures only, unsigned pixels refused
 p202 conversion postback-auth rotate [--credential token|signing_secret] [--grace-hours 0-720]  # the old one works this long (168)
+p202 conversion saved-postback list|get <id>|readiness <id> [--json]   # one postback per network, each with its own URL id, token, secret and mode
+p202 conversion saved-postback create --name S [--mode off|token|signed|account]   # no --mode: the account's
+p202 conversion saved-postback update <id> [--name S] [--mode ...] ; rotate <id> [--credential ...] [--grace-hours ...]
+p202 conversion saved-postback delete <id> [--dry-run] [--force]       # every request naming it is refused from then on
+p202 conversion saved-postback apply-mode [--override-ids 3,5] [--dry-run]  # the account's mode on those not set individually; left_alone lists the rest
+p202 conversion postback-url --postback-id <id>                        # the URL to give that network
 p202 conversion offline-export --format google|google_uploads|microsoft [--days 1-90] [--aff-campaign-id N]
                        [--conversion-name S] [--ad-user-data granted|denied] [--ad-personalization granted|denied]
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
 p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart]
-                       [--search SUBID|TXID] [--click-id N] [--limit 1-500] [--before ID] [--json]
+                       [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
 p202 conversion inbound-log record <inbound_id> [--json]
@@ -1135,8 +1141,9 @@ p202 ad-connection delete <id> [--force] [--dry-run] [--json]   # keys erased he
 ```
 
 `setup` runs `pixel`, `conversions_key`, `destination`, `event_settings` and answers each step's `outcome`
-(`created`, `found`, `given`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
-again freely: what a step made is kept. `needs_input` on `pixel` or `conversions_key` means OpenAI has that
+(`created`, `found`, `given`, `changed`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
+again freely: what a step made is kept, except that a run given another pixel (`--pixel`, `--pixel-id`) moves the
+destination to it with its key (`destination` is `changed`). `needs_input` on `pixel` or `conversions_key` means OpenAI has that
 feature off for the account; report the `detail` and ask the person for the pixel id and source id or a
 Conversions API key from Ads Manager. `currency_matches_account` false means the ad account bills in another
 currency than the Prosper202 account; spend is not converted. `--staged` is refused.
@@ -1147,7 +1154,7 @@ currency than the Prosper202 account; spend is not converted. `--staged` is refu
 p202 spend list [--period P | --time-from T --time-to T] [--interval day|hour] [--platform openai_ads] [--limit N] [--json]
 p202 spend conversions [--period P] [--platform openai_ads] [--limit N] [--json]   # OpenAI's conversions per ad per day beside prosper202_conversions
 p202 spend sync list [--json]              # each ChatGPT Ads connection: enabled, backfilled_at, last run, last_error / last_note, left_out
-p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours
+p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours (OpenAI's conversions: 30 days again once a day)
 p202 spend sync disable <connection-id>    # what the ledger holds stays
 p202 spend sync run <connection-id>        # the hourly pull now (sync must be on); exit 7 OpenAI's limit, 4 its outage or unusable answer, 1 a refused key
 ```
@@ -1617,7 +1624,7 @@ p202 system retention set [--days 0-36500] [--request-headers-days 1-36500] [--f
 p202 system retention delete-before --date YYYY-MM-DD [--dry-run] [--force]   # irreversible; always previews
 p202 system isp-lookup show | enable | disable [--json]
 p202 system licence show [--json]                 # state, licensed, expires_at, what_to_do; works on an unlicensed install
-p202 system licence renew                         # ask my.tracking202.com now; a failure (exit 4) ends nothing
+p202 system licence renew                         # ask my.prosper202.com now; a failure (exit 4) ends nothing
 p202 system licence install --file <licence.json>   # - reads stdin; the file is never printed
 p202 system autocron show [--json]                # enabled, cron_last_ran_at, own_cron_job_ran_recently (null while AutoCron is on: not known)
 p202 system autocron enable [--no-own-cron-job]   # exit 1 when a cron job ran here in the last five minutes, unless that flag says it was not the owner's
@@ -1748,7 +1755,7 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
   tool as the app would, deferred ones included, with the server's
   `--read-only` and `--staged` refusals.
 - For claude.ai and other hosted apps there is Tracking202's hosted MCP server
-  (`https://mcp.tracking202.com/mcp`): the person approves the connection on
+  (`https://mcp.prosper202.com/mcp`): the person approves the connection on
   their own install, signed in as their own user, and chooses read only,
   propose changes, or read and change; Customer LTV's customer records only
   when they also tick that under Advanced (1.9.81). It needs Prosper202

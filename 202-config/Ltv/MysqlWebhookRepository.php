@@ -316,16 +316,24 @@ final class MysqlWebhookRepository
      */
     public function enqueue(int $userId, string $eventName, array $payload, ?int $excludeWebhookId = null): int
     {
-        return $this->enqueueFor($userId, $eventName, [$eventName], $payload, $excludeWebhookId);
+        return array_sum($this->enqueueFor($userId, $eventName, [$eventName], $payload, $excludeWebhookId));
     }
 
     /**
      * Queues $eventName for the account's webhooks subscribed to any of
      * $subscribedToAny (or to every event): a test of the alerts reaches the
-     * webhooks the alerts themselves would. The number queued.
+     * webhooks the alerts themselves would. Answers how many active and how
+     * many dead webhooks have it: a dead one's delivery is held, not sent
+     * (enqueue()), so an event only dead webhooks have has reached no one.
+     *
+     * With $incident, the event is one try at telling an incident, whose
+     * payload names it in `incident`: a webhook that has a delivery naming it
+     * is counted and not queued another, so a revival sends it once. One set
+     * aside by a revival for new events only is queued again.
      *
      * @param non-empty-list<string> $subscribedToAny
      * @param array<string, mixed> $payload
+     * @return array{active: int, dead: int}
      */
     public function enqueueFor(
         int $userId,
@@ -333,8 +341,9 @@ final class MysqlWebhookRepository
         array $subscribedToAny,
         array $payload,
         ?int $excludeWebhookId = null,
+        ?string $incident = null,
         bool $extensionsOnly = false
-    ): int {
+    ): array {
         self::assertEventName($eventName);
         foreach ($subscribedToAny as $name) {
             self::assertEventName($name);
@@ -344,8 +353,12 @@ final class MysqlWebhookRepository
         if ($excludeWebhookId !== null) {
             $webhooks = array_filter($webhooks, static fn (array $hook): bool => (int) $hook['webhook_id'] !== $excludeWebhookId);
         }
+        $have = ['active' => 0, 'dead' => 0];
         if ($webhooks === []) {
-            return 0;
+            return $have;
+        }
+        if ($incident !== null) {
+            $payload['incident'] = $incident;
         }
 
         $now = time();
@@ -359,6 +372,11 @@ final class MysqlWebhookRepository
         }
 
         foreach ($webhooks as $webhook) {
+            $dead = $webhook['status'] === 'dead';
+            $have[$dead ? 'dead' : 'active']++;
+            if ($incident !== null && $this->hasIncident((int) $webhook['webhook_id'], $dead, $eventName, $incident, $now)) {
+                continue;
+            }
             $ins = $this->conn->prepareWrite(
                 "INSERT INTO 202_ltv_webhook_deliveries
                     (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
@@ -377,7 +395,28 @@ final class MysqlWebhookRepository
             $ins->close();
         }
 
-        return count($webhooks);
+        return $have;
+    }
+
+    /**
+     * Whether a webhook has a delivery of the event about $incident: any,
+     * for a dead one; for an active one, one sent or still to be sent.
+     */
+    private function hasIncident(int $webhookId, bool $dead, string $eventName, string $incident, int $now): bool
+    {
+        $named = json_encode($incident, JSON_THROW_ON_ERROR);
+        $stmt = $this->conn->prepareRead(
+            'SELECT 1 AS found FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND event_name = ? AND created_at >= ?'
+            . ($dead ? '' : " AND status <> 'failed'") . ' AND LOCATE(?, payload) > 0 LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'isis', [
+            $webhookId,
+            $eventName,
+            $now - WebhookDispatcher::MAX_AGE_SECONDS,
+            '"incident":' . $named,
+        ]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**

@@ -192,7 +192,6 @@ class Slack {
       'user_email_changed' => '#[user] changed the main account email from: [old_email] to: [new_email]',
       'user_added_app_api_key' => '#[user] created a Prosper202 App API Key',
       'user_removed_app_api_key' => '#[user] removed a Prosper202 App API Key',
-      'user_updated_clickserver_api_key' => '#[user] entered a new Prosper202 ClickServer API Key',
 
       //3rd Party Integrations
       'cb_key_updated' => '#[user] entered a new ClickBank Secret Key',

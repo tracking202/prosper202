@@ -20,7 +20,7 @@ final class OfflineRunTest extends TestCase
 {
     /** Resolves on the open internet, and is nobody's service. */
     private const PUBLIC_NAME = 'example.com';
-    private const LIVE_HOST = 'my.tracking202.com';
+    private const LIVE_HOST = 'my.prosper202.com';
 
     /** The names a file under tests/ may use only for a reason. */
     private const NAMES_THE_SWITCH = [

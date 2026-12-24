@@ -344,7 +344,8 @@ var mcpToolSpecs = []mcpToolSpec{
 		Args: []mcpArg{idArg("entry_id", "Entry id (from click_filter_get).", true)}, Note: deleteNote},
 	{Name: "conversion_list", Command: []string{"conversion", "list"}, Title: "List conversions", Kind: mcpRead, HostedOmit: mcpEveryPage},
 	{Name: "conversion_get", Command: []string{"conversion", "get"}, Title: "Get a conversion", Kind: mcpRead, Args: []mcpArg{idArg("id", "Conversion id (from conversion_list).", true)}},
-	{Name: "conversion_postback_url", Command: []string{"conversion", "postback-url"}, Title: "Get the postback URL", Kind: mcpRead},
+	// postback-id: no tool here lists the saved postbacks its ids come from.
+	{Name: "conversion_postback_url", Command: []string{"conversion", "postback-url"}, Title: "Get the postback URL", Kind: mcpRead, Omit: []string{"postback-id"}},
 
 	// Proposed (staged) changes
 	{Name: "change_list", Command: []string{"change", "list"}, Title: "List proposed changes", Kind: mcpRead},

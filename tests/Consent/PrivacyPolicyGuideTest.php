@@ -58,7 +58,6 @@ final class PrivacyPolicyGuideTest extends TestCase
         ['202-config/connect2.php', "' . substr(\$arguments, 1, -1) . '", 1, []], // p202ClickCookieJs()'s own createCookie
         ['tracking202/static/landing.php', 'p202SubidOrigName(offer)', 1, ['_t202SubidOrig_*', '_t202SubidOrig_p*']],
         ['202-js/p202-ui.js', 'key', 1, ['p202-disclosure:*']],
-        ['202-config/Privacy/VisitorPrivacy.php', '(string)$name', 2, []], // expires the tracker's cookies this browser sent
         ['202-config/session-settings.php', 'p202_session_name()', 1, ['P202SESSID']],
     ];
 
@@ -244,6 +243,7 @@ final class PrivacyPolicyGuideTest extends TestCase
         ];
         yield 'php variable' => ['a.php', '<?php $n = "one"; setcookie($n . "_a_" . $id, $v);', ['one_a_*'], false];
         yield 'php variable set twice' => ['a.php', '<?php $n = "one"; $n = f(); setcookie($n, $v);', [], true];
+        yield 'php removal' => ['a.php', '<?php function f($n) { setcookie($n, \'\', 1); }', [], false];
         yield 'php variable never set' => ['a.php', '<?php function f($n) { setcookie($n, 1); }', [], true];
         yield 'php spread' => ['a.php', '<?php setcookie(...$all);', [], true];
         yield 'php callable string' => ['a.php', '<?php call_user_func("setcookie", "one", 1);', [], true];
@@ -344,6 +344,9 @@ final class PrivacyPolicyGuideTest extends TestCase
                 continue;
             }
             $called++;
+            if (CallArgs::text($call['args'][1] ?? []) === "''") {
+                continue; // PHP sends an empty value as a removal
+            }
             $written = self::nameArgument($call['args']);
             $name = $this->phpName($source, $written);
             $byHand = $name === null ? $this->namesByHand($file, trim(CallArgs::text($written))) : null;

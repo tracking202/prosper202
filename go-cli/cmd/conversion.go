@@ -102,7 +102,8 @@ var conversionMatchMethodsCmd = &cobra.Command{
 		"sent back an ad click id, such as a gclid, that a click carries), cookie (a tracking cookie\n" +
 		"did), visitor_id (the landing-page script's visitor id), visitor_cookie (nothing named a click:\n" +
 		"inferred as the visitor's latest click from the p202vid cookie), same_ip (nothing named one: the\n" +
-		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). conversions excludes\n" +
+		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). Both\n" +
+		"inferred ways stay on the campaign when the pixel names one. conversions excludes\n" +
 		"reversals, counted is how many count toward their click's value, and income is what those\n" +
 		"add up to. The window is the conversion time's; the table ends with every method's totals.\n\n" +
 		"  p202 conversion match-methods --period last30\n" +

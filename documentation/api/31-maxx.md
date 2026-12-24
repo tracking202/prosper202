@@ -7,7 +7,7 @@ visitors to what converts. Its sites and experiments live on Maxx itself
 and read a test without the Maxx dashboard.
 
 Every call is forwarded to Maxx's agent API (`/api/v1/mcp/lpo` on
-my.tracking202.com, the same API the hosted Maxx MCP server proxies) with
+my.prosper202.com, the same API the hosted Maxx MCP server proxies) with
 the install's **Prosper202 customer API key**: the user's own, else the
 account owner's. What the key may do is Maxx's decision, by its plan:
 
@@ -63,6 +63,14 @@ another shape is a `404` before anything is sent.
 Every route asks for the role permission `access_to_setup_section` and the
 scope area `maxx` (`maxx:read`, `maxx:write`). AI connections made before
 this release hold no `maxx` area until they are approved again.
+
+Tracking202's hosted MCP server runs its own Maxx tools. Before a connection
+uses them it asks the install to confirm its Prosper202 customer API key
+(`POST /connect/licence-proof`), which an install answers from 1.9.81. The key
+itself stays on the install. It answers only for the address the connection
+was approved at. A connection approved before 1.9.81 is answered for the
+install owner's tracking domain; if the app was connected at another address,
+connect it again.
 
 ## Results
 

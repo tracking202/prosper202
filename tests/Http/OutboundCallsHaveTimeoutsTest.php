@@ -13,7 +13,7 @@ use Tests\Support\SourceScan;
  * (66H8). Without CURLOPT_CONNECTTIMEOUT curl waits 300 seconds for a
  * connection, and without CURLOPT_TIMEOUT forever for an answer: the DNI
  * calls, the ClickServer management calls and tagUserByNetwork() held the
- * page that made them for as long as my.tracking202.com took.
+ * page that made them for as long as my.prosper202.com took.
  *
  * Read per function: the function that calls curl_init() sets both limits
  * (or takes OutboundTimeouts::options() or apply()), unless it is listed below with the
