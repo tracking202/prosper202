@@ -446,12 +446,14 @@ if ($raParallelClick !== null) {
     }
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $raParallelLock);
+// A refusal the click's other hit stored holds for everything answered below.
+if ($raParallelClick !== null && p202VisitorRefused($click_id, $_GET)) {
+    $_GET['p202_consent'] = '0';
+}
 
 
 //set the cookie
-if (p202MayRecogniseVisitor($_GET, true)) {
-    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
-}
+setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set the PCI Cookie
 setPCIdCookie($mysql['click_id_public']);

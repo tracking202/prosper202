@@ -158,7 +158,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
      */
     public function storedSecrets(Connection $conn): array
     {
-        if (SchemaVersion::pendingUpgrade($conn->writeConnection(), self::SECRETS_SINCE) !== null) {
+        if (SchemaVersion::pendingUpgrade($conn->writeConnection(), self::SECRETS_SINCE, false) !== null) {
             throw new \RuntimeException('the Shopify webhook secrets move into the encrypted store in the '
                 . self::SECRETS_SINCE . ' upgrade, which has not run');
         }

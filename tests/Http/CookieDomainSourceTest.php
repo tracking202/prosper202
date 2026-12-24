@@ -39,6 +39,8 @@ final class CookieDomainSourceTest extends TestCase
     /** The Domain values allowed, as their tokens read with whitespace removed. */
     private const ALLOWED = [
         '\Prosper202\Http\CookieDomain::fromServer($_SERVER)',
+        // The removals: the host's own, then each above it.
+        '\Prosper202\Http\CookieDomain::above($_SERVER,$up)',
         'AUTH::cookie_domain()',
         '\AUTH::cookie_domain()',
     ];

@@ -385,7 +385,7 @@ final class LandingPageVisitorClickServedIntegrationTest extends TestCase
         parse_str((string) ($parts['query'] ?? ''), $query);
         self::assertSame((string) (self::CLOAKED_PAGE + self::PUBLIC), $query['lpip'] ?? null, $hop);
         self::assertArrayNotHasKey('p202lpid', $query, $hop);
-        self::assertArrayNotHasKey('p202_consent', $query, $hop);
+        self::assertSame('0', $query['p202_consent'] ?? null, 'the hop is told the refusal, never a yes: ' . $hop);
     }
 
     public function testACloakedPagesSecondHopFindsNoClickWithoutTheYes(): void
