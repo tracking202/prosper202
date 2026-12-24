@@ -16,13 +16,13 @@ on:
       - '.github/workflows/go-cli.yml'
       # Files outside the module that tests hold the CLI to (repoPath in
       # go-cli/cmd/repo_paths_test.go, which fails when one is not here).
-      - 'api/v3/index.php'
-      - 'api/v3/Controllers/**'
-      - 'api/v3/Support/CampaignFigures.php'
-      - 'api/v3/Support/AiConnect.php'
-      - 'api/v3/Support/RequestLog.php'
+      - 'api/v3/**'
       - '202-config/Goals/GoalDefinition.php'
       - '202-config/Click/TrackingLinkVariables.php'
+      - '202-config/Click/ClickRecord.php'
+      - '202-config/Attribution/AttributionReports.php'
+      - '202-config/Report/ReviewPlan/PlanCatalog.php'
+      - '202-config/Conversion/Ledger/ClickBreakdown.php'
       - '202-config/User/PreferenceRules.php'
       - '202-config/Click/Filter/**'
       - 'docs/cli-agent.md'
@@ -44,13 +44,13 @@ on:
       - '.github/workflows/go-cli.yml'
       # Files outside the module that tests hold the CLI to (repoPath in
       # go-cli/cmd/repo_paths_test.go, which fails when one is not here).
-      - 'api/v3/index.php'
-      - 'api/v3/Controllers/**'
-      - 'api/v3/Support/CampaignFigures.php'
-      - 'api/v3/Support/AiConnect.php'
-      - 'api/v3/Support/RequestLog.php'
+      - 'api/v3/**'
       - '202-config/Goals/GoalDefinition.php'
       - '202-config/Click/TrackingLinkVariables.php'
+      - '202-config/Click/ClickRecord.php'
+      - '202-config/Attribution/AttributionReports.php'
+      - '202-config/Report/ReviewPlan/PlanCatalog.php'
+      - '202-config/Conversion/Ledger/ClickBreakdown.php'
       - '202-config/User/PreferenceRules.php'
       - '202-config/Click/Filter/**'
       - 'docs/cli-agent.md'
@@ -118,7 +118,7 @@ jobs:
           GOOS=js GOARCH=wasm go vet ./...
           GOOS=js GOARCH=wasm go test -count=1 \
             -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
-            -run 'TestHostedRunTakesToolCallsOnly|TestHostedEngineOmitsEveryPage|TestHostedEngineBoundsWhatACallDecodes|TestHostedSearchAnswersCompactJSON|TestHostedSearchErrorsReachTheRelayAsJSON|TestHostedWebsitePlan|TestHostedOfferComparison|TestHostedScopeRefusalSaysConnectAgain|TestHostedWriteRunsAfterAReadOnlyCall|TestHostedTaskTargetAfterReconnect|TestMCPToolArgv|TestMCPCatalogBuilds|TestMCPToolPositionalsMatchCommands' ./cmd/
+            -run 'TestHostedRunTakesToolCallsOnly|TestHostedEngineOmitsEveryPage|TestHostedEngineBoundsWhatACallDecodes|TestHostedSearchAnswersCompactJSON|TestHostedSearchErrorsReachTheRelayAsJSON|TestHostedAnswerFencesVisitorText|TestHostedWebsitePlan|TestHostedOfferComparison|TestHostedScopeRefusalSaysConnectAgain|TestHostedWriteRunsAfterAReadOnlyCall|TestHostedTaskTargetAfterReconnect|TestMCPToolArgv|TestMCPCatalogBuilds|TestMCPToolPositionalsMatchCommands' ./cmd/
           GOOS=js GOARCH=wasm go test -count=1 \
             -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
             -run 'TestHostedRequestsRefuseRedirectsAndWaitLess|TestJSONValuesOver|FuzzJSONValuesOverBoundsEveryDecoder|TestAnswerBound|TestAnswerTooManyValuesReadsTheWholeChain|TestBound|TestAnswerBodiesAreReadOnlyByReadAnswer' ./internal/api/
