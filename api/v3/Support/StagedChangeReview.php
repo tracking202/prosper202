@@ -34,6 +34,7 @@ final class StagedChangeReview
         'POST /{r}' => ['Create', '{noun}', null],
         'PUT /{r}/{}' => ['Change', '{noun}', '/{r}/{1}'],
         'DELETE /{r}/{}' => ['Delete', '{noun}', '/{r}/{1}'],
+        'POST /campaigns/{}/clone' => ['Copy', 'campaign', '/campaigns/{1}', null, self::ADDED],
         'POST /ppc-networks/{}/variables' => ['Create', 'variable of a traffic source', null],
         'PUT /ppc-networks/{}/variables/{}' => ['Change', 'variable of a traffic source', '/ppc-networks/{1}/variables', ['ppc_variable_id', 2]],
         'DELETE /ppc-networks/{}/variables/{}' => ['Delete', 'variable of a traffic source', '/ppc-networks/{1}/variables', ['ppc_variable_id', 2]],

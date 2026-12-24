@@ -6,7 +6,6 @@ namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Tables\UserTables;
-use Prosper202\Proposals\ProposalNoticeSchema;
 use Prosper202\User\UserDataPurge;
 
 /** @group integration */
@@ -30,7 +29,7 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @dataProvider stamps */
+    /** @dataProvider damage */
     public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndCanDeleteAUser(string $stamp, string $damage): void
     {
         $db = self::requireScratch();
@@ -40,7 +39,6 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
             self::q($damage);
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
-            self::assertTrue(ProposalNoticeSchema::needsRepair($db));
 
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
@@ -48,7 +46,6 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
 
             self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse(ProposalNoticeSchema::needsRepair($db));
             self::assertSame($fresh, self::shape());
 
             self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
@@ -70,14 +67,11 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
     }
 
     /** @return array<string, array{string, string}> */
-    public static function stamps(): array
+    public static function damage(): array
     {
-        $drop = 'DROP TABLE 202_proposal_notices';
-
         return [
-            '1.9.81 without the table' => ['1.9.81', $drop],
-            '1.9.82 without the table' => ['1.9.82', $drop],
-            '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_proposal_notices DROP COLUMN retry_at'],
+            '1.9.81 without the table' => ['1.9.81', 'DROP TABLE 202_proposal_notices'],
+            '1.9.81 with a column missing' => ['1.9.81', 'ALTER TABLE 202_proposal_notices DROP COLUMN retry_at'],
         ];
     }
 

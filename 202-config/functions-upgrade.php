@@ -383,6 +383,32 @@ if (!function_exists('_upgrade_shopify_secret_into_store')) {
     }
 }
 
+if (!function_exists('_upgrade_drop_revcontent_credentials')) {
+    /**
+     * 1.9.82 drops the RevContent id and secret from 202_users_pref: the
+     * push that used them is gone, and nothing reads or writes them. False
+     * leaves the version, so the next run drops what is left.
+     */
+    function _upgrade_drop_revcontent_credentials(): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_users_pref`', 'Field', 'Null');
+        if ($columns === null) {
+            _upgrade_note('could not read whether 202_users_pref still holds the RevContent credentials; they are dropped on the next run.');
+            return false;
+        }
+        $left = array_intersect(['revcontent_user_id', 'revcontent_user_secret'], array_keys($columns));
+        if ($left === []) {
+            return true;
+        }
+        if (_upgrade_query('ALTER TABLE `202_users_pref` DROP COLUMN `' . implode('`, DROP COLUMN `', $left) . '`') === false) {
+            _upgrade_note('the unused RevContent credentials could not be dropped from 202_users_pref; the next run drops them.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_purlink_carryover')) {
     /**
      * Paid 1.9.56's pending PurLink click-outs, carried into the PurLink
@@ -2088,9 +2114,6 @@ class UPGRADE
                 }
                 if ($laddered) {
                     $laddered = \Prosper202\Destinations\GeoReceiptSchema::repair(DB::getInstance()->getConnection());
-                }
-                if ($laddered) {
-                    $laddered = \Prosper202\Proposals\ProposalNoticeSchema::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
@@ -6176,6 +6199,7 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.81') {
+            $dropped_ok = _upgrade_drop_revcontent_credentials();
             // Reconcile all 1.9.82 tables before advancing the stored version.
             $step_ok = _upgrade_measurement_tables([
                 // The company-linking probe's index (user_company_string), so an
@@ -6184,14 +6208,18 @@ class UPGRADE
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                // Notices of changes waiting for approval.
+                \Prosper202\Database\Tables\UserTables::proposalNotices(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
-                // Notices of changes waiting for approval.
-                \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // What proved each conversion's report (confirmed_by,
+                // Ledger\ConfirmedBy); every row already there is '', not recorded.
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                \Prosper202\Database\Tables\GoalTables::goalEvents(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
-            ]);
+            ]) && $dropped_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
                     $prosper202_version = '1.9.82';
@@ -6199,7 +6227,7 @@ class UPGRADE
                     _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
                 }
             } else {
-                _upgrade_note('a table of the 1.9.82 step could not be reconciled (the list above);'
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled, or a dropped column is still there (the list above);'
                     . ' leaving version at 1.9.81 so the next run retries.');
             }
         }

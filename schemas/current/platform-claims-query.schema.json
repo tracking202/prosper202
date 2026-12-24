@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Platform claims query",
+  "description": "The parameters of GET /reports/claims that carry what ad platforms claim, as a person reads them off each platform. Figures for a comparison. The report filters the route also takes are left out here. A source named twice is refused, and click_only needs claimed_view_through for every source, which this schema cannot say.",
+  "type": "object",
+  "required": [
+    "claimed_conversions"
+  ],
+  "properties": {
+    "claimed_conversions": {
+      "description": "ID:VALUE pairs separated by commas: a traffic source id and what its platform reports.",
+      "type": "string",
+      "pattern": "^ *[1-9][0-9]{0,9}:[0-9]{1,13}(\\.[0-9]{1,4})? *(, *[1-9][0-9]{0,9}:[0-9]{1,13}(\\.[0-9]{1,4})? *){0,19}$"
+    },
+    "claimed_revenue": {
+      "description": "ID:VALUE pairs separated by commas: a traffic source id and what its platform reports.",
+      "type": "string",
+      "pattern": "^ *[1-9][0-9]{0,9}:[0-9]{1,13}(\\.[0-9]{1,4})? *(, *[1-9][0-9]{0,9}:[0-9]{1,13}(\\.[0-9]{1,4})? *){0,19}$"
+    },
+    "claimed_view_through": {
+      "description": "ID:VALUE pairs separated by commas: a traffic source id and what its platform reports.",
+      "type": "string",
+      "pattern": "^ *[1-9][0-9]{0,9}:[0-9]{1,13}(\\.[0-9]{1,4})? *(, *[1-9][0-9]{0,9}:[0-9]{1,13}(\\.[0-9]{1,4})? *){0,19}$"
+    },
+    "click_only": {
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "counting": {
+      "enum": [
+        "every",
+        "one"
+      ]
+    }
+  }
+}

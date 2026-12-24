@@ -1243,18 +1243,8 @@ final class AccountAudit
                 if ($d->groups === []) {
                     return self::na('Ad groups (Google Ads Editor, or an ad group, keyword or ad report).');
                 }
-                $e = self::filter($d->campaigns, static function ($c): bool {
-                    if (!$c->live || ($c->type !== 'search' && $c->type !== 'display') || $c->ag === []) {
-                        return false;
-                    }
-                    foreach ($c->ag as $g) {
-                        if ($g->live) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                });
+                $e = self::filter($d->campaigns, static fn ($c): bool => $c->live && ($c->type === 'search' || $c->type === 'display')
+                    && $c->groups > 0 && $c->liveGroups === 0);
                 if ($e === []) {
                     return self::s('pass', ['ev' => 'Every enabled campaign has at least one enabled ad group.']);
                 }
@@ -1363,12 +1353,21 @@ final class AccountAudit
                 if ($d->keywords === []) {
                     return self::na('A keyword report or Google Ads Editor export.');
                 }
-                $m = [];
+                // Counted first, so only a keyword listed twice gets a list.
+                $times = [];
                 foreach ($d->keywords as $k) {
                     if ($k->live) {
+                        $key = $k->text . '|' . $k->match;
+                        $times[$key] = ($times[$key] ?? 0) + 1;
+                    }
+                }
+                $m = [];
+                foreach ($d->keywords as $k) {
+                    if ($k->live && $times[$k->text . '|' . $k->match] > 1) {
                         $m[$k->text . '|' . $k->match][] = $k;
                     }
                 }
+                unset($times);
                 $x = array_values(array_filter($m, static fn (array $l): bool => count(array_unique(array_map([self::class, 'where'], $l))) > 1));
                 if ($x === []) {
                     return self::s('pass', ['ev' => 'No live keyword appears twice with the same match type.']);
@@ -1408,15 +1407,14 @@ final class AccountAudit
                 if ($d->keywords === [] || $d->groups === []) {
                     return self::na('Keywords with their ad groups.');
                 }
-                $liveKws = static fn ($g): int => count(array_filter($g->kws, static fn ($k): bool => $k->live));
-                $b = self::filter($d->groups, static fn ($g): bool => $g->live && $liveKws($g) > 20);
+                $b = self::filter($d->groups, static fn ($g): bool => $g->live && $g->liveKeywords > 20);
                 if ($b === []) {
                     return self::s('pass', ['ev' => 'No ad group has more than 20 live keywords.']);
                 }
 
                 return self::s('warn', [
                     'ev' => self::pl(count($b), 'ad group has', 'ad groups have') . ' more than 20 live keywords.',
-                    'items' => array_map(static fn ($g): string => "{$g->campaign} > {$g->name}: " . $liveKws($g) . ' keywords', $b),
+                    'items' => array_map(static fn ($g): string => "{$g->campaign} > {$g->name}: " . $g->liveKeywords . ' keywords', $b),
                     'money' => null,
                     'fix' => 'One set of ads can’t speak to that many searches. Split each into groups of closely related keywords with ads written for them.',
                 ]);
@@ -1426,7 +1424,7 @@ final class AccountAudit
                     return self::na('Keywords with their ad groups (Google Ads Editor).');
                 }
                 $e = self::filter($d->groups, static fn ($g): bool => $g->live && $g->c !== null && $g->c->type === 'search' && $g->explicit
-                    && array_filter($g->kws, static fn ($k): bool => $k->live) === []);
+                    && $g->liveKeywords === 0);
                 if ($e === []) {
                     return self::s('pass', ['ev' => 'Every live Search ad group has at least one live keyword.']);
                 }
@@ -1583,8 +1581,8 @@ final class AccountAudit
                 if ($d->ads === [] || $d->groups === []) {
                     return self::na('Ads with their ad groups (Google Ads Editor, or an ads report).');
                 }
-                $e = self::filter($d->groups, static fn ($g): bool => $g->live && $g->c !== null && $g->c->type !== 'pmax' && ($g->explicit || $g->kws !== [])
-                    && array_filter($g->ads, static fn ($a): bool => $a->live) === []);
+                $e = self::filter($d->groups, static fn ($g): bool => $g->live && $g->c !== null && $g->c->type !== 'pmax' && ($g->explicit || $g->keywords > 0)
+                    && $g->liveAds === 0);
                 if ($e === []) {
                     return self::s('pass', ['ev' => 'Every live ad group has at least one live ad.']);
                 }
@@ -1601,20 +1599,19 @@ final class AccountAudit
                 if ($d->ads === [] || $d->groups === []) {
                     return self::na('Ads with their ad groups.');
                 }
-                $liveRsas = static fn ($g): int => count(array_filter($g->ads, static fn ($a): bool => $a->live && $a->type === 'rsa'));
                 $g = self::filter($d->groups, static fn ($g): bool => $g->live && $g->c !== null && $g->c->type === 'search'
-                    && array_filter($g->ads, static fn ($a): bool => $a->live) !== []);
+                    && $g->liveAds > 0);
                 if ($g === []) {
                     return self::skip('No live Search ad groups with ads.');
                 }
-                $one = self::filter($g, static fn ($x): bool => $liveRsas($x) < 2);
+                $one = self::filter($g, static fn ($x): bool => $x->liveRsas < 2);
                 if ($one === []) {
                     return self::s('pass', ['ev' => 'Every live Search ad group has at least two responsive search ads.']);
                 }
 
                 return self::s('warn', [
                     'ev' => self::pl(count($one), 'ad group has', 'ad groups have') . ' fewer than two live responsive search ads.',
-                    'items' => array_map(static fn ($x): string => "{$x->campaign} > {$x->name}: " . $liveRsas($x), self::top($one, 10)),
+                    'items' => array_map(static fn ($x): string => "{$x->campaign} > {$x->name}: " . $x->liveRsas, self::top($one, 10)),
                     'money' => null,
                     'fix' => 'Google suggests at least two responsive search ads with Good or Excellent ad strength in each ad group. Add a second with a different angle (price, speed, proof) and let the system learn which works.',
                 ]);
@@ -1933,7 +1930,7 @@ final class AccountAudit
     {
         [$one, $many] = ['kw-waste' => ['keyword', 'keywords'], 'st-waste' => ['search term', 'search terms'], 'camp-zero' => ['campaign', 'campaigns']][$id];
         $in = [];
-        $add = static function (string $group, int|string $key, float $cost, float $cover, mixed $sales, bool $test) use (&$in): void {
+        $add = static function (string $group, int $key, float $cost, float $cover, mixed $sales, bool $test) use (&$in): void {
             $in[$group]['cost'][$key] = $cost;
             $in[$group]['cover'][$key] = $cover;
             $in[$group]['sales'][$key] = is_float($sales) && is_finite($sales) && $sales > 0 ? $sales : 0.0;
@@ -1946,9 +1943,10 @@ final class AccountAudit
             $group = is_string($r->countedBy ?? null) ? $r->countedBy : TrackedSales::GOOGLE;
             $add($group, $i, $r->cost, is_float($r->cover ?? null) ? $r->cover : 1.0, $r->conv, $tested($r));
             // Google counts every row: a row judged on Prosper202's count
-            // still gives Google's rate its spend and Google's conversions.
+            // still gives Google's rate its spend and Google's conversions,
+            // untested there, so each key is judged in one group.
             if ($group !== TrackedSales::GOOGLE && is_float($r->googleConv ?? null)) {
-                $add(TrackedSales::GOOGLE, "google:$i", $r->cost, 1.0, $r->googleConv, false);
+                $add(TrackedSales::GOOGLE, $i, $r->cost, 1.0, $r->googleConv, false);
             }
         }
         $j = ZeroSales::columns($in);
@@ -1956,25 +1954,28 @@ final class AccountAudit
         if ($j['tested'] === 0) {
             return self::skip('No ' . $one . ' to compare against: the ' . $many . ' counted the same way have no conversions.');
         }
-        $flagged = array_keys(array_filter($j['rows'], static fn (array $o): bool => $o['flagged']));
-        usort($flagged, static fn (int|string $a, int|string $b): int => $j['rows'][$b]['money'] <=> $j['rows'][$a]['money']);
+        $flagged = array_keys($j['money']);
+        usort($flagged, static fn (int $a, int $b): int => $j['money'][$b] <=> $j['money'][$a]);
         $tests = self::pl($j['tested'], $one, $many);
         $fdr = Numbers::text(ZeroSales::FDR * 100) . '%';
         if ($flagged === []) {
-            $near = count(array_filter($j['rows'], static fn (array $o): bool => $o['p'] < 1 && $o['expected'] >= 2));
+            $near = 0;
+            foreach ($j['p'] as $k => $p) {
+                $near += (int) ($p < 1 && $j['expected'][$k] >= 2);
+            }
 
             return self::s('pass', ['ev' => 'No ' . $one . ' has spent with no conversions by more than chance across ' . $tests
                 . ($near > 0 ? ' (' . self::pl($near, $one . ' was', $many . ' were') . ' expected 2 or more at the rate of the others and had none, which chance alone gives across that many)' : '')
                 . '.']);
         }
-        $isReview = fn (int|string $k): bool => $this->doubts !== []
+        $isReview = fn (int $k): bool => $this->doubts !== []
             && is_float($rows[$k]->googleConv ?? null) && is_finite($rows[$k]->googleConv) && $rows[$k]->googleConv > 0;
         $review = array_values(array_filter($flagged, $isReview));
-        $sure = array_values(array_filter($flagged, static fn (int|string $k): bool => !$isReview($k)));
+        $sure = array_values(array_filter($flagged, static fn (int $k): bool => !$isReview($k)));
         $say = static fn (float $x): string => Numbers::fixed($x, 1);
-        $item = function (int|string $k) use ($rows, $j, $id, $say): string {
+        $item = function (int $k) use ($rows, $j, $id, $say): string {
             $r = $rows[$k];
-            $tail = ', 0 conversions where ' . $say($j['rows'][$k]['expected']) . ' were expected';
+            $tail = ', 0 conversions where ' . $say($j['expected'][$k]) . ' were expected';
 
             return match ($id) {
                 'kw-waste' => "{$r->raw} (" . ($r->match !== '' ? $r->match : 'match?') . '): ' . $this->money($r->cost) . $tail . ', ' . self::where($r),
@@ -1982,9 +1983,9 @@ final class AccountAudit
                 default => "{$r->name}: " . $this->money($r->cost) . $tail,
             };
         };
-        $reviewItems = array_map(fn (int|string $k): string => $item($k) . self::bothCounts($rows[$k]), self::top($review, 12));
+        $reviewItems = array_map(fn (int $k): string => $item($k) . self::bothCounts($rows[$k]), self::top($review, 12));
         $range = static function (array $keys) use ($j, $say): string {
-            $expected = array_map(static fn (int|string $k): float => $j['rows'][$k]['expected'], $keys);
+            $expected = array_map(static fn (int $k): float => $j['expected'][$k], $keys);
 
             return count($keys) === 1 ? $say($expected[0]) : $say(min($expected)) . ' to ' . $say(max($expected));
         };
@@ -1996,14 +1997,14 @@ final class AccountAudit
                 'ev' => self::pl(count($review), $one . ' has', $many . ' have') . ' spent with no sales Prosper202 tracked where '
                     . $range($review) . $against . ', but Google counted conversions on ' . $them(count($review)) . '.',
                 'items' => $reviewItems,
-                'money' => array_sum(array_map(static fn (int|string $k): float => $rows[$k]->cost, $review)),
+                'money' => array_sum(array_map(static fn (int $k): float => $rows[$k]->cost, $review)),
                 'kind' => 'stake',
                 'fix' => 'Don’t ' . ($id === 'camp-zero' ? 'pause or cut ' : 'pause ') . $them(count($review)) . ' yet: ' . $this->reviewWhy(count($review))
                     . ' Find which count is right first (see “Prosper202 tracks the sales Google counts”), then '
                     . ($id === 'camp-zero' ? 'cut the budget of any that still has no sales.' : 'pause or lower the bids of any that still has no sales.'),
             ]);
         }
-        $money = array_sum(array_map(static fn (int|string $k): float => $j['rows'][$k]['money'], $sure));
+        $money = array_sum(array_map(static fn (int $k): float => $j['money'][$k], $sure));
         $out = [
             'ev' => self::pl(count($sure), $one . ' has', $many . ' have') . ' spent with no conversions where '
                 . $range($sure) . $against . '.'
@@ -2017,11 +2018,11 @@ final class AccountAudit
 
         return self::s('fail', $out + match ($id) {
             'kw-waste' => [
-                'copy' => implode("\n", array_map(static fn (int|string $k): string => self::pasteRow([$rows[$k]->campaign, $rows[$k]->adgroup, $rows[$k]->raw, $rows[$k]->match]), $sure)),
+                'copy' => implode("\n", array_map(static fn (int $k): string => self::pasteRow([$rows[$k]->campaign, $rows[$k]->adgroup, $rows[$k]->raw, $rows[$k]->match]), $sure)),
                 'fix' => 'Pause them, or lower their bids by half and give them two more weeks. Check the search terms each one matched first; the keyword may be fine and the matching too loose.' . $note,
             ],
             'st-waste' => [
-                'copy' => implode("\n", array_map(static fn (int|string $k): string => "[{$rows[$k]->text}]", $sure)),
+                'copy' => implode("\n", array_map(static fn (int $k): string => "[{$rows[$k]->text}]", $sure)),
                 'copyLabel' => 'Copy as exact match negatives',
                 'fix' => 'Add the irrelevant ones as negatives. Exact match negatives (the copied list) block only that search; use phrase for a word that is never right for you.' . $note,
             ],

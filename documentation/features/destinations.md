@@ -45,7 +45,7 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 | `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (the developer token, access, the customer IDs or the conversion action). |
 | `sent` | The platform accepted it. |
 | `failed` | Tries ran out, or the platform refused it, or it was not sent (a GA4 event more than 72 hours old, a private address). `last_error` says which. It stays failed until you send it again. |
-| `withheld` | Nothing was sent: the click was guessed, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
+| `withheld` | Nothing was sent: the click was guessed, it looks like a bot and nothing confirmed the sale, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
 | `cancelled` | The conversion or the destination was deleted before it went out. |
 
 A destination you turn off queues nothing; what it had queued waits and goes
@@ -66,7 +66,9 @@ click in Conversion Logs.
   every failed conversion of the last 90 days back in the queue with all
   its tries; the log has the same button on each failed or withheld row. A
   withheld conversion is checked again, and withheld again if it is still
-  held back. A conversion already sent is never sent twice.
+  held back. A conversion already sent is never sent twice. One held back
+  because [its click looks like a bot](#a-click-that-looks-like-a-bot) has
+  its own button, *real sale, send it*.
 - **Send earlier conversions.** A new destination starts with the next
   conversion. *Send earlier conversions* queues the paid conversions of the
   last days you pick that its campaigns take and its log has no row for:
@@ -78,6 +80,48 @@ Both take 5,000 conversions a press and say when more remain. The cron job
 sends about 200 a minute for all destinations together, so the page says how
 many were queued and about how long they take, and each destination shows
 how many are still to send; reload the page to see the counts move.
+
+## A click that looks like a bot
+
+A conversion is withheld from every destination, and left out of the
+[offline conversion files](offline-conversions.md), when both hold:
+
+- its click has a bot or fraud verdict: the bot detector's, a known
+  crawler's address range, or IPQualityScore's fraud score;
+- nothing confirmed the sale: it came from a pixel, a landing page's script,
+  an app, or a postback with no valid token or signature. A pixel's token is
+  in the page it is loaded from, so it confirms nothing.
+
+A sale confirmed by a postback with your token or signature, a payment
+platform's verified notification, an API key, or an upload is sent: that is
+evidence the verdict was wrong. When a confirmed report repeats a sale
+already withheld (the same transaction id on the same click, at the amount
+it stated or with none; or, with no transaction id, the click's one
+conversion), the withheld one is sent.
+
+A refund of a withheld sale waits for it: once the sale is sent, the refund
+follows as below. A withheld sale that replaces one Google Ads already holds
+does not change that order's value until it is confirmed. A refund of a sale
+that was sent goes, whatever confirmed the sale.
+
+A click filtered for any other reason (a repeat visit, your own address, your
+IP list) is not a bot's, and its conversions are sent. A click filtered
+before 1.9.79 has no reason on record, so its conversion is withheld and the
+log says that nothing says why. One such click that converted before 1.9.82
+reads as an ordinary click: that conversion erased its filter flag, and
+nothing else had recorded it. A conversion recorded before 1.9.82 has no
+record of what confirmed it, and on a bot's click counts as unconfirmed.
+
+The log's reason begins `withheld: bot check`. If you know the sale is real,
+press *real sale, send it* on its row (`p202 destination resend <id>
+--delivery-id <n> --real-sale`, or `real_sale` in the API). Your other
+destinations and the offline files take it from then on too; in another
+destination's log it is sent again from there. *Not fraud* on a click, in
+Visitors, also sends what its fraud score held back. Sending all the withheld
+ones again checks them again and releases none of these.
+
+Reports are not changed by any of this: a filtered click that converts counts
+in them, with its revenue, as it always did.
 
 ## Editing a destination
 
@@ -416,8 +460,35 @@ such a conversion twice.
 | --- | --- |
 | `client_id_source` | GA4 joins an event to a browser session only through the `_ga` client id. Prosper202 does not see that cookie, so either your landing page passes the id on a click variable (`c1`–`c4`) or Prosper202 sends `p202.<click id>` (`click`, the default), which records the conversion and its value but not the session's source. |
 | `user_id_source` | `customer` sends `p202c.<customer id>`, the LTV customer's Prosper202 id, as `user_id`, only with hashed user data on and `ad_user_data` not denied. Never the customer's own reference, which can be an email address. |
-| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, as is, whatever the hashed-data and consent settings: do not map one that holds an email address or other personal data. |
+| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, up to 100 characters, whatever the hashed-data and consent settings, except a value that looks like an email address or a phone number ([below](#values-left-out-of-ga4)). Do not map a field that holds other personal data, such as a name. |
 | `campaign_ids` | Only these campaigns' conversions; empty for every campaign. |
+
+### Values left out of GA4
+
+Google Analytics may not be sent an email address or a phone number, and some
+traffic sources put one in a link. Each mapped value is checked whole, before
+it is cut to 100 characters, and again as each round of URL and HTML decoding
+leaves it. One that looks personal is left out and the rest of the event is
+sent. The log says so (`sent without lead (it looks like an email address)`),
+and the delivery's `summary` lists it under `left_out` as `email` or `phone`,
+never the value. When the click variable you picked for the GA client id
+looks personal, the conversion fails unsent and the log says which variable.
+A refund carries no mapped value, and its client id is checked the same way.
+
+| Read as | |
+| --- | --- |
+| Email | `name@domain.tld` anywhere in the value, in any case or encoding; also a value of 150 or more characters that ends in `name@…`, which storage may have cut. A file name such as `logo@2x.png` reads as one too. |
+| Phone | `+` or `tel:` and 8 to 15 digits, with or without separators; a value that is a space and 10 to 15 digits (a `+` in a link arrives as a space); a North American number as `(212) 555-0143`, `212-555-0143`, `212.555.0143` or `1 212 555 0143`. |
+
+A number written as digits alone is **sent**, whatever its length: nothing
+tells `12125550143` from a campaign or ad id. So are a national number of
+another country (`020 7946 0958`), an address spelled out (`jane at example
+dot com`) or in base64, and names. If a link can carry one of those, do not
+map its field. A Google Ads customer ID written with its dashes can read as a
+phone number: write it without them.
+
+Two values are not checked: the network's transaction id, sent as
+`transaction_id`, and event parameter names, which you type.
 
 GA4 takes events up to 72 hours old, so a conversion still unsent after that
 fails with that reason.

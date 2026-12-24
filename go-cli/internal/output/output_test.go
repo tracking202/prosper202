@@ -365,9 +365,9 @@ func TestFormatValue(t *testing.T) {
 			input: float64(1000000),
 			want:  "1000000",
 		},
-		// Money the API sends as numbers: cents stay cents, a finer amount keeps up
-		// to four decimals as a long decimal string does, and none reads as zero.
-		{name: "float64 cents", input: float64(12.5), want: "12.50"},
+		// A number whose field says nothing about it: itself, to four decimals at
+		// most, and none reads as zero. formatKind writes money as cents.
+		{name: "float64 fraction", input: float64(12.5), want: "12.5"},
 		{name: "float64 sub-cent CPC", input: float64(0.00125), want: "0.0013"},
 		{name: "float64 half-cent CPC", input: float64(0.015), want: "0.015"},
 		{name: "float64 computed metric", input: float64(0.288613861), want: "0.2886"},

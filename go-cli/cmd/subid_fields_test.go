@@ -501,6 +501,7 @@ type simulateFake struct {
 	token          string // GET /conversions/postback-auth's token; "" answers 404, a server before 1.9.80
 	secret         string // its signing_secret
 	mode           string // its mode; "" is token
+	recovered      string // its recovered object, as JSON
 	authStatus     int    // that read's status instead, when set
 	postbackStatus int    // gpb.php's status, when set
 
@@ -574,7 +575,11 @@ func (f *simulateFake) server(t *testing.T) {
 			if mode == "" {
 				mode = "token"
 			}
-			fmt.Fprintf(w, `{"data":{"token":%q,"signing_secret":%q,"mode":%q}}`, f.token, f.secret, mode)
+			recovered := f.recovered
+			if recovered == "" {
+				recovered = "null"
+			}
+			fmt.Fprintf(w, `{"data":{"token":%q,"signing_secret":%q,"mode":%q,"recovered":%s}}`, f.token, f.secret, mode, recovered)
 		case "/tracking202/static/gpb.php":
 			f.mu.Lock()
 			f.postback = append(f.postback, r.URL.Query().Get("subid"))
@@ -605,6 +610,47 @@ func simulateRow(t *testing.T, stdout string) map[string]interface{} {
 		t.Fatalf("stdout %q: %v", stdout, err)
 	}
 	return resp.Data[0]
+}
+
+// The networks still hold the credential the read replaced: a pass with the
+// new one would say their postbacks work.
+func TestConversionSimulateStopsWhenTheStoredCredentialWasReplaced(t *testing.T) {
+	const message = "Your stored postback token could not be read, so a new one was made."
+	const both, token = `["token","signing_secret"]`, `["token"]`
+	for name, tc := range map[string]struct {
+		mode, credentials string
+		stops             bool
+	}{
+		"token":                       {"token", token, true},
+		"token, the secret replaced":  {"token", `["signing_secret"]`, false},
+		"signed":                      {"signed", both, true},
+		"signed, the token replaced":  {"signed", token, false},
+		"off, which accepts anything": {"off", both, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &simulateFake{
+				campaign: map[string]interface{}{"aff_campaign_url": "https://hp.example/r?c1=[[subid]]"},
+				location: "https://hp.example/r?c1=4821",
+				token:    "tok", secret: "sec", mode: tc.mode,
+				recovered: `{"credentials":` + tc.credentials + `,"key_recreated":false,"message":"` + message + `"}`,
+			}
+			f.server(t)
+			stdout, stderr, err := executeCommand("conversion", "simulate", "--tracker", "7", "--json")
+			if !tc.stops {
+				if err != nil || simulateRow(t, stdout)["result"] != "PASS" || !strings.Contains(stderr, message) {
+					t.Fatalf("err %v, stdout %q, stderr %q; want a PASS with the notice on stderr", err, stdout, stderr)
+				}
+				return
+			}
+			if err == nil || exitCodeForError(err) != ExitPartialFailure || !strings.Contains(err.Error(), message) ||
+				!strings.Contains(hintFor(err), "p202 conversion postback-url") {
+				t.Fatalf("err %v, hint %q; want the notice and where to get the new URL", err, hintFor(err))
+			}
+			if stdout != "" || f.clicks != 0 || len(f.postback) != 0 {
+				t.Errorf("stdout %q, %d clicks, %d postbacks; want nothing printed or recorded", stdout, f.clicks, len(f.postback))
+			}
+		})
+	}
 }
 
 func TestConversionSimulatePostsTheCampaignsSubidField(t *testing.T) {

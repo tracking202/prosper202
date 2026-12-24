@@ -13,6 +13,10 @@
          failOnWarning="false"
          verbose="true">
 
+    <extensions>
+        <extension class="Tests\Support\OfflineRun" file="tests/Support/OfflineRun.php" />
+    </extensions>
+
     <testsuites>
         <testsuite name="default">
             <directory>tests</directory>
