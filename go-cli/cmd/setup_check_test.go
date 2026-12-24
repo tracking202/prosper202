@@ -69,3 +69,22 @@ func TestSetupCheckIsRefusedStaged(t *testing.T) {
 		t.Fatalf("it sent %+v", *seen)
 	}
 }
+
+func TestSetupCheckSendsThePastedURLAsItIsAndSaysWhatWasRecorded(t *testing.T) {
+	seen := reviewPlanServer(t, map[string]string{"POST setup/tracking-check": `{"data":{"status":"passed","failed_step":null,"domain":"t.example.com","domain_problem":null,
+		"steps":[{"id":"url","status":"passed","message":"u"}],"evidence":{"click_id":7,"conversion_id":9,"conversion_amount":1.00,"conversion_currency":"USD"},
+		"url":{"endpoint":"gpb","notes":["The URL sends no transaction id."]}}}`})
+	const pasted = "https://t.example.com/tracking202/static/gpb.php?amount=#pay#&subid={aff_sub}"
+	out, _, err := executeCommand("setup", "check", "--url", pasted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*seen) != 1 || len((*seen)[0].Body) != 1 || (*seen)[0].Body["url"] != pasted {
+		t.Fatalf("requests = %+v, want the URL as pasted and nothing else", *seen)
+	}
+	for _, want := range []string{"conversion 9 on click 7, 1.00 USD", "Note: The URL sends no transaction id."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q does not say %q", out, want)
+		}
+	}
+}

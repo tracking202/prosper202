@@ -7,7 +7,7 @@ the web UI:
 | Method | Path | The Setup page |
 | ------ | ---- | -------------- |
 | `GET` | `/setup/tracking-check` | Help › Is my tracking working? |
-| `POST` | `/setup/tracking-check` | Help › Run a test |
+| `POST` | `/setup/tracking-check` | Help › Run a test; with `url`, Postback / Pixel › Send a test conversion |
 | `GET` | `/landing-pages/{id}/code` | Get LP Code (simple and advanced) |
 | `POST` | `/landing-pages/{id}/check` | Get LP Code's "Check my page": whether the page at the saved URL carries its code |
 | `GET` | `/{resource}/{id}/uses` | Where an offer, network, traffic source or account, landing page or text ad is used |
@@ -75,6 +75,38 @@ is a warning, not a failure: some hosts cannot reach their own public address.
 **Evidence.** `evidence` lists the install id, version, click, transaction and
 conversion ids, the postback mode and the last cron run. It is not signed: it is
 the install's own statement, for someone who can look the records up.
+
+**Your network's URL.** `POST` with `{"url": "…"}` reports the test conversion
+through the postback or pixel URL you gave a network (`gpb.php`, `gpx.php` or
+`upx.php`, or the image or iframe tag). Prosper202 fills it in as the network
+would:
+
+| In the URL | Sent |
+| ---------- | ---- |
+| `subid` or `sid` with a macro | the test click's SubID |
+| no SubID (`subid` missing, empty or `[[subid]]`), on a postback that sends back an ad click id (`gclid`, `msclkid`, … or a [parameter you list](#when-the-network-does-not-send-the-subid-back)) | the ad click id the test click carried; one of your own parameters is sent as `gclid`, and `url.notes` says so |
+| no SubID, on any other postback | nothing: the check fails at `url` |
+| no SubID, on a pixel | the click's cookie, and `url.notes` says the pixel relies on it |
+| `subid` with a fixed number, or with text around the macro (`c{aff_sub}`) | nothing: the check fails at `url` |
+| `amount` with a macro | 1.00 in the macro's place |
+| `amount` with a fixed number | as pasted |
+| `amount` that does not arrive as a plain number (`$25`, `1,50`, `25USD`, `${{payout}}`) | as pasted, around any macro; the check fails at `postback`, because a real one is refused and records no sale |
+| `amount` empty or missing | nothing: the conversion takes the test campaign's payout, which is 0 |
+| a transaction id name (`txid`, `order_id`, …) with a macro | the test's own id |
+| `[[payout]]`, `[[transactionid]]` or another of Prosper202's own tokens | as pasted: your network does not fill it. With `[[payout]]` the check fails at `conversion`, because a real one takes its campaign's payout instead |
+| `p202_token` | as pasted, so a missing or rotated token fails as it will for the network. While the account asks for no token it passes, and `url.notes` says so |
+| `p202_postback` | as pasted: the test is held to that saved postback's own mode and token, and fails at `postback` when it is deleted or not yours. One that is no saved postback's id fails at `url` |
+| `status=reversed` on a postback | nothing: that URL takes a sale back, and the check fails at `url` |
+| anything else | nothing; `url.not_sent` lists it |
+
+A value with no macro marks that starts with a letter (`xxC1xx`) is taken for a
+macro, and `url.notes` says that was a guess.
+
+The URL's own host is never requested: the call goes to this install, and
+`url.notes` says when the host is not the one in Setup's own URLs. Another path on
+that host fails the check at `url`. `url.received` is
+what the postback log holds for it. The result is not stored as the account's
+latest check, so a wrong URL does not make Help say tracking is broken.
 
 **Who may run it.** The key needs `setup:write` and `:write` on each kind of
 record the check makes: `aff-networks`, `campaigns`, `trackers`, `clicks` and

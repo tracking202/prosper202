@@ -204,7 +204,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 setup health",
 		Phrases: []string{"is my tracking working", "are clicks being recorded", "tracking status"}},
 	{Run: "p202 setup check",
-		Phrases: []string{"verify my tracking", "test click and test sale", "check tracking end to end"}},
+		Phrases: []string{"verify my tracking", "test click and test sale", "check tracking end to end", "test my postback url"}},
 	{Run: "p202 landing-page check",
 		Phrases: []string{"check my page", "is the tracking code installed", "verify the code is on the page"}},
 	{Run: "p202 text-ad check-copy", Pages: []string{"Setup › Check Ad Copy"},

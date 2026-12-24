@@ -54,11 +54,15 @@ final class InstallRequests
         return TrackingDomain::normalize($this->storedDomain);
     }
 
-    /** @param string $path from the install's directory, with no leading slash */
-    public function get(string $path): InstallAnswer
+    /**
+     * @param string $path from the install's directory, with no leading slash
+     * @param string|null $cookie the `name=value` a visitor's browser would send
+     */
+    public function get(string $path, ?string $cookie = null): InstallAnswer
     {
+        $sentCookie = $cookie === null ? [] : [CURLOPT_COOKIE => $cookie];
         if (!$this->useListener) {
-            $answer = $this->byDomain($path);
+            $answer = $this->byDomain($path, $sentCookie);
             if ($answer !== null) {
                 return $answer;
             }
@@ -71,7 +75,7 @@ final class InstallRequests
             CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT,
             CURLOPT_TIMEOUT => self::TIMEOUT,
             CURLOPT_USERAGENT => self::USER_AGENT,
-        ]);
+        ] + $sentCookie);
         $sent = ($this->transport)($options);
 
         return new InstallAnswer(
@@ -84,8 +88,12 @@ final class InstallRequests
         );
     }
 
-    /** The answer by the tracking domain, or null when this server could not reach it there. */
-    private function byDomain(string $path): ?InstallAnswer
+    /**
+     * The answer by the tracking domain, or null when this server could not reach it there.
+     *
+     * @param array<int, mixed> $sentCookie
+     */
+    private function byDomain(string $path, array $sentCookie): ?InstallAnswer
     {
         $url = TrackingBaseUrl::build($this->storedDomain, $this->server, $this->installRoot) . $path;
         try {
@@ -93,7 +101,7 @@ final class InstallRequests
             $proxy = EgressProxy::configured();
             $options = array_replace(
                 PostbackSender::curlOptions($target, self::TIMEOUT, $proxy),
-                [CURLOPT_USERAGENT => self::USER_AGENT]
+                [CURLOPT_USERAGENT => self::USER_AGENT] + $sentCookie
             );
         } catch (WebhookRefused | \UnexpectedValueException $e) {
             $this->domainProblem = $e->getMessage();

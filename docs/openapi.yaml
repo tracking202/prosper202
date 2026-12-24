@@ -24279,7 +24279,21 @@ paths:
 
         `evidence` is this install's own unsigned statement of what it wrote.
 
-        Send an empty object. Not stageable and no dry run. Needs
+        With `url`, the conversion is reported through the postback or pixel
+        URL the operator gave a network, as that network would: its macros
+        are replaced with the test's values, its fixed values and token are
+        sent as pasted, and a first step, `url`, fails when no conversion
+        could name its click: no SubID the network can fill in and, on a
+        postback, no ad click id sent back. It also fails when the URL has
+        another path on the host Setup's own URLs name, or takes a sale back
+        (`status=reversed`). An amount that does not arrive as
+        a plain number is refused, so it fails at `postback`. A URL that names
+        a saved postback (`p202_postback`) is held to that one's mode and
+        token. The URL's own host is never requested; the call goes
+        to this install, and `url.notes` says when the two differ. This check
+        is not stored as the account's latest one (`check_id` is null).
+
+        Send an empty object to test the install itself. Not stageable and no dry run. Needs
         `access_to_setup_section` and `setup:write`, and `aff-networks:write`,
         `campaigns:write`, `trackers:write`, `clicks:write` and
         `conversions:write` for the kinds of record it makes; the AI agent
@@ -24297,6 +24311,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  maxLength: 2000
+                  description: >-
+                    A gpb.php, gpx.php or upx.php URL from Setup > Postback / Pixel, or its image or iframe tag,
+                    with the network's macros in it.
       responses:
         "200":
           description: What the check found
@@ -29006,9 +29027,9 @@ components:
     TrackingCheck:
       type: object
       properties:
-        check_id: {type: integer}
+        check_id: {type: integer, nullable: true, description: "Null when `url` was tested."}
         status: {type: string, enum: [passed, failed]}
-        failed_step: {type: string, nullable: true, enum: [click, click_recorded, postback, conversion, null]}
+        failed_step: {type: string, nullable: true, enum: [url, click, click_recorded, postback, conversion, null]}
         started_at: {type: integer}
         finished_at: {type: integer}
         steps:
@@ -29016,11 +29037,11 @@ components:
           items:
             type: object
             properties:
-              id: {type: string, enum: [click, click_recorded, postback, conversion]}
+              id: {type: string, enum: [url, click, click_recorded, postback, conversion]}
               status: {type: string, enum: [passed, failed, skipped]}
               message: {type: string}
         domain: {type: string, description: "The account's tracking domain; empty when none is saved."}
-        reached_by: {type: string, enum: [tracking_domain, this_server]}
+        reached_by: {type: string, nullable: true, enum: [tracking_domain, this_server, null], description: "Null when nothing was requested."}
         domain_problem: {type: string, nullable: true, description: "Why this server could not use its tracking domain."}
         evidence:
           type: object
@@ -29033,7 +29054,7 @@ components:
             user_id: {type: integer}
             test_account_id: {type: integer, description: "The reserved account the records belong to."}
             click_id: {type: integer, nullable: true}
-            transaction_id: {type: string}
+            transaction_id: {type: string, nullable: true, description: "Null when the tested URL sends none."}
             postback_auth_mode: {type: string, nullable: true, enum: ["off", token, signed, null]}
             postback_presented: {type: string, nullable: true}
             postback_log_id: {type: integer, nullable: true}
@@ -29042,6 +29063,29 @@ components:
             conversion_currency: {type: string, nullable: true, description: "The currency the ledger recorded; null when the row has none."}
             conversion_recorded_at: {type: integer, nullable: true}
             cron_last_run_at: {type: integer, nullable: true}
+        url:
+          type: object
+          description: Only when `url` was tested.
+          properties:
+            endpoint: {type: string, enum: [gpb, gpx, upx]}
+            host: {type: string, description: "The URL's own host, which was not requested."}
+            notes:
+              type: array
+              items: {type: string}
+              description: "What works and may still not be what was meant: no transaction id, a fixed amount, a value taken for a macro, another host."
+            not_sent:
+              type: array
+              items: {type: string}
+              description: The URL's parameters the test left out.
+            received:
+              type: object
+              nullable: true
+              description: "What the postback log holds for the test; null when nothing reached it."
+              properties:
+                outcome: {type: string}
+                http_status: {type: integer}
+                reason: {type: string, nullable: true}
+                credential: {type: string, description: "The kind of credential the URL carried."}
 
     LandingPageCheck:
       type: object
