@@ -1,0 +1,165 @@
+{
+  "examples": {
+    "smallest": {
+      "click_id": 940418
+    },
+    "full": {
+      "click_id": 940418,
+      "transaction_id": "order-1001",
+      "conv_time": 1797940000,
+      "payout": "25.50",
+      "customer_ref": "c-77",
+      "customer_ref_type": "merchant_id",
+      "customer_crm": {
+        "first_name": "Ann",
+        "country": "US"
+      },
+      "items": [
+        {
+          "sku": "A-1",
+          "quantity": 2,
+          "unit_price": 12.75
+        }
+      ]
+    },
+    "reversal": {
+      "click_id": "940418",
+      "transaction_id": "order-1001",
+      "status": "reversed",
+      "reversal_id": "refund-9",
+      "payout": 25.5
+    }
+  },
+  "refused": [
+    {
+      "name": "no_click",
+      "from": "full",
+      "remove": [
+        "/click_id"
+      ],
+      "at": "/click_id",
+      "keyword": "required",
+      "because": "the click is named"
+    },
+    {
+      "name": "click_with_letters",
+      "from": "full",
+      "set": {
+        "/click_id": "12abc"
+      },
+      "at": "/click_id",
+      "keyword": "anyOf",
+      "because": "12abc is not click 12"
+    },
+    {
+      "name": "misspelled",
+      "from": "full",
+      "set": {
+        "/txid": "order-1001"
+      },
+      "at": "/txid",
+      "keyword": "additionalProperties",
+      "because": "an unknown field is refused, not dropped"
+    },
+    {
+      "name": "fraction_id",
+      "from": "full",
+      "set": {
+        "/transaction_id": 1.5
+      },
+      "at": "/transaction_id",
+      "keyword": "type",
+      "because": "send a long id as a string"
+    },
+    {
+      "name": "date",
+      "from": "full",
+      "set": {
+        "/conv_time": "2026-12-23"
+      },
+      "at": "/conv_time",
+      "keyword": "anyOf",
+      "because": "a time is a unix second"
+    },
+    {
+      "name": "payout_text",
+      "from": "full",
+      "set": {
+        "/payout": "$25"
+      },
+      "at": "/payout",
+      "keyword": "anyOf",
+      "because": "an amount is a number"
+    },
+    {
+      "name": "payout_too_large",
+      "from": "full",
+      "set": {
+        "/payout": 1000000
+      },
+      "at": "/payout",
+      "keyword": "anyOf",
+      "because": "one conversion holds up to 999999.99999"
+    },
+    {
+      "name": "approved",
+      "from": "reversal",
+      "set": {
+        "/status": "approved"
+      },
+      "at": "/status",
+      "keyword": "const",
+      "because": "reversed is the only status"
+    },
+    {
+      "name": "reversal_id_alone",
+      "from": "full",
+      "set": {
+        "/reversal_id": "refund-9"
+      },
+      "at": "/status",
+      "keyword": "required",
+      "because": "without status the body would record a new sale"
+    },
+    {
+      "name": "unknown_ref_type",
+      "from": "full",
+      "set": {
+        "/customer_ref_type": "cookie"
+      },
+      "at": "/customer_ref_type",
+      "keyword": "enum",
+      "because": "the type names how the id was made"
+    },
+    {
+      "name": "misspelled_line",
+      "from": "full",
+      "set": {
+        "/items/0/unit_pirce": 12
+      },
+      "at": "/items/0/unit_pirce",
+      "keyword": "additionalProperties",
+      "because": "nested fields are checked too"
+    },
+    {
+      "name": "zero_quantity",
+      "from": "full",
+      "set": {
+        "/items/0/quantity": 0
+      },
+      "at": "/items/0/quantity",
+      "keyword": "anyOf",
+      "because": "a line has a quantity above 0"
+    },
+    {
+      "name": "long_country",
+      "from": "full",
+      "set": {
+        "/customer_crm/country": "USA"
+      },
+      "at": "/customer_crm/country",
+      "keyword": "maxLength",
+      "because": "two letters"
+    }
+  ]
+}

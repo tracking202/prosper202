@@ -103,6 +103,15 @@ final class OfferUrlCarriesEachClickIdOnceTest extends TestCase
         self::assertSame('gbraid=G1&promo=spring', $packed);
     }
 
+    /** PHP refuses to send a Location with a line break or a NUL in it, and the visitor was left on a blank page. */
+    public function testAControlCharacterInAPassedOnValueIsEncodedForTheHeader(): void
+    {
+        $request = ['t202id' => '42', 'adset' => "shoes\r\n", 'na\nme' => "a\0b", 'promo' => "caf\u{e9} & \u{1F600}"];
+        $url = self::redirect($request, 'https://offer.example/go?aff=7');
+
+        self::assertSame("https://offer.example/go?aff=7&adset=shoes%0D%0A&na\\nme=a%00b&promo=caf\u{e9} & \u{1F600}", $url, 'and nothing else changes');
+    }
+
     /**
      * @param array<string, string> $request
      */

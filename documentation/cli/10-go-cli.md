@@ -80,6 +80,13 @@ the profile default `p202 config set-default output.format <format>`; an agent m
 its pretty-printed form, and `p202 config show` reports the format in use and why. The evidence for
 each marker is in `docs/cli-agent.md`.
 
+**Numbers in a table** read as what they are. Money always has cents and shows up to 4 decimals when
+it is finer (`500.00`, `0.0042`); a rate whose field is a percentage carries its sign (`conv_rate`,
+`roi`, `*_pct`: `1.5%`), and one that is a fraction or a multiple does not (`repeat_rate` `0.5`,
+`ltv_cac` `3.2`); a count or a quantity is the number itself (`3` clicks, `1.5` units). A figure
+smaller than 4 decimals show is written out, never as 0. `--json`, `--ndjson` and `--csv` carry
+the values as the server sent them.
+
 **One page of a list.** A command that reads one page (`--limit`, `--offset`) passes the server's
 `truncated` through under `--json`: `true` when rows remain after the page. A table says so on
 stderr, naming the next `--offset`; `--all` reads on while `truncated` is `true` and stops when it is
@@ -104,8 +111,10 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
-ask for a breakdown. A
+dead/broken, undo/revert, link/url, create/add/new/set up and delete/remove/get rid
+match, the web UI's "redirector" reads as `rotator`, a query that asks for a new
+thing ("create a", "make a", "I need a") gets the command that makes it first, and "per"/"by" ask for a
+breakdown. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
@@ -123,8 +132,12 @@ one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
 field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
-three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, for a script to
+three quarters of the query's words, and is false for a command that deletes or
+removes something when the query has no word asking for that ("preview my rotator
+rules"), for one that removes nothing when the query opens by asking for a removal, and
+for one that does not say it renames what the query renames. When it is false, a table
+says "No confident match" above the list with the reason, and the JSON's `hint` says it
+too. A command's own name always finds it first. `--quiet` prints the first path alone, for a script to
 run, and asks more than `good_match` before it does: no word in `unknown_terms`,
 and a first result scoring at least 1.25 times the next command in one of the two
 rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
@@ -158,6 +171,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign create` | Create a campaign |
 | `p202 campaign update <id>` | Update a campaign |
 | `p202 campaign delete <id>` | Delete a campaign |
+| `p202 campaign clone <id>` | Create a campaign with every setting of this one (not its trackers, landing pages, goals or economics), named with `--name` or the source's name plus " (Clone)"; `--dry-run` shows the copy and creates nothing |
 | `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`, `undo_manifest` on each applied row under `--ndjson`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
 | `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
@@ -239,7 +253,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 attribution model list` | List attribution models |
 | `p202 attribution export create` | Queue a multi-touch export: every group of a breakdown as CSV, now or at `--run-at`, optionally POSTed to an https `--webhook-url` (signed; public addresses only, pinned, no redirects). `export list`, `get`, `download <id> --output file`, `retry`, `delete` |
 | `p202 app postbacks list` | List received SKAdNetwork and AdAttributionKit postbacks (`--registration-id`, `--protocol skan\|aak`, `--conversion-type`, `--ad-interaction-type`, `--signature valid\|invalid\|unverifiable\|development`; `app postbacks get <id>` for one). `--redownload` and `--fidelity-type` are SKAdNetwork's spellings of the same two filters and match both protocols — `--redownload 1\|0` selects `conversion_type` `redownload`\|`download`, `--fidelity-type 1\|0` selects `ad_interaction_type` `click`\|`view` — but only `--conversion-type` can name `re-engagement`, so prefer the neutral pair |
-| `p202 app report` | The app report: Apple's postbacks with SKAN decoding by default (as before Android), Android installs with `--platform android`, both with `--platform all` (totals in `meta.totals`: `{ios, android, combined}`). Any platform groups by `day\|registration\|platform`; iOS also by `ad-network\|source\|country\|version\|protocol\|conversion-type`, counting unique trusted postbacks and every trust class beside them; Android also by `campaign\|match-state\|integrity-state\|ctit-flag\|goal` (the funnel), with `--match-state`, `--integrity-state`, `--trusted`, `--test`, `--aff-campaign-id`, `--ctit-flag short\|ok\|long\|unmeasured`, `--fast-goals 0\|1` (rows carry `ctit_measured`, `ctit_short`, `ctit_long`, `fast_goals`). A grouping or filter one platform lacks is refused before any request, naming the `--platform` to use. A day report with no `--time-from` covers the whole retained history: it returns the newest `--limit` populated days however far back they sit, and sets `meta.groups_truncated` when older ones were cut |
+| `p202 app report` | The app report: Apple's postbacks with SKAN decoding by default (as before Android), Android installs with `--platform android`, both with `--platform all` (totals in `meta.totals`: `{ios, android, combined}`). `revenue` is in the account's `currency`; what Android installs earned in another currency is in `other_currencies`, on its row and for the whole answer in `meta`, and is never added. Any platform groups by `day\|registration\|platform`; iOS also by `ad-network\|source\|country\|version\|protocol\|conversion-type`, counting unique trusted postbacks and every trust class beside them; Android also by `campaign\|match-state\|integrity-state\|ctit-flag\|goal` (the funnel), with `--match-state`, `--integrity-state`, `--trusted`, `--test`, `--aff-campaign-id`, `--ctit-flag short\|ok\|long\|unmeasured`, `--fast-goals 0\|1` (rows carry `ctit_measured`, `ctit_short`, `ctit_long`, `fast_goals`). A grouping or filter one platform lacks is refused before any request, naming the `--platform` to use. A day report with no `--time-from` covers the whole retained history: it returns the newest `--limit` populated days however far back they sit, and sets `meta.groups_truncated` when older ones were cut |
 | `p202 app link <registration-id>` | The store link a campaign advertising the app should send its clicks to (Android: with `[[p202_install_token]]`), and with `--campaign-id N` whether that campaign is ready and what is missing; `--apply` sets the campaign's offer URL and, for Android, links it to the app |
 | `p202 app notifications` | The traffic-source postbacks app installs' goals queued, one row per pixel URL, with `meta.summary` counting each status (`--registration-id`, `--status pending\|sent\|failed\|cancelled\|suppressed`, `--kind reached\|correction\|retraction`, `--time-from/--time-to`) |
 | `p202 app list` | Registered apps, iOS and Android (CRUD; `app create --store-link <App Store or Google Play link>` registers from a link the server reads, or `--app-key`; registering claims the app's postbacks; `--accept-test-signals 1` trusts AdAttributionKit development-signed postbacks while integration-testing; `--platform ios\|android` narrows the list; Android fraud limits on create and update: `--ctit-min-seconds`, `--ctit-max-seconds`, `--install-cap-per-minute`, `--event-cap-per-minute`, `--fast-goal-seconds`, `--fast-goal-policy count\|hold`, see [Android installs §10](../api/24-android-installs.md#10-fraud-limits)) |
@@ -270,6 +284,7 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 agent-guard show` | The AI agent limits (Account › AI agent limits, `GET /agent-guard`): on or off, which keys they hold, dry run or enforce, the caps and steps, the kill switch, and spend today and this month against the caps. `set` reads the limits and saves them whole with only what its flags change: `--enabled 0\|1`, `--applies-to ai_connections\|api_keys`, `--mode dry_run\|enforce`, `--currency`, the caps (`--daily-cap`, `--monthly-cap`, `--campaign-cap`), steps (`--max-budget-step`, `--max-bid-step` in percent, `--max-changes`, `--cooldown-hours`), approval (`--ask-over`, `--ask-new-spend 0\|1`), kill switch (`--target-cpa`, `--cpa-multiple`, `--kill-hours`, `--min-spend`, `--roas-floor`), `--spike-multiple`, or a whole policy from `--policy-file` (`-` for stdin); a value that is not a plain number is refused before any request. `kill` and `reset` turn the kill switch on and off. `log [--limit 1-500] [--before <id>]` lists the decisions, newest first, with why, and notes the next `--before`. `check --tool <name> [--args '{…}'] [--budgets '{"id":amount}'] [--bids …] [--paused-budgets …] [--will-run]` asks what the limits decide before a change made outside Prosper202, such as an ad platform's own budget tool; nothing is called on the platform. Under a daily, monthly or per-campaign cap, `--budgets` and `--paused-budgets` list every running and paused campaign, or a call that raises or turns on spend asks. Saving and the kill switch need `access_to_personal_settings`, and a key the limits hold is refused. The connector's `agent_guard_show` and `agent_guard_check` (listed by `get_more_tools`) are the same |
 | `p202 eval run` | Run behavioral evals against an agent driving this instance |
 | `p202 system health` | Health check, plus a TLS certificate check of an https base URL made first, on its own connection (verified handshake, no HTTP request). Adds `tls_status` (`ok`, `expiring` within `--cert-warn-days` (default 21), `expired`, `hostname_mismatch`, `unknown_authority`, `invalid`, `unreachable`; `not_used` for http), `tls_not_after`, `tls_days_left`, `tls_issuer` and `tls_detail`. Exits 5 with the health object on stdout when `tls_status` is not `ok`/`not_used`; an expired certificate is reported as expired with a `certbot renew` hint, not as the network error the API call then hits |
+| `p202 system release-notes` | The installed version's release notes, or with `--since 1.9.76` those of every version after it, newest first. `installed_version_has_notes` is `false` when this install ships none for its version |
 | `p202 system info` | Account › Settings for this install: code and database versions (`database_upgrade_needed`), PHP and MySQL versions, memcache, PHP limits, clicks recorded, database size, cron last ran, DataEngine progress, and the GeoIP database (`geoip_database`: `state` current, stale, missing or unreadable, `built_on`, `age_days`) with its refresh (`geoip_refresh`: whether the MaxMind credentials are stored, never them, and how the last run ended). `system login-log [--limit 1-500] [--status passed\|failed\|not_completed]` lists sign-in attempts (user name, time, IP, status: `not_completed` is a right password a database failure stopped, which the sign-in throttle does not count). `system integrations` prints the ClickBank/JVZoo/Zaxaa/Slack/PayKickstart notification URLs and whether each secret is stored (JVZoo has two, `jvzoo` for an affiliate's Affiliate IPN and `jvzoo_vendor` for a product's JVZIPN URL; PayKickstart's `keys_stored` counts its IPN secret keys). `system metrics` prints sync counters, the job queue and alerts. Admin and a role with `access_to_settings` (`access_to_api_integrations` for integrations); a non-admin key exits 2 with a hint naming the role |
 | `p202 system retention show` | Click-data retention, install-wide: `show`, `set --days 0-36500` and/or `--request-headers-days 1-36500` (how long clicks' request headers are kept; asks when either keeps less than now; `--force`), `delete-before --date YYYY-MM-DD` (schedules the cron job to delete every click all of whose visits were before the day; irreversible, so it always previews per-table counts and asks; `--dry-run` stops at the preview; the write carries the previewed `cutoff_time` and a 409 means run it again). `system isp-lookup show\|enable\|disable` is MaxMind ISP lookup (enable is refused while the ISP database is missing). None can be staged |
 | `p202 system traffic-source-owners show` | The traffic sources Setup › Traffic Sources' rename moved out of their accounts' user before 1.9.79: each source other users' traffic source accounts name, the user it is in, each user whose accounts name it (accounts, clicks, conversions), `repair_to` and why it is `ambiguous`. `repair <ppc_network_id>` moves one back (says what moves where and asks; `--force`), `--to-user-id` names the user for an ambiguous one, `--all` moves every source the report names a user for, one request each. `split <ppc_network_id>` clears a source accounts of more than one user name, which no move does: it stays where it is and each `named_by` user gets a copy of their own (name, custom variables, removed mark) that their accounts move onto. Each request sends back what the report showed, and a source that changed since is refused and left. Nothing moves by itself; from 1.9.80 the server's cron job splits by itself, hourly, a source every other user's account was put on after it was last saved, and `show` says which those are (`automatic`), which were split in the last 30 days, and for a source that still waits, that its custom variable values are not being recorded. Admin and a role with `access_to_settings`, whose user may act on both users. Cannot be staged |
@@ -719,9 +734,9 @@ The UI's **Setup** section's code and per-source settings, over the
 tracker or a conversion-tracking setup without the web UI. Each needs a role
 with `access_to_setup_section`, as the Setup pages do (a role without it is
 exit 2 with a hint naming `p202 user role assign`), and only reaches the
-account's own records. `p202 ppc-network variable` needs
-`remove_traffic_source` as well (Super user or Admin): the Traffic Sources
-page shows its variables dialog only to a role with it.
+account's own records. `p202 ppc-network variable delete` needs
+`remove_traffic_source` as well (Super user or Admin), as removing one in the
+Traffic Sources page's variables dialog does.
 
 ```bash
 # The landing page's code: loader, then the way out to the offer.
@@ -754,7 +769,11 @@ p202 ppc-account pixel create 4 --type-id 4 --code 'https://network.example/pb?c
   universal JavaScript pixel is the page's several-line `<script>` block;
   `landing-page code -q` prints the page's id); `--campaign` chooses the advanced form, and `--type universal` belongs
   to `pixel`. Values are written in as given; spaces, quotes, `<`, `>`, `\` and
-  `&` are refused.
+  `&` are refused. If the stored postback token could not be read, the server
+  makes a new one with this answer and the URLs your networks hold stop
+  working: stderr says so (`postback_auth_recovered` under `--json`), and
+  `conversion simulate` fails before its click instead of passing with the new
+  one.
 - **`ppc-network variable`** edits the extra parameters the source's tracking
   links carry (`tracker get-url` shows them). Every field is required;
   characters that would break every link of the source (spaces, `&`, `#`, `?`,
@@ -1177,6 +1196,8 @@ envelope, so an agent reads structured fields instead of parsing prose:
 | `http_status` | API errors | The server's status code |
 | `api_code` | API errors from a server that sends one | The server's stable error code (`version_conflict`, `name_taken`, `upgrade_pending`, …; the list is in the API's Errors section) |
 | `field_errors` | 422 responses | Per-field messages from the server |
+| `connect_access` | A scope refusal that connecting the AI app again would lift | The access to choose on the approval page: `read`, `propose` or `write` |
+| `connect_customer_records` | Beside `connect_access`, when needed | `true`: the approval page's "Also read my customers' records" must be ticked too |
 | `retry_after_seconds` | 429 responses that say | Seconds to wait before running the same command again: the server's `retry_after_seconds`, else its `Retry-After` header |
 
 A multi-profile report whose profiles all fail, in different ways, names

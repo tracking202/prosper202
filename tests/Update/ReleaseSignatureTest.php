@@ -371,7 +371,7 @@ final class ReleaseSignatureTest extends TestCase
     private function runScript(array $args, string $secret): array
     {
         $command = array_merge([PHP_BINARY, dirname(__DIR__, 2) . '/build/scripts/sign-release.php'], $args);
-        $env = ['PATH' => (string)getenv('PATH'), 'P202_RELEASE_SIGNING_KEY' => $secret];
+        $env = ['PATH' => (string)getenv('PATH'), 'P202_RELEASE_SIGNING_KEY' => $secret] + \Tests\Support\OfflineRun::variables();
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
         self::assertIsResource($process);
         $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);

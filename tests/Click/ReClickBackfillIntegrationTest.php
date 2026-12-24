@@ -497,7 +497,7 @@ final class ReClickBackfillIntegrationTest extends TestCase
 
     /**
      * A click that fails for an hour of runs is the click's to fail (a value
-     * its rows hold), not the moment's: once it has failed with an error of
+     * its rows hold), not the server's: once it has failed with an error of
      * its own in STEP_OVER_RUNS runs over STEP_OVER_SECONDS it is logged,
      * counted and stepped over, and the walk goes on and finishes, saying so.
      * Either condition alone keeps retrying it: ten runs inside a minute (a
@@ -593,6 +593,8 @@ final class ReClickBackfillIntegrationTest extends TestCase
             'an error during commit' => 1180,
             'a permission refused' => 1142,
             'a user\'s resources used up' => 1226,
+            'a privilege missing' => 1227,
+            'a column added with no default' => 1364,
         ];
         foreach ($errors as $what => $errno) {
             foreach ($modes as $how => $mode) {

@@ -461,6 +461,7 @@ class ConversionsController
             // Provenance: written through the API, by this key (a digest of
             // it; the breakdown names the key from it).
             'source' => \Prosper202\Conversion\Ledger\ConversionSource::API->value,
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
         ];
         $keyRef = \Api\V3\RequestContext::apiKeyRef();
         if ($keyRef !== '') {

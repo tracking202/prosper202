@@ -498,6 +498,8 @@
             return;
         }
         var errors = modal.querySelector('[data-variables-error]');
+        // The server refuses a list that leaves a saved variable out for a role that may not remove one.
+        var canRemove = form.getAttribute('data-can-remove') === '1';
         var networkId = '';
 
         function say(text) {
@@ -533,6 +535,9 @@
                 ['name', 'parameter', 'placeholder'].forEach(function (field) {
                     row.querySelector('[data-var="' + field + '"]').value = variable[field] || '';
                 });
+                if (!canRemove) {
+                    row.querySelector('[data-p202-remove-row]').remove();
+                }
             });
             if (saved.length === 0) {
                 addRow(adder);
@@ -549,6 +554,10 @@
                     placeholder: row.querySelector('[data-var="placeholder"]').value
                 };
             });
+            if (!vars.length && !canRemove) {
+                say('There is nothing to save: add a variable first.');
+                return;
+            }
             var payload = vars.length
                 ? { post_vars: 1, ppc_network_id: networkId, vars: vars }
                 : { delete_vars: 1, ppc_network_id: networkId };
@@ -564,7 +573,7 @@
                     save.disabled = false;
                 })
                 .fail(function (xhr) {
-                    say('The variables were not saved: ' + ((xhr && xhr.responseText) || 'the request failed') + '.');
+                    say('The variables were not saved: ' + ((xhr && xhr.responseText) || 'the request failed').trim().replace(/\.$/, '') + '.');
                     save.disabled = false;
                 });
         });
