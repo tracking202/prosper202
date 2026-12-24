@@ -411,6 +411,8 @@ final class PublisherCreditIntegrationTest extends TestCase
             . $users . ') AND publisher_user_id NOT IN (' . $users . ')');
         try {
             self::q('DELETE FROM 202_publisher_grants');
+            self::q('DELETE FROM 202_version');
+            self::q("INSERT INTO 202_version SET version = '1.9.80'");
             self::assertTrue(_upgrade_publisher_grants());
             $pairs = self::$db->query("SELECT CONCAT(user_id, '>', publisher_user_id) FROM 202_publisher_grants"
                 . " WHERE user_id IN ($users) ORDER BY 1")->fetch_all();
@@ -429,7 +431,15 @@ final class PublisherCreditIntegrationTest extends TestCase
             self::assertTrue(_upgrade_publisher_grants());
             $left = self::$db->query('SELECT 1 FROM 202_publisher_grants WHERE user_id = ' . self::OTHER_OWNER);
             self::assertSame(0, $left->num_rows);
+
+            // Nor does the step taken again on a 1.9.81 database whose every grant was taken back.
+            self::q('DELETE FROM 202_publisher_grants');
+            self::q("UPDATE 202_version SET version = '1.9.81'");
+            self::assertTrue(_upgrade_publisher_grants());
+            $given = self::$db->query('SELECT 1 FROM 202_publisher_grants');
+            self::assertSame(0, $given->num_rows, 'a grant taken back was given again');
         } finally {
+            self::restoreVersions();
             self::q('DELETE FROM 202_publisher_grants');
             self::q('INSERT INTO 202_publisher_grants SELECT * FROM pc_grants_held');
             self::q('DROP TEMPORARY TABLE pc_grants_held');

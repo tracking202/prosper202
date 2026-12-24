@@ -30,6 +30,10 @@ drops that column.
   and how (page, API, upgrade), when, and the id of the key it was sealed
   with. Never the value.
 
+Each [saved postback](../api/27-setup.md#saved-postbacks)'s token and signing
+secret are kept here too, as `postback_<id>_token` and
+`postback_<id>_signing_secret`, and erased when it is deleted.
+
 ## The secrets key
 
 The key that seals the data keys is read, in this order, from:

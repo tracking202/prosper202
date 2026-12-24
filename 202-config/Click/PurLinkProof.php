@@ -6,7 +6,7 @@ namespace Prosper202\Click;
 
 use InvalidArgumentException;
 
-/** A purpose-scoped proof for a click allocated by the current request. */
+/** A purpose-scoped proof for a click the current request allocated, or matched to its page view. */
 final class PurLinkProof
 {
     public const EXIT = 'exit';
@@ -29,7 +29,8 @@ final class PurLinkProof
     }
 
     /**
-     * Issue only for a click this request allocated, after its record commits.
+     * Issue only for a click this request allocated, after its record commits,
+     * or one it matched to this page of this account (RecordedClicks).
      * $landingPageId and $userId are internal IDs from the recording request.
      */
     public static function issue(
@@ -49,8 +50,8 @@ final class PurLinkProof
         ) {
             throw new InvalidArgumentException('Invalid PurLink proof fields');
         }
-        if (!RecordedClicks::has($clickId)) {
-            throw new InvalidArgumentException('A PurLink proof requires a click allocated by this request');
+        if (!RecordedClicks::has($clickId) && !RecordedClicks::isMatched($clickId, $landingPageId, $userId)) {
+            throw new InvalidArgumentException('A PurLink proof requires a click allocated by this request or matched to its page');
         }
 
         $payload = implode('.', [$purpose, $clickId, $landingPageId, $userId, $now + $lifetime]);
