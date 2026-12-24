@@ -65,6 +65,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Benchmarks/ContributionSender.php' => ['benchmarks'],
         '202-config/Click/AssistantRangeRefresh.php' => ['assistant_ranges'],
         '202-config/Conversion/TrafficSourcePixels.php' => ['traffic_source_postbacks'],
+        '202-config/Cron/AutoCronService.php' => ['autocron'],
         '202-config/Destinations/ConversionsApiDestination.php' => ['ad_platforms'],
         '202-config/Destinations/Ga4Destination.php' => ['ad_platforms'],
         '202-config/Destinations/GoogleAdsAccounts.php' => ['google_ads'],
@@ -98,7 +99,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/clickserver_api_management.php' => ['licence'],
         '202-config/functions-alerts-ui.php' => ['slack'],
         '202-config/functions-tracking202.php' => [
-            'licence', 'survey_status', 'vip_perks', 'redirector_suggestions', 'updates', 'autocron', 'offer_import', 'exchange_rates',
+            'licence', 'survey_status', 'vip_perks', 'redirector_suggestions', 'updates', 'offer_import', 'exchange_rates',
         ],
         '202-config/functions-standalone-ui.php' => ['sign_in_picture'],
         '202-config/functions.php' => ['updates', 'sign_in_picture'],
