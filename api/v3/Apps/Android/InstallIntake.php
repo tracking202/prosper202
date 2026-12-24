@@ -159,7 +159,8 @@ final class InstallIntake
         try {
             $parsed = $payload->referrerStatus === 'ok' ? ReferrerParser::parse((string) $payload->installReferrer) : null;
             try {
-                $first = InstallClassifier::fromReferrer($payload, $parsed, $this->installKey($parsed));
+                [$key, $edgeKey] = $this->installKeys($parsed);
+                $first = InstallClassifier::fromReferrer($payload, $parsed, $key, $edgeKey);
             } catch (MissingInstallKey $e) {
                 error_log('p202 android intake: ' . $e->getMessage());
 
@@ -738,25 +739,28 @@ final class InstallIntake
     }
 
     /**
-     * The key, only when the referrer carries a token (organic installs
-     * never need it, so a missing key cannot refuse them).
+     * The install's key and the edge's, only when the referrer carries a
+     * token (organic installs never need them, so a missing key cannot
+     * refuse them). One that cannot be read is no key at all: the device
+     * is told to come again.
      *
      * @param array{class: string}|null $parsed
+     * @return array{?string, ?string}
      */
-    private function installKey(?array $parsed): ?string
+    private function installKeys(?array $parsed): array
     {
         if ($parsed === null || $parsed['class'] !== 'ours') {
-            return null;
+            return [null, null];
         }
         if ($this->keyLoader !== null) {
-            return ($this->keyLoader)();
+            return [($this->keyLoader)(), null];
         }
         try {
-            return InstallTokenKey::load($this->db);
+            return [InstallTokenKey::load($this->db), InstallTokenKey::loadEdge($this->conn)];
         } catch (\RuntimeException $e) {
             error_log('p202 android intake: ' . $e->getMessage());
 
-            return null;
+            return [null, null];
         }
     }
 

@@ -17,6 +17,7 @@ use Prosper202\Database\Tables\ClickTables;
 use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\Database\Tables\CoreTables;
 use Prosper202\Database\Tables\ExtensionTables;
+use Prosper202\Database\Tables\EdgeTables;
 use Prosper202\Database\Tables\GoalTables;
 use Prosper202\Database\Tables\IdentityTables;
 use Prosper202\Database\Tables\LtvTables;
@@ -63,6 +64,7 @@ final class PrereleaseRepair
         '_upgrade_trim_rotator_criteria' => 1,
         '_upgrade_drop_revcontent_credentials' => 1,
         '_upgrade_privacy_switches' => 1,
+        '_upgrade_edge_partitions' => 1,
         'SettlementSchema::repair' => 1,
         'NotificationSchema::repair' => 1,
         'IngestionTime::repair' => 1,
@@ -189,6 +191,7 @@ final class PrereleaseRepair
             ...ExtensionTables::getDefinitions(),
             ...AuditLogTables::getDefinitions(),
             ...ReferralTables::getDefinitions(),
+            ...EdgeTables::getDefinitions(),
         ]);
     }
 

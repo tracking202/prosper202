@@ -117,6 +117,24 @@ $adminRequireShown = static function (string $form, string $anchor) use ($db, $a
     );
 };
 
+// The SQL that partitions the tables in one piece (Prosper202\Database\TablePartitions): the
+// operator runs it, nothing here does.
+if (($_GET['partitions'] ?? null) === 'sql') {
+    $partitionSql = \Prosper202\Database\TablePartitions::sql(
+        \Prosper202\Database\TablePartitions::read($db),
+        time()
+    );
+    if ($partitionSql === null) {
+        p202_account_flash('ok', 'There is nothing to partition here.');
+        p202_account_redirect('202-account/administration.php');
+    }
+    header('Content-Type: application/sql; charset=utf-8');
+    header('Content-Disposition: attachment; filename="prosper202-partitions.sql"');
+    header('Cache-Control: no-store');
+    echo $partitionSql;
+    exit;
+}
+
 // A traffic source moved back or split from the panel:
 // TrafficSourceOwnersController's repair or split, behind the routes' checks
 // (functions-traffic-source-owners-ui.php).
@@ -671,9 +689,7 @@ $d = floor($de_minutes / 1440);
 $h = floor(($de_minutes - $d * 1440) / 60);
 $m = $de_minutes - ($d * 1440) - ($h * 60);
 
-$click_sql = "SELECT `AUTO_INCREMENT`-1 as clicks FROM  INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter';";
-$click_row = memcache_mysql_fetch_assoc($click_sql);
-$clicks = $click_row['clicks'] ?? null;
+$clicks = \Prosper202\Click\ClicksRecorded::total(new \Prosper202\Database\Connection($db));
 
 $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
 $pref_sql = "SELECT * FROM 202_users_pref WHERE user_id='" . $mysql['user_id'] . "'";
@@ -939,6 +955,13 @@ $tsSplitsColumn = ($tsPanel['splits'] ?? '') === '' ? '' : '<div class="col-12">
 
 // Clicks sent on unsaved while the database was out of reach (Prosper202\Click\UnsavedClickRedirects).
 $unsavedClicks = \Prosper202\Click\UnsavedClickRedirects::read(ROOT_PATH);
+// The tables a new install partitions that are in one piece here (Prosper202\Database\TablePartitions).
+$tablePartitions = null;
+try {
+    $tablePartitions = \Prosper202\Database\TablePartitions::read($db);
+} catch (\Throwable $partitionsError) {
+    error_log('Settings: the table partitions could not be read: ' . $partitionsError->getMessage());
+}
 $unsavedClicksCounted = static fn (array $read): string => number_format((int) $read['count']) . ' since '
     . gmdate('Y-m-d', (int) $read['first_at']) . ', the last ' . gmdate('Y-m-d H:i', (int) $read['last_at']) . ' UTC';
 $unsavedClicksText = match ($unsavedClicks['state']) {
@@ -995,7 +1018,10 @@ if ($unsavedWarning !== null) {
     echo p202_flash('warn', $unsavedWarning);
 }
 $heldLicence = \Prosper202\License\InstallLicence::of($db)->state();
-
+$partitionsNotice = $tablePartitions === null ? null : \Prosper202\Database\TablePartitions::notice($tablePartitions);
+if ($partitionsNotice !== null) { ?>
+    <div class="alert alert-info p202-flash" role="status" id="table-partitions-notice"><i class="bi bi-info-circle"></i><div class="p202-flash__body"><?php echo $e($partitionsNotice); ?> <a href="<?php echo $e($self . '?partitions=sql'); ?>">Download the SQL</a>: its first lines say what it costs and how to run it.</div></div>
+<?php }
 // A proxy nobody listed in P202_TRUSTED_PROXIES (Prosper202\Http\UnlistedProxySighting).
 $proxyWarning = \Prosper202\Http\UnlistedProxySighting::warning(\Prosper202\Http\UnlistedProxySighting::read(ROOT_PATH));
 if ($proxyWarning !== null) {
@@ -1025,6 +1051,12 @@ if ($proxyWarning !== null) {
 					<?php } ?>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP</span><span class="p202-strip__value"><?php echo $e(phpversion()); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">MySQL</span><span class="p202-strip__value"><?php echo $e(getMYSQLVersion($db)); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Table partitions</span><span class="p202-strip__value"><?php echo $e(match ($tablePartitions['state'] ?? null) {
+                        \Prosper202\Database\TablePartitions::PARTITIONED => 'the large tables are partitioned',
+                        \Prosper202\Database\TablePartitions::UNPARTITIONED => count($tablePartitions['unpartitioned']) . ' large ' . (count($tablePartitions['unpartitioned']) === 1 ? 'table is' : 'tables are') . ' in one piece',
+                        \Prosper202\Database\TablePartitions::UNSUPPORTED => 'this server cannot partition; tracking works the same',
+                        default => 'could not be read just now; the server log says why',
+                    }); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP safe mode</span><span class="p202-strip__value"><?php echo @ini_get('safe_mode') ? 'On: ask your host to turn it off' : 'Off'; ?></span><span class="p202-strip__aside"><?php echo $yesNo(!@ini_get('safe_mode'), 'Off', 'On'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache installed</span><span class="p202-strip__value">speeds up redirects</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheInstalled); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache running</span><span class="p202-strip__value">check 202-config.php if installed but not running</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking); ?></span></div>

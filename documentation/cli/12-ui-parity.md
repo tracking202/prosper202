@@ -49,6 +49,7 @@ record links only to the caller's own records
 | Postback/Pixel: Saved postbacks | `/conversions/postbacks[/{id}[/readiness\|/rotate]\|/apply-mode]`, `GET /conversions/postback-code?postback_id=` | `p202 conversion saved-postback list/get/create/update/delete/rotate/readiness/apply-mode`, `p202 conversion postback-url --postback-id` | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
 | Inbound Log: postbacks waiting or failed | `GET /conversions/postback-queue`, `POST /conversions/postback-queue/retry` | `p202 conversion postback-queue`, `p202 conversion postback-queue retry` | ✅ |
+| Inbound Log: accepted by your edge, not recorded here | `GET /conversions/undelivered` | `p202 conversion inbound-log --undelivered` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
 | Offline Conversions: the download | `GET /conversions/offline-export`, `GET /conversions/offline-export/summary` | `p202 conversion offline-export` (`--summary`) | ◐ the conversion names and the fetch URLs are set on the page only: a URL's key is shown once, there |
 
@@ -123,6 +124,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: the my.prosper202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: what's new in the installed version | `/system/release-notes` | `p202 system release-notes` (`--since` for every later version) | ✅ |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
+| Settings: tables that are not partitioned, and the SQL | `/system/partitions` | `p202 system partitions [--sql]` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
 | Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
 | Settings: hosting details | `/system/host-survey` | `p202 system host-survey show/share/decline` | ✅ |

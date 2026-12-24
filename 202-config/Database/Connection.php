@@ -10,6 +10,7 @@ use mysqli_result;
 use mysqli_stmt;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\Exceptions\RetryTransactionException;
+use Prosper202\Edge\ConfigChanges;
 use Throwable;
 
 /**
@@ -195,6 +196,7 @@ final class Connection
             $taken = self::$snapshotTaken ??= new \WeakMap();
             $taken[$handle] = true;
         }
+        ConfigChanges::beforeExecute($stmt);
         if (!$stmt->execute()) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
             $errno = self::number(static fn (): int => $stmt->errno);
@@ -981,6 +983,7 @@ final class Connection
             $reads = self::$plainReads ??= new \WeakMap();
             $reads[$stmt] = $connection;
         }
+        ConfigChanges::prepared($connection, $stmt, $sql);
 
         return $stmt;
     }

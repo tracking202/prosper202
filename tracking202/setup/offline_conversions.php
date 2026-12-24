@@ -365,7 +365,7 @@ if (!$canExport) {
                                 <?php echo p202_setup_feedback($downloadErrors, $key); ?>
                             </div>
                             <?php } ?>
-                            <div class="form-text mb-3">Google asks for these with traffic from the European Economic Area. Prosper202 does not record a visitor's consent, so state what your consent banner collected, for every row; leave them empty when you cannot.</div>
+                            <div class="form-text mb-3">Sent for visitors placed outside Europe: state what your consent banner collected, or leave them empty. A visitor who may be in the EEA or UK is in the file only with their own yes, recorded on your landing page, and their row states that.</div>
                             <label class="form-label" for="dl_conversion_name">Send every conversion as</label>
                             <input type="text" class="form-control<?php echo p202_setup_invalid($downloadErrors, 'conversion_name'); ?>" id="dl_conversion_name" name="conversion_name" maxlength="<?php echo ConversionNames::MAX_LENGTH; ?>" value="<?php echo p202_setup_e((string) ($downloadParams['conversion_name'] ?? '')); ?>">
                             <?php echo p202_setup_feedback($downloadErrors, 'conversion_name'); ?>

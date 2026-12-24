@@ -169,6 +169,17 @@ if ($path === '/offline-conversions' || str_starts_with($path, '/offline-convers
 // Free to ask and to be listed in, when this install serves one.
 if ($path === '/referral/registry' || str_starts_with($path, '/referral/registry/')) {
     \Api\V3\Support\PublicReferral::registry($path);
+    exit;
+}
+
+// ─── The edge's own calls (pre-auth: signed in by the edge key) ──────
+// /edge/... with a key of an edge set up for this install, which opens these
+// and nothing else. A request without one goes on to the API's sign-in and
+// is answered as any unknown path (EdgeEndpoints::claims()).
+$edgeKey = \Api\V3\Edge\EdgeEndpoints::claims($path, RequestContext::header('authorization'));
+if ($edgeKey !== null) {
+    \Api\V3\Edge\EdgeEndpoints::serve($db, $method, $path, $edgeKey, $queryParams, $requestLog);
+    exit;
 }
 
 $payload = [];
@@ -935,6 +946,12 @@ try {
                     $actorUserId
                 )
             ))->list($queryParams));
+            // Of those, what an edge accepted from the network and nothing recorded.
+            $r->get('/undelivered', fn() => (new \Api\V3\Controllers\InboundLogController(
+                $db,
+                $actorUserId,
+                $auth->hasPermission($db, 'add_users')
+            ))->undelivered($queryParams));
         }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }]);
         // "Record it now": a refused postback's conversion, recorded from the log. It writes a
         // conversion, so it asks what POST /conversions asks beside the log's own permission.
@@ -2419,6 +2436,7 @@ try {
 
             $r->get('/version',    fn() => $make()->version());
             $r->get('/db-stats',   fn() => $make()->dbStats());
+            $r->get('/partitions', fn() => $make()->partitions($queryParams));
             $r->get('/cron',       fn() => $make()->cronStatus());
             $r->get('/errors',     fn() => $make()->errors($queryParams));
             $r->get('/dataengine', fn() => $make()->dataengineStatus());
@@ -2486,6 +2504,17 @@ try {
             $r->post('/traffic-source-owners/split', fn() => $make()->split($payload));
         }, [$auth->requireAdmin(...), $settingsPage]);
 
+        // ── The edge: its key, and what it has sent ──────────────────────
+        // Install-wide, so gated as the install's settings. The edge itself
+        // calls /edge/... with the key made here (EdgeEndpoints, above).
+        $router->group('/system/edge', function (Router $r) use ($db, $auth, $payload, $queryParams) {
+            $make = fn() => new \Api\V3\Controllers\EdgeController($db, $auth->userId());
+            $r->get('',          fn() => $make()->status());
+            $r->post('/key',     fn() => $make()->issueKey($payload));
+            $r->delete('/key',   fn() => $make()->revokeKeys());
+            $r->get('/refusals', fn() => $make()->refusals($queryParams));
+        }, [$auth->requireAdmin(...), $settingsPage]);
+
         // ── API root ─────────────────────────────────────────────────────
         $router->get('/', fn() => [
             'api' => 'Prosper202 API v3',
@@ -2526,7 +2555,7 @@ try {
                 'events'        => '/events',
                 'users'         => '/users[/{id}[/alert-settings|/alerts]]',
                 'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit[/verify|/settings|/sync-jobs]',

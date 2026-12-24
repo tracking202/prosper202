@@ -70,6 +70,19 @@ final class RouteInventory
             array_push($operations, ...$ops);
         }
 
+        // The edge's own paths are arms of EdgeEndpoints::answer(), which
+        // index.php hands every request with an edge key.
+        if (!str_contains($source, 'EdgeEndpoints::claims($path')) {
+            throw new RuntimeException('index.php no longer asks EdgeEndpoints::claims(); update RouteInventory');
+        }
+        $edge = (string) file_get_contents(self::root() . '/api/v3/Edge/EdgeEndpoints.php');
+        if (preg_match_all("~\\['([A-Z]+)', '(/edge/[^']+)'\\]\\s*=>~", $edge, $arms, PREG_SET_ORDER) < 1) {
+            throw new RuntimeException('EdgeEndpoints answers no path RouteInventory can read');
+        }
+        foreach ($arms as [, $method, $path]) {
+            $operations[] = "$method $path";
+        }
+
         // The whole file: the main router, the dry-run and staging routers
         // (which register the same paths again, so they add nothing to the
         // set but are read for their groups' prefixes) and the

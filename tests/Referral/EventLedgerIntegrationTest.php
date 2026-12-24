@@ -75,6 +75,40 @@ final class EventLedgerIntegrationTest extends TestCase
         self::assertSame([true, 3, 1, 3], [$read['intact'], $read['entries'], $read['checkpoints'], $read['records']]);
     }
 
+    /** An edge sends its clicks when it can: days late, and while a run is reading. */
+    public function testAClickThatArrivesDaysLateIsRecordedByTheNextRun(): void
+    {
+        $now = self::START + 10 * 86400;
+        self::click(100, self::START + 50);
+        self::assertSame(1, $this->runAt($now)['clicks']);
+
+        self::click(101, self::START + 100);
+        self::assertSame(0, $this->runAt($now + 60)['clicks'], 'nothing said it arrived');
+        self::click(102, self::START + 200);
+        self::click(103, self::START - 10);
+        EventLedger::lookAgainFrom($this->conn, self::START + 200, $now + 60);
+        EventLedger::lookAgainFrom($this->conn, self::START + 100, $now + 60);
+        EventLedger::lookAgainFrom($this->conn, self::START + 200, $now + 60);
+        self::assertSame(2, $this->runAt($now + 120)['clicks'], 'both, and none from before the ledger');
+
+        // Stored and marked while the run is past them: the run's own place does not cover the mark.
+        $asked = 0;
+        $during = $this->ledger->run($now + 1000, function () use ($now, &$asked): int {
+            if (++$asked === 3) {
+                self::click(104, self::START + 200);
+                EventLedger::lookAgainFrom($this->conn, self::START + 200, $now + 180);
+            }
+
+            return $now + 180;
+        });
+        self::assertSame([0, true], [$during['clicks'], $during['complete']]);
+        self::assertSame(1, $this->runAt($now + 240)['clicks']);
+        self::assertSame(0, $this->runAt($now + 300)['clicks']);
+        self::assertSame([], $this->ledger->verify()['problems']);
+        EventLedger::lookAgainFrom($this->conn, $now, $now + 300);
+        self::assertSame('0', self::scalar('SELECT late_from FROM 202_ledger_state'), 'every run reads the last hour anyway');
+    }
+
     public function testAClickStillInItsRequestAndOneFromBeforeTheLedgerAreLeftOut(): void
     {
         self::click(101, self::START - 10);

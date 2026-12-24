@@ -305,6 +305,9 @@ function RunHourlyCronJob()
         // The audit log's lines past the days an administrator keeps them; none by default.
         PruneAuditLog();
 
+        // An edge that is set up and not asking leaves its change notes here (EdgeConfig).
+        GatherEdgeConfig();
+
         // Replaced API keys that ended over a week ago (ApiKeyStore::ENDED_KEY_KEPT).
         PruneEndedApiKeys();
 
@@ -866,6 +869,18 @@ function PruneInboundLog(): void
         }
     } catch (\Throwable $e) {
         error_log('Held payment notifications prune failed: ' . $e->getMessage());
+    }
+}
+
+function GatherEdgeConfig(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        if ((new \Prosper202\Edge\EdgeKeys($conn))->anyWorking(time())) {
+            (new \Prosper202\Edge\EdgeConfig($conn))->version(time());
+        }
+    } catch (\Throwable $e) {
+        error_log('Gathering the changes for the edge failed: ' . $e->getMessage());
     }
 }
 

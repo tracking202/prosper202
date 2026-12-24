@@ -420,7 +420,7 @@ final class RolePermissionTest extends TestCase
             ['POST', '/conversions', ['$updateSection']],
             ['DELETE', '/conversions/5', ["staticfunction()use(\$auth,\$db):void{\$auth->requirePermission(\$db,'delete_individual_subids');}", '$updateSection']],
         ];
-        foreach (['version', 'db-stats', 'cron', 'errors', 'dataengine', 'metrics'] as $page) {
+        foreach (['version', 'db-stats', 'partitions', 'cron', 'errors', 'dataengine', 'metrics'] as $page) {
             $expect[] = ['GET', "/system/$page", ['$auth->requireAdmin(...)', '$settingsPage']];
         }
         foreach ($expect as [$method, $path, $middleware]) {

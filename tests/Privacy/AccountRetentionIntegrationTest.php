@@ -115,6 +115,21 @@ final class AccountRetentionIntegrationTest extends TestCase
             . IpAddressSql::join('ip', 'v6') . " WHERE t.click_id = $clickId")[0];
     }
 
+    /** An edge may send a click again; the cutoff that says "deleted" is the install's, not one account's. */
+    public function testWhatAnEdgeSentStaysKnownAfterOneAccountsWindow(): void
+    {
+        $old = self::click(self::USER, 40, '203.0.113.7', 'a');
+        $gone = self::click(self::OTHER, 40, '203.0.113.7', 'b');
+        foreach ([$old, $gone] as $click) {
+            self::q("INSERT INTO 202_edge_clicks SET click_id = $click, kind = 1, fingerprint = REPEAT('f', 32), click_time = " . (time() - 40 * self::DAY) . ', stored_at = 1, finished = 1');
+        }
+        self::set(self::USER, Windows::CLICKS, 30);
+        self::assertSame(1, self::sweep()['done'][Windows::CLICKS]);
+        self::assertSame([(string) $gone], self::column("SELECT click_id FROM 202_clicks WHERE click_id IN ($old, $gone)"));
+        self::assertSame([(string) $old, (string) $gone], self::column("SELECT click_id FROM 202_edge_clicks WHERE click_id IN ($old, $gone) ORDER BY click_id"));
+        self::q("DELETE FROM 202_edge_clicks WHERE click_id IN ($old, $gone)");
+    }
+
     public function testNothingGoesUntilAnAccountSetsAWindow(): void
     {
         $click = self::click(self::USER, 2000, '203.0.113.7', 'a');

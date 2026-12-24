@@ -64,8 +64,10 @@ trait ServedInstall
         // The eval instance's router, for an API path with a dot in it (an
         // extension's id); a script a router runs gets no auto_prepend_file.
         $router = self::$dir . '/router.php';
-        if (file_put_contents($router, "<?php\nif (preg_match('#^/api/v3/[^?]*\\.#', (string) \$_SERVER['REQUEST_URI']) !== 1) {\n    return false;\n}\n"
-            . 'require_once ' . var_export($offline, true) . ";\nreturn require " . var_export($root . '/tests/fixtures/agent-eval/ci/router.php', true) . ";\n") === false) {
+        $script = "<?php\nif (preg_match('#^/api/v3/[^?]*\\.#', (string) \$_SERVER['REQUEST_URI']) !== 1) {\n    return false;\n}\n"
+            . 'require_once ' . var_export($offline, true) . ";\nreturn require "
+            . var_export($root . '/tests/fixtures/agent-eval/ci/router.php', true) . ";\n";
+        if (file_put_contents($router, $script) === false) {
             throw new \RuntimeException('could not write ' . $router);
         }
         self::$server = proc_open(
@@ -195,8 +197,8 @@ trait ServedInstall
         $jar = $jar === '' ? self::$dir . '/jar-' . bin2hex(random_bytes(4)) : $jar;
         [, , $page] = self::call('GET', '/202-login.php' . $loginQuery, $jar);
         self::assertSame(1, preg_match('/name="token" value="([^"]+)"/', $page, $m), 'the sign-in form carries a token');
-        [$status, , , $landing] = self::call('POST', '/202-login.php' . $loginQuery, $jar, [], null,
-            ['token' => $m[1], 'user_name' => 'served' . $userId, 'user_pass' => self::$password]);
+        $fields = ['token' => $m[1], 'user_name' => 'served' . $userId, 'user_pass' => self::$password];
+        [$status, , , $landing] = self::call('POST', '/202-login.php' . $loginQuery, $jar, [], null, $fields);
         self::assertSame(302, $status, 'the sign-in redirects into the app');
         self::licenceConfirmed($jar);
 

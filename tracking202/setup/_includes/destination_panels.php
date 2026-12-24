@@ -42,8 +42,8 @@ function p202_destination_privacy_sentence(string $setting): string
 {
     return match ($setting) {
         'all' => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so no conversion is sent whatever is stated here.',
-        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only when both signals are Granted.',
-        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and both signals Granted.',
+        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only with their own yes, recorded on your landing page by your consent tool or a p202.consent() call (the built-in banner does not ask under this setting). What you state here is sent for everyone else.',
+        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and their own yes, recorded on your landing page.',
     };
 }
 
@@ -377,7 +377,7 @@ function p202_destination_privacy_note(string $setting, array $settings, string 
             . ' consent to measurement.';
     } elseif ($setting !== 'disabled' && p202_destination_consent_granted($settings)) {
         $text = 'Both consent signals are Granted, but visitors who may be in the EEA or UK are still withheld: your privacy setting ('
-            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled.';
+            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled and their own recorded yes.';
     } else {
         return '';
     }

@@ -17,6 +17,14 @@ use Prosper202\Database\Connection;
  */
 final class LinkTokens
 {
+    private const PLACEHOLDER = '[[t202ref]]';
+
+    /** Whether the URL asks for a token whatever the account chose. */
+    public static function isNamedIn(?string $url): bool
+    {
+        return $url !== null && stripos($url, self::PLACEHOLDER) !== false;
+    }
+
     /**
      * For an endpoint that redirects before it writes the click: the record
      * is made from the values in hand, and store() keeps it once the click
@@ -63,7 +71,7 @@ final class LinkTokens
 
     private static function asksForOne(string $url): bool
     {
-        return stripos($url, '[[subid]]') !== false || stripos($url, '[[t202ref]]') !== false;
+        return stripos($url, '[[subid]]') !== false || self::isNamedIn($url);
     }
 
     /** @param callable(): ?string $commitment */
@@ -80,7 +88,7 @@ final class LinkTokens
             $conn->bind($stmt, 'i', [$accountId]);
             $row = $conn->fetchOne($stmt);
             $emit = $row !== null && (int) $row['emit_token'] === 1;
-            if ($row === null || (!$emit && stripos($url, '[[t202ref]]') === false)) {
+            if ($row === null || (!$emit && !self::isNamedIn($url))) {
                 return $url;
             }
             $made = $commitment();

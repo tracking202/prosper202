@@ -502,6 +502,8 @@ final class UserTables
      * How far IPQualityScore scoring has walked an account's clicks (the
      * last click scored, by time and id), and its last failed lookup, which
      * holds the account back until retry_at. From 1.9.80, added by its rung.
+     * late_from, from 1.9.82, is the earliest click an edge sent late since
+     * the last run started (IpqsScoring::takeBack()); NULL when none was.
      */
     public static function ipqsProgress(): SchemaDefinition
     {
@@ -517,6 +519,7 @@ final class UserTables
                 `retry_at` int(10) unsigned NOT NULL DEFAULT '0',
                 `last_error` varchar(255) DEFAULT NULL,
                 `last_error_at` int(10) unsigned DEFAULT NULL,
+                `late_from` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

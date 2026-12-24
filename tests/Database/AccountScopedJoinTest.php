@@ -227,6 +227,20 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | $from | AS income_currency FROM {$from} WHERE {implode(\' AND \', $where)} ) click_figures GROUP BY version_key' =>
                 'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through SplitTestVersions::clicks()',
         ],
+        '202-config/Edge/ConfigChanges.php' => [
+            'subquery table built at runtime | {TableRegistry::DEPLOYMENT_SECRETS} | SELECT 1 FROM {{TableRegistry::DEPLOYMENT_SECRETS}} WHERE secret_name = \'{2}\' )'
+                => '202_deployment_secrets holds the install\'s own keys; asked whether the edge\'s is there',
+        ],
+        '202-config/Edge/EdgeSnapshot.php' => [
+            'no user_id tie | 202_rotators | rt.id = ru.rotator_id'
+                => 'the redirector the rule is part of, which names its account: 202_rotator_rules has no user_id, and the campaign and page are tied to rt.user_id',
+        ],
+        '202-config/Edge/EdgeDelivery.php' => [
+            'no user_id tie | 202_inbound_log | l.inbound_id = 202_edge_deliveries.inbound_id AND l.replay_done = 1' =>
+                'the row the note was written for, by this install: whether it was recorded since, whoever\'s it is',
+            'subquery without a WHERE | 202_inbound_log | 202_inbound_log' =>
+                'the hourly prune: every note whose row is gone, over every account; it reads no column but the id',
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'
@@ -246,6 +260,11 @@ final class AccountScopedJoinTest extends TestCase
                 . ' and its variables\' names to count the values a click came with, records none of them and'
                 . ' answers nothing to the visitor',
         ],
+        '202-config/Repository/Mysql/MysqlLookupBatch.php' => [
+            'subquery table built at runtime | $table | AS id FROM {$table} WHERE {$where} LIMIT 1 )' =>
+                'one of the lookup tables the class\'s fill() calls name (keywords, c1-c4, UTM and custom values, addresses,'
+                . ' places, URLs), which hold no account\'s rows; joined to nothing',
+        ],
         '202-config/DataEngine/ReportAggregation.php' => [
             'subquery table built at runtime | $table | SELECT * FROM {$table} AS `2st` {$where} ) AS `2st`'
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,
@@ -259,6 +278,10 @@ final class AccountScopedJoinTest extends TestCase
                 . ' AND slde.click_time = {$c}.click_time {$this->ledger?->join}' =>
                 'the report row is tied to the click\'s own account; the runtime parts are the click\'s alias and'
                 . ' LedgerCost::forReport()\'s join, which ties the variable sets to the account\'s own traffic sources',
+        ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'no user_id tie | 202_clicks | c.click_id = r.click_id'
+                => 'the retention run\'s, of every account: whether any row of the receipt\'s click is left; nothing of it is read',
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
             'subquery table built at runtime | self::TABLE | SELECT {$select} FROM {self::TABLE} AS de {$joins}'

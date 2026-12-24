@@ -191,6 +191,7 @@ final class ReferralTables
                 `head` binary(32) NOT NULL,
                 `started_at` int(10) unsigned NOT NULL,
                 `clicks_through` int(10) unsigned NOT NULL,
+                `late_from` int(10) unsigned NOT NULL DEFAULT '0' COMMENT 'Clicks from here on arrived after a run had passed them; 0 for none',
                 `swept_at` int(10) unsigned NOT NULL,
                 `conversions_through` int(11) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`state_id`)

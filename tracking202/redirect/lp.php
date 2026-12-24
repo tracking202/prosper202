@@ -156,14 +156,6 @@ if ($lpTrackerId !== null) {
 
 //INSERT THIS CLICK BELOW, if this click doesn't already exisit
 
-//get mysql variables 
-$mysql['user_id'] = $db->real_escape_string((string) $tracker_row['user_id']);
-$mysql['aff_campaign_id'] = $db->real_escape_string((string) $tracker_row['aff_campaign_id']);
-$mysql['click_payout'] = $db->real_escape_string((string) $tracker_row['aff_campaign_payout']);
-$mysql['click_time'] = time();
-
-$mysql['landing_page_id'] = $db->real_escape_string((string) $tracker_row['landing_page_id']);
-
 // The tracker's setting, or the campaign's when the landing page was reached
 // without one or it leaves the decision to the campaign (ClickCloaking).
 $cloaking_on = \Prosper202\Click\ClickCloaking::isOn($tracker_row);

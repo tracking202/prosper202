@@ -39,3 +39,15 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_backup_runs -- a new table: every backup made or tried
 (at the end) 202_backup_settings -- a new table: where and when the database is backed up
 (at the end) 202_schema_repairs -- the revision changes again with the two backup tables
+(at the end) 202_schema_repairs -- the upgrade step gained a data step, the split of the click tables at the edge's click ids, which the revision names
+(at the end) 202_edge_keys -- a new table: the keys an edge signs in with
+(at the end) 202_edge_clicks -- a new table: a receipt for each click an edge sent
+(at the end) 202_edge_state -- a new table: how many clicks an edge has sent, and its highest ids
+(at the end) 202_edge_refusals -- a new table: the clicks an edge sent that were refused
+(at the end) 202_schema_repairs -- the four edge tables and 202_ipqs_progress.late_from are table definitions of this version, so they change its revision
+(at the end) 202_schema_repairs -- the edge's receipts gained an index and its state a column, which are part of the revision
+(at the end) 202_edge_deliveries -- a new table: which rows of the inbound log an edge passed on
+(at the end) 202_schema_repairs -- 202_edge_deliveries is a table definition of this version, so it changes its revision
+(at the end) 202_edge_config -- a new table: the version of the configuration an edge redirects from
+(at the end) 202_edge_config_changes -- a new table: that something an edge redirects from was changed since
+(at the end) 202_schema_repairs -- 202_edge_config and 202_edge_config_changes are table definitions of this version, so they change its revision

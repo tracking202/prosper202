@@ -148,7 +148,7 @@ limit that user — a scope can narrow a key further, never past its role:
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
 | Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
-| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/release-notes`, `/login-log`, `/retention`, `/host-survey`, `/isp-lookup`, `/licence`, `/autocron`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
+| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/partitions`, `/release-notes`, `/login-log`, `/retention`, `/host-survey`, `/isp-lookup`, `/licence`, `/autocron`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
 | A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `access_to_setup_section`; removing one also `remove_traffic_source` | Traffic Sources' variables dialog, which refuses a save that leaves a variable out for a role without the second |
 | Goals, reads and `/goals/validate` and `/goals/evaluate` included: every `/goals` route | `access_to_setup_section`; a write to an app's or the account's goal (create, edit, archive, re-evaluate) also `manage_attribution_models` | Setup › Campaigns (a campaign's goals) and Setup › Mobile Apps (an app's) ([Goals](22-goals.md)) |
@@ -822,6 +822,7 @@ checked: put it where only the server's user can write.
 | Attention | What needs attention on your account (alerts, postback problems, losing campaigns), dismissed and restored by item | [Attention](34-attention.md) |
 | App sign-in | An app on a person's computer gets its own API key with one approval in the browser | [Signing an app in](35-app-sign-in.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
+| Edge | Clicks an edge in front of the install redirected, sent in batches with the edge's own key; the key, its rotation and the clicks refused | [Edge](34-edge.md) |
 
 ## Discovery Endpoints (No Auth Required)
 

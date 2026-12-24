@@ -274,6 +274,31 @@ eq "$(mysql_q -N "$DB_UP" -e "SELECT GROUP_CONCAT(CONCAT_WS('=', COALESCE(transa
 mysql_q "$DB_UP" -e "DELETE FROM 202_conversion_logs WHERE click_id = 99001" || die "could not remove the seeded conversions"
 stop_servers
 
+# The release took MySQL 8 for a server that cannot partition and left its
+# tables in one piece. The upgrade says so and changes nothing
+# (Prosper202\Database\TablePartitions); its SQL is what an operator runs,
+# and what the comparison below then holds to the fresh install.
+partitions() { # $1 = database, $2 = state, count or sql
+    php -r 'require $argv[1] . "/vendor/autoload.php";
+        $db = new mysqli($argv[2], $argv[4], $argv[5], $argv[6], (int) $argv[3]);
+        $read = Prosper202\Database\TablePartitions::read($db);
+        echo match ($argv[7]) {
+            "state" => $read["state"],
+            "count" => count($read["unpartitioned"]),
+            "sql" => (string) Prosper202\Database\TablePartitions::sql($read, time()),
+        };' "$NEW" "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASS" "$1" "$2"
+}
+eq "$(partitions "$DB_FRESH" state)" partitioned "the fresh install partitions its large tables"
+if [[ "$(mysql_q -N -e 'SELECT VERSION()')" == *MariaDB* ]]; then
+    eq "$(partitions "$DB_UP" state)" partitioned "the upgraded install keeps $ORIGIN_VERSION's partitions"
+else
+    eq "$(partitions "$DB_UP" state)/$(partitions "$DB_UP" count)" unpartitioned/17 \
+        "on MySQL 8 the upgrade leaves $ORIGIN_VERSION's 17 large tables in one piece, and says so"
+    partitions "$DB_UP" sql > "$WORK/partitions.sql"
+    mysql_q "$DB_UP" < "$WORK/partitions.sql" || die "the SQL Prosper202 gives for them failed"
+    eq "$(partitions "$DB_UP" state)" partitioned "the SQL Prosper202 gives for them partitions them all"
+fi
+
 # ---------------------------------------------------------------------------
 say "4. compare every table: upgraded $ORIGIN_VERSION against fresh $CODE"
 if P202_DB_HOST="$DB_HOST" P202_DB_PORT="$DB_PORT" P202_DB_USER="$DB_USER" P202_DB_PASS="$DB_PASS" \

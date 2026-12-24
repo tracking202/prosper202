@@ -10,12 +10,14 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\ClicksRecorded;
 use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
 use Prosper202\Database\PrereleaseRepair;
+use Prosper202\Database\TablePartitions;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
 use Prosper202\HostSurvey\HostProbe;
@@ -126,10 +128,6 @@ final class AdministrationController
             $schemaRow = $this->one('SELECT version FROM 202_version LIMIT 1');
             $schema = $schemaRow === null ? null : (string) $schemaRow['version'];
 
-            $counter = $this->one(
-                "SELECT `AUTO_INCREMENT` - 1 AS clicks FROM information_schema.TABLES
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter'"
-            );
             $size = $this->one(
                 'SELECT COALESCE(SUM(data_length + index_length), 0) AS size
                  FROM information_schema.TABLES WHERE table_schema = DATABASE()'
@@ -145,6 +143,7 @@ final class AdministrationController
             $geoip = CityDatabase::status(CityDatabase::PATH, $now);
             $geoipRefresh = (new RefreshStore($this->conn))->read();
             $unsaved = UnsavedClickRedirects::read(dirname(__DIR__, 3));
+            $partitions = TablePartitions::read($this->db);
 
             return ['data' => [
                 'version' => $code,
@@ -161,7 +160,7 @@ final class AdministrationController
                     'max_input_time' => (string) ini_get('max_input_time'),
                     'max_execution_time' => (string) ini_get('max_execution_time'),
                 ],
-                'clicks_recorded' => $counter === null || $counter['clicks'] === null ? null : max(0, (int) $counter['clicks']),
+                'clicks_recorded' => ClicksRecorded::total($this->conn),
                 'database_size_bytes' => (int) ($size['size'] ?? 0),
                 'cron_last_ran_at' => $lastRun,
                 'cron_last_ran_seconds_ago' => $lastRun === null ? null : max(0, time() - $lastRun),
@@ -184,6 +183,9 @@ final class AdministrationController
                 'unsaved_click_redirects' => $unsaved + [
                     'warning' => UnsavedClickRedirects::warning($unsaved, $now),
                 ],
+                // The tables a new install partitions that are in one piece
+                // here; GET /system/partitions has the SQL.
+                'table_partitions' => $partitions + ['notice' => TablePartitions::notice($partitions)],
             ]];
         });
     }

@@ -22,6 +22,7 @@ use Prosper202\Database\Tables\ExtensionTables;
 use Prosper202\Database\Tables\MiscTables;
 use Prosper202\Database\Tables\AppTables;
 use Prosper202\Database\Tables\AuditLogTables;
+use Prosper202\Database\Tables\EdgeTables;
 use Prosper202\Database\Tables\GoalTables;
 use Prosper202\Database\Tables\ReferralTables;
 use Prosper202\Database\Tables\SecretTables;
@@ -78,6 +79,7 @@ final class SchemaInstaller
             $this->createBenchmarkTables();
             $this->createExtensionTables();
             $this->createReferralTables();
+            $this->createEdgeTables();
             $this->setCollations();
         } catch (SchemaInstallException $e) {
             $this->errors[] = $e->getMessage();
@@ -188,6 +190,14 @@ final class SchemaInstaller
     public function createAttributionTables(): void
     {
         $this->createTablesFromDefinitions(AttributionTables::getDefinitions());
+    }
+
+    /**
+     * Create the tables of an edge in front of the install.
+     */
+    public function createEdgeTables(): void
+    {
+        $this->createTablesFromDefinitions(EdgeTables::getDefinitions());
     }
 
     /**

@@ -231,6 +231,8 @@ tags:
     description: Referral tokens, claims, receipts, the event ledger and the key registry
   - name: System
     description: Health checks and diagnostics
+  - name: Edge
+    description: What an edge in front of the install calls, signed in with its own key
   - name: Campaigns
     description: Campaign management
   - name: Categories
@@ -470,6 +472,66 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /system/partitions:
+    get:
+      tags: [System]
+      summary: Large tables that are not partitioned
+      description: >-
+        A new install partitions 17 large tables, the click tables among them. An install made on
+        MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the same. Lists them,
+        and with `sql=1` answers the SQL that partitions them, for the operator to run with the mysql
+        client. No route runs it: each statement copies its table, and clicks wait while it does.
+        Admin with the role permission `access_to_settings`.
+      operationId: systemPartitions
+      parameters:
+        - name: sql
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Include the SQL
+      responses:
+        "200":
+          description: The tables in one piece
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      state:
+                        type: string
+                        enum: [partitioned, unpartitioned, unsupported]
+                        description: unsupported when this server cannot partition a table
+                      unpartitioned:
+                        type: array
+                        description: The tables in one piece, smallest first; sizes are the server's estimates
+                        items:
+                          type: object
+                          properties:
+                            table:
+                              type: string
+                            rows_estimate:
+                              type: integer
+                            size_bytes:
+                              type: integer
+                      notice:
+                        type: string
+                        nullable: true
+                        description: What Settings says about them; null when there is nothing to do
+                      sql:
+                        type: string
+                        nullable: true
+                        description: >-
+                          The statements, after comments saying what they cost; null without `sql=1` or
+                          when there is nothing to do
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "`sql` is not a true or false value"
+
   /system/cron:
     get:
       tags: [System]
@@ -646,6 +708,7 @@ paths:
                       clicks_recorded:
                         type: integer
                         nullable: true
+                        description: Every click ever recorded, those an edge sent included; deleting old clicks does not lower it
                       database_size_bytes:
                         type: integer
                       cron_last_ran_at:
@@ -674,6 +737,32 @@ paths:
                         type: string
                         nullable: true
                         enum: [searched, bidded]
+                      table_partitions:
+                        type: object
+                        description: >-
+                          Whether the tables a new install partitions are partitioned here; GET
+                          /system/partitions answers the SQL for those that are not.
+                        properties:
+                          state:
+                            type: string
+                            enum: [partitioned, unpartitioned, unsupported]
+                            description: unsupported when this server cannot partition a table
+                          unpartitioned:
+                            type: array
+                            description: The tables in one piece, smallest first; sizes are the server's estimates
+                            items:
+                              type: object
+                              properties:
+                                table:
+                                  type: string
+                                rows_estimate:
+                                  type: integer
+                                size_bytes:
+                                  type: integer
+                          notice:
+                            type: string
+                            nullable: true
+                            description: What Settings says about them; null when there is nothing to do
                       geoip_database:
                         type: object
                         description: >-
@@ -1650,6 +1739,420 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationError"
+
+  /system/edge:
+    get:
+      tags: [System]
+      summary: The edge set up for this install, and what it has sent
+      description: |
+        An edge answers tracking links itself and sends the clicks to
+        `POST /edge/clicks` afterwards (documentation/api/34-edge.md). This
+        says whether a key works, and counts what came.
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemEdge
+      responses:
+        "200":
+          description: The edge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: Whether a key works. False on an install with no edge
+                      keys:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EdgeKey"
+                      clicks_stored:
+                        type: integer
+                        description: Every click an edge sent that was stored; deleting old clicks does not lower it
+                      highest_click_id:
+                        type: integer
+                        nullable: true
+                      highest_fallback_click_id:
+                        type: integer
+                        nullable: true
+                        description: The highest stored id from 90,000,000,000 up
+                      clicks_deleted_before:
+                        type: integer
+                        nullable: true
+                        description: Unix time the install's clicks have been deleted up to; null for never
+                      updated_at:
+                        type: integer
+                        nullable: true
+                        description: Unix time a click was last stored
+                      clicks_refused:
+                        type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/edge/key:
+    post:
+      tags: [System]
+      summary: Make or replace the edge's key
+      description: |
+        Answers the key once; the install keeps its SHA-256. A key made
+        before goes on working for 24 hours, and one that was already
+        replaced ends. The key opens `/edge/...` and nothing else.
+
+        Admin (or Super user) with `access_to_settings`, and
+        `system:write`. Takes no field. Not stageable, and no preview.
+      operationId: systemCreateEdgeKey
+      responses:
+        "200":
+          description: The key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+                        description: "`p202edge_` and 64 hex characters, shown this once"
+                      install_token_key:
+                        type: string
+                        description: >-
+                          64 hex characters, the 32 bytes the edge signs its clicks' install tokens with. The same
+                          until the keys are revoked, and then another
+                      keys:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EdgeKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [System]
+      summary: Revoke every edge key
+      description: |
+        Turns the edge off: it can send nothing more until it has a new key,
+        and the install tokens it signed stop working. Clicks stored are
+        kept.
+
+        Admin (or Super user) with `access_to_settings`, and
+        `system:write`. Not stageable, and no preview.
+      operationId: systemRevokeEdgeKeys
+      responses:
+        "200":
+          description: How many keys were working
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      revoked:
+                        type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/edge/refusals:
+    get:
+      tags: [System]
+      summary: Clicks the edge sent that were refused
+      description: |
+        The latest first; the install keeps the latest 10,000. A click
+        refused again for the same reason is one row (`times`).
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemEdgeRefusals
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+      responses:
+        "200":
+          description: The refusals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        click_id:
+                          type: integer
+                          description: 0 for a click sent without an id that can be read
+                        reason:
+                          type: string
+                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, not_the_accounts, deleted, click_unknown, value_refused]
+                        message:
+                          type: string
+                        click_time:
+                          type: integer
+                          nullable: true
+                        first_at:
+                          type: integer
+                        last_at:
+                          type: integer
+                        times:
+                          type: integer
+                  pagination:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      limit: { type: integer }
+                      offset: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /edge/handshake:
+    get:
+      tags: [Edge]
+      summary: What the install holds of the edge's clicks
+      description: |
+        For the edge, signed in with its key. A database restored from a
+        backup answers what it had stored then; `GET /edge/held` is what
+        finds the clicks it lost.
+      operationId: edgeHandshake
+      security:
+        - EdgeKey: []
+      responses:
+        "200":
+          description: What the install holds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      install_id:
+                        type: string
+                        description: 64 hex characters that name the install; another database has another
+                      key:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            enum: [active, replaced]
+                          expires_at:
+                            type: integer
+                            nullable: true
+                      clicks_stored: { type: integer }
+                      highest_click_id: { type: integer, nullable: true }
+                      highest_fallback_click_id: { type: integer, nullable: true }
+                      last_stored_at:
+                        type: integer
+                        nullable: true
+                        description: When a click was last stored. After a restore the next batch moves it past what was lost, so it is not where to resume from
+                      clicks_deleted_before: { type: integer, nullable: true }
+                      time: { type: integer }
+        "401":
+          description: The key is not one of this install's, or was revoked
+
+  /edge/held:
+    get:
+      tags: [Edge]
+      summary: How many of the edge's clicks are held, by the hour
+      description: |
+        For the edge, signed in with its key. Clicks and re-clicks are
+        counted in the hour (UTC) they were made in. After a restore the edge
+        sends again every hour whose counts are not its own
+        (documentation/api/34-edge.md).
+      operationId: edgeHeld
+      security:
+        - EdgeKey: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The Unix time an hour starts
+          schema: { type: integer, minimum: 0, multipleOf: 3600 }
+        - name: to
+          in: query
+          required: true
+          description: The Unix time an hour starts, not included; after `from`, by 31 days at most
+          schema: { type: integer, minimum: 3600, multipleOf: 3600 }
+      responses:
+        "200":
+          description: The counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      from: { type: integer }
+                      to: { type: integer }
+                      clicks_deleted_before:
+                        type: integer
+                        nullable: true
+                        description: Hours that start before then have lost clicks the install deleted
+                      hours:
+                        type: array
+                        description: In order of time. An hour with neither clicks nor re-clicks is left out
+                        items:
+                          type: object
+                          properties:
+                            hour:
+                              type: integer
+                              description: The Unix time the hour starts
+                            clicks: { type: integer }
+                            reclicks: { type: integer }
+        "401":
+          description: The key is not one of this install's, or was revoked
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /edge/config/version:
+    get:
+      tags: [Edge]
+      summary: Which configuration the edge should redirect from
+      description: |
+        For the edge, signed in with its key, about every 10 seconds. A
+        change to a tracking link, campaign, landing page, redirector or
+        privacy setting is a new version once it is 5 seconds old. Compare it
+        for equality only.
+      operationId: edgeConfigVersion
+      security:
+        - EdgeKey: []
+      responses:
+        "200":
+          description: The version published
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      version: { type: string }
+                      published_at: { type: integer }
+        "401":
+          description: The key is not one of this install's, or was revoked
+
+  /edge/config:
+    get:
+      tags: [Edge]
+      summary: The configuration the edge redirects from
+      description: |
+        For the edge, signed in with its key. Only what a tracking link leads
+        to, with no key, password, email address or name in it
+        (documentation/api/34-edge.md). The `ETag` is the version in quotes.
+      operationId: edgeConfig
+      security:
+        - EdgeKey: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+          description: The version held, in quotes; the answer is then a 304 while it is still the one published
+      responses:
+        "200":
+          description: The configuration, gzipped when Accept-Encoding takes it
+          headers:
+            ETag:
+              schema: { type: string }
+              description: The version, in quotes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/EdgeConfig"
+        "304":
+          description: The version in If-None-Match is the one published
+        "401":
+          description: The key is not one of this install's, or was revoked
+
+  /edge/clicks:
+    post:
+      tags: [Edge]
+      summary: Store clicks the edge redirected
+      description: |
+        For the edge, not for an API key: signed in with the key
+        `POST /system/edge/key` makes. Each click is stored under the id the
+        edge gave it, with everything a click of the install's own links
+        holds, and answered by itself. A batch may be sent again whole:
+        nothing is stored twice.
+
+        1 to 2,000 clicks, gzipped with `Content-Encoding: gzip` or not: at
+        most 4 MB as sent and 12 MB unpacked. Without an edge key the path
+        answers as an unknown one. There is no preview: `dry_run` and `staged`
+        are a 422.
+      operationId: edgeStoreClicks
+      security:
+        - EdgeKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clicks]
+              additionalProperties: false
+              properties:
+                clicks:
+                  type: array
+                  minItems: 1
+                  maxItems: 2000
+                  items:
+                    $ref: "#/components/schemas/EdgeClick"
+      responses:
+        "200":
+          description: Every click is stored, was stored before, or is refused for good
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeClicksAnswer"
+        "400":
+          description: The body is not JSON, or not the gzip its Content-Encoding says
+        "401":
+          description: The key is not one of this install's, or was revoked
+        "413":
+          description: The body is too large, as sent or unpacked
+        "415":
+          description: A Content-Encoding other than gzip
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Too many keys refused from this address; wait a minute
+        "503":
+          description: >-
+            At least one click is `retry`: send the batch, or those clicks, again after `Retry-After`
+            seconds. The others stand as answered. With `code` `upgrade_pending`, the database waits for
+            its upgrade and nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeClicksAnswer"
 
   /system/traffic-source-owners:
     get:
@@ -4395,110 +4898,81 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        inbound_id:
-                          type: integer
-                        received_at:
-                          type: integer
-                          description: Unix time
-                        endpoint:
-                          type: string
-                        method:
-                          type: string
-                        http_status:
-                          type: integer
-                        accepted:
-                          type: boolean
-                          description: >-
-                            True for queued, recorded, reversed, duplicate,
-                            test, ignored, event_recorded and counted (the sale
-                            of a visitor who refused, credited to no click;
-                            GET /reports/refused-sales); every other outcome
-                            recorded nothing.
-                        outcome:
-                          type: string
-                        reason:
-                          type: string
-                        user_id:
-                          type: integer
-                          nullable: true
-                        click_id:
-                          type: integer
-                          nullable: true
-                        conversion_id:
-                          type: integer
-                          nullable: true
-                        transaction_id:
-                          type: string
-                          nullable: true
-                        fields:
-                          type: object
-                          nullable: true
-                          additionalProperties: true
-                        auth:
-                          type: string
-                          nullable: true
-                          enum: [none, token, signed, invalid]
-                          description: >-
-                            What a postback or pixel presented: nothing, the
-                            token of the saved postback its URL names or else
-                            the account's, a signature that verifies, or
-                            credentials or a saved postback that would be
-                            refused. Null
-                            for a payment notification and where no account
-                            was found.
-                        postback:
-                          type: object
-                          nullable: true
-                          description: The saved postback the URL named; null when it named none.
-                          properties:
-                            postback_id:
-                              type: integer
-                              nullable: true
-                              description: Null when what the URL named is none of the account's saved postbacks.
-                            name:
-                              type: string
-                              nullable: true
-                            deleted:
-                              type: boolean
-                        recorded_later_at:
-                          type: integer
-                          nullable: true
-                          description: Unix time the row's conversion was recorded from the log (POST .../record); null otherwise.
-                        record_started_at:
-                          type: integer
-                          nullable: true
-                          description: Unix time a recording from the log began and has not finished; null otherwise.
-                        match_method:
-                          type: string
-                          nullable: true
-                          description: >-
-                            How the endpoint found the click (click_id, cookie,
-                            visitor_cookie, same_ip), where it said before it answered; null on
-                            a row logged without it.
-                        fix:
-                          type: object
-                          nullable: true
-                          description: What to do about a request that recorded nothing; null when there is nothing to fix.
-                          properties:
-                            text:
-                              type: string
-                            page:
-                              type: string
-                              nullable: true
-                              description: The page that fixes it, as a path under the install's address.
-                            label:
-                              type: string
-                              nullable: true
-                        can_record:
-                          type: boolean
-                          description: Whether POST /conversions/inbound-log/{id}/record can record this request's conversion.
+                      $ref: "#/components/schemas/InboundLogRow"
                   next_before:
                     type: integer
                     nullable: true
                   kept_per_account:
                     type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /conversions/undelivered:
+    get:
+      tags: [Conversions, Edge]
+      summary: Conversions an edge accepted that this install did not record, and why
+      description: |
+        The postbacks and payment notifications an edge answered for the
+        network and passed on, and this install then recorded nothing for,
+        newest first: a reversal of a sale that is not on file, a sale or
+        reversal already on file, a click that never came. The network was
+        told each was accepted, so its own log shows no error. A delivery
+        the edge sends again is listed by its latest answer, and one that is
+        recorded, or recorded from the log, leaves the list. Asked with the
+        role's access to the Setup section; an admin also gets the ones no
+        account could be found for. Empty on an install with no edge.
+      operationId: listUndeliveredConversions
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: before
+          in: query
+          description: Only requests older than this inbound_id (the previous page's next_before).
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The conversions, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/InboundLogRow"
+                        - type: object
+                          properties:
+                            edge:
+                              type: object
+                              properties:
+                                delivery_id:
+                                  type: string
+                                  description: The edge's own id for the request.
+                                accepted_at:
+                                  type: integer
+                                  description: Unix time the edge accepted it from the network.
+                            log_page:
+                              type: string
+                              description: Setup › Inbound Log opened at this request, as a path under the install's address.
+                  next_before:
+                    type: integer
+                    nullable: true
+                  complete:
+                    type: boolean
+                    description: >-
+                      False when more requests were refused in the last 7 days
+                      than the log keeps, so some may be missing here.
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -5127,7 +5601,8 @@ paths:
         What stays is answered as `kept`: the conversion rows, marked
         deleted; the voiding revenue events; a customer whose first click it
         was; attribution journeys and credits, which the reports read through
-        the click.
+        the click; the receipt of a click an edge sent, so that sending the
+        click again does not bring it back.
 
         `click_ids` names 1 to 500 clicks; an id that is not the account's
         click is a `422` naming it, and nothing is deleted. `filter` takes
@@ -17483,8 +17958,9 @@ paths:
         was sent, for example because the click was guessed rather than named, the privacy
         setting holds the visitor back (`eu`, the default, holds back every
         visitor who may be in Europe whatever consent is stated), or,
-        with the setting `disabled`, the visitor may be in Europe and
-        the destination does not state both consent signals granted) or
+        with the setting `disabled`, the visitor may be in Europe and no
+        yes of theirs is recorded for the click; one recorded later queues
+        it again) or
         `cancelled` (the conversion or the destination was deleted first).
         `summary` is what was sent, without identifiers' values.
         `meta.summary` counts every status under the same filters except
@@ -28013,6 +28489,10 @@ components:
       type: http
       scheme: bearer
       description: API key from /users/{id}/api-keys
+    EdgeKey:
+      type: http
+      scheme: bearer
+      description: The edge's key, from POST /system/edge/key. It opens /edge/... and nothing else
     SessionCookie:
       type: apiKey
       in: cookie
@@ -28843,8 +29323,10 @@ components:
       name: ad_user_data
       in: query
       description: >-
-        Google's Ad User Data column, the same on every line (Prosper202 records
-        no visitor's consent). Absent leaves the column empty; refused for microsoft.
+        Google's Ad User Data column for visitors placed outside Europe. Absent
+        leaves it empty there; refused for microsoft. A visitor who may be in
+        Europe is in the file only with their own recorded yes, which their line
+        states, and not at all with this denied (no_recorded_yes).
       schema:
         type: string
         enum: [granted, denied]
@@ -28852,7 +29334,7 @@ components:
       name: ad_personalization
       in: query
       description: >-
-        Google's Ad Personalization column, the same on every line. Absent leaves
+        Google's Ad Personalization column for visitors placed outside Europe (denied applies to every line). Absent leaves
         the column empty; refused for microsoft.
       schema:
         type: string
@@ -28972,6 +29454,318 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    InboundLogRow:
+      type: object
+      properties:
+        inbound_id:
+          type: integer
+        received_at:
+          type: integer
+          description: Unix time
+        endpoint:
+          type: string
+        method:
+          type: string
+        http_status:
+          type: integer
+        accepted:
+          type: boolean
+          description: >-
+            True for queued, recorded, reversed, duplicate, test, ignored,
+            event_recorded and counted (the sale of a visitor who refused,
+            credited to no click; GET /reports/refused-sales); every other
+            outcome recorded nothing.
+        outcome:
+          type: string
+        reason:
+          type: string
+        user_id:
+          type: integer
+          nullable: true
+        click_id:
+          type: integer
+          nullable: true
+        conversion_id:
+          type: integer
+          nullable: true
+        transaction_id:
+          type: string
+          nullable: true
+        fields:
+          type: object
+          nullable: true
+          additionalProperties: true
+        auth:
+          type: string
+          nullable: true
+          enum: [none, token, signed, invalid]
+          description: >-
+            What a postback or pixel presented: nothing, the
+            token of the saved postback its URL names or else
+            the account's, a signature that verifies, or
+            credentials or a saved postback that would be
+            refused. Null
+            for a payment notification and where no account
+            was found.
+        postback:
+          type: object
+          nullable: true
+          description: The saved postback the URL named; null when it named none.
+          properties:
+            postback_id:
+              type: integer
+              nullable: true
+              description: Null when what the URL named is none of the account's saved postbacks.
+            name:
+              type: string
+              nullable: true
+            deleted:
+              type: boolean
+        recorded_later_at:
+          type: integer
+          nullable: true
+          description: Unix time the row's conversion was recorded from the log (POST .../record); null otherwise.
+        record_started_at:
+          type: integer
+          nullable: true
+          description: Unix time a recording from the log began and has not finished; null otherwise.
+        match_method:
+          type: string
+          nullable: true
+          description: >-
+            How the endpoint found the click (click_id, cookie,
+            visitor_cookie, same_ip), where it said before it answered; null on
+            a row logged without it.
+        fix:
+          type: object
+          nullable: true
+          description: What to do about a request that recorded nothing; null when there is nothing to fix.
+          properties:
+            text:
+              type: string
+            page:
+              type: string
+              nullable: true
+              description: The page that fixes it, as a path under the install's address.
+            label:
+              type: string
+              nullable: true
+        can_record:
+          type: boolean
+          description: Whether POST /conversions/inbound-log/{id}/record can record this request's conversion.
+    EdgeKey:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [active, replaced]
+        key_prefix:
+          type: string
+          description: The key's first characters; the key itself is not kept
+        created_at:
+          type: integer
+        last_used_at:
+          type: integer
+          nullable: true
+        expires_at:
+          type: integer
+          nullable: true
+          description: When a replaced key ends; null for the active one
+
+    EdgeConfig:
+      type: object
+      properties:
+        version: { type: string }
+        published_at: { type: integer }
+        install_id: { type: string }
+        accounts:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              privacy:
+                type: string
+                enum: [disabled, eu, all]
+                description: The stricter of the account's setting and the install's
+              dynamic_bid: { type: boolean }
+              keyword: { type: string, enum: [searched, bidded] }
+              referer: { type: string, enum: [browser, t202ref] }
+              isp_rules: { type: boolean }
+              publisher_id: { type: string }
+        trackers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, description: The link's t202id }
+              account_id: { type: integer }
+              campaign_id: { type: integer, description: 0 for a redirector's link }
+              redirector_id: { type: integer, description: 0 for a direct link }
+              traffic_source_account_id: { type: integer }
+              cpc: { type: string, nullable: true }
+              cpa: { type: string, nullable: true }
+              cloaked: { type: boolean }
+        redirectors:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              account_id: { type: integer }
+              rules:
+                type: array
+                description: The active rules, in the order they are tried
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    criteria:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          type: { type: string }
+                          statement: { type: string }
+                          values:
+                            type: array
+                            description: ALL alone for a criterion every visitor fits
+                            items: { type: string }
+                    redirects:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id: { type: integer }
+                          weight: { type: integer }
+                          campaign_id: { type: integer }
+                          url: { type: string, nullable: true }
+                          landing_page_id: { type: integer }
+              default:
+                type: object
+                nullable: true
+                properties:
+                  campaign_id: { type: integer }
+                  url: { type: string, nullable: true }
+                  landing_page_id: { type: integer }
+        campaigns:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              account_id: { type: integer }
+              urls:
+                type: array
+                description: One URL, or those to take in turn
+                items: { type: string }
+              payout: { type: string }
+              cloaked: { type: boolean }
+              identity_signals: { type: boolean }
+        landing_pages:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              account_id: { type: integer }
+              url: { type: string }
+    EdgeClick:
+      type: object
+      required: [id, at, entry, tracker, url, ip, campaign_id, cpc, payout, destination]
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 10000000000
+          maximum: 999999999999
+        at:
+          type: integer
+          description: Unix time of the visit
+        entry:
+          type: string
+          enum: [direct, redirector]
+        tracker:
+          type: integer
+          description: The link's t202id
+        url:
+          type: string
+          description: The whole URL the visitor asked for
+        ip:
+          type: string
+        headers:
+          type: object
+          description: >-
+            Of user-agent, referer, accept-language, x-requested-with, sec-gpc, sec-fetch-dest, sec-fetch-mode,
+            sec-fetch-site, sec-fetch-user, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform and
+            signature-agent; any other is refused
+          additionalProperties:
+            type: string
+        protocol:
+          type: string
+          example: HTTP/2
+        campaign_id:
+          type: integer
+          description: 0 for none
+        landing_page_id:
+          type: integer
+        cpc:
+          type: string
+          description: At most 99.99999
+          example: "0.25"
+        payout:
+          type: string
+          example: "4.00"
+        destination:
+          type: string
+        public_id:
+          type: string
+          nullable: true
+          description: A cloaked click's public id
+        visitor_id:
+          type: string
+          nullable: true
+          description: The p202vid cookie, 32 lower-case hex characters
+        rule_id:
+          type: integer
+        redirect_id:
+          type: integer
+        reclick:
+          type: boolean
+          description: >-
+            A redirector's repeat visit of a click sent before, under its id. Never for a visit that refuses, by
+            p202_consent=0 or Sec-GPC: 1, which is refused as invalid; send it as a new click
+
+    EdgeClicksAnswer:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            stored: { type: integer }
+            already_stored: { type: integer }
+            refused: { type: integer }
+            retry: { type: integer }
+            clicks:
+              type: array
+              description: One for each click, in the order sent
+              items:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: string
+                    enum: [stored, already_stored, refused, retry]
+                  reason:
+                    type: string
+                    description: On a refused click
+                  message:
+                    type: string
+                    description: On a refused or retry click
+
     CampaignSetupTemplate:
       type: object
       nullable: true
@@ -33733,6 +34527,7 @@ components:
             negative_value: {type: integer}
             no_currency: {type: integer}
             no_conversion_name: {type: integer}
+            no_recorded_yes: {type: integer}
             over_row_limit: {type: integer}
         left_out_total:
           type: integer
@@ -40077,8 +40872,11 @@ components:
         consent:
           type: object
           description: |
-            What you state for Google's consent signals; Prosper202 records
-            no visitor's consent. With ad_user_data denied, no hashed data is sent.
+            What you state for Google's consent signals, sent for visitors
+            placed outside Europe. A visitor who may be in Europe is sent
+            only with their own recorded yes, and the event carries that yes.
+            With ad_user_data denied, no hashed data is sent and none of
+            those visitors is.
           properties:
             ad_user_data: {type: string, enum: [granted, denied], nullable: true}
             ad_personalization: {type: string, enum: [granted, denied], nullable: true}

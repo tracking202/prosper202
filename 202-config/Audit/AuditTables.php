@@ -65,6 +65,7 @@ final class AuditTables
         '202_role_permission' => ['roles', 'role_id', self::SETUP],
         '202_publisher_grants' => ['publisher-grants', 'publisher_user_id', self::SETUP],
         '202_api_keys' => ['api-keys', null, self::SETUP],
+        '202_edge_keys' => ['edge-keys', 'edge_key_id', self::SETUP],
 
         '202_extensions' => ['extensions', 'installation_id', self::SETUP],
         '202_extension_versions' => ['extensions', 'installation_id', self::SETUP],
@@ -170,6 +171,10 @@ final class AuditTables
         '202_currency_changes' => self::RECORDS_OF_IT,
         '202_inbound_log' => self::RECORDS_OF_IT,
         '202_inbound_log_prune' => self::RECORDS_OF_IT,
+        '202_edge_deliveries' => self::RECORDS_OF_IT,
+        '202_edge_refusals' => self::RECORDS_OF_IT,
+        '202_edge_config' => self::DERIVED,
+        '202_edge_config_changes' => self::QUEUE,
         '202_postback_queue' => self::RECORDS_OF_IT,
         '202_refused_sales' => self::RECORDS_OF_IT,
         '202_revenue_reference_repairs' => self::RECORDS_OF_IT,
@@ -267,6 +272,8 @@ final class AuditTables
         '202_clicks_rotator' => self::VISIT,
         '202_clicks_total' => self::VISIT,
         '202_click_latest_visits' => self::VISIT,
+        '202_edge_clicks' => self::VISIT,
+        '202_edge_state' => self::VISIT,
         '202_click_consent_refusals' => self::VISIT,
         '202_click_openai_refs' => self::VISIT,
         '202_click_request_flags' => self::VISIT,
@@ -335,6 +342,7 @@ final class AuditTables
      */
     public const QUIET_COLUMNS = [
         '202_api_keys' => ['last_used_at', 'last_used_api', 'last_used_client'],
+        '202_edge_keys' => ['last_used_at'],
         '202_users' => [
             'user_last_login_ip_id', 'user_hash', 'modal_status', 'vip_perks_status', 'user_session_generation',
         ],

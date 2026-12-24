@@ -72,6 +72,7 @@
 - [Privacy: export or delete one person's data](api/34-privacy.md)
 - [Signing an app in: from a server address to an API key, with one approval in the browser](api/35-app-sign-in.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
+- [Edge: the clicks an edge in front of the install sends it](api/34-edge.md)
 - [Audit log: who changed what, with a check that it was not altered](api/35-audit.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
 

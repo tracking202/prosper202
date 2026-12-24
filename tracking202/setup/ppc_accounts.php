@@ -354,7 +354,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         if (!$owned) {
                             return null;
                         }
-                        $written = $db->query($ppc_account_sql);
+                        $written = _mysqli_query($db, $ppc_account_sql);
                         if ($written === false) {
                             throw new \RuntimeException((string) $db->error);
                         }
@@ -695,6 +695,7 @@ template_top('Traffic Sources'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Traffic Sources</h1>
 		<p class="p202-page-header__desc">Where your clicks come from, and the accounts you buy them with, so each account reports on its own.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 

@@ -71,7 +71,7 @@ site named and are never sent by the browser on its own.
 | Name | Where | What it is for | Kept | Not kept when |
 | --- | --- | --- | --- | --- |
 | `p202lpid` | Your landing pages | A random number that recognises a visitor who returns to your site. The script adds it to links into your tracker. | Until the visitor clears it | Held back until they say yes; refused (removed); identity capture off |
-| `p202_consent`, `p202_consent_at` | Your landing pages | The visitor's own answer and when they said yes. | A yes for 395 days, a refusal until they change it | The visitor gave no answer |
+| `p202_consent`, `p202_consent_at`, `p202_consent_ads` | Your landing pages | The visitor's own answer, when they said yes, and, when the yes came from Google Consent Mode, whether your tool also let Google have their data for ads (`ad_user_data`). | A yes for 395 days, a refusal until they change it | The visitor gave no answer |
 | `p202variant_<page id>` | Your landing pages | Which version of a split test the visitor saw, so they see it again. | Until the visitor clears it | Held back until they say yes; refused (removed) |
 | `p202aistep_<page id>` | Your landing pages | That the visitor answered or closed the [question for visitors from an AI ad](ai-ad-visitors.md), so they are not asked again. | Until the tab closes | Held back until they say yes; refused (removed) |
 | `t202subid` | Your Shopify store | The number of the click, put on the order so the sale is credited. Only when you added the Shopify theme snippet. | 30 days | The snippet does not ask for consent: it keeps the number of any click whose link carries one |
@@ -244,14 +244,15 @@ details.
 Never sent to any of them: your customer's email address or phone number
 unhashed, the conversions of a visitor who refused, and a conversion whose
 click was a guess. A visitor who may be in Europe is sent only to Google (GA4
-and Google Ads), only while *Ask for consent first* is *Disabled*, and only when
-the destination states both consent signals as granted. *Enabled for All
+and Google Ads), only while *Ask for consent first* is *Disabled*, and only
+when their own yes is [recorded for the click](destinations.md#privacy-and-personal-data);
+what you state about consent does not stand in for it. *Enabled for All
 Traffic* there sends no one.
 
 | Destination | Always | Only with *send hashed email and phone* on |
 | --- | --- | --- |
 | Google Analytics 4 | The event's name, value, currency, transaction id and time; a client id (`p202.` and the click's number, or the one your page passes); the click values you mapped, exactly as your links carry them, so map none that can hold personal data | SHA-256 hashes of the customer's email and phone; the customer's Prosper202 number, if you chose it. No IP address. |
-| Google Ads | One click id (`gclid`, `wbraid` or `gbraid`); the conversion's value, currency, time and order id; the consent you stated | SHA-256 hashes of the email and phone. No IP address. |
+| Google Ads | One click id (`gclid`, `wbraid` or `gbraid`); the conversion's value, currency, time and order id; the consent you stated, or the visitor's own recorded yes when they may be in Europe | SHA-256 hashes of the email and phone. No IP address. |
 | ChatGPT Ads (OpenAI) | The event's type, value, currency, transaction id and time; the page's address without its query; OpenAI's click id (`oppref`) | SHA-256 hashes of the email, phone and customer number; the IP address; the browser's user agent; OpenAI's browser reference (`__obref`) |
 | Meta | The event's name, value, currency, transaction id and time; for a website event the page's address without its query; Meta's click id (`fbclid`, sent as `fbc`) with the click's time | SHA-256 hashes of the email, phone and customer number; the IP address; the browser's user agent |
 | TikTok | The event's name, value, currency, transaction id and time; for a web event the page's address without its query; TikTok's click id (`ttclid`) | SHA-256 hashes of the email, phone and customer number; the IP address; the browser's user agent |
@@ -268,8 +269,10 @@ share it.
 Offline Conversions holds the Microsoft click id (`msclkid`) and the
 conversion's name, value, currency and time; its columns for a hashed email
 and phone stay empty. The Google files hold the Google click ids, the same
-facts, an order id and the consent you state. Both leave out visitors who
-refused. See [offline conversions](offline-conversions.md).
+facts, an order id and the consent you state, or the visitor's own recorded yes
+when they may be in Europe. Both leave out visitors who refused, and the Google
+files also leave out a visitor who may be in Europe with no yes recorded for
+the click, whatever your privacy setting. See [offline conversions](offline-conversions.md).
 
 ## Sales from visitors who refused
 

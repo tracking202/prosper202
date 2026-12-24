@@ -83,7 +83,7 @@ final class InstallTokenMintSitesTest extends TestCase
 
         $grant = self::functionBody($src, 'p202ProvenInstallToken');
         self::assertMatchesRegularExpression(
-            '/^\s*return\s+\\\\Api\\\\V3\\\\Apps\\\\Android\\\\InstallTokenGrant::forRequest\(\s*\$clickId\s*,\s*\\\\Prosper202\\\\Click\\\\RecordedClicks::has\(\$clickId\)\s*,\s*\$_COOKIE\s*,\s*\'p202InstallTokenKey\'\s*\);\s*$/',
+            '/^\s*return\s+\\\\Api\\\\V3\\\\Apps\\\\Android\\\\InstallTokenGrant::forRequest\(\s*\$clickId\s*,\s*\\\\Prosper202\\\\Click\\\\RecordedClicks::has\(\$clickId\)\s*,\s*\$_COOKIE\s*,\s*\'p202InstallTokenKey\'\s*,\s*\'p202EdgeInstallTokenKey\'\s*\);\s*$/',
             $grant,
             'the redirect\'s token is the grant for this click id, recorded-here decided by RecordedClicks and the proof read from the request'
         );

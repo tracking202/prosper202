@@ -72,7 +72,7 @@ if ($tracker_row === null) {
 p202ApplyOwnerPrivacy($tracker_row['user_id'] ?? null);
 
 //set the timezone to the users timezone
-$mysql['user_id'] = $db->real_escape_string((string) ($tracker_row['user_id'] ?? '0'));
+$mysql['user_id'] = (string) ($tracker_row['user_id'] ?? '0');
 $user_sql = "SELECT 		user_timezone, 
 							user_keyword_searched_or_bidded,
                             user_pref_referer_data,
@@ -80,9 +80,9 @@ $user_sql = "SELECT 		user_timezone,
 							maxmind_isp 
 			   FROM 		202_users 
 			   LEFT JOIN	202_users_pref USING (user_id)
-			   WHERE 		202_users.user_id='" . $mysql['user_id'] . "'";
-$user_row = memcache_mysql_fetch_assoc($db, $user_sql);
-$mysql['user_pref_dynamic_bid'] = $db->real_escape_string((string) ($user_row['user_pref_dynamic_bid'] ?? '0'));
+			   WHERE 		202_users.user_id = ?";
+$user_row = p202PreparedRow($db, $user_sql, [(int) $mysql['user_id']]);
+$mysql['user_pref_dynamic_bid'] = (string) ($user_row['user_pref_dynamic_bid'] ?? '0');
 
 //now this sets it
 AUTH::set_timezone((string) ($user_row['user_timezone'] ?? 'UTC'));
@@ -113,20 +113,20 @@ if ($raTrackerId !== null) {
 //INSERT THIS CLICK BELOW, if this click doesn't already exisit
 
 //get mysql variables 
-$mysql['user_id'] = $db->real_escape_string((string) ($tracker_row['user_id'] ?? '0'));
+$mysql['user_id'] = (string) ($tracker_row['user_id'] ?? '0');
 // A publisher link credits a publisher the account granted; any other id is ignored.
 $raPublisher = p202ClickPublisher($db, (int) ($tracker_row['user_id'] ?? 0), $_GET);
 $mysql['publisher_user_id'] = (string) ($raPublisher['user_id'] ?? 0);
 $mysql['publisher_tracker_id_public'] = $raPublisher !== null && $raTrackerRow !== null ? (string) $raTrackerId : '0';
-$mysql['aff_campaign_id'] = $db->real_escape_string((string) ($tracker_row['aff_campaign_id'] ?? '0'));
-$mysql['ppc_account_id'] = $db->real_escape_string((string) ($tracker_row['ppc_account_id'] ?? '0'));
+$mysql['aff_campaign_id'] = (string) ($tracker_row['aff_campaign_id'] ?? '0');
+$mysql['ppc_account_id'] = (string) ($tracker_row['ppc_account_id'] ?? '0');
 // The bid the link names when the account takes dynamic bids, else the tracker's CPC.
 $bid = $mysql['user_pref_dynamic_bid'] == '1' ? DynamicBid::fromRequest($_GET['t202b'] ?? null) : null;
-$mysql['click_cpc'] = $bid ?? $db->real_escape_string((string) ($tracker_row['click_cpc'] ?? '0'));
-$mysql['click_payout'] = $db->real_escape_string((string) ($tracker_row['aff_campaign_payout'] ?? '0'));
+$mysql['click_cpc'] = $bid ?? (string) ($tracker_row['click_cpc'] ?? '0');
+$mysql['click_payout'] = (string) ($tracker_row['aff_campaign_payout'] ?? '0');
 $mysql['click_time'] = time();
-$mysql['landing_page_id'] = $db->real_escape_string((string) ($tracker_row['landing_page_id'] ?? '0'));
-$mysql['text_ad_id'] = $db->real_escape_string((string) ($tracker_row['text_ad_id'] ?? '0'));
+$mysql['landing_page_id'] = (string) ($tracker_row['landing_page_id'] ?? '0');
+$mysql['text_ad_id'] = (string) ($tracker_row['text_ad_id'] ?? '0');
 
 // The referring page's query: its q is a searched keyword (ClickRequest::keyword()), its url the referer.
 $referer_url_parsed = @parse_url(ClickRequest::string($_GET, 'referer'));
@@ -136,27 +136,27 @@ $referer_url_query = $referer_url_parsed['query'] ?? '';
 
 $keyword = ClickRequest::keyword($_GET, $referer_query, $user_row['user_keyword_searched_or_bidded'] ?? null);
 $keyword_id = $trackingRepo->findOrCreateKeyword($keyword);
-$mysql['keyword_id'] = $db->real_escape_string((string) $keyword_id);
+$mysql['keyword_id'] = (string) $keyword_id;
 
 $c1 = ClickRequest::text($_GET, 'c1');
 $c1 = str_replace('%20', ' ', $c1);
 $c1_id = $trackingRepo->findOrCreateC1($c1);
-$mysql['c1_id'] = $db->real_escape_string((string) $c1_id);
+$mysql['c1_id'] = (string) $c1_id;
 
 $c2 = ClickRequest::text($_GET, 'c2');
 $c2 = str_replace('%20', ' ', $c2);
 $c2_id = $trackingRepo->findOrCreateC2($c2);
-$mysql['c2_id'] = $db->real_escape_string((string) $c2_id);
+$mysql['c2_id'] = (string) $c2_id;
 
 $c3 = ClickRequest::text($_GET, 'c3');
 $c3 = str_replace('%20', ' ', $c3);
 $c3_id = $trackingRepo->findOrCreateC3($c3);
-$mysql['c3_id'] = $db->real_escape_string((string) $c3_id);
+$mysql['c3_id'] = (string) $c3_id;
 
 $c4 = ClickRequest::text($_GET, 'c4');
 $c4 = str_replace('%20', ' ', $c4);
 $c4_id = $trackingRepo->findOrCreateC4($c4);
-$mysql['c4_id'] = $db->real_escape_string((string) $c4_id);
+$mysql['c4_id'] = (string) $c4_id;
 
 // The ad platforms' click ids (ClickRecord::AD_CLICK_IDS). Raw: the
 // writer binds them, so an escaped value was stored with its backslashes.
@@ -197,7 +197,7 @@ if (isset($utm_source) && $utm_source != '') {
 } else {
 	$utm_source_id = 0;
 }
-$mysql['utm_source_id'] = $db->real_escape_string((string) $utm_source_id);
+$mysql['utm_source_id'] = (string) $utm_source_id;
 
 //utm_medium
 $utm_medium = ClickRequest::text($_GET, 'utm_medium');
@@ -207,7 +207,7 @@ if (isset($utm_medium) && $utm_medium != '') {
 } else {
 	$utm_medium_id = 0;
 }
-$mysql['utm_medium_id'] = $db->real_escape_string((string) $utm_medium_id);
+$mysql['utm_medium_id'] = (string) $utm_medium_id;
 
 //utm_campaign
 $utm_campaign = ClickRequest::text($_GET, 'utm_campaign');
@@ -217,7 +217,7 @@ if (isset($utm_campaign) && $utm_campaign != '') {
 } else {
 	$utm_campaign_id = 0;
 }
-$mysql['utm_campaign_id'] = $db->real_escape_string((string) $utm_campaign_id);
+$mysql['utm_campaign_id'] = (string) $utm_campaign_id;
 
 //utm_term
 $utm_term = ClickRequest::text($_GET, 'utm_term');
@@ -227,7 +227,7 @@ if (isset($utm_term) && $utm_term != '') {
 } else {
 	$utm_term_id = 0;
 }
-$mysql['utm_term_id'] = $db->real_escape_string((string) $utm_term_id);
+$mysql['utm_term_id'] = (string) $utm_term_id;
 
 //utm_content
 $utm_content = ClickRequest::text($_GET, 'utm_content');
@@ -237,19 +237,19 @@ if (isset($utm_content) && $utm_content != '') {
 } else {
 	$utm_content_id = 0;
 }
-$mysql['utm_content_id'] = $db->real_escape_string((string) $utm_content_id);
+$mysql['utm_content_id'] = (string) $utm_content_id;
 
 $ip = \Prosper202\Http\VisitorIp::fromServer($_SERVER);
 // Stored masked under the owner's privacy setting (p202StoredVisitorIp).
 $ip_id = $locationRepo->findOrCreateIp(p202StoredVisitorIp());
-$mysql['ip_id'] = $db->real_escape_string((string) $ip_id);
+$mysql['ip_id'] = (string) $ip_id;
 
 //$device_id = PLATFORMS::get_device_info($db);
 $detect = new DeviceDetect();
 $device_id = PLATFORMS::get_device_info($db, $detect, ClickRequest::text($_GET, 'ua'));
-$mysql['platform_id'] = $db->real_escape_string((string) $device_id['platform']);
-$mysql['browser_id'] = $db->real_escape_string((string) $device_id['browser']);
-$mysql['device_id'] = $db->real_escape_string((string) $device_id['device']);
+$mysql['platform_id'] = (string) $device_id['platform'];
+$mysql['browser_id'] = (string) $device_id['browser'];
+$mysql['device_id'] = (string) $device_id['device'];
 
 // Bots are recorded like anyone else; only the flags differ.
 $clickIsBot = \Prosper202\Click\ClickBotDetector::isBot($detect->getUserAgent(), $device_id);
@@ -262,7 +262,6 @@ $mysql['click_out'] = 0;
 $_referer_site_url = '';
 if (($user_row['user_pref_referer_data'] ?? '') == 't202ref') {
 	if (is_string($_GET['t202ref'] ?? null) && $_GET['t202ref'] !== '') { //check for t202ref value
-		$mysql['t202ref'] = $db->real_escape_string((string)$_GET['t202ref']);
 		$_referer_site_url = (string) $_GET['t202ref'];
 	} else { //if not found revert to what we usually do
 		if (is_string($referer_query['url'] ?? null) && $referer_query['url'] !== '') {
@@ -283,7 +282,7 @@ if (($user_row['user_pref_referer_data'] ?? '') == 't202ref') {
 }
 $click_referer_site_url_id = $locationRepo->findOrCreateClickSiteUrl($_referer_site_url);
 
-$mysql['click_referer_site_url_id'] = $db->real_escape_string((string) $click_referer_site_url_id);
+$mysql['click_referer_site_url_id'] = (string) $click_referer_site_url_id;
 
 
 //see if this click should be filtered
@@ -296,22 +295,22 @@ $GeoData = getGeoData($ip_address);
 $countryName = $GeoData['country'] ?? '';
 $countryCode = $GeoData['country_code'] ?? '';
 $country_id = $locationRepo->findOrCreateCountry($countryName, $countryCode);
-$mysql['country_id'] = $db->real_escape_string((string) $country_id);
+$mysql['country_id'] = (string) $country_id;
 
 $regionName = $GeoData['region'] ?? '';
 $region_id = $locationRepo->findOrCreateRegion($regionName, $country_id);
-$mysql['region_id'] = $db->real_escape_string((string) $region_id);
+$mysql['region_id'] = (string) $region_id;
 
 $cityName = $GeoData['city'] ?? '';
 $city_id = $locationRepo->findOrCreateCity($cityName, $country_id);
-$mysql['city_id'] = $db->real_escape_string((string) $city_id);
+$mysql['city_id'] = (string) $city_id;
 
 
 if ($user_row['maxmind_isp'] == '1') {
 	// Recorded as a redirector's ISP rule reads it (Criterion::visitorIsp()).
 	$IspData = \Prosper202\Rotator\Criterion::visitorIsp((string) getIspData($ip_address));
 	$isp_id = $locationRepo->findOrCreateIsp($IspData);
-	$mysql['isp_id'] = $db->real_escape_string((string) $isp_id);
+	$mysql['isp_id'] = (string) $isp_id;
 } else {
 	$mysql['isp_id'] = '0';
 }

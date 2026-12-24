@@ -3,6 +3,9 @@
 # Re-measure from the "PASS ... N s" lines of a CI run when a suite changes size.
 80 tests/Api/V3/StagedChangeEffectsServedIntegrationTest.php
 60 tests/Auth/SessionEndsWithUserIntegrationTest.php
+60 tests/Database/TablePartitionsIntegrationTest.php
+40 tests/Upgrade/EdgePartitionsUpgradeIntegrationTest.php
+15 tests/Upgrade/OldReleasePartitionsUpgradeIntegrationTest.php
 35 tests/Backup/BackupAndRestoreIntegrationTest.php
 33 tests/Ltv/LtvPagesPostedIdsIntegrationTest.php
 27 tests/Ltv/LtvSettingsPostedValuesIntegrationTest.php

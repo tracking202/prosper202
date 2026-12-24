@@ -1461,7 +1461,7 @@ echo p202_account_render_flashes($extraFlashes);
                                                 </div>
                                             <?php } ?>
                                         </div>
-                                        <div class="form-text"><?php echo $e($privacyHelp); ?></div>
+                                        <div class="form-text"><?php echo $e(trim($privacyHelp . ' ' . p202_edge_delay($db))); ?></div>
                                         <div class="form-text">Your visitors' own page, for your privacy policy: <a href="<?php echo $e(p202TrackingBaseForResponse() . 'tracking202/static/privacy.php'); ?>" class="text-break" target="_blank" rel="noopener"><?php echo $e(p202TrackingBaseForResponse() . 'tracking202/static/privacy.php'); ?></a></div>
                                         <?php echo p202_account_field_error($profileErrors, 'user_pref_privacy'); ?>
                                     </fieldset>

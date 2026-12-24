@@ -57,6 +57,13 @@ final class ServerFailureAnswersAreListedTest extends TestCase
             => [1, self::NO_DATABASE],
         "api/v3/Apps/PublicIntake.php | errorresponse | 'Failed to read request body' | 500"
             => [1, 'reading the request body failed; no statement ran'],
+        'api/v3/Edge/EdgeEndpoints.php | jsonresponse | $body | $status' => [1, self::CARRIES
+            . 'EdgeEndpoints::clicks(): 503 names each click to send again, with every other click\'s answer; an'
+            . ' install still to be upgraded has no edge key table, so it is answered by the last catch before any is read'],
+        'api/v3/Edge/EdgeEndpoints.php | errorresponse | $e->getMessage() | $e->getCode()' => [1,
+            'the HttpException catch: a refusal of the request (4xx), or PublicIntake\'s own'],
+        "api/v3/Edge/EdgeEndpoints.php | errorresponse | \$pending ?? 'Internal server error' | \$pending !== null ? 503 : 500"
+            => [1, 'the last catch: ' . self::UPGRADE],
         'api/v3/Bootstrap.php | http_response_code |  | $status' => [1, 'jsonResponse() itself'],
         'api/v3/Controllers/OfflineConversionsController.php | errorresponse | $pending | 503' => [1, self::UPGRADE],
         "api/v3/Controllers/OfflineConversionsController.php | errorresponse | 'The file could not be written; try again later' | 500"

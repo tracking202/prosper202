@@ -52,6 +52,7 @@ define('P202_CLICK_PATH', true);
 $lifted = [
     'p202OnTheClickPath', 'setCache', 'getCache', 'p202WithHeldCacheWrites',
     '_mysqli_query', 'p202LogFailedQuery', 'p202Mysqli', 'systemHash', 'p202InstallPlace',
+    'p202PreparedRow', 'p202PreparedRead', 'p202ThroughCache',
 ];
 foreach ($lifted as $name) {
     eval(lift_function($shared, $name));

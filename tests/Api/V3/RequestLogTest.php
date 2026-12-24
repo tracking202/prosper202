@@ -106,6 +106,7 @@ final class RequestLogTest extends TestCase
         yield 'a key in a matched route' => ['/users/3/api-keys/5f5e100abc', '/users/{id}/api-keys/{key}', '/users/3/api-keys/{key}'];
         yield 'a line in a matched route' => ["/clicks/1\nx", '/clicks/{id}', '/clicks/{id}'];
         yield 'a key before a route matched' => ['/offline-conversions/5f5e100abc', null, '/offline-conversions/...'];
+        yield 'an edge\'s call' => ['/edge/clicks', null, '/edge/...'];
         yield 'no route of the API' => ['/wp-login status=200', null, '-'];
         yield 'the root' => ['/', null, '-'];
     }

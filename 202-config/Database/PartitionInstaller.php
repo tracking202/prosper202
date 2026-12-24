@@ -5,7 +5,6 @@ namespace Prosper202\Database;
 
 use mysqli;
 use Prosper202\Database\Schema\PartitionStrategy;
-use Prosper202\Database\Exceptions\PartitionException;
 use Prosper202\Database\Exceptions\QueryException;
 
 /**
@@ -21,45 +20,23 @@ final readonly class PartitionInstaller
     }
 
     /**
-     * Install all partitions.
-     *
-     * @throws PartitionException If partitioning is not supported
+     * Partition the tables, on a server that can; on one that cannot they
+     * stay whole.
      */
     public function install(): void
     {
         if (!$this->partitioningSupported) {
-            // Silently skip if partitioning is not supported (matches original behavior)
             return;
         }
 
         $this->disableStrictMode();
 
-        $partitionStart = time();
         // An install run again would rebuild every one of them.
         $already = $this->partitionedTables();
-
-        // Create range partitions
-        foreach (PartitionStrategy::getRangePartitionTables() as $config) {
-            if (isset($already[strtolower($config['table'])])) {
-                continue;
+        foreach (PartitionStrategy::statements(time()) as $table => $sql) {
+            if (!isset($already[strtolower($table)])) {
+                $this->executePartitionSql($table, $sql);
             }
-            $this->createRangePartitions(
-                $config['table'],
-                $config['column'],
-                $config['increment']
-            );
-        }
-
-        // Create time-based partitions
-        foreach (PartitionStrategy::getTimePartitionTables() as $config) {
-            if (isset($already[strtolower($config['table'])])) {
-                continue;
-            }
-            $this->createTimePartitions(
-                $config['table'],
-                $config['column'],
-                $partitionStart
-            );
         }
     }
 
@@ -86,35 +63,15 @@ final readonly class PartitionInstaller
     }
 
     /**
-     * Create range partitions for a table.
-     */
-    private function createRangePartitions(string $tableName, string $column, int $increment): void
-    {
-        $sql = PartitionStrategy::byRange($tableName, $column, 100, $increment);
-        $this->executePartitionSql($tableName, $sql);
-    }
-
-    /**
-     * Create time-based partitions for a table.
-     */
-    private function createTimePartitions(string $tableName, string $column, int $startTime): void
-    {
-        $sql = PartitionStrategy::byTime($tableName, $column, $startTime, 156); // 3 years
-        $this->executePartitionSql($tableName, $sql);
-    }
-
-    /**
      * Execute partition SQL statement.
      */
     private function executePartitionSql(string $tableName, string $sql): void
     {
         $result = $this->connection->query($sql);
 
-        // Partition operations may fail silently if table already partitioned
-        // This matches the original behavior where errors were ignored
+        // A table left in one piece works, and TablePartitions says so in Settings.
         if ($result === false) {
             $error = $this->connection->error;
-            // Log the error but don't throw - matches original behavior
             error_log("PartitionInstaller: Failed to partition {$tableName}: {$error}");
         }
     }

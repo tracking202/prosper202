@@ -114,12 +114,11 @@ if (is_numeric($mysql['click_id'])) {
         return; // nothing named a click, and none from this address
     }
     // The click's latest visit, which the conversion credits (p202PixelClickSql()).
-    $cpa_sql = p202PixelClickSql((int) $mysql['click_id']);
-    $cpa_result = $db->query($cpa_sql);
-    if ($cpa_result === false) {
-        record_mysql_error($db, $cpa_sql);
+    try {
+        $cpa_row = p202PreparedRow($db, p202PixelClickSql(), [(int) $mysql['click_id']], 0);
+    } catch (\Prosper202\Database\Exceptions\QueryException $cpaReadError) {
+        record_mysql_error($db, 'reading click ' . (int) $mysql['click_id'], $cpaReadError->getMessage());
     }
-    $cpa_row = p202FetchRow($cpa_result, $cpa_sql);
     // A click found by a parameter an account lists is that account's (as on gpb.php).
     $notTheListingAccounts = $cpa_row && $adClickOwners !== null
         && !in_array((int) $cpa_row['user_id'], $adClickOwners, true);
@@ -200,14 +199,8 @@ if (is_numeric($mysql['click_id'])) {
             || !\Prosper202\Identity\RequestSignals::consentGiven($_GET)
         ) {
 
-                $mysql['campaign_id'] = $db->real_escape_string((string) ($cpa_row['aff_campaign_id'] ?? ''));
-                $mysql['click_user_id'] = $db->real_escape_string((string) ($cpa_row['user_id'] ?? ''));
-                $mysql['click_time'] = $db->real_escape_string((string) ($cpa_row['click_time'] ?? '0'));
-
 		$conv_time = time();
 		$mysql['conv_time'] = $conv_time;
-
-		$mysql['click_cpa'] = $db->real_escape_string((string) ($cpa_row['click_cpa'] ?? ''));
 
 			$sentAmount = \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null);
 			if ($sentAmount->refusal !== null) {
@@ -217,7 +210,6 @@ if (is_numeric($mysql['click_id'])) {
 			}
 			if ($sentAmount->value !== null) {
 				$mysql['use_pixel_payout'] = 1;
-				$mysql['click_payout'] = $sentAmount->value;
 			}
 
 		// The pixel's amount, when it names one. Without one p202RecordConversion()

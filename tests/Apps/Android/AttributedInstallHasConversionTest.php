@@ -210,11 +210,11 @@ final class AttributedInstallHasConversionTest extends TestCase
         self::assertMatchesRegularExpression('/\$work = fn \(\): array => \$this->record\(/', $intake);
         self::assertStringContainsString('$this->conn->transaction($work)', $intake);
         $settler = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/Apps/Android/PendingClickSettler.php');
-        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$keyFailure\): array \{.*->intake->settle\(.*\};\s*try \{\s*\$done = Connection::retryLockErrors\(fn \(\): array => \$this->conn->transaction\(\$work\), timeoutTries: 1\);/s', $settler);
+        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$edgeKey, \$keyFailure\): array \{.*->intake->settle\(.*\};\s*try \{\s*\$done = Connection::retryLockErrors\(fn \(\): array => \$this->conn->transaction\(\$work\), timeoutTries: 1\);/s', $settler);
         $verifier = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/Apps/Android/Integrity/IntegrityVerifier.php');
         // The row is locked by the read both reclassification paths share.
-        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$attempt, \$outcome, \$key, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(.*\};\s*try \{\s*\$done = Connection::retryLockErrors\(fn \(\): array => \$this->conn->transaction\(\$work\), timeoutTries: 1\);/s', $verifier);
-        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(/s', $settler);
+        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$attempt, \$outcome, \$key, \$edgeKey, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(.*\};\s*try \{\s*\$done = Connection::retryLockErrors\(fn \(\): array => \$this->conn->transaction\(\$work\), timeoutTries: 1\);/s', $verifier);
+        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$edgeKey, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(/s', $settler);
         self::assertMatchesRegularExpression('/WHERE i\.install_row_id = \? LIMIT 1 FOR UPDATE\'?$/', \Api\V3\Apps\Android\LockedInstall::SQL, 'and that read locks the install row');
     }
 

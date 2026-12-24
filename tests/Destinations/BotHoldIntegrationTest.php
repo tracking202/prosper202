@@ -13,6 +13,7 @@ use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\BotHold;
 use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
@@ -96,7 +97,7 @@ final class BotHoldIntegrationTest extends TestCase
         $range = 'click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 9999);
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE $range)");
         foreach (['202_clicks', '202_clicks_spy', '202_clicks_tracking', '202_clicks_advance', '202_click_latest_visits', '202_conversion_logs',
-            '202_dataengine', '202_clicks_filter_reason', '202_click_consent_refusals'] as $table) {
+            '202_dataengine', '202_clicks_filter_reason', '202_click_consent_refusals', '202_consent_records'] as $table) {
             self::q("DELETE FROM $table WHERE $range");
         }
         foreach (['202_destination_deliveries', '202_destinations', '202_goal_events', '202_goal_outcomes', '202_campaign_goals', '202_goals', '202_aff_campaigns',
@@ -126,9 +127,14 @@ final class BotHoldIntegrationTest extends TestCase
         return new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
     }
 
-    private function work(): void
+    private function work(bool $mayBeEuropean = false): void
     {
-        (new DestinationQueue(new Connection(self::$db), $this->store(), static fn (string $ip): bool => false))->sendDue(50, 20, time() + 1);
+        $this->queue($mayBeEuropean)->sendDue(50, 20, time() + 1);
+    }
+
+    private function queue(bool $mayBeEuropean): DestinationQueue
+    {
+        return new DestinationQueue(new Connection(self::$db), $this->store(), static fn (string $ip): bool => $mayBeEuropean);
     }
 
     /** A click as the click path left it: flags, and why it was filtered when that was recorded. */
@@ -332,6 +338,40 @@ final class BotHoldIntegrationTest extends TestCase
         self::assertSame('pending', $this->delivery($click)[0]);
         $this->work();
         self::assertSame(['sent', ''], $this->delivery($click));
+    }
+
+    /** Each hold is lifted by its own act: a yes says nothing of a bot, and a real sale nothing of consent. */
+    public function testAPossiblyEuropeanVisitorsSaleOnABotClickNeedsBothTheirYesAndConfirmation(): void
+    {
+        foreach (['yes first', 'confirmed first'] as $n => $order) {
+            $this->sent = [];
+            $click = self::click(1, 1);
+            self::hit('gpx', "subid=$click&amount=7&txid=B$n");
+            $this->work(true);
+            $this->assertHeld($click);
+            $yes = function () use ($click): int {
+                self::q("INSERT INTO 202_consent_records SET user_id = " . self::USER . ", click_id = $click, landing_page_id = 1,"
+                    . " choice = 'granted', source = 'page', created_at = " . time());
+
+                return $this->queue(true)->releaseHeldForYes(self::USER, $click, time());
+            };
+            $real = fn (): bool => BotHold::callReal(new Connection(self::$db), self::USER, $this->destination, $this->deliveryId($click), time());
+            if ($order === 'yes first') {
+                self::assertSame(0, $yes(), 'a yes does not release what the bot check holds');
+                $this->work(true);
+                $this->assertHeld($click);
+                self::assertTrue($real());
+            } else {
+                self::assertTrue($real());
+                $this->work(true);
+                self::assertSame(['withheld', DestinationQueue::NO_RECORDED_YES], $this->delivery($click));
+                self::assertSame([], $this->sent, $order);
+                self::assertSame(1, $yes());
+            }
+            $this->work(true);
+            self::assertSame(['sent', ''], $this->delivery($click), $order);
+            self::assertCount(1, $this->sent, $order);
+        }
     }
 
     public function testTheOperatorSendsAHeldOne(): void

@@ -1161,8 +1161,8 @@ p202 destination delete <id> [--force] [--dry-run] [--json]                # uns
 
 The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused: the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
-back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
-both consent signals stated `granted` (`last_error` says which); `destination resend` has it checked again.
+back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe with
+no yes of their own recorded for the click (`last_error` says which; a yes recorded later queues it again); `destination resend` has it checked again.
 One whose `last_error` begins `withheld: bot check` is on a click with a bot or fraud verdict and nothing authenticated confirmed the sale; only
 a person who knows it is real should release it: `destination resend <id> --delivery-id N --real-sale`. Offline conversion files take it from then on too.
 `failed` with `last_error` says why (GA4's answer, an event over 72 hours old, an address never called); it stays
@@ -1678,6 +1678,7 @@ p202 system dataengine [--json]     # Admin only
 p202 system metrics    [--json]     # Admin only; sync counters, queue, alerts
 
 # Account › Settings — Admin and a role with access_to_settings:
+p202 system partitions [--sql] [--json]   # state partitioned|unpartitioned|unsupported, and the tables in one piece; --sql prints the SQL for the operator to run (clicks wait while it runs), and runs nothing
 p202 system release-notes [--since 1.9.76] [--json]   # installed version's notes, or every version's after that one; installed_version_has_notes false = none shipped for it
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)
 p202 system login-log  [--limit 1-500] [--status passed|failed|not_completed] [--json]   # newest first: user_name, login_time, ip_address, status, login_success

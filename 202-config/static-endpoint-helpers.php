@@ -1600,19 +1600,18 @@ if (!function_exists('p202PostbackClickSql')) {
      * conversion credits (LatestVisit), whether any visit is a lead, and the
      * click's c1-c4, keyword, Google and UTM values, tracker CPA and
      * referrer. One row, or none for an unknown click or one with no
-     * tracking row.
+     * tracking row. With no id named it takes the click id twice
+     * (p202PreparedRow()).
      */
-    function p202PostbackClickSql(int $clickId): string
+    function p202PostbackClickSql(?int $clickId = null): string
     {
-        $id = (string) $clickId;
-
         return 'SELECT
             2cid.click_id, 2c.user_id, 2c.aff_campaign_id, 2c.click_payout,
             ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('2c') . ' AS click_lead, 2c.click_time,
             2c1.c1, 2c2.c2, 2c3.c3, 2c4.c4, 2kw.keyword, 2g.gclid,
             2us.utm_source, 2um.utm_medium, 2uca.utm_campaign, 2ut.utm_term, 2uco.utm_content,
             2trc.click_cpa, 2su.site_url_address
-            FROM ' . \Prosper202\Click\LatestVisit::of($id) . ' AS 2c
+            FROM ' . \Prosper202\Click\LatestVisit::of((string) ($clickId ?? '?')) . ' AS 2c
             LEFT JOIN `202_clicks_tracking` AS 2cid USING (`click_id`)
             LEFT JOIN `202_clicks_advance` AS 2ca USING (`click_id`)
             ' . \Prosper202\Click\AdClickIdColumns::rowJoin('2g', '2c.click_id') . '
@@ -1631,7 +1630,7 @@ if (!function_exists('p202PostbackClickSql')) {
                 ON (2cpa.`tracker_id_public` = 2trc.`tracker_id_public` AND 2trc.`user_id` = 2c.`user_id`)
             LEFT JOIN `202_clicks_site` AS 2cs ON (2c.click_id = 2cs.click_id)
             LEFT JOIN `202_site_urls` AS 2su ON (2cs.click_referer_site_url_id = 2su.site_url_id)
-            WHERE 2cid.`click_id` = ' . $id . '
+            WHERE 2cid.`click_id` = ' . ($clickId ?? '?') . '
             LIMIT 1';
     }
 }
@@ -1642,16 +1641,17 @@ if (!function_exists('p202ClickSourceSql')) {
      * fire with that cost as [[cpc]]: the first visit's (FirstVisit), the
      * source the visitor came from. $userId is the click's owner as its
      * latest visit names it (p202PostbackClickSql()), the account the
-     * conversion is recorded for: a first visit of another account reads as
+     * conversion is recorded for; with neither named it takes both, in that
+     * order (p202PreparedRow()). A first visit of another account reads as
      * none, and a traffic source account of another account as no source
      * (a NULL ppc_account_id), whose pixels are not fired.
      */
-    function p202ClickSourceSql(int $clickId, int $userId): string
+    function p202ClickSourceSql(?int $clickId = null, ?int $userId = null): string
     {
         return 'SELECT pa.ppc_account_id, fv.click_cpc FROM '
-            . \Prosper202\Click\FirstVisit::of((string) $clickId) . ' AS fv'
+            . \Prosper202\Click\FirstVisit::of((string) ($clickId ?? '?')) . ' AS fv'
             . ' LEFT JOIN 202_ppc_accounts AS pa ON (pa.ppc_account_id = fv.ppc_account_id AND pa.user_id = fv.user_id)'
-            . ' WHERE fv.user_id = ' . $userId;
+            . ' WHERE fv.user_id = ' . ($userId ?? '?');
     }
 }
 
@@ -1659,14 +1659,15 @@ if (!function_exists('p202PixelClickSql')) {
     /**
      * The read gpx.php makes of the click a pixel names: the latest visit's
      * owner, campaign and time (LatestVisit), whether any visit is a lead,
-     * and its tracker's CPA. One row, or none for an unknown click.
+     * and its tracker's CPA. One row, or none for an unknown click. With no
+     * id named it takes the click id (p202PreparedRow()).
      */
-    function p202PixelClickSql(int $clickId): string
+    function p202PixelClickSql(?int $clickId = null): string
     {
         return 'SELECT 2cpa.tracker_id_public, 2trc.click_cpa,
             2c.user_id, 2c.aff_campaign_id,
             ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('2c') . ' AS click_lead, 2c.click_time
-            FROM ' . \Prosper202\Click\LatestVisit::of((string) $clickId) . ' AS 2c
+            FROM ' . \Prosper202\Click\LatestVisit::of((string) ($clickId ?? '?')) . ' AS 2c
             LEFT JOIN 202_cpa_trackers AS 2cpa ON (2cpa.click_id = 2c.click_id)
             LEFT JOIN 202_trackers AS 2trc
                 ON (2trc.tracker_id_public = 2cpa.tracker_id_public AND 2trc.user_id = 2c.user_id)

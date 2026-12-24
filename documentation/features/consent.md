@@ -65,7 +65,8 @@ In order of precedence:
      decides nothing.
    - Google Consent Mode (`gtag('consent', 'update', ...)` in `dataLayer`):
      `ad_storage: 'granted'` is a yes, `'denied'` a refusal. A `'default'`
-     decides nothing.
+     decides nothing. An update's `ad_user_data` is recorded with the yes:
+     Google is told of the yes only when it was `'granted'` too (below).
 4. **The built-in banner**, when the account's `user_pref_consent_banner` is
    on and the page has no consent tool: a bar at the foot of the page with
    the account's title, text, privacy policy link, and Accept and Reject
@@ -170,7 +171,8 @@ Each choice made on a page is sent to the tracker
 request issued, so it can be sent only for that click, and is recorded in
 `202_consent_records`: the account, the click, the landing page, the choice
 (`granted`, `refused`, `withdrawn`), its source (`banner`, `page`, `tcf`,
-`consent_mode`) and the time. A banner choice also names the wording it was
+`consent_mode`, or `consent_mode_ads` when the Consent Mode tool also granted
+`ad_user_data`) and the time. A banner choice also names the wording it was
 made under, kept once in `202_consent_notices`. Personal settings shows the
 last 30 days' counts. Records are deleted with their click.
 
@@ -185,6 +187,18 @@ and nobody else's. Your own webhooks are not ad platforms and still get the
 event, with `consent_withheld: true`. The landing page
 optimizer is an exception: it gets neither the conversion nor an engagement event
 of a click that refused.
+
+Google is sent a visitor who may be in Europe only on a `granted` record of
+that click ([destinations](destinations.md#privacy-and-personal-data),
+[offline files](offline-conversions.md#consent-google)). A `consent_mode`
+record is not enough, and one beside a yes holds the click back: the tool did
+not grant `ad_user_data`, or took it back. Records are per click: withdrawing
+on a later visit does not hold back the conversions of an earlier click whose
+yes stands.
+
+Under `disabled` the built-in banner does not ask anyone by itself, so it
+records a yes only when the visitor opens it (`p202.consentSettings()`). To
+send Google these visitors, use a consent tool or call `p202.consent()`.
 
 ## For your counsel to check
 

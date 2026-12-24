@@ -41,6 +41,7 @@ final class EventLedger
         $clock ??= time(...);
         $now = $clock();
         $this->keys->ensure('cli', $now);
+        $this->takeLate();
         $state = $this->state($now);
         $report = ['enabled' => $state['enabled'], 'clicks' => 0, 'conversions' => 0, 'sealed' => 0, 'checkpoint' => null, 'complete' => false];
         if (!$state['enabled']) {
@@ -177,6 +178,30 @@ final class EventLedger
     {
         $stmt = $this->conn->prepareWrite($sql);
         $this->conn->bind($stmt, 'is' . $types, [self::STATE, LedgerChain::GENESIS, ...$values]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * Clicks from $time on were stored just now (Prosper202\Edge\EdgeIngest):
+     * the next run reads from there, unless it reads that far back anyway.
+     */
+    public static function lookAgainFrom(Connection $conn, int $time, int $now): void
+    {
+        if ($time >= $now - self::OVERLAP) {
+            return;
+        }
+        $stmt = $conn->prepareWrite('UPDATE 202_ledger_state SET late_from = ? WHERE state_id = ? AND (late_from = 0 OR late_from > ?)');
+        $conn->bind($stmt, 'iii', [$time, self::STATE, $time]);
+        $conn->executeUpdate($stmt);
+    }
+
+    /** Taken before the read, so what a run in progress may have passed is marked again and is the next run's. */
+    private function takeLate(): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'UPDATE 202_ledger_state SET clicks_through = LEAST(clicks_through, late_from), late_from = 0 WHERE state_id = ? AND late_from > 0'
+        );
+        $this->conn->bind($stmt, 'i', [self::STATE]);
         $this->conn->executeUpdate($stmt);
     }
 

@@ -91,14 +91,14 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             }
 		} else {
 			$sql = "INSERT INTO 202_rotators SET name='" . $mysql['rotator_name'] . "', user_id='" . $mysql['user_id'] . "'";
-            if ($db->query($sql) === false) {
+            if (_mysqli_query($db, $sql) === false) {
                 record_mysql_error($sql);
             }
 			$rotator_id = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
 
 			// public_id is derived from insert_id, so only generate it for the INSERT path
 			$sql = "UPDATE 202_rotators SET public_id='" . random_int(1, 9) . $rotator_id . random_int(1, 9) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";
-            if ($db->query($sql) === false) {
+            if (_mysqli_query($db, $sql) === false) {
                 record_mysql_error($sql);
             }
 		}
@@ -412,6 +412,7 @@ template_top('Smart Redirector'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Redirector</h1>
 		<p class="p202-page-header__desc">Send each visitor where they convert best: by country, device, browser and more, or split-test several destinations.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 

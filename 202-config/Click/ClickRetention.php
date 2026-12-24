@@ -6,6 +6,7 @@ namespace Prosper202\Click;
 
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
+use Prosper202\Edge\EdgeLedger;
 use Prosper202\Report\RollupDirty;
 
 /**
@@ -111,6 +112,7 @@ final class ClickRetention
         '202_click_openai_refs',
         '202_click_request_flags',
         '202_click_agents',
+        '202_edge_clicks',
         '202_click_latest_visits',
         // The records behind the event ledger's commitments; the chain itself names no click.
         '202_ledger_records',
@@ -144,6 +146,8 @@ final class ClickRetention
         '202_users_pref' => 'user_delete_data_clickid is the scheduled deletion\'s marker (an earlier version\'s form)',
         '202_inbound_log' => 'the inbound log names the click a request asked for, which may never have existed; it is pruned to its own bound',
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
+        '202_edge_state' => 'the running count of the clicks an edge sent and their highest ids: what the install has recorded, whatever is deleted since',
+        '202_edge_refusals' => 'clicks an edge sent that were refused, so no click has the id; pruned to its own bound',
         '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
         '202_referral_documents' => 'merchant-signed receipts: evidence of a sale, kept as its conversion is; no buyer data',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
@@ -193,8 +197,15 @@ final class ClickRetention
             return ['days' => 0, 'cutoff' => null] + self::emptyReport();
         }
         $cutoff = self::cutoff($days, ($this->clock)());
+        $report = $this->deleteOlderThan($cutoff, $deadline);
+        // The receipts clicks deleted by name left (ClickDeletion): from here on the cutoff keeps those clicks out.
+        $ledger = new EdgeLedger($this->conn);
+        $left = $report['complete'];
+        while ($left && ($this->clock)() < $deadline) {
+            $left = $ledger->dropReceipts($cutoff, $this->batch) > 0;
+        }
 
-        return ['days' => $days, 'cutoff' => $cutoff] + $this->deleteOlderThan($cutoff, $deadline);
+        return ['days' => $days, 'cutoff' => $cutoff] + $report;
     }
 
     /**
@@ -247,6 +258,9 @@ final class ClickRetention
     {
         $report = self::emptyReport();
         $users = $this->accountsOlderThan($cutoff);
+        if ($users !== []) {
+            (new EdgeLedger($this->conn))->clicksDeleted($cutoff);
+        }
 
         while ($users !== []) {
             foreach ($users as $k => $userId) {
@@ -311,7 +325,8 @@ final class ClickRetention
         // A click another account has a row of too is not this account's to delete.
         $ids = $this->expiredClicks($userId, $cutoff, $limit, ' AND NOT EXISTS (SELECT 1 FROM 202_clicks AS other'
             . ' WHERE other.click_id = c.click_id AND other.user_id <> c.user_id)');
-        $this->deleteClicks($ids);
+        // The cutoff an edge's late clicks are held to is the whole install's, so what this account deleted is known by its receipts.
+        $this->deleteClicks($ids, keepingReceipts: true);
 
         return count($ids);
     }
@@ -368,24 +383,26 @@ final class ClickRetention
      * @param list<int> $clickIds
      * @return array<string, int> rows deleted per table
      */
-    public function deleteClicks(array $clickIds): array
+    public function deleteClicks(array $clickIds, bool $keepingReceipts = false): array
     {
         $ids = array_values(array_unique(array_map('intval', $clickIds)));
         if ($ids === []) {
             return [];
         }
 
-        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids));
+        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids, $keepingReceipts));
     }
 
     /**
      * deleteClicks() in the caller's transaction: ClickDeletion deletes a
      * click with its conversions and goal rows, all under the click's lock.
+     * An edge may send a click deleted by name again, and no cutoff says it
+     * was deleted: $keepingReceipts leaves its receipt (EdgeLedger).
      *
      * @param list<int> $clickIds
      * @return array<string, int> rows deleted per table
      */
-    public function deleteClicksInTransaction(array $clickIds): array
+    public function deleteClicksInTransaction(array $clickIds, bool $keepingReceipts = false): array
     {
         $ids = array_values(array_unique(array_map('intval', $clickIds)));
         if ($ids === []) {
@@ -394,12 +411,17 @@ final class ClickRetention
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types, $keepingReceipts): array {
             $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
             foreach (self::TABLES as $table) {
+                if ($keepingReceipts && $table === '202_edge_clicks') {
+                    (new EdgeLedger($this->conn))->keepReceipts($ids);
+                    $rows[$table] = 0;
+                    continue;
+                }
                 $stmt = $this->conn->prepareWrite('DELETE FROM `' . $table . '` WHERE click_id IN (' . $in . ')');
                 $this->conn->bind($stmt, $types, $ids);
                 $rows[$table] = $this->conn->executeUpdate($stmt);

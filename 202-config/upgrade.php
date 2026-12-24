@@ -14,17 +14,6 @@ if (!isset($db) || !($db instanceof mysqli)) {
     _die('Database connection unavailable.');
 }
 
-$partition_support = 0;
-// This database's tables only: without the WHERE, MySQL lists the partitions
-// of every table on the server, which took 7 seconds on a server holding 50
-// databases (a shared host holds more) on every load of this page, and held
-// the POST back from the upgrade lock it takes. An installed schema always
-// lists its tables here, so the answer is the same.
-$partitionSql = "SELECT COUNT(*) as partition_support FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()";
-$partitionRow = memcache_mysql_fetch_assoc($partitionSql);
-if (is_array($partitionRow) && (int)($partitionRow['partition_support'] ?? 0) > 0) {
-    $partition_support = 1;
-}
 $memcacheInstalled = isset($memcacheInstalled) ? (bool)$memcacheInstalled : false;
 
 //check to see if this is already installed, if so don't do anything
@@ -76,6 +65,13 @@ if (!function_exists('xml_parser_create')) {
 if (!empty($version_error)) {
     // header("Location: /202-config/requirements.php");
     info_top(['title' => 'Upgrade - Prosper202 ClickServer', 'wide' => true]);
+    // null: not known.
+    $partition_support = null;
+    try {
+        $partition_support = \Prosper202\Database\Schema\PartitionStrategy::isSupported($db);
+    } catch (\Throwable $e) {
+        error_log('Prosper202 upgrade page: whether this server can partition tables was not read: ' . $e->getMessage());
+    }
     $partners = json_decode((string) getData('https://my.prosper202.com/api/v2/hostings'), true);
     $tone = static fn (bool $ok, string $whenNot = 'bad'): string => $ok ? 'good' : $whenNot;
     echo p202_standalone_card('This server does not meet the requirements', 'Prosper202 cannot upgrade here until the items marked below are fixed. An Official Hosting Partner runs it without changes.');
@@ -84,7 +80,7 @@ if (!empty($version_error)) {
         [$dbwording, $mysqlversion, $tone(empty($version_error['mysqlversion']))],
         ['CURL', empty($version_error['curl']) ? 'Installed' : $version_error['curl'], $tone(empty($version_error['curl']))],
         ['xml_parser_create()', empty($version_error['xml_parser_create']) ? 'Installed' : $version_error['xml_parser_create'], $tone(empty($version_error['xml_parser_create']))],
-        ['MySQL partitioning', $partition_support == 0 ? 'Missing' : 'Enabled', $tone($partition_support != 0, 'warn')],
+        ['MySQL partitioning', $partition_support === null ? 'Could not be checked' : ($partition_support ? 'Enabled' : 'Missing'), $tone($partition_support === true, 'warn')],
         ['PHP Memcache or Memcached', $memcacheInstalled ? 'Installed' : 'Missing', $tone($memcacheInstalled, 'warn'), 'Recommended'],
         ['PHP ZipArchive', class_exists('ZipArchive') ? 'Installed' : 'Missing', $tone(class_exists('ZipArchive'), 'warn'), 'Required for 1-Click Upgrade'],
         ['PHP OpenSSL', extension_loaded('openssl') ? 'Installed' : 'Missing', $tone(extension_loaded('openssl'), 'warn'), 'Required for Enhanced Account Security and ClickBank sales notifications'],
