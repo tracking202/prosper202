@@ -6298,6 +6298,8 @@ class UPGRADE
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                // Notices of changes waiting for approval.
+                \Prosper202\Database\Tables\UserTables::proposalNotices(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 // The AI agent a click came from (Prosper202\Click\ClickAgent).
                 // Starts empty: no old click names one.

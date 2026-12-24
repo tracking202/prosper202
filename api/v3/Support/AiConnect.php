@@ -69,9 +69,7 @@ final class AiConnect
     public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
 
     /**
-     * Preselected on the approval page unless the link asks for more, when nothing is. Read only, until proposals can be
-     * applied from a web page: today only `p202 change apply` and the API
-     * can, so "propose" would strand a person without the CLI.
+     * Preselected on the approval page unless the link asks for more, when nothing is: the least of the three.
      */
     public const DEFAULT_ACCESS = 'read';
 

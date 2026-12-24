@@ -1130,6 +1130,92 @@ class UsersController
     }
 
     /**
+     * What update() would store, nothing written, for a body without a password.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(int $id, array $payload, ?int $actorUserId): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, [...self::PROFILE_FIELDS, 'user_pass', 'current_password', ...self::READ_ONLY], 'a user');
+        $stored = $this->get($id)['data'];
+        \Api\V3\Support\PayloadKeys::refuse(\Api\V3\Support\PayloadKeys::changedReadOnly($payload, self::READ_ONLY, $stored));
+        $planned = array_map(static fn (array $field): mixed => $field[1], $this->profileFields($payload, $id));
+        if ($planned === []) {
+            throw new ValidationException('No fields to update');
+        }
+        if ($actorUserId === $id && isset($planned['user_email']) && $planned['user_email'] !== (string) ($stored['user_email'] ?? '')) {
+            $this->requireCurrentPassword($id, $payload['current_password'] ?? null, 'email');
+        }
+
+        return $planned;
+    }
+
+    /**
+     * What updatePreferences() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedPreferences(int $userId, array $payload, callable $ltvSettingsGate): array
+    {
+        self::refuseUnknownPreferences($payload);
+
+        return $this->preferenceWrites($payload, $this->servedPreferences($this->preferencesRow($userId), $userId), $ltvSettingsGate);
+    }
+
+    /**
+     * PreferenceRules::validate() refuses them too; refused here first,
+     * before anything is read, like every other body.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private static function refuseUnknownPreferences(array $payload): void
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown(
+            $payload,
+            array_values(array_unique([...PreferenceRules::columns(), ...ServedPreferences::columns()])),
+            'the preferences this endpoint writes or GET answers'
+        );
+    }
+
+    /**
+     * The preferences a body changes, each as its column stores it.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $served
+     * @return array<string, mixed>
+     */
+    private function preferenceWrites(array $payload, array $served, ?callable $ltvSettingsGate): array
+    {
+        [$writes, $echoErrors] = ServedPreferences::withoutEchoes($payload, $served);
+        // Asked of a value that would change, so a GET body sent back whole
+        // still passes for a role LTV › Settings refuses.
+        foreach (\Api\V3\Support\LtvAccess::PREFERENCES as $key) {
+            if (
+                array_key_exists($key, $writes)
+                && !\Api\V3\Support\PayloadKeys::same($writes[$key], $served[$key] ?? null)
+            ) {
+                if ($ltvSettingsGate === null) {
+                    throw new \LogicException('A change to the LTV › Settings preferences needs its permission check');
+                }
+                $ltvSettingsGate();
+                break;
+            }
+        }
+        [$clean, $errors] = PreferenceRules::validate($writes, self::SUPPORTED_CURRENCIES);
+        $errors += $echoErrors;
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+        if ($clean === []) {
+            throw new NothingToUpdateException('No valid fields to update: every key holds what GET answers for it');
+        }
+
+        return $clean;
+    }
+
+    /**
      * Write preferences, each held to the rule of the page that owns it
      * (Prosper202\User\PreferenceRules). A key that is not a preference this
      * endpoint writes is refused by name rather than dropped, unless GET
@@ -1168,41 +1254,13 @@ class UsersController
         ?int $actorUserId = null
     ): array
     {
-        // PreferenceRules::validate() refuses them too; refused here first,
-        // before anything is read, like every other body.
-        \Api\V3\Support\PayloadKeys::refuseUnknown(
-            $payload,
-            array_values(array_unique([...PreferenceRules::columns(), ...ServedPreferences::columns()])),
-            'the preferences this endpoint writes or GET answers'
-        );
+        self::refuseUnknownPreferences($payload);
         $current = $this->preferencesRow($userId);
         if ($payload === []) {
             throw new ValidationException('No valid fields to update');
         }
         $served = $this->servedPreferences($current, $userId);
-        [$writes, $echoErrors] = ServedPreferences::withoutEchoes($payload, $served);
-        // Asked of a value that would change, so a GET body sent back whole
-        // still passes for a role LTV › Settings refuses.
-        foreach (\Api\V3\Support\LtvAccess::PREFERENCES as $key) {
-            if (
-                array_key_exists($key, $writes)
-                && !\Api\V3\Support\PayloadKeys::same($writes[$key], $served[$key] ?? null)
-            ) {
-                if ($ltvSettingsGate === null) {
-                    throw new \LogicException('A change to the LTV › Settings preferences needs its permission check');
-                }
-                $ltvSettingsGate();
-                break;
-            }
-        }
-        [$clean, $errors] = PreferenceRules::validate($writes, self::SUPPORTED_CURRENCIES);
-        $errors += $echoErrors;
-        if ($errors !== []) {
-            throw new ValidationException('Validation failed', $errors);
-        }
-        if ($clean === []) {
-            throw new NothingToUpdateException('No valid fields to update: every key holds what GET answers for it');
-        }
+        $clean = $this->preferenceWrites($payload, $served, $ltvSettingsGate);
 
         $conn = new Connection($this->db);
         $chartRange = $clean['chart_time_range'] ?? null;

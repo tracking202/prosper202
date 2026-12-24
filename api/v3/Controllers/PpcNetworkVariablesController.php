@@ -104,6 +104,23 @@ final class PpcNetworkVariablesController
     }
 
     /**
+     * What create() ($variableId null) or update() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, string>
+     */
+    public function planned(int $networkId, ?int $variableId, array $payload): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::FIELDS, 'a variable');
+        $this->network($networkId);
+        if ($variableId !== null) {
+            $this->variable($networkId, $variableId);
+        }
+
+        return self::validate($payload, $variableId === null);
+    }
+
+    /**
      * @param array<string, mixed> $payload
      * @return array{data: array<string, mixed>}
      */

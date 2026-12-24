@@ -979,6 +979,42 @@ abstract class Controller
     }
 
     /**
+     * What create() ($id null) or update() would store for this body: checked
+     * as they check it, each value as its column holds it, nothing written.
+     * What the write itself makes (an id, a token, a time) is not in it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $fields = $this->resolveFields();
+        $current = $id === null ? null : (array) $this->get($id)['data'];
+        $clean = $this->validatePayload($payload, $id === null, $current);
+        $this->assertLinksOwned($clean, $current);
+        $extras = $id === null ? $this->beforeCreate($clean) : $this->beforeUpdate($id, $clean);
+        if ($clean === []) {
+            throw new NothingToUpdateException('No valid fields to update');
+        }
+        $planned = [];
+        foreach ($fields as $col => $def) {
+            $made = ($def['readonly'] ?? false) && !in_array($col, $this->handledKeys(), true);
+            if (array_key_exists($col, $extras) && !$made) {
+                $planned[$col] = $extras[$col]['value'];
+            } elseif (array_key_exists($col, $clean)) {
+                $planned[$col] = $clean[$col];
+            } elseif ($id === null && !$made && array_key_exists('default', $def)) {
+                $planned[$col] = $def['default'];
+            }
+            if (isset($planned[$col], $def['scale'])) {
+                $planned[$col] = round((float) $planned[$col], $def['scale']);
+            }
+        }
+
+        return $planned;
+    }
+
+    /**
      * Every column a create's INSERT writes but the owner's, with its bind
      * type and value, once the links are checked. create() writes it and
      * createPreview() answers it.

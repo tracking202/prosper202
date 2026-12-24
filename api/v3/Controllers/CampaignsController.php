@@ -108,9 +108,9 @@ class CampaignsController extends Controller
             'aff_campaign_url_3'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
             'aff_campaign_url_4'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
             'aff_campaign_url_5'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
-            'aff_campaign_payout'          => ['type' => 'd', 'required' => true, 'range' => [-999999.99, 999999.99]],
+            'aff_campaign_payout'          => ['type' => 'd', 'scale' => 2, 'required' => true, 'range' => [-999999.99, 999999.99]],
             'aff_campaign_currency'        => ['type' => 's', 'max_length' => 3],
-            'aff_campaign_foreign_payout'  => ['type' => 'd', 'default' => 0, 'range' => [-999999.99, 999999.99]],
+            'aff_campaign_foreign_payout'  => ['type' => 'd', 'scale' => 2, 'default' => 0, 'range' => [-999999.99, 999999.99]],
             'aff_network_id'               => ['type' => 'i', 'required' => true, 'range' => self::MEDIUMINT_UNSIGNED],
             'aff_campaign_cloaking'        => ['type' => 'i', 'range' => self::TINYINT],
             'aff_campaign_rotate'          => ['type' => 'i', 'range' => self::TINYINT],
@@ -169,6 +169,24 @@ class CampaignsController extends Controller
         }
 
         return $links;
+    }
+
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $this->pendingLinks = $this->linksIn($payload);
+        try {
+            return parent::planned(array_diff_key($payload, $this->pendingLinks), $id);
+        } catch (\Api\V3\Exception\NothingToUpdateException $e) {
+            if ($this->pendingLinks === []) {
+                throw $e;
+            }
+
+            return $this->pendingLinks;
+        } finally {
+            $this->pendingLinks = [];
+        }
     }
 
     #[\Override]
@@ -424,6 +442,19 @@ class CampaignsController extends Controller
         } finally {
             $this->publicIdsRepaired = false;
         }
+    }
+
+    /**
+     * The parts setup() would make, as a proposal's review shows them.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedSetup(array $payload): array
+    {
+        $made = $this->setup($payload, true);
+
+        return array_intersect_key($made['data'], self::SETUP_PARTS);
     }
 
     /**

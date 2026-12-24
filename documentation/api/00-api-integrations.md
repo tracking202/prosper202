@@ -391,7 +391,8 @@ embeds its dry-run preview too; from a key that may not read campaigns it is
 | ------ | ---- | ----- | ----------- |
 | `GET` | `/staged-changes` | `staged-changes:read` | Your staged changes (`?status=`, `?all=1` for every user's — admin only) |
 | `GET` | `/staged-changes/{id}` | `staged-changes:read` | One change, payload and preview included |
-| `POST` | `/staged-changes/{id}/apply` | the write scope of the change's area (e.g. `campaigns:write`) | Perform the recorded write, as the user who proposed it |
+| `GET` | `/staged-changes/{id}/review` | `staged-changes:read` and the area's read scope | The change in words against its record now: who proposed it, each field's value now and as it would be stored, what else it does, and `shown` |
+| `POST` | `/staged-changes/{id}/apply` | the write scope of the change's area (e.g. `campaigns:write`) | Perform the recorded write, as the user who proposed it; `{"shown": …}` refuses it if what the review showed has changed |
 | `POST` | `/staged-changes/{id}/discard` | the write scope of the change's area, or its stage scope from the key that staged it | End the proposal without performing it |
 
 The contract, in the terms of Anthropic's commerce-agents reference:
@@ -403,6 +404,21 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   checks re-run against *current* state and the **applier's** credentials.
   Staging authorizes nothing: a non-admin can stage a user delete, but only
   an admin's apply performs it.
+- **An approval of what was shown.** `GET /staged-changes/{id}/review`
+  answers `shown`, a digest of the change and of the record as it read then.
+  An apply that sends it back is refused with `409` and `details.reason`
+  `changed_since_shown` when either has moved on, and the change stays
+  staged: read the review again and decide again. An apply without it is
+  not compared. Approvals that send it take turns; a
+  write made some other way can still land between the comparison and the
+  write.
+- **What the review shows.** Each field's value as it would be stored, by
+  the code that stores it: `requested` is what was sent where the two
+  differ (a payout of `7.999` is stored as `8`), and `sent` is false for a
+  field the write sets without being sent it. `note` says what it does
+  outside the record, such as a default taken over or a user signed out,
+  and `refused` why it would be refused as things stand. ChatGPT Ads and
+  Maxx values are shown as sent: they decide what they store.
 - **Propose-only keys.** Staging a write requires `<area>:stage`, which the
   `stage` scope grants without any write access — so an agent key can be
   physically incapable of the write it proposes.
@@ -448,7 +464,15 @@ The contract, in the terms of Anthropic's commerce-agents reference:
 
 `features.staged_writes` in [capabilities](17-capabilities.md) advertises
 support. On the CLI, the global `--staged` flag stages any write command
-and `p202 change list|show|apply|discard` is the approval surface.
+and `p202 change list|show|apply|discard` is the approval surface. In the
+web pages it is Account › Proposed changes, through these same endpoints.
+
+The page also holds a setting, off by default, to be told when a change is
+proposed: by Slack and email, whichever the Money-loss alerts settings have
+on. Several proposals in a short time make one notice. Its link opens the
+first change on the page once you are signed in; it approves nothing, works
+only for the user it was sent to, and ends when the change expires. Only a
+proposal sent with an API key makes a notice.
 
 ## Standard Response Format
 

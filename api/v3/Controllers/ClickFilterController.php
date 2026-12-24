@@ -61,6 +61,32 @@ final class ClickFilterController
      */
     public function update(int $userId, array $payload): array
     {
+        $next = $this->nextSettings($userId, $payload);
+        $this->store->saveSettings($userId, $next);
+
+        try {
+            return $this->get($userId);
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException('click filter settings', $e);
+        }
+    }
+
+    /**
+     * What update() would store, of the fields sent, written nowhere.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(int $userId, array $payload): array
+    {
+        $next = $this->nextSettings($userId, $payload);
+
+        return array_intersect_key($next->toArray(), $payload);
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private function nextSettings(int $userId, array $payload): ClickFilterSettings
+    {
         PayloadKeys::refuseUnknown(
             $payload,
             [...ClickFilterRules::SETTINGS_FIELDS, ...self::READ_ONLY],
@@ -82,13 +108,7 @@ final class ClickFilterController
             throw new NothingToUpdateException('No settings to update: send sign_in_addresses, crawler_ranges, repeat_visits or repeat_window');
         }
 
-        $this->store->saveSettings($userId, $next);
-
-        try {
-            return $this->get($userId);
-        } catch (\Throwable $e) {
-            throw new WriteCommittedException('click filter settings', $e);
-        }
+        return $next;
     }
 
     /**
@@ -97,12 +117,7 @@ final class ClickFilterController
      */
     public function addEntry(int $userId, array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, ClickFilterRules::ENTRY_FIELDS, 'a click filter entry');
-        [$range, $action, $note, $errors] = ClickFilterRules::newEntry($payload);
-        PayloadKeys::refuse($errors);
-        if ($range === null) {
-            throw new ValidationException('Invalid address', ['address' => 'is required']);
-        }
+        [$range, $action, $note] = self::newEntry($payload);
         try {
             $entry = $this->store->addEntry($userId, $range, $action, $note);
         } catch (ClickFilterListRefusal $refusal) {
@@ -114,9 +129,70 @@ final class ClickFilterController
 
     /**
      * @param array<array-key, mixed> $payload
+     * @return array{0: \Prosper202\Click\Filter\AddressRange, 1: string, 2: string}
+     */
+    private static function newEntry(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ClickFilterRules::ENTRY_FIELDS, 'a click filter entry');
+        [$range, $action, $note, $errors] = ClickFilterRules::newEntry($payload);
+        PayloadKeys::refuse($errors);
+        if ($range === null) {
+            throw new ValidationException('Invalid address', ['address' => 'is required']);
+        }
+
+        return [$range, $action, $note];
+    }
+
+    /**
+     * What addEntry() would store, written nowhere.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedNewEntry(array $payload): array
+    {
+        [$range, $action, $note] = self::newEntry($payload);
+
+        return ['address' => $range->text(), 'action' => $action, 'note' => $note];
+    }
+
+    /**
+     * What updateEntry() would store, written nowhere.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedEntry(int $userId, int $entryId, array $payload): array
+    {
+        $next = $this->nextEntry($userId, $entryId, $payload);
+
+        return array_diff_key($next->toArray(), array_flip(self::ENTRY_READ_ONLY));
+    }
+
+    /**
+     * @param array<array-key, mixed> $payload
      * @return array{data: array<string, mixed>}
      */
     public function updateEntry(int $userId, int $entryId, array $payload): array
+    {
+        $next = $this->nextEntry($userId, $entryId, $payload);
+        try {
+            if (!$this->store->updateEntry($userId, $next)) {
+                throw new NotFoundException('Click filter entry not found');
+            }
+        } catch (ClickFilterListRefusal $refusal) {
+            throw self::refusal($refusal);
+        }
+
+        try {
+            return ['data' => $this->entryOf($userId, $entryId)->toArray()];
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException('click filter entry', $e);
+        }
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private function nextEntry(int $userId, int $entryId, array $payload): ClickFilterEntry
     {
         PayloadKeys::refuseUnknown(
             $payload,
@@ -137,20 +213,8 @@ final class ClickFilterController
         if ($writes === []) {
             throw new NothingToUpdateException('No fields to update: send address, action or note');
         }
-        $next = new ClickFilterEntry($entryId, $range, $action, $note, $current->createdAt);
-        try {
-            if (!$this->store->updateEntry($userId, $next)) {
-                throw new NotFoundException('Click filter entry not found');
-            }
-        } catch (ClickFilterListRefusal $refusal) {
-            throw self::refusal($refusal);
-        }
 
-        try {
-            return ['data' => $this->entryOf($userId, $entryId)->toArray()];
-        } catch (\Throwable $e) {
-            throw new WriteCommittedException('click filter entry', $e);
-        }
+        return new ClickFilterEntry($entryId, $range, $action, $note, $current->createdAt);
     }
 
     /** @return array{data: array<string, mixed>} */
