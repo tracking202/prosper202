@@ -126,7 +126,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Database/Connection.php::number' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::runBeforeCommit' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::text' => [1, self::OWN],
-        'calls a value 202-config/Database/Connection.php::transaction' => [1, self::OWN],
+        'calls a value 202-config/Database/Connection.php::begun' => [1, self::OWN],
         'calls a value 202-config/Database/ConnectionFactory.php::adoptPrimary' => [1, 'The DB class of the'
             . ' operator\'s 202-config.php.'],
         'calls a value 202-config/Database/InstallIdCache.php::resolve' => [3, self::OWN],

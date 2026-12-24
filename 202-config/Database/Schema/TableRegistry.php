@@ -163,6 +163,8 @@ final class TableRegistry
     public const string HOST_SURVEY = '202_host_survey';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
+    public const string BACKUP_SETTINGS = '202_backup_settings';
+    public const string BACKUP_RUNS = '202_backup_runs';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';

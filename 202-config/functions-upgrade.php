@@ -6292,6 +6292,9 @@ class UPGRADE
             // Reconcile all 1.9.82 tables before advancing the stored version.
             // Everything here is safe to repeat, as in the 1.9.81 step.
             $step_ok = _upgrade_measurement_tables([
+                // The database backups: their settings and their record.
+                \Prosper202\Database\Tables\SecretTables::backupSettings(),
+                \Prosper202\Database\Tables\SecretTables::backupRuns(),
                 // The company-linking probe's index (user_company_string), so an
                 // account with nothing to link does not read every customer.
                 \Prosper202\Database\Tables\LtvTables::customers(),

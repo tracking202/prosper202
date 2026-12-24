@@ -36,3 +36,6 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_api_key_activity -- a new table: what each API key read, changed and proposed, by area
 (at the end) 202_api_key_revocations -- a new table: what is kept of a revoked key for 30 days
 (at the end) 202_schema_repairs -- the revision changes again with the two key activity tables
+(at the end) 202_backup_runs -- a new table: every backup made or tried
+(at the end) 202_backup_settings -- a new table: where and when the database is backed up
+(at the end) 202_schema_repairs -- the revision changes again with the two backup tables

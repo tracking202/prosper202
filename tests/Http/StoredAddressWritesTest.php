@@ -105,6 +105,12 @@ final class StoredAddressWritesTest extends TestCase
                 'cacheScore(): the scored click\'s stored ip_id (202_clicks_advance), masked under privacy',
             ],
         ],
+        '202-config/Backup/DatabaseDump.php' => [
+            '?.*' => [
+                self::DERIVED,
+                'the backup\'s text: every stored row copied as it is stored, into a statement this never runs',
+            ],
+        ],
         '202-config/connect2.php' => [
             '202_last_ips.ip_id' => [
                 self::DERIVED,

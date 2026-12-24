@@ -404,6 +404,26 @@ function p202_upgrade_backup_warning(string $fromVersion): string
 }
 
 /**
+ * What the 1-click pages say of the backup they make first
+ * (Prosper202\Backup\UpgradeBackup); after one failed, the way to go on without it.
+ */
+function p202_upgrade_backup_step(bool $failed): string
+{
+    if (!$failed) {
+        return '<p class="form-text" id="upgrade-backup-step">This page also makes its own encrypted backup before it'
+            . ' changes anything, and stops if that fails. On a big database this takes a while: leave the page'
+            . ' open.</p>';
+    }
+
+    return p202_flash('bad', 'The backup failed, so nothing was changed. The reason is above. Put it right and try'
+        . ' again, or go on without a backup if you have one of your own.')
+        . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" value="1"'
+        . ' id="upgrade_without_backup" name="' . \Prosper202\Backup\UpgradeBackup::WITHOUT . '">'
+        . '<label class="form-check-label" for="upgrade_without_backup">Upgrade without a backup. If the upgrade fails'
+        . ' I cannot go back.</label></div>';
+}
+
+/**
  * Whether a signed-in page links the paid 1.9.56 upgrade notes: the install
  * looks to have come from that release (PaidOrigin). A read that fails is
  * logged and links nothing.

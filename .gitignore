@@ -87,6 +87,7 @@ PHPSTAN_AND_CODE_QUALITY_TOOLS.md
 /202-config/temp/unsaved-click-redirects.json*
 /202-config/temp/unlisted-proxy.json*
 /202-config/temp/trusted-proxies-logged-*
+/202-config/temp/backups/
 
 # What the GeoIP refresh (Prosper202\GeoIp) leaves beside the database: the
 # database it replaced, its lock, and the parts of a run that was stopped.

@@ -1,0 +1,26 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Back up this install's database, and restore a backup
+ * (documentation/features/backups.md).
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+$root = dirname(__DIR__);
+if (!is_file($root . '/vendor/autoload.php')) {
+    fwrite(STDERR, "p202-backup: vendor/autoload.php is missing: run `composer install --no-dev` in $root.\n");
+    exit(1);
+}
+require_once $root . '/vendor/autoload.php';
+
+if (in_array($argv[1] ?? '', \Prosper202\Backup\BackupCli::NEED_APP, true)) {
+    require_once $root . '/202-config/connect.php';
+}
+exit((new \Prosper202\Backup\BackupCli($root))->run(array_slice($argv, 1)));

@@ -25,7 +25,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 
     private const FIRST_BUILD = [
         'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_api_key_activity, 202_api_key_revocations,'
-            . ' 202_assistant_ranges, 202_benchmark_reads,'
+            . ' 202_assistant_ranges, 202_backup_runs, 202_backup_settings, 202_benchmark_reads,'
             . ' 202_benchmark_sends, 202_benchmark_settings, 202_benchmark_source_kinds, 202_benchmark_tools,'
             . ' 202_campaign_economics, 202_click_openai_refs, 202_click_request_flags, 202_consent_notices,'
             . ' 202_consent_records, 202_egress_proxy, 202_fatigue_learning, 202_google_ads_geo_receipts,'
