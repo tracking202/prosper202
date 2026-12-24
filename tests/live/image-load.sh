@@ -21,6 +21,8 @@ SECONDS_LONG=${3:-20}
 P95=${P202_LOAD_P95_MS:-1000}
 WORKERS=${P202_LOAD_WORKERS:-150}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=tests/Support/offline.sh
+. "$ROOT/tests/Support/offline.sh"
 RUN=p202-load-$$
 PASSWORD=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
 DB=p202_load_test
@@ -88,7 +90,14 @@ answers 'a directory with no index' 403 /documentation/images/
 saved() { mysql_q -e 'SELECT COUNT(*) FROM 202_clicks'; }
 CLICK='/tracking202/redirect/dl.php?t202id=1001'
 answers 'one click' 302 "$CLICK"
-before=$(saved)
+# PHP-FPM answers the click before it saves it, so wait for the row.
+before=0
+for _ in $(seq 20); do
+    before=$(saved)
+    if [ "$before" -ge 1 ]; then break; fi
+    sleep 0.5
+done
+[ "$before" = 1 ] || fail "one click sent, $before saved"
 result=$(python3 "$ROOT/tests/live/image-load.py" "$WEB" 80 "$CLICK" "$RATE" "$SECONDS_LONG")
 after=$(saved)
 echo "$result"
