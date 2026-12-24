@@ -25,9 +25,6 @@ use Throwable;
  */
 final class Connection
 {
-    /** ER_CANT_CHANGE_TX_CHARACTERISTICS: a transaction is open on the handle. */
-    private const TRANSACTION_IN_PROGRESS = 1568;
-
     /**
      * The connections a transaction() is open on. One handle is wrapped by
      * many Connections, so it is kept per handle, not per wrapper. The value
@@ -528,6 +525,9 @@ final class Connection
             }
         }
     }
+
+    /** ER_CANT_CHANGE_TX_CHARACTERISTICS: a transaction is open on the handle. */
+    private const TRANSACTION_IN_PROGRESS = 1568;
 
     /**
      * Run $fn's reads against one snapshot, so what one statement read still
