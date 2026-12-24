@@ -148,7 +148,7 @@ final readonly class ParallelTrackingClick
                 AND EXISTS (SELECT 1 FROM 202_google AS g WHERE g.click_id = c.click_id AND g.gclid = ?)
                 AND ca.ip_id = ? AND cr.click_id_public > 0
                 AND ' . LatestVisit::isLatest('c') . '
-              ORDER BY c.click_id DESC
+              ORDER BY c.click_time DESC, c.click_id DESC
               LIMIT 1'
         );
         $conn->bind($stmt, 'iiisi', [$userId, $now - self::WINDOW, $landingPageId, $gclid, $ipId]);

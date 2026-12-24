@@ -223,8 +223,8 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
     /** @return iterable<string, array{string, string}> */
     public static function unreadableValues(): iterable
     {
-        yield 'an exponent' => ['&amount=1e2&txid=Y5-exp', 'amount "1e2" is not a decimal number'];
-        yield 'more digits than an amount has' => ['&amount=12345678901234&txid=Y5-long', 'is too large'];
+        yield 'an exponent' => ['&amount=1e2&txid=Y5-exp', 'amount must be a decimal number'];
+        yield 'more digits than an amount has' => ['&amount=12345678901234&txid=Y5-long', 'amount must be a decimal number'];
         yield 'an order number too long to keep' => ['&amount=5&txid=' . str_repeat('w', 256), 'transaction id is longer than 255 bytes'];
         yield 'a kind of customer id there is none of' => ['&amount=5&txid=Y5-cust&cust=a&cust_type=fax', 'Unknown customer_ref_type "fax"'];
     }

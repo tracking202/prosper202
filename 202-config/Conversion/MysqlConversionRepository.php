@@ -653,7 +653,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         ) {
             throw new ReversalException(
                 'Review the existing debit on this purchase before recording another reversal.',
-                ReversalException::CONFLICT
+                ReversalException::CONFLICT,
+                needsReview: true
             );
         }
 
@@ -1178,8 +1179,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * destinations follow the one path every reversal takes.
      *
      * The sale is recorded whatever becomes of the refund. One that cannot
-     * be taken off it (no rate between their currencies, or its own is not
-     * recorded) stays on file as it is, until the refund sent again is
+     * be taken off it (no rate between their currencies, its own is not
+     * recorded, or the customer's ledger holds a debit of the sale to review)
+     * stays on file as it is, until the refund sent again is
      * recorded as the reversal (deleteEarlyRefundsTaken()). One of a sale already refunded is
      * deleted, as the same refund sent after its sale is refused: a sale is
      * taken back once.
@@ -1202,6 +1204,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 'reversal_ref' => str_starts_with($key, $prefix) ? substr($key, strlen($prefix)) : '1',
                 'source' => $source->value,
                 'customer_id' => $early['customer_id'],
+                'confirmed_by' => ConfirmedBy::fromStored($early['confirmed_by'] ?? null),
                 ConsentWithheld::COLUMN => (int) ($early[ConsentWithheld::COLUMN] ?? 0) === 1,
                 // A payment platform's refund takes back at most what its sale still credits (Processor).
                 'cap_at_sale' => $source->isPaymentProvider(),
@@ -1226,8 +1229,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     $click = (new MysqlConversionLedger($this->conn))->lockClick($clickId, $userId);
                     $this->recordLocked($userId, $prepared, null, $click);
                 });
-            } catch (ReversalException | AmountOutOfRange $e) {
-                $refused = $e instanceof ReversalException && $e->kind === ReversalException::CONFLICT;
+            } catch (ReversalException | AmountOutOfRange | LedgerIntegrityException $e) {
+                $refused = $e instanceof ReversalException && $e->kind === ReversalException::CONFLICT && !$e->needsReview;
                 if ($refused) {
                     $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
                 }

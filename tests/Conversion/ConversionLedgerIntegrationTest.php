@@ -364,6 +364,73 @@ final class ConversionLedgerIntegrationTest extends TestCase
         self::assertTrue($this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'])['duplicate']);
     }
 
+    /** A debit another source posted under the transaction id is one to review: it does not say the sale was taken back. */
+    public function testAnEarlyRefundStaysOnFileWhileADebitOfItsSaleIsToReview(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $customer = ['customer_ref' => 'early-1', 'customer_ref_type' => 'custom'];
+        $early = $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $customer);
+        self::ledgerEvent((int) $early['customerId'], "event_type='refund', amount=-5, source='api', external_ref='S-1', idempotency_key='rf-1'");
+
+        $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'] + $customer);
+
+        self::assertSame([['-5.00000', '0'], ['20.00000', '0']], self::amountsAndDeleted());
+        self::assertSame('15.00000', $this->clickState(100)['payout'], 'the refund still counts');
+        try {
+            $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $customer);
+            self::fail('the refund sent again was recorded beside the debit');
+        } catch (ReversalException $refused) {
+            self::assertSame(ReversalException::CONFLICT, $refused->kind);
+            self::assertStringContainsString('Review the existing debit', $refused->getMessage());
+        }
+        self::assertSame('15.00000', $this->clickState(100)['payout']);
+    }
+
+    /** A ledger that cannot say which payment a debit is of refuses the refund, never the sale. */
+    public function testASaleIsRecordedWhenTheDebitsOfItsTransactionCannotBeToldApart(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->click(101, 7);
+        $customer = ['customer_ref' => 'early-1', 'customer_ref_type' => 'custom'];
+        $id = (int) $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $customer)['customerId'];
+        $this->record(101, ['payout' => '20', 'transaction_id' => 'S-1'] + $customer);
+        self::ledgerEvent($id, "event_type='purchase', amount=20, source='import', transaction_id='S-1', idempotency_key='S-1'");
+        self::ledgerEvent($id, "event_type='refund', amount=-5, source='api', external_ref='S-1', idempotency_key='rf-1'");
+
+        $sale = $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'] + $customer);
+
+        self::assertFalse($sale['duplicate']);
+        self::assertSame('15.00000', $this->clickState(100)['payout']);
+    }
+
+    public function testASettledRefundKeepsWhatConfirmedIt(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $token = ['confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::TOKEN];
+        $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $token);
+        $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'] + $token);
+
+        self::assertSame(
+            [['click_payout' => '-5.00000', 'confirmed_by' => 'token']],
+            self::$db->query('SELECT click_payout, confirmed_by FROM 202_conversion_logs WHERE reverses_conv_id IS NOT NULL')->fetch_all(MYSQLI_ASSOC)
+        );
+    }
+
+    private static function ledgerEvent(int $customerId, string $set): void
+    {
+        self::fixture("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$customerId, currency='USD',"
+            . " occurred_at=1700000100, created_at=1700000100, $set");
+    }
+
+    /** @return list<array{string, string}> */
+    private static function amountsAndDeleted(): array
+    {
+        return self::$db->query('SELECT click_payout, deleted FROM 202_conversion_logs ORDER BY conv_id')->fetch_all();
+    }
+
     public function testADeletedEarlyRefundIsNotTakenOffTheSale(): void
     {
         $this->campaign(7, 'accumulate');

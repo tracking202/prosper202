@@ -45,7 +45,9 @@ final class LastClickFromAddress
 
     /**
      * The visitor's most recent click for $userId since $since (a unix time),
-     * or null when there is none or a visitor there refused. $masked says
+     * or null when there is none or a visitor there refused: the one visited
+     * last, whatever its id (an edge click's is above every id the install
+     * allocates). $masked says
      * $address is a masked one (p202StoredVisitorIp() under privacy: pass
      * !trackingEnabled()); then a click is answered only when it is the one click in the window. Its
      * ppc_account_id is its first visit's (FirstVisit), the traffic source a
@@ -69,7 +71,7 @@ final class LastClickFromAddress
             . ' INNER JOIN 202_clicks AS c ON (c.click_id = a.click_id)'
             . ' LEFT JOIN 202_clicks_record AS r ON (r.click_id = c.click_id)'
             . ' WHERE a.ip_id IN (' . $in . ') AND c.user_id = ? AND c.click_time >= ?'
-            . ' GROUP BY c.click_id ORDER BY c.click_id DESC LIMIT 2'
+            . ' GROUP BY c.click_id ORDER BY MAX(c.click_time) DESC, c.click_id DESC LIMIT 2'
         );
         $conn->bind($stmt, str_repeat('i', count($ipIds)) . 'ii', [...$ipIds, $userId, $since]);
         $rows = $conn->fetchAll($stmt);

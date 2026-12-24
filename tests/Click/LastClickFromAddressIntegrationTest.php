@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickId;
 use Prosper202\Click\LastClickFromAddress;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
@@ -17,8 +18,8 @@ use Prosper202\Repository\Mysql\MysqlLocationRepository;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
- * it installs the schema there and writes clicks 970000-970008 for users
- * 5701 and 5702.
+ * it installs the schema there and writes clicks 970000-970008 and one edge
+ * click for users 5701 and 5702.
  *
  * @group integration
  */
@@ -74,8 +75,7 @@ final class LastClickFromAddressIntegrationTest extends TestCase
         self::q("INSERT INTO 202_ips SET ip_address = '203.0.113.9'");
         $v4Duplicate = (int) self::$db->insert_id;
 
-        // [click, user, ip_id, seconds ago, public id]; click ids rise with
-        // time, as allocated ones do ("last" is the highest id).
+        // [click, user, ip_id, seconds ago, public id].
         $clicks = [
             [970000, self::USER, $v4Duplicate, 7200, '1970000'],
             [970001, self::USER, $v4, 3600, '1970001'],
@@ -121,6 +121,31 @@ final class LastClickFromAddressIntegrationTest extends TestCase
             ['click_id' => 970001, 'ppc_account_id' => 7, 'click_id_public' => '1970001', 'keyword_id' => 11],
             $row
         );
+    }
+
+    /** An edge click's id is above every one the install allocates: it is the last click only when it came last. */
+    public function testAnEdgeClickIsNotTheLastForHavingTheHighestId(): void
+    {
+        $edge = ClickId::EDGE_FIRST + 970_000;
+        $ipId = (int) self::$db->query('SELECT ip_id FROM 202_clicks_advance WHERE click_id = 970001')->fetch_row()[0];
+        self::q("INSERT INTO 202_clicks_advance SET click_id = $edge, ip_id = $ipId, keyword_id = 11");
+        $last = static fn (): ?int => LastClickFromAddress::find(
+            self::$conn,
+            '203.0.113.9',
+            self::USER,
+            time() - 86400,
+            false
+        )['click_id'] ?? null;
+        try {
+            self::insertClick($edge, self::USER, time() - 5400);
+            self::assertSame(970001, $last(), 'the edge click is half an hour older');
+            self::q("DELETE FROM 202_clicks WHERE click_id = $edge");
+            self::insertClick($edge, self::USER, time() - 60);
+            self::assertSame($edge, $last(), 'and the last when it came last');
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE click_id = $edge");
+            self::q("DELETE FROM 202_clicks_advance WHERE click_id = $edge");
+        }
     }
 
     public function testEveryRowStoredForTheAddressIsSearched(): void
@@ -182,11 +207,12 @@ final class LastClickFromAddressIntegrationTest extends TestCase
      * A re-click written before re-clicks kept the first visit's traffic
      * source carries the link's: the click's is still its first visit's,
      * though that visit is outside the window. 970005's first visit, 40 days
-     * back, is from source 7; a re-click 10 days back came through 9.
+     * back, is from source 7; a re-click a minute ago, the address's latest
+     * visit, came through 9.
      */
     public function testTheTrafficSourceIsTheFirstVisitsThoughItIsOutsideTheWindow(): void
     {
-        $revisit = time() - 10 * 86400;
+        $revisit = time() - 60;
         self::insertClick(970005, self::USER, $revisit, 9);
         try {
             self::assertSame(
