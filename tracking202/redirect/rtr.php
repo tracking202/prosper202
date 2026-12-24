@@ -141,11 +141,15 @@ $rtrVisitor = p202RotatorVisitor(
 );
 
 foreach ($rule_row as $rule) {
+	// The click's time is from before its rule is read (RuleSplitTime): one
+	// timed after a change to the split was matched and split by it.
+	$rtrSplitReadAt = time();
 	$mysql['rule_id'] = $db->real_escape_string((string)$rule['rule_id']);
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
 				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+	// Uncached, as the destinations below: a changed rule takes the next visitor.
+	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql, 0);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $rtrVisitor)) {
 		$rule_redirects_sql = "SELECT rur.id,
@@ -171,7 +175,8 @@ foreach ($rule_row as $rule) {
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
                     AND lp.user_id = '" . $user_id . "'
 				WHERE rule_id='".$mysql['rule_id']."'"; 
-		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql);
+		// Uncached, as in offrtr.php: new weights take the next visitor.
+		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql, 0);
 		$redirects = [];
 		$redirect_values = [];
 
@@ -203,6 +208,7 @@ foreach ($rule_row as $rule) {
         // not match does: to a later rule, or to the rotator's default.
         $default = $redirect_array === null;
 		if ($redirect_array !== null) {
+			$redirect_array['click_time'] = $rtrSplitReadAt;
 			$redirect = redirect_process($db, $redirect_array, $rotator_row['ppc_account_id'], $rotator_row['click_cpc'], $rotator_row['rotator_id'], $GeoData, $ip_address, $user_id, $IspData, $user_keyword_searched_or_bidded, $rtrClassify());
 			p202NoStore();
 			header('location: '.$redirect);
@@ -257,7 +263,7 @@ if ($default == true) {
  * The click's device, bot and filter verdict, decided once per visit
  * (redirect_process() records them; a visitor rule asks before it does).
  *
- * @return array{device_id: array<string, mixed>, ip_id: int, mysql: array<string, string>}
+ * @return array{device_id: array<string, mixed>, user_agent: string, ip_id: int, mysql: array<string, string>}
  */
 function rtr_classify_click($db, $user_id): array
 {
@@ -289,7 +295,7 @@ if ($clickIsBot) {
 	$mysql['click_filter_entry_id'] = $clickFilter->filtered ? (string) ($clickFilter->entryId ?? 0) : '0';
 }
 
-return ['device_id' => $device_id, 'ip_id' => (int) $ip_id, 'mysql' => $mysql];
+return ['device_id' => $device_id, 'user_agent' => (string) $detectInstance->getUserAgent(), 'ip_id' => (int) $ip_id, 'mysql' => $mysql];
 }
 
 //Redirect process function
@@ -315,7 +321,8 @@ $ruleDefaults = [
 	'redirect_id' => 0,
 	'auto_monetizer' => null,
 	'type' => 'url',
-	'monetizer_url' => 'http://prosper202.com'
+	'monetizer_url' => 'http://prosper202.com',
+	'click_time' => null
 ];
 
 $rule = array_merge($ruleDefaults, is_array($rule) ? $rule : []);
@@ -325,7 +332,7 @@ $escape = static fn($value) => $db->real_escape_string((string)($value ?? ''));
 $device_id = $clickClass['device_id'];
 $mysql = $clickClass['mysql'];
 
-$mysql['click_time'] = time();
+$mysql['click_time'] = $rule['click_time'] ?? time();
 $mysql['aff_campaign_id'] = $escape($rule['aff_campaign_id']);
 $mysql['click_cpc'] = $escape($cpc);
 $mysql['click_payout'] = $escape($rule['aff_campaign_payout']);
@@ -616,7 +623,8 @@ $rtrClick = \Prosper202\Click\ClickRecordBuilder::forRedirector(
     (int) $click_id,
     $rtrIdentity,
     $rtrCampaignRows,
-    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR)
+    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR),
+    \Prosper202\Click\ClickAgent::forRequest($db, $clickClass['user_agent'], $device_id)
 );
 try {
     // The site URL lookup caches the ids of the rows it inserts: held until

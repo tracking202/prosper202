@@ -66,6 +66,13 @@ const splitTestNote = "The verdict's summary says what the test found in one sen
 var splitTestWords = []string{"split test", "a/b test", "ab test", "which variant is winning", "statistical significance",
 	"chance to beat control", "sample ratio mismatch", "how long to run the test", "is the test done"}
 
+// sendToWinnerNote is what a model needs before it ends a split test.
+const sendToWinnerNote = "Read the test first: send_to_winner names the winner and the state, and why when none is offered. Call with dry_run: true and show the user the weights."
+
+// sendToWinnerWords are the tasks the send-to-winner tools are found by.
+var sendToWinnerWords = []string{"send everyone to the winner", "end the split test", "stop the split test", "pick the winner", "keep the winning variant",
+	"drop the losing version"}
+
 // testPlanNote is what a model needs to read a test plan's answer.
 const testPlanNote = "Rates are fractions (0.032 is 3.2%); status is ok, warn (over 4 weeks) or bad (over 8); planned_end is when it can stop."
 
@@ -101,6 +108,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "rotator_split_test", Command: []string{"rotator", "split-test"}, Title: "Read a rotator rule's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},
+	// Ending one: every visitor to the version that won.
+	{Name: "landing_page_send_to_winner", Command: []string{"landing-page", "send-to-winner"}, Title: "Send a landing page's visitors to the variant that won", Kind: mcpUpdate,
+		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Required: []string{"winner"}, Note: sendToWinnerNote, Words: sendToWinnerWords},
+	{Name: "rotator_send_to_winner", Command: []string{"rotator", "send-to-winner"}, Title: "Send a rotator rule's visitors to the destination that won", Kind: mcpUpdate,
+		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Required: []string{"winner"}, Note: sendToWinnerNote,
+		Words: sendToWinnerWords},
 	// Test plans: how big a split test has to be (TestSizing), from given figures or from a test's own traffic.
 	{Name: "landing_page_test_plan", Command: []string{"landing-page", "test-plan"}, Title: "Size a landing page's split test from its clicks", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: testPlanOmit, Note: testPlanNote, Words: testPlanWords},
@@ -210,6 +223,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{pixelAccountArg(), idArg("pixel_id", "Pixel id (from ppc_account_pixel_list); or give ids for several.", false)},
 		Note:  deleteNote,
 		Words: []string{"remove pixel", "delete pixel", "stop a pixel firing", "pixels"}},
+	// Setup's records and the link that joins them, in one request.
+	{Name: "campaign_setup", Command: []string{"campaign", "setup"}, Title: "Set up a campaign and its link", Kind: mcpCreate,
+		Note:  "Each part is an id or a new one's fields, never both. source_template (google, meta, tiktok, taboola, outbrain) and network_template (clickbank, everflow, affise, cake, crakrevenue, clickdealer, mylead, cpalead, adcombo) fill in what is left out; the answer's link is for the ad and its postback URL for the network. dry_run shows what would be created.",
+		Words: []string{"set up a whole campaign", "campaign with its landing page and link", "launch a new offer", "campaign setup wizard", "campaign from a template"}},
+	// The setup area is not one an AI connection's key reaches.
+	{Name: "campaign_templates", Command: []string{"campaign", "templates"}, Title: "Ad platform and network templates", Kind: mcpRead, NotHosted: true,
+		Words: []string{"ad platform tokens", "url macros for an ad network", "affiliate network postback macros", "setup templates"}},
 
 	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.
 	{Name: "report_bids", Command: []string{"report", "bids"}, Title: "Target bids from lifetime value", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"},
@@ -222,6 +242,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
 		Note:  "Only the figures given change; report_bids reads them for every later answer.",
 		Words: []string{"save unit economics", "set gross margin", "set churn rate", "set order value", "campaign economics"}},
+	// Runs in this process and sends nothing, so the hosted server can offer it too.
+	{Name: "calc", Command: []string{"calc"}, Title: "Calculator", Kind: mcpRead, Omit: []string{"pick"},
+		Args:  []mcpArg{{Name: "expression", Description: "Such as (revenue - cost) / cost * 100.", Required: true, Pattern: calcExpressionPattern, Form: "one expression of at most 1000 characters"}},
+		Note:  "Use it for any figure no other tool gives; show the user the expression and inputs.",
+		Words: []string{"calculate", "arithmetic", "ratio", "percentage", "blended rate", "work out roas"}},
 
 	// Maxx, the landing page optimizer (/maxx): sites and experiments at Maxx, reached with the install's
 	// Prosper202 customer API key. Every write reaches Maxx (OpenWorld) and previews with dry_run.
@@ -317,6 +342,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Home's alerts and notices, and the losing campaigns. Dismissing is the CLI's and the API's.
+	{Name: "attention_list", Command: []string{"attention", "list"}, Title: "What needs attention", Kind: mcpRead,
+		Note:  "Money-loss alerts of the last 7 days, postback problems and campaigns losing money, in one list; an alert that has ended is marked not active. complete: false means a check was not made: tell the user which (signals), never that all is well.",
+		Words: []string{"what needs attention", "alerts", "problems", "anything wrong", "losing campaigns", "postbacks not sent", "daily check", "account status"}},
 	// Account › AI agent limits: the caps, step limits and kill switch an agent's writes are held to, and the check
 	// an agent asks before a change it makes on an ad platform itself. Changing the limits is a person's, so no tool does.
 	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,
@@ -367,6 +396,9 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Required: []string{"export"},
 		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source (the account the export names, else every account; export_time_zone is the Google Ads account's zone). A row with spend and no sales is flagged only beyond chance at the others' rate; its money is likely_waste. fix_list lists the fixes, biggest first.",
 		Words:    []string{"google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score"}},
+	{Name: "campaign_overview", Command: []string{"campaign", "overview"}, Title: "Every campaign with its figures", Kind: mcpRead,
+		Note:  "One row per campaign, those with no clicks in the period included as zeros; report_breakdown lists only campaigns with clicks.",
+		Words: []string{"campaigns with no traffic", "all campaigns with stats", "campaigns table", "dead campaigns", "idle campaigns", "campaign list with profit"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",
@@ -433,6 +465,14 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. A verdict of follows_demand or moves_with_sales means spend rises with sales and its return may be demand: no budget goes to it. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
 		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 
+	// "Is my tracking working?" (Help): what the records say, and a test click and conversion through the
+	// install's own endpoints. The setup area is not one an AI connection's key reaches; a check is not stageable.
+	{Name: "tracking_health", Command: []string{"setup", "health"}, Title: "Is my tracking working?", Kind: mcpRead, NotHosted: true,
+		Note:  "One status and a check each for the latest click, postback, conversion, the cron job, the postback queue, the tracking domain and the last tracking check.",
+		Words: []string{"is my tracking working", "are clicks being recorded", "why are there no conversions", "is the cron job running"}},
+	{Name: "tracking_check", Command: []string{"setup", "check"}, Title: "Run a test click and postback", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Note:  "The records belong to a test account no report reads; nothing is sent to an ad platform. The answer names the step that broke.",
+		Words: []string{"send a test conversion", "test my postback", "test click and conversion", "verify my tracking"}},
 	// What Prosper202 learned (My Account › What Prosper202 Learned): values learned from the account's own
 	// data that replaced an expert default only where they did better on its past results. The learning
 	// area is not one an AI connection's key reaches, and the writes are not stageable.

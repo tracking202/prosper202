@@ -251,14 +251,14 @@ class ConversionsController
         }
 
         $counted = LedgerReportSql::countedPredicate('cl');
-        $sql = 'SELECT cl.campaign_id, ac.aff_campaign_name, cl.match_method,
+        $sql = 'SELECT cl.campaign_id, ac.aff_campaign_name, cl.match_method, cl.currency,
                 SUM(cl.reverses_conv_id IS NULL) AS conversions,
                 SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS counted,
                 SUM(IF(' . $counted . ', cl.click_payout, 0)) AS income
             FROM 202_conversion_logs cl
             ' . self::CAMPAIGN_JOIN . '
             WHERE ' . implode(' AND ', $where) . '
-            GROUP BY cl.campaign_id, ac.aff_campaign_name, cl.match_method';
+            GROUP BY cl.campaign_id, ac.aff_campaign_name, cl.match_method, cl.currency';
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Match method breakdown failed');
@@ -266,36 +266,51 @@ class ConversionsController
         $groups = $result->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
 
-        // Income adds each row's number. The rows not in the account's
-        // currency are counted apart, by the currency they recorded, so a
-        // caller can tell how much of a total is another currency's.
-        $accountCurrency = RowCurrency::ofAccount(new \Prosper202\Database\Connection($this->db), $this->userId);
-        // Counted as the income is (and as /reports/summary counts them).
-        $otherSql = 'SELECT cl.currency,
-                SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS conversions,
-                SUM(IF(' . $counted . ', cl.click_payout, 0)) AS income
-            FROM 202_conversion_logs cl
-            WHERE ' . implode(' AND ', $where) . ' AND cl.currency <> ?
-            GROUP BY cl.currency ORDER BY cl.currency';
-        $stmt = $this->prepare($otherSql);
-        $this->bind($stmt, $types . 's', ...array_merge($binds, [$accountCurrency]));
-        $this->execute($stmt, 'Match method breakdown failed');
-        $otherCurrencies = [];
-        foreach ($this->result($stmt)->fetch_all(MYSQLI_ASSOC) as $other) {
-            $otherCurrencies[] = [
-                'currency' => RowCurrency::forAnswer($other['currency']),
-                'conversions' => (int) $other['conversions'],
-                'amount' => (float) Amount::fromUnits(Amount::toUnits((string) ($other['income'] ?? '0'))),
-            ];
-        }
-        $stmt->close();
+        // Income is the account's currency's alone; what the rows recorded in
+        // others is listed by currency beside each row's, each method's and
+        // the whole answer's.
+        // An account with no preferences row has its rows stored with no
+        // currency: those are its own, as the reports read them.
+        $stored = RowCurrency::ofAccount(new \Prosper202\Database\Connection($this->db), $this->userId);
+        $accountCurrency = UsersController::normalizeCurrency($stored);
+        $empty = ['conversions' => 0, 'counted' => 0, 'income' => 0, 'others' => []];
+        $add = static function (array $to, array $group) use ($accountCurrency, $stored): array {
+            $currency = RowCurrency::read($group['currency']);
+            $units = Amount::toUnits((string) ($group['income'] ?? '0'));
+            $to['conversions'] += (int) $group['conversions'];
+            $to['counted'] += (int) $group['counted'];
+            if ($currency === $accountCurrency || $currency === $stored) {
+                $to['income'] += $units;
+            } else {
+                $other = $to['others'][$currency] ?? [0, 0];
+                $to['others'][$currency] = [$other[0] + (int) $group['counted'], $other[1] + $units];
+            }
+
+            return $to;
+        };
+        $listed = static function (array $others): array {
+            uksort($others, static fn (string $a, string $b): int => [$a === '', $a] <=> [$b === '', $b]);
+            $list = [];
+            foreach ($others as $currency => [$conversions, $units]) {
+                if ($conversions !== 0 || $units !== 0) {
+                    $list[] = ['currency' => RowCurrency::forAnswer($currency), 'conversions' => $conversions,
+                        'amount' => (float) Amount::fromUnits($units)];
+                }
+            }
+
+            return $list;
+        };
+        $figures = static function (array $sums) use ($listed): array {
+            $others = $listed($sums['others']);
+
+            return ['conversions' => $sums['conversions'], 'counted' => $sums['counted'], 'income' => (float) Amount::fromUnits($sums['income'])]
+                + ($others === [] ? [] : ['other_currencies' => $others]);
+        };
 
         $order = array_flip(MatchMethod::values());
-        $totals = [];
-        foreach (MatchMethod::cases() as $method) {
-            $totals[$method->value] = ['conversions' => 0, 'counted' => 0, 'income' => 0];
-        }
-        $rows = [];
+        $all = $empty;
+        $totals = array_fill_keys(MatchMethod::values(), $empty);
+        $held = [];
         foreach ($groups as $group) {
             $campaignId = (int) $group['campaign_id'];
             try {
@@ -303,38 +318,30 @@ class ConversionsController
             } catch (\Prosper202\Conversion\Ledger\LedgerIntegrityException $e) {
                 throw new DatabaseException($e->getMessage(), $e);
             }
-            $units = Amount::toUnits((string) ($group['income'] ?? '0'));
-            $rows[] = [
+            $key = $campaignId . ' ' . $method->value;
+            $held[$key] ??= [[
                 'campaign_id' => $campaignId,
                 'campaign_name' => $group['aff_campaign_name'] !== null ? (string) $group['aff_campaign_name'] : null,
                 'match_method' => $method->value,
                 'match_method_label' => $method->label(),
-                'conversions' => (int) $group['conversions'],
-                'counted' => (int) $group['counted'],
-                'income' => (float) Amount::fromUnits($units),
-            ];
-            $totals[$method->value]['conversions'] += (int) $group['conversions'];
-            $totals[$method->value]['counted'] += (int) $group['counted'];
-            $totals[$method->value]['income'] += $units;
+            ], $empty];
+            $held[$key][1] = $add($held[$key][1], $group);
+            $totals[$method->value] = $add($totals[$method->value], $group);
+            $all = $add($all, $group);
         }
+        $rows = array_map(static fn (array $row): array => $row[0] + $figures($row[1]), array_values($held));
         usort($rows, static fn (array $a, array $b): int => [$a['campaign_id'], $order[$a['match_method']]]
             <=> [$b['campaign_id'], $order[$b['match_method']]]);
 
         $byMethod = [];
         foreach (MatchMethod::cases() as $method) {
-            $t = $totals[$method->value];
-            $byMethod[] = [
-                'match_method' => $method->value,
-                'match_method_label' => $method->label(),
-                'conversions' => $t['conversions'],
-                'counted' => $t['counted'],
-                'income' => (float) Amount::fromUnits($t['income']),
-            ];
+            $byMethod[] = ['match_method' => $method->value, 'match_method_label' => $method->label()]
+                + $figures($totals[$method->value]);
         }
 
         return [
             'data' => $rows, 'totals' => $byMethod, 'match_methods' => MatchMethod::values(),
-            'currency' => $accountCurrency, 'other_currencies' => $otherCurrencies,
+            'currency' => $accountCurrency, 'other_currencies' => $listed($all['others']),
         ];
     }
 
@@ -424,7 +431,26 @@ class ConversionsController
         return $errors;
     }
 
-    public function create(array $payload): array
+    /**
+     * What create() would store of the fields sent, written nowhere.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+
+        return isset($data['payout']) ? ['payout' => Amount::fromUnits(Amount::toUnits($data['payout']))] : [];
+    }
+
+    /**
+     * The body, read and checked, as the repository records it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function conversionData(array $payload): array
     {
         // Every key below is read; anything else was dropped with a 201 — a
         // misspelled `transaction_id` recorded the sale without the id that
@@ -555,6 +581,14 @@ class ConversionsController
         // none) the conversion was recorded without them and answered 201;
         // the repository refuses instead, before the row is written.
         $data['ltv_requires_customer'] = true;
+
+        return $data;
+    }
+
+    public function create(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+        $clickId = $data['click_id'];
 
         // Delegate to the single canonical conversion writer so the V3 API and the
         // legacy postback/pixel endpoints share one transactional, idempotent path

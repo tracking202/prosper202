@@ -221,6 +221,8 @@ final readonly class ClickRecord
         public int $publisherTrackerPublicId = 0,
         // 202_click_request_flags: the request headers bot checks read, null when not taken
         public ?RequestHeaderFlags $requestFlags = null,
+        // 202_click_agents: the AI agent the click came from, null for every other click
+        public ?ClickAgent $agent = null,
     ) {
         foreach (['clickId' => $clickId, 'userId' => $userId, 'clickTime' => $clickTime] as $field => $value) {
             if ($value < 1) {

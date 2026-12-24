@@ -20,6 +20,29 @@ function legacy_api_ratio(mixed $a, mixed $b, int $precision = 0, int|float $sca
 }
 
 /**
+ * A report row that says what it earned in currencies other than the
+ * account's, from ClickCurrencies' columns in $sums; $row as it is when that
+ * is nothing. Its payout, EPC, net and ROI are null when it earned an amount
+ * in one: nothing converts it.
+ *
+ * @param array<string, mixed> $row
+ * @param array<string, mixed> $sums
+ * @return array<string, mixed>
+ */
+function legacy_api_with_currencies(array $row, array $sums): array
+{
+    $others = \Prosper202\DataEngine\ClickCurrencies::others($sums);
+    if ($others === []) {
+        return $row;
+    }
+    if (\Prosper202\DataEngine\ClickCurrencies::hasMoney($others)) {
+        $row = array_merge($row, ['payout' => null, 'epc' => null, 'net' => null, 'roi' => null]);
+    }
+
+    return $row + ['other_currencies' => $others];
+}
+
+/**
  * One report for a key's user. The versions answer different sets of types:
  * v1 also answers the WordPress plugin's (wtkeywords, and the landing-page
  * feed and writes, whose handlers are api/v1/functions.php's), which v2 never
@@ -106,30 +129,30 @@ function runReports($db, $vars, $user, $timezone, string $version): array
         $window = [$user, $date_from, $date_to, $cid, $c1, $c2, $c3, $c4];
         switch ($vars['type']) {
             case 'keywords':
-                return reportQuery($db, "keywords", "keyword_id", "keyword", ...$window);
+                return legacy_api_report($db, "keywords", "keyword_id", "keyword", ...$window);
             case 'wtkeywords':
-                return reportQuery($db, "wtkeywords", "keyword_id", "keyword", ...$window);
+                return legacy_api_report($db, "wtkeywords", "keyword_id", "keyword", ...$window);
 
             case 'text_ads':
-                return reportQuery($db, "text_ads", "text_ad_id", "text_ad_name", ...$window);
+                return legacy_api_report($db, "text_ads", "text_ad_id", "text_ad_name", ...$window);
 
             case 'referers':
-                return reportQuery($db, "referers", "site_domain_id", "referer", ...$window);
+                return legacy_api_report($db, "referers", "site_domain_id", "referer", ...$window);
 
             case 'ips':
-                return reportQuery($db, "ips", "ip_id", "ip_address", ...$window);
+                return legacy_api_report($db, "ips", "ip_id", "ip_address", ...$window);
 
             case 'countries':
-                return reportQuery($db, "locations_country", "country_id", "country_name", ...$window);
+                return legacy_api_report($db, "locations_country", "country_id", "country_name", ...$window);
 
             case 'cities':
-                return reportQuery($db, "locations_city", "city_id", "city_name", ...$window);
+                return legacy_api_report($db, "locations_city", "city_id", "city_name", ...$window);
 
             case 'carriers':
-                return reportQuery($db, "locations_isp", "isp_id", "isp_name", ...$window);
+                return legacy_api_report($db, "locations_isp", "isp_id", "isp_name", ...$window);
 
             case 'landing_pages':
-                return reportQuery($db, "landing_pages", "landing_page_id", "landing_page", ...$window);
+                return legacy_api_report($db, "landing_pages", "landing_page_id", "landing_page", ...$window);
 
             case 'get_data_for_wp':
                 return getDataForWP($db, $user);
@@ -174,15 +197,16 @@ function reportDimensionJoin(string $type): string
  * answered as the API's error envelope rather than an HTML error page, under
  * the status the envelope names, which a client reads before the body. While
  * the database's schema is not this code's version (the files deployed, the
- * upgrade not run) the answer is a 503 naming the upgrade.
+ * upgrade not run) the answer is a 503 naming the upgrade. $failure is what
+ * a transaction threw: its rollback has cleared the handle's own error.
  *
  * @return array{msg: string, error: true, status: int}
  */
-function legacy_api_database_error(mysqli $db): array
+function legacy_api_database_error(mysqli $db, ?\RuntimeException $failure = null): array
 {
     // Without the values the server's words repeat (the statements quote c1-c4).
-    error_log('Legacy report API: a report query failed: ' . $db->errno . ' '
-        . p202FailedQueryMessage($db->errno, $db->error));
+    [$errno, $error] = $failure === null ? [$db->errno, $db->error] : [(int) $failure->getCode(), $failure->getMessage()];
+    error_log('Legacy report API: a report query failed: ' . $errno . ' ' . p202FailedQueryMessage($errno, $error));
     require_once dirname(__DIR__, 2) . '/202-config/version.php';
     $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, PROSPER202_VERSION);
     $status = $pending !== null ? 503 : 500;
@@ -191,6 +215,16 @@ function legacy_api_database_error(mysqli $db): array
     }
 
     return ['msg' => $pending ?? 'Database error', 'error' => true, 'status' => $status];
+}
+
+/** reportQuery()'s answer, every statement of it read at one moment: the currencies are read before the sums they are kept apart in. */
+function legacy_api_report(mysqli $db, mixed ...$report): array
+{
+    try {
+        return (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => reportQuery($db, ...$report));
+    } catch (\Prosper202\Database\Exceptions\QueryException) {
+        return legacy_api_database_error($db);
+    }
 }
 
 function reportQuery(
@@ -330,7 +364,36 @@ function reportQuery(
         return legacy_api_database_error($db);
     }
     $rows = $report_result->num_rows;
+    // Income in other currencies than the account's is apart, as on every
+    // report: listed as other_currencies, and never added to it.
+    $currencies = null;
+    $total_others = [];
     if ($rows > 0) {
+        try {
+            $conn = new \Prosper202\Database\Connection($db);
+            $currencies = \Prosper202\DataEngine\ClickCurrencies::forReport(
+                $conn,
+                $mysql['user_id'],
+                \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $mysql['user_id']),
+                $mysql['date_from'],
+                $mysql['date_to'],
+                \Prosper202\DataEngine\ShowRows::plain(),
+                '2c',
+                '2c.click_payout*2c.click_lead',
+                '2c.click_lead'
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('Legacy report: the currencies of its revenue could not be read: ' . $failed->getMessage());
+            return legacy_api_database_error($db);
+        }
+        $income_sql = $currencies?->incomeSql() ?? '2c.click_payout*2c.click_lead';
+        $others_sql = $currencies?->columns() ?? '';
+        $others_join = $currencies === null ? '' : ' ' . \Prosper202\DataEngine\LedgerClicks::inline(
+            $db,
+            $currencies->join,
+            $currencies->types,
+            $currencies->binds
+        ) . ' ';
         // A fetch that fails is false, which a bare loop reads as the last row.
         while (($report_row = $report_result->fetch_assoc()) !== null) {
             if ($report_row === false) {
@@ -341,10 +404,10 @@ function reportQuery(
 							AVG(2c.click_cpc) AS avg_cpc,
 							SUM(2cr.click_out) AS click_throughs,
 							SUM(2c.click_lead) AS leads,
-							SUM(2c.click_payout*2c.click_lead) AS income
+							SUM($income_sql) AS income$others_sql
 					   FROM
 							202_clicks AS 2c
-					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
+					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)$others_join";
 
             //If referers report type
             if ($type == "referers") {
@@ -545,6 +608,10 @@ function reportQuery(
                 "net" => legacy_api_dollar_format($net),
                 "roi" => $roi . "%"
             ];
+            if ($currencies !== null) {
+                $data[] = legacy_api_with_currencies((array) array_pop($data), $click_row);
+                $total_others = \Prosper202\DataEngine\ClickCurrencies::add($total_others, $click_row);
+            }
         }
 
         $totals = [
@@ -561,6 +628,7 @@ function reportQuery(
             "net" => legacy_api_dollar_format($total_net),
             "roi" => $total_roi . "%"
         ];
+        $totals = legacy_api_with_currencies($totals, $total_others);
     } else {
         $totals = [];
     }

@@ -45,6 +45,8 @@ final class AiConnect
         'maxx',
         // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
         'agent-guard',
+        // What needs attention (GET /dashboard/attention): the alerts, the postback problems, the losing campaigns.
+        'dashboard',
     ];
     public const WRITE_AREAS = [
         'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts', 'aff-networks', 'text-ads', 'rotators',
@@ -69,9 +71,7 @@ final class AiConnect
     public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
 
     /**
-     * Preselected on the approval page unless the link asks for more, when nothing is. Read only, until proposals can be
-     * applied from a web page: today only `p202 change apply` and the API
-     * can, so "propose" would strand a person without the CLI.
+     * Preselected on the approval page unless the link asks for more, when nothing is: the least of the three.
      */
     public const DEFAULT_ACCESS = 'read';
 
@@ -470,21 +470,26 @@ final class AiConnect
      * @param mixed $presentedCode the request's `code`, read only to ask
      *        whether it is a live approval; the exchange reads the body
      * @param callable(): array{0: int, 1: array<string, mixed>} $exchange
+     * @param string $bucket whose failures are counted together
+     * @param callable(string): string|null $codeHash what a presented code is
+     *        stored under; null for a connection's (AppSignIn has its own)
      * @return array{0: int, 1: array<string, mixed>}
      */
     public static function tokenWithFailureBudget(
         ServerStateStore $store,
         mixed $presentedCode,
         callable $exchange,
-        ?string $peerIp = null
+        ?string $peerIp = null,
+        string $bucket = 'connect-token-failed',
+        ?callable $codeHash = null
     ): array {
         $limited = static fn (int $after): array => [429, ['rate_limited' => true, 'retry_after_seconds' => $after]];
-        $bucket = 'connect-token-failed';
+        $codeHash ??= static fn (string $code): string => hash('sha256', $code);
         $over = $store->softIpRateLimitExceeded($bucket, self::FAILURE_BUDGET, self::FAILURE_WINDOW, $peerIp);
         if ($over !== null) {
             $live = false;
             try {
-                $live = is_string($presentedCode) && $store->hasConnectCode(hash('sha256', $presentedCode));
+                $live = is_string($presentedCode) && $store->hasConnectCode($codeHash($presentedCode));
             } catch (\Throwable $e) {
                 // An approval that cannot be read cannot be exchanged either
                 // (consumeConnectCode reads strictly), so this is no live one.
@@ -630,19 +635,15 @@ final class AiConnect
      */
     public static function revoke(\mysqli $db, string $apiKey): array
     {
-        $conn = new Connection($db);
         try {
             // Compared byte for byte, as every key lookup is (ApiKeyStore).
-            [$keyMatch, $keyTypes, $keyValues] = \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey);
-            $stmt = $conn->prepareWrite('DELETE FROM 202_api_keys WHERE ' . $keyMatch);
-            $conn->bind($stmt, $keyTypes, $keyValues);
-            $removed = $conn->executeUpdate($stmt);
+            $revoked = \Prosper202\User\RevokedKeys::revoke($db, null, \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey), null, time());
         } catch (QueryException | AuthException $e) {
             error_log('p202: AI connect: revoke: ' . $e->getMessage());
             $message = 'The key could not be removed; remove it in My Account › Personal Settings › API keys.';
             return [500, ['error' => true, 'message' => $message]];
         }
-        if ($removed < 1) {
+        if ($revoked === null) {
             return [404, ['error' => true, 'message' => 'No key with exactly these characters was found; '
                 . 'remove it in My Account › Personal Settings › API keys.']];
         }

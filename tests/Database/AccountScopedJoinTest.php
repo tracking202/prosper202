@@ -190,6 +190,10 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_goal_outcomes | {$shown->outcomeJoin("($own)", \'o.user_id\')}' =>
                 'the driving row, scoped `o.user_id = ?` in its WHERE; the runtime join is tied to o.user_id',
         ],
+        '202-config/User/RevokedKeys.php' => [
+            'no user_id tie | 202_users | u.user_id = r.revoked_by' =>
+                'the name of who revoked the key: its own user, or an admin who may manage them, told to that user on purpose; revoked_by is written by RevokedKeys::revoke() only',
+        ],
         '202-config/Notifications/NotificationSchema.php' => [
             'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
                 'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',
@@ -197,6 +201,10 @@ final class AccountScopedJoinTest extends TestCase
         'api/v3/Controllers/PriceTestsController.php' => [
             'subquery table built at runtime | {$shown->table()} | AS refund_unverified FROM {{$shown->table()}} de {{$t[\'join\']}} {$join} {{$shown->logs(\'LEFT\', \'l\')}} AND {$counted} WHERE {$where} GROUP BY' =>
                 self::SHOWN_ROWS . '; SplitTestVersions binds the owner in clicks(), and report breakdown joins are shared lookup tables',
+        ],
+        '202-config/Click/FacebookPixelAssistantScript.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND cl.currency IN ( {$in} ) AND {LedgerReportSql::countedPredicate(\'cl\')}' =>
+                'the conversion is tied to the rollup click and its owner; the runtime parts, placeholders and the counted predicate, only narrow its ledger rows',
         ],
         '202-config/Alerts/ClickIdsMissingDetector.php' => [
             'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
@@ -243,12 +251,17 @@ final class AccountScopedJoinTest extends TestCase
                 . ' LedgerCost::forReport()\'s join, which ties the variable sets to the account\'s own traffic sources',
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
-            'subquery table built at runtime | self::table(null, $shown) | AS cost FROM {self::table(null, $shown)} AS de '
-                . '{self::inline($db, $ledger->join, $ledger->types, $ledger->binds)} WHERE de.user_id = {$userId} AND'
+            'subquery table built at runtime | self::table(null, $shown) | SELECT {$select} FROM {self::table(null, $shown)} AS de {$joins}'
+                . ' WHERE de.user_id = {$userId} AND'
                 => 'self::table(null, …) is 202_dataengine or ShowRows::table() over it, read for one account (de.user_id = the account) in the window; the'
                 . ' ledger join is LedgerCost::forReport()\'s, which ties the variable sets to the account\'s'
-                . ' own traffic sources; LedgerPagesIntegrationTest runs it beside another account\'s ledger'
-                . ' and clicks',
+                . ' own traffic sources, and the currency join ClickCurrencies::forReport()\'s, of the account\'s own'
+                . ' conversions; LedgerPagesIntegrationTest and PageCurrenciesIntegrationTest run them beside another'
+                . ' account\'s ledger, sales and clicks',
+        ],
+        '202-config/DataEngine/ClickCurrencies.php' => [
+            'table built at runtime | $shown->table() | . click_id STRAIGHT_JOIN {$shown->table()} de ON de.click_id = w.click_id AND'
+                => self::SHOWN_ROWS . '; tied in the same ON clause, `de.user_id = w.user_id`',
         ],
         '202-config/DataEngine/ShowRows.php' => [
             'subquery table built at runtime | LedgerClicks::TABLE | SELECT {implode(\', \', $select)} FROM {LedgerClicks::TABLE} AS d {$this->columnJoin(\'d\')} )'
@@ -257,6 +270,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_repeat_visit_outcomes | own_rv.click_id = {$click}.click_id AND own_rv.user_id = {$click}.user_id AND own_rv.is_repeat = 1' => self::SHOWN_TIE,
             'alias built at runtime | 202_conversion_logs | $log' => self::SHOWN_TIE,
             'alias built at runtime | 202_conversion_logs | $log #2' => self::SHOWN_TIE,
+            'alias built at runtime | 202_conversion_logs | $log #3' => self::SHOWN_TIE,
             'no ON clause | 202_repeat_visit_outcomes | LEFT JOIN 202_repeat_visit_outcomes {{$row}} _mv ON {{$row}} _mv.counted_click_id = {$row}.click_id' => self::SHOWN_TIE,
             'no ON clause | 202_repeat_visit_outcomes | LEFT JOIN 202_repeat_visit_outcomes {{$row}} _mv ON {{$row}} _mv.click_id = {$row}.click_id' => self::SHOWN_TIE,
             'alias built at runtime | 202_repeat_visit_superseded | {$log}' => self::SHOWN_TIE,
@@ -323,10 +337,12 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/Click/PublisherCredit.php' => [
             'no user_id tie | 202_users | p.user_id = g.publisher_user_id' => self::PUBLISHER_GRANT,
         ],
+        '202-config/Conversion/Ledger/LedgerLevels.php' => [
+            'table built at runtime | LedgerReportSql::partsTable($clickScope, $currencies !== null, $shown, $carried ?? \'\') | LEFT JOIN {LedgerReportSql::partsTable($clickScope, $currencies !== null, $shown, $carried ?? \'\')} AS {$p} ON ( {$p}.click_id = {$click}.click_id' => self::LEDGER_PARTS,
+        ],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [
             'alias built at runtime | 202_conversion_logs | $t' => self::SAME_CLICK_CONVERSIONS,
             'alias built at runtime | 202_conversion_logs | $b' => self::SAME_CLICK_CONVERSIONS,
-            'no user_id tie | 202_conversion_logs | lx.click_id = lp.click_id AND lx.conv_id > lp.conv_id AND lx.reverses_conv_id IS NULL AND lx.deleted = 0 AND lx.payable = 1 AND ( lx.superseded_reason IS NULL OR lx.superseded_reason = \'\' )' => self::SAME_CLICK_CONVERSIONS,
             'subquery with runtime text before its WHERE | 202_conversion_logs | $goalId' => self::SAME_CLICK_CONVERSIONS,
             'condition built at runtime | 202_dataengine | {$clickScope}' => self::CALLER_SCOPE,
             'condition built at runtime | 202_dataengine | {$clickScope} #2' =>
@@ -448,9 +464,6 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_attribution_models | m.model_id = cr.model_id' => self::DIRTY_MARKS,
             'no user_id tie | 202_attribution_journey_meta | jm.conv_id = j.conv_id' => self::DIRTY_MARKS,
         ],
-        '202-config/ReportSummaryForm.class.php' => [
-            'table built at runtime | \\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope, $shown) | LEFT OUTER JOIN {\\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope, $shown)} AS lcp ON ( `2c`.click_id = lcp.' => self::LEDGER_PARTS,
-        ],
         '202-config/Rotator/SeenValues.php' => [
             'table built at runtime | $lookup | AS seen STRAIGHT_JOIN {$lookup}'
                 . ' ON ( {$idColumn} = seen.id ) WHERE {$value}' => self::RUNTIME_CHECKED,
@@ -523,8 +536,8 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_conversion_logs | {$shown->outcomeJoin(\'l.click_id\', \'l.user_id\')}'
                 => 'Platform Claims reads the account\'s own ledger rows (l.user_id bound to the account) and joins them to the report row by click and account; the runtime join is tied to l.user_id.',
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
-            'subquery table built at runtime | $shown->table() | AS cost FROM {$shown->table()} de {implode("\n ", $joins)}'
-                . ' {($ledger?->join ?? \'\')} WHERE {implode(\' AND \', $where)} GROUP BY {implode(\', \', $group)} LIMIT ?'
+            'subquery table built at runtime | $shown->table() | {implode(\', \', array_map(static fn (string $sum, string $column): string'
+                . ' => "$sum AS $column", $sums, array_keys($sums)))} {($conversions === \'\' ? $currencies?->columns() ?? \'\' : \'\')} FROM {$shown->t…'
                 => self::GROUP_LEAVES,
             'no table after JOIN | ? | LEFT JOIN' => self::JOIN_REWRITE,
             'no table after JOIN | ? | INNER JOIN #2' => self::JOIN_REWRITE,
@@ -737,6 +750,10 @@ final class AccountScopedJoinTest extends TestCase
             }
             $checked += $this->assertTied($sql, "ReportsController::dimensionJoin('$dimension')");
         }
+        $checked += $this->assertTied(
+            'SELECT 1 FROM 202_dataengine de ' . \Api\V3\Support\ReportDimension::variable('var:x', [1])->join . ' WHERE de.user_id = ?',
+            'ReportDimension::variable()'
+        );
         foreach (\Prosper202\Report\MysqlReportRepository::dimensions() as $dimension) {
             $sql = 'SELECT 1 FROM 202_dataengine de ' . \Prosper202\Report\MysqlReportRepository::dimensionJoin($dimension) . ' WHERE de.user_id = ?';
             $checked += $this->assertTied($sql, "MysqlReportRepository::dimensionJoin('$dimension')");

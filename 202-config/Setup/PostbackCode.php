@@ -69,6 +69,18 @@ final class PostbackCode
     }
 
     /**
+     * The server-to-server postback URL, with the network's own id for the
+     * conversion as `txid` when there is one: a second postback with the same
+     * id is then the same conversion.
+     */
+    public static function postbackUrl(string $root, string $amount, string $subid, string $token, string $transactionId = ''): string
+    {
+        return $root . 'gpb.php?amount=' . $amount . '&subid=' . $subid
+            . ($transactionId === '' ? '' : '&txid=' . $transactionId)
+            . \Prosper202\Conversion\PostbackAuth\PostbackToken::queryPart($token);
+    }
+
+    /**
      * The global postback URL with a transaction id and a status, for a
      * network that fills all four: a repeat is then recognised, and a refund
      * is told from a sale by its status (ReversalStatus).

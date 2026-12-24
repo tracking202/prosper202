@@ -27,6 +27,7 @@ var dimensionFilterParam = map[string]string{
 	"platform":     "platform_id",
 	"device_type":  "device_type",
 	"publisher":    "publisher_id",
+	"agent":        "agent_id",
 }
 
 // crosstabRowDimensions are the dimensions with an id filter, the only
@@ -85,6 +86,8 @@ var reportCrosstabCmd = &cobra.Command{
 
 		colSet := map[string]bool{}
 		colsCut := 0
+		// The cells with revenue in another currency: total_income leaves it out, and total_net, epc and roi are null.
+		var mixed []map[string]interface{}
 		matrix := make([]map[string]interface{}, 0, len(rowRows))
 		for _, rr := range rowRows {
 			rowID := fmt.Sprintf("%v", normalizeID(rr["id"]))
@@ -106,6 +109,9 @@ var reportCrosstabCmd = &cobra.Command{
 				colSet[colName] = true
 				// The breakdown's figure as the server sent it: rounded to 2 decimals, a $0.00125 avg_cpc read 0.
 				out[colName] = cr[metric]
+				if others := cr[summaryOtherCurrenciesField]; hasOtherMoney(others) {
+					mixed = append(mixed, map[string]interface{}{"row": rr["name"], "col": cr["name"], summaryOtherCurrenciesField: others})
+				}
 			}
 			matrix = append(matrix, out)
 		}
@@ -122,12 +128,28 @@ var reportCrosstabCmd = &cobra.Command{
 		if len(opts.Fields) == 0 {
 			opts.Fields = append([]string{rowDim}, cols...)
 		}
-		out, err := json.Marshal(map[string]interface{}{"data": matrix, "truncated": rowsCut || colsCut > 0})
+		answer := map[string]interface{}{"data": matrix, "truncated": rowsCut || colsCut > 0}
+		if len(mixed) > 0 {
+			answer["cells_in_other_currencies"] = mixed
+		}
+		out, err := json.Marshal(answer)
 		if err != nil {
 			return fmt.Errorf("encoding crosstab matrix: %w", err)
 		}
 		if err := output.RenderWith(out, opts); err != nil {
 			return err
+		}
+		if len(mixed) > 0 {
+			what := ""
+			switch metric {
+			case "total_income":
+				what = "leave it out"
+			case "total_net", "epc", "roi":
+				what = "are empty, which is not \"no traffic\""
+			}
+			if what != "" {
+				noteForPeople(cmd, fmt.Sprintf("Note: %d cell(s) also earned in another currency, which nothing converts: they %s. --json lists them in cells_in_other_currencies.", len(mixed), what))
+			}
 		}
 		switch {
 		case rowsCut && wantRows == limitRows:

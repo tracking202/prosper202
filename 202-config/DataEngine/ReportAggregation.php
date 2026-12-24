@@ -22,6 +22,7 @@ final class ReportAggregation
      * @param list<string> $dimensions Raw dataengine column names.
      * @param list<string> $metrics Columns to sum, excluding dimension columns.
      * @param string $table 202_dataengine, or what stands for it (LedgerClicks::table())
+     * @param list<string> $others $table's columns of income in other currencies (LedgerClicks::otherColumns())
      */
     public static function byDimensions(
         string $alias,
@@ -30,8 +31,9 @@ final class ReportAggregation
         array $metrics = self::METRICS,
         ?string $resultAlias = null,
         string $table = LedgerClicks::TABLE,
+        array $others = [],
     ): string {
-        return self::grouped($alias, $dimensions, $where, $metrics, [], $resultAlias, $table);
+        return self::grouped($alias, $dimensions, $where, $metrics, [], $resultAlias, $table, $others);
     }
 
     /**
@@ -39,12 +41,14 @@ final class ReportAggregation
      *
      * @param list<string> $dimensions Additional raw IDs needed after grouping.
      * @param string $table 202_dataengine, or what stands for it (LedgerClicks::table())
+     * @param list<string> $others $table's columns of income in other currencies (LedgerClicks::otherColumns())
      */
     public static function byHour(
         string $where,
         string $timezone,
         array $dimensions = [],
         string $table = LedgerClicks::TABLE,
+        array $others = [],
     ): string {
         foreach (LocalTime::offsets($timezone, time()) as [$transition, $offset]) {
             if ($transition % 3600 !== 0 || $offset % 3600 !== 0) {
@@ -53,7 +57,7 @@ final class ReportAggregation
             }
         }
 
-        return self::grouped('2st', $dimensions, $where, self::METRICS, ['2st.click_time DIV 3600'], null, $table);
+        return self::grouped('2st', $dimensions, $where, self::METRICS, ['2st.click_time DIV 3600'], null, $table, $others);
     }
 
     /**
@@ -61,6 +65,7 @@ final class ReportAggregation
      * @param list<string> $metrics
      * @param list<string> $extraGroups Internal grouping expressions.
      * @param string $table 202_dataengine, or what stands for it (LedgerClicks::table())
+     * @param list<string> $others $table's columns of income in other currencies (LedgerClicks::otherColumns())
      */
     private static function grouped(
         string $alias,
@@ -70,6 +75,7 @@ final class ReportAggregation
         array $extraGroups = [],
         ?string $resultAlias = null,
         string $table = LedgerClicks::TABLE,
+        array $others = [],
     ): string {
         $resultAlias ??= $alias;
         if (!in_array($alias, ['2st', '2c'], true) || !in_array($resultAlias, ['2st', '2c'], true)) {
@@ -91,6 +97,12 @@ final class ReportAggregation
         foreach ($metrics as $column) {
             if (!in_array($column, self::METRICS, true)) {
                 throw new InvalidArgumentException('Invalid report metric.');
+            }
+            $select[] = "SUM($alias.$column) AS $column";
+        }
+        foreach ($others as $column) {
+            if (!ClickCurrencies::isColumnName($column)) {
+                throw new InvalidArgumentException('Invalid column of another currency.');
             }
             $select[] = "SUM($alias.$column) AS $column";
         }

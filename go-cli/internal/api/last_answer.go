@@ -34,10 +34,11 @@ func LastAnswer() (Answer, bool) {
 	return lastAnswer.a, lastAnswer.set
 }
 
-// ForgetLastAnswer starts a command's record afresh, so a command that sends
-// nothing is not told about the one before it (the shell and the MCP server
-// run many commands in one process).
+// ForgetLastAnswer starts a command's record afresh, its request id with it,
+// so a command that sends nothing is not told about the one before it (the
+// shell and the MCP server run many commands in one process).
 func ForgetLastAnswer() {
+	forgetRequestID()
 	lastAnswer.mu.Lock()
 	defer lastAnswer.mu.Unlock()
 	lastAnswer.set, lastAnswer.a = false, Answer{}

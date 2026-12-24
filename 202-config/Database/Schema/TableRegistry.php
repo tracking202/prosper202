@@ -46,7 +46,10 @@ final class TableRegistry
     public const string CLICK_FILTER_ENTRIES = '202_click_filter_entries';
     public const string IPQS_SCORES = '202_ipqs_scores';
     public const string IPQS_PROGRESS = '202_ipqs_progress';
+    public const string API_KEY_ACTIVITY = '202_api_key_activity';
+    public const string API_KEY_REVOCATIONS = '202_api_key_revocations';
     public const string ALERT_SETTINGS = '202_alert_settings';
+    public const string PROPOSAL_NOTICES = '202_proposal_notices';
     public const string ALERT_STATE = '202_alert_state';
     public const string ALERT_LOG = '202_alert_log';
     public const string CURRENCY_CHANGES = '202_currency_changes';
@@ -67,6 +70,7 @@ final class TableRegistry
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
     public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
     public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
+    public const string CLICK_AGENTS = '202_click_agents';
     public const string CONSENT_RECORDS = '202_consent_records';
     public const string CONSENT_NOTICES = '202_consent_notices';
     public const string PURLINK_EXIT_ORDER = '202_purlink_exit_order';
@@ -159,8 +163,11 @@ final class TableRegistry
     public const string DEPLOYMENT_SECRETS = '202_deployment_secrets';
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
+    public const string HOST_SURVEY = '202_host_survey';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
+    public const string BACKUP_SETTINGS = '202_backup_settings';
+    public const string BACKUP_RUNS = '202_backup_runs';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
@@ -179,6 +186,7 @@ final class TableRegistry
     public const string CUSTOMER_FIELDS = '202_customer_fields';
     public const string CUSTOMER_FIELD_VALUES = '202_customer_field_values';
     public const string REVENUE_RECEIPTS = '202_revenue_receipts';
+    public const string REVENUE_REFERENCE_REPAIRS = '202_revenue_reference_repairs';
     public const string REVENUE_EVENTS = '202_revenue_events';
     public const string REVENUE_LINE_ITEMS = '202_revenue_line_items';
     public const string PRODUCTS = '202_products';
@@ -245,6 +253,9 @@ final class TableRegistry
 
     // Forecast tables
     public const string FORECAST_EVENTS = '202_forecast_events';
+
+    // Tracking checks (Prosper202\Setup\TrackingCheck): what each account's own test click and postback found
+    public const string SETUP_CHECKS = '202_setup_checks';
 
     // Review plans: saved checks of chosen reports, run on a schedule
     public const string REVIEW_PLANS = '202_review_plans';

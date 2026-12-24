@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Report\ClientReport;
 
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\DataEngine\ClickCurrencies;
 
 /**
  * A report to hand a client: one window's spend, conversions and revenue
@@ -107,7 +108,7 @@ final class ClientReport
         $goal = $options['goal'] ?? '';
         $this->goal = in_array($goal, self::GOALS, true) ? $goal : '';
         $target = $options['target'] ?? null;
-        if ($this->goal === 'roas' && !empty($options['other_currencies'])) {
+        if ($this->goal === 'roas' && ClickCurrencies::hasMoney($options['other_currencies'] ?? [])) {
             $this->goal = '';
             $target = null;
         }
@@ -326,8 +327,8 @@ final class ClientReport
         $xs = static fn (?float $a, ?float $b): array => ClientReportFormat::timesPair($a, $b);
         $pcts = static fn (?float $a, ?float $b): array => ClientReportFormat::percentPair($a, $b);
 
-        $currentRevenueVerified = empty($o['other_currencies']);
-        $previousRevenueVerified = empty($o['previous_other_currencies']);
+        $currentRevenueVerified = !ClickCurrencies::hasMoney($o['other_currencies'] ?? []);
+        $previousRevenueVerified = !ClickCurrencies::hasMoney($o['previous_other_currencies'] ?? []);
         // A window whose clicks' late sales are still to come (less than
         // COMPLETE of them in, by the late-sales curve) is read at what it is
         // expected to reach (expected()); `$seen` keeps what was recorded.
@@ -829,7 +830,7 @@ final class ClientReport
         foreach (['other_currencies' => 'Current period', 'previous_other_currencies' => 'Comparison period'] as $key => $label) {
             $others = array_map(static fn (array $row): array => ['currency' => $row['currency'],
                 'conversions' => (int) $row['conversions'], 'amount' => (string) $row['amount']], $o[$key] ?? []);
-            if ($others !== []) {
+            if (ClickCurrencies::hasMoney($others)) {
                 $warn[] = $label . ': Not all revenue is in ' . $f->currency() . '. The selected traffic also recorded '
                     . RevenueCurrencies::list($others) . '. Revenue figures for this period are unavailable.';
             }

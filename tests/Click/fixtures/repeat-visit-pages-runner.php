@@ -110,6 +110,9 @@ foreach ($levels as $level) {
             $sum[$k] += (float) $row[$k];
             $groups[$level][(string) $row[$key]][$k] = (float) $row[$k];
         }
+        foreach (Prosper202\DataEngine\ClickCurrencies::others($row) as $other) {
+            $groups[$level][(string) $row[$key]][$other['currency'] ?? 'none'] = [$other['conversions'], (float) $other['amount']];
+        }
     }
     $out['group ' . $level] = $sum;
 }

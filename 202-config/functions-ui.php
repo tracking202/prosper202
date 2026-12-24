@@ -191,9 +191,11 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
  * as neutral information rather than throwing, because a flash exists to tell
  * the user something and swallowing the message would be the worse failure.
  *
- * $text is escaped here, so callers pass a plain string.
+ * $text is escaped here, so callers pass a plain string. $link follows it.
+ *
+ * @param array{href: string, text: string}|null $link
  */
-function p202_flash(string $kind, string $text): string
+function p202_flash(string $kind, string $text, ?array $link = null): string
 {
     [$variant, $icon] = [
         'ok' => ['alert-success', 'bi-check-circle'],
@@ -202,7 +204,9 @@ function p202_flash(string $kind, string $text): string
     ][$kind] ?? ['alert-info', 'bi-info-circle'];
 
     return '<div class="alert ' . $variant . ' p202-flash" role="status"><i class="bi ' . $icon . '"></i>'
-        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</div></div>';
+        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8')
+        . ($link === null ? '' : ' <a class="alert-link" href="' . htmlspecialchars($link['href'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($link['text'], ENT_QUOTES, 'UTF-8') . '</a>')
+        . '</div></div>';
 }
 
 /**
@@ -281,7 +285,8 @@ function p202_spend_ledger_note(?array $meta, bool $masked = false): string
 /**
  * The warning that the account's queued traffic-source postbacks are not
  * being sent (Prosper202\Notifications\OutboxBacklog), with the page that
- * fixes it; '' when they are. A check that fails is logged and shows
+ * fixes it; '' when they are, or while the account has it dismissed
+ * (Prosper202\Attention\Dismissals). A check that fails is logged and shows
  * nothing: the banner is advice on pages with their own reads to fail on.
  */
 function p202_postback_queue_notice(\mysqli $db, int $userId, string $base): string
@@ -290,20 +295,22 @@ function p202_postback_queue_notice(\mysqli $db, int $userId, string $base): str
         return '';
     }
     try {
-        $backlog = \Prosper202\Notifications\OutboxBacklog::read(new \Prosper202\Database\Connection($db), time(), $userId);
+        $conn = new \Prosper202\Database\Connection($db);
+        $now = time();
+        $item = (new \Prosper202\Attention\AttentionSignals($conn, $userId))->postbacksUnsent($now);
     } catch (\Throwable $e) {
         error_log('The traffic-source postback queue could not be checked: ' . $e->getMessage());
 
         return '';
     }
-    if ($backlog['warning'] === null) {
+    if ($item === null || (new \Prosper202\Attention\Dismissals($conn))->hidesOnPage($item, $userId, $now, 'The traffic-source postback queue')) {
         return '';
     }
     $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
     return '<div class="alert alert-warning p202-flash" role="status" data-p202-postback-queue><i class="bi bi-exclamation-triangle"></i>'
-        . '<div class="p202-flash__body">' . $e($backlog['warning'])
-        . ' <a class="alert-link" href="' . $e(rtrim($base, '/') . '/202-account/administration.php#autocron') . '">Open Settings</a></div></div>';
+        . '<div class="p202-flash__body">' . $e($item->message)
+        . ' <a class="alert-link" href="' . $e(rtrim($base, '/') . '/' . $item->page) . '">' . $e($item->pageLabel) . '</a></div></div>';
 }
 
 /**
@@ -334,7 +341,8 @@ function p202_reclick_backfill_notice(\mysqli $db, ?\DateTimeZone $zone = null):
  * Home's and Account Overview's notice that Google Ads is still fetching
  * paid 1.9.56's retired feed (Prosper202\OfflineConversion\
  * LegacyGoogleFeedFetches), linking to where each schedule is moved over.
- * '' when there is none to move, or for a role that could not move one.
+ * '' when there is none to move, for a role that could not move one, or
+ * while the account has it dismissed (Prosper202\Attention\Dismissals).
  * A notice is not worth a failed page: a read that fails is logged and
  * nothing is shown.
  */
@@ -343,24 +351,23 @@ function p202_old_google_feed_notice(mixed $db, int $userId, bool $mayMove, stri
     if (!$mayMove || !$db instanceof \mysqli || $userId <= 0) {
         return '';
     }
+    $now ??= time();
     try {
-        $waiting = (new \Prosper202\OfflineConversion\LegacyGoogleFeedFetches(new \Prosper202\Database\Connection($db)))
-            ->waiting($userId, $now ?? time());
+        $conn = new \Prosper202\Database\Connection($db);
+        $item = (new \Prosper202\Attention\AttentionSignals($conn, $userId))->googleFeed($now);
     } catch (\Throwable $e) {
         error_log('Prosper202: the old Google Ads feed notice could not be read: ' . $e->getMessage());
 
         return '';
     }
-    if ($waiting === 0) {
+    if ($item === null || (new \Prosper202\Attention\Dismissals($conn))->hidesOnPage($item, $userId, $now, 'Prosper202: the old Google Ads feed notice')) {
         return '';
     }
-    $href = htmlspecialchars($base . 'tracking202/setup/offline_conversions.php#old-feed', ENT_QUOTES, 'UTF-8');
+    $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
     return '<div class="alert alert-warning p202-flash" role="status"><i class="bi bi-exclamation-triangle"></i>'
-        . '<div class="p202-flash__body"><strong>Your Google Ads conversion uploads have stopped.</strong> Google Ads is still fetching '
-        . ($waiting === 1 ? 'a scheduled feed' : $waiting . ' scheduled feeds')
-        . ' from before your upgrade, which no longer ' . ($waiting === 1 ? 'sends' : 'send') . ' conversions. '
-        . '<a href="' . $href . '">Move ' . ($waiting === 1 ? 'it' : 'them') . ' over</a></div></div>';
+        . '<div class="p202-flash__body"><strong>' . $e($item->title) . '</strong> ' . $e($item->message)
+        . ' <a href="' . $e($base . $item->page) . '">' . $e($item->pageLabel) . '</a></div></div>';
 }
 
 /**
@@ -394,6 +401,26 @@ function p202_upgrade_backup_warning(string $fromVersion): string
         . ' This upgrade is one-way: it changes the database in place, and restoring that backup is the only way back.'
         . $why
         . '</div></div>';
+}
+
+/**
+ * What the 1-click pages say of the backup they make first
+ * (Prosper202\Backup\UpgradeBackup); after one failed, the way to go on without it.
+ */
+function p202_upgrade_backup_step(bool $failed): string
+{
+    if (!$failed) {
+        return '<p class="form-text" id="upgrade-backup-step">This page also makes its own encrypted backup before it'
+            . ' changes anything, and stops if that fails. On a big database this takes a while: leave the page'
+            . ' open.</p>';
+    }
+
+    return p202_flash('bad', 'The backup failed, so nothing was changed. The reason is above. Put it right and try'
+        . ' again, or go on without a backup if you have one of your own.')
+        . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" value="1"'
+        . ' id="upgrade_without_backup" name="' . \Prosper202\Backup\UpgradeBackup::WITHOUT . '">'
+        . '<label class="form-check-label" for="upgrade_without_backup">Upgrade without a backup. If the upgrade fails'
+        . ' I cannot go back.</label></div>';
 }
 
 /**

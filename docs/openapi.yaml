@@ -137,6 +137,17 @@ info:
     `features.app_postbacks`; every `/apps` route lives in the `apps` scope
     area, separate from `attribution` (multi-touch attribution models).
 
+    ## Request ids
+    Every answer carries `X-P202-Request-Id`. Send the header yourself to
+    choose it (8 to 64 characters: letters, digits, `.`, `_`, `-`, starting
+    with a letter or digit); anything else is replaced by one made here. A
+    request that sent the header leaves one line in the server's PHP error
+    log when it ends, and a 5xx is logged under its id either way:
+    `p202 api request id=… method=GET route=/campaigns/12 status=200 user=1
+    key=apikey:… ms=35`. The route is written without its query string or
+    any value that is not a number, and the key as the digest conversions
+    record. The id is a label: it is not unique, and nothing is decided by it.
+
     ## Errors
     Error responses use a consistent format:
     ```json
@@ -298,6 +309,11 @@ tags:
       the writes an AI agent sends with a key (read with any key; changed with
       the role permission access_to_personal_settings, never by a key the
       limits hold)
+  - name: Attention
+    description: >-
+      What needs attention on your account: the money-loss alerts, the
+      postback problems and the losing campaigns in one list, dismissed and
+      restored by item id (scopes dashboard:read and dashboard:write)
 
 paths:
   # ─── System ──────────────────────────────────────────────────────────
@@ -1095,6 +1111,57 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /system/host-survey:
+    get:
+      tags: [System]
+      summary: Whether this install tells Tracking202 what it runs on
+      description: >-
+        Account › Settings › Hosting details. Nothing is sent unless an administrator says yes. A yes is
+        sent once, by the daily cron job: the four values and nothing of the install. Admin with the role
+        permission `access_to_settings`.
+      operationId: getHostSurvey
+      responses:
+        "200":
+          description: The answer, and the values a yes would send
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostSurveyAnswer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [System]
+      summary: Answer it
+      description: >-
+        A yes names all four values as GET shows them; only a panel or container shown as `unknown` may be
+        filled in. A no removes the stored values. Not stageable, and `dry_run` is refused.
+      operationId: setHostSurvey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [answer]
+              properties:
+                answer:
+                  type: string
+                  enum: ["yes", "no"]
+                values:
+                  $ref: "#/components/schemas/HostSurveyValues"
+      responses:
+        "200":
+          description: The answer as stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostSurveyAnswer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: No answer, or a value that is not one this server shows
+
   /system/isp-lookup:
     get:
       tags: [System]
@@ -1265,12 +1332,13 @@ paths:
       tags: [System]
       summary: The notification URLs Account › API integrations hands out
       description: |
-        The URL to paste into ClickBank (INS), JVZoo (two URLs, both verified
-        with the JVZIPN secret key: `jvzoo`, `?role=affiliate`, for an
-        affiliate's Affiliate IPN, and `jvzoo_vendor`, `?role=vendor`, for a
-        product's JVZIPN v1 URL), Zaxaa (ZPN), PayKickstart (the
-        product IPN, set under each product's IPN Integration tab) and
-        Shopify (the order and refund webhooks), on the
+        The URL to paste into each provider that notifies this install:
+        JVZoo has two, both verified with the JVZIPN secret key (`jvzoo`,
+        `?role=affiliate`, for an affiliate's Affiliate IPN, and
+        `jvzoo_vendor`, `?role=vendor`, for a product's JVZIPN v1 URL),
+        PayKickstart's is the product IPN, set under each product's IPN
+        Integration tab, and Shopify's takes the order and refund
+        webhooks. Each is on the
         caller's tracking base (the caller's own tracking domain, as the
         page uses the signed-in user's, or the host this request arrived at
         when none is set, and the install's path — the base tracker links
@@ -1302,7 +1370,7 @@ paths:
                           properties:
                             integration:
                               type: string
-                              enum: [clickbank, jvzoo, jvzoo_vendor, zaxaa, paykickstart, shopify]
+                              enum: [clickbank, jvzoo, jvzoo_vendor, paykickstart, shopify, zaxaa]
                             name:
                               type: string
                             label:
@@ -1324,14 +1392,14 @@ paths:
                               type: integer
                               nullable: true
                               description: >-
-                                Shopify only. When the stored webhook secret was set
+                                Only for a secret kept sealed (Shopify's). When it was set
                                 (Unix seconds), or null when none is stored. The
                                 secret is kept sealed and never served.
                             previous_secret_expires_at:
                               type: integer
                               nullable: true
                               description: >-
-                                Shopify only. Until when the secret the current one
+                                Only for a secret kept sealed. Until when the secret the current one
                                 replaced keeps verifying webhooks (a rotation on
                                 Account › API integrations keeps it 7 days), or null
                                 when none is.
@@ -1341,7 +1409,8 @@ paths:
                             held_notifications:
                               type: object
                               description: >-
-                                PayKickstart, Shopify and Zaxaa only. Notifications
+                                Only for an integration that
+                                `record-held` takes. Notifications
                                 refused because they state another currency than the
                                 account counts in are held; Account › API integrations
                                 records the recordable ones. Left out when the held
@@ -1396,8 +1465,8 @@ paths:
       tags: [System]
       summary: Record the notifications held for their currency
       description: |
-        The Record button of Account › API integrations. A PayKickstart,
-        Shopify or Zaxaa notification that states another currency than the
+        The Record button of Account › API integrations. A notification
+        of one of these integrations that states another currency than the
         account counts in records nothing and is held (`held_notifications`
         on `GET /system/integrations`). A refund that arrives while its sale
         is held is held with it. This records the caller's held
@@ -2063,6 +2132,107 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /campaigns/overview:
+    get:
+      tags: [Campaigns]
+      summary: Every campaign with its figures
+      description: |
+        One row per live campaign: the record GET /campaigns answers, and the
+        figures GET /reports/breakdown?breakdown=campaign answers for the
+        same window and `show`. A campaign with no clicks in the window is
+        listed with every figure `0`; the breakdown leaves it out. A removed
+        campaign is not listed, and the breakdown still counts its clicks.
+
+        `q` and `filter[...]` choose the campaigns, as on the list; the
+        reports' other filters (`aff_campaign_id=`, `country_id=`, ...) are a
+        `422`. `sort` takes the list's fields and any figure.
+
+        Read scope is needed on `campaigns` and `reports`, and the role
+        permission `access_to_setup_section`, as for the list. For a role
+        without `access_to_campaign_data` the clicks, leads and money are
+        null and the answer says `masked: true`, as in the reports. Reading a
+        window costs what the breakdown of that window costs. Advertised as
+        `features.campaign_overview`.
+      operationId: getCampaignsOverview
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/listFilter"
+        - $ref: "#/components/parameters/listQ"
+        - name: sort
+          in: query
+          description: >-
+            A campaign field or a figure to order by, ascending unless
+            sort_dir says otherwise; ties are ordered by the campaign's id.
+            Without it the rows keep the list's order.
+          schema:
+            type: string
+            enum:
+              - aff_campaign_id
+              - aff_campaign_name
+              - aff_campaign_payout
+              - aff_network_id
+              - total_clicks
+              - total_click_throughs
+              - total_leads
+              - total_income
+              - total_cost
+              - total_net
+              - epc
+              - avg_cpc
+              - conv_rate
+              - roi
+              - cpa
+        - $ref: "#/components/parameters/listSortDir"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: A page of campaigns with their figures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, truncated, pagination, currency, other_currencies]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Campaign"
+                        - $ref: "#/components/schemas/ReportMetrics"
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  pagination:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        description: Campaigns the filters select, with clicks or without
+                      limit: {type: integer}
+                      offset: {type: integer}
+                  currency:
+                    type: string
+                    description: The account's currency, which the figures are in
+                  other_currencies:
+                    type: array
+                    description: As in GET /reports/breakdown
+                    items:
+                      type: object
+                  spend_ledger:
+                    type: object
+                    description: As in GET /reports/breakdown; only when billed spend is part of the cost
+                  masked:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /campaigns/{id}:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -2140,6 +2310,180 @@ paths:
                 $ref: "#/components/schemas/LibraryUsesResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /campaigns/setup:
+    post:
+      tags: [Campaigns]
+      summary: Create a campaign with its category, account, landing page and link
+      description: |
+        Each part is the id of one of the account's, or an object with the
+        fields its own POST takes for a new one. What is new is created in one
+        transaction, joined by a new tracker, and answered with the tracker's
+        link: a failure in any part leaves nothing behind.
+
+        Only `campaign` is required; a new one needs `aff_network`. The setup
+        fills in the ids that join the parts, so a part that sends one is a
+        `422`, as is a landing page of another campaign, an advanced landing
+        page, or a category that is not the named campaign's. A refused field
+        is named by its part (`landing_page.landing_page_url`).
+
+        `template` fills in what is left out from an ad platform and a network
+        of `GET /setup/templates`: the traffic source with its tokens, an
+        account, the category, and `[[subid]]` in the offer URLs. What the
+        request sends wins. A record of that name the account has already is
+        used unchanged and listed in `reused`; more than one is a `422` naming
+        their ids. A new `ppc_network` sent by name is refused when there is one
+        of that name.
+
+        `?dry_run=1` answers what would be created: the records are made and
+        rolled back, with their ids and the link null. It spends no
+        Idempotency-Key. Stageable (`?staged=1`); the proposal's `preview` is
+        the dry run's answer.
+
+        Role permission `access_to_setup_section`; write scope (stage scope for
+        a proposal) on `campaigns` and on each kind of record it creates, and
+        the AI agent limits check each kind. Advertised as
+        `features.campaign_setup`.
+      operationId: setUpCampaign
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [campaign]
+              properties:
+                aff_network:
+                  description: Category, an aff_network_id or a new one's fields; required with a new campaign
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                template:
+                  type: object
+                  additionalProperties: false
+                  description: The template of either side or both, by its key in GET /setup/templates
+                  properties:
+                    source: {type: string, example: taboola}
+                    network: {type: string, example: clickbank}
+                ppc_network:
+                  description: Traffic source of the new account, a ppc_network_id or a new one's fields with up to 50 `variables` (name, parameter, placeholder)
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                ppc_account:
+                  description: Traffic source account, a ppc_account_id or a new one's fields (its ppc_network_id is one of the account's traffic sources; left out beside ppc_network)
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                campaign:
+                  description: An aff_campaign_id, or a new campaign's fields without aff_network_id
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                landing_page:
+                  description: A landing_page_id of the campaign's, or a new simple page's fields without aff_campaign_id. Without it the link is direct
+                  oneOf:
+                    - {type: integer, minimum: 1}
+                    - {type: object}
+                tracker:
+                  type: object
+                  description: The new tracker's own fields (click_cpc or click_cpa, click_cloaking, text_ad_id, tracker_id_public)
+      responses:
+        "200":
+          description: The preview (`dry_run=1`); nothing was written.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      action:
+                        type: string
+                        enum: [setup]
+                      resource:
+                        type: string
+                        enum: [campaigns]
+                      would_create:
+                        type: array
+                        items: {type: string}
+                      reused:
+                        type: array
+                        items: {type: string}
+                      aff_network: {type: object, nullable: true}
+                      ppc_network: {type: object, nullable: true}
+                      ppc_account: {type: object, nullable: true}
+                      campaign: {type: object}
+                      landing_page: {type: object, nullable: true}
+                      tracker: {type: object}
+                      normalized: {type: object}
+                      template: {$ref: "#/components/schemas/CampaignSetupTemplate"}
+                      postback: {$ref: "#/components/schemas/CampaignSetupPostback"}
+                      link:
+                        type: object
+                        nullable: true
+                        description: Always null; the link is given when the tracker is created
+        "201":
+          description: What was created, and the link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      created:
+                        type: array
+                        description: The parts that are new, in the order they were created
+                        items:
+                          type: string
+                          enum: [aff_network, ppc_network, ppc_account, campaign, landing_page, tracker]
+                      reused:
+                        type: array
+                        description: The parts the template named that the account had already, used unchanged
+                        items:
+                          type: string
+                          enum: [aff_network, ppc_network, ppc_account]
+                      aff_network:
+                        type: object
+                        nullable: true
+                        description: The new record, or only its id when the request named one; null when left out. So are the parts below
+                      ppc_network:
+                        type: object
+                        nullable: true
+                        description: A new one has its `variables`
+                      ppc_account: {type: object, nullable: true}
+                      campaign: {type: object}
+                      landing_page: {type: object, nullable: true}
+                      tracker: {type: object}
+                      template: {$ref: "#/components/schemas/CampaignSetupTemplate"}
+                      postback: {$ref: "#/components/schemas/CampaignSetupPostback"}
+                      normalized:
+                        type: object
+                        description: By part, each URL that was completed with https://, as sent and as stored; only when one was
+                      link:
+                        type: object
+                        description: As GET /trackers/{id}/url answers it
+                        properties:
+                          tracker_id: {type: integer}
+                          tracker_id_public: {type: integer}
+                          direct_url: {type: string}
+                          tracking_params: {type: string}
+                          chatgpt_ads: {type: object, nullable: true}
+        "202":
+          description: Staged (`?staged=1`); nothing was written.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /campaigns/{id}/clone:
     parameters:
@@ -3483,6 +3827,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - name: click_lead
           in: query
@@ -3811,8 +4157,10 @@ paths:
 
         Per campaign and method, `conversions` counts the conversions that
         are not reversals, `counted` those that count toward their click's
-        value, and `income` what the counting rows add up to, reversals
-        netted; a reversal is under the method of its own request. `totals`
+        value, and `income` what the counting rows in the account's
+        currency add up to, reversals netted (from 1.9.82 another currency's
+        are in the row's `other_currencies`, not in it); a reversal is under
+        the method of its own request. `totals`
         is the same per method over the campaigns `data` covers (every
         campaign, or the one `campaign_id` names), every method listed.
         The window is the conversion time's, as `GET /conversions` reads
@@ -3853,13 +4201,13 @@ paths:
                       $ref: "#/components/schemas/MatchMethod"
                   currency:
                     type: string
-                    description: The account's currency, which `income` is in unless `other_currencies` lists more.
+                    description: The account's currency, which every `income` is in.
                   other_currencies:
                     type: array
                     description: >-
                       Of the conversions the filters select, those the ledger
-                      recorded in another currency than `currency`: `income`
-                      adds their amounts as recorded.
+                      recorded in another currency than `currency`. No
+                      `income` includes them.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   masked:
@@ -3873,7 +4221,7 @@ paths:
       summary: Postbacks, pixels and payment notifications received, and why each was refused
       description: |
         The requests the postback (`pb`, `gpb`), pixel (`px`, `gpx`, `upx`)
-        and payment notification (`clickbank`, `jvzoo`, `paykickstart`)
+        and payment notification (the other values of `endpoint`)
         endpoints answered for the account, newest first, with the HTTP
         status the sender got, the outcome and the reason: the same list as
         Setup › Inbound Log, asked with the role's access to the Setup
@@ -5322,6 +5670,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -5441,11 +5791,15 @@ paths:
                       The period's revenue that the ledger recorded in another
                       currency than `data.currency` (the account's currency was
                       changed, or an amount was recorded as sent in another).
-                      The summary's money adds these amounts as recorded; empty
-                      when all of it is in `data.currency`. The account's for
-                      the period (by click time), whatever else the report
-                      filters by. Every other report answer carries it too,
-                      beside `currency`.
+                      Empty when all of it is in `data.currency`. From 1.9.82
+                      `total_income` leaves these amounts out, `total_net`,
+                      `epc` and `roi` are null while one is not 0 (nothing
+                      converts them), and the list is that of the clicks the
+                      report's filters select; before, the totals added them
+                      as recorded and the list was the account's for the
+                      period. Every other report answer carries it too,
+                      beside `currency`, and a row with any of its own
+                      carries its own `other_currencies`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
                   spend_ledger:
@@ -5492,20 +5846,22 @@ paths:
     get:
       tags: [Reports]
       summary: Group Overview
-      description: Traffic grouped by up to four breakdown dimensions, nested, every group with
+      description: Traffic grouped by up to four of /reports/breakdown's dimensions, nested, every group with
         its totals. A group is the sum of its children; the clicks a level has no value for are
         its child with `id` and `name` null, listed last. Every group's metrics, and the totals,
         are computed as /reports/breakdown and /reports/summary compute them, from the group's own
-        rows and to the same decimals. More than 5,000 innermost groups is a 422.
+        rows and to the same decimals. More than 5,000 innermost groups is a 422. At a `goal`,
+        `match_method` or `transaction` level that child is the clicks that did not convert, and a
+        level there needs `conversions:read` too.
       operationId: reportGroups
       parameters:
         - name: by
           in: query
           required: true
-          description: One to four breakdown dimensions, comma separated, outermost first, each once
+          description: One to four breakdown dimensions (`var:<parameter>` too), comma separated, outermost first, each once
           schema:
             type: string
-            example: ppc_network,campaign,keyword
+            example: ppc_network,campaign,goal
         - name: sort
           in: query
           description: "`name` (default) or a metric"
@@ -5537,6 +5893,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -5549,15 +5907,32 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      $ref: "#/components/schemas/ReportGroup"
                   totals:
-                    type: object
-                    additionalProperties: true
+                    $ref: "#/components/schemas/ReportMetrics"
                   by:
+                    type: array
+                    description: The dimensions, outermost first.
+                    items:
+                      type: string
+                  available_breakdowns:
                     type: array
                     items:
                       type: string
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "422":
@@ -5782,6 +6157,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6066,6 +6443,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6127,14 +6506,17 @@ paths:
                           type: number
                         total_net:
                           type: number
+                          nullable: true
                         epc:
                           type: number
+                          nullable: true
                         avg_cpc:
                           type: number
                         conv_rate:
                           type: number
                         roi:
                           type: number
+                          nullable: true
                         cpa:
                           type: number
                         class:
@@ -6562,6 +6944,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6641,6 +7025,7 @@ paths:
                         revenue_over_claim:
                           type: number
                           nullable: true
+                          description: Null when the source earned in another currency too, as roas_tracked is
                         cost:
                           type: number
                         cpa_claimed:
@@ -6803,6 +7188,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - name: model
           in: query
@@ -7099,6 +7486,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7432,6 +7821,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7528,7 +7919,7 @@ paths:
                   other_currencies:
                     type: array
                     items:
-                      type: string
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
                   masked:
                     type: boolean
         "401":
@@ -7641,6 +8032,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7682,14 +8075,17 @@ paths:
                           type: number
                         total_net:
                           type: number
+                          nullable: true
                         epc:
                           type: number
+                          nullable: true
                         avg_cpc:
                           type: number
                         conv_rate:
                           type: number
                         roi:
                           type: number
+                          nullable: true
                         cpa:
                           type: number
                         raw:
@@ -8506,6 +8902,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8651,9 +9049,9 @@ paths:
         conversion at that amount instead of the recorded revenue.
         `target_cpa` judges by cost per conversion alone and takes neither.
         With no recorded revenue and neither `payout` nor `target_cpa`, the
-        answer is a 422 naming `target_cpa`. When the period's revenue was
-        recorded in more than one currency (`other_currencies`), it is a 422
-        naming `payout`: the recorded revenue cannot value a conversion.
+        answer is a 422 naming `target_cpa`. When `other_currencies` holds an
+        amount that is not 0, it is a 422 naming `payout`: the recorded
+        revenue cannot value a conversion.
 
 
         Each row carries `sure_over_target` (the chance, in whole percent up
@@ -8688,7 +9086,9 @@ paths:
         - name: breakdown
           in: query
           description: >-
-            Dimension to judge, as /reports/breakdown takes it. keyword and
+            Dimension to judge, as /reports/breakdown takes it, but not goal,
+            match_method or transaction (their rows hold only clicks that
+            converted, so no wasted spend). keyword and
             utm_term give negative keywords; c1-c4 and referer placements;
             country, region, city and the device dimensions targeting
             changes; ip IP exclusions; the rest rows to pause or cut back.
@@ -8747,6 +9147,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -9219,6 +9621,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -9773,6 +10177,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10178,9 +10584,29 @@ paths:
         a publisher link credited the click to (its user id and name; a click
         on no publisher link is in no row), `publisher_link` the tracking
         link such a click came on (its `t202id`; clicks credited before
-        1.9.80 stored it are in no row). Names of visitor-authored
-        dimensions (keyword, city, region, isp, browser, platform, device,
-        ip, referer, referer_url, c1-c4, utm_*) are sanitized on the way out.
+        1.9.80 stored it are in no row), `rotator_rule_redirect` the redirect
+        of a matched rule the click was sent to (its rows also carry
+        `rule_id`). `agent` is the AI agent the click
+        came from, `agent_kind` whether it acts for a person (`person`, id 1),
+        crawls (`crawler`, 2) or is `unknown` (3), and `agent_proof` whether
+        only the request says so (`declared`, 1) or its address is one the
+        operator publishes (`verified`, 2); a click from no agent, or recorded
+        before 1.9.82, is in no row of the three. Names of visitor-authored dimensions (keyword, city,
+        region, isp, browser, platform, device, ip, referer, referer_url,
+        c1-c4, utm_*, var:*, transaction) are sanitized on the way out.
+
+        `goal` (the goal, or the source of a conversion no goal recorded),
+        `match_method` and `transaction` split a click by its counted
+        conversions, as Group Overview does: a row's income is its own
+        conversions', and the click, its lead and its cost are counted once,
+        in the row of its latest counted conversion. Clicks that did not
+        convert are in no row. They need `conversions:read` beside
+        `reports:read`.
+
+        `var:<parameter>` is a traffic source's custom variable by its URL
+        parameter, compared exactly, over every source of the account that
+        has it, removed variables included; `available_variables` lists the
+        account's. The id of these dimensions' rows is text.
 
         `goals` adds a goal funnel: each row's `goals` lists, step by step,
         how many of the row's clicks reached the goal (`reached`), how many
@@ -10197,10 +10623,12 @@ paths:
         - name: breakdown
           in: query
           required: true
-          description: Dimension to group by
+          description: Dimension to group by, one of these or `var:<parameter>`
           schema:
-            type: string
-            enum:
+            anyOf:
+            - {type: string, pattern: "^var:.+", example: "var:ad_id"}
+            - type: string
+              enum:
               - campaign
               - aff_network
               - ppc_account
@@ -10230,8 +10658,15 @@ paths:
               - utm_content
               - rotator
               - rotator_rule
+              - rotator_rule_redirect
               - publisher
               - publisher_link
+              - agent
+              - agent_kind
+              - agent_proof
+              - goal
+              - match_method
+              - transaction
         - name: sort
           in: query
           description: Any metric a row carries; anything else is a 422 naming them.
@@ -10293,6 +10728,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10309,7 +10746,13 @@ paths:
                         - type: object
                           properties:
                             id:
-                              type: integer
+                              oneOf:
+                                - type: integer
+                                - type: string
+                              description: >-
+                                The value's id; text for `goal` (`goal:12`,
+                                `source:postback`), `match_method`,
+                                `transaction` and `var:<parameter>`.
                             name:
                               type: string
                               nullable: true
@@ -10317,6 +10760,16 @@ paths:
                             rotator_id:
                               type: integer
                               description: "`rotator_rule` rows only: the rule's rotator."
+                            rule_id:
+                              type: integer
+                              description: "`rotator_rule_redirect` rows only: the redirect's rule."
+                            goal_id:
+                              type: integer
+                              nullable: true
+                              description: "`goal` rows only: the goal, null when no goal recorded the conversions."
+                            source:
+                              type: string
+                              description: "`goal` rows only: what recorded the conversions (`goal`, `postback`, ...)."
                             goals:
                               type: array
                               description: With `goals` only, one entry per step in its order.
@@ -10329,6 +10782,12 @@ paths:
                     type: array
                     items:
                       type: string
+                  available_variables:
+                    type: array
+                    description: The account's custom variables as `breakdown` takes them.
+                    items:
+                      type: string
+                      example: "var:ad_id"
                   truncated:
                     type: boolean
                     description: >-
@@ -10343,6 +10802,20 @@ paths:
                     type: integer
                     description: The rows skipped before this page.
                     example: 0
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   goals:
                     type: array
                     description: With `goals` only, the steps in funnel order.
@@ -10427,6 +10900,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10466,14 +10941,17 @@ paths:
                           type: number
                         total_net:
                           type: number
+                          nullable: true
                         epc:
                           type: number
+                          nullable: true
                         avg_cpc:
                           type: number
                         conv_rate:
                           type: number
                         roi:
                           type: number
+                          nullable: true
                         cpa:
                           type: number
                   interval:
@@ -10497,6 +10975,20 @@ paths:
                     type: integer
                     description: The most buckets one response carries (2000).
                     example: 2000
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -10581,6 +11073,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10792,6 +11286,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -10804,34 +11300,29 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        hour_of_day:
-                          type: integer
-                        total_clicks:
-                          type: integer
-                        total_click_throughs:
-                          type: integer
-                        total_leads:
-                          type: integer
-                        total_income:
-                          type: number
-                        total_cost:
-                          type: number
-                        total_net:
-                          type: number
-                        epc:
-                          type: number
-                        avg_cpc:
-                          type: number
-                        conv_rate:
-                          type: number
-                        roi:
-                          type: number
-                        cpa:
-                          type: number
+                      allOf:
+                        - type: object
+                          properties:
+                            hour_of_day:
+                              type: integer
+                              description: The hour in the account's zone, 0 to 23; every hour has a row.
+                        - $ref: "#/components/schemas/ReportMetrics"
                   timezone:
                     type: string
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -11087,6 +11578,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11406,6 +11899,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -11430,6 +11925,88 @@ paths:
           description: The key lacks `rotators:read` or `reports:read`.
         "404":
           description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /rotators/{id}/rules/{ruleId}/split-test/winner:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Rotators, Reports]
+      summary: Send every visitor of a rule to the destination that won
+      description: >-
+        Sets the winning destination's weight to 100 and the rule's others to 0,
+        once the rule's split test is certain (`send_to_winner.available`).
+        Nothing is removed: the answer lists each weight as it was (`from`),
+        and setting those again brings the weights back; the results count
+        from each change on. When every visitor goes to that winner already,
+        nothing is written and the answer says `changed: false`. The body says what its sender
+        was shown (`send_to_winner` of the GET). The test is worked out again
+        from the clicks as they are now, and a `409` changes nothing and
+        says why in its message and `details.reason`: `split_changed` (the
+        split is not the one shown, compared once more under its lock),
+        `other_winner`, or the `reason_code` the test's `send_to_winner` has
+        now. `?dry_run=1` answers what the weights would become and writes
+        nothing. Stageable (`?staged=1`): the proposal's `preview` is that
+        answer, a request that would be refused now is refused and not
+        recorded, and the proposal is decided again when it is applied. A
+        refusal kept in the proposal's `last_error` is the one a role
+        without campaign data reads. Needs write scope on
+        `rotators`, read scope on `reports`, and a role that may use Setup.
+      operationId: sendRotatorRuleToWinner
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [winner, state]
+              properties:
+                winner: {type: integer, description: "The destination's id (send_to_winner.winner_id)"}
+                time_from:
+                  oneOf: [{type: integer}, {type: string}]
+                  description: The time_from the test was read with, when it was read from a later day
+                state:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The send_to_winner.state the decision was made on
+      responses:
+        "200":
+          description: The weights as they were and as they are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestSent"
+        "403":
+          description: The key lacks a scope, or its role may not use Setup.
+        "404":
+          description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "409":
+          description: Nothing was changed; `details.reason` says why.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum: [split_changed, other_winner, filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings]
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -11476,6 +12053,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -11549,6 +12128,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -16002,6 +16583,13 @@ paths:
                           description: >-
                             The User-Agent that request sent, as the client
                             named itself; null when it sent none.
+                        device_name:
+                          type: string
+                          nullable: true
+                          description: >-
+                            The device an app signed in on
+                            (documentation/api/35-app-sign-in.md); null for any
+                            other key. Absent until the 1.9.82 upgrade has run.
                         ends_at:
                           type: integer
                           nullable: true
@@ -16512,6 +17100,234 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /users/{id}/alert-settings:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: Get the money-loss alert settings
+      description: >-
+        Personal settings' Money-loss alerts: your own with the
+        `access_to_personal_settings` permission, or a user you may manage.
+        An account that never changed them answers the defaults, which are
+        on. `delivers_to` says where the alerts can go: the email address,
+        and whether a Slack webhook is set (never its address).
+      operationId: getAlertSettings
+      responses:
+        "200":
+          description: The alert settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AlertSettingsRead"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Users]
+      summary: Change the money-loss alert settings
+      description: >-
+        Any of the seven settings; the rest keep their values. A body GET
+        answered can be sent back whole: `delivers_to` and `limits` are
+        accepted unchanged and refused changed. Applies from the next hourly
+        run. Stageable.
+      operationId: updateAlertSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertSettings"
+      responses:
+        "200":
+          description: The alert settings as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AlertSettingsRead"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /users/{id}/alerts:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: List the money-loss alerts raised
+      description: >-
+        The alerts the settings card lists, the latest seen first, dismissed
+        ones included, with how each was sent. The same permission as the
+        settings. `GET /dashboard/attention` lists the last 7 days' to every
+        role, with what else needs attention.
+      operationId: listAlerts
+      parameters:
+        - name: days
+          in: query
+          description: Alerts whose problem was last seen in this many days.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 90
+            default: 30
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 20
+      responses:
+        "200":
+          description: The alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, days, limit, truncated]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RaisedAlert"
+                  days:
+                    type: integer
+                  limit:
+                    type: integer
+                  truncated:
+                    type: boolean
+                    description: There are more alerts in these days than limit.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ─── What needs attention ────────────────────────────────────────────
+  /dashboard/attention:
+    get:
+      tags: [Attention]
+      summary: What needs attention
+      description: >-
+        Your own account's alerts and problems in one list, what is still
+        going on first: the money-loss alerts of the last 7 days and the
+        notices Home shows, in the same words, and the campaigns `GET
+        /reports/waste` is sure lose money over the last 7 days. A signal
+        your role (or key) may not see is left out and named in `signals`,
+        as is one that could not be read or judged, so an empty `data` means
+        nothing needs attention only when `complete` is true. Answers an
+        error only when no signal at all could be read. See
+        documentation/api/34-attention.md.
+      operationId: getAttention
+      parameters:
+        - name: include_dismissed
+          in: query
+          description: List what was dismissed too, each marked `dismissed` (default 0).
+          schema:
+            type: string
+            enum: ["0", "1"]
+      responses:
+        "200":
+          description: The list, and what was read for it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, signals, complete, alert_days, losing_days, dismissed_for_days]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AttentionItem"
+                  signals:
+                    type: object
+                    description: >-
+                      One entry per signal: alerts, postbacks_unsent,
+                      postback_token, google_feed, losing_campaigns.
+                    additionalProperties:
+                      $ref: "#/components/schemas/AttentionSignal"
+                  complete:
+                    type: boolean
+                    description: Every signal you may see was read and judged.
+                  alert_days:
+                    type: integer
+                  losing_days:
+                    type: integer
+                  dismissed_for_days:
+                    type: integer
+                    description: How long a dismissed problem other than an alert stays hidden.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /dashboard/attention/{item}/dismiss:
+    parameters:
+      - $ref: "#/components/parameters/attentionItem"
+    post:
+      tags: [Attention]
+      summary: Dismiss an item
+      description: >-
+        Hides the item from this list and from Home, for the whole account.
+        An alert stays hidden, with the campaign's earlier alerts of the same
+        kind; its next incident is shown. Any other item is hidden for 7 days
+        or until it is a new incident, then shown again if it is still there.
+        Nothing about the problem itself changes. Takes no body.
+      operationId: dismissAttentionItem
+      responses:
+        "200":
+          description: The item, dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AttentionItem"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /dashboard/attention/{item}/restore:
+    parameters:
+      - $ref: "#/components/parameters/attentionItem"
+    post:
+      tags: [Attention]
+      summary: Show a dismissed item again
+      description: >-
+        Undoes a dismissal, here and on Home; an alert comes back with the
+        campaign's other dismissed alerts of the same kind. An item that was
+        not dismissed is answered as it is. Takes no body.
+      operationId: restoreAttentionItem
+      responses:
+        "200":
+          description: The item, no longer dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AttentionItem"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   # ─── AI agent limits ─────────────────────────────────────────────────
   /agent-guard:
     get:
@@ -16751,7 +17567,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [staged, applying, applied, discarded]
+            enum: [staged, applying, applied, discarded, apply_interrupted]
         - name: all
           in: query
           schema:
@@ -16777,6 +17593,40 @@ paths:
         "404":
           description: Not found
 
+  /staged-changes/{changeId}/review:
+    parameters:
+      - $ref: "#/components/parameters/changeId"
+    get:
+      tags: [StagedChanges]
+      summary: Get a staged change in words, against its record now
+      description: |
+        What Account › Proposed changes shows: who proposed the change, the
+        record's name, and each field it changes with the value now and the
+        value as it would be stored. `note` says what else the write does, and
+        `refused` why it would be refused as things stand. Own changes, or any as admin. Requires
+        `staged-changes:read` and the read scope of the change's area.
+
+        `shown` is a digest of the change and of the record as read here.
+        Send it with the apply, and the apply is refused when either has
+        moved on since. It is null once the change is decided or expired:
+        the record is not compared then. Names and values are the words of
+        whoever wrote them.
+      operationId: reviewStagedChange
+      responses:
+        "200":
+          description: The change, who proposed it, and what it would do
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StagedChangeReview"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /staged-changes/{changeId}/apply:
     parameters:
       - $ref: "#/components/parameters/changeId"
@@ -16791,13 +17641,32 @@ paths:
         a change whose area cannot be told requires `write` for every area.
         The staged→applied transition is atomic; a concurrent second apply
         gets 409. A failed apply returns the change to staged with the
-        error recorded.
+        error recorded. With `shown`, from GET /staged-changes/{changeId}/review,
+        the apply is refused with 409 and `details.reason`
+        `changed_since_shown` when the change or its record is no longer
+        what that review showed; the change stays staged.
       operationId: applyStagedChange
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                shown:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The `shown` of the review this approval is of
       responses:
         "200":
           description: The applied change and the write's result
         "409":
-          description: Not staged, expired, or applied concurrently
+          description: >-
+            Not staged, expired, applied concurrently, or (with `shown`)
+            changed since it was shown
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /staged-changes/{changeId}/discard:
     parameters:
@@ -18361,6 +19230,116 @@ paths:
             The key could not be written; nothing was connected, and the
             approval is spent
 
+  /connect/app:
+    get:
+      tags:
+      - System
+      summary: Whether this install signs apps in
+      description: >-
+        Unauthenticated. An app on a person's computer asks it for the page to
+        open in their browser. See documentation/api/35-app-sign-in.md.
+      operationId: appSignInDiscovery
+      security: []
+      responses:
+        '200':
+          description: The install signs apps in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      app_sign_in:
+                        type: integer
+                        example: 1
+                      approval_path:
+                        type: string
+                        description: The approval page, relative to the install's address
+                        example: 202-account/connect-app.php
+
+  /connect/app/token:
+    post:
+      tags:
+      - System
+      summary: Exchange an app's approval for its device's API key
+      description: >-
+        Called by the app, with no API key: the one-time code the approval page
+        sent to its loopback address, the verifier whose S256 challenge went
+        with the person (RFC 7636), and that same redirect_uri. A code works
+        once and for two minutes, and ends with the session that approved it
+        (a new password, or the user switched off). The answer is a new API key
+        of the user who approved, with the access they chose. Codes of
+        /connect/token are not accepted here, nor these there. `?dry_run` and
+        `?staged` are refused. See documentation/api/35-app-sign-in.md.
+      operationId: appSignInToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, code_verifier, redirect_uri]
+              properties:
+                code:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
+                code_verifier:
+                  type: string
+                  pattern: '^[A-Za-z0-9._~-]{43,128}$'
+                redirect_uri:
+                  type: string
+                  description: The one the approval page was opened with
+                  example: http://127.0.0.1:49152/callback
+      responses:
+        '200':
+          description: The device's key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      api_key:
+                        type: string
+                        description: Shown this once
+                      access:
+                        type: string
+                        enum: [read, full]
+                        description: The access the person chose on the approval page
+                      scope:
+                        type: string
+                        enum: [read, '*']
+                      device_name:
+                        type: string
+                        description: The device as the install lists it, hidden characters written out
+                      user:
+                        type: object
+                        properties:
+                          user_id:
+                            type: integer
+                          user_name:
+                            type: string
+                      version:
+                        type: string
+        '400':
+          description: >-
+            `code` says which. `invalid_request`, a field is missing or malformed
+            and the code is still good; `invalid_grant`, the code was used, expired
+            or never given, does not belong to this verifier or redirect_uri, or
+            the user can no longer give it.
+        '409':
+          description: The database upgrade that adds what a device's key is stored with has not run; the code is still good
+        '422':
+          description: An unknown field, ?dry_run or ?staged
+        '429':
+          description: Too many failed exchanges from this address; wait Retry-After seconds
+
   /connect/revoke:
     post:
       tags:
@@ -18787,6 +19766,8 @@ paths:
       - $ref: '#/components/parameters/filterIp'
       - $ref: '#/components/parameters/filterReferer'
       - $ref: '#/components/parameters/filterPublisherId'
+      - $ref: '#/components/parameters/filterAgentId'
+      - $ref: '#/components/parameters/filterAgentKind'
       - $ref: '#/components/parameters/filterClickId'
       responses:
         '200':
@@ -18800,8 +19781,32 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      allOf:
+                      - type: object
+                        properties:
+                          day_of_week:
+                            type: integer
+                            description: The weekday in the account's zone, 0 (Monday) to 6 (Sunday); every day has a row.
+                          day_name:
+                            type: string
+                            example: Monday
+                      - $ref: '#/components/schemas/ReportMetrics'
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, which no figure in `currency`
+                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      it is in `currency`.
+                    items:
+                      $ref: '#/components/schemas/OtherCurrencyRevenue'
+                  spend_ledger:
+                    $ref: '#/components/schemas/SpendLedgerNote'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -20112,6 +21117,80 @@ paths:
                 properties:
                   data: {$ref: '#/components/schemas/LtvRevenueReviewData'}
         '404': {description: No accepted batch in this account}
+  /ltv/revenue/missing-references:
+    get:
+      tags: [LTV]
+      operationId: ltvMissingReferences
+      summary: List revenue events recorded without a transaction or payment ID
+      description: >-
+        Requires ltv:read and campaign data. A payment, refund or chargeback with no transaction_id, and a refund,
+        chargeback or negative adjustment with no external_ref (the payment it came from). Events of zero are left
+        out. An event is listed whether or not the customer's totals agree with the ledger.
+      parameters:
+        - {in: query, name: after, schema: {type: integer, minimum: 0}, description: Last event ID on the previous page}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {in: query, name: customer_id, schema: {type: integer, minimum: 1}}
+        - {in: query, name: source, schema: {type: string, enum: [conversion, subscription, api, import]}}
+      responses:
+        '200':
+          description: Follow data.next_after until null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvMissingReferences'}
+        '404': {description: Unknown customer}
+        '422': {description: Unknown or malformed filter}
+  /ltv/revenue/{id}/references:
+    get:
+      tags: [LTV]
+      operationId: ltvRevenueReferences
+      summary: One revenue event's references and the repairs made to it
+      description: Requires ltv:read and campaign data. The event's values are what a repair must state.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: integer, minimum: 1}, description: Revenue event ID}
+      responses:
+        '200':
+          description: The event and its repairs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvRevenueReferences'}
+        '404': {description: No such event on this account}
+    post:
+      tags: [LTV]
+      operationId: ltvFillRevenueReferences
+      summary: Fill a revenue event's empty transaction_id or external_ref
+      description: >-
+        Requires ltv:write and campaign data. The body states the event as it was read. The reference is written only
+        when every value is the event's own and the reference is empty. Amounts, counts, totals, MRR, attribution and
+        outbound webhooks are untouched. Sending it again answers unchanged and writes nothing. Cannot be staged.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: integer, minimum: 1}, description: Revenue event ID}
+        - {in: query, name: dry_run, schema: {type: string, enum: ['0', '1']}, description: 1 runs every check and writes nothing}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LtvReferenceRepair'}
+      responses:
+        '200':
+          description: What was filled, or would be
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvReferenceRepairResult'}
+        '404': {description: No such event on this account}
+        '409':
+          description: >-
+            The event is not the one described, already has another reference, takes its ID from a conversion, or the
+            reference names another event. Nothing was written.
+        '422': {description: A missing or malformed value}
   /ltv/customers/{id}/engagement:
     get:
       tags:
@@ -23372,6 +24451,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -23413,6 +24494,80 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /landing-pages/{id}/split-test/winner:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Landing Pages, Reports]
+      summary: Show every visitor of a landing page the variant that won
+      description: >-
+        Sets the winning variant's weight to 100 and the page's others to 0,
+        once the page's split test is certain (`send_to_winner.available`).
+        Nothing is removed: the answer lists each weight as it was (`from`),
+        and setting those again brings the weights back; the results count
+        from each change on. When every visitor goes to that winner already,
+        nothing is written and the answer says `changed: false`. The body says what its sender
+        was shown (`send_to_winner` of the GET). The test is worked out again
+        from the clicks as they are now, and a `409` changes nothing and
+        says why in its message and `details.reason`: `split_changed` (the
+        split is not the one shown, compared once more under its lock),
+        `other_winner`, or the `reason_code` the test's `send_to_winner` has
+        now. `?dry_run=1` answers what the weights would become and writes
+        nothing. Stageable (`?staged=1`): the proposal's `preview` is that
+        answer, a request that would be refused now is refused and not
+        recorded, and the proposal is decided again when it is applied. A
+        refusal kept in the proposal's `last_error` is the one a role
+        without campaign data reads. Needs write scope on
+        `landing_pages`, read scope on `reports`, and a role that may use Setup.
+      operationId: sendLandingPageToWinner
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [winner, state]
+              properties:
+                winner: {type: string, description: "The variant's name (send_to_winner.winner)"}
+                state:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The send_to_winner.state the decision was made on
+      responses:
+        "200":
+          description: The weights as they were and as they are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestSent"
+        "403":
+          description: The key lacks a scope, or its role may not use Setup.
+        "404":
+          description: The account has no such landing page, or the page has no split test.
+        "409":
+          description: Nothing was changed; `details.reason` says why.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum: [split_changed, other_winner, filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings]
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/test-plan:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -23450,6 +24605,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -23535,6 +24692,8 @@ paths:
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
         - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterAgentId"
+        - $ref: "#/components/parameters/filterAgentKind"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -23620,6 +24779,168 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /setup/tracking-check:
+    get:
+      tags: [Setup]
+      summary: Whether tracking works, from the account's own records
+      description: |
+        Help's "Is my tracking working?". One read of the account's latest
+        click, postback or pixel, and conversion (30 days back), the cron job,
+        the conversions waiting to be sent to traffic sources, the tracking
+        domain, and the last tracking check. Nothing is requested or written.
+
+        `status` is `broken` when the last check failed, `attention` when
+        something is late, refused or needs a change, `working` when a check
+        passed or both a click and a conversion arrived, and `not_checked`
+        otherwise. A check counts for 30 days and for the tracking domain it
+        was run on; after that its entry in `checks` is `waiting`.
+
+        Takes no parameters. Needs `access_to_setup_section` and
+        `setup:read`, `clicks:read` and `conversions:read`.
+      operationId: getTrackingHealth
+      responses:
+        "200":
+          description: What the records say
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TrackingHealth"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Setup]
+      summary: Record a test click and conversion and read them back
+      description: |
+        Prosper202 clicks a test tracking link on the account's tracking
+        domain, reads the SubID from the redirect, calls its own postback URL
+        with that SubID and the account's postback credentials, then looks for
+        the click and the conversion in the database. A check that fails is an
+        answer (200, `status: failed`, `failed_step`), not a failed request.
+
+        The records belong to a reserved test account, so no report, export,
+        attribution model, destination or webhook has them, and nothing is
+        sent to an ad platform or a network. The test offer is under
+        `.invalid` and is never opened. When the tracking domain is not set,
+        is a private address or does not answer this server, the server asks
+        itself directly: `reached_by` is then `this_server` and
+        `domain_problem` says why.
+
+        `evidence` is this install's own unsigned statement of what it wrote.
+
+        With `url`, the conversion is reported through the postback or pixel
+        URL the operator gave a network, as that network would: its macros
+        are replaced with the test's values, its fixed values and token are
+        sent as pasted, and a first step, `url`, fails when no conversion
+        could name its click: no SubID the network can fill in and, on a
+        postback, no ad click id sent back. It also fails when the URL has
+        another path on the host Setup's own URLs name, or takes a sale back
+        (`status=reversed`). An amount that does not arrive as
+        a plain number is refused, so it fails at `postback`. A URL that names
+        a saved postback (`p202_postback`) is held to that one's mode and
+        token. The URL's own host is never requested; the call goes
+        to this install, and `url.notes` says when the two differ. This check
+        is not stored as the account's latest one (`check_id` is null).
+
+        Send an empty object to test the install itself. Not stageable and no dry run. Needs
+        `access_to_setup_section` and `setup:write`, and `aff-networks:write`,
+        `campaigns:write`, `trackers:write`, `clicks:write` and
+        `conversions:write` for the kinds of record it makes; the AI agent
+        limits are asked for each. An account may run 6 checks a minute, and
+        an install runs one at a time.
+
+        A check changes no setup. It uses the postback token or signing secret
+        the account has, and makes one only when the account never had any. One
+        that is stored and cannot be read fails the `postback` step and is left
+        as it is.
+      operationId: runTrackingCheck
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  maxLength: 2000
+                  description: >-
+                    A gpb.php, gpx.php or upx.php URL from Setup > Postback / Pixel, or its image or iframe tag,
+                    with the network's macros in it.
+      responses:
+        "200":
+          description: What the check found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TrackingCheck"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Another tracking check is running on this install, so nothing was recorded (ask again in a minute); or this account's id is above those with a test account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: The account has run its 6 checks for this minute; nothing was recorded. `Retry-After` says when to ask again.
+          headers:
+            Retry-After:
+              description: Seconds until another check may run
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /setup/progress:
+    get:
+      tags: [Setup]
+      summary: How far the account is from its first conversion
+      description: |
+        Home's "Get started". Five steps, read from the account's own
+        records: a traffic source account, a campaign, a tracking link, a
+        first click and a conversion. A source or a category that was removed
+        does not count, nor does the record under it. A tracking link counts
+        while the campaign, landing page, redirector and traffic source
+        account it names are not removed, and `url` prefers a link of the
+        campaign the `campaign` step names.
+
+        A test conversion through the network's URL
+        (`POST /setup/tracking-check` with `url`) does the last step, and
+        `from` says so; the same check without `url` does not. A refund, or a
+        goal that pays nothing, is no conversion. `complete` is every step done. `activated` is
+        stricter: the account has a conversion of its own, and
+        `activated_at` is when the first one happened. Nothing is written.
+
+        Takes no parameters. Needs `access_to_setup_section` and
+        `setup:read`, `ppc-accounts:read`, `campaigns:read`, `trackers:read`,
+        `clicks:read` and `conversions:read`.
+      operationId: getSetupProgress
+      responses:
+        "200":
+          description: The steps, and the next one
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SetupProgress"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/check:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -23702,6 +25023,89 @@ paths:
                           limit: {type: integer}
                           window_seconds: {type: integer}
                           per: {type: string, enum: [api_key]}
+
+  /setup/templates:
+    get:
+      tags: [Setup]
+      summary: List the ad platforms and networks a campaign setup can start from
+      description: |
+        Each ad platform's tokens for the tracking link, and each network's
+        click id parameter and postback macros with the account's own postback
+        URL built from them, as Setup > Start from a Template shows them.
+        `POST /campaigns/setup` takes them by `key`.
+
+        The postback token is in the URLs only for a key with
+        `conversions:write`, as in `GET /conversions/postback-code`;
+        `postback_urls_incomplete` says why it is left out. No template sets a
+        cost.
+
+        Role permission `access_to_setup_section`; scope `setup:read`. Takes no
+        query parameters. Advertised as `features.setup_templates`.
+      operationId: listSetupTemplates
+      responses:
+        "200":
+          description: The templates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      sources:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: {type: string, example: taboola}
+                            name: {type: string}
+                            click_id: {type: string, description: The parameter the platform's click id arrives in}
+                            variables:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  name: {type: string}
+                                  parameter: {type: string}
+                                  placeholder: {type: string}
+                            notes: {type: array, items: {type: string}}
+                            docs: {type: string, description: The page the values were read on}
+                            docs_date: {type: string, nullable: true, description: That page's own date; null when it shows none}
+                      networks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: {type: string, example: clickbank}
+                            name: {type: string}
+                            click_id_parameter:
+                              type: string
+                              nullable: true
+                              description: The offer URL's parameter for `[[subid]]`; null when the network's page does not name it
+                            subid: {type: string}
+                            payout: {type: string}
+                            transaction_id: {type: string}
+                            notes: {type: array, items: {type: string}}
+                            docs: {type: string}
+                            docs_date: {type: string, nullable: true}
+                            postback_url: {type: string}
+                      postback_urls_incomplete:
+                        type: string
+                        nullable: true
+                        description: Why the URLs have no token; null when they are whole
+                      postback_auth_mode:
+                        type: string
+                        enum: ["off", token, signed]
+                      postback_auth_recovered:
+                        type: string
+                        nullable: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /conversions/postback-code:
     get:
@@ -24875,6 +26279,15 @@ components:
       schema:
         type: string
         enum: ["1", "true", "yes", "0", "false", "no"]
+    attentionItem:
+      name: item
+      in: path
+      required: true
+      description: The item's id, from GET /dashboard/attention.
+      schema:
+        type: string
+        example: alert-12
+
     resourceId:
       name: id
       in: path
@@ -25213,6 +26626,27 @@ components:
       schema:
         type: string
         pattern: '^(0|([1-9][0-9]*|none)(,([1-9][0-9]*|none))*)$'
+    filterAgentId:
+      name: agent_id
+      in: query
+      description: >-
+        Clicks from this AI agent (the `id` of a `breakdown=agent` row), or
+        `none` for the clicks from no AI agent. Several separated by commas
+        (`10,13`) select the clicks any of them selects, at most 100; 0 or
+        absent is no filter and stands alone.
+      schema:
+        type: string
+        pattern: '^(0|([1-9][0-9]*|none)(,([1-9][0-9]*|none))*)$'
+    filterAgentKind:
+      name: agent_kind
+      in: query
+      description: >-
+        Clicks from AI agents of this kind: `person` (it acts for a person),
+        `crawler` or `unknown`. Several separated by commas
+        (`person,unknown`) select the clicks any of them selects.
+      schema:
+        type: string
+        pattern: '^(person|crawler|unknown)(,(person|crawler|unknown))*$'
     filterClickId:
       name: click_id
       in: query
@@ -25535,6 +26969,86 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    CampaignSetupTemplate:
+      type: object
+      nullable: true
+      description: What the setup's template did; null when the request named none
+      properties:
+        source: {type: string, nullable: true}
+        network: {type: string, nullable: true}
+        missing_variables:
+          type: array
+          description: The template's tokens that a traffic source the account had already does not have
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              parameter: {type: string}
+              placeholder: {type: string}
+        warnings: {type: array, items: {type: string}}
+
+    CampaignSetupPostback:
+      type: object
+      nullable: true
+      description: The postback URL to give the template's network; null when the request named no network
+      properties:
+        url: {type: string, nullable: true}
+        incomplete:
+          type: string
+          nullable: true
+          description: Why the URL has no token (a preview, a proposal applied later, a key without conversions:write) or could not be read; null when it is whole
+        auth_mode:
+          type: string
+          nullable: true
+          enum: ["off", token, signed]
+        recovered: {type: string, nullable: true}
+        notes: {type: array, items: {type: string}}
+
+    HostSurveyValues:
+      type: object
+      description: Each value is from a closed list; unknown where the server cannot tell
+      required: [panel, container, php, database]
+      properties:
+        panel:
+          type: string
+          enum: [none, cpanel, plesk, directadmin, cyberpanel, hestia, aapanel, cloudpanel, cwp, ispconfig, webmin, runcloud, other, unknown]
+        container:
+          type: string
+          enum: ["yes", "no", unknown]
+          description: Whether it runs in a container, such as Docker
+        php:
+          type: string
+          enum: ["8.3", "8.4", "8.5", other]
+        database:
+          type: string
+          enum: [mysql-8.0, mysql-8.4, mysql-9, mysql-other, mariadb-10.6, mariadb-10.11, mariadb-11.4, mariadb-11.8, mariadb-other, unknown]
+    HostSurveyAnswer:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            answer:
+              type: string
+              nullable: true
+              enum: ["yes", "no", null]
+              description: null is not answered, which sends nothing
+            answered_at:
+              type: integer
+              nullable: true
+            sent_at:
+              type: integer
+              nullable: true
+              description: When the values were sent; an install sends them once
+            tries:
+              type: integer
+              description: Daily tries since the answer, 14 at most
+            agreed_values:
+              nullable: true
+              allOf:
+                - $ref: "#/components/schemas/HostSurveyValues"
+            values:
+              $ref: "#/components/schemas/HostSurveyValues"
     FatigueLearning:
       type: object
       description: >-
@@ -26047,7 +27561,10 @@ components:
             conversions_expected once the rest are in, cpa and roas on
             those, and chance_if_on_target (how often a row exactly on
             target looks as far off; null for a return with no order value
-            to read). A pacing check: the pacing figures.
+            to read). rows_in_other_currencies, when there are any, counts
+            the rows a return target could not judge because part of what
+            they earned is in another currency. A pacing check: the pacing
+            figures.
         result_unreadable: {type: boolean, description: Present in the recorded list}
 
     SkillSettings:
@@ -26162,7 +27679,7 @@ components:
         roi_seen:
           type: number
           nullable: true
-          description: Percent
+          description: Percent. Null, as roi_expected is, for a row that earned in another currency too
         roi_expected:
           type: number
           nullable: true
@@ -28086,6 +29603,133 @@ components:
             traffic_source_account:
               type: string
               nullable: true
+    TrackingHealth:
+      type: object
+      properties:
+        status: {type: string, enum: [broken, attention, working, not_checked]}
+        summary: {type: string, description: "One sentence: the first problem, or that tracking works."}
+        checked_at: {type: integer, description: "When this was read (unix seconds)."}
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, enum: [click, postback, conversion, cron, queue, domain, test]}
+              status: {type: string, enum: [ok, waiting, warning, failed]}
+              message: {type: string}
+              at: {type: integer, nullable: true, description: "When the record behind it is from (unix seconds)."}
+              click_id: {type: integer, nullable: true, description: "On click."}
+              endpoint: {type: string, nullable: true, description: "On postback: the URL that was called."}
+              outcome: {type: string, nullable: true, description: "On postback: the inbound log's outcome."}
+              conversion_id: {type: integer, nullable: true, description: "On conversion."}
+              overdue: {type: integer, description: "On queue: postbacks to traffic sources past due."}
+              domain: {type: string, nullable: true, description: "On domain."}
+              base_url: {type: string, description: "On domain: what tracking links start with."}
+              https: {type: boolean, description: "On domain."}
+        last_check:
+          allOf:
+            - $ref: "#/components/schemas/TrackingCheck"
+          nullable: true
+
+    TrackingCheck:
+      type: object
+      properties:
+        check_id: {type: integer, nullable: true, description: "Null when `url` was tested."}
+        status: {type: string, enum: [passed, failed]}
+        failed_step: {type: string, nullable: true, enum: [url, click, click_recorded, postback, conversion, null]}
+        started_at: {type: integer}
+        finished_at: {type: integer}
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, enum: [url, click, click_recorded, postback, conversion]}
+              status: {type: string, enum: [passed, failed, skipped]}
+              message: {type: string}
+        domain: {type: string, description: "The account's tracking domain; empty when none is saved."}
+        reached_by: {type: string, nullable: true, enum: [tracking_domain, this_server, null], description: "Null when nothing was requested."}
+        domain_problem: {type: string, nullable: true, description: "Why this server could not use its tracking domain."}
+        evidence:
+          type: object
+          properties:
+            format: {type: string, enum: [p202-tracking-check/1]}
+            signed: {type: boolean, enum: [false]}
+            test_data: {type: boolean, enum: [true]}
+            install_id: {type: string}
+            version: {type: string}
+            user_id: {type: integer}
+            test_account_id: {type: integer, description: "The reserved account the records belong to."}
+            click_id: {type: integer, nullable: true}
+            transaction_id: {type: string, nullable: true, description: "Null when the tested URL sends none."}
+            postback_auth_mode: {type: string, nullable: true, enum: ["off", token, signed, null]}
+            postback_presented: {type: string, nullable: true}
+            postback_log_id: {type: integer, nullable: true}
+            conversion_id: {type: integer, nullable: true}
+            conversion_amount: {type: number, nullable: true}
+            conversion_currency: {type: string, nullable: true, description: "The currency the ledger recorded; null when the row has none."}
+            conversion_recorded_at: {type: integer, nullable: true}
+            cron_last_run_at: {type: integer, nullable: true}
+        url:
+          type: object
+          description: Only when `url` was tested.
+          properties:
+            endpoint: {type: string, enum: [gpb, gpx, upx]}
+            host: {type: string, description: "The URL's own host, which was not requested."}
+            notes:
+              type: array
+              items: {type: string}
+              description: "What works and may still not be what was meant: no transaction id, a fixed amount, a value taken for a macro, another host."
+            not_sent:
+              type: array
+              items: {type: string}
+              description: The URL's parameters the test left out.
+            received:
+              type: object
+              nullable: true
+              description: "What the postback log holds for the test; null when nothing reached it."
+              properties:
+                outcome: {type: string}
+                http_status: {type: integer}
+                reason: {type: string, nullable: true}
+                credential: {type: string, description: "The kind of credential the URL carried."}
+
+    SetupProgress:
+      type: object
+      properties:
+        complete: {type: boolean, description: "Every step is done; a test conversion is enough for the last."}
+        activated: {type: boolean, description: "The account has recorded a conversion of its own."}
+        activated_at: {type: integer, nullable: true}
+        done: {type: integer}
+        total: {type: integer}
+        next: {type: string, nullable: true, enum: [traffic_source, campaign, link, click, conversion, null], description: "The first step left."}
+        steps:
+          type: array
+          description: The five steps in order. Each names the account's first record of its kind.
+          items:
+            type: object
+            properties:
+              id: {type: string, enum: [traffic_source, campaign, link, click, conversion]}
+              done: {type: boolean}
+              at: {type: integer, nullable: true, description: "When the first click or conversion happened; null for the other steps."}
+              page: {type: string, description: "The page that does the step, from the install's directory."}
+              name: {type: string, nullable: true, description: "traffic_source and campaign only."}
+              ppc_account_id: {type: integer, nullable: true}
+              aff_campaign_id: {type: integer, nullable: true}
+              tracker_id: {type: integer, nullable: true}
+              url: {type: string, nullable: true, description: "link only: the link to put in the ad."}
+              click_id: {type: integer, nullable: true}
+              conversion_id: {type: integer, nullable: true}
+              from: {type: string, nullable: true, enum: [real, test, null], description: "conversion only: whose conversion did the step."}
+        settings:
+          type: object
+          description: What is set without being asked for.
+          properties:
+            base_url: {type: string, description: "What the account's links start with."}
+            tracking_domain_saved: {type: boolean}
+            https: {type: boolean}
+            timezone: {type: string, nullable: true}
+
     LandingPageCheck:
       type: object
       properties:
@@ -28297,6 +29941,114 @@ components:
           $ref: "#/components/schemas/Pagination"
 
     # ── Click filter ───────────────────────────────────────────────────
+
+    StagedChangeReview:
+      type: object
+      required: [change, proposed_by, decided_by, review, shown]
+      properties:
+        change:
+          type: object
+          description: The staged change, as GET /staged-changes/{changeId} answers it
+        proposed_by:
+          type: object
+          properties:
+            user_id: {type: integer}
+            user_name: {type: string, nullable: true}
+            by:
+              type: string
+              enum: [api_key, ai_connection, removed_key, session]
+              description: What sent it; `removed_key` is a key that no longer exists
+            key_label: {type: string, nullable: true}
+            key:
+              type: string
+              nullable: true
+              description: The key's first characters and a mask, never the key
+        decided_by:
+          type: object
+          nullable: true
+          properties:
+            user_id: {type: integer}
+            user_name: {type: string, nullable: true}
+        review:
+          type: object
+          properties:
+            action: {type: string, example: Change}
+            noun: {type: string, example: campaign}
+            record_name: {type: string, nullable: true}
+            record_state:
+              type: string
+              enum: [read, new, gone, unavailable, closed]
+              description: >-
+                `new` is a record that does not exist yet, `gone` one that no
+                longer does, `unavailable` one that could not be read, and
+                `closed` a decided or expired change, whose record is not
+                compared
+            note:
+              type: string
+              nullable: true
+              description: Why the record could not be read, what the write does beyond the values shown, or why a delete would be refused
+            refused:
+              type: string
+              nullable: true
+              description: Why a create or an update would be refused as things stand; null when no reason is known
+            about:
+              type: array
+              description: The other records the write's path names, such as the redirector a rule is of or the role a user is given
+              items:
+                type: object
+                properties:
+                  field: {type: string}
+                  label: {type: string}
+                  value: {type: string}
+            changes:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: {type: string}
+                  label: {type: string}
+                  old: {type: string, nullable: true}
+                  new:
+                    type: string
+                    nullable: true
+                    description: The value as it would be stored
+                  requested:
+                    type: string
+                    nullable: true
+                    description: The value the change sends, when it would be stored as another; null when it is stored as sent
+                  sent:
+                    type: boolean
+                    description: False for a field the write sets without being sent it
+                  old_known:
+                    type: boolean
+                    description: False when the record's answer does not carry the field, so `old` says nothing
+                  same: {type: boolean}
+            removed:
+              type: array
+              description: What a delete takes from the record itself
+              items:
+                type: object
+                properties:
+                  field: {type: string}
+                  label: {type: string}
+                  value: {type: string, nullable: true}
+            also:
+              type: array
+              description: Other records the write touches
+              items:
+                type: object
+                properties:
+                  what: {type: string}
+                  count:
+                    type: integer
+                    nullable: true
+                    description: Null when the delete says what it does to these records and not how many there are
+                  effect: {type: string}
+                  names: {type: array, items: {type: string}}
+        shown:
+          type: string
+          nullable: true
+          description: Sent back with the apply, refuses it when the change or its record moved on
 
     AgentGuardPolicy:
       type: object
@@ -28625,6 +30377,178 @@ components:
           type: string
           nullable: true
 
+    AlertSettings:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Raise alerts at all (default on).
+        notify_slack:
+          type: boolean
+        notify_email:
+          type: boolean
+        notify_webhook:
+          type: boolean
+        gap_multiple:
+          type: integer
+          minimum: 2
+          maximum: 20
+          description: How many times a campaign's usual gap without a conversion is an alert (default 5).
+        min_conversions:
+          type: integer
+          minimum: 3
+          maximum: 1000
+          description: Different hours with a conversion in the last 7 days that make a campaign steady (default 10).
+        daily_cost_cap:
+          type: number
+          minimum: 0
+          maximum: 9999999.99
+          description: A day's cost with no conversion that is an alert, in the account's currency; 0 is no cap (the default).
+
+    AlertSettingsRead:
+      allOf:
+        - $ref: "#/components/schemas/AlertSettings"
+        - type: object
+          properties:
+            delivers_to:
+              type: object
+              properties:
+                email:
+                  type: string
+                  nullable: true
+                  description: The account's address; null when it has none that mail can be sent to.
+                slack:
+                  type: boolean
+                  description: Whether an incoming webhook is set.
+            limits:
+              type: object
+              description: Each number's min and max, and the defaults.
+
+    RaisedAlert:
+      type: object
+      properties:
+        alert_id:
+          type: integer
+        kind:
+          type: string
+          description: conversions_stopped, spend_without_conversions, postback_refusals_spiked, click_ids_missing, or one a later version adds.
+        title:
+          type: string
+        message:
+          type: string
+        campaign_id:
+          type: integer
+          nullable: true
+          description: null for an alert about the account.
+        active:
+          type: boolean
+          description: Whether the last hourly run still found the problem.
+        first_seen_at:
+          type: integer
+        last_seen_at:
+          type: integer
+        page:
+          type: string
+          nullable: true
+          description: The page that shows the problem, from the install's root.
+        page_label:
+          type: string
+          nullable: true
+        delivery:
+          type: string
+          enum: [not_tried, sent, failed, nowhere, unknown]
+          description: Whether a channel took it, every one tried failed, or the account has nowhere to send it.
+        sent_by:
+          type: array
+          items:
+            type: string
+        attempts:
+          type: integer
+        delivery_note:
+          type: string
+          description: Why each channel that did not take it did not.
+        actions:
+          type: array
+          items:
+            type: object
+        dismissed:
+          type: boolean
+        dismissed_at:
+          type: integer
+          nullable: true
+
+    AttentionItem:
+      type: object
+      properties:
+        id:
+          type: string
+          description: What to dismiss or restore it by (alert-12, losing_campaign-7). It names this incident, so read it from the list.
+        signal:
+          type: string
+          enum: [alerts, postbacks_unsent, postback_token, google_feed, losing_campaigns]
+        kind:
+          type: string
+          description: An alert's kind (as GET /users/{id}/alerts), postbacks_unsent, postback_token_off, postback_token_switched, google_feed or losing_campaign.
+        title:
+          type: string
+        message:
+          type: string
+        active:
+          type: boolean
+          description: false for an alert whose problem has ended.
+        campaign_id:
+          type: integer
+          nullable: true
+        first_seen_at:
+          type: integer
+          nullable: true
+        last_seen_at:
+          type: integer
+          nullable: true
+        page:
+          type: string
+          description: The page that shows it, from the install's root.
+        page_label:
+          type: string
+        actions:
+          type: array
+          items:
+            type: object
+        figures:
+          type: object
+          nullable: true
+          description: "A losing campaign's: total_cost, total_income, total_leads, overspend, sure (percent), currency and days. null for the rest."
+        dismissed:
+          type: boolean
+        dismissed_at:
+          type: integer
+          nullable: true
+        dismissed_until:
+          type: integer
+          nullable: true
+          description: When it is shown again if it is still there; null for an alert, which stays dismissed.
+
+    AttentionSignal:
+      type: object
+      required: [status, items, truncated, reason]
+      properties:
+        status:
+          type: string
+          enum: [read, failed, not_judged, not_permitted]
+          description: >-
+            read; failed (the server's error log says why); not_judged (the
+            campaigns' revenue cannot say what a conversion is worth); or
+            not_permitted (your role or key may not see it).
+        items:
+          type: integer
+          description: How many of it are listed.
+        truncated:
+          type: boolean
+          description: There are more than the 10 listed.
+        reason:
+          type: string
+          nullable: true
+
     ClickFilterSettings:
       type: object
       properties:
@@ -28751,6 +30675,32 @@ components:
           type: integer
           nullable: true
           description: The list entry of a `filter_list` click; null otherwise.
+        agent_id:
+          type: integer
+          nullable: true
+          description: >-
+            The AI agent the click came from (the `id` of a `breakdown=agent`
+            row); null for a click from none, and for every click recorded
+            before 1.9.82.
+        agent:
+          type: string
+          nullable: true
+          description: That agent's name, `Unknown agent` for one Prosper202 does not know.
+        agent_kind:
+          type: string
+          nullable: true
+          enum: [person, crawler, unknown, null]
+          description: >-
+            Whether the agent acts for a person or crawls on its own; `unknown`
+            for an agent Prosper202 does not know.
+        agent_proof:
+          type: string
+          nullable: true
+          enum: [declared, verified, null]
+          description: >-
+            `verified` when the click came from an address the agent's operator
+            publishes for it; `declared` when only the request says so, which
+            anyone's can.
         click_alp:
           type: integer
         click_time:
@@ -29148,7 +31098,7 @@ components:
       type: object
       description: >-
         Revenue the ledger recorded in a currency other than the account's.
-        A total beside it adds these amounts as recorded; nothing converts them.
+        Nothing converts it, and no total beside it includes it.
       properties:
         currency:
           type: string
@@ -29209,7 +31159,12 @@ components:
         income:
           type: number
           nullable: true
-          description: What the rows that count add up to, reversals netted.
+          description: What the rows that count add up to in the account's currency, reversals netted.
+        other_currencies:
+          type: array
+          description: Only on a row or total with counting rows in another currency; those, by currency. From 1.9.82.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     OfflineConversionSummary:
       type: object
@@ -29916,6 +31871,76 @@ components:
         sku: {type: string, nullable: true}
         quantity: {type: number}
         amount: {type: number}
+    LtvReferenceEvent:
+      type: object
+      required: [event_id, customer_id, event_type, amount, currency, occurred_at, source, conv_id, subscription_id, external_ref, transaction_id, idempotency_key, created_at, missing, repairable]
+      properties:
+        event_id: {type: integer}
+        customer_id: {type: integer}
+        event_type: {type: string}
+        amount: {type: number, description: Negative for money sent back}
+        currency: {type: string}
+        occurred_at: {type: integer}
+        source: {type: string}
+        conv_id: {type: integer, nullable: true}
+        subscription_id: {type: integer, nullable: true}
+        external_ref: {type: string, nullable: true}
+        transaction_id: {type: string, nullable: true}
+        idempotency_key: {type: string, nullable: true, description: The invoice or delivery key it was recorded with}
+        created_at: {type: integer}
+        missing: {type: array, items: {type: string, enum: [transaction_id, external_ref]}}
+        repairable: {type: boolean, description: False when the event takes its ID from a conversion}
+        reason: {type: string, description: Why it is not repairable}
+    LtvMissingReferences:
+      type: object
+      required: [events, next_after]
+      properties:
+        events: {type: array, items: {$ref: '#/components/schemas/LtvReferenceEvent'}}
+        next_after: {type: integer, nullable: true}
+    LtvRevenueReferences:
+      type: object
+      required: [event, repairs]
+      properties:
+        event: {$ref: '#/components/schemas/LtvReferenceEvent'}
+        repairs: {type: array, items: {$ref: '#/components/schemas/LtvReferenceRepairRecord'}}
+    LtvReferenceRepairRecord:
+      type: object
+      required: [repair_id, transaction_id, external_ref, verified, reason, created_at]
+      properties:
+        repair_id: {type: integer}
+        transaction_id: {type: string, nullable: true, description: The transaction_id it filled}
+        external_ref: {type: string, nullable: true, description: The external_ref it filled}
+        verified: {type: object, description: The event's values the repair was checked against}
+        reason: {type: string}
+        created_at: {type: integer}
+    LtvReferenceRepair:
+      type: object
+      additionalProperties: false
+      required: [customer_id, event_type, amount, currency, occurred_at, reason]
+      description: Give transaction_id, external_ref or both.
+      properties:
+        customer_id: {type: integer, minimum: 1}
+        idempotency_key: {type: string, nullable: true, description: The event's; required when it has one}
+        event_type: {type: string, enum: [purchase, renewal, one_time, refund, chargeback, adjustment]}
+        amount:
+          description: As the event shows it; negative for money sent back
+          oneOf:
+            - {type: number}
+            - {type: string}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        occurred_at: {type: integer}
+        transaction_id: {type: string, maxLength: 255}
+        external_ref: {type: string, maxLength: 255, description: On money sent back, the payment's transaction_id}
+        reason: {type: string, maxLength: 255, description: Kept with the repair}
+    LtvReferenceRepairResult:
+      type: object
+      required: [dry_run, status, filled, repair_id, event]
+      properties:
+        dry_run: {type: boolean}
+        status: {type: string, enum: [filled, would_fill, unchanged]}
+        filled: {type: object, additionalProperties: {type: string}}
+        repair_id: {type: integer, nullable: true}
+        event: {$ref: '#/components/schemas/LtvReferenceEvent'}
     LtvRevenueReview:
       type: object
       properties:
@@ -31702,6 +33727,27 @@ components:
             visitors_per_day: {type: string, enum: [measured, given]}
         plan: {$ref: "#/components/schemas/TestPlan"}
         notes: {type: array, items: {type: string}}
+    SplitTestSent:
+      type: object
+      properties:
+        dry_run: {type: boolean}
+        changed: {type: boolean, description: "False when every visitor went to this winner already, so nothing was written"}
+        test: {type: object, description: As SplitTestResult.test}
+        winner: {type: string}
+        winner_id: {type: integer, description: "The winning destination's id (rotator rules)"}
+        weights:
+          type: array
+          description: Every version, with its weight now (from) and after (to)
+          items:
+            type: object
+            properties:
+              id: {type: integer, description: "A destination's id (rotator rules)"}
+              name: {type: string}
+              from: {type: integer}
+              to: {type: integer}
+        result: {type: string, nullable: true, description: The verdict the change rests on; null when nothing was changed}
+        message: {type: string, description: "What was done, with the weights as they were"}
+
     SplitTestResult:
       type: object
       description: >-
@@ -31754,18 +33800,86 @@ components:
               visitors: {type: integer, nullable: true}
               conversions: {type: integer, nullable: true}
               revenue: {type: number, nullable: true}
+              cost: {type: number, nullable: true, description: "What its clicks cost, as the reports show it; null when a visitor's cost was never recorded or its currency is not known"}
+              profit_per_visitor: {type: number, nullable: true, description: "Revenue less cost, per visitor; null when either is not known or they are in different currencies"}
+        profit:
+          type: object
+          description: >-
+            Which version leads by profit per visitor so far. No certainty is
+            given for it: the verdict is about the conversion rate.
+          properties:
+            currency: {type: string, nullable: true}
+            leader: {type: string, nullable: true, description: The version that earns the most per visitor after its costs; null when a version's profit is not known or two are level}
+            ahead_by: {type: number, nullable: true, description: Its profit per visitor less the next version's}
+            note: {type: string, nullable: true, description: Why profit per visitor is not known}
+            summary: {type: string}
+        send_to_winner:
+          type: object
+          description: >-
+            Whether every visitor can be sent to the winner now (POST the
+            same path with /winner). Offered when the verdict is winner or
+            control for the test as it stands: read without filters,
+            confidence, mde, control or another window (a rotator rule may be
+            read from a later time_from). Not offered when another version
+            leads by profit per visitor, or by revenue per visitor where
+            profit is not known; when neither can be compared; when the
+            winner's campaign or landing page was removed; or when a rule's
+            split_set_at is null and no time_from was sent, or the visitors
+            since then did not split as its weights say now.
+          properties:
+            available: {type: boolean}
+            winner: {type: string, nullable: true}
+            winner_id: {type: integer, nullable: true, description: "The winning destination's id (rotator rules)"}
+            state: {type: string, description: "Which split this is; send it back with the winner"}
+            reason: {type: string, nullable: true, description: Why it is not offered}
+            reason_code:
+              type: string
+              nullable: true
+              enum: [filtered, changed, switched_off, already, not_comparable, not_certain, split_time_unknown, split_not_steady, destination_gone, earnings, null]
+              description: >-
+                The reason, for a program. filtered: read with a filter or a
+                setting of its own; changed: edited while it was read;
+                switched_off; already: every visitor goes to one version;
+                not_comparable: the numbers cannot be read (`problems`);
+                not_certain; split_time_unknown: a rule with a null
+                split_set_at, read without time_from; split_not_steady: one
+                whose visitors since time_from did not split as its weights
+                say now on some day (reason names the first day from which
+                they did); destination_gone: the winner's campaign or landing
+                page was removed. earnings covers another version
+                earning more and earnings that cannot be compared: a role
+                without campaign data is not told which
+            weights:
+              type: array
+              description: Every version, with its weight now, and what sending everyone to the winner would make it (to; absent when it is not offered)
+              items:
+                type: object
+                properties:
+                  id: {type: integer, description: "A destination's id (rotator rules)"}
+                  name: {type: string}
+                  from: {type: integer}
+                  to: {type: integer}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
         counted_from:
           type: integer
           nullable: true
           description: >-
-            A landing page's test: when its variants or their weights were
-            last set (unix time), when the window asked for starts before
-            that. Clicks before it are not counted, so a change of weights
-            does not read as uneven traffic. Null when the window is read as
-            asked, and always for a redirector rule, whose weight changes are
-            not recorded (its sample ratio summary says to read only the days
-            since a change).
+            Where the count starts, when the window asked for starts before
+            it (unix time): when a landing page's variants or their weights
+            were last set, or the second after a redirector rule's split was.
+            Clicks before it are not counted: they were split another way, or
+            sent somewhere else. Null when the window is read as asked.
+        split_set_at:
+          type: integer
+          nullable: true
+          description: >-
+            When the split was last set (unix time): a landing page's
+            variants or weights; a redirector rule's weights, destinations,
+            criteria or on/off state, or the URL of a campaign or landing
+            page it sends to. Null for a rule last changed before 1.9.82:
+            its results may mix visitors split another way. Until time_from
+            says from when to count, the verdict's summary says so and no
+            version is offered as the winner.
         currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
         revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
@@ -31910,11 +34024,16 @@ components:
                   type: boolean
                   description: >-
                     Whether the window starts at the test's last change of
-                    weights (a landing page's test); when false, the sample
+                    weights; when false, the sample
                     ratio summary says to read only the days since a change
             warnings:
               type: array
-              items: {type: string, enum: [short_run, few_conversions]}
+              items: {type: string, enum: [short_run, few_conversions, split_time_unknown]}
+              description: >-
+                split_time_unknown is a rule with a null split_set_at read
+                without time_from: verdict.kind and the figures are what the
+                clicks say taken together, and verdict.summary says they are
+                not certain
     PriceTestResult:
       type: object
       description: >-
@@ -31959,10 +34078,14 @@ components:
           type: integer
           nullable: true
           description: >-
-            A landing page's test: when its variants or their weights were
-            last set (unix time), when the window asked for starts before
-            that; clicks before it are not counted. Null when the window is
-            read as asked, and always for a redirector rule.
+            When a landing page's variants or their weights were last set, or
+            the second after a redirector rule's split was (unix time), when
+            the window asked for starts before that; clicks before it are not
+            counted. Null when the window is read as asked.
+        split_set_at:
+          type: integer
+          nullable: true
+          description: When the split was last set (unix time), as the split test's; null for a rule last changed before 1.9.82
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.
@@ -32068,12 +34191,19 @@ components:
                 more_days: {type: integer, nullable: true, description: "The same in days at the current traffic, for the slowest price"}
                 out_of_reach: {type: boolean, description: "Past a trillion visitors a price or ten years: no count is given"}
             few_sales: {type: array, items: {type: string}}
-            warnings: {type: array, items: {type: string, enum: [few_sales, uneven_traffic]}}
+            warnings:
+              type: array
+              items: {type: string, enum: [few_sales, uneven_traffic, split_time_unknown]}
+              description: split_time_unknown as in the split test (SplitTestResult)
             settings: {type: object, additionalProperties: true}
         problems:
           type: array
           items: {type: string}
-          description: Why there is no analysis yet, such as a version with no sale and no stated price.
+          description: >-
+            Why there is no analysis yet, such as a version with no sale and
+            no stated price; then also that a rule's visitors may have been
+            split several ways, when its split_set_at is null and no
+            time_from was sent.
         segments:
           type: object
           description: >-
@@ -32099,6 +34229,7 @@ components:
                   verdict: {type: object, nullable: true, additionalProperties: true}
                   differs: {type: boolean, description: "Whether a settled pick here is not the test's"}
                   problems: {type: array, items: {type: string}}
+                  warnings: {type: array, items: {type: string, enum: [split_time_unknown]}}
         masked: {type: boolean}
     GoalFunnelStep:
       type: object
@@ -32126,18 +34257,26 @@ components:
       properties:
         total_clicks:
           type: integer
+          description: Clicks
         total_click_throughs:
           type: integer
+          description: Clicks that went on to the offer
         total_leads:
           type: integer
+          description: "Clicks that converted, each counted once however many sales it had"
         total_income:
           type: number
+          description: Revenue in the account's currency, net of reversals; what was recorded in another is in `other_currencies`
         total_cost:
           type: number
+          description: "What the clicks cost: their CPCs, or the spend ledger's figures where the answer carries `spend_ledger`"
         total_net:
           type: number
+          nullable: true
+          description: "Profit, total_income less total_cost. Null when part of the revenue is in another currency (from 1.9.82), as epc and roi are"
         epc:
           type: number
+          nullable: true
           description: >-
             Earnings per click, total_income / total_clicks (0 with no clicks).
             Every ratio is computed from the summed figures, never from other
@@ -32150,10 +34289,47 @@ components:
           description: Conversion rate (percentage), total_leads / total_click_throughs × 100 (0 with no click-throughs)
         roi:
           type: number
+          nullable: true
           description: Return on investment (percentage), total_net / total_cost × 100 (0 with no cost)
         cpa:
           type: number
           description: Cost per acquisition, total_cost / total_leads (0 with no leads)
+        currency:
+          type: string
+          description: The account's currency, which the money is in
+        other_currencies:
+          type: array
+          description: Only on a report row whose clicks earned in another currency; what they earned there. A summary lists its own beside `data`. From 1.9.82.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
+
+    ReportGroup:
+      description: One group of `/reports/groups`, the groups inside it under `children`.
+      allOf:
+        - type: object
+          properties:
+            breakdown:
+              type: string
+              description: The dimension this level groups by.
+            id:
+              type: integer
+              nullable: true
+              description: Null for the clicks with no value of the dimension, listed last.
+            name:
+              type: string
+              nullable: true
+            rotator_id:
+              type: integer
+              nullable: true
+              description: "`rotator_rule` groups only: the rule's rotator."
+        - $ref: "#/components/schemas/ReportMetrics"
+        - type: object
+          properties:
+            children:
+              type: array
+              description: The next level's groups; absent at the innermost.
+              items:
+                $ref: "#/components/schemas/ReportGroup"
 
     # ── Rotators ───────────────────────────────────────────────────────
 
@@ -32405,7 +34581,9 @@ components:
 
     AttributionModelType:
       type: string
-      description: The engine's model enum; nothing else is accepted anywhere.
+      description: >-
+        How the model splits credit: last_touch, first_touch, linear, time_decay or position_based.
+        Nothing else is accepted anywhere.
       enum:
         - last_touch
         - first_touch
@@ -32546,8 +34724,10 @@ components:
         name:
           type: string
           nullable: true
+          description: "The dimension value's name; null when it has none"
         clicks:
           type: integer
+          description: The dimension value's own clicks in the range
         cost:
           type: string
           description: Sum of the dimension's own click costs in range.
@@ -32560,15 +34740,20 @@ components:
         roi:
           type: number
           nullable: true
+          description: "Percentage, (attributed_revenue - cost) / cost × 100; null without cost"
         assisted_conversions:
           type: integer
+          description: Conversions whose journey had a touch here before the converting click
         compare_attributed_conversions:
           type: string
+          description: "With compare_model_id only: the credit under that model"
         compare_attributed_revenue:
           type: string
+          description: "With compare_model_id only: the revenue under that model"
         compare_roi:
           type: number
           nullable: true
+          description: "With compare_model_id only: the ROI under that model"
 
     AttributionBreakdownResponse:
       type: object
@@ -32730,10 +34915,13 @@ components:
       properties:
         conversions:
           type: integer
+          description: Attributed conversions in the range
         one_touch:
           type: integer
+          description: Of them, those with a single click in their journey
         one_touch_share:
           type: number
+          description: one_touch / conversions, 0 to 1
         truncated:
           type: integer
           description: Journeys the 25-touch cap cut.
@@ -32742,8 +34930,10 @@ components:
           description: Converting clicks with no visitor key (one touch by construction).
         average_touches:
           type: number
+          description: Clicks per journey, on average
         length_distribution:
           type: array
+          description: How many conversions had each journey length.
           items:
             type: object
             properties:
@@ -32753,10 +34943,12 @@ components:
                 type: integer
         time_to_convert:
           type: object
+          description: "Conversions by the time from the first click to the sale: under_1h, 1h_to_1d, 1d_to_7d, 7d_to_30d and over_30d."
           additionalProperties:
             type: integer
         one_touch_by_browser:
           type: array
+          description: The one-touch share of each browser.
           items:
             type: object
             properties:
@@ -32803,6 +34995,7 @@ components:
           type: integer
         click_id:
           type: integer
+          description: The converting click
         amount:
           type: string
           description: |
@@ -32818,6 +35011,7 @@ components:
           description: false when the conversion counts for nothing - not payable, superseded, deleted, itself a reversal, or reversed in full.
         conv_time:
           type: integer
+          description: Unix seconds
         journey:
           type: object
           nullable: true
@@ -32835,34 +35029,41 @@ components:
               type: boolean
         touches:
           type: array
+          description: The clicks in the journey, oldest first, the converting click last.
           items:
             type: object
             properties:
               position:
                 type: integer
+                description: The touch's place in the journey, from 0.
               click_id:
                 type: integer
               click_time:
                 type: integer
+                description: Unix seconds.
               campaign_id:
                 type: integer
                 nullable: true
+                description: The click's campaign.
               campaign_name:
                 type: string
                 nullable: true
               ppc_account_id:
                 type: integer
                 nullable: true
+                description: The click's traffic source account.
               ppc_account_name:
                 type: string
                 nullable: true
               signals:
                 type: array
+                description: "The identity signals the click carried: vid (the tracking domain's cookie), lpid (the landing page's visitor id) and cust (a customer id your server signed)."
                 items:
                   type: string
                   enum: [vid, lpid, cust]
         credits:
           type: array
+          description: Each model's split of the conversion over the touches.
           items:
             type: object
             properties:
@@ -32883,11 +35084,14 @@ components:
                       type: integer
                     credit:
                       type: string
+                      description: The touch's share of the conversion, 0 to 1 (8 decimal places).
                     revenue:
                       type: string
+                      description: The touch's share of `amount`.
         pending:
           type: object
           nullable: true
+          description: Why the conversion is waiting for the attribution worker; null when it is not.
           properties:
             reason:
               type: string
@@ -33189,15 +35393,17 @@ components:
           type: integer
           readOnly: true
           description: Whether ClickBank has confirmed the stored key; a new cb_key resets it.
+        # generated: the integrations' secrets, served
         cb_key: {$ref: "#/components/schemas/StoredSecret"}
-        jvzoo_ipn_secret_key: {$ref: "#/components/schemas/StoredSecret"}
-        zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
         ipqs_api_key: {$ref: "#/components/schemas/StoredSecret"}
-        user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
-        lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
-        lpo_bridge_config: {$ref: "#/components/schemas/StoredSecret"}
+        jvzoo_ipn_secret_key: {$ref: "#/components/schemas/StoredSecret"}
         paykickstart_ipn_secret_keys: {$ref: "#/components/schemas/StoredSecret"}
         shopify_webhook_secret: {$ref: "#/components/schemas/StoredSecret"}
+        user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
+        zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
+        # end generated
+        lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
+        lpo_bridge_config: {$ref: "#/components/schemas/StoredSecret"}
 
     UserPreferencesUpdate:
       type: object
@@ -33307,21 +35513,21 @@ components:
           type: string
           enum: [hours, days]
           description: The Overview chart's resolution, kept in 202_charts where the chart reads it.
-        user_slack_incoming_webhook:
+        # generated: the integrations' secrets, written
+        cb_key:
           oneOf:
-            - {type: string, description: 'An https:// URL at a public address, the rule Account › API integrations saves by (P202_WEBHOOK_ALLOW_NETWORKS admits your own network); "" stops Slack notifications.'}
+            - type: string
+              maxLength: 250
+              description: >-
+                At most 250 characters (changing it resets `cb_verified`). ""
+                removes it.
             - $ref: "#/components/schemas/StoredSecret"
         ipqs_api_key:
           oneOf:
-            - {type: string, maxLength: 250}
-            - $ref: "#/components/schemas/StoredSecret"
-        cb_key:
-          oneOf:
-            - {type: string, maxLength: 250, description: ClickBank secret key; changing it resets cb_verified.}
-            - $ref: "#/components/schemas/StoredSecret"
-        zaxaa_api_signature:
-          oneOf:
-            - {type: string, maxLength: 250}
+            - type: string
+              maxLength: 250
+              description: >-
+                At most 250 characters. "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
         jvzoo_ipn_secret_key:
           oneOf:
@@ -33329,35 +35535,56 @@ components:
               maxLength: 250
               description: >-
                 The JVZIPN secret key (JVZoo, My Account › Account Details ›
-                Seller Settings) that tracking202/static/jvzoo.php verifies both
-                roles' notifications with, stored trimmed; "" removes it. A value
-                with a line break, a control character or bytes that are not
-                UTF-8 is a 422, since no notification would verify with it.
+                Seller Settings) both JVZoo URLs are verified with, stored
+                trimmed: at most 250 characters of text (a line break, a control
+                character or bytes that are not UTF-8 are refused, since no
+                notification would verify with them). "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
         paykickstart_ipn_secret_keys:
           oneOf:
             - type: string
               description: >-
-                The PayKickstart IPN secret keys the product IPN
-                (tracking202/static/paykickstart.php) is verified with, one for
+                The keys PayKickstart's product IPN is verified with, one for
                 each PayKickstart campaign, separated by commas, spaces or new
                 lines: at most 20, each 8 to 128 letters, digits and punctuation
-                other than the comma. The list replaces every stored key, since
-                none can be read back; "" removes them all. A key that is not one
-                is a 422 naming it by its place in the list.
+                other than the comma. The list **replaces** every stored key
+                (none can be read back), so send them all. A key that is not one
+                is refused by its place in the list, never by its text. ""
+                removes it.
             - $ref: "#/components/schemas/StoredSecret"
         shopify_webhook_secret:
           oneOf:
             - type: string
               maxLength: 250
               description: >-
-                The secret Shopify signs the store's webhooks with, which
-                tracking202/static/shopify.php verifies X-Shopify-Hmac-Sha256
-                with, stored trimmed and sealed in the integration secrets
-                store; "" removes it. It replaces the stored one at once, with
-                no overlap. 16 to 250 letters, digits and punctuation; anything
-                else is a 422.
+                The secret Shopify signs the store's webhooks with (Settings ›
+                Notifications › Webhooks, or a custom app's client secret),
+                which `tracking202/static/shopify.php` verifies
+                `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it
+                replaces the stored one at once, with no overlap;
+                `documentation/features/integration-secrets.md`): 16 to 250
+                letters, digits and punctuation. "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
+        user_slack_incoming_webhook:
+          oneOf:
+            - type: string
+              description: >-
+                An `https://` URL at a public address: refused when it names a
+                private, loopback, link-local or metadata address, a local name,
+                a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in
+                `202-config.php` admits the operator's own network). Each notice
+                is checked again when it is sent and gives up after 2 seconds.
+                "" removes it.
+            - $ref: "#/components/schemas/StoredSecret"
+        zaxaa_api_signature:
+          oneOf:
+            - type: string
+              maxLength: 250
+              description: >-
+                At most 250 characters, none a line break or a control
+                character. "" removes it.
+            - $ref: "#/components/schemas/StoredSecret"
+        # end generated
         user_ltv_customer_cparam: {type: integer, enum: [0, 1, 2, 3, 4], description: "c1-c4 carries a customer id; 0 off."}
         user_ltv_personalization_fields: {type: string, maxLength: 500, description: "Comma list of first_name, last_name, company, city, country, cf:<field_key>, rec:next_offer."}
         user_ltv_score_weights: {type: string, description: "volume:N,time:N,scroll:N,video:N,recency:N summing to 100; \"\" the defaults."}

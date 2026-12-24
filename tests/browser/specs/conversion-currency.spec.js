@@ -196,8 +196,8 @@ module.exports = {
             const notices = await ui.texts('#overview-report .alert-warning .p202-flash__body');
             expect.eq(notices.length, 1, 'one notice above the figures', notices.join(' | '));
             expect.match(notices[0] || '', NOTICE, 'it says how much is in each other currency');
-            expect.ok(String(notices[0] || '').includes('nothing converts them to EUR'), 'and that the totals add them as recorded', String(notices[0] || ''));
-            expect.eq(await chartSubtitle(ui), 'Money lines add EUR and, unconverted: USD 12.50; 5.00 unrecorded', 'the chart says it in itself');
+            expect.ok(String(notices[0] || '').includes('Nothing converts these amounts to EUR, so they are never added to it'), 'and that no total adds them', String(notices[0] || ''));
+            expect.eq(await chartSubtitle(ui), 'Money lines are in EUR. Not in them, and unconverted: USD 12.50; 5.00 unrecorded', 'the chart says it in itself');
             const plot = await ui.box('#overview-chart .highcharts-plot-background');
             expect.ok(plot !== null && plot.height >= 100, 'and the note leaves the plot its room', JSON.stringify(plot));
             await checks.overviewPageBaseline(sub, checks.OVERVIEW_FAMILY_PAGES[0], { dark: scheme === 'dark' });

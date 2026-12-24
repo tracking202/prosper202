@@ -214,6 +214,7 @@ final class SourceScanTest extends TestCase
             'tests/Api/V3/StagedChangesControllerTest.php' => 1,
             'tests/Api/V3/SyncJobKeysAndStopsTest.php' => 1,
             'tests/Api/V3/SyncJobRunLostTest.php' => 1,
+            'tests/Api/V3/CampaignSetupServedIntegrationTest.php' => 1,
             'tests/Release/ReleaseTreeTest.php' => 1,
             'tests/Support/SourceScan.php' => 1,
             'tests/Update/ReleaseFilesTest.php' => 1,

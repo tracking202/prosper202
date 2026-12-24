@@ -185,7 +185,7 @@ func TestReadCommandLogPairsExitsByPid(t *testing.T) {
 		{Command: "garbage from an interleaved write"},
 		{Command: "exit 99 0"},
 	}
-	got := readCommandLog(path)
+	got := readCommandLog(path, "")
 	if len(got) != len(want) {
 		t.Fatalf("got %d runs, want %d: %+v", len(got), len(want), got)
 	}

@@ -130,8 +130,10 @@ final class PinnedRequestsCarryTheHardeningSetTest extends TestCase
 
         foreach ([
             '202-config/Setup/LandingPageCheck.php' => 'PostbackSender::curlOptions($target,min(self::TIMEOUT,$timeout),$proxy)',
+            '202-config/Setup/TrackingCheck/InstallRequests.php' => 'PostbackSender::curlOptions($target,self::TIMEOUT,$proxy)',
             '202-config/Setup/PreflightProbe.php' => 'PostbackSender::curlOptions($checked,self::FETCH_SECONDS,$proxy)',
             '202-config/GeoIp/GuardedCurlTransport.php' => 'PostbackSender::curlOptions($guard->check($url,$ports),$timeout,$proxy)',
+            '202-config/Backup/S3Client.php' => 'PostbackSender::curlOptions($guard->check($url),$timeout,$proxy)',
         ] as $path => $call) {
             self::assertArrayHasKey($path, $files, "$path is gone; update this test");
             $code = self::code($files[$path]);

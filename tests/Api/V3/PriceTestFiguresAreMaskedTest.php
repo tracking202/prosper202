@@ -261,6 +261,7 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
                 ])), $result['prices']),
                 'differs' => true,
                 'problems' => [],
+                'warnings' => [],
             ];
         };
         $answer = static fn (array $analysis): array => PriceTestsController::asSeenBy(['data' => [

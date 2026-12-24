@@ -72,6 +72,10 @@ final class CampaignDataMask
                 $row[$key] = '?';
             }
         }
+        // What the row earned in other currencies is its income too.
+        if (isset($row['other_currencies'])) {
+            $row['other_currencies'] = [];
+        }
 
         return $row;
     }

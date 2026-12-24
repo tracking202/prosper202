@@ -24,7 +24,9 @@ final class ReportRowsAreReadThroughShowRowsTest extends TestCase
     private const READS = [
         '202-config/Alerts/AccountActivity.php' => [3, 'conversions counted whatever the filter; clicks that are real; today\'s cost of every click'],
         '202-config/Click/FacebookPixelAssistantScript.php' => [1, 'finds a campaign, no figure of it'],
+        '202-config/Conversion/Ledger/CarriedValues.php' => [1, 'which clicks hold a value from before the ledger, each on its own row'],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [2, 'one for show=all, one joined through ShowRows::logs()'],
+        '202-config/Conversion/Ledger/RevenueCurrencies.php' => [1, 'names the currencies of the account\'s own rows, no show; ClickCurrencies::totals() for the rest'],
         '202-config/Messaging/OfferProfile.class.php' => [5, 'the account\'s totals over every click, no show'],
         '202-config/Report/MysqlReportRepository.php' => [5, 'no caller, and no show'],
         '202-config/Rotator/SeenValues.php' => [1, 'values seen, by clicks'],

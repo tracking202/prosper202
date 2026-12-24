@@ -67,12 +67,68 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
+From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+
+### What a key did
+
+From 1.9.82, Account › **Key activity** lists each API key and AI connection of yours with the areas it read, changed and proposed in and when, its latest single changes and proposals, and a Revoke button that ends it as API keys' own does. An admin can pick another user they may manage.
+
+- A read or a proposal counts when the API answered it. A change counts when it was made or may have been made: the client hung up, the answer was an error after the write, or an ad platform did not confirm it. A refused request (4xx) does not count.
+- A repeat answered from an earlier request (`idempotent_replay` or `duplicate`) does not count: it changed nothing. Applying a staged change counts as a change by the key that applied it. A `dry_run` counts as a read.
+- A change that reached a second area shows there too when the change feed holds it. `POST /ppc-networks/chatgpt-ads`, for one, also makes a traffic source account.
+- Times are right to within five minutes: a key's further use of the same area inside five minutes is not written, so a busy key costs one write per area in that time.
+- The record is made as the request ends, after the answer is sent. Under PHP-FPM the client does not wait for it. Under other servers the client can wait for it, for about a second at most when another request holds the row. A record that cannot be made is logged. A PHP process that is killed outright records nothing.
+- Single changes come from the change feed: the newest 5,000 each of campaigns, categories, traffic sources, traffic source accounts, landing pages, text ads and tracking links, across the install. For other areas the page has only the time. A part of the feed, or the proposals, that cannot be read is named on the page.
+- Not there: changes made on the web pages (a person made them, not a key), anything before 1.9.82, and API v1 and v2 calls beyond the key's last use.
+- A revoked key stays on the page for 30 days, marked **Revoked**, with who revoked it and when, and what it did up to then. Kept of the key itself are its name and its first four characters: no key, no hash. The hourly cron job removes the record after 30 days. A request still running when its key is revoked may not be in it. A key that was replaced leaves the page a week after it ends, and is not kept.
+- Revoking a key leaves its proposed changes waiting. The page says how many still wait and links to Proposed changes.
+- A proposed delete is answered with the record it would delete, and it counts as a proposal, not as a read.
+
 ## Preference Endpoints
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
 | `GET` | `/users/{id}/preferences` | Self with `access_to_personal_settings`, or a user you may manage | Get user preferences (an integration secret only as whether one is stored, never the secret) |
 | `PUT` | `/users/{id}/preferences` | Self with `access_to_personal_settings`, or a user you may manage | Update preferences |
+
+## Money-loss Alert Endpoints
+
+Personal settings › **Money-loss alerts**
+([what is alerted](../features/money-loss-alerts.md)). The page and these
+routes check every value with the same rule and read the same list. Every
+route asks what the preferences ask: your own with
+`access_to_personal_settings`, or a user you may manage. The `PUT` can be
+staged (`?staged=1`).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/users/{id}/alert-settings` | The settings, where the alerts can go (`delivers_to`) and `limits` |
+| `PUT` | `/users/{id}/alert-settings` | Change any of the settings below |
+| `GET` | `/users/{id}/alerts?days=30&limit=20` | The alerts raised, the latest seen first; `days` up to 90, `limit` up to 200 |
+
+| Field | Value | Default |
+| ----- | ----- | ------- |
+| `enabled` | raise alerts at all | on |
+| `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
+| `gap_multiple` | 2 to 20: how many times its usual gap a campaign may go without a conversion | 5 |
+| `min_conversions` | 3 to 1000: the converting hours in 7 days that make a campaign steady | 10 |
+| `daily_cost_cap` | 0 to 9999999.99: a day's cost with no conversion that is an alert; 0 is no cap | 0 |
+
+A field left out keeps its value; an unknown field or a value out of range is
+a 422 naming it. `delivers_to` has the email address and whether a Slack
+webhook is set, never the webhook's address.
+
+```bash
+curl -s -X PUT "$P202/api/v3/users/1/alert-settings" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d '{"daily_cost_cap": 150, "notify_slack": false}'
+```
+
+Each alert has its `kind`, `message`, the `page` that shows the problem,
+whether it is still going on (`active`), how it was sent (`delivery`:
+`sent`, `failed`, `nowhere` or `not_tried`, with `sent_by` and
+`delivery_note`) and whether it was `dismissed`. `truncated` says there are
+more than `limit`. To show and dismiss what needs attention, alerts and the
+rest, use [`GET /dashboard/attention`](34-attention.md).
 
 ## Click Filter Endpoints
 
@@ -175,10 +231,9 @@ the rule of the settings page that owns it, before anything is written; a key
 not in this table is refused with `422` naming it rather than dropped, and a
 free-text value given as `""` clears it. `GET` returns the whole preferences
 row, and never an integration secret: each one is answered as whether one is
-stored, `"cb_key": {"stored": true}` (or `false`). Those are the ClickBank,
-JVZoo, Zaxaa and IPQS keys, the Slack webhook, the Landing Page Optimizer's
-`lpo_site_key` and `lpo_bridge_config`, and the PayKickstart IPN secret keys
-(`GET /system/integrations` says how many). A
+stored, `"cb_key": {"stored": true}` (or `false`). Those are the fields set on
+Integrations below (`GET /system/integrations` says how many PayKickstart keys),
+and the Landing Page Optimizer's `lpo_site_key` and `lpo_bridge_config`. A
 column is served as stored only once it is on the list of columns that hold
 no credential (`Prosper202\User\ServedPreferences`), so a new one is a secret
 until someone decides otherwise.
@@ -212,11 +267,13 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_limit` | `10`, `25`, `50`, `75`, `100`, `150`, `200` | report pages |
 | `user_cpc_or_cpv` | `cpc`, `cpv` | report pages |
 | `chart_time_range` | `hours`, `days` | Overview chart (kept in `202_charts`, where the chart reads it) |
-| `user_slack_incoming_webhook` | an `https://` URL at a public address, or `""`: the URL Integrations saves, refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent and gives up after 2 seconds | Integrations |
-| `ipqs_api_key`, `cb_key`, `zaxaa_api_signature` | up to 250 characters, or `""`; changing `cb_key` resets `cb_verified` | Integrations |
-| `jvzoo_ipn_secret_key` | the JVZIPN secret key both JVZoo URLs are verified with, stored trimmed: up to 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them), or `""` | Integrations |
-| `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all; `""` removes them. A key that is not one is refused by its place in the list (`Key 2 is 5 characters long; …`), never by its text | Integrations |
-| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation, or `""` | Integrations |
+| `cb_key` | at most 250 characters (changing it resets `cb_verified`). `""` removes it | Integrations |
+| `ipqs_api_key` | at most 250 characters. `""` removes it | Integrations |
+| `jvzoo_ipn_secret_key` | the JVZIPN secret key (JVZoo, My Account › Account Details › Seller Settings) both JVZoo URLs are verified with, stored trimmed: at most 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them). `""` removes it | Integrations |
+| `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all. A key that is not one is refused by its place in the list, never by its text. `""` removes it | Integrations |
+| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation. `""` removes it | Integrations |
+| `user_slack_incoming_webhook` | an `https://` URL at a public address: refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent and gives up after 2 seconds. `""` removes it | Integrations |
+| `zaxaa_api_signature` | at most 250 characters, none a line break or a control character. `""` removes it | Integrations |
 | `user_ltv_customer_cparam` | `0` (off), `1`-`4` (c1-c4) | LTV › Settings |
 | `user_ltv_personalization_fields` | comma list of `first_name`, `last_name`, `company`, `city`, `country`, `cf:<field_key>`, `rec:next_offer` | LTV › Settings |
 | `user_ltv_score_weights` | `volume:N,time:N,scroll:N,video:N,recency:N` summing to 100, or `""` for the defaults | LTV › Settings |

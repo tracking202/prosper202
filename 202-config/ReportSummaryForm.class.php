@@ -544,37 +544,18 @@ class ReportSummaryForm extends ReportBasicForm
 	}
 
 	/**
-	 * The group keys of the two ledger levels, over a part aliased lcp joined
-	 * to its report row 2c. A key is never empty and never shared by two
-	 * different things (CLAUDE.md #17): a fixed one-letter prefix names the
-	 * kind, and a transaction id is carried as HEX of its bytes, so neither
-	 * the column's case-insensitive collation nor trailing-space padding can
-	 * fold two ids into one group. ReportSummaryTransactionsForm and
-	 * ReportSummaryGoalSourceForm read them back.
-	 *
-	 *   transaction_key  n (a click with no counted row), b (a counted row
-	 *                    with no transaction id, or a pre-ledger lead whose
-	 *                    value is its cache), t:<hex of the id>
-	 *   goal_source_key  n, g:<goal id>, s:<source>; a pre-ledger lead's
-	 *                    cached value is s:legacy_baseline, the row its next
-	 *                    conversion carries it in as
-	 *   match_method_key n, m:<match method>; a pre-ledger lead's cached
-	 *                    value is m:unknown, as its legacy_baseline row will be
+	 * The group keys of the ledger levels (LedgerLevels::keys()), by the
+	 * column each is selected as.
 	 *
 	 * @return array{transaction_key: string, goal_source_key: string, match_method_key: string}
 	 */
 	static function ledgerLevelKeys(): array
 	{
+		$keys = \Prosper202\Conversion\Ledger\LedgerLevels::keys('2c');
 		return [
-			'transaction_key' => "CASE WHEN lcp.conv_id IS NULL THEN IF(2c.leads > 0, 'b', 'n')"
-				. " WHEN lcp.transaction_id IS NULL OR lcp.transaction_id = '' THEN 'b'"
-				. " ELSE CONCAT('t:', HEX(lcp.transaction_id)) END",
-			'goal_source_key' => "CASE WHEN lcp.conv_id IS NULL THEN IF(2c.leads > 0, 's:legacy_baseline', 'n')"
-				. " WHEN lcp.goal_id > 0 THEN CONCAT('g:', lcp.goal_id)"
-				. " ELSE CONCAT('s:', lcp.source) END",
-			'match_method_key' => "CASE WHEN lcp.conv_id IS NULL THEN IF(2c.leads > 0, 'm:"
-				. \Prosper202\Conversion\Ledger\MatchMethod::UNKNOWN->value . "', 'n')"
-				. " ELSE CONCAT('m:', lcp.match_method) END",
+			'transaction_key' => $keys['transaction'],
+			'goal_source_key' => $keys['goal_source'],
+			'match_method_key' => $keys['match_method'],
 		];
 	}
 
@@ -588,6 +569,35 @@ class ReportSummaryForm extends ReportBasicForm
     {
         return $this->spendLedger?->meta(date_default_timezone_get());
     }
+
+    /** What the last query built read in place of 202_dataengine; null when that table itself. */
+    public function getSpendLedgerClicks(): ?\Prosper202\DataEngine\LedgerClicks
+    {
+        return $this->spendLedger;
+    }
+
+	/**
+	 * getQuery()'s rows, read at the moment getQuery() read which currencies
+	 * the clicks hold: income in one it did not see would be added as the
+	 * account's money. A failed query ends the request on the error page.
+	 *
+	 * @param int|string $user_id
+	 * @param array<string, mixed> $user_row
+	 */
+	public function runQuery($user_id, $user_row): mysqli_result
+	{
+		$db = DB::getInstance()->getConnection();
+
+		return (new \Prosper202\Database\Connection($db))->atOneMoment(function () use ($db, $user_id, $user_row): mysqli_result {
+			$sql = $this->getQuery($user_id, $user_row);
+			$result = $db->query($sql);
+			if (!$result instanceof mysqli_result) {
+				record_mysql_error($sql);
+			}
+
+			return $result;
+		});
+	}
 
 	/**
 	 * Returns query in a string
@@ -613,6 +623,7 @@ class ReportSummaryForm extends ReportBasicForm
             $shown
         );
         $clicks = \Prosper202\DataEngine\LedgerClicks::table($this->spendLedger, $shown);
+        $currencies = $this->spendLedger?->currencies;
 
 		$info_sql = '';
 		//select regular setup
@@ -840,27 +851,22 @@ class ReportSummaryForm extends ReportBasicForm
 		}
 
 		if ($ledgerLevel) {
-			// One row per counted ledger row (a part) of each click: income is
-			// the part's own amount, and the click's clicks, click-throughs,
-			// leads and cost sit on exactly one part of it, so every group
-			// adds up to its parent and to the report without the ledger
-			// levels (LedgerReportSql). A click with no part is one row,
-			// carrying its report row whole.
-			$whole = "(lcp.click_id IS NULL OR lcp.primary_part = 1)";
-			$info_sql .= "
-				SUM(IF($whole, 2c.clicks, 0)) AS clicks,
-				SUM(IF($whole, 2c.click_out, 0)) AS click_out,
-				SUM(IF($whole, 2c.leads, 0)) AS leads,
-				SUM(IF(lcp.click_id IS NULL, 2c.income, lcp.amount)) AS income,
-				SUM(IF($whole, 2c.cost, 0)) AS cost
-			";
+			// One row per counted ledger row (a part) of each click; the
+			// click's own figures sit on one part of it, and an amount in
+			// another currency is a column of its own (LedgerLevels).
+			$sums = \Prosper202\Conversion\Ledger\LedgerLevels::sums('2c', '2c.cost', $currencies, $db);
+			$info_sql .= implode(",\n", array_map(
+				static fn (string $sum, string $column): string => "$sum AS $column",
+				$sums,
+				array_keys($sums)
+			)) . "\n";
 		} else {
 			$info_sql .= "
 				SUM(2c.clicks) AS clicks,
 				SUM(2c.click_out) AS click_out,
 				SUM(2c.leads) AS leads,
 				SUM(2c.income) AS income,
-				SUM(2c.cost) AS cost
+				SUM(2c.cost) AS cost" . ($currencies?->columns(static fn (string $c): string => "SUM(2c.$c)") ?? '') . "
 			";
 		}
 
@@ -1004,7 +1010,7 @@ class ReportSummaryForm extends ReportBasicForm
 			$clickScope = "s.user_id" . $user_id_query
 				. " AND s.click_time >= " . (int) $this->getStartTime()
 				. " AND s.click_time <= " . (int) $this->getEndTime();
-			$info_sql .= "LEFT OUTER JOIN " . \Prosper202\Conversion\Ledger\LedgerReportSql::partsTable($clickScope, $shown) . " AS lcp ON (2c.click_id = lcp.click_id)";
+			$info_sql .= \Prosper202\Conversion\Ledger\LedgerLevels::join('2c', $clickScope, $shown, $currencies, $db);
 		}
 
 		if ($this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PUBLISHERS)) {
@@ -1177,19 +1183,21 @@ class ReportSummaryForm extends ReportBasicForm
                 $where .= " AND 2st.click_id='" . $db->real_escape_string($user_row['user_pref_subid']) . "'";
             }
             $metrics = ['clicks', 'click_out', 'leads', 'income', 'cost'];
+            $others = \Prosper202\DataEngine\LedgerClicks::otherColumns($this->spendLedger);
             if ($publisherFilter !== '') {
                 // Grouping by click id would be no grouping at all.
                 $info_sql = str_replace($publisherFilter, '', $info_sql);
             }
             preg_match_all('/\b2c\.([a-z_][a-z0-9_]*)\b/', $info_sql, $references);
-            $dimensions = array_values(array_diff(array_unique($references[1]), [...$metrics, 'click_time']));
+            $dimensions = array_values(array_diff(array_unique($references[1]), [...$metrics, ...$others, 'click_time']));
             $source = \Prosper202\DataEngine\ReportAggregation::byDimensions(
                 '2st',
                 $dimensions,
                 $where,
                 $metrics,
                 '2c',
-                $clicks
+                $clicks,
+                $others
             );
             $info_sql = str_replace("FROM\n\t\t\t\t" . $clicks . " AS 2c", ltrim($source), $info_sql);
         }
@@ -1456,6 +1464,9 @@ class ReportSummaryForm extends ReportBasicForm
 				ReportBasicForm::echoCell("ROI");
 			}
 		}
+		if ($this->spendLedger?->currencies !== null) {
+			ReportBasicForm::echoCell("Currency");
+		}
 
 		ReportBasicForm::echoRow();
 	}
@@ -1654,11 +1665,22 @@ class ReportSummaryForm extends ReportBasicForm
 	}
 
 	/**
-	 * Returns the export csv for an entire row
+	 * Writes the export line for an entire row, and one under it for each
+	 * other currency the row earned in ($other), with that income alone.
+	 *
+	 * @param array{currency: ?string, conversions: int, amount: string}|null $other
 	 * @return void
 	 */
-	function getExportRowHtml($row)
+	function getExportRowHtml($row, ?array $other = null)
 	{
+		// The account's own symbol; a file in dollars alone keeps the form it always had.
+		$split = $this->spendLedger?->currencies !== null;
+		$currency = $this->currency;
+		$money = static fn (mixed $v): string => match (true) {
+			$split && $v === null => '',
+			$split || $currency !== 'USD' => (string) dollar_format((float) $v, $currency),
+			default => '$' . number_format((float) $v, 2),
+		};
 
 		// Same decision as every other report surface (and empty() rather than
 		// a bare !$_SESSION['publisher'], which raised an undefined-index notice
@@ -1804,7 +1826,11 @@ class ReportSummaryForm extends ReportBasicForm
 			ReportBasicForm::echoCell($row->getPublisherIDName());
 		}
 		foreach ($this->getDisplay() as $display_item_key) {
-			if (ReportBasicForm::DISPLAY_LEVEL_CLICK_COUNT == $display_item_key) {
+			if ($other !== null) {
+				if ($display_item_key != ReportBasicForm::DISPLAY_LEVEL_TITLE) {
+					ReportBasicForm::echoCell($display_item_key == ReportBasicForm::DISPLAY_LEVEL_INCOME ? \Prosper202\Report\AnalyzeDownload::amount($other) : '');
+				}
+			} else if (ReportBasicForm::DISPLAY_LEVEL_CLICK_COUNT == $display_item_key) {
 				if ($hideDate) {
 					ReportBasicForm::echoCell('?');
 				} else {
@@ -1827,34 +1853,40 @@ class ReportSummaryForm extends ReportBasicForm
 			} else if (ReportBasicForm::DISPLAY_LEVEL_SU == $display_item_key) {
 				ReportBasicForm::echoCell(round($row->getSu() * 100, 2) . '%');
 			} else if (ReportBasicForm::DISPLAY_LEVEL_PAYOUT == $display_item_key) {
-				ReportBasicForm::echoCell('$' . number_format((float)$row->getPayout(), 2));
+				ReportBasicForm::echoCell($money($row->getPayout()));
 			} else if (ReportBasicForm::DISPLAY_LEVEL_EPC == $display_item_key) {
-				ReportBasicForm::echoCell('$' . number_format((float)$row->getEpc(), 2));
+				ReportBasicForm::echoCell($money($row->getEpc()));
 			} else if (ReportBasicForm::DISPLAY_LEVEL_CPC == $display_item_key) {
-				ReportBasicForm::echoCell("$" . number_format((float)$row->getCpc() * 100, 2));
+				ReportBasicForm::echoCell($money((float)$row->getCpc() * 100));
 			} else if (ReportBasicForm::DISPLAY_LEVEL_INCOME == $display_item_key) {
 				if ($hideDate) {
 					ReportBasicForm::echoCell('?');
 				} else {
-					ReportBasicForm::echoCell('$' . number_format((float)$row->getIncome(), 2));
+					ReportBasicForm::echoCell($money($row->getIncome()));
 				}
 			} else if (ReportBasicForm::DISPLAY_LEVEL_COST == $display_item_key) {
 				if ($hideDate) {
 					ReportBasicForm::echoCell('?');
 				} else {
-					ReportBasicForm::echoCell('$' . number_format((float)$row->getCost(), 2));
+					ReportBasicForm::echoCell($money($row->getCost()));
 				}
 			} else if (ReportBasicForm::DISPLAY_LEVEL_NET == $display_item_key) {
 				if ($hideDate) {
 					ReportBasicForm::echoCell('?');
 				} else {
-					ReportBasicForm::echoCell('$' . number_format((float)$row->getNet(), 2));
+					ReportBasicForm::echoCell($money($row->getNet()));
 				}
 			} else if (ReportBasicForm::DISPLAY_LEVEL_ROI == $display_item_key) {
 				ReportBasicForm::echoCell($row->getRoi());
 			}
 		}
+		if ($split) {
+			ReportBasicForm::echoCell($other === null ? $currency : ($other['currency'] ?? 'not recorded'));
+		}
 		ReportBasicForm::echoRow();
+		foreach ($other === null && $split && !$hideDate ? $row->getOtherCurrencies() : [] as $line) {
+			$this->getExportRowHtml($row, $line);
+		}
 	}
 }
 
@@ -3865,6 +3897,26 @@ class ReportSummaryTotalForm
 	private $detail_id;
 	private $parent_class;
 
+	/** @var array<string, string|int> what this group's rows earned in other currencies, by ClickCurrencies' columns */
+	private array $others = [];
+
+	/**
+	 * What the group earned in currencies other than the account's, which
+	 * its income leaves out.
+	 *
+	 * @return list<array{currency: ?string, conversions: int, amount: string}>
+	 */
+	function getOtherCurrencies(): array
+	{
+		return \Prosper202\DataEngine\ClickCurrencies::others($this->others);
+	}
+
+	/** Whether some of the income is in another currency, so that no payout, EPC, net or ROI is known: nothing converts it. */
+	private function mixed(): bool
+	{
+		return \Prosper202\DataEngine\ClickCurrencies::hasMoney($this->getOtherCurrencies());
+	}
+
 	/**
 	 * Returns the su
 	 * @return number
@@ -3884,10 +3936,13 @@ class ReportSummaryTotalForm
 	 * its GROUP BY, which is whichever row the server read first, and a
 	 * parent group kept whatever its last child row set.
 	 *
-	 * @return float|int
+	 * @return float|int|null null as in getNet()
 	 */
 	function getPayout()
 	{
+		if ($this->mixed()) {
+			return null;
+		}
 		$leads = (float) $this->getLeads();
 		if ($leads != 0) {
 			return (float) $this->getIncome() / $leads;
@@ -3904,11 +3959,14 @@ class ReportSummaryTotalForm
 	}
 
 	/**
-	 * Returns the su
-	 * @return number
+	 * Income per click.
+	 * @return number|null null as in getNet()
 	 */
 	function getEpc()
 	{
+		if ($this->mixed()) {
+			return null;
+		}
 		if ($this->getClicks() != 0) {
 			return ($this->getIncome() / $this->getClicks());
 		} else {
@@ -4009,20 +4067,26 @@ class ReportSummaryTotalForm
 	}
 
 	/**
-	 * Returns the su
-	 * @return number
+	 * Income less cost.
+	 * @return number|null null when some of the income is in another currency
 	 */
 	function getNet()
 	{
+		if ($this->mixed()) {
+			return null;
+		}
 		return ($this->getIncome() - $this->getCost());
 	}
 
 	/**
-	 * Returns the su
-	 * @return number
+	 * Net per cost, in percent.
+	 * @return number|null null as in getNet()
 	 */
 	function getRoi()
 	{
+		if ($this->mixed()) {
+			return null;
+		}
 		$cost = (float) $this->getCost();
 		if ($cost != 0.0) {
 			return round((float) $this->getNet() / $cost * 100);
@@ -5239,15 +5303,7 @@ class ReportSummaryTotalForm
 	 */
 	function getTransactionKeyLabel(): string
 	{
-		$key = (string) $this->getTransactionKey();
-		if (str_starts_with($key, 't:')) {
-			$id = hex2bin(substr($key, 2));
-			return $id === false ? '[Unreadable transaction ID]' : $id;
-		}
-		if ($key === 'n') {
-			return '[Not converted]';
-		}
-		return '[No transaction ID]';
+		return \Prosper202\Conversion\Ledger\LedgerLevels::transactionLabel((string) $this->getTransactionKey());
 	}
 
 	/**
@@ -5256,16 +5312,7 @@ class ReportSummaryTotalForm
 	 */
 	function getGoalSourceKeyLabel(): string
 	{
-		$key = (string) $this->getGoalSourceKey();
-		if (str_starts_with($key, 'g:')) {
-			$name = (string) $this->getGoalName();
-			return 'Goal: ' . ($name !== '' ? $name : '#' . substr($key, 2) . ' (not found)');
-		}
-		if (str_starts_with($key, 's:')) {
-			$source = \Prosper202\Conversion\Ledger\ConversionSource::tryFrom(substr($key, 2));
-			return $source !== null ? $source->label() : substr($key, 2);
-		}
-		return '[Not converted]';
+		return \Prosper202\Conversion\Ledger\LedgerLevels::goalSourceLabel((string) $this->getGoalSourceKey(), $this->getGoalName());
 	}
 
 	/**
@@ -5274,12 +5321,7 @@ class ReportSummaryTotalForm
 	 */
 	function getMatchMethodKeyLabel(): string
 	{
-		$key = (string) $this->getMatchMethodKey();
-		if (str_starts_with($key, 'm:')) {
-			$method = \Prosper202\Conversion\Ledger\MatchMethod::tryFrom(substr($key, 2));
-			return $method !== null ? $method->label() : substr($key, 2);
-		}
-		return '[Not converted]';
+		return \Prosper202\Conversion\Ledger\LedgerLevels::matchMethodLabel((string) $this->getMatchMethodKey());
 	}
 
 	function setGoalName($arg0)
@@ -5570,9 +5612,10 @@ class ReportSummaryTotalForm
 	function populate($arg0)
 	{
 		if (is_array($arg0)) {
+			$this->others = \Prosper202\DataEngine\ClickCurrencies::add($this->others, $arg0);
 
 			// Attempt to populate the form
-			foreach ($arg0 as $key => $value) {
+			foreach (\Prosper202\DataEngine\ClickCurrencies::withoutColumns($arg0) as $key => $value) {
 				if (is_array($value)) {
 					$entry = preg_replace_callback("/_([a-zA-Z0-9])/", fn($m) => strtoupper((string) $m[1]), (string) $key);
 					if (is_callable([$this, 'add' . ucfirst((string) $entry)])) {
@@ -5625,7 +5668,9 @@ class ReportSummaryTotalForm
 					$child_tracking_form = $this->getChildForm();
 				}
 				$child_tracking_form->populate($arg0);
-				$tmp_array[$child_tracking_form->getId()] = $child_tracking_form;
+				// Under the key it was looked up by: a rotator level's getId() is ''
+				// for the none group, so each of its rows replaced the last.
+				$tmp_array[$index] = $child_tracking_form;
 				$this->setChildArray($tmp_array);
 			}
 		}

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Controller;
+use Prosper202\Database\Connection;
+use Prosper202\Rotator\RuleSplitTime;
 
 class CampaignsController extends Controller
 {
@@ -36,6 +38,87 @@ class CampaignsController extends Controller
 
     protected function deletedColumn(): ?string { return 'aff_campaign_deleted'; }
 
+    /** What the overview takes from the list, and from the reports. */
+    private const array OVERVIEW_PARAMS = ['q', 'filter', 'sort', 'sort_dir', 'limit', 'offset', 'time_from', 'time_to', 'period', 'show'];
+
+    /**
+     * GET /campaigns/overview: the campaigns the list answers for the same
+     * `q` and `filter[...]`, each with its figures for the window as the
+     * campaign breakdown computes them, all 0 for one with no clicks in it.
+     * It sorts by the list's fields and by any figure.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function overview(array $params): array
+    {
+        // filter[...] is a list, which rejectUnknown() refuses; listConditions() reads it.
+        \Api\V3\Support\ReportFilter::rejectUnknown(array_diff_key($params, ['filter' => 1]), self::OVERVIEW_PARAMS);
+        $limit = \Api\V3\Support\QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
+        $offset = \Api\V3\Support\QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        [$where, $binds, $types] = $this->listConditions($params);
+        $sortable = $this->listSortFields();
+        foreach (ReportsController::metricFields() as $metric) {
+            // A campaign with no clicks has no row of figures: it sorts as the 0 it answers.
+            $sortable[$metric] = "COALESCE($metric, 0)";
+        }
+        $orderBy = \Api\V3\Support\ListQuery::orderBy($params, $sortable, $this->primaryKey()) ?? $this->listOrderBy();
+        // It writes, so before the snapshot, which holds what it locks until the report is read.
+        $this->beforeListRead();
+
+        return (new \Prosper202\Database\Connection($this->db))->atOneMoment(
+            fn (): array => $this->overviewNow($params, $where, $binds, $types, $orderBy, $limit, $offset)
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array<string, mixed>
+     */
+    private function overviewNow(array $params, array $where, array $binds, string $types, string $orderBy, int $limit, int $offset): array
+    {
+        $figures = (new ReportsController($this->db, $this->userId))
+            ->campaignFigures(array_intersect_key($params, array_flip(['time_from', 'time_to', 'period', 'show'])));
+        if ($figures['others'] !== [] && in_array($params['sort'] ?? '', ReportsController::metricFields(), true)) {
+            // A figure another currency's money leaves unknown sorts last either way, as the breakdown's.
+            $orderBy = "(figures_campaign_id IS NOT NULL AND {$params['sort']} IS NULL), $orderBy";
+        }
+
+        $whereClause = implode(' AND ', $where);
+        $stmt = $this->prepare("SELECT COUNT(*) AS total FROM 202_aff_campaigns WHERE $whereClause");
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Campaign count failed');
+        $total = (int) ($this->resultOf($stmt, 'Campaign count failed')->fetch_assoc()['total']
+            ?? throw new \Api\V3\Exception\DatabaseException('Campaign count returned no row'));
+        $stmt->close();
+
+        $columns = implode(', ', $this->selectColumns());
+        $stmt = $this->prepare("SELECT $columns, " . implode(', ', [...ReportsController::metricFields(), ...$figures['others']]) . "
+            FROM 202_aff_campaigns
+            LEFT JOIN ({$figures['sql']}) figures ON figures.figures_campaign_id = aff_campaign_id
+            WHERE $whereClause
+            ORDER BY $orderBy
+            LIMIT ? OFFSET ?");
+        $this->bind($stmt, $figures['types'] . $types . 'ii', ...[...$figures['binds'], ...$binds, \Api\V3\Support\PageRows::fetchLimit($limit), $offset]);
+        $this->execute($stmt, 'Campaign overview failed');
+        $result = $this->resultOf($stmt, 'Campaign overview failed');
+        $rows = [];
+        while ($row = $result->fetch_assoc()) {
+            $metrics = $figures['row']($row);
+            $rows[] = $this->withVersionMetadata(array_diff_key(\Prosper202\DataEngine\ClickCurrencies::withoutColumns($row), $metrics)) + $metrics;
+        }
+        $stmt->close();
+        [$rows, $truncated] = \Api\V3\Support\PageRows::cut($rows, $limit);
+
+        return [
+            'data' => $rows,
+            'truncated' => $truncated,
+            'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
+        ] + $figures['answer'];
+    }
+
     protected function fields(): array
     {
         return [
@@ -45,9 +128,9 @@ class CampaignsController extends Controller
             'aff_campaign_url_3'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
             'aff_campaign_url_4'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
             'aff_campaign_url_5'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
-            'aff_campaign_payout'          => ['type' => 'd', 'required' => true, 'range' => [-999999.99, 999999.99]],
+            'aff_campaign_payout'          => ['type' => 'd', 'scale' => 2, 'required' => true, 'range' => [-999999.99, 999999.99]],
             'aff_campaign_currency'        => ['type' => 's', 'max_length' => 3],
-            'aff_campaign_foreign_payout'  => ['type' => 'd', 'default' => 0, 'range' => [-999999.99, 999999.99]],
+            'aff_campaign_foreign_payout'  => ['type' => 'd', 'scale' => 2, 'default' => 0, 'range' => [-999999.99, 999999.99]],
             'aff_network_id'               => ['type' => 'i', 'required' => true, 'range' => self::MEDIUMINT_UNSIGNED],
             'aff_campaign_cloaking'        => ['type' => 'i', 'range' => self::TINYINT],
             'aff_campaign_rotate'          => ['type' => 'i', 'range' => self::TINYINT],
@@ -106,6 +189,24 @@ class CampaignsController extends Controller
         }
 
         return $links;
+    }
+
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $this->pendingLinks = $this->linksIn($payload);
+        try {
+            return parent::planned(array_diff_key($payload, $this->pendingLinks), $id);
+        } catch (\Api\V3\Exception\NothingToUpdateException $e) {
+            if ($this->pendingLinks === []) {
+                throw $e;
+            }
+
+            return $this->pendingLinks;
+        } finally {
+            $this->pendingLinks = [];
+        }
     }
 
     #[\Override]
@@ -273,7 +374,349 @@ class CampaignsController extends Controller
         return $body;
     }
 
-    /** Set while a clone's transaction is open: the reads in it leave the account's other campaigns alone. */
+    /** The parts of a campaign setup, in the order they are made: the body's key => [controller, id field, API area]. */
+    private const array SETUP_PARTS = [
+        'aff_network'  => [AffNetworksController::class, 'aff_network_id', 'aff-networks'],
+        'ppc_network'  => [PpcNetworksController::class, 'ppc_network_id', 'ppc-networks'],
+        'ppc_account'  => [PpcAccountsController::class, 'ppc_account_id', 'ppc-accounts'],
+        'campaign'     => [self::class, 'aff_campaign_id', 'campaigns'],
+        'landing_page' => [LandingPagesController::class, 'landing_page_id', 'landing-pages'],
+        'tracker'      => [TrackersController::class, 'tracker_id', 'trackers'],
+    ];
+
+    /**
+     * The API areas a setup of $payload writes: `campaigns`, the route's own,
+     * and one for each part it would create. A part `template` fills in
+     * counts, whether or not the account has the record already: that is only
+     * known once the setup runs. A body setup() would refuse for its shape is
+     * refused here.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return list<string>
+     */
+    public static function setupAreas(array $payload): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
+        $areas = ['campaigns'];
+        foreach (self::setupParts($payload)[0] as $name => $part) {
+            if (is_array($part)) {
+                $areas[] = self::SETUP_PARTS[$name][2];
+            }
+        }
+
+        return array_values(array_unique($areas));
+    }
+
+    /** @return list<string> the keys a setup's body may have */
+    private static function setupKeys(): array
+    {
+        return [...array_keys(self::SETUP_PARTS), 'template'];
+    }
+
+    /**
+     * POST /campaigns/setup: a category, a traffic source, an account on it,
+     * an offer and a landing page, each the id of one of the account's or the
+     * body its own POST takes, and the tracker that joins them, with its link.
+     * A traffic source's body also takes its `variables`. `template` names a
+     * traffic source and a network whose values fill in what is left out
+     * (CampaignSetupTemplate).
+     * What is new is created in one transaction. The links between the parts
+     * are filled in here, so a part that sends one is refused. A dry run
+     * creates them and rolls back: a new offer's category is only there to be
+     * checked once it is created. The dispatcher holds the request to each
+     * area setupAreas() names.
+     *
+     * @param array<array-key, mixed> $payload
+     * @param array<string, mixed>|null $server the request ($_SERVER), for the link's address
+     * @return array<string, mixed>
+     */
+    public function setup(array $payload, bool $dryRun, ?array $server = null): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::setupKeys(), 'a campaign setup');
+        [$parts, $template] = self::setupParts($payload);
+        $makers = [];
+        foreach (self::SETUP_PARTS as $name => [$class]) {
+            $makers[$name] = $class === self::class ? $this : new $class($this->db, $this->userId);
+        }
+
+        // As in a clone: the repair locks every campaign of the account.
+        $this->publicIdsRepaired = true;
+        $preview = null;
+        try {
+            return $this->allOrNothing(function () use ($parts, $template, $makers, $dryRun, $server, &$preview): array {
+                $answer = $this->setupAnswer($parts, $template, $makers, $server);
+                if ($dryRun) {
+                    $preview = self::setupPreview($parts, $answer);
+                    throw new \RuntimeException('A dry run is rolled back');
+                }
+
+                return $answer;
+            }, ...array_values(array_filter($makers, fn (Controller $maker): bool => $maker !== $this)));
+        } catch (\Throwable $e) {
+            // Set by the last statement of the dry run, so nothing but its own throw can follow it.
+            if ($preview === null || $e instanceof \Api\V3\Exception\WriteCommittedException) {
+                throw $e;
+            }
+
+            return $preview;
+        } finally {
+            $this->publicIdsRepaired = false;
+        }
+    }
+
+    /**
+     * The parts setup() would make, as a proposal's review shows them.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedSetup(array $payload): array
+    {
+        $made = $this->setup($payload, true);
+
+        return array_intersect_key($made['data'], self::SETUP_PARTS);
+    }
+
+    /**
+     * The body's parts by name, with what its template fills in: an id, a new
+     * record's body, or null for one it leaves out.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array{array<string, int|array<array-key, mixed>|null>, \Api\V3\Support\CampaignSetupTemplate}
+     */
+    private static function setupParts(array $payload): array
+    {
+        $template = \Api\V3\Support\CampaignSetupTemplate::read($payload);
+        $errors = [];
+        $parts = [];
+        foreach (self::SETUP_PARTS as $name => [, $idField]) {
+            $value = $payload[$name] ?? null;
+            if (is_string($value) && ctype_digit($value)) {
+                $value = \Api\V3\Support\QueryInt::param([$name => $value], $name, 0, 0, PHP_INT_MAX, "$idField of one of yours");
+            }
+            if ($value !== null && !(is_int($value) && $value > 0) && !(is_array($value) && ($value === [] || !array_is_list($value)))) {
+                $errors[$name] = "Send the $idField of one of yours, or an object with a new one's fields";
+            }
+            $parts[$name] = $value;
+        }
+        $parts['tracker'] ??= [];
+        $parts = $template->fill($parts, $errors);
+        if (is_int($parts['tracker'])) {
+            $errors['tracker'] = 'A setup makes its tracker: send an object with its fields (click_cpc, click_cpa, click_cloaking,'
+                . ' text_ad_id), or leave it out. GET /trackers/{id}/url answers the link of one there is';
+        }
+        if ($parts['campaign'] === null && !isset($errors['campaign'])) {
+            $errors['campaign'] = 'Required: the aff_campaign_id of one of yours, or an object with a new campaign\'s fields';
+        }
+        if (is_array($parts['campaign']) && $parts['aff_network'] === null && !isset($errors['aff_network'])) {
+            $errors['aff_network'] = 'Required with a new campaign: the aff_network_id of one of yours, or an object with a new category\'s fields';
+        }
+        if (is_int($parts['campaign']) && is_array($parts['aff_network'])) {
+            $errors['aff_network'] = 'The campaign you named has its category: leave this out, or send a new campaign';
+        }
+        if (is_array($parts['ppc_network'])) {
+            foreach (\Api\V3\Support\CampaignSetupTemplate::variableErrors($parts['ppc_network']) as $field => $message) {
+                $errors["ppc_network.$field"] = $message;
+            }
+            if (is_int($parts['ppc_account'])) {
+                $errors['ppc_network'] = 'The account you named has its traffic source: leave this out, or send a new account';
+            }
+        }
+        if ($parts['ppc_network'] !== null && $parts['ppc_account'] === null) {
+            $errors['ppc_account'] = 'Required with a traffic source, since the link names an account on it: the ppc_account_id of one of yours,'
+                . ' or an object with a new account\'s fields';
+        }
+        $filled = ['campaign' => ['aff_network_id'], 'landing_page' => ['aff_campaign_id'],
+            'ppc_account' => $parts['ppc_network'] === null ? [] : ['ppc_network_id'],
+            'tracker' => ['aff_campaign_id', 'ppc_account_id', 'landing_page_id', 'rotator_id']];
+        foreach ($filled as $name => $links) {
+            foreach (is_array($parts[$name]) ? array_intersect($links, array_keys($parts[$name])) : [] as $link) {
+                $errors["$name.$link"] = $link === 'rotator_id'
+                    ? 'A setup\'s link goes to its campaign: POST /trackers makes a redirector\'s'
+                    : 'Leave this out: a setup fills it in from its other parts';
+            }
+        }
+        if (is_array($parts['landing_page']) && !in_array($parts['landing_page']['landing_page_type'] ?? 0, [0, '0'], true)) {
+            $errors['landing_page.landing_page_type'] = 'A setup\'s landing page promotes its campaign (0, the default): an advanced page'
+                . ' belongs to none, so make it with POST /landing-pages';
+        }
+        if ($errors !== []) {
+            throw new \Api\V3\Exception\ValidationException('Validation failed', $errors);
+        }
+
+        return [$parts, $template];
+    }
+
+    /**
+     * Each part read or created, in order, and the tracker's link; run in
+     * setup()'s transaction.
+     *
+     * @param array<string, int|array<array-key, mixed>|null> $parts
+     * @param array<string, Controller> $makers
+     * @param array<string, mixed>|null $server
+     * @return array{data: array<string, mixed>}
+     */
+    private function setupAnswer(array $parts, \Api\V3\Support\CampaignSetupTemplate $template, array $makers, ?array $server): array
+    {
+        $conn = new \Prosper202\Database\Connection($this->db);
+        if (array_filter($parts, static fn (mixed $part, string $name): bool => is_array($part) && $template->looksUp($name), ARRAY_FILTER_USE_BOTH) !== []) {
+            $template->lock($conn, $this->userId);
+        }
+        $ids = array_map(static fn (int|array|null $part): int => is_int($part) ? $part : 0, $parts);
+        $data = ['created' => [], 'reused' => []];
+        $sourceId = 0;
+        foreach ($parts as $name => $part) {
+            $idField = self::SETUP_PARTS[$name][1];
+            if (is_array($part) && $template->looksUp($name)) {
+                $existing = $template->existing($name, $part, $conn, $this->userId, $ids['ppc_network']);
+                if ($existing !== null) {
+                    $ids[$name] = $part = $existing;
+                    $data['reused'][] = $name;
+                }
+            }
+            if ($part === null) {
+                $data[$name] = null;
+                continue;
+            }
+            if (is_int($part)) {
+                $record = $this->assertSetupPartFits($name, $part, $makers[$name], $ids);
+                $data[$name] = [$idField => $part];
+                if ($name === 'campaign') {
+                    $template->campaignNamed($record);
+                }
+                $sourceId = (int) ($record['ppc_network_id'] ?? $sourceId);
+                continue;
+            }
+            $variables = [];
+            if ($name === 'ppc_network') {
+                $variables = $part['variables'] ?? [];
+                unset($part['variables']);
+            }
+            $links = match ($name) {
+                'ppc_account' => $ids['ppc_network'] === 0 ? [] : ['ppc_network_id' => $ids['ppc_network']],
+                'campaign' => ['aff_network_id' => $ids['aff_network']],
+                'landing_page' => ['aff_campaign_id' => $ids['campaign']],
+                'tracker' => ['aff_campaign_id' => $ids['campaign'], 'ppc_account_id' => $ids['ppc_account'], 'landing_page_id' => $ids['landing_page']],
+                default => [],
+            };
+            try {
+                $made = $makers[$name]->create($part + $links);
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                $errors = [];
+                foreach ($e->getFieldErrors() as $field => $message) {
+                    // A link is another part's: aff_network_id is what `aff_network` named.
+                    $errors[isset($links[$field]) ? self::setupPartOf($field) : "$name.$field"] = $message;
+                }
+                throw new \Api\V3\Exception\ValidationException($e->getMessage() . " ($name)", $errors, $e);
+            }
+            $data[$name] = $made['data'];
+            if (isset($made['meta']['normalized'])) {
+                $data['normalized'][$name] = $made['meta']['normalized'];
+            }
+            $data['created'][] = $name;
+            $ids[$name] = (int) $made['data'][$idField];
+            if ($name === 'ppc_network') {
+                $of = new PpcNetworkVariablesController($this->db, $this->userId);
+                $data[$name]['variables'] = array_map(static fn (array $variable): array => $of->create($ids[$name], $variable)['data'], $variables);
+            } elseif ($name === 'ppc_account' && $ids['ppc_network'] === 0) {
+                $sourceId = (int) $made['data']['ppc_network_id'];
+            }
+        }
+        $template->sourceUsed($sourceId, $conn, $this->userId);
+        $data['template'] = $template->answer();
+        /** @var TrackersController $trackers */
+        $trackers = $makers['tracker'];
+        $data['link'] = $trackers->getTrackingUrl($ids['tracker'], [], $server)['data'];
+
+        return ['data' => $data];
+    }
+
+    /** The part whose id $field holds. */
+    private static function setupPartOf(string $field): string
+    {
+        foreach (self::SETUP_PARTS as $name => [, $idField]) {
+            if ($idField === $field) {
+                return $name;
+            }
+        }
+        throw new \LogicException("No part of a setup is named by $field");
+    }
+
+    /**
+     * An id the body names is a live record of the account's, and goes with
+     * the parts it is joined to: a campaign is in the category sent beside
+     * it, a landing page is one of the campaign's own, and an account is on
+     * the traffic source sent beside it.
+     *
+     * @param array<string, int> $ids
+     * @return array<string, mixed> the record
+     */
+    private function assertSetupPartFits(string $name, int $id, Controller $maker, array $ids): array
+    {
+        try {
+            $record = (array) ($maker === $this ? parent::get($id) : $maker->get($id))['data'];
+        } catch (\Api\V3\Exception\NotFoundException) {
+            $list = '/' . str_replace('_', '-', $name) . 's';
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [$name => "$id is not one of yours, or it was removed (GET $list lists them)"]);
+        }
+        $error = match (true) {
+            $name === 'campaign' && $ids['aff_network'] !== 0 && (int) $record['aff_network_id'] !== $ids['aff_network']
+                => ['aff_network', "Campaign $id is in category {$record['aff_network_id']}, not {$ids['aff_network']}: leave aff_network out"],
+            $name === 'ppc_account' && $ids['ppc_network'] !== 0 && (int) $record['ppc_network_id'] !== $ids['ppc_network']
+                => ['ppc_account', "Account $id is on traffic source {$record['ppc_network_id']}, not {$ids['ppc_network']}: leave ppc_network out"],
+            $name === 'landing_page' && (int) $record['landing_page_type'] !== 0
+                => ['landing_page', "Landing page $id is advanced: its tracker names no campaign, so make it with POST /trackers"],
+            $name === 'landing_page' && (int) $record['aff_campaign_id'] !== $ids['campaign']
+                => ['landing_page', "Landing page $id promotes campaign {$record['aff_campaign_id']}, not this setup's: name that campaign, or send a new landing page"],
+            default => null,
+        };
+        if ($error !== null) {
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [$error[0] => $error[1]]);
+        }
+
+        return $record;
+    }
+
+    /**
+     * A dry run's answer: the parts as they were made before the rollback,
+     * without what a second run would give differently (their ids and the
+     * link, null here).
+     *
+     * @param array<string, int|array<array-key, mixed>|null> $parts
+     * @param array{data: array<string, mixed>} $answer
+     * @return array{data: array<string, mixed>}
+     */
+    private static function setupPreview(array $parts, array $answer): array
+    {
+        $data = $answer['data'];
+        $unknown = ['aff_campaign_id_public', 'landing_page_id_public', ...array_map(
+            static fn (string $name): string => self::SETUP_PARTS[$name][1],
+            $data['created']
+        )];
+        if (!isset($parts['tracker']['tracker_id_public'])) {
+            $unknown[] = 'tracker_id_public';
+        }
+        foreach ($data['created'] as $name) {
+            $record = array_diff_key($data[$name], ['version' => 1, 'etag' => 1]);
+            foreach (array_intersect($unknown, array_keys($record)) as $field) {
+                // 0 is "none" (a tracker with no landing page), not an id to come.
+                $record[$field] = $record[$field] === 0 ? 0 : null;
+            }
+            if ($name === 'ppc_network') {
+                $record['variables'] = array_map(
+                    static fn (array $variable): array => ['ppc_variable_id' => null, 'ppc_network_id' => null] + $variable,
+                    $record['variables']
+                );
+            }
+            $data[$name] = $record;
+        }
+        $would = $data['created'];
+        unset($data['created']);
+
+        return ['data' => ['dry_run' => true, 'action' => 'setup', 'resource' => 'campaigns', 'would_create' => $would, 'link' => null] + $data];
+    }
+
+    /** Set while a clone's or a setup's transaction is open: the reads in it leave the account's other campaigns alone. */
     private bool $publicIdsRepaired = false;
 
     #[\Override]
@@ -360,6 +803,23 @@ class CampaignsController extends Controller
         $this->bind($stmt, 'i', $this->userId);
         $this->execute($stmt, 'Campaign public id repair failed');
         $stmt->close();
+    }
+
+    /** A campaign whose address changed restarts the results of the rules that send to it (RuleSplitTime). */
+    #[\Override]
+    protected function writeRow(?array $current, array $clean, callable $write): mixed
+    {
+        if ($current === null || array_intersect_key($clean, array_flip(RuleSplitTime::ADDRESS[RuleSplitTime::CAMPAIGN])) === []) {
+            return $write();
+        }
+
+        return RuleSplitTime::withAddressWrite(
+            new Connection($this->db),
+            $this->userId,
+            RuleSplitTime::CAMPAIGN,
+            [(int) $current['aff_campaign_id']],
+            $write
+        );
     }
 
     #[\Override]

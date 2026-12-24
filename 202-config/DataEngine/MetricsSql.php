@@ -34,6 +34,37 @@ CASE WHEN SUM(clicks) > 0 THEN SUM(2st.cost)/SUM(clicks) ELSE 0 END AS cpc,
 (SUM(2st.income)-SUM(2st.cost)) AS net,
 CASE WHEN SUM(2st.cost) > 0 THEN ((SUM(2st.income)-SUM(2st.cost))/SUM(2st.cost)*100) ELSE 0 END as roi';
 
+    /**
+     * GROUPED_SELECT, or, over clicks some of whose income is in another
+     * currency, the same with that income beside it: each currency's sums
+     * (ClickCurrencies::columns()), MIXED, 1 on a row with such an amount,
+     * and the figures income is part of (payout, EPC, net, ROI) null there,
+     * since nothing converts it. A row's income is the account's currency's.
+     */
+    public static function groupedSelect(?ClickCurrencies $currencies): string
+    {
+        if ($currencies === null) {
+            return self::GROUPED_SELECT;
+        }
+        $sum = static fn (string $column): string => "SUM(2st.$column)";
+        $mixed = $currencies->mixedSql($sum);
+        $sql = preg_replace_callback(
+            '/^(CASE WHEN .* END|\(SUM\(2st\.income\)-SUM\(2st\.cost\)\)) as (payout|epc|net|roi)\b/mi',
+            static fn (array $m): string => "CASE WHEN $mixed THEN NULL ELSE $m[1] END AS $m[2]",
+            self::GROUPED_SELECT,
+            -1,
+            $replaced
+        );
+        if ($sql === null || $replaced !== 4) {
+            throw new \LogicException('The four figures income is part of were not found in GROUPED_SELECT');
+        }
+
+        return $sql . $currencies->columns($sum) . ", $mixed AS " . self::MIXED;
+    }
+
+    /** groupedSelect()'s column saying a row earned an amount in another currency. */
+    public const string MIXED = 'other_money';
+
     private function __construct()
     {
     }

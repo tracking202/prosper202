@@ -182,6 +182,7 @@ if ($delete_success == true) {
 }
 
 require_once __DIR__ . '/_includes/setup_ui.php';
+require_once __DIR__ . '/_includes/split_test_ui.php';
 
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/rotator.php';
@@ -287,6 +288,25 @@ foreach ($rotators as $rotator) {
 	if ((int) $rotator['id'] === $selectedId) {
 		$selected = $rotator;
 	}
+}
+
+// The chosen redirector's split tests: each reads the rule's clicks, so the
+// page draws first and asks for them (ajax/split_test.php), only the first few
+// unless one is asked for by name.
+$splitMost = 3;
+$splitRules = [];
+$splitRest = [];
+[$splitFrom, $splitFromError] = p202_split_day($_GET['split_from'] ?? null);
+if ($selected !== null) {
+	$splitAsked = \Prosper202\Http\PostedId::read($_GET['split_rule'] ?? null);
+	$splitIn = array_values(array_filter(
+		$rulesByRotator[$selectedId] ?? [],
+		static fn (array $rule): bool => count($redirectsByRule[(int) $rule['id']] ?? []) > 1
+	));
+	// Sorting is stable: the rule asked for comes first, the others keep their order.
+	usort($splitIn, static fn (array $a, array $b): int => ((int) $b['id'] === $splitAsked) <=> ((int) $a['id'] === $splitAsked));
+	$splitRules = array_slice($splitIn, 0, $splitMost);
+	$splitRest = array_slice($splitIn, $splitMost);
 }
 
 // ── The editor's parts, rendered for saved rules and as <template>s ──────
@@ -402,6 +422,7 @@ echo p202_setup_query_flashes([
 	'deleted' => 'Redirector removed, with its rules.',
 	'rules_added' => 'Rules saved.',
 ], $_GET);
+echo p202_split_winner_flash();
 if ($error) {
 	echo p202_setup_error_flashes($error, ['rotator_name']);
 }
@@ -519,7 +540,41 @@ if ($error) {
 		<p class="text-body-secondary">Choose a redirector to edit its default destination and rules.</p>
 	<?php } else {
 		$rules = $rulesByRotator[(int) $selected['id']] ?? [];
-		$defaultType = !empty($selected['default_lp']) ? 'lp' : (!empty($selected['default_url']) ? 'url' : 'campaign'); ?>
+		$defaultType = !empty($selected['default_lp']) ? 'lp' : (!empty($selected['default_url']) ? 'url' : 'campaign');
+		foreach ($splitRules as $splitRule) {
+			$splitUrl = $base . 'tracking202/ajax/split_test.php?' . http_build_query(
+				['rotator_id' => $selectedId, 'rule_id' => (int) $splitRule['id']] + ($splitFrom === '' ? [] : ['split_from' => $splitFrom])
+			); ?>
+			<section class="p202-panel mb-3">
+				<div class="p202-panel__head">
+					<h3 class="p202-panel__title" id="split-<?php echo (int) $splitRule['id']; ?>-results">Split test: <?php echo p202_setup_e($splitRule['rule_name']); ?></h3>
+				</div>
+				<div class="p202-panel__body" data-p202-split-results="<?php echo p202_setup_e($splitUrl); ?>" data-p202-split-token="<?php echo p202_setup_e($token); ?>" aria-busy="true"><p class="text-body-secondary mb-0">Reading this rule's results…</p></div>
+			</section>
+		<?php }
+		if ($splitFromError !== null) {
+			echo p202_flash('bad', $splitFromError);
+		}
+		if ($splitRest !== []) { ?>
+			<p class="form-text">More split tests on this redirector:
+				<?php foreach ($splitRest as $splitPlace => $splitRule) {
+					echo ($splitPlace > 0 ? ', ' : '') . '<a href="' . p202_setup_e($self . '?rotator_id=' . $selectedId . '&split_rule=' . (int) $splitRule['id'] . ($splitFrom === '' ? '' : '&split_from=' . rawurlencode($splitFrom)) . '#rules') . '">' . p202_setup_e($splitRule['rule_name']) . '</a>';
+				} ?>.</p>
+		<?php }
+		if ($splitRules !== []) { ?>
+			<details class="p202-disclosure mb-3"<?php echo $splitFrom !== '' ? ' open' : ''; ?>>
+				<summary>Advanced <span class="p202-disclosure__hint">count visitors from a later day</span></summary>
+				<div class="p202-disclosure__body">
+					<form class="p202-toolbar" method="get" action="<?php echo p202_setup_e($self . '#rules'); ?>">
+						<input type="hidden" name="rotator_id" value="<?php echo $selectedId; ?>">
+						<label class="form-label mb-0" for="split_from">Count from</label>
+						<input type="date" class="form-control w-auto" id="split_from" name="split_from" value="<?php echo p202_setup_e($splitFrom); ?>">
+						<button type="submit" class="btn btn-secondary">Read again</button>
+					</form>
+					<div class="form-text">A rule's results count from its last change to a weight, a destination, a criterion or its switch, or to the URL of a campaign or landing page it sends to. A rule last changed before Prosper202 1.9.82 has no such day recorded: choose the day after its last change. Do not choose a day because its result looks better: that makes a lucky result look certain.</div>
+				</div>
+			</details>
+		<?php } ?>
 		<form id="rules-form" data-rules-url="<?php echo p202_setup_e($base . 'tracking202/ajax/rotator.php'); ?>" data-rotator-id="<?php echo (int) $selected['id']; ?>" data-done-url="<?php echo p202_setup_e($self . '?rotator_id=' . (int) $selected['id'] . '&rules_added=1#rules'); ?>" data-type-warnings="<?php echo p202_setup_e((string) json_encode($typeWarnings, JSON_INVALID_UTF8_SUBSTITUTE)); ?>">
 			<?php echo p202_setup_token_field($token); ?>
 			<div data-rules-error></div>

@@ -6,8 +6,10 @@ include_once(str_repeat("../", 1) . '202-config/functions-api.php');
 include_once(str_repeat("../", 1) . '202-config/functions-utils.php');
 include_once(str_repeat("../", 1) . '202-config/functions-empty.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
+require_once __DIR__ . '/../202-config/functions-host-survey-ui.php';
 require_once __DIR__ . '/../202-config/functions-traffic-source-owners-ui.php';
 require_once __DIR__ . '/../202-config/functions-restore-notice-ui.php';
+require_once __DIR__ . '/../202-config/functions-backups-ui.php';
 
 AUTH::require_user();
 
@@ -85,10 +87,18 @@ $adminShown = static function (string $form) use ($db, $adminShownRows, $egressS
     if ($form === 'sign_in_ad') {
         return ['hide_ad' => (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden()];
     }
+    if ($form === 'host_survey') {
+        $survey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
+
+        return ['answer' => $survey['answer'], 'values' => $survey['values']?->toArray()];
+    }
     if ($form === 'geoip') {
         $refresh = new \Prosper202\GeoIp\RefreshStore(new \Prosper202\Database\Connection($db));
 
         return ['credentials' => $refresh->read()->credentialsFingerprint()];
+    }
+    if ($form === 'backups') {
+        return p202_backups_shown(new \Prosper202\Backup\BackupStore(new \Prosper202\Database\Connection($db)));
     }
     [$column, $userId] = $adminShownRows[$form];
     $conn = new \Prosper202\Database\Connection($db);
@@ -272,6 +282,37 @@ if (isset($_POST['sign_in_ad'])) {
     p202_account_redirect('202-account/administration.php#sign-in-ad');
 }
 
+// The hosting survey's answer, for the whole install (Prosper202\HostSurvey\HostSurvey).
+if (isset($_POST['host_survey_save'])) {
+    $adminRequireShown('host_survey', 'host-survey');
+    try {
+        $surveyAnswer = p202_host_survey_posted($_POST, (new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $surveyValues);
+    } catch (\Prosper202\HostSurvey\ValueRefused $refused) {
+        p202_account_flash('bad', 'The hosting details could not be read, so nothing was changed: ' . $refused->getMessage() . '.');
+        p202_account_redirect('202-account/administration.php#host-survey');
+    }
+    if ($surveyAnswer === null) {
+        p202_account_flash('bad', 'Choose Yes or No; nothing was changed.');
+        p202_account_redirect('202-account/administration.php#host-survey');
+    }
+    try {
+        $survey = new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db));
+        if ($surveyValues !== null) {
+            $survey->agree($surveyValues, (int) ($_SESSION['user_id'] ?? 0), time());
+            p202_account_flash('ok', $survey->read()['sent_at'] === null
+                ? 'Thank you. The daily cron job sends the values below, once.'
+                : 'Saved. This install has sent its values already, and sends them only once.');
+        } else {
+            $survey->decline((int) ($_SESSION['user_id'] ?? 0), time());
+            p202_account_flash('ok', 'Nothing about this server is sent.');
+        }
+    } catch (\Throwable $failed) {
+        error_log('administration.php: the hosting survey answer could not be saved: ' . $failed->getMessage());
+        p202_account_flash('bad', 'Your answer could not be saved just now; nothing changed. Try again.');
+    }
+    p202_account_redirect('202-account/administration.php#host-survey');
+}
+
 // The GeoIP database's refresh (Prosper202\GeoIp): the install's MaxMind
 // account ID and licence key, which are stored and never shown again (an
 // empty box keeps the stored one), their removal, and a refresh now.
@@ -335,6 +376,20 @@ if (isset($_POST['geoip_action'])) {
             . ' says why, and the panel below shows the database installed.');
         p202_account_redirect('202-account/administration.php#geoip');
     }
+}
+
+// The database backups (functions-backups-ui.php).
+$backupErrors = [];
+if (isset($_POST['backup_action'])) {
+    $backupErrors = p202_backups_posted(
+        $db,
+        (int) ($_SESSION['user_id'] ?? 0),
+        $_POST,
+        static function () use ($adminRequireShown): void {
+            $adminRequireShown('backups', 'backups');
+        }
+    );
+    $fieldErrors += $backupErrors;
 }
 
 // The egress proxy (Prosper202\Http\EgressProxy): saved here for the
@@ -769,6 +824,12 @@ try {
     $signInAdHidden = null;
 }
 $signInAdPaid = \Prosper202\License\PaidLicence::ofThisInstall($db);
+$hostSurvey = null;
+try {
+    $hostSurvey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
+} catch (\Throwable $surveyError) {
+    error_log('Settings: the hosting survey answer could not be read: ' . $surveyError->getMessage());
+}
 $geoDirShown = getenv('P202_GEO_DIR') ?: getTrackingDomain() . get_absolute_url() . '202-config/geo/';
 $geoipNow = time();
 $geoipDatabase = \Prosper202\GeoIp\CityDatabase::status(\Prosper202\GeoIp\CityDatabase::PATH, $geoipNow);
@@ -926,6 +987,7 @@ if ($tsOwners['error'] !== null) {
 }
 echo p202_postback_queue_notice($db, (int) ($_SESSION['user_own_id'] ?? $_SESSION['user_id'] ?? 0), get_absolute_url());
 echo p202_restore_notice(p202_restore_notices($db), $self, (string) ($_SESSION['token'] ?? ''));
+echo p202_backups_notice($db);
 echo p202_reclick_backfill_notice($db);
 $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClicks);
 if ($unsavedWarning !== null) {
@@ -1141,6 +1203,37 @@ if ($proxyWarning !== null) {
 				<?php } ?>
 			</div>
 		</section>
+
+		<section class="p202-panel mt-4" id="host-survey">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Hosting details</h2>
+				<?php echo match (true) {
+					$hostSurvey === null => '',
+					$hostSurvey['sent_at'] !== null => '<span class="p202-pill p202-pill--good">Sent</span>',
+					$hostSurvey['answer'] === 'yes' => '<span class="p202-pill p202-pill--good">To be sent</span>',
+					default => '<span class="p202-pill">Not shared</span>',
+				}; ?>
+			</div>
+			<div class="p202-panel__body">
+				<?php if ($hostSurvey === null) { ?>
+				<div class="form-text">Your answer could not be read just now. Reload to try again.</div>
+				<?php } else { ?>
+				<p class="form-text mt-0">Whether Tracking202 learns what this server runs, to decide which panels, databases and PHP versions to support first.</p>
+				<?php if ($hostSurvey['sent_at'] !== null) { ?>
+				<p class="form-text">Sent on <?php echo $e(gmdate('M j, Y', $hostSurvey['sent_at'])); ?>. An install sends its values once, so nothing more is sent whichever you choose.</p>
+				<?php } elseif ($hostSurvey['tries'] >= \Prosper202\HostSurvey\HostSurvey::TRIES) { ?>
+				<p class="form-text">Tracking202 could not be reached in <?php echo (int) $hostSurvey['tries']; ?> tries, so the values were not sent. Save Yes to try again.</p>
+				<?php } ?>
+				<form method="post" action="<?php echo $e($self . '#host-survey'); ?>">
+					<?php echo p202_account_token_field(); ?>
+					<?php echo p202_account_shown_field('host_survey', $adminShown('host_survey')); ?>
+					<input type="hidden" name="host_survey_save" value="1">
+					<?php echo p202_host_survey_fields((new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $hostSurvey['answer'], $hostSurvey['values']?->toArray() ?? []); ?>
+					<button class="btn btn-secondary btn-sm mt-2" type="submit">Save</button>
+				</form>
+				<?php } ?>
+			</div>
+		</section>
 	</div>
 
     <div class="col-12">
@@ -1234,6 +1327,10 @@ if ($proxyWarning !== null) {
                 <?php } ?>
             </div>
         </section>
+    </div>
+
+    <div class="col-12">
+        <?php p202_backups_panel($db, $backupErrors, $_POST, $self); ?>
     </div>
 
     <div class="col-12">

@@ -318,7 +318,8 @@ final class CampaignCloneIntegrationTest extends TestCase
             (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
         );
         $other->begin_transaction();
-        $other->query("UPDATE 202_aff_campaigns SET aff_campaign_name = 'locked' WHERE aff_campaign_id = $held");
+        // By the primary key: MariaDB may take the index on aff_campaign_id, whose end every new campaign's row waits for.
+        $other->query("UPDATE 202_aff_campaigns FORCE INDEX (PRIMARY) SET aff_campaign_name = 'locked' WHERE aff_campaign_id = $held");
         self::q('SET SESSION innodb_lock_wait_timeout = 1');
         try {
             self::assertSame('Boots (Clone)', $this->campaigns()->cloneCampaign($id, [], false)['data']['aff_campaign_name']);

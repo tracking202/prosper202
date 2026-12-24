@@ -130,6 +130,7 @@ var reportHourByDayCmd = &cobra.Command{
 			if err := output.RenderWith(grid, opts); err != nil {
 				return err
 			}
+			noteTableMoney(cmd, data, grid)
 		}
 		noteForPeople(cmd, hourByDayNote(answer))
 		return nil

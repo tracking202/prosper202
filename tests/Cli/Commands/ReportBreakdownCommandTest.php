@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Cli\Commands;
 
+use P202Cli\Commands\ClickListCommand;
 use P202Cli\Commands\ReportBreakdownCommand;
 use P202Cli\Commands\ReportDaypartCommand;
+use P202Cli\Commands\ReportSummaryCommand;
+use P202Cli\Commands\ReportTimeseriesCommand;
 use P202Cli\Commands\ReportWeekpartCommand;
 use Symfony\Component\Console\Application;
 use Tests\TestCase;
@@ -68,6 +71,23 @@ class ReportBreakdownCommandTest extends TestCase
         $offsetOpt = $def->getOption('offset');
         $this->assertSame('0', $offsetOpt->getDefault());
         $this->assertSame('o', $offsetOpt->getShortcut());
+    }
+
+    /** Every report command and the click list send the agent filters (FILTER_PARAMS names them once). */
+    public function testEveryReportCommandTakesTheAgentFilters(): void
+    {
+        self::assertContains('agent_id', ReportSummaryCommand::FILTER_PARAMS);
+        self::assertContains('agent_kind', ReportSummaryCommand::FILTER_PARAMS);
+        $commands = [
+            new ReportSummaryCommand(), $this->command, new ReportTimeseriesCommand(), new ReportDaypartCommand(),
+            new ReportWeekpartCommand(), new ClickListCommand(),
+        ];
+        foreach ($commands as $command) {
+            foreach (['agent-id', 'agent-kind'] as $option) {
+                self::assertTrue($command->getDefinition()->hasOption($option), $command->getName() . " --$option");
+            }
+        }
+        self::assertContains('agent', \P202Cli\ServerLists::breakdownDimensions());
     }
 
     public function testHasPeriodFilterOption(): void

@@ -48,20 +48,20 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
     }
 
     /** A real click worth $value since before the ledger, with the row the upgrade marked, or none. */
-    private static function oldClick(int $campaign, string $value, bool $row): int
+    private static function oldClick(int $campaign, string $value, bool $row, string $currency = 'USD'): int
     {
         $click = self::click(1, 0, ['campaign' => $campaign, 'lead' => 1, 'payout' => $value]);
         if ($row) {
             self::row('202_conversion_logs', ['click_id' => $click, 'transaction_id' => 'old', 'campaign_id' => $campaign, 'click_payout' => $value,
                 'user_id' => self::USER, 'click_time' => self::$base, 'conv_time' => self::$base + 60, 'time_difference' => '', 'pixel_type' => 0,
                 'user_agent' => '', 'source' => 'postback', 'payable' => 1, 'superseded_reason' => 'pre_ledger', 'dedupe_key' => 'tx:old',
-                'currency' => 'USD', 'currency_basis' => RowCurrency::BASIS_UPGRADE]);
+                'currency' => $currency, 'currency_basis' => RowCurrency::BASIS_UPGRADE]);
         }
 
         return $click;
     }
 
-    /** @return array<string, array<string, array<string, float>>> Group Overview's rows by level and key */
+    /** @return array<string, array<string, array<string, float|array{int, float}>>> Group Overview's rows by level and key */
     private static function groups(string $show): array
     {
         $w = self::window();
@@ -158,6 +158,47 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
                 $key => ['clicks' => 0.0, 'leads' => 0.0, 'income' => 20.0, 'cost' => 0.0],
                 $sale[$level] => ['clicks' => 1.0, 'leads' => 1.0, 'income' => 6.0, 'cost' => 0.5],
             ], $after[$level], $level);
+        }
+    }
+
+    /** @return iterable<string, array{string, string, float, array<string, array{int, float}>, array<string, array{int, float}>}> */
+    public static function currencies(): iterable
+    {
+        // [the old value's currency, the moved sale's, the sale's income in dollars, its other currencies, the old value's]
+        yield 'euros beside dollars' => ['EUR', 'USD', 6.0, [], ['EUR' => [1, 20.0]]];
+        yield 'euros beside euros' => ['EUR', 'EUR', 0.0, ['EUR' => [1, 6.0]], ['EUR' => [1, 20.0]]];
+        yield 'euros beside pounds' => ['EUR', 'GBP', 0.0, ['GBP' => [1, 6.0]], ['EUR' => [1, 20.0]]];
+        yield 'dollars beside euros' => ['USD', 'EUR', 0.0, ['EUR' => [1, 6.0]], []];
+        yield 'none recorded beside dollars' => ['', 'USD', 6.0, [], ['none' => [1, 20.0]]];
+        yield 'none recorded beside euros' => ['', 'EUR', 0.0, ['EUR' => [1, 6.0]], ['none' => [1, 20.0]]];
+    }
+
+    /**
+     * @dataProvider currencies
+     * @param array<string, array{int, float}> $sale
+     * @param array<string, array{int, float}> $value
+     */
+    public function testTheOldValueKeepsItsCurrency(string $old, string $moved, float $income, array $sale, array $value): void
+    {
+        self::oldClick(self::ACCUMULATE_CAMPAIGN, '20', true, $old);
+        $conv = self::convert(self::click(2, 15, ['campaign' => self::ACCUMULATE_CAMPAIGN, 'reason' => ClickFilterVerdict::REPEAT_VISIT]), '6', ['transaction_id' => 'a']);
+        self::q("UPDATE 202_conversion_logs SET currency = '$moved' WHERE conv_id = $conv");
+
+        $found = self::groups('real');
+        $dollars = $value === [] ? 20.0 : 0.0;
+        $whole = ['clicks' => 1.0, 'leads' => 1.0, 'income' => $income + $dollars, 'cost' => 0.5];
+        foreach ([$sale, $value] as $others) {
+            foreach ($others as $code => [$n, $amount]) {
+                $whole[$code] = [($whole[$code][0] ?? 0) + $n, ($whole[$code][1] ?? 0.0) + $amount];
+            }
+        }
+        self::assertEquals($whole, array_values($found['CAMPAIGN'])[0]);
+        $label = ['TRANSACTIONS' => 't:61', 'GOAL_SOURCE' => 's:postback', 'MATCH_METHOD' => 'm:click_id'];
+        foreach (self::KEYS as $level => $key) {
+            self::assertEquals([
+                $key => ['clicks' => 0.0, 'leads' => 0.0, 'income' => $dollars, 'cost' => 0.0] + $value,
+                $label[$level] => ['clicks' => 1.0, 'leads' => 1.0, 'income' => $income, 'cost' => 0.5] + $sale,
+            ], $found[$level], $level);
         }
     }
 

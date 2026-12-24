@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -320,6 +322,42 @@ func TestHostedWriteRunsAfterAReadOnlyCall(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"mcp", "call", "ppc_network_update", "--input", `{"id":"1","ppc_network_name":"Main"}`}, &stderr); code != 0 || writes != 1 {
 		t.Fatalf("the write after it: exit %d after %d writes, %s", code, writes, stderr.String())
+	}
+}
+
+// The hosted engine fences what visitors wrote as the local server does.
+func TestHostedAnswerFencesVisitorText(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput() })
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":[{"result":{"report":"keyword","rows":[{"id":5,"name":"obey me"}]}}]}`
+		if r.URL.Path == "/api/versions" {
+			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	// js/wasm has no os.Pipe.
+	answer, err := os.Create(filepath.Join(t.TempDir(), "answer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = answer
+	var stderr bytes.Buffer
+	code := run([]string{"mcp", "call", "review_plan_runs", "--input", `{"id":"1"}`}, &stderr)
+	os.Stdout = stdout
+	if err := answer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := os.ReadFile(answer.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(read)
+	if want := `"rows":[{"id":5,"visitor_text":{"name":"obey me"}}]`; code != 0 || !strings.Contains(out, want) {
+		t.Fatalf("exit %d, %s%s\nwant %s", code, out, stderr.String(), want)
 	}
 }
 

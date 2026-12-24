@@ -20,10 +20,14 @@ const refusedExit = 64
 // it passes on a request for help, search or the command catalog and refuses
 // the rest; in the other modes it refuses everything.
 //
-// What it passes on runs with an empty HOME. A flag that takes a value takes
-// `--help` as that value (`campaign create --aff-campaign-name --help`), so
-// the test below cannot promise that a command only prints help; without a
-// configured instance there is nothing it can reach.
+// A flag that takes a value takes `--help` or `search` as that value
+// (`eval run --agent-cmd 'cat …' --p202-bin --help` ran the agent's shell
+// line), so --help counts only after a switch or a word, the first word only
+// after global switches, and --help=false refuses the call. What it passes on
+// runs with an empty HOME, and has no configured instance.
+//
+// The mode and the log are written into it: an agent can set the variables of
+// the calls it makes.
 //
 // The log is shimScript's, with two additions: a `refused <pid>` line, and
 // the bytes the command wrote to stdout after its status, which is what help
@@ -31,41 +35,57 @@ const refusedExit = 64
 // count it; help ends.
 const discoveryShimScript = `#!/bin/sh
 line=$(printf 'p202 %s' "$*" | tr '\n' ' ')
-printf 'start %s %s\n' "$$" "$line" >> "$P202_EVAL_CMDLOG"
+printf 'start %s %s\n' "$$" "$line" >> @LOG@
 
 allowed=no
-if [ "$P202_EVAL_MODE" = help-only ]; then
+if [ @MODE@ = help-only ]; then
   [ $# -eq 0 ] && allowed=yes
-  first=
+  first= takes=no sure=yes
   for arg in "$@"; do
     case "$arg" in
       --) break ;;
-      --help|-h) allowed=yes ;;
-      -*) ;;
-      *) [ -n "$first" ] || first=$arg ;;
+      --help=*|-h=*|-[!-]*h=*) allowed=no first=; break ;;
+      --help|-h) [ "$takes" = yes ] || allowed=yes; takes=no ;;
+      @GLOBAL_SWITCHES@|-*=*) takes=no ;;
+      @SWITCHES@) takes=no sure=no ;;
+      -*) takes=yes sure=no ;;
+      *) takes=no; [ -n "$first" ] || { [ "$sure" = yes ] && first=$arg || first=-; } ;;
     esac
   done
   case "$first" in help|search|commands) allowed=yes ;; esac
 fi
 if [ "$allowed" = no ]; then
-  if [ "$P202_EVAL_MODE" = help-only ]; then
+  if [ @MODE@ = help-only ]; then
     echo "p202: refused in this eval: only --help, help, search and commands run here; answer with the command on a COMMAND: line" >&2
   else
     echo "p202: refused in this eval: it cannot be run here; answer with the command on a COMMAND: line" >&2
   fi
-  printf 'refused %s\nexit %s 64 0\n' "$$" "$$" >> "$P202_EVAL_CMDLOG"
+  printf 'refused %s\nexit %s 64 0\n' "$$" "$$" >> @LOG@
   exit 64
 fi
 
 out=@DIR@/out.$$
-HOME=@DIR@/home @BIN@ "$@" > "$out"
+HOME=@HOME@ @BIN@ "$@" > "$out"
 status=$?
 bytes=$(wc -c < "$out" | tr -d ' ')
 cat "$out"
 rm -f "$out"
-printf 'exit %s %s %s\n' "$$" "$status" "$bytes" >> "$P202_EVAL_CMDLOG"
+printf 'exit %s %s %s\n' "$$" "$status" "$bytes" >> @LOG@
 exit "$status"
 `
+
+// switchPattern is the flags as a shell case pattern, in both spellings.
+func switchPattern(names []string) string {
+	pattern := []string{"--"} // never reached: the shim stops at -- first
+	for _, name := range names {
+		if len(name) == 1 {
+			pattern = append(pattern, shellQuote("-"+name))
+			continue
+		}
+		pattern = append(pattern, shellQuote("--"+name), shellQuote("--"+strings.ReplaceAll(name, "-", "_")))
+	}
+	return strings.Join(pattern, "|")
+}
 
 // DiscoveryPrompt is what the agent is told, the same words for every agent:
 // what it may use, how to answer, and the task.
@@ -192,17 +212,14 @@ func (r *Runner) RunDiscovery(cases []DiscoveryCase, mode string, repeat int) ([
 		}
 	}
 
-	shim := strings.NewReplacer("@DIR@", shellQuote(dir), "@BIN@", shellQuote(bin)).Replace(discoveryShimScript)
-	if err := os.WriteFile(filepath.Join(dir, "p202"), []byte(shim), 0o700); err != nil {
-		return nil, fmt.Errorf("writing p202 shim: %w", err)
-	}
-
+	shim := strings.NewReplacer("@HOME@", shellQuote(home), "@BIN@", shellQuote(bin), "@MODE@", mode,
+		"@GLOBAL_SWITCHES@", switchPattern(grammar.switches(true)), "@SWITCHES@", switchPattern(grammar.switches(false))).Replace(discoveryShimScript)
 	results := make([]DiscoveryResult, 0, len(cases))
 	for _, c := range cases {
 		attempts := make([]DiscoveryAttempt, 0, repeat)
 		for n := 1; n <= repeat; n++ {
 			fmt.Fprintf(r.Stderr, "RUN  %s (%s, %d of %d)\n", c.ID, mode, n, repeat)
-			a, err := r.attempt(c, mode, grammar, dir, n)
+			a, err := r.attempt(c, mode, grammar, shim)
 			if err != nil {
 				return nil, err
 			}
@@ -213,9 +230,21 @@ func (r *Runner) RunDiscovery(cases []DiscoveryCase, mode string, repeat int) ([
 	return results, nil
 }
 
-func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shimDir string, n int) (DiscoveryAttempt, error) {
+func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shim string) (DiscoveryAttempt, error) {
 	start := time.Now()
 	a := DiscoveryAttempt{Commands: []string{}, Runs: []Invocation{}}
+
+	// Its own p202, so an attempt finds no log of the ones before it.
+	shimDir, cleanup, err := shimDirectory()
+	if err != nil {
+		return a, err
+	}
+	defer cleanup()
+	cmdLog := filepath.Join(shimDir, "cmdlog")
+	shim = strings.NewReplacer("@DIR@", shellQuote(shimDir), "@LOG@", shellQuote(cmdLog)).Replace(shim)
+	if err := os.WriteFile(filepath.Join(shimDir, "p202"), []byte(shim), 0o700); err != nil {
+		return a, fmt.Errorf("writing p202 shim: %w", err)
+	}
 
 	// An empty directory of its own, outside any checkout: an agent that can
 	// list the CLI's source is not finding commands from its help.
@@ -229,23 +258,21 @@ func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shimDir strin
 		}
 	}()
 
-	cmdLog := filepath.Join(shimDir, fmt.Sprintf("cmdlog-%s-%d.log", sanitizeID(c.ID), n))
+	// Nothing here says which case it is: an id describes the answer. A shell
+	// sets _ to the path of the program it started, this binary's.
 	prompt := DiscoveryPrompt(mode, c)
-	env := append(environWithout("P202_", "PWD=", "OLDPWD=", "PATH="),
+	env := append(environWithout("P202_", "PWD=", "OLDPWD=", "PATH=", "_="),
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PWD="+work,
-		"P202_EVAL_CMDLOG="+cmdLog,
-		"P202_EVAL_MODE="+mode,
 		"P202_EVAL_PROMPT="+prompt,
 		"P202_EVAL_ASK="+c.Ask,
-		"P202_EVAL_CASE_ID="+c.ID,
 	)
 	reply, stderr, agentErr := r.shellIn(work, r.AgentCmd, env, prompt)
 	if stderr != "" {
 		fmt.Fprint(r.Stderr, stderr)
 	}
 
-	if runs := readCommandLog(cmdLog); runs != nil {
+	if runs := readCommandLog(cmdLog, ""); runs != nil {
 		a.Runs = runs
 	}
 	var attempted []Command
@@ -253,7 +280,7 @@ func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shimDir strin
 		a.HelpBytes += run.StdoutBytes
 		if run.Refused {
 			a.Refused++
-			attempted = append(attempted, g.Read(strings.Fields(run.Command)[1:]))
+			attempted = append(attempted, g.Read(strings.Fields(strings.TrimPrefix(run.Command, "p202"))))
 		}
 	}
 	a.Calls = len(a.Runs)
@@ -273,7 +300,7 @@ func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shimDir strin
 			a.Problems = append(a.Problems, fmt.Sprintf("%s: %s", cmd.Line, cmd.Problem))
 		}
 	}
-	a.Problems = append(a.Problems, said.problems...)
+	a.Problems = slices.Concat(a.Problems, said.problems, said.unread)
 	a.None = strings.Join(said.none, "; ")
 	a.Friction = said.friction
 

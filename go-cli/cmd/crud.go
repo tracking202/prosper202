@@ -1512,6 +1512,7 @@ func init() {
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
 			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageSendToWinnerCmd(e))
 			cmd.AddCommand(newLandingPageTestPlanCmd(e))
 			cmd.AddCommand(newLandingPagePriceTestCmd(e))
 		case "ppc-network":
@@ -1533,9 +1534,9 @@ func init() {
 	}
 
 	if campaignCmd != nil {
-		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignReplaceURLCmd())
+		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignSetupCmd(), newCampaignTemplatesCmd(), newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
-		campaignCmd.AddCommand(newCampaignEconomicsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd(), campaignOverviewCmd)
 	}
 
 	if trackerCmd != nil {

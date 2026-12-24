@@ -376,6 +376,15 @@ var reportBreakevenCmd = &cobra.Command{
 		if resp.Offset != nil {
 			page["offset"] = *resp.Offset
 		}
+		var money map[string]interface{}
+		if err := json.Unmarshal(data, &money); err != nil {
+			return fmt.Errorf("parsing the breakdown: %w", err)
+		}
+		for _, f := range []string{summaryCurrencyField, summaryOtherCurrenciesField} {
+			if v, ok := money[f]; ok {
+				page[f] = v
+			}
+		}
 		out, err := pageJSON(rows, page)
 		if err != nil {
 			return withHint(err, "%s", breakdownFiguresHint)
@@ -466,6 +475,7 @@ var filterDimension = map[string]string{
 	"country_id": "country", "aff_network_id": "", "ppc_network_id": "",
 	"text_ad_id": "", "region_id": "", "isp_id": "", "browser_id": "", "platform_id": "", "device_type": "",
 	"method_of_promotion": "", "show": "", "keyword": "", "ip": "", "referer": "", "publisher_id": "",
+	"agent_id": "", "agent_kind": "",
 }
 
 // loadAttributionCheck fetches the attribution breakdown rows for keys (the ids of the classic rows being checked) over
@@ -938,6 +948,7 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			// Each listed row, with the raw figures it was classified on. With --payout, winners also keeps the other
 			// converting rows (maybe): counted per sale, they may be profitable.
 			var picked, maybe []*triageRow
+			unknownNet := 0
 			for _, r := range rows {
 				clicks := toFloat(r["total_clicks"])
 				leads := toFloat(r["total_leads"])
@@ -950,6 +961,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 				}
 				if clicks < minClicks {
 					continue
+				}
+				// Null: the row earned in two currencies, so it has no profit to be a winner on. Its cost still judges it.
+				if v, ok := r["total_net"]; ok && v == nil && r["total_income"] != nil && payoutFlag <= 0 {
+					unknownNet++
 				}
 				t := &triageRow{clicks: clicks, leads: leads, cost: cost}
 				bucket, reason := t.classify(net, payout, maxCPC)
@@ -976,6 +991,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			}
 			// The attribution check reads only the rows kept (and maybe), by id.
 			var notes []string
+			if unknownNet > 0 {
+				notes = append(notes, fmt.Sprintf("%d row(s) earned in more than one currency, so their profit is not known: "+
+					"they are judged only on spend with no conversion and on break-even CPC (--payout values each conversion instead)", unknownNet))
+			}
 			if !noCheck && len(picked)+len(maybe) > 0 {
 				var keys []string
 				for _, t := range append(append([]*triageRow{}, picked...), maybe...) {
@@ -984,7 +1003,9 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					}
 				}
 				var check *starterCheck
-				check, notes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				var checkNotes []string
+				check, checkNotes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				notes = append(notes, checkNotes...)
 				if check != nil {
 					check.payout = payoutFlag
 					if check.salesModel != "" {
@@ -1180,7 +1201,7 @@ var triageReadNote = fmt.Sprintf("It reads up to the %d rows with the most click
 func init() {
 	addReportFilters(reportBreakevenCmd)
 	reportBreakevenCmd.Flags().StringP("breakdown", "b", "keyword", "Dimension")
-	enumFlag(reportBreakevenCmd, "breakdown", dimensionEnum(breakdownDimensions))
+	enumFlag(reportBreakevenCmd, "breakdown", rankedDimensionEnum())
 	reportBreakevenCmd.Flags().Float64("max-cpc", 0, "Override the payout-derived break-even CPC target")
 	reportBreakevenCmd.Flags().StringP("limit", "l", "", "Rows per page (default 50, max 500)")
 	reportBreakevenCmd.Flags().StringP("offset", "o", "", "Rows to skip")
@@ -1237,12 +1258,13 @@ func init() {
 	for _, c := range []*cobra.Command{losers, winners} {
 		addReportFilters(c)
 		c.Flags().StringP("breakdown", "b", "keyword", "Dimension to triage")
-		enumFlag(c, "breakdown", dimensionEnum(breakdownDimensions))
+		enumFlag(c, "breakdown", rankedDimensionEnum())
 		c.Flags().Float64("min-clicks", 1, "Ignore rows with fewer than N clicks (significance floor)")
 		c.Flags().Float64("max-cpc", 0, "Break-even CPC target (else payout × each row's conversions per click, from --payout or the campaign)")
 		c.Flags().Float64("payout", 0, "Revenue per conversion, e.g. your average order value: each row's break-even CPC is this × its conversions per click, and its profit at this payout (payout_net; total_net stays the breakdown's) and first-touch ROI value each sale at this. Unlike --aff-campaign-id it doesn't filter the report, so the attribution check still runs")
 		reportCmd.AddCommand(c)
 	}
+	addOutputHelp(losers, winners)
 	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (default: the first active First touch model)")
 	losers.Flags().Bool("no-attribution-check", false, "List classic last-click losers only, without the first-touch starter check")
 	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")

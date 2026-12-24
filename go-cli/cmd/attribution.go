@@ -406,7 +406,7 @@ var attrQueueCmd = &cobra.Command{
 
 var attrRetryCmd = &cobra.Command{
 	Use:   "retry",
-	Short: "Try failed attribution work again now: failed conversions, visitor merges and model changes are made due and the worker run once",
+	Short: "Retry failed attribution work now: conversions, visitor merges and model changes, in one worker run",
 	Long: `Try the account's failed attribution work again now.
 
 Every conversion, visitor merge and model change that failed is made due at
@@ -428,7 +428,10 @@ row carries last_error. Fix what it names, then run this.`,
 		}
 		data, err := c.Post("attribution/queue/retry", map[string]interface{}{})
 		if err != nil {
-			return withHint(err, "Nothing was run again. See what is failing and why with `p202 attribution queue`; if the server itself is failing, check `p202 system health`.")
+			if api.MayHaveRun(err) {
+				return withHint(err, "The failed work may have been run again: `p202 attribution queue` shows what still fails and why. Look there before running this again; if the server itself is failing, check `p202 system health`.")
+			}
+			return withHint(err, "%s", strings.TrimSpace("Nothing was run again. "+api.HintFor(err)))
 		}
 		return render(data)
 	},
@@ -482,4 +485,5 @@ func init() {
 
 	attributionCmd.AddCommand(attrModelCmd, attrBreakdownCmd, attrJourneysCmd, attrJourneyCmd, attrQueueCmd, attrRetryCmd)
 	rootCmd.AddCommand(attributionCmd)
+	addOutputHelp(attrBreakdownCmd, attrJourneysCmd, attrJourneyCmd)
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 include_once(__DIR__ . '/connect.php');
 include_once(__DIR__ . '/functions-install.php');
 include_once(__DIR__ . '/functions-install-helpers.php');
+include_once(__DIR__ . '/functions-host-survey-ui.php');
 if (!isset($db) || !($db instanceof mysqli)) {
 	_die('Database connection unavailable.');
 }
@@ -145,8 +146,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 	}
 
+	// The hosting survey's answer: optional, and read before the install starts,
+	// so what it stores is what the form showed.
+	$survey_answer = null;
+	$survey_values = null;
+	if ($csrf_ok) {
+		try {
+			$survey_answer = p202_host_survey_posted($_POST, (new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $survey_values);
+		} catch (\Prosper202\HostSurvey\ValueRefused $refused) {
+			if (($error['general'] ?? '') === '') {
+				$error['general'] = '<div class="error">The hosting details could not be read: '
+					. htmlentities($refused->getMessage(), ENT_QUOTES, 'UTF-8') . '. Reload the page, or choose No, then submit once more.</div>';
+			}
+		}
+	}
+
 	//if the CSRF check passed, the license key is valid and no validation error occurred, create the account
-	if ($csrf_ok && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass'])) {
+	if (($error['general'] ?? '') === '' && $csrf_ok && $license_ok && empty($error['user_email']) && empty($error['user_name']) && empty($error['user_pass'])) {
 
 		//no error, so now set up the mysql database structures and the account
 		$installer = new INSTALL();
@@ -220,6 +236,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$typed_license_key,
 				$typed_licence ?? null
 			);
+
+			// Stored only: the daily cron job sends a yes, so no answer slows the install.
+			try {
+				$survey = new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db));
+				if ($survey_answer === 'yes' && $survey_values !== null) {
+					$survey->agree($survey_values, (int) $user_id, time());
+				} elseif ($survey_answer === 'no') {
+					$survey->decline((int) $user_id, time());
+				}
+			} catch (\Throwable $e) {
+				error_log('Prosper202 install: the hosting survey answer was not stored: ' . $e->getMessage());
+				$install_warnings[] = 'Your answer about sharing hosting details was not saved, so nothing is sent. You can answer in <strong>Account &rsaquo; Settings</strong>.';
+			}
 
 			// auto_cron registration calls an external service; treat any failure as optional.
 			try {
@@ -438,6 +467,20 @@ if (!$success) {
 					<div class="invalid-feedback d-block js-field-error" id="error-user_pass"><?php echo $error['user_pass']; ?></div>
 				</div>
 			</div>
+
+			<fieldset class="border rounded p-3 mb-3" id="host-survey">
+				<legend class="fs-6 mb-1">Share what this server runs? <span class="text-secondary">(optional)</span></legend>
+				<p class="form-text mt-0">It tells us which panels, databases and PHP versions to support first.</p>
+				<?php
+				$survey_posted = $_POST['host_survey'] ?? null;
+				echo p202_host_survey_fields(
+					(new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info),
+					in_array($survey_posted, ['yes', 'no'], true) ? $survey_posted : null,
+					p202_host_survey_shown($_POST)
+				);
+				?>
+				<p class="form-text mb-0">You are asked only here. Leave it blank to send nothing; either way you can change it in Account &rsaquo; Settings.</p>
+			</fieldset>
 
 			<button class="btn btn-primary btn-lg w-100" type="submit">Install Prosper202 ClickServer</button>
 			<p class="small text-secondary mt-3 mb-0">Need help? Read the <a href="https://support.tracking202.com/" target="_blank" rel="noopener noreferrer">install guide</a>.</p>

@@ -252,7 +252,7 @@ final class PriceTestAnalysisTest extends TestCase
     public function testAGroupsCallThatDoesNotStandAmongTheGroupsIsHeld(): void
     {
         $clear = PriceTestAnalysis::analyze([self::price('A', 19, 8000, 400), self::price('B', 29, 8000, 390)], ['draws' => 5000]);
-        $held = PriceTestAnalysis::heldAmongGroups($clear['verdict']);
+        $held = PriceTestAnalysis::heldAmongGroups($clear['verdict'], []);
         self::assertSame('open', $held['kind']);
         self::assertSame('clear', $held['held']);
         self::assertSame(['many_segments'], $held['held_by']);
@@ -261,6 +261,37 @@ final class PriceTestAnalysisTest extends TestCase
             'Too early to call in this group: B (29) is ahead, but not by more than chance gives one of the groups read together. Go by the whole test.',
             $held['summary']
         );
+    }
+
+    /** The verdict of a test whose split has no time recorded, in every shape its sentence is made in: the call itself is qualified. */
+    public function testACallOfATestWithNoSplitTimeSaysItIsNotCertain(): void
+    {
+        $said = SplitTestAnalysis::SPLIT_TIME_UNKNOWN;
+        $rows = [
+            'clear' => [self::price('A', 19, 8000, 400), self::price('B', 29, 8000, 390)],
+            'safe' => [self::price('A', 19, 200000, 10000), self::price('B', 19.01, 200000, 10010)],
+            'open' => [self::price('A', 19, 800, 40), self::price('B', 29, 800, 26)],
+            'short' => [self::price('A', 19, 300, 3), self::price('B', 29, 300, 2)],
+        ];
+        foreach ($rows as $kind => $prices) {
+            $known = PriceTestAnalysis::analyze($prices, ['draws' => 5000]);
+            $unknown = PriceTestAnalysis::analyze($prices, ['draws' => 5000, 'split_time_unknown' => true]);
+            self::assertSame($kind === 'short' ? 'open' : $kind, $known['verdict']['kind']);
+            $words = static fn (string $summary): string => in_array($kind, ['clear', 'safe'], true) ? "Not certain: $said If they do not, $summary" : "$summary $said";
+            self::assertSame($words($known['verdict']['summary']), $unknown['verdict']['summary']);
+            self::assertSame($words(PriceTestAnalysis::masked($known)['verdict']['summary']), PriceTestAnalysis::masked($unknown)['verdict']['summary'], "$kind, masked");
+            self::assertSame([...$known['warnings'], 'split_time_unknown'], $unknown['warnings']);
+            unset($known['verdict']['summary'], $unknown['verdict']['summary'], $known['warnings'], $unknown['warnings']);
+            self::assertSame($known, $unknown);
+
+            $row = static fn (array $warnings): array => ['problems' => [], 'verdict' => ['summary' => ''] + PriceTestAnalysis::analyze($prices, ['draws' => 5000])['verdict'],
+                'versions' => array_map(static fn (array $p): array => ['buyers' => $p['buyers']], $prices), 'warnings' => $warnings,
+                'prices' => array_map(static fn (array $p): array => array_intersect_key($p, ['name' => 1, 'chance_best' => 1]), $known['prices'])];
+            $of = static fn (array $warnings): string => PriceTestAnalysis::maskedSegment($row($warnings), ['A' => 19.0, 'B' => 29.0], false, 0.01)['verdict']['summary'];
+            self::assertSame($words($of([])), $of(['split_time_unknown']), "$kind, a group's, masked");
+        }
+        $clear = PriceTestAnalysis::analyze($rows['clear'], ['draws' => 5000])['verdict'];
+        self::assertStringEndsWith("Go by the whole test. $said", PriceTestAnalysis::heldAmongGroups($clear, ['split_time_unknown'])['summary']);
     }
 
     public function testARefundShareStartsFromEveryPricesShare(): void

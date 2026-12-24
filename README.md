@@ -415,6 +415,9 @@ stops taking traffic, then upgrade — through `202-config/upgrade.php`, or the
 pages say the same above their button. From 1.9.55, the 1-click page replaces
 the files and then sends you to the upgrade page for the database step, which
 checks the database server's version before it changes anything.
+From 1.9.82 the 1-click page also makes an encrypted backup of its own before it
+changes anything, and stops if that fails; daily backups are on Account ›
+Settings ([Database backups](documentation/features/backups.md)).
 The 1-click upgrade installs only a release signed by Tracking202: it downloads
 over HTTPS from my.tracking202.com, checks the zip's signature before writing
 anything, and refuses a download that does not verify, saying why. It needs
@@ -597,7 +600,7 @@ walked through with real output in the
 
 Your AI app works on your own install. The clicks, conversions and customer records it reads are in your database, and you decide what it may change:
 
-- **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person applies it with `p202 change apply`, which re-runs the write under that person's own key; a propose-only key cannot make the writes it proposes.
+- **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person approves it on Account › Proposed changes or with `p202 change apply`; either way the write runs with that person's own permissions, in the account it was proposed for; a propose-only key cannot make the writes it proposes.
 - **Keys limited to the job:** an API key can be held to reading, proposing or writing, per area, and cannot make a broader key. A hosted connection never gets users, system settings or sync, and reads customer records only when you tick "Also read my customers' records" ([scopes](documentation/api/00-api-integrations.md#api-key-scopes)).
 - **Spend limits for AI agents:** Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign caps, step limits on budgets and bids, approval rules and a kill switch, with a log of every decision ([AI agent limits](documentation/api/32-agent-guard.md)).
 - **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.tracking202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).

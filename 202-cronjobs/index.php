@@ -95,6 +95,17 @@ function getDatabaseConnection(): mysqli
             'the record of this run'
         );
     }
+
+    // The database backup, when one is due or was asked for: after the run's
+    // record, and with the cron lock let go, since a big database takes longer
+    // than the minute until the next run. It has a lock of its own. A failure
+    // is recorded, shown on Settings and Home, and ends this run with status 1.
+    $cronLock = null;
+    $backup = \Prosper202\Backup\BackupRunner::forInstall()->runIfDue(time());
+    if ($backup !== null) {
+        echo 'Database backup: ' . htmlspecialchars($backup->line(), ENT_QUOTES) . '<br>';
+        flushOutput();
+    }
 } catch (Exception $e) {
     $errorMsg = date('Y-m-d H:i:s') . " - Cronjob Error: " . $e->getMessage() . "\n";
     echo "Error: " . $e->getMessage();
@@ -196,6 +207,9 @@ function RunDailyCronjob()
         // Shared benchmarks: each opted-in account's contribution for the
         // open half-year, sent once a period (Prosper202\Benchmarks\ContributionSender).
         SendSharedBenchmarks();
+
+        // The hosting survey, sent once if an administrator said yes to it.
+        SendHostSurvey();
 
         /* -------- NOW DELETE ALL THE OLD CRONJOB ENTRIES STUFF --------- */
         $mysql['cronjob_time'] = (int)$mysql['cronjob_time'] - 86400;
@@ -503,6 +517,21 @@ function SendSharedBenchmarks(): void
     }
 }
 
+/** The hosting survey's answer, when it is a yes not sent yet (Prosper202\HostSurvey\HostSurvey::sendWhenDue()). */
+function SendHostSurvey(): void
+{
+    try {
+        $sent = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection(getDatabaseConnection())))
+            ->sendWhenDue(\Prosper202\HostSurvey\HostSurveyClient::send(...), time());
+        if ($sent !== null) {
+            echo 'Hosting survey: ' . ($sent ? 'sent' : 'not sent, tried again tomorrow') . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Hosting survey send failed: ' . $e->getMessage());
+    }
+}
+
 /** The shared benchmarks' deletes still queued, asked again every hour until the service confirms them. */
 function RetrySharedBenchmarkDeletes(): void
 {
@@ -724,6 +753,13 @@ function PruneEndedApiKeys(): void
         }
     } catch (\Throwable $e) {
         error_log('Ended API key removal failed: ' . $e->getMessage());
+    }
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        \Prosper202\User\RevokedKeys::removeExpired($conn, time());
+        \Prosper202\User\ApiKeyActivity::removeOrphans($conn);
+    } catch (\Throwable $e) {
+        error_log('Removing the activity of deleted API keys failed: ' . $e->getMessage());
     }
 }
 
@@ -1112,6 +1148,17 @@ function RunSecondsCronjob()
             }
         } catch (\Throwable $e) {
             error_log('Notification outbox failed: ' . $e->getMessage());
+        }
+
+        // Changes proposed since the last notice, for the users who asked to
+        // be told: Slack's joins the queue below, email goes out here.
+        try {
+            $proposals = \Prosper202\Proposals\ProposalNotices::forInstall($db, $_SERVER, dirname(__DIR__))->sendDue(time());
+            if ($proposals > 0) {
+                echo 'Proposed-change notices: ' . (int) $proposals . '<br>';
+            }
+        } catch (\Throwable $e) {
+            error_log('Proposed-change notices failed: ' . $e->getMessage());
         }
 
         // Slack notices the pages queued (Prosper202\Notifications\SlackNoticeQueue),

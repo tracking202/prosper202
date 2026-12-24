@@ -28,7 +28,7 @@ CLICK_TABLES = (
     "202_repeat_visit_outcomes", "202_repeat_visit_superseded",
     "202_purlink_exit_order", "202_purlink_pixel_fires", "202_clicks_publisher",
     "202_clicks_ad_ids", "202_click_consent_refusals", "202_consent_records",
-    "202_click_openai_refs", "202_click_request_flags",
+    "202_click_openai_refs", "202_click_request_flags", "202_click_agents",
     "202_click_latest_visits", "202_clicks",
 )
 REQUIRED_TABLES = CLICK_TABLES + (

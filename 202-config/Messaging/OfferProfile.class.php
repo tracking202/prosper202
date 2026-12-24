@@ -12,14 +12,18 @@ final class OfferProfile
     private const DEVICE_TYPE_MOBILE = 2;
     private const DEVICE_TYPE_TABLET = 3;
 
-    /** Pure: assemble one offer entry from a raw joined DB row. */
+    /**
+     * Pure: assemble one offer entry from a raw joined DB row. An offer that
+     * earned in another currency than the account's (ClickCurrencies' columns
+     * in $r) has no `epc`: nothing converts it.
+     */
     public static function buildOfferRow(array $r): array
     {
         $url = UrlScrubber::scrub((string) ($r['aff_campaign_url'] ?? ''));
         $clicks = (float) ($r['clicks'] ?? 0);
         $income = (float) ($r['income'] ?? 0);
         $leads  = (float) ($r['leads'] ?? 0);
-        return [
+        $offer = [
             'name'      => (string) ($r['aff_campaign_name'] ?? ''),
             'url'       => $url,
             'domain'    => self::domain($url),
@@ -30,6 +34,16 @@ final class OfferProfile
             'conv_rate' => $clicks > 0 ? round($leads / $clicks, 4) : 0.0,
             'clicks_30d'=> (int) $clicks,
         ];
+        if (self::earnedInAnother($r)) {
+            unset($offer['epc']);
+        }
+        return $offer;
+    }
+
+    /** Whether a report row holds money in another currency than the account's. */
+    private static function earnedInAnother(array $r): bool
+    {
+        return \Prosper202\DataEngine\ClickCurrencies::hasMoney(\Prosper202\DataEngine\ClickCurrencies::others($r));
     }
 
     public static function planLimitPct(int $used, int $limit): int
@@ -78,6 +92,20 @@ final class OfferProfile
     public static function compute(mysqli $db, int $userId, int $now): array
     {
         self::$readFailed = null;
+        try {
+            // One snapshot: a sale in a new currency between two reads would be added as the account's money.
+            return (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => self::read($db, $userId, $now));
+        } catch (\Throwable $e) {
+            $out = self::read($db, $userId, $now);
+            self::$readFailed ??= $e->getMessage();
+
+            return $out;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private static function read(mysqli $db, int $userId, int $now): array
+    {
         $since = $now - 30 * 86400;
         $out = [
             'clicks_30d'=>0,'conversions_30d'=>0,'income_30d'=>0.0,'cost_30d'=>0.0,'net_30d'=>0.0,
@@ -89,18 +117,37 @@ final class OfferProfile
 
         $conn = new \Prosper202\Database\Connection($db);
 
+        // What each click earned in another currency than the account's; null when none did.
+        $others = null;
+        try {
+            $others = \Prosper202\DataEngine\ClickCurrencies::forReport(
+                $conn, $userId, \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $userId), $since, null,
+                \Prosper202\DataEngine\ShowRows::plain(), 'd');
+        } catch (\Throwable $e) {
+            self::$readFailed ??= $e->getMessage();
+        }
+        $otherColumns = $others?->columns();
+        $otherJoin = $others === null ? '' : ' ' . $others->join;
+        $otherTypes = $others->types ?? '';
+        $otherBinds = $others->binds ?? [];
+
         // --- 30d totals from the report cube ---
         $row = self::one($conn,
-            "SELECT COALESCE(SUM(clicks),0) c, COALESCE(SUM(leads),0) l,
-                    COALESCE(SUM(income),0) inc, COALESCE(SUM(cost),0) cost
-               FROM `202_dataengine`
-              WHERE user_id = ? AND click_time >= ? AND click_time <= ?", 'iii', [$userId, $since, $now]);
+            "SELECT COALESCE(SUM(d.clicks),0) c, COALESCE(SUM(d.leads),0) l,
+                    COALESCE(SUM(d.income),0) inc, COALESCE(SUM(d.cost),0) cost{$otherColumns}
+               FROM `202_dataengine` d{$otherJoin}
+              WHERE d.user_id = ? AND d.click_time >= ? AND d.click_time <= ?", $otherTypes . 'iii', [...$otherBinds, $userId, $since, $now]);
         if ($row !== null) {
             $out['clicks_30d'] = (int) ($row['c'] ?? 0);
             $out['conversions_30d'] = (int) ($row['l'] ?? 0);
             $out['income_30d'] = (float) ($row['inc'] ?? 0);
             $out['cost_30d'] = (float) ($row['cost'] ?? 0);
             $out['net_30d'] = $out['income_30d'] - $out['cost_30d'];
+            if (self::earnedInAnother($row)) {
+                // No amount in one currency. Null, not left out: the stored
+                // snapshot keeps the last figure of a key not named.
+                $out['income_30d'] = $out['net_30d'] = null;
+            }
         }
 
         // --- lifecycle: first click ever, signup age, login cadence ---
@@ -184,13 +231,13 @@ final class OfferProfile
             "SELECT cmp.aff_campaign_name, cmp.aff_campaign_url, cmp.aff_campaign_payout,
                     cmp.aff_campaign_currency, net.aff_network_name,
                     COALESCE(SUM(d.clicks),0) clicks, COALESCE(SUM(d.income),0) income,
-                    COALESCE(SUM(d.leads),0) leads
+                    COALESCE(SUM(d.leads),0) leads{$otherColumns}
                FROM `202_aff_campaigns` cmp
                LEFT JOIN `202_aff_networks` net ON net.aff_network_id = cmp.aff_network_id AND net.user_id = cmp.user_id
                LEFT JOIN `202_dataengine` d
-                      ON d.aff_campaign_id = cmp.aff_campaign_id AND d.user_id = cmp.user_id AND d.click_time >= ?
+                      ON d.aff_campaign_id = cmp.aff_campaign_id AND d.user_id = cmp.user_id AND d.click_time >= ?{$otherJoin}
               WHERE cmp.user_id = ? AND cmp.aff_campaign_deleted = 0
-              GROUP BY cmp.aff_campaign_id", 'ii', [$since, $userId]) as $r) {
+              GROUP BY cmp.aff_campaign_id", 'i' . $otherTypes . 'i', [$since, ...$otherBinds, $userId]) as $r) {
             $out['offers'][] = self::buildOfferRow($r);
         }
 

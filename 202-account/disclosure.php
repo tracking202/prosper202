@@ -84,6 +84,9 @@ template_top('Usage Data');
 		<p class="mb-0">The support chat box is separate from usage data: so that it can open, it tells
 			Tracking202 who you are (your name, email and user id, and this install's address, install id
 			and customer API key), whatever you choose here.</p>
+		<p class="mt-3 mb-0">What this server runs (control panel, container, PHP and database version) is sent
+			only if an administrator says yes to it, in the installer or in Settings › Hosting details, and
+			without anything that names this install.</p>
 	</div></section>
 
 	<section class="card mb-3"><div class="card-body">

@@ -316,7 +316,8 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         self::assertMatchesRegularExpression($verdict, $form);
         self::assertStringContainsString('Chances show once the test has run a week', $form);
         self::assertStringNotContainsString('chance it converts best', $form, 'a held call quotes no chance');
-        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num">70</td>\s*<td class="num">20</td>'
+        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num"><span class="text-body-secondary">not known</span></td>'
+            . '\s*<td class="num">70</td>\s*<td class="num">20</td>'
             . '\s*<td class="num">15</td>\s*<td class="num">75.00%</td>'
             . '\s*<td class="num">–</td>\s*<td class="num">–</td>~', $form);
 
@@ -723,6 +724,25 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         $after = self::page('tracking202/ajax/click_history.php', ['spy' => '1']);
         self::assertSame(0, substr_count($after, 'data-p202-not-fraud="'));
         self::assertSame(0, substr_count($after, '>Filtered: fraud score</span>'));
+    }
+
+    public function testStartFromATemplateSaysWhenTheDatabaseRefusesTheCampaign(): void
+    {
+        self::requireScratch();
+        $trackers = self::one('SELECT COUNT(*) FROM 202_trackers');
+        self::q('DROP TRIGGER IF EXISTS p202_test_no_trackers');
+        self::q("CREATE TRIGGER p202_test_no_trackers BEFORE INSERT ON 202_trackers FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the test'");
+        try {
+            $page = self::page('tracking202/setup/campaign_template.php', [], [
+                'token' => 'SESSION', 'form_key' => 'f1', 'source' => 'google', 'network' => 'clickbank',
+                'offer_name' => 'Template offer', 'offer_url' => 'https://offer.example/', 'payout' => '12.5',
+            ]);
+        } finally {
+            self::q('DROP TRIGGER p202_test_no_trackers');
+        }
+        self::assertStringContainsString('The campaign could not be created, and nothing was saved.', $page);
+        self::assertStringContainsString('Template offer', $page, 'the form keeps what was typed');
+        self::assertSame([$trackers, '0'], [self::one('SELECT COUNT(*) FROM 202_trackers'), self::one('SELECT COUNT(*) FROM 202_aff_campaigns WHERE user_id = ' . self::USER . " AND aff_campaign_name = 'Template offer'")]);
     }
 
     public function testUpdateSubidsReadsAPayoutPastedWithTheAccountCurrencysSign(): void

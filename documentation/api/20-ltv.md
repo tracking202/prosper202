@@ -1178,6 +1178,49 @@ returns the existing event. A conflicting amount, owner or refund reference
 is refused. A changed transaction ID cannot identify a retry reliably.
 Reconciliation sends no outbound events.
 
+### Fill a missing transaction or payment ID
+
+A payment recorded with only an invoice number is held by reconciliation as a
+`possible prior event without a transaction ID`. Give the event its ID and the
+next preview matches it.
+
+1. `GET /ltv/revenue/missing-references` lists payments, refunds and
+   chargebacks without a `transaction_id`, and refunds, chargebacks and
+   negative adjustments without the `external_ref` of the payment they came
+   from. Filter by `customer_id` or `source` and follow `next_after`. Events
+   are listed even when every total agrees.
+2. `GET /ltv/revenue/{id}/references` shows one event and its earlier repairs.
+3. `POST /ltv/revenue/{id}/references?dry_run=1` runs every check. Send it
+   again without `dry_run` to write.
+
+```json
+{
+  "transaction_id": "pi_77",
+  "customer_id": 42,
+  "idempotency_key": "INV-1001",
+  "event_type": "purchase",
+  "amount": 49.95,
+  "currency": "USD",
+  "occurred_at": 1764000000,
+  "reason": "ID from the June payout export"
+}
+```
+
+Everything but the reference and `reason` states the event as you read it. If
+any of it differs, the request answers 409 and nothing is written. The same
+happens when the event already has another reference, or the ID already names
+another event. An `external_ref` on a refund must be the `transaction_id` of
+one payment by the same customer, in the same currency, with enough left to
+refund. Fill the payment first. An event recorded from a conversion takes its
+ID from the conversion and is listed with `repairable: false`.
+
+Only the empty reference changes. The amount, payment count, LTV, MRR and
+attribution stay as they were and no webhook is sent. Each repair is kept with
+what it was checked against and why, and erasing the customer keeps it with
+the ledger, so leave names out of `reason`. Sending it again answers `unchanged`. A
+provider's retry of the original request, without the ID, still returns the
+same event.
+
 A delayed conversion for an imported purchase links to the original ledger
 entry when the customer, transaction ID, amount and currency agree. The
 original payment date stays in place. A later void removes the order once and

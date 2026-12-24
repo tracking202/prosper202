@@ -248,7 +248,7 @@ final class AiWatchersIntegrationTest extends TestCase
         $this->relay()->answer('POST /api/watchers/stop', 200, ['stopped' => [self::W1]]);
         $controller = new UsersController(self::requireScratch());
 
-        $controller->deleteApiKey(self::OWNER, $this->keys['ai']);
+        $controller->deleteApiKey(self::OWNER, $this->keys['ai'], self::OWNER);
         self::assertFalse($this->keyExists($this->keys['ai']));
         $requests = $this->relay()->requests();
         self::assertCount(1, $requests);
@@ -258,12 +258,12 @@ final class AiWatchersIntegrationTest extends TestCase
         // A server that cannot confirm does not keep the key.
         $second = $this->key(self::OWNER, AiConnect::label('Claude'));
         $this->relay()->answer('POST /api/watchers/stop', 500, 'oops', 0);
-        $controller->deleteApiKey(self::OWNER, $second);
+        $controller->deleteApiKey(self::OWNER, $second, self::OWNER);
         self::assertFalse($this->keyExists($second));
 
         // A plain key is deleted without a call.
         $this->relay()->forget();
-        $controller->deleteApiKey(self::OWNER, $this->keys['plain']);
+        $controller->deleteApiKey(self::OWNER, $this->keys['plain'], self::OWNER);
         self::assertFalse($this->keyExists($this->keys['plain']));
         self::assertSame([], $this->relay()->requests());
         self::assertStringContainsString('did not confirm that the key\'s watchers stopped', $this->logged($log));

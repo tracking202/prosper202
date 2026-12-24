@@ -1,0 +1,2 @@
+-- New: "Get started" on Home goes all the way to a conversion: traffic source, campaign, tracking link, first click, and a conversion, where a test one counts. Each step ticks while the page is open, the link is there to copy, and it says which domain, HTTPS and time zone are already set. Until there is a campaign, it also says how to ask Claude to set one up. Also GET /setup/progress and p202 setup progress.
+app: New: The Get started steps on Home now lead to a recorded conversion, and tick as you go.

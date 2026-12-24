@@ -32,6 +32,17 @@ func aliasedFlagName(fs *pflag.FlagSet, name string) string {
 	return name
 }
 
+// aliasesOfFlag are the aliases that stand for the flag on fs.
+func aliasesOfFlag(fs *pflag.FlagSet, name string) []string {
+	var aliases []string
+	for _, a := range flagAliases {
+		if a.flag == name && aliasedFlagName(fs, a.alias) == name {
+			aliases = append(aliases, a.alias)
+		}
+	}
+	return aliases
+}
+
 func flagSetHas(fs *pflag.FlagSet, name string) bool {
 	found := false
 	fs.VisitAll(func(f *pflag.Flag) {

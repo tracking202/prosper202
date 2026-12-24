@@ -66,10 +66,12 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' value a grouped click has.'],
         '202-config/Click/ParallelTrackingClick.php::read' => [1, self::TIE],
         '202-config/Goals/WebEvents.php::clickForVisitor' => [2, self::TIE],
+        '202-config/Setup/SetupProgress.php::click' => [1, self::TIE . ' The clicks compared are those of the account\'s'
+            . ' earliest click_time.'],
         '202-config/Update/CpcUpdate.php::preview' => [1, self::TIE . ' MAX() is over (time, id) as one text; the'
             . ' update is bounded by that click\'s time, never by its id.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, self::TIE], // list(), whose name PHP reads as a keyword
-        'api/v3/Controllers/ReportsController.php::botClicks' => [1, self::TIE],
+        'api/v3/Controllers/ReportsController.php::botClicksNow' => [1, self::TIE],
         '202-config/Fraud/IpqsScoring.php::clicks' => [2, self::TIE . ' A cursor on (time, id) over the clicks of seconds'
             . ' SETTLE_SECONDS old: the id orders one second\'s clicks, and reading resumes after the pair.'],
 

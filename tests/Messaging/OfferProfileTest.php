@@ -27,6 +27,17 @@ final class OfferProfileTest extends TestCase
         $this->assertEqualsWithDelta(0.05, $row['conv_rate'], 0.001); // leads/clicks
     }
 
+    public function test_an_offer_that_earned_in_two_currencies_has_no_epc(): void
+    {
+        $raw = ['aff_campaign_currency' => 'EUR', 'income' => '210.0', 'clicks' => '100', 'leads' => '5'];
+        $row = OfferProfile::buildOfferRow($raw + ['other_amount_USD' => '7.00000', 'other_conversions_USD' => '1']);
+        $this->assertArrayNotHasKey('epc', $row);
+        $this->assertSame(100, $row['clicks_30d']);
+        // A sale refunded in full leaves nothing unconverted.
+        $row = OfferProfile::buildOfferRow($raw + ['other_amount_USD' => '0.00000', 'other_conversions_USD' => '1']);
+        $this->assertEqualsWithDelta(2.10, $row['epc'], 0.001);
+    }
+
     public function test_plan_limit_pct_buckets(): void
     {
         $this->assertSame(88, OfferProfile::planLimitPct(44000, 50000));

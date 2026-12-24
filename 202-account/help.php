@@ -29,6 +29,18 @@ $attributionDocs = [
 	['Attribution API endpoints', 'API reference.', 'docs.php?doc=api-integrations'],
 ];
 
+// "Is my tracking working?", for the roles that set tracking up. A read that
+// fails says so there: the rest of Help is still wanted.
+$setsUpTracking = $userObj->hasPermission('access_to_setup_section');
+$health = null;
+if ($setsUpTracking) {
+	try {
+		$health = (new \Api\V3\Controllers\TrackingCheckController($db, (int) $_SESSION['user_id']))->show()['data'];
+	} catch (\Throwable $healthError) {
+		error_log('help.php: the tracking health could not be read: ' . $healthError->getMessage());
+	}
+}
+
 template_top('Help Resources');  ?>
 
 <div class="p202-page-header">
@@ -41,6 +53,29 @@ template_top('Help Resources');  ?>
 		<a class="btn btn-primary" href="https://support.tracking202.com/" target="_blank" rel="noopener"><i class="bi bi-life-preserver"></i> Open the tutorials</a>
 	</div>
 </div>
+
+<?php if ($setsUpTracking) { ?>
+<section class="p202-panel mb-4" id="tracking">
+	<div class="p202-panel__head"><h2 class="p202-panel__title">Is my tracking working?</h2></div>
+	<div class="p202-panel__body">
+		<?php echo $health === null
+			? p202_flash('bad', 'Whether your tracking works could not be read. The PHP error log says why.')
+			: p202_flash(['working' => 'ok', 'attention' => 'warn', 'broken' => 'bad', 'not_checked' => 'info'][$health['status']], $health['summary']); ?>
+		<form method="post" class="mb-3" action="<?php echo $e(get_absolute_url() . '202-account/ajax/tracking-check.php'); ?>" data-p202-ajax-target="#tracking-check-result">
+			<input type="hidden" name="token" value="<?php echo $e((string) $_SESSION['token']); ?>">
+			<button type="submit" class="btn btn-primary"><i class="bi bi-activity"></i> Run a test</button>
+			<div class="form-text">Records a test click and conversion through your tracking domain. Your reports leave them out, and nothing is sent to an ad platform.</div>
+		</form>
+		<div id="tracking-check-result" aria-live="polite"></div>
+		<?php if ($health !== null) { ?>
+		<details class="p202-disclosure">
+			<summary>What was checked</summary>
+			<div class="p202-disclosure__body"><?php echo \Prosper202\Setup\TrackingCheck\HealthPanel::health($health); ?></div>
+		</details>
+		<?php } ?>
+	</div>
+</section>
+<?php } ?>
 
 <div class="row g-4">
 	<div class="col-12 col-lg-7">
@@ -74,4 +109,5 @@ template_top('Help Resources');  ?>
 		</section>
 	</div>
 </div>
-<?php template_bottom();
+<?php echo '<script src="' . $e(get_absolute_url() . '202-js/p202-setup.js?v=5') . '" defer></script>';
+template_bottom();

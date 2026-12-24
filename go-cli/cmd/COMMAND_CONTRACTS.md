@@ -6,11 +6,11 @@ This file captures the API paths and payload/query expectations used by upcoming
 
 - `GET /api/versions` (optional capability probe)
 - `GET /api/v3/capabilities` (optional capability probe)
-  - `data.features.report_breakdowns`: the dimensions `reports/breakdown` accepts, from `ReportsController::breakdownDimensions()`. A dimension flag (`analytics --group-by`, `report breakdown --breakdown/--group-by`, `report crosstab --cols`, `report losers/winners/breakeven --breakdown`) probes it only for a value missing from the CLI's built-in list: listed means the value is sent, unlisted means refused with the server's list. With no config or no server the built-in list's error stands
+  - `data.features.report_breakdowns`: the dimensions `reports/breakdown` accepts, from `ReportsController::breakdownDimensions()`. A dimension flag (`analytics --group-by`, `report breakdown --breakdown/--group-by`, `report crosstab --cols`, `report losers/winners/breakeven --breakdown`) probes it only for a value missing from the CLI's built-in list: listed means the value is sent, unlisted means refused with the server's list. `var:<parameter>` is sent without a probe, and `report waste/losers/winners/breakeven` refuse `goal`, `match_method` and `transaction` whatever the server lists. With no config or no server the built-in list's error stands
 - `GET /api/v3/reports/summary`
   - Query: report filter params (`period`, `time_from`, `time_to`, the id filters, `device_type`, `method_of_promotion`, `show`, `keyword`, `ip`, `referer`: `reportFilterFlags`, sent as given and only when set). Every report endpoint refuses a parameter it does not take with a 422 naming it
   - Response: `data` holds the counts, the money, the ratios and (from 1.9.79) `currency`, the account currency
-  - `--profiles`/`--group`/`--all-profiles` (`report summary`, `dashboard`): one request per profile, read with `UseNumber`; the TOTAL row sums `summaryCounts` and `summaryMoney` and computes `summaryRatios` from the sums with MySQL's DECIMAL division (`mysqlQuotient`), so it equals the server's answer for the union of the profiles' rows (`tests/fixtures/summary-totals/vectors.json`). Money and the ratios that need it are totalled only when every profile states one `currency` (or there is one profile); a field outside those lists is not totalled. `meta.not_totalled`, `meta.warnings`, `meta.currencies`; a profile with a count or amount that is not a number is a failed profile in `errors`
+  - `--profiles`/`--group`/`--all-profiles` (`report summary`, `dashboard`): one request per profile, read with `UseNumber`; the TOTAL row sums `summaryCounts` and `summaryMoney` and computes `summaryRatios` from the sums with MySQL's DECIMAL division (`mysqlQuotient`), so it equals the server's answer for the union of the profiles' rows (`tests/fixtures/summary-totals/vectors.json`). Money and the ratios that need it are totalled only when every profile states one `currency` (or there is one profile), and no `other_currencies` holds an amount that is not 0; otherwise `totals_by_currency[]` (`currency`, `total_income`, `total_cost`, `total_net` unless income in that currency came through `other_currencies`) adds within each; a field outside those lists is not totalled. `meta.not_totalled`, `meta.warnings`, `meta.currencies`; a profile with a count or amount that is not a number is a failed profile in `errors`
 - `GET /api/v3/rotators/{id}/stats`
   - `rotator stats <id>`: the report window and filters as query params; response `data.rotator`, `data.totals`, `data.rules[]` (`rule_id`, `rule_name`, `status`, `deleted`, metrics), `data.default`. A 404 "Rotator not found" gets a hint naming `p202 rotator list`; the router's bare 404 (a server without the endpoint) gets an upgrade hint; a non-numeric id is refused before any request
 - `GET /api/v3/trackers/{id}/url`
@@ -21,6 +21,8 @@ This file captures the API paths and payload/query expectations used by upcoming
   - Deletes a specific key by key string
 - `PUT /api/v3/rotators/{id}/rules/{ruleId}`
   - Partial rule update (`rule_name`, `splittest`, `status`, `criteria`, `redirects`)
+- `POST /api/v3/landing-pages/{id}/split-test/winner`, `POST /api/v3/rotators/{id}/rules/{ruleId}/split-test/winner` (`?dry_run=1` previews)
+  - `landing-page send-to-winner <id>`, `rotator send-to-winner <id> <rule_id>` (MCP `landing_page_send_to_winner`, `rotator_send_to_winner`): body `winner` (the variant's name; the destination's id), `state`, and the rotator's `time_from`. Without `--state` a `GET …/split-test` (with the same `time_from`) is read first for `data.send_to_winner.state`; an answer without one hints the upgrade. A missing `--winner`, an id that is not one, or a `--state` that is not 64 hex characters is refused (exit 1) before any request. Response `data.dry_run`, `data.winner`, `data.weights[]` (`name`, `from`, `to`), `data.result`, `data.message`. A 409 hints the split-test command
 - `PUT /api/v3/rotators/{id}/rules` (`?dry_run=1` previews)
   - `rotator set-rules <id>` (MCP `rotator_set_rules`): body `{"rules": [...]}` from `--rules` or `--file` (`-` stdin), either a JSON array of rules or an object holding `rules` (sent as it is, so the server refuses any other key); an API answer (`{"data": ...}`), an object without `rules`, a scalar, more than one JSON value, a key given twice anywhere in the set, or a body over 1 MB is refused (exit 1) before any request, as is a non-numeric id. `--dry-run` adds `dry_run=1` (never `staged=1`); `--staged` stamps `staged=1`. Response `data.dry_run`, `data.rotator_id`, `data.rules` (as `GET /rotators/{id}/rules`), `data.changes` (`added`, `updated`, `unchanged`, `removed`, `rules[]` of `action`, `id`, `rule_name`, `position`, `changed`). A 404 "Rotator not found" hints `p202 rotator list`; the router's bare 404 (a server without the route) hints the upgrade and the per-rule commands; a 422 hints that nothing was written and how `rules.N` is numbered
 - `GET /api/v3/reports/breakdown`
@@ -40,15 +42,25 @@ This file captures the API paths and payload/query expectations used by upcoming
 
 - `dashboard`
   - `GET /api/v3/reports/summary` with default `period=today`
+- `campaign setup`
+  - `POST /api/v3/campaigns/setup` (`?dry_run=1` with `--dry-run`) with `template` (`{source, network}` from `--source-template`, `--network-template`), `aff_network`, `ppc_network`, `ppc_account`, `campaign`, `landing_page` (each the id its `--…-id` flag gives, or an object of the new record's flags) and `tracker` (`click_cpc`, `click_cpa`)
+  - a part given both by id and by a new record's flags is refused before a request
+  - a 404 (a server from before 1.9.82) is hinted with the create commands in order
+- `campaign templates`
+  - `GET /api/v3/setup/templates`
+  - a 404 (a server from before 1.9.82) is hinted with `campaign setup` and `conversion postback-url`
 - `campaign clone <id>`
   - `POST /api/v3/campaigns/{id}/clone` (`?dry_run=1` with `--dry-run`) with `{aff_campaign_name?}`
   - on the router's bare 404 (a server from before 1.9.82): `GET /api/v3/campaigns/{id}`, then `POST /api/v3/campaigns` with cloned mutable fields under the same Idempotency-Key; with `--dry-run`, an error naming the upgrade and no further request
+- `campaign overview [--period p | --time-from t --time-to t] [--show s] [--search text] [--aff-network-id ids] [--sort f] [--sort-dir d] [--limit n] [--offset n]`
+  - `GET /api/v3/campaigns/overview` with `period` (default `last30`), `time_from`, `time_to`, `show`, `q`, `filter[aff_network_id]`, `sort`, `sort_dir` (`DESC` for a figure, `ASC` for a campaign field), `limit`, `offset`
+  - a 404 (a server from before 1.9.82) is hinted with `campaign list --with-stats`
 - `campaign list --url-contains <text>`
   - paginated `GET /api/v3/campaigns`, filtered client-side on the five offer URL fields
 - `campaign list --with-stats [--period p | --days n] [--min-clicks n]`
   - the usual `GET /api/v3/campaigns` (one page, or every page with `--all`/`--url-contains`/`--min-clicks`)
   - then `GET /api/v3/reports/breakdown?breakdown=campaign` with `period` (default `last30`) or `time_from`/`time_to`, as `analytics` sends them; `limit=500` and increasing `offset` until a short page (the server caps at 500 and returns no pagination block); never filtered by network
-  - rows merged by `aff_campaign_id` = breakdown `id`: `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net`, `0` when absent
+  - rows merged by `aff_campaign_id` = breakdown `id`: `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net`, `0` when absent; `total_net` stays null where the server answers null (`other_currencies` holds an amount that is not 0)
   - a 403 on the breakdown is hinted with the `reports:read` scope
 - `campaign replace-url`
   - paginated `GET /api/v3/campaigns` (with `filter[aff_network_id]` when `--aff-network-id` is set)
@@ -70,11 +82,12 @@ This file captures the API paths and payload/query expectations used by upcoming
   - `ppc-network variable list|create|update|delete <ppc_network_id> [variable_id]`: `GET`/`POST /api/v3/ppc-networks/{id}/variables`, `PUT`/`DELETE .../variables/{variableId}` with `{name, parameter, placeholder}` (all on create, the changed ones on update); the delete is the shared delete (`--dry-run` is `?dry_run=1`, `--ids`, `--force`)
   - `ppc-account pixel list|create|update|delete <ppc_account_id> [pixel_id]`: the same shape under `/api/v3/ppc-accounts/{id}/pixels`, body `{pixel_type_id, pixel_code, correction_url}` from `--type-id`, `--code`, `--correction-url` (`""` sent on update, to remove it)
   - A 404 from a server without `features.setup_section` is hinted as an old server; a 404 naming a record (`Landing page N not found`, `Traffic source account N not found`, `Pixel P not found on traffic source account N`, ...) names the list command for it; a 403 naming `access_to_setup_section` or `remove_traffic_source` (which `ppc-network variable` needs as well) names the roles that have it
-- The Administration commands (`system info|release-notes|login-log|integrations|metrics`, `system retention show|set|delete-before`, `system isp-lookup show|enable|disable`, `system autocron show|enable|disable`)
+- The Administration commands (`system info|release-notes|login-log|integrations|metrics`, `system retention show|set|delete-before`, `system isp-lookup show|enable|disable`, `system autocron show|enable|disable`, `system host-survey show|share|decline`)
   - reads: `GET /api/v3/system/{info,release-notes?since=1.9.76,login-log?limit=1-500&status=passed|failed|not_completed,integrations,metrics,retention,isp-lookup,autocron}`; `--limit` and `--status` are checked before the request (a `--status` an older server refuses as an unknown parameter is hinted to drop it); a 404 is "this server has no Administration API" (`features.administration`); a 403 `Admin access required.` is exit 2 with the role hint
   - writes refuse `--staged` before any request
   - `system retention set [--days N] [--request-headers-days H]` (one or both; neither is exit 1 before any request): `GET /api/v3/system/retention` (`data.auto_delete_days` required with `--days`, `data.request_headers_days` with `--request-headers-days`, else exit 4), one confirmation when `N > 0` and (`current == 0` or `N < current`), or `H < current` (`--force` skips), then `PUT /api/v3/system/retention` with `{auto_delete_days: N}`, `{request_headers_days: H}` or both (JSON numbers)
   - `system retention delete-before --date D`: `POST /api/v3/system/retention/delete-before?dry_run=1` with `{before: D}` through `PostUpdate`; `data.before`, `data.cutoff_time`, `data.clicks` and `data.rows` are required (missing = exit 4). `--dry-run` stops there; `clicks` 0 writes nothing; otherwise the confirmation (`--force` skips), then the same POST without `dry_run`, adding `cutoff_time`; a `409` is exit 1 with "run the same command again"
+  - `system host-survey share [--panel P] [--container C]`: `GET /api/v3/system/host-survey` (`data.values` with all four fields required, else exit 4), shows them and asks (`--force` skips), then `PUT` `{answer: "yes", values}`; `decline` puts `{answer: "no"}`; a 404 is hinted with the version that has it
   - `system isp-lookup enable|disable`: `PUT /api/v3/system/isp-lookup` with `{enabled: true|false}`; a 422 naming the ISP database is hinted with where to upload it
   - `system autocron enable|disable`: `PUT /api/v3/system/autocron` with `{enabled: true|false}`, plus `no_own_cron_job: true` with `--no-own-cron-job`; a 409 or 503 is hinted by its `details.reason` (`cron_ran_recently`, `settings_busy`, `address_refused`, `switch_off_key_damaged`, `switch_off_key_refused`, `switch_off_key_unreadable`, `address_unreadable`, `turned_away`, `no_answer`), and a 500 with code `write_committed` (the service switched, the setting here was not saved) with running it again
 - `ltv product update <id>`: `PATCH /api/v3/ltv/products/{id}` with only the fields given (`name` trimmed, never blank; `sku` as given, `""` clears; `price` a decimal JSON number, `""` sends null); `ltv product delete` is the shared delete (`DELETE …/ltv/products/{id}`, `?dry_run=1` for `--dry-run`), a 409 hinted with renaming instead
@@ -112,7 +125,7 @@ This file captures the API paths and payload/query expectations used by upcoming
 - `analytics --split-at <YYYY-MM-DD|unix>`
   - the window resolved client-side to inclusive unix bounds: `--days N` (now minus N×24 hours), `--time-from`/`--time-to` (end defaults to now); default `--days 90`; every `--period` refused: each starts at the account's midnight (`lastN` included: today and the N whole days before it), which the CLI cannot see, and `alltime` has no start
   - two paged `GET /api/v3/reports/breakdown` reads, `time_from=start&time_to=split-1` then `time_from=split&time_to=end` (never `period`, `sort` or the caller's `limit`/`offset`), each with `limit=500` and increasing `offset` until a short page, plus the report filters
-  - rows merged by breakdown `id`; sort, `--limit` and `--offset` applied client-side to the merged rows
+  - rows merged by breakdown `id`; sort, `--limit` and `--offset` applied client-side to the merged rows; a row whose `other_currencies` holds an amount that is not 0 on a side has null revenue changes and sorts after the others by revenue
   - no request when the split, window or sort flags are invalid
 - `search <words...>` and `commands [command...]`
   - no requests: both read the CLI's own command tree

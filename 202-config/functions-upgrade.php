@@ -6324,26 +6324,51 @@ class UPGRADE
             // Reconcile all 1.9.82 tables before advancing the stored version.
             // Everything here is safe to repeat, as in the 1.9.81 step.
             $step_ok = _upgrade_measurement_tables([
+                // The database backups: their settings and their record.
+                \Prosper202\Database\Tables\SecretTables::backupSettings(),
+                \Prosper202\Database\Tables\SecretTables::backupRuns(),
                 // The company-linking probe's index (user_company_string), so an
                 // account with nothing to link does not read every customer.
                 \Prosper202\Database\Tables\LtvTables::customers(),
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                // Notices of changes waiting for approval.
+                \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // References filled on events recorded without them (RevenueReferenceRepair).
+                \Prosper202\Database\Tables\LtvTables::revenueReferenceRepairs(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
+                // The AI agent a click came from (Prosper202\Click\ClickAgent).
+                // Starts empty: no old click names one.
+                \Prosper202\Database\Tables\ClickTables::clickAgents(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+                // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
+                \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // Where the outcomes of a repeat visit count in the real-only
                 // reports, and the cron job's walk over the ones already there.
                 \Prosper202\Database\Tables\ClickTables::repeatVisitOutcomes(),
                 \Prosper202\Database\Tables\ClickTables::repeatVisitSuperseded(),
                 \Prosper202\Database\Tables\ClickTables::repeatVisitBackfill(),
+                // What each account's tracking checks found.
+                \Prosper202\Database\Tables\MiscTables::setupChecks(),
+                // What each API key read, wrote and proposed, by area.
+                \Prosper202\Database\Tables\UserTables::apiKeyActivity(),
+                // What is kept of a revoked key for 30 days.
+                \Prosper202\Database\Tables\UserTables::apiKeyRevocations(),
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                // When a rule's split was last set, and an account's rules, their criteria and destinations by index.
+                \Prosper202\Database\Tables\RotatorTables::rotators(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRules(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesCriteria(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesRedirects(),
                 \Prosper202\Database\Tables\GoalTables::goalEvents(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+                // device_name, on the keys apps sign in for (AppSignIn).
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
             ]) && $dropped_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

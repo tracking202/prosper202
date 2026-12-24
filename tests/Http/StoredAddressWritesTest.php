@@ -105,6 +105,12 @@ final class StoredAddressWritesTest extends TestCase
                 'cacheScore(): the scored click\'s stored ip_id (202_clicks_advance), masked under privacy',
             ],
         ],
+        '202-config/Backup/DatabaseDump.php' => [
+            '?.*' => [
+                self::DERIVED,
+                'the backup\'s text: every stored row copied as it is stored, into a statement this never runs',
+            ],
+        ],
         '202-config/connect2.php' => [
             '202_last_ips.ip_id' => [
                 self::DERIVED,
@@ -190,11 +196,17 @@ final class StoredAddressWritesTest extends TestCase
                     . ' the operator types',
             ],
         ],
-        '202-account/api-integrations.php' => [
+        '202-config/Integrations/AccountSecret.php' => [
             '202_users_pref.*' => [
                 self::NONE,
-                'updateUserPreference(): the integration keys the page names',
-                ['202-account/api-integrations.php'],
+                'writeColumns(): the integration keys the page and the manifests name',
+                [
+                    '202-account/api-integrations.php',
+                    '202-config/Integrations/Providers/ClickBank.php',
+                    '202-config/Integrations/Providers/IPQualityScore.php',
+                    '202-config/Integrations/Providers/Slack.php',
+                    '202-config/Integrations/Providers/Zaxaa.php',
+                ],
             ],
         ],
         '202-config/functions-account-ui.php' => [
