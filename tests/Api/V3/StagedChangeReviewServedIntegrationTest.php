@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Support\AiConnect;
 use PHPUnit\Framework\TestCase;
+use Tests\Extension\ManifestFixture;
 use Tests\Report\ScratchReportDatabase;
 use Tests\Support\ServedInstall;
 
@@ -81,7 +82,8 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             foreach (['rotator_rules_criteria', 'rotator_rules'] as $part) {
                 self::q("DELETE p FROM 202_$part p INNER JOIN 202_rotators r ON r.id = p.rotator_id WHERE r.user_id = $user");
             }
-            foreach (['202_goals', '202_rotators', '202_ppc_accounts', '202_ppc_networks', '202_click_filter_entries', '202_click_filter_settings'] as $table) {
+            self::q("DELETE v FROM 202_extension_versions v INNER JOIN 202_extensions e ON e.installation_id = v.installation_id WHERE e.user_id = $user");
+            foreach (['202_extensions', '202_extension_events', '202_goals', '202_rotators', '202_ppc_accounts', '202_ppc_networks', '202_click_filter_entries', '202_click_filter_settings'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
             self::q("DELETE FROM 202_aff_campaigns WHERE user_id = $user");
@@ -347,6 +349,47 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
     }
 
     /** Every field an apply changed was in the review it was approved by. */
+    public function testAnExtensionIsShownAsItWouldStandAndApproved(): void
+    {
+        $extension = '/extensions/' . ManifestFixture::ID;
+        $admin = self::key(self::ADMIN, 'read,write,extensions:write', 'Admin');
+        $package = static fn (string $version): array => ['manifest' => ManifestFixture::json(['version' => $version]), 'acknowledge_unsigned' => true];
+        $approve = static function (string $id) use ($admin): void {
+            $review = self::review($id, $admin);
+            self::assertNull($review['review']['refused']);
+            [$status, , $raw] = self::api('POST', "/staged-changes/$id/apply", $admin, ['shown' => $review['shown']]);
+            self::assertSame(200, $status, $raw . self::serverLog());
+        };
+
+        $install = self::stage('POST', '/extensions', $package('1.0.0') + ['grant' => ['reports:read']], $admin);
+        $review = self::review($install, $admin);
+        self::assertSame(['Install', 'extension', 'Partner Analytics', null], [
+            $review['review']['action'], $review['review']['noun'], $review['review']['record_name'], $review['review']['refused'],
+        ]);
+        self::assertStringContainsString('Example Hosting', self::rows($review)['manifest']['new']);
+        self::assertStringContainsString('reports:read', self::rows($review)['granted']['new']);
+        $approve($install);
+        $again = self::stage('POST', '/extensions', $package('1.0.0') + ['grant' => ['reports:read']], $admin);
+        self::assertStringContainsString('already installed', (string) self::review($again, $admin)['review']['refused']);
+
+        $upgrade = self::stage('POST', $extension . '/upgrade', $package('1.1.0'), $admin);
+        $version = self::rows(self::review($upgrade, $admin))['version'];
+        self::assertSame(['1.0.0', '1.1.0', false], [$version['old'], $version['new'], $version['sent']]);
+        $approve($upgrade);
+        $back = self::stage('POST', $extension . '/rollback', [], $admin);
+        $version = self::rows(self::review($back, $admin))['version'];
+        self::assertSame(['1.1.0', '1.0.0'], [$version['old'], $version['new']]);
+        $approve($back);
+
+        $off = self::stage('POST', $extension . '/deactivate', [], $admin);
+        self::assertStringContainsString('not active', (string) self::review($off, $admin)['review']['refused']);
+
+        $gone = self::review(self::stage('DELETE', $extension, null, $admin), $admin)['review'];
+        self::assertSame(['Uninstall', 'Partner Analytics', 'read'], [$gone['action'], $gone['record_name'], $gone['record_state']]);
+        self::assertStringContainsString('its service is told', (string) $gone['note']);
+        self::assertContains('granted', array_column($gone['removed'], 'field'));
+    }
+
     public function testNothingIsAppliedThatWasNotShown(): void
     {
         self::q('UPDATE 202_user_role SET role_id = 1 WHERE user_id = ' . self::OWNER);

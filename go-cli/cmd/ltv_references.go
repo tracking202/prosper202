@@ -172,7 +172,7 @@ func init() {
 	}
 	fill.Flags().String("transaction-id", "", "The payment system's id for this event")
 	fill.Flags().String("external-ref", "", "On a refund or chargeback, the transaction id of the refunded payment")
-	fill.Flags().String("customer-id", "", "The event's customer (required)")
+	fill.Flags().String("customer-id", "", withIDSource("customer_id", "The event's customer (required)"))
 	fill.Flags().String("idempotency-key", "", "The event's idempotency key or invoice; required when it has one")
 	fill.Flags().String("event-type", "", "The event's type (required)")
 	enumFlag(fill, "event-type", newEnum(ltvEventTypes))

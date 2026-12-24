@@ -38,7 +38,7 @@ var campaignSetupHints = []statusHint{
 	{422, "template.source", "`p202 campaign templates` lists the names --source-template takes."},
 	{422, "template.network", "`p202 campaign templates` lists the names --network-template takes."},
 	{422, "ppc_network", "`p202 ppc-network list` shows the traffic sources: use one with --ppc-network-id, or give a new one its own --ppc-network-name."},
-	{422, "ppc_account", "`p202 ppc-account list` shows the accounts and their traffic sources: use one with --ppc-account-id, or make one with --ppc-account-name."},
+	{422, "ppc_account", "`p202 ppc-account list` shows the traffic source accounts: use one with --ppc-account-id, or make one with --ppc-account-name."},
 	{422, "aff_network", "`p202 aff-network list` shows the categories: use one with --aff-network-id, or make one with --aff-network-name."},
 	{422, "campaign.aff_campaign_url", "Give --aff-campaign-url the offer's link, with [[subid]] in the parameter your network reports back."},
 }
@@ -130,7 +130,7 @@ func printCampaignSetup(data []byte) error {
 
 // campaignSetupLabels is what the UI calls each part.
 var campaignSetupLabels = map[string]string{
-	"aff_network": "category", "ppc_network": "traffic source", "ppc_account": "account",
+	"aff_network": "category", "ppc_network": "traffic source", "ppc_account": "traffic source account",
 	"campaign": "campaign", "landing_page": "landing page", "tracker": "tracker",
 }
 
@@ -182,17 +182,17 @@ func newCampaignSetupCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.String("source-template", "", "Ad platform to make the traffic source for (from `p202 campaign templates`)")
 	f.String("network-template", "", "Affiliate network the offer is from (from `p202 campaign templates`)")
-	f.String("aff-network-id", "", "Category id")
+	f.String("aff-network-id", "", withIDSource("aff_network_id", "Category id"))
 	f.String("aff-network-name", "", "New category's name")
-	f.String("ppc-network-id", "", "Traffic source id, for the new account")
+	f.String("ppc-network-id", "", withIDSource("ppc_network_id", "Traffic source id, for the new account"))
 	f.String("ppc-network-name", "", "New traffic source's name")
-	f.String("ppc-account-id", "", "Traffic source account id")
-	f.String("ppc-account-name", "", "New account's name")
-	f.String("aff-campaign-id", "", "Campaign id")
+	f.String("ppc-account-id", "", withIDSource("ppc_account_id", "Traffic source account id"))
+	f.String("ppc-account-name", "", "New traffic source account's name")
+	f.String("aff-campaign-id", "", withIDSource("aff_campaign_id", "Campaign id"))
 	f.String("aff-campaign-name", "", "New campaign's name")
 	f.String("aff-campaign-url", "", "New campaign's offer URL")
 	f.String("aff-campaign-payout", "", "New campaign's payout")
-	f.String("landing-page-id", "", "Landing page id, one of the campaign's")
+	f.String("landing-page-id", "", withIDSource("landing_page_id", "Landing page id, one of the campaign's"))
 	f.String("landing-page-nickname", "", "New landing page's name")
 	f.String("landing-page-url", "", "New landing page's URL")
 	f.String("click-cpc", "", "Cost per click")

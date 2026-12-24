@@ -11,6 +11,7 @@ use Prosper202\Install\DatabaseTarget;
 use Prosper202\Install\ExistingProvisioner;
 use Prosper202\Install\InstallProblem;
 use Prosper202\Install\InstallState;
+use Prosper202\Setup\TestAccount;
 use Tests\Support\OfflineRun;
 use Tests\Support\ScratchDir;
 
@@ -254,12 +255,18 @@ final class InstallEngineIntegrationTest extends TestCase
         $unused = $this->cli(['verify', '--cron-wait=0'], [])['json'];
         self::assertArrayHasKey('first_click_at', $unused);
         self::assertNull($unused['first_click_at']);
-        foreach ([3 => 1700003600, 7 => 1700000000] as $id => $time) {
+        $click = function (int $id, int $time): void {
             self::assertTrue($this->admin->query(
                 "INSERT INTO `{$this->name}`.`202_clicks` (click_id, user_id, click_time)
                  VALUES ({$id}, {$id}, {$time})"
             ), $this->admin->error);
-        }
+        };
+        $click(TestAccount::idFor(1), 1690000000);
+        $checked = $this->cli(['verify', '--cron-wait=0'], [])['json'];
+        self::assertArrayHasKey('first_click_at', $checked);
+        self::assertNull($checked['first_click_at'], 'a tracking check is not the install in use');
+        $click(3, 1700003600);
+        $click(7, 1700000000);
         self::assertSame(
             '2023-11-14T22:13:20Z',
             $this->cli(['verify', '--cron-wait=0'], [])['json']['first_click_at']

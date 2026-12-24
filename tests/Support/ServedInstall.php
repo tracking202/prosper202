@@ -61,9 +61,16 @@ trait ServedInstall
         if (file_put_contents($offline, "<?php define('P202_EGRESS_PROXY', 'none: a test server sends nothing out');\n") === false) {
             throw new \RuntimeException('could not write ' . $offline);
         }
+        // The eval instance's router, for an API path with a dot in it (an
+        // extension's id); a script a router runs gets no auto_prepend_file.
+        $router = self::$dir . '/router.php';
+        if (file_put_contents($router, "<?php\nif (preg_match('#^/api/v3/[^?]*\\.#', (string) \$_SERVER['REQUEST_URI']) !== 1) {\n    return false;\n}\n"
+            . 'require_once ' . var_export($offline, true) . ";\nreturn require " . var_export($root . '/tests/fixtures/agent-eval/ci/router.php', true) . ";\n") === false) {
+            throw new \RuntimeException('could not write ' . $router);
+        }
         self::$server = proc_open(
             [PHP_BINARY, '-d', 'auto_prepend_file=' . $offline, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$dir . '/server.log',
-                '-d', 'memory_limit=128M', '-d', 'session.save_path=' . self::$dir . '/sessions', '-S', "127.0.0.1:$port", '-t', $root],
+                '-d', 'memory_limit=128M', '-d', 'session.save_path=' . self::$dir . '/sessions', '-S', "127.0.0.1:$port", '-t', $root, $router],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,

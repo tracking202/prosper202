@@ -10,19 +10,19 @@ import (
 // other command counts as a write, so that a new one is not let past unseen.
 var readVerbs = strings.Fields(`
 	abm account-health accounts analytics bids bot-clicks breakdown breakeven budget bulk-urls calc campaigns changes
-	channel-mix check check-copy check-links check-payload check-urls claims client code cohorts commands
+	channel-mix check check-copy check-links check-payload check-urls claims click client code cohorts commands
 	companies compare conversion-actions conversions criteria-values cron crosstab curves customers dashboard
 	dataengine daypart db-stats deliveries diff discover download engagement errors evaluate exec export
 	fatigue forecast geo get get-default get-url groups hash-match health history hour-by-day inbound-log
-	info insights integrations journey journeys late-sales ledger link list list-profiles live log
+	info insights integrations journey journeys key late-sales ledger link list list-profiles live log
 	login-log losers match-methods metrics missing mrr notifications offline-export optimize outcomes overview pacing
-	payback pixel postback-url predict preview price-test products progress queue readiness receipt release-notes report results
-	runs schema search seen show sources spend split-test stats status subscriptions suggest summary templates
+	payback pixel postback-queue postback-url predict preview price-test products progress queue readiness receipt receipts refused-sales release-notes report requests
+	resolve results runs schema search seen settings show sources spend split-test stats status subscriptions suggest summary templates
 	test test-plan timeseries token tools trace uploads validate verify version versions waste weekpart
 	whoami winners`)
 
 // writesAll are the commands that change something under a reading word.
-var writesAll = []string{"ad-connection check", "destination test", "setup check", "user identity-key get"}
+var writesAll = []string{"ad-connection check", "destination test", "extension settings", "setup check", "user identity-key get"}
 
 // writing are the flags with which a command that only reads changes something.
 var writing = []string{"apply", "save", "learn", "will-run"}

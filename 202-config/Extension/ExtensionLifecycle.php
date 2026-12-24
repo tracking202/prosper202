@@ -76,15 +76,7 @@ final class ExtensionLifecycle
      */
     public function install(array $package, ?array $grant, int $actor, int $now): void
     {
-        [$manifest, $signature, $publisherKey] = $this->package($package, null, true);
-        $this->refuseIncompatible($manifest);
-        if ($grant === null && $manifest->permissions !== []) {
-            throw ExtensionProblem::invalid('The permissions were not granted', [
-                'grant' => 'is required: list what the extension may do, from ' . implode(', ', $manifest->permissions)
-                    . ' ([] for none)',
-            ]);
-        }
-        $grant = $this->grant($manifest, $grant ?? []);
+        [$manifest, $signature, $publisherKey, $grant] = $this->toInstall($package, $grant);
 
         $this->conn->transaction(function () use ($package, $manifest, $signature, $publisherKey, $grant, $actor, $now): void {
             $taken = $this->conn->prepareWrite(
@@ -93,9 +85,7 @@ final class ExtensionLifecycle
             $this->conn->bind($taken, 'is', [$this->userId, $manifest->id]);
             $row = $this->conn->fetchOne($taken);
             if ($row !== null) {
-                throw ExtensionProblem::conflict($manifest->id . ' ' . $row['version'] . ' is already installed; upgrade it instead', [
-                    'version' => $row['version'],
-                ]);
+                throw self::alreadyInstalled($manifest->id, (string) $row['version']);
             }
             $id = $this->store->insert($this->userId, $manifest, $grant, $publisherKey, self::coreIdentity(), $actor, $now);
             $this->store->addVersion(
@@ -150,9 +140,7 @@ final class ExtensionLifecycle
     {
         $this->conn->transaction(function () use ($key, $actor, $now): void {
             $row = $this->store->lock($this->userId, $key);
-            if (!in_array($row['status'], [ExtensionStore::ACTIVE, ExtensionStore::QUARANTINED], true)) {
-                throw ExtensionProblem::conflict('The extension is not active');
-            }
+            self::refuseInactive($row);
             $id = (int) $row['installation_id'];
             $this->store->revoke($this->userId, $id);
             $this->store->setStatus($this->userId, $id, ExtensionStore::INACTIVE, null, $now);
@@ -193,25 +181,7 @@ final class ExtensionLifecycle
      */
     public function upgrade(string $key, array $package, ?array $grant, int $actor, int $now): void
     {
-        $seen = $this->store->get($this->userId, $key);
-        [$manifest, $signature, $publisherKey] = $this->package($package, $seen, true);
-        if ($manifest->id !== $key) {
-            throw ExtensionProblem::invalid('The manifest is another extension\'s', ['manifest.id' => 'is ' . $manifest->id . ', not ' . $key]);
-        }
-        if (!Version::isNewer($manifest->version, (string) $seen['version'])) {
-            throw ExtensionProblem::conflict('Version ' . $manifest->version . ' is not newer than the installed ' . $seen['version']
-                . '; to go back to the version before, roll back', ['version' => $seen['version']]);
-        }
-        $this->refuseIncompatible($manifest);
-        $before = $this->manifestOf($seen);
-        $held = ExtensionStore::grantOf((string) $seen['granted_scopes']);
-        $new = array_values(array_diff($manifest->permissions, $before->permissions));
-        if ($grant === null && $new !== []) {
-            throw ExtensionProblem::invalid('This version asks for more permissions', [
-                'grant' => 'is required: the new version also asks for ' . implode(', ', $new) . '. List everything it may do',
-            ]);
-        }
-        $grant = $this->grant($manifest, $grant ?? array_values(array_intersect($held, $manifest->permissions)));
+        [$seen, $manifest, $signature, $publisherKey, $grant] = $this->toUpgrade($key, $package, $grant);
 
         $migrated = $this->migrate($seen, $manifest, 'upgrade', (string) $seen['version'], $manifest->version, $now);
 
@@ -241,22 +211,7 @@ final class ExtensionLifecycle
      */
     public function returnToPrevious(string $key, int $actor, int $now): void
     {
-        $seen = $this->store->get($this->userId, $key);
-        $current = $this->manifestOf($seen);
-        $previous = $seen['replaced_version'] === null
-            ? null
-            : $this->store->version($this->userId, (int) $seen['installation_id'], (string) $seen['replaced_version']);
-        if ($previous === null) {
-            throw ExtensionProblem::conflict('There is no earlier version to go back to');
-        }
-        $manifest = $this->manifestOf($previous);
-        if ($current->url('migrate_path') !== null && !$current->migrationsReversible) {
-            throw ExtensionProblem::conflict('Version ' . $current->version . ' changed the extension\'s own records in a way its publisher'
-                . ' says cannot be undone, so ' . $manifest->version . ' might not read them. Nothing was changed. Ask the publisher for a'
-                . ' newer version instead');
-        }
-        $this->refuseIncompatible($manifest);
-        $grant = $this->stillGranted(ExtensionStore::grantOf((string) $previous['granted_scopes']));
+        [$seen, $current, $manifest, $grant] = $this->toGoBack($key);
 
         $migrated = $this->migrate($seen, $current, 'downgrade', $current->version, $manifest->version, $now);
 
@@ -274,6 +229,62 @@ final class ExtensionLifecycle
     }
 
     /**
+     * How the extension would stand after the write, refused as the write
+     * would be, with nothing changed and its service not asked. The fields
+     * are view()'s.
+     *
+     * @param array<string, mixed>|null $package see package(); for an install or an upgrade
+     * @param list<string>|null $grant
+     * @return array<string, mixed>
+     */
+    public function planned(string $write, ?string $key, ?array $package = null, ?array $grant = null): array
+    {
+        if ($write === 'deactivate') {
+            self::refuseInactive($this->store->get($this->userId, (string) $key));
+
+            return ['status' => ExtensionStore::INACTIVE];
+        }
+        if ($write === 'rollback') {
+            [$seen, , $manifest, $grant] = $this->toGoBack((string) $key);
+            $previous = $this->store->version($this->userId, (int) $seen['installation_id'], $manifest->version);
+
+            return self::stands($manifest, $grant, ($previous['signature'] ?? null) !== null, $seen);
+        }
+        if ($write === 'upgrade') {
+            [$seen, $manifest, $signature, , $grant] = $this->toUpgrade((string) $key, (array) $package, $grant);
+
+            return self::stands($manifest, $grant, $signature !== null, $seen);
+        }
+        if ($write !== 'install') {
+            throw new \InvalidArgumentException('No plan for ' . $write);
+        }
+        [$manifest, $signature, , $grant] = $this->toInstall((array) $package, $grant);
+        foreach ($this->store->all($this->userId) as $row) {
+            if ($row['extension_key'] === $manifest->id) {
+                throw self::alreadyInstalled($manifest->id, (string) $row['version']);
+            }
+        }
+
+        return ['status' => ExtensionStore::INSTALLED] + self::stands($manifest, $grant, $signature !== null);
+    }
+
+    /**
+     * @param list<string> $grant
+     * @param array<string, mixed>|null $before the row it moves on from: release() ends its quarantine
+     * @return array<string, mixed>
+     */
+    private static function stands(Manifest $manifest, array $grant, bool $signed, ?array $before = null): array
+    {
+        return (($before['status'] ?? null) === ExtensionStore::QUARANTINED ? ['status' => ExtensionStore::ACTIVE] : []) + [
+            'version' => $manifest->version,
+            'signed' => $signed,
+            'granted' => $grant,
+            'events_sent' => ExtensionStore::grantedEvents($manifest, $grant),
+            'manifest' => $manifest->summary(),
+        ];
+    }
+
+    /**
      * What uninstalling removes here, and what the extension's service is told
      * to do with its own records.
      *
@@ -284,16 +295,26 @@ final class ExtensionLifecycle
         $row = $this->store->get($this->userId, $key);
         $id = (int) $row['installation_id'];
 
+        $manifest = $this->readableManifest($row);
+
         return [
             'id' => $key,
             'version' => $row['version'],
+            'record' => [
+                'id' => $key,
+                'name' => $manifest?->name,
+                'publisher' => $manifest?->publisher,
+                'version' => $row['version'],
+                'granted' => ExtensionStore::grantOf((string) $row['granted_scopes']),
+            ],
+            'effect' => 'Its API key, signing secret, settings and secrets are removed, and its service is told',
             'removed_here' => [
                 'credentials' => in_array($row['status'], [ExtensionStore::ACTIVE, ExtensionStore::QUARANTINED], true),
                 'settings' => array_keys($this->storedSettings($row)),
                 'secrets' => $this->storedSecrets($id),
             ],
             'kept_here' => ['the log of what was done to this extension'],
-            'service_records' => $this->servicePolicy($row, $this->readableManifest($row)),
+            'service_records' => $this->servicePolicy($row, $manifest),
         ];
     }
 
@@ -444,6 +465,95 @@ final class ExtensionLifecycle
             'updated_at' => (int) $row['updated_at'],
             'manifest' => $manifest?->summary(),
         ];
+    }
+
+    /**
+     * What an install would store, everything that can refuse it asked first
+     * but whether it is installed already, which the write asks with a lock.
+     *
+     * @param array<string, mixed> $package see package()
+     * @param list<string>|null $grant
+     * @return array{Manifest, ?string, ?string, list<string>} the manifest, its signature, its publisher's key, what is granted
+     */
+    private function toInstall(array $package, ?array $grant): array
+    {
+        [$manifest, $signature, $publisherKey] = $this->package($package, null, true);
+        $this->refuseIncompatible($manifest);
+        if ($grant === null && $manifest->permissions !== []) {
+            throw ExtensionProblem::invalid('The permissions were not granted', [
+                'grant' => 'is required: list what the extension may do, from ' . implode(', ', $manifest->permissions)
+                    . ' ([] for none)',
+            ]);
+        }
+
+        return [$manifest, $signature, $publisherKey, $this->grant($manifest, $grant ?? [])];
+    }
+
+    /**
+     * @param array<string, mixed> $package see package()
+     * @param list<string>|null $grant see upgrade()
+     * @return array{array<string, mixed>, Manifest, ?string, ?string, list<string>} the row it was read from, then as toInstall()
+     */
+    private function toUpgrade(string $key, array $package, ?array $grant): array
+    {
+        $seen = $this->store->get($this->userId, $key);
+        [$manifest, $signature, $publisherKey] = $this->package($package, $seen, true);
+        if ($manifest->id !== $key) {
+            throw ExtensionProblem::invalid('The manifest is another extension\'s', ['manifest.id' => 'is ' . $manifest->id . ', not ' . $key]);
+        }
+        if (!Version::isNewer($manifest->version, (string) $seen['version'])) {
+            throw ExtensionProblem::conflict('Version ' . $manifest->version . ' is not newer than the installed ' . $seen['version']
+                . '; to go back to the version before, roll back', ['version' => $seen['version']]);
+        }
+        $this->refuseIncompatible($manifest);
+        $before = $this->manifestOf($seen);
+        $held = ExtensionStore::grantOf((string) $seen['granted_scopes']);
+        $new = array_values(array_diff($manifest->permissions, $before->permissions));
+        if ($grant === null && $new !== []) {
+            throw ExtensionProblem::invalid('This version asks for more permissions', [
+                'grant' => 'is required: the new version also asks for ' . implode(', ', $new) . '. List everything it may do',
+            ]);
+        }
+
+        return [
+            $seen, $manifest, $signature, $publisherKey,
+            $this->grant($manifest, $grant ?? array_values(array_intersect($held, $manifest->permissions))),
+        ];
+    }
+
+    /** @return array{array<string, mixed>, Manifest, Manifest, list<string>} the row, its manifest, the one before it and that one's grant */
+    private function toGoBack(string $key): array
+    {
+        $seen = $this->store->get($this->userId, $key);
+        $current = $this->manifestOf($seen);
+        $previous = $seen['replaced_version'] === null
+            ? null
+            : $this->store->version($this->userId, (int) $seen['installation_id'], (string) $seen['replaced_version']);
+        if ($previous === null) {
+            throw ExtensionProblem::conflict('There is no earlier version to go back to');
+        }
+        $manifest = $this->manifestOf($previous);
+        if ($current->url('migrate_path') !== null && !$current->migrationsReversible) {
+            throw ExtensionProblem::conflict('Version ' . $current->version . ' changed the extension\'s own records in a way its publisher'
+                . ' says cannot be undone, so ' . $manifest->version . ' might not read them. Nothing was changed. Ask the publisher for a'
+                . ' newer version instead');
+        }
+        $this->refuseIncompatible($manifest);
+
+        return [$seen, $current, $manifest, $this->stillGranted(ExtensionStore::grantOf((string) $previous['granted_scopes']))];
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function refuseInactive(array $row): void
+    {
+        if (!in_array($row['status'], [ExtensionStore::ACTIVE, ExtensionStore::QUARANTINED], true)) {
+            throw ExtensionProblem::conflict('The extension is not active');
+        }
+    }
+
+    private static function alreadyInstalled(string $id, string $version): ExtensionProblem
+    {
+        return ExtensionProblem::conflict($id . ' ' . $version . ' is already installed; upgrade it instead', ['version' => $version]);
     }
 
     /**

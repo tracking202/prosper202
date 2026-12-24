@@ -79,7 +79,7 @@ final class PlaceholderSecretTest extends TestCase
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/install.php');
         $asks = strpos($source, 'PlaceholderSecret::installRefusal(');
         self::assertNotFalse($asks);
-        self::assertMatchesRegularExpression('/if \(\$csrf_ok && \$placeholder === null && /', $source);
+        self::assertMatchesRegularExpression('/if \(\(\$error\[\'general\'\] \?\? \'\'\) === \'\' && \$csrf_ok && \$placeholder === null && /', $source);
         $makes = strpos($source, 'InstallSchema::createOwner(');
         self::assertNotFalse($makes);
         self::assertGreaterThan($asks, $makes);

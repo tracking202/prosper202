@@ -662,6 +662,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			answer.doubt = "the first undoes something else"
 		case renamesAnother(docs[first].cmd, answer.Query, terms):
 			answer.doubt = "the first renames something else"
+		case groupsByAnother(bm25f, docs[first], answer.Query):
+			answer.doubt = "the first does not say it groups by that"
 		}
 		for said, thing := range searchSameWords {
 			if !answer.named && slices.ContainsFunc(strings.Fields(plainWords(answer.Query)), func(w string) bool { return stemWord(w) == said }) &&
@@ -854,6 +856,34 @@ func renamesAnother(c *commandInfo, query string, terms []string) bool {
 	thing := path[last-1]
 	return !slices.Contains(terms, thing) &&
 		(thing != "network" || !slices.Contains(path, "ppc") || !trafficSource.MatchString(plainWords(query)))
+}
+
+// groupsByAnother is a query for "X by Y" whose command groups rows and has Y
+// only in its prose: no flag, value, page or phrase of it is a Y to group by.
+func groupsByAnother(c *rankCorpus, d *rankDoc, query string) bool {
+	if d.cmd == nil || !slices.ContainsFunc(d.cmd.Flags, func(f flagInfo) bool {
+		return slices.Contains([]string{"breakdown", "group-by", "by"}, kebab(f.Name))
+	}) {
+		return false
+	}
+	tokens := searchTokens(query)
+	for i, t := range tokens {
+		if !groupingCues[t] || i+1 == len(tokens) {
+			continue
+		}
+		prose, structural := false, false
+		for f := range d.labels {
+			for form := range c.forms(tokens[i+1]) {
+				if l, ok := d.labels[f][form]; ok {
+					prose, structural = prose || !l.structural, structural || l.structural
+				}
+			}
+		}
+		if prose && !structural {
+			return true
+		}
+	}
+	return false
 }
 
 // weakness is why the first result is not a confident answer.

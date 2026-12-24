@@ -10100,6 +10100,16 @@ paths:
                       id: {type: string}
                       uninstalled: {type: boolean}
                       version: {type: string}
+                      record:
+                        type: object
+                        description: What would be uninstalled; name and publisher are null when its manifest cannot be read
+                        properties:
+                          id: {type: string}
+                          name: {type: string, nullable: true}
+                          publisher: {type: string, nullable: true}
+                          version: {type: string}
+                          granted: {type: array, items: {type: string}}
+                      effect: {type: string}
                       removed_here:
                         type: object
                         properties:

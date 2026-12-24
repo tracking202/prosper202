@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
+use Prosper202\Setup\TestAccount;
+
 /** Whether an install is as it should be. Changes nothing. */
 final readonly class InstallCheck
 {
@@ -78,10 +80,14 @@ final readonly class InstallCheck
             $db,
             'first-click',
             // One row an account, from the (user_id, click_time) index; ids are not in time order.
-            'SELECT MIN(click_time) AS earliest FROM 202_clicks GROUP BY user_id',
+            'SELECT user_id, MIN(click_time) AS earliest FROM 202_clicks GROUP BY user_id',
             'Reading the first click'
         );
-        $rows = $result instanceof \mysqli_result ? $result->fetch_all(MYSQLI_ASSOC) : [];
+        // A tracking check's click is not the install in use.
+        $rows = array_filter(
+            $result instanceof \mysqli_result ? $result->fetch_all(MYSQLI_ASSOC) : [],
+            static fn (array $row): bool => TestAccount::operatorOf((int) $row['user_id']) === null
+        );
         $this->report->set(
             'first_click_at',
             $rows === [] ? null : gmdate('Y-m-d\TH:i:s\Z', min(array_map(intval(...), array_column($rows, 'earliest'))))

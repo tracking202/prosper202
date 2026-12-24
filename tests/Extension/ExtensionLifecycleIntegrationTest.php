@@ -341,6 +341,64 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         self::assertSame('1.2.0', $this->api()->get(ManifestFixture::ID)['data']['version']);
     }
 
+    public function testAPlanIsWhatTheWriteThenDoesAndIsRefusedAsItWouldBe(): void
+    {
+        $id = ManifestFixture::ID;
+        $holds = function (array $plan) use ($id): void {
+            $view = $this->api()->get($id)['data'];
+            self::assertEquals($plan, array_intersect_key($view, $plan));
+        };
+        $this->refused(ValidationException::class, 'grant', fn () => $this->api()->planned('install', null, $this->unsigned()));
+        $this->refused(ValidationException::class, 'acknowledge_unsigned', fn () => $this->api()->planned('install', null, ['manifest' => ManifestFixture::json()] + self::GRANT));
+        $this->refused(ValidationException::class, 'colour', fn () => $this->api()->planned('deactivate', $id, ['colour' => 'red']));
+        $package = $this->unsigned() + self::GRANT;
+        $plan = $this->api()->planned('install', null, $package);
+        self::assertSame(['installed', '1.0.0', false, self::GRANT['grant']], [$plan['status'], $plan['version'], $plan['signed'], $plan['granted']]);
+        self::assertSame([], $this->api()->list()['data'], 'a plan installs nothing');
+        $this->api()->install($package);
+        $holds($plan);
+        $this->refused(ConflictException::class, null, fn () => $this->api()->planned('install', null, $package));
+        $this->refused(ConflictException::class, null, fn () => $this->api()->planned('deactivate', $id, []));
+        $this->refused(ConflictException::class, null, fn () => $this->api()->planned('rollback', $id, []));
+
+        $this->setToken();
+        $this->api()->activate($id, []);
+        $this->sent = [];
+        $next = $this->unsigned(['version' => '1.1.0', 'permissions' => ['reports:read', 'conversions:read', 'clicks:read']]);
+        $this->refused(ValidationException::class, 'grant', fn () => $this->api()->planned('upgrade', $id, $next));
+        $next['grant'] = ['clicks:read'];
+        $plan = $this->api()->planned('upgrade', $id, $next);
+        self::assertSame(['1.1.0', ['clicks:read'], []], [$plan['version'], $plan['granted'], $plan['events_sent']]);
+        self::assertSame('1.0.0', $this->api()->get($id)['data']['version']);
+        self::assertSame([], $this->sent, 'its service is not asked');
+        $this->api()->upgrade($id, $next);
+        $holds($plan);
+
+        $this->sent = [];
+        $plan = $this->api()->planned('rollback', $id, []);
+        self::assertSame(['1.0.0', self::GRANT['grant']], [$plan['version'], $plan['granted']]);
+        self::assertSame([], $this->sent);
+        $this->api()->returnToPrevious($id, []);
+        $holds($plan);
+
+        $plan = $this->api()->planned('deactivate', $id, []);
+        self::assertSame(['status' => 'inactive'], $plan);
+        self::assertSame('active', $this->api()->get($id)['data']['status']);
+        $this->api()->deactivate($id, []);
+        $holds($plan);
+        $this->refused(NotFoundException::class, null, fn () => $this->api(self::OTHER)->planned('deactivate', $id, []));
+    }
+
+    public function testAPlanSaysThatAnUpgradeEndsAQuarantine(): void
+    {
+        $this->activate();
+        self::q("UPDATE 202_extensions SET status = 'quarantined', status_reason = 'x' WHERE user_id = " . self::OWNER);
+        $next = $this->unsigned(['version' => '1.1.0']);
+        self::assertSame('active', $this->api()->planned('upgrade', ManifestFixture::ID, $next)['status']);
+        self::assertSame('active', $this->api()->upgrade(ManifestFixture::ID, $next)['data']['status']);
+        self::assertArrayNotHasKey('status', $this->api()->planned('upgrade', ManifestFixture::ID, $this->unsigned(['version' => '1.2.0'])));
+    }
+
     public function testAnUninstallTellsTheServiceAndKeepsOnlyTheLog(): void
     {
         $this->activate();

@@ -49,6 +49,11 @@ final class StoredUserAgentTest extends TestCase
         self::assertLessThan(300, strlen(StoredUserAgent::reduce('Mozilla/5.0 ' . str_repeat('Chrome/1 Edg/2 (', 90000))));
     }
 
+    /** A user agent handed on to be read, and not stored. */
+    private const READ_ONLY = [
+        'rtr.php' => 'redirect_process() is given it for ClickAgent::forRequest(), which stores the AI agent it names',
+    ];
+
     /** Every conversion endpoint stores the visitor's user agent through the one helper. */
     public function testEveryEndpointStoresItThroughTheHelper(): void
     {
@@ -66,6 +71,11 @@ final class StoredUserAgentTest extends TestCase
             }
         }
         ksort($stored);
-        self::assertSame(array_fill_keys(['gpb.php', 'gpx.php', 'pb.php', 'px.php', 'upx.php'], ['p202StoredUserAgent(),']), $stored);
+        self::assertSame(array_keys(self::READ_ONLY), array_values(array_intersect(array_keys(self::READ_ONLY), array_keys($stored))));
+        self::assertCount(1, $stored['rtr.php']);
+        self::assertSame(
+            array_fill_keys(['gpb.php', 'gpx.php', 'pb.php', 'px.php', 'upx.php'], ['p202StoredUserAgent(),']),
+            array_diff_key($stored, self::READ_ONLY)
+        );
     }
 }

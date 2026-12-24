@@ -276,6 +276,23 @@ final class ExtensionsController
     }
 
     /**
+     * How the extension would stand after a proposed write (StagedChangeRecord).
+     *
+     * @param 'install'|'upgrade'|'deactivate'|'rollback' $write
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(string $write, ?string $id, array $payload): array
+    {
+        $packaged = in_array($write, ['install', 'upgrade'], true);
+        PayloadKeys::refuseUnknown($payload, $packaged ? self::PACKAGE_KEYS : [], 'an extension change');
+        $package = $packaged ? self::package($payload) : null;
+        $grant = $packaged ? self::grant($payload) : null;
+
+        return $this->answer(fn (): array => ['data' => $this->lifecycle->planned($write, $id, $package, $grant)])['data'];
+    }
+
+    /**
      * What a proposal shows the person who approves it.
      *
      * @param array<array-key, mixed> $payload

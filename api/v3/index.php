@@ -2665,6 +2665,12 @@ try {
             $r->post('/click-filter/entries', fn() => $plan($filter()->plannedNewEntry($payload)));
             $r->put('/click-filter/entries/{entryId}', fn($ctx) => $plan($filter()->plannedEntry(PathId::of($ctx), PathId::of($ctx, 'entryId'), $payload)));
         });
+        $planRouter->group('/extensions', function (Router $r) use ($extensions, $plan, $payload) {
+            $r->post('', fn() => $plan($extensions()->planned('install', null, $payload)));
+            $r->post('/{key}/upgrade', fn($ctx) => $plan($extensions()->planned('upgrade', (string) $ctx['key'], $payload)));
+            $r->post('/{key}/deactivate', fn($ctx) => $plan($extensions()->planned('deactivate', (string) $ctx['key'], $payload)));
+            $r->post('/{key}/rollback', fn($ctx) => $plan($extensions()->planned('rollback', (string) $ctx['key'], $payload)));
+        });
 
         return ['router' => $router, 'preview' => $previewRouter, 'plan' => $planRouter];
     };

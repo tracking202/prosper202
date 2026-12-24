@@ -38,6 +38,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
     /** Not another server's: a loopback request, or the transport a listed sender calls. */
     private const NOT_A_FLOW = [
         '202-cronjobs/process_dataengine_job.php' => 'asks this install\'s own page',
+        '202-config/Setup/TrackingCheck/InstallRequests.php' => 'the tracking check asking this install\'s own endpoints, at its own tracking domain',
         'cli/ApiClient.php' => 'the command line asking the user\'s own install',
         '202-config/Http/VendorFetch.php' => 'the transport of getData() and getUrl(), whose callers are listed',
         '202-config/functions-tracking202api.php' => 'getUrl() itself',

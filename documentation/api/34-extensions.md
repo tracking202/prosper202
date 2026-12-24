@@ -68,6 +68,8 @@ answered; `secrets` says which are set.
 | 503 | The extension's service did not confirm a migration or an uninstall. Nothing was changed |
 
 Install, upgrade, rollback, deactivate and uninstall can be proposed for
-approval with `?staged=1`. The proposal shows what the manifest asks for.
+approval with `?staged=1`. The proposal shows what the manifest asks for, and
+Account › Proposed changes shows how the extension would stand: its version,
+what it may do, and why it would be refused as things are.
 Activate, `rotate-credentials` and settings cannot, because a proposal keeps
 neither credentials nor secrets.

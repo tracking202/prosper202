@@ -127,7 +127,7 @@ var idFlagsFromElsewhere = map[string]string{
 	"transaction-id": "the network's or the shop's own", "reversal-id": "the network's own", "external-sub-id": "the billing system's own",
 	"external-product-id": "the shop's own",
 	"country-id":          "a breakdown row", "region-id": "a breakdown row", "isp-id": "a breakdown row", "browser-id": "a breakdown row",
-	"platform-id": "a breakdown row", "publisher-id": "a breakdown row",
+	"platform-id": "a breakdown row", "publisher-id": "a breakdown row", "agent-id": "a breakdown row",
 	"ad-network-id": "Apple's own", "app-id": "Apple's own", "type-id": "a fixed list the usage gives",
 	"dni-network-id": "the DNI service's own", "measurement-id": "Google's own", "pixel-id": "the ad platform's own", "source-id": "the ad platform's own",
 	"event-source-id": "TikTok's own", "event-setting-id": "OpenAI's own", "conversion-rule-id": "LinkedIn's own", "login-customer-id": "Google's own",

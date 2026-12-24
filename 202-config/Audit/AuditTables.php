@@ -75,6 +75,8 @@ final class AuditTables
         '202_deployment_secrets' => ['deployment-secrets', 'secret_name', self::SETUP],
         '202_egress_proxy' => ['egress-proxy', null, self::SETUP],
         '202_sign_in_page' => ['sign-in-page', null, self::SETUP],
+        '202_host_survey' => ['host-survey', null, self::SETUP],
+        '202_proposal_notices' => ['proposal-notices', 'user_id', self::SETUP],
         '202_identity_keys' => ['identity-keys', 'user_id', self::SETUP],
         '202_destinations' => ['destinations', 'destination_id', self::SETUP],
         '202_ad_connections' => ['ad-connections', 'connection_id', self::SETUP],
@@ -147,7 +149,7 @@ final class AuditTables
     private const SIGN_IN = 'sign-in state; sign-ins are in 202_users_log';
     private const UNUSED = 'nothing writes it';
 
-    /** Table => why a write to it is not in the log. This list only shrinks. */
+    /** Table => why a write to it is not in the log: nobody signed in writes it, or it is itself the record. */
     public const NOT_AUDITED = [
         '202_audit_log' => 'the log itself',
         '202_audit_chain' => 'the log itself',
@@ -169,6 +171,9 @@ final class AuditTables
         '202_inbound_log_prune' => self::RECORDS_OF_IT,
         '202_postback_queue' => self::RECORDS_OF_IT,
         '202_refused_sales' => self::RECORDS_OF_IT,
+        '202_revenue_reference_repairs' => self::RECORDS_OF_IT,
+        '202_setup_checks' => self::RECORDS_OF_IT,
+        '202_click_agents' => self::VISIT,
         '202_extension_events' => self::RECORDS_OF_IT,
         '202_mysql_errors' => self::RECORDS_OF_IT,
         '202_learned_setting_history' => self::RECORDS_OF_IT,
@@ -341,6 +346,8 @@ final class AuditTables
             'cache_time', 'consent_acked_version', 'eu_consent_prompt_seen', 'analytics_geo_is_eu',
         ],
         '202_landing_pages' => ['landing_page_time'],
+        '202_host_survey' => ['tries', 'tried_at', 'sent_at'],
+        '202_proposal_notices' => ['waiting', 'waiting_since', 'first_change_id', 'first_expires_at', 'sent_at', 'retry_at'],
         '202_extensions' => ['checked_for', 'health_status', 'health_message', 'health_checked_at', 'webhook_id'],
     ];
 

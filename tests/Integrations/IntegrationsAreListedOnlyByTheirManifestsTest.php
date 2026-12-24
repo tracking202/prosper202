@@ -25,12 +25,14 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
     private const NAMES_SEVERAL = [
         '202-account/api-integrations.php' => [['clickbank', 'ipqs', 'jvzoo', 'paykickstart', 'shopify'],
             'the three cards written by hand, and what ClickBank\'s and IPQualityScore\'s cards say beside the key'],
+        '202-config/Audit/AuditTables.php' => [['ipqs', 'shopify'], 'tables of theirs'],
         '202-config/Click/ClickRetention.php' => [['ipqs', 'shopify'], 'tables of theirs that hold a click\'s id'],
         '202-config/Conversion/MysqlConversionRepository.php' => [['paykickstart', 'shopify'], 'their refunds\' own rules'],
         '202-config/Database/Schema/TableRegistry.php' => [['ipqs', 'shopify'], 'tables of theirs'],
         '202-config/Database/Tables/UserTables.php' => [
             ['clickbank', 'ipqs', 'jvzoo', 'paykickstart', 'slack', 'zaxaa'],
             'the columns that hold a secret stored in one; a new secret is sealed and has none'],
+        '202-config/Privacy/OutboundFlows.php' => [['ipqs', 'slack'], 'what each is sent, in words, not every integration'],
         '202-config/Setup/LinkAssistant.php' => [['clickbank', 'jvzoo', 'paykickstart', 'zaxaa'],
             'affiliate networks\' link shapes, most of them no integration'],
         '202-config/User/UserDataPurge.php' => [['ipqs', 'shopify'], 'tables of theirs'],

@@ -84,6 +84,11 @@ final class StagedChangeReview
         'POST /maxx/experiments/{}/pause' => ['Pause', 'Maxx page test', '/maxx/experiments/{1}'],
         'POST /maxx/experiments/{}/archive' => ['Archive', 'Maxx page test', '/maxx/experiments/{1}'],
         'DELETE /maxx/experiments/{}' => ['Delete', 'Maxx page test', '/maxx/experiments/{1}'],
+        'POST /extensions' => ['Install', 'extension', null],
+        'POST /extensions/{}/upgrade' => ['Upgrade', 'extension', '/extensions/{1}'],
+        'POST /extensions/{}/rollback' => ['Go back a version of', 'extension', '/extensions/{1}'],
+        'POST /extensions/{}/deactivate' => ['Turn off', 'extension', '/extensions/{1}'],
+        'DELETE /extensions/{}' => ['Uninstall', 'extension', '/extensions/{1}'],
         'POST /users/{}/roles' => ['Give a role to', 'user', '/users/{1}', null, self::ADDED],
         'DELETE /users/{}/roles/{}' => ['Take a role from', 'user', '/users/{1}'],
         'DELETE /users/{}/api-keys/{}' => ['Revoke an API key of', 'user', '/users/{1}'],
@@ -128,6 +133,11 @@ final class StagedChangeReview
         'users' => 'user_id',
         'campaigns' => 'campaign_id',
         'roles' => 'role_id',
+    ];
+
+    /** The same of an extension: its health and log move by themselves. */
+    private const EXTENSION_FIELDS = [
+        'id', 'name', 'publisher', 'version', 'status', 'signed', 'publisher_key_fingerprint', 'granted', 'events_sent', 'rollback_to', 'manifest',
     ];
 
     /** Counts that move with traffic: no part of what an approval is of. */
@@ -249,9 +259,12 @@ final class StagedChangeReview
     public static function digest(array $change, array $current): string
     {
         if (is_array($current['record'])) {
-            $current['record'] = str_starts_with((string) ($change['path'] ?? ''), '/maxx/')
-                ? array_intersect_key($current['record'], array_flip(self::MAXX_FIELDS) + (is_array($change['payload'] ?? null) ? $change['payload'] : []))
-                : array_diff_key($current['record'], array_flip(self::LIVE_COUNTS));
+            $path = (string) ($change['path'] ?? '');
+            $current['record'] = match (true) {
+                str_starts_with($path, '/maxx/') => array_intersect_key($current['record'], array_flip(self::MAXX_FIELDS) + (is_array($change['payload'] ?? null) ? $change['payload'] : [])),
+                str_starts_with($path, '/extensions/') => array_intersect_key($current['record'], array_flip(self::EXTENSION_FIELDS)),
+                default => array_diff_key($current['record'], array_flip(self::LIVE_COUNTS)),
+            };
         }
         foreach (is_array($current['also']['cascade'] ?? null) ? $current['also']['cascade'] : [] as $i => $entry) {
             if (is_array($entry) && isset($entry['count']) && in_array($entry['resource'] ?? null, self::LIVE_CASCADES, true)) {
@@ -346,7 +359,7 @@ final class StagedChangeReview
             // A part taken off a record: the preview's record is the part.
             $name = $nameAt($titled);
         } else {
-            $name = $record === null ? ($creates ? self::nameOf($payload) : null) : self::nameOf($record);
+            $name = $record === null ? ($creates ? self::nameOf($payload) ?? self::nameOf($planned) : null) : self::nameOf($record);
         }
 
         return [
@@ -504,6 +517,12 @@ final class StagedChangeReview
             default:
                 if (preg_match('#^POST /maxx/sites/[^/]+/(rotate-ingest|revoke)$#D', $route) === 1) {
                     $said[] = 'The ingest key in use now stops working at once.';
+                } elseif ($route === 'POST /extensions') {
+                    $said[] = 'It is installed and left off: turning it on, which makes its API key, is done on Account › Extensions.';
+                } elseif (preg_match('#^POST /extensions/[^/]+/(upgrade|rollback|deactivate)$#D', $route, $m) === 1) {
+                    $said[] = $m[1] === 'deactivate'
+                        ? 'Its API key and signing secret stop working at once, and it is sent nothing more.'
+                        : 'Its service is first asked to move its own records to that version, where its manifest says it does. If it is on, it stays on, with the permissions shown.';
                 }
         }
         $service = str_starts_with($path, '/maxx/') ? 'Maxx' : (str_starts_with($path, '/ad-connections/') ? 'ChatGPT Ads' : null);
@@ -582,7 +601,7 @@ final class StagedChangeReview
                 return $record[$field];
             }
         }
-        $definition = $record['definition'] ?? null;
+        $definition = $record['definition'] ?? $record['manifest'] ?? null;
 
         return is_array($definition) ? self::nameOf($definition) : null;
     }

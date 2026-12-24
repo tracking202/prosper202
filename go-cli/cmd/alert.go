@@ -155,7 +155,7 @@ func renderAlertSettings(data []byte) error {
 
 func init() {
 	for _, c := range []*cobra.Command{alertGetCmd, alertSetCmd, alertListCmd} {
-		c.Flags().String("user_id", "", "Account whose alerts these are (default: the API key's own user)")
+		c.Flags().String("user_id", "", "Account whose alerts these are (from `p202 user list`; default: the API key's own user)")
 	}
 	for _, f := range []struct{ name, desc string }{
 		{"enabled", "1 raises alerts, 0 raises none"},

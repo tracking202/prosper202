@@ -290,6 +290,33 @@ final class StagedChangeReviewTest extends TestCase
         }
     }
 
+    public function testAnExtensionIsNamedByItsManifest(): void
+    {
+        $manifest = ['name' => 'Partner Analytics', 'publisher' => 'Example Hosting', 'permissions' => ['reports:read']];
+        $review = StagedChangeReview::build(
+            self::change(['manifest' => '{}', 'grant' => ['reports:read']], 'POST', '/extensions'),
+            ['state' => 'new', 'record' => null, 'planned' => ['status' => 'installed', 'granted' => ['reports:read'], 'manifest' => $manifest]] + self::current([]),
+            static fn (): ?string => null
+        );
+        self::assertSame(['Install', 'extension', 'Partner Analytics'], [$review['action'], $review['noun'], $review['record_name']]);
+        self::assertStringContainsString('left off', (string) $review['note']);
+        $rows = array_column($review['changes'], null, 'field');
+        self::assertStringContainsString('Example Hosting', $rows['manifest']['new'], 'what the manifest says, not its text');
+        self::assertSame('{}', $rows['manifest']['requested']);
+        self::assertStringContainsString('reports:read', $rows['granted']['new']);
+    }
+
+    public function testAnExtensionsHealthDoesNotUndoAnApproval(): void
+    {
+        $change = self::change([], 'POST', '/extensions/com.example.a/deactivate');
+        $record = ['id' => 'com.example.a', 'status' => 'active', 'granted' => ['reports:read'], 'health' => ['checked_at' => 1], 'log' => [], 'updated_at' => 1];
+        $shown = StagedChangeReview::digest($change, self::current($record));
+        self::assertSame($shown, StagedChangeReview::digest($change, self::current(['health' => ['checked_at' => 2], 'log' => [1], 'updated_at' => 2] + $record)));
+        foreach (['status' => 'inactive', 'granted' => [], 'manifest' => ['name' => 'B'], 'version' => '2.0.0'] as $field => $value) {
+            self::assertNotSame($shown, StagedChangeReview::digest($change, self::current([$field => $value] + $record)), $field);
+        }
+    }
+
     public function testCountsThatMoveWithTrafficDoNotUndoAnApproval(): void
     {
         $goal = self::change(['payout' => '4'], 'PUT', '/goals/7/campaigns/9');
