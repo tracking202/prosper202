@@ -404,7 +404,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 
 
 				<footer class="footer p202c-footer">
-					Thank you for marketing with <a href="http://prosper202.com" target="_blank" rel="noopener">Prosper202</a>
+					Thank you for marketing with <a href="https://prosper202.com/" target="_blank" rel="noopener">Prosper202</a>
 					&middot;
 					<a href="<?php echo $base; ?>202-account/help.php">Help</a>
 					&middot;
