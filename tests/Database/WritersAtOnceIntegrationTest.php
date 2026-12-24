@@ -244,7 +244,7 @@ final class WritersAtOnceIntegrationTest extends TestCase
 
             return [$id, $this->conn->fetchOne($this->conn->prepareWrite('SELECT goal_id FROM 202_goals'))['goal_id'] ?? null];
         };
-        [$id, $read] = Connection::retrying(fn (): array => $this->conn->transaction($work));
+        [$id, $read] = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work), timeoutTries: 1);
         self::assertSame([$id, 2], [(int) $read, $tries]);
     }
 

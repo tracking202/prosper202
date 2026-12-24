@@ -227,14 +227,7 @@ final class MysqlSubscriptionRepository
             ];
         });
 
-        try {
-            return Connection::retrying($write);
-        } catch (\Throwable $e) {
-            if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
-                throw $e;
-            }
-            return Connection::retrying($write);
-        }
+        return Connection::retryLockErrors($write);
     }
 
     /**
@@ -266,7 +259,7 @@ final class MysqlSubscriptionRepository
         $occurredAt = (int) ($payload['occurred_at'] ?? $now);
         $currency = $this->validateCurrency($userId, $payload['currency'] ?? null);
 
-        return Connection::retrying(fn (): array => $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
+        $write = function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
             // Lock the subscription row so concurrent renewals serialize.
             $stmt = $this->conn->prepareWrite(
                 'SELECT subscription_id, customer_id, amount, billing_interval, billing_interval_count,
@@ -454,7 +447,10 @@ final class MysqlSubscriptionRepository
                 'status' => $status,
                 'previousStatus' => (string) $sub['status'],
             ];
-        }));
+        };
+
+        // A deadlock runs again, a lock wait timeout does not (#34).
+        return Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
     }
 
     /**

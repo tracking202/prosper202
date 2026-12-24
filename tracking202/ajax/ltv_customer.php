@@ -122,13 +122,13 @@ try {
             try {
                 $aliasType = p202_ltv_posted_text($_POST['alias_type'] ?? 'custom', 'alias_type');
                 $aliasValue = p202_ltv_posted_text($_POST['alias_value'] ?? null, 'alias_value');
-                $owner = $conn::retrying(fn (): int => $conn->transaction(fn (): int => $customersRepo->addAlias(
+                $owner = $conn::retryLockErrors(fn (): int => $conn->transaction(fn (): int => $customersRepo->addAlias(
                     $userId,
                     $customerId,
                     $aliasType,
                     $aliasValue,
                     time()
-                )));
+                )), timeoutTries: 1);
                 if ($owner !== $customerId) {
                     $saveError = 'That identity already belongs to customer #' . $owner
                         . ' — merge the two records instead of re-pointing the alias.';

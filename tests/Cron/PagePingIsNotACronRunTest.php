@@ -43,6 +43,8 @@ final class PagePingIsNotACronRunTest extends TestCase
             . ' and the "Cron job last ran" tile',
         'api/v3/Controllers/AdministrationController.php' => 'reads row 1: GET /system/info\'s cron_last_ran_at,'
             . ' the tile\'s twin',
+        'api/v3/Controllers/AutoCronController.php' => 'reads row 1: GET and PUT /system/autocron, the AutoCron switch\'s'
+            . ' five-minute check',
         'api/v3/Controllers/SystemController.php' => 'reads the rows: GET /system/cron\'s recent_logs,'
             . ' which `p202 system cron` reads',
         '202-config/functions-upgrade.php' => 'creates the table, and the frozen 1.9.5 rung reads it (CLAUDE.md #33)',

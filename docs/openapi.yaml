@@ -1270,6 +1270,115 @@ paths:
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
 
+  /system/autocron:
+    get:
+      tags: [System]
+      summary: AutoCron, and whether this install's own cron job has run
+      description: |
+        The caller's AutoCron switch (`auto_cron`, the one Account › Settings
+        shows them) and the last run a cron job or AutoCron made
+        (`202_cronjob_logs`; the ping a signed-in page sends is not one).
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemAutocron
+      responses:
+        "200":
+          description: The switch and the last run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SystemAutocron"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [System]
+      summary: Turn AutoCron on or off
+      description: |
+        As the page's switch. The hosted AutoCron service is asked to add or
+        remove this install's address (the install owner's tracking domain),
+        and the setting is saved only once it has taken the change, so the
+        request can take up to 20 seconds. The service takes a repeated
+        request: sending one again is safe.
+
+        Turning it on while a cron job ran in the last five minutes is a
+        `409`, unless `no_own_cron_job` says that run was not the owner's.
+
+        Admin (or Super user) with `access_to_settings`, and `system:write`.
+        Not stageable, and no preview.
+      operationId: systemSetAutocron
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled:
+                  type: boolean
+                no_own_cron_job:
+                  type: boolean
+                  description: >-
+                    Only with `enabled` true: the run recorded in the last
+                    five minutes was not the owner's own cron job
+      responses:
+        "200":
+          description: The new state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/SystemAutocron"
+                      - type: object
+                        properties:
+                          warning:
+                            type: string
+                            nullable: true
+                            description: AutoCron is on, but the switch-off key the service sent could not be kept
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            Nothing was changed. `details.reason` is `cron_ran_recently`,
+            `settings_busy`, `address_refused`, `switch_off_key_damaged` or
+            `switch_off_key_refused`; `details.enabled` is the setting as it
+            stands (not sent with `settings_busy`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          description: >-
+            With code `write_committed`, the service switched AutoCron and the
+            setting could not be saved here: send the same request again
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >-
+            The setting here is unchanged. `details.reason` is `turned_away`,
+            `address_unreadable`, `switch_off_key_unreadable`, or `no_answer`,
+            after which the service may still have taken the change
+          headers:
+            Retry-After:
+              description: Seconds to wait before asking again
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /system/integrations:
     get:
       tags: [System]
@@ -28720,6 +28829,27 @@ components:
             next_ask_at:
               type: integer
               nullable: true
+
+    SystemAutocron:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        cron_last_ran_at:
+          type: integer
+          nullable: true
+          description: Unix seconds; null when no run was recorded
+        cron_last_ran_seconds_ago:
+          type: integer
+          nullable: true
+        own_cron_job_ran_recently:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether that run was in the last five minutes; null while AutoCron
+            is on and in the answer that turns it off, because it may have
+            been AutoCron's. For five minutes after that, true may still mean
+            AutoCron's last run
 
     Pagination:
       type: object

@@ -144,6 +144,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             self::FIXED_ROUTE,
         ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
+        '202-config/Cron/AutoCronService.php' => [1, self::FIXED, self::FIXED_ROUTE],
         '202-config/functions-tracking202.php' => [16, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,

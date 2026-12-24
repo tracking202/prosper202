@@ -473,14 +473,7 @@ final class GoalEngine
         $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
             // Subjects new at the same moment deadlock on the indexes they share.
-            try {
-                $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
-            } catch (Throwable $e) {
-                if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
-                    throw $e;
-                }
-                $done = $this->conn->transaction($work);
-            }
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work));
         } catch (Throwable $failure) {
             // A refusing event whose batch failed (a conflict, the cap) rolled
             // its refusal back with it: the click's refusal is stored on its own.
@@ -834,14 +827,7 @@ final class GoalEngine
             };
             if ($apply) {
                 $work = fn (): array => $this->reevaluateLocked($userId, $subject, $goalId, $version);
-                try {
-                    $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
-                } catch (Throwable $e) {
-                    if (!Connection::isRetryableLockError($e)) {
-                        throw $e;
-                    }
-                    $done = $this->conn->transaction($work);
-                }
+                $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work));
                 $subjects[] = $done['summary'] + ['notifications' => $this->afterCommit($userId, $subject, $done['post'])];
             } else {
                 $subjects[] = $this->reevaluationPlanFor($userId, $subject, $goalId, $version, null)['summary'];

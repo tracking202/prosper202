@@ -211,7 +211,8 @@ class CapabilitiesController
                     // /system/release-notes (from 1.9.82),
                     // /system/login-log, /system/retention (+ PUT, and
                     // POST /system/retention/delete-before with ?dry_run=1),
-                    // /system/isp-lookup (+ PUT), /system/integrations
+                    // /system/isp-lookup (+ PUT), /system/autocron
+                    // (+ PUT, from 1.9.82), /system/integrations
                     // (+ POST /system/integrations/record-held).
                     // Not stageable.
                     'administration' => true,

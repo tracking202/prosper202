@@ -242,16 +242,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             );
 
             // Sales at once can deadlock on the indexes they share. The
-            // callback is a pure function of its arguments, so it is run
-            // again whole; a lock wait timeout once.
-            try {
-                $result = Connection::retrying($work);
-            } catch (Throwable $e) {
-                if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
-                    throw $e;
-                }
-                $result = Connection::retrying($work);
-            }
+            // callback is a pure function of its arguments, so it is safe
+            // to run again.
+            $result = Connection::retryLockErrors($work);
         } catch (Throwable $failure) {
             // A request that refused consent and then failed rolled its
             // refusal back with it: the refusal is stored on its own.

@@ -4232,7 +4232,7 @@ CHILD;
                 $customers->retryIfImported(1, 'ORD-1');
                 self::fail('an import that arrived after the first look runs the transaction again');
             };
-            $found = Connection::retrying(fn (): ?array => self::$conn->transaction($work));
+            $found = Connection::retryLockErrors(fn (): ?array => self::$conn->transaction($work), timeoutTries: 1);
         } finally {
             $other->close();
         }

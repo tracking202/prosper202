@@ -26,6 +26,9 @@ use Throwable;
  */
 final class Connection
 {
+    /** How often retryLockErrors() runs a transaction that keeps deadlocking. */
+    public const DEADLOCK_TRIES = 6;
+
     /**
      * The connections a transaction() is open on. One handle is wrapped by
      * many Connections, so it is kept per handle, not per wrapper. The value
@@ -219,26 +222,31 @@ final class Connection
     }
 
     /**
-     * Run $work, one whole transaction, again from nothing when it lost a
-     * deadlock (the server rolled it back whole) or asked to
-     * (RetryTransactionException), after a jittered wait that grows, so two
-     * that met do not meet again at once. Never for a lock wait timeout.
+     * Runs $work, one whole transaction, again when MySQL rolled it back for
+     * a lock: a deadlock up to DEADLOCK_TRIES times in all, since each one
+     * lets one of its transactions through and N at once can take N turns; a
+     * lock wait timeout, which has waited already, once more, or not at all
+     * where $timeoutTries is 1. One that asks to run again
+     * (RetryTransactionException) is tried as a deadlock is. The pause
+     * between keeps the losers from starting together again.
      *
      * @template T
      * @param callable(): T $work
      * @return T
      */
-    public static function retrying(callable $work, int $tries = 5): mixed
+    public static function retryLockErrors(callable $work, int $timeoutTries = 2): mixed
     {
-        for ($try = 1; ; $try++) {
+        for ($try = 1;; $try++) {
             try {
                 return $work();
             } catch (Throwable $e) {
-                if ($try >= $tries
-                    || !($e instanceof RetryTransactionException || self::isMysqlError($e, 1213, 'Deadlock found'))) {
+                $tries = $e instanceof RetryTransactionException || self::isMysqlError($e, 1213, 'Deadlock found')
+                    ? self::DEADLOCK_TRIES
+                    : $timeoutTries;
+                if ($try >= $tries || !self::isRetryableLockError($e)) {
                     throw $e;
                 }
-                usleep(random_int(2_000, 15_000) * $try);
+                usleep(random_int(1_000, 10_000) * $try);
             }
         }
     }

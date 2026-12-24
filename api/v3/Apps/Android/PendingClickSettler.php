@@ -215,7 +215,7 @@ final class PendingClickSettler
             ];
         };
         try {
-            $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work), timeoutTries: 1);
         } catch (Throwable $e) {
             if (!Connection::isRetryableLockError($e)) {
                 throw $e;

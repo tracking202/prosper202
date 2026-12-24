@@ -196,7 +196,7 @@ final class SpendLedger
 
         // Two writers adding the same new ad still deadlock: the loser runs
         // again and reads the winner's rows.
-        return Connection::retrying(fn (): array => $this->writeOnce($userId, $rows, $now));
+        return Connection::retryLockErrors(fn (): array => $this->writeOnce($userId, $rows, $now), timeoutTries: 1);
     }
 
     /**

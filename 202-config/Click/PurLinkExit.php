@@ -263,14 +263,7 @@ final class PurLinkExit
         );
         // A deadlock rolls back the entire route and conversion. Retry that
         // entire transaction, as the regular conversion writer does.
-        try {
-            return $work();
-        } catch (\Throwable $error) {
-            if (!Connection::isRetryableLockError($error)) {
-                throw $error;
-            }
-            return $work();
-        }
+        return Connection::retryLockErrors($work);
     }
 
     /**

@@ -309,7 +309,7 @@ class LtvController
 
             // One transaction: a failed event insert rolls the (possibly
             // fresh) customer/alias back with it.
-            [$eventId, $customerId] = Connection::retrying(fn (): array => $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
+            [$eventId, $customerId] = Connection::retryLockErrors(fn (): array => $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
                 $customerId = $this->resolveCustomerFromPayload($payload, $now);
                 $engagement = new \Prosper202\Ltv\MysqlEngagementRepository($this->conn);
                 $eventId = $engagement->recordEvent(
@@ -323,7 +323,7 @@ class LtvController
                 );
 
                 return [$eventId, $customerId];
-            }));
+            }), timeoutTries: 1);
 
             return [
                 '_status' => 201,
@@ -698,7 +698,7 @@ class LtvController
         $this->requireCustomer($customerId);
         $value = trim((string) $payload['value']);
 
-        $owner = $this->wrap(fn (): int => Connection::retrying(fn (): int => $this->conn->transaction(
+        $owner = $this->wrap(fn (): int => Connection::retryLockErrors(fn (): int => $this->conn->transaction(
             fn (): int => $this->customers->addAlias(
                 $this->userId,
                 $customerId,
@@ -706,7 +706,7 @@ class LtvController
                 $value,
                 time()
             )
-        )));
+        ), timeoutTries: 1));
 
         if ($owner !== $customerId) {
             throw new ValidationException(
@@ -968,7 +968,7 @@ class LtvController
 
                 // Run again whole, so both idempotency checks are asked again;
                 // a lock wait timeout is not retried (#34).
-                $result = Connection::retrying(fn (): array => $this->conn->transaction($write));
+                $result = Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.

@@ -175,7 +175,7 @@ final class InstallIntake
             $work = fn (): array => $this->record($registration, $payload, $parsed, $first, $storedIp);
             try {
                 try {
-                    $done = Connection::retrying(fn (): array => $this->conn->transaction($work));
+                    $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work), timeoutTries: 1);
                 } catch (Throwable $e) {
                     if (!Connection::isRetryableLockError($e)) {
                         throw $e;
@@ -462,7 +462,7 @@ final class InstallIntake
         foreach ($ids as $rowId) {
             $work = fn (): ?array => $this->rejudgeOne($userId, $rowId);
             try {
-                $done = Connection::retrying(fn (): ?array => $this->conn->transaction($work));
+                $done = Connection::retryLockErrors(fn (): ?array => $this->conn->transaction($work), timeoutTries: 1);
             } catch (Throwable $e) {
                 if (!Connection::isRetryableLockError($e)) {
                     throw $e;
