@@ -225,7 +225,7 @@ final class GoogleAdsPicker
         if ($destination['type'] !== GoogleAdsDestination::TYPE) {
             throw new DestinationInputException('type', 'Only a Google Ads destination reaches Google Ads accounts; this one is ' . $destination['type'] . '.');
         }
-        if (!(new GoogleAdsDestination())->authorised($destination['credentials'])) {
+        if (!GoogleAdsDestination::hasGrant($destination['credentials'])) {
             throw new DestinationInputException('status', 'Google Ads is not connected yet: connect it first (Connect Google Ads on Setup › Destinations, or `p202 destination connect ' . $destinationId . '`).');
         }
         if ($switchedOn && $destination['enabled'] !== true) {

@@ -35,6 +35,7 @@ use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsAccounts;
 use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\GoogleAdsOAuth;
+use Prosper202\Destinations\GoogleDataManager;
 use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
@@ -186,6 +187,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'customer_id' => $str('gads_customer_id'),
                     'login_customer_id' => $str('gads_login_customer_id'),
                     'conversion_action' => $str('gads_conversion_action'),
+                    GoogleDataManager::SETTING => $str('gads_google_api'),
                 ], static fn (string $v): bool => $v !== '') + [
                     'send_user_data' => ($_POST['gads_send_user_data'] ?? '') === '1',
                     'consent' => array_filter(['ad_user_data' => $str('gads_ad_user_data'), 'ad_personalization' => $str('gads_ad_personalization')], static fn (string $v): bool => $v !== ''),
@@ -492,7 +494,6 @@ $gaFields = [
 ];
 $gadsFields = [
     ['gads_name', 'name', 'Name', 'text', 'Search campaigns', ''],
-    ['gads_developer_token', 'credentials.developer_token', 'Developer token', 'password', '', 'Your manager account\'s API Center. Stored encrypted, never shown again.'],
     ['gads_oauth_client_id', 'credentials.oauth_client_id', 'OAuth client ID', 'text', '….apps.googleusercontent.com', 'Google Cloud Console › Credentials › your OAuth client (Web application).'],
     ['gads_oauth_client_secret', 'credentials.oauth_client_secret', 'OAuth client secret', 'password', '', 'Stored encrypted, never shown again.'],
 ];
@@ -503,7 +504,7 @@ $gadsIdFields = [
     ['gads_conversion_action', 'settings.conversion_action', 'Conversion action ID', '', 'Goals › Conversions › your action (source Import, clicks): the number after ctId= in its address.'],
 ];
 $formFields = ['api_key', 'ppc_account_id', 'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key', 'name', 'settings.measurement_id', 'settings.event_name', 'settings.client_id_source', 'credentials.api_secret', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
-    'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'credentials.developer_token', 'credentials.oauth_client_id', 'credentials.oauth_client_secret',
+    'settings.google_api', 'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'credentials.developer_token', 'credentials.oauth_client_id', 'credentials.oauth_client_secret',
     'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'credentials.access_token',
     'payload', 'value', 'hash', 'calling_code'];
 
@@ -671,7 +672,7 @@ if ($logDestination !== null) {
                                 . (empty($settings['event_types']) ? '' : ' (+' . count((array) $settings['event_types']) . ' per campaign)')
                                 . ' · ' . p202_setup_e(p202_destination_openai_scope((string) ($settings['scope'] ?? 'oppref')))
                             : ($isAds
-                            ? 'conversion action ' . p202_setup_e(isset($settings['conversion_action']) ? p202_gads_named($settings, 'conversion_action', 'conversion_action') : 'not picked yet')
+                            ? 'through ' . (($settings[GoogleDataManager::SETTING] ?? '') === GoogleDataManager::DATA_MANAGER ? 'the Data Manager API' : 'the Google Ads API') . ' · conversion action ' . p202_setup_e(isset($settings['conversion_action']) ? p202_gads_named($settings, 'conversion_action', 'conversion_action') : 'not picked yet')
                                 . (empty($settings['campaign_conversion_actions']) ? '' : ' (+' . count((array) $settings['campaign_conversion_actions']) . ' per campaign)')
                             : 'event ' . p202_setup_e((string) ($settings['event_name'] ?? '')) . ' · client id from ' . p202_setup_e((string) ($settings['client_id_source'] ?? '')))); ?>
                         <span class="p202-list__meta"><?php echo $typeMeta; ?> · <?php echo empty($settings['campaign_ids']) ? 'every campaign' : count($settings['campaign_ids']) . ' campaign(s)'; ?> · hashed user data <?php echo !empty($settings['send_user_data']) ? 'on' : 'off'; ?></span>
@@ -731,7 +732,9 @@ if ($logDestination !== null) {
                             ? ($d['type'] === OpenAiAdsDestination::TYPE
                                 ? 'OpenAI checked the test event (validate only, nothing saved): the pixel id and Conversions API key are accepted. Confirm the first real conversions in Ads Manager › Conversions.'
                                 : ($isAds
-                                ? 'Google Ads checked the test upload (validate only, nothing recorded): the authorisation, developer token, account and conversion action are accepted. Only its made-up click id was refused, as expected.'
+                                ? (($settings[GoogleDataManager::SETTING] ?? '') === GoogleDataManager::DATA_MANAGER
+                                    ? 'Google\'s Data Manager API checked the test event (validate only, nothing recorded): the connection works and the event is well formed. It checks little of the account and conversion action, so read the log a day after the first real conversions: it says which Google did not count.'
+                                    : 'Google Ads checked the test upload (validate only, nothing recorded): the authorisation, account and conversion action are accepted. Only its made-up click id was refused, as expected.')
                                 : 'GA4\'s validation endpoint accepted the test event. Nothing was recorded in your property. It does not check the API secret: confirm the first real conversions in GA4\'s Realtime report.'))
                             : 'The test was refused: ' . ($test['messages'] !== [] ? implode(' ', $test['messages']) : (string) ($test['reason'] ?? 'no reason given')));
                     } ?>
@@ -815,10 +818,10 @@ if ($logDestination !== null) {
             <input type="hidden" name="action" value="create_google_ads">
             <div class="p202-panel__head">
                 <h2 class="p202-panel__title">Add Google Ads</h2>
-                <span class="p202-panel__sub">Click conversions, your own developer token</span>
+                <span class="p202-panel__sub">Click conversions, through your own Google Cloud project</span>
             </div>
             <div class="p202-panel__body">
-                <div class="form-text mb-3">Add your OAuth client's authorised redirect URI first, exactly: <code><?php echo p202_setup_e($redirectUri); ?></code>. Adding the destination takes you to Google to connect it; you then pick the account and conversion action from your Google Ads account. The setup guide (Destinations in the documentation) walks through the developer token and the OAuth client.</div>
+                <div class="form-text mb-3">Add your OAuth client's authorised redirect URI first, exactly: <code><?php echo p202_setup_e($redirectUri); ?></code>. Adding the destination takes you to Google to connect it; you then pick the account and conversion action from your Google Ads account. Conversions go through Google's Data Manager API, which any Google Cloud project can use: turn on both the Data Manager API and the Google Ads API in the project your OAuth client is in. The setup guide (Destinations in the documentation) walks through it.</div>
                 <?php foreach ($gadsFields as [$field, $key, $label, $type, $placeholder, $help]) { ?>
                 <div class="mb-3">
                     <label class="form-label" for="<?php echo $field; ?>"><?php echo p202_setup_e($label); ?></label>
@@ -842,9 +845,23 @@ if ($logDestination !== null) {
                 </div>
                 <?php } ?>
                 <div class="form-text mb-3"><?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?> A conversion is sent with the click's gclid (or wbraid, gbraid), or with hashed email and phone when you turn that on; one with neither is withheld.</div>
-                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-gads-ids"<?php echo array_intersect_key($gadsErrors, array_flip(array_column($gadsIdFields, 1))) !== [] ? ' open' : ''; ?>>
-                    <summary>Advanced <span class="p202-disclosure__hint">type the account and conversion action IDs instead of picking them</span></summary>
+                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-gads-ids"<?php echo array_intersect_key($gadsErrors, array_flip(['settings.google_api', 'credentials.developer_token', ...array_column($gadsIdFields, 1)])) !== [] ? ' open' : ''; ?>>
+                    <summary>Advanced <span class="p202-disclosure__hint">which Google API it uses, or the account and conversion action by their IDs</span></summary>
                     <div class="p202-disclosure__body">
+                        <div class="mb-3">
+                            <label class="form-label" for="gads_google_api">Send through</label>
+                            <select class="form-select<?php echo p202_setup_invalid($gadsErrors, 'settings.google_api'); ?>" id="gads_google_api" name="gads_google_api">
+                                <?php echo p202_setup_options(p202_destination_google_apis(), $postedAction === 'create_google_ads' ? $value('gads_google_api') : GoogleDataManager::DATA_MANAGER); ?>
+                            </select>
+                            <?php echo p202_setup_feedback($gadsErrors, 'settings.google_api'); ?>
+                            <div class="form-text"><?php echo p202_setup_e(p202_destination_google_api_help()); ?></div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="gads_developer_token">Developer token (optional)</label>
+                            <input type="password" class="form-control<?php echo p202_setup_invalid($gadsErrors, 'credentials.developer_token'); ?>" id="gads_developer_token" name="gads_developer_token" value="">
+                            <?php echo p202_setup_feedback($gadsErrors, 'credentials.developer_token'); ?>
+                            <div class="form-text">Google no longer asks for one. If you give one it is stored encrypted and sent to the Google Ads API.</div>
+                        </div>
                         <?php foreach ($gadsIdFields as [$field, $key, $label, $placeholder, $help]) { ?>
                         <div class="mb-3">
                             <label class="form-label" for="<?php echo $field; ?>"><?php echo p202_setup_e($label); ?></label>

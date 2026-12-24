@@ -15222,8 +15222,9 @@ paths:
         Every new conversion of the account (or of `settings.campaign_ids`)
         is queued for it in the conversion's own transaction and sent by the
         minutely cron job from this server. `type` is `ga4` (Google Analytics 4
-        Measurement Protocol) or `google_ads` (Google Ads click conversions,
-        with your own developer token and OAuth client; it is created with
+        Measurement Protocol) or `google_ads` (Google Ads click conversions
+        with your own OAuth client, through the Data Manager API or the
+        Google Ads API as `settings.google_api` says; it is created with
         `status` `needs_authorisation`, and its conversions wait until you
         connect it through `POST /destinations/{id}/oauth/start`), or
         `openai_ads` (ChatGPT Ads through OpenAI's Conversions API, with a
@@ -15461,7 +15462,8 @@ paths:
         found wrong, and `valid` is true when it found nothing. It does not
         check the API secret. For Google Ads it is an upload with
         `validateOnly`, which records nothing: it mints an access token and
-        checks the developer token, the customer and the conversion action;
+        checks the customer and the conversion action (through the Data
+        Manager API, only the connection and the request's form);
         the made-up click id it carries is expected to be refused, so
         `valid` is true when nothing else is. For ChatGPT Ads it is an event
         with `validate_only`, which OpenAI checks and does not save.
@@ -38083,7 +38085,8 @@ components:
           enum: [ready, needs_authorisation, needs_account, credentials_unreadable]
           description: |
             needs_authorisation: a Google Ads destination not yet connected
-            to Google (POST /destinations/{id}/oauth/start); its conversions
+            to Google (POST /destinations/{id}/oauth/start), or switched to
+            the Data Manager API and not connected again; its conversions
             wait, pending, and are sent once it is. needs_account: a
             connected Google Ads destination with no customer_id or
             conversion_action yet; its conversions wait the same way until
@@ -38095,7 +38098,7 @@ components:
           description: |
             Null, or the latest wait only you can end while conversions are
             held by it, using none of their tries: not connected, a refused
-            refresh token, a developer token Google has not approved, lost
+            refresh token, a Google API your project cannot use, lost
             access, a wrong customer ID or conversion action. Saving the
             settings or credentials, or connecting again, makes them due.
           properties:
@@ -38114,7 +38117,7 @@ components:
         field that states a visitor's consent to measurement, so a visitor who
         may be in the EEA, the UK or Switzerland is withheld from them, and a
         visitor who refused consent is withheld from every type). GA4 takes
-        `measurement_id` to `params`, Google Ads `customer_id` to
+        `measurement_id` to `params`, Google Ads `google_api` to
         `campaign_conversion_actions`, ChatGPT Ads `pixel_id` to
         `ppc_account_id`, Meta `pixel_id`, `event_name`, `action_source` and
         `test_event_code`, TikTok `event_source_id`, `event_name`,
@@ -38227,6 +38230,17 @@ components:
             type: string
             enum: [utm_source, utm_medium, utm_campaign, utm_term, utm_content, keyword, c1, c2, c3, c4, campaign_id, click_id]
           description: GA4 event parameter name to the click field it carries.
+        google_api:
+          type: string
+          enum: [data_manager, google_ads]
+          description: >-
+            Google Ads: which Google API conversions go through. data_manager, the Data Manager API, which any
+            Google Cloud project can use: Google takes a conversion at once and decides within a day, so a sent delivery
+            can become failed with Google's reason, and a sale refunded in full goes to 0 and still counts as one conversion.
+            google_ads, the Google Ads API, which takes conversions only from projects that uploaded some between
+            17 December 2025 and 15 June 2026. Left out on create it is data_manager, or google_ads when
+            credentials.developer_token is given; left out of an update it stays as it is. A destination that serves none was
+            made before 1.9.82 and uses google_ads. Switching to data_manager needs Google connected again.
         customer_id:
           type: string
           description: >-
@@ -38286,8 +38300,9 @@ components:
       type: object
       description: |
         Write-only, encrypted at rest. GA4 takes api_secret; Google Ads takes
-        developer_token, oauth_client_id and oauth_client_secret (its refresh
-        token is stored by the OAuth connection, never typed); ChatGPT Ads
+        oauth_client_id and oauth_client_secret, and developer_token if you
+        have one (its refresh token is stored by the OAuth connection, never
+        typed); ChatGPT Ads
         takes conversions_api_key; Meta, TikTok and LinkedIn take
         access_token.
       properties:
@@ -38296,7 +38311,7 @@ components:
           description: GA4 Measurement Protocol API secret.
         developer_token:
           type: string
-          description: Google Ads API developer token.
+          description: Google Ads API developer token. Optional; Google no longer asks for one.
         oauth_client_id:
           type: string
           description: OAuth client ID (Web application) from Google Cloud Console.

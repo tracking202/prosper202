@@ -79,14 +79,32 @@ final class GoogleAdsOAuth
         return (int) $destination;
     }
 
+    /**
+     * What the consent screen asks for: the Google Ads API lists the accounts
+     * and conversion actions for either API, and the Data Manager API needs
+     * its own permission beside it.
+     *
+     * @param array<string, mixed> $settings the destination's
+     */
+    public static function scope(array $settings): string
+    {
+        return self::SCOPE . (GoogleAdsDestination::api($settings) === GoogleDataManager::DATA_MANAGER ? ' ' . GoogleDataManager::SCOPE : '');
+    }
+
+    /** Whether a stored scope (space separated, as Google answers it) allows $scope; none stored was given for the Google Ads API alone. */
+    public static function grants(mixed $granted, string $scope): bool
+    {
+        return in_array($scope, explode(' ', is_string($granted) ? $granted : self::SCOPE), true);
+    }
+
     /** Google's consent screen, asking for offline access so a refresh token comes back. */
-    public static function authorisationUrl(string $clientId, string $redirectUri, string $state): string
+    public static function authorisationUrl(string $clientId, string $redirectUri, string $state, string $scope): string
     {
         return self::AUTH_URL . '?' . http_build_query([
             'client_id' => $clientId,
             'redirect_uri' => $redirectUri,
             'response_type' => 'code',
-            'scope' => self::SCOPE,
+            'scope' => $scope,
             'access_type' => 'offline',
             'prompt' => 'consent',
             'include_granted_scopes' => 'true',
@@ -116,16 +134,17 @@ final class GoogleAdsOAuth
         }
 
         return [
-            'authorisation_url' => self::authorisationUrl($clientId, $redirectUri, self::state($userId, $destinationId, $now, $store->stateKey())),
+            'authorisation_url' => self::authorisationUrl($clientId, $redirectUri, self::state($userId, $destinationId, $now, $store->stateKey()), self::scope($destination['settings'])),
             'redirect_uri' => $redirectUri,
             'expires_at' => $now + self::STATE_SECONDS,
         ];
     }
 
     /**
-     * Trade the consent screen's code for a refresh token.
+     * Trade the consent screen's code for a refresh token. `scope` is what
+     * the Google user allowed, null when Google did not say.
      *
-     * @return array{refresh_token: string|null, error: string|null}
+     * @return array{refresh_token: string|null, scope: string|null, error: string|null}
      */
     public function exchange(#[\SensitiveParameter] string $code, string $clientId, #[\SensitiveParameter] string $clientSecret, string $redirectUri): array
     {
@@ -138,14 +157,16 @@ final class GoogleAdsOAuth
         ]);
         $redact = static fn (string $text): string => self::redact($text, [$code, $clientSecret]);
         if ($answer['error'] !== null) {
-            return ['refresh_token' => null, 'error' => $redact($answer['error'])];
+            return ['refresh_token' => null, 'scope' => null, 'error' => $redact($answer['error'])];
         }
         $refresh = $answer['json']['refresh_token'] ?? null;
         if (!is_string($refresh) || $refresh === '') {
-            return ['refresh_token' => null, 'error' => 'Google gave no refresh token. Remove this app\'s access on your Google account\'s security page (Third-party apps), then connect again.'];
+            return ['refresh_token' => null, 'scope' => null, 'error' => 'Google gave no refresh token. Remove this app\'s access on your Google account\'s security page (Third-party apps), then connect again.'];
         }
 
-        return ['refresh_token' => $refresh, 'error' => null];
+        $scope = $answer['json']['scope'] ?? null;
+
+        return ['refresh_token' => $refresh, 'scope' => is_string($scope) && $scope !== '' ? $scope : null, 'error' => null];
     }
 
     /**

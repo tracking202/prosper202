@@ -1262,7 +1262,7 @@ the clicks each ad matched and the spend no click carried.
 
 Send each new conversion to your ad platforms from your own server as it is
 recorded: Google Analytics 4 (Measurement Protocol), Google Ads (click
-conversions, with your own developer token and OAuth client), ChatGPT Ads,
+conversions, with your own OAuth client), ChatGPT Ads,
 and Meta, TikTok and LinkedIn (their conversions APIs, with an access
 token). The same
 as Setup › Destinations and `/api/v3/destinations`; the full guide is
@@ -1289,7 +1289,7 @@ p202 destination check-payload --file body.json
 | `destination list` / `get <id>` | Destinations and their settings; credentials are never shown, only `credentials_set` |
 | `destination create` | Add a GA4 destination: `--name`, `--measurement-id`, `--api-secret-file` (a file, or `-` for piped stdin; never a flag value) |
 | `destination update <id>` | `--enable` / `--disable`, `--name`, any setting flag, or a new `--api-secret-file`; only the flags given change |
-| `destination create --type google_ads` | Add a Google Ads destination: `--name`, `--customer-id`, `--conversion-action`, `--credentials-file` (JSON with `developer_token`, `oauth_client_id`, `oauth_client_secret`; a file or `-`) |
+| `destination create --type google_ads` | Add a Google Ads destination: `--name`, `--customer-id`, `--conversion-action`, `--credentials-file` (JSON with `oauth_client_id` and `oauth_client_secret`, and `developer_token` if you have one; a file or `-`), `--google-api data_manager\|google_ads` (which Google API it sends through; `data_manager` unless the file holds a developer token). After switching one to `data_manager`, run `destination connect` again |
 | `destination create --type openai_ads` | Add a ChatGPT Ads destination: `--name`, `--pixel-id`, `--conversions-api-key-file` (a file or `-`); `--event-type`, `--custom-event-name`, `--scope oppref\|source\|all` (default `oppref`), `--ppc-account-id` (with `--scope source`), `--campaign-event-type N=TYPE` |
 | `destination create --type meta_capi\|tiktok_events\|linkedin_capi` | Add a Meta, TikTok or LinkedIn destination: `--name`, `--access-token-file` (a file or `-`) and `--pixel-id` (Meta), `--event-source-id` (TikTok) or `--conversion-rule-id` (LinkedIn); Meta `--action-source` (left out, chosen from the recent sales of the campaigns it sends: `website` only when user data is on and nearly every sale came from a pixel in the visitor's browser, else `system_generated`), TikTok `--event-source web\|offline\|crm`, Meta and TikTok `--event-name` and `--test-event-code` (the test fire's alone: real sales always go as real events) |
 | `destination check-payload` | What Meta, TikTok, Google or LinkedIn would refuse in a conversions API payload: `--file` (a file or `-`) or `--payload`; prints `verdict` and `findings`. Nothing is stored or sent to a platform |

@@ -10,6 +10,7 @@ use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
+use Prosper202\Destinations\GoogleDataManager;
 use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
@@ -89,6 +90,20 @@ function p202_destination_ip_choices(): array
         VisitorIp::TRUNCATED => 'Network only (IPv4 /24, IPv6 /48)',
         VisitorIp::NONE => 'Not sent',
     ];
+}
+
+/** The google_api setting's choices, in words. @return array<string, string> */
+function p202_destination_google_apis(): array
+{
+    return [
+        GoogleDataManager::DATA_MANAGER => 'Data Manager API (any Google Cloud project)',
+        GoogleDataManager::GOOGLE_ADS => 'Google Ads API (projects that already upload conversions)',
+    ];
+}
+
+function p202_destination_google_api_help(): string
+{
+    return 'Not sure? Use the Data Manager API. The Google Ads API takes conversions only from Google Cloud projects that uploaded some between 17 December 2025 and 15 June 2026; it is the one of the two that can take a fully refunded sale back out of Google Ads, where the Data Manager API can only set it to 0.';
 }
 
 /**
@@ -510,7 +525,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
             . ($help !== '' ? '<div class="form-text">' . p202_setup_e($help) . '</div>' : '') . '</div>';
     };
     $shown = ['name', 'settings.measurement_id', 'settings.event_name', 'settings.client_id_source', 'settings.user_id_source', 'settings.params', 'credentials.api_secret',
-        'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
+        'settings.google_api', 'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
         'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
         'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'settings.' . RefundRate::SETTING, 'credentials.access_token'];
@@ -578,7 +593,18 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         echo $field('test_event_code', 'settings.test_event_code', 'Test event code', $text('test_event_code', $stored('test_event_code')), 'Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
                     }
                 } elseif ($isAds) {
-                    echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
+                    $googleApi = $stored('google_api') ?: GoogleDataManager::GOOGLE_ADS;
+                    // A stored value the form does not list is still offered, selected (CLAUDE.md #4).
+                    $googleApis = p202_destination_google_apis() + [$googleApi => $googleApi]; ?>
+                <div class="mb-3">
+                    <label class="form-label" for="e<?php echo $id; ?>_google_api">Send through</label>
+                    <select class="form-select<?php echo p202_setup_invalid($errors, 'settings.google_api'); ?>" id="e<?php echo $id; ?>_google_api" name="google_api">
+                        <?php echo p202_setup_options($googleApis, $choice('google_api', $googleApi)); ?>
+                    </select>
+                    <?php echo p202_setup_feedback($errors, 'settings.google_api'); ?>
+                    <div class="form-text"><?php echo p202_setup_e(p202_destination_google_api_help()); ?> After switching to the Data Manager API, press Connect Google Ads again: it needs a permission of its own, and conversions wait until it is given.</div>
+                </div>
+                    <?php echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
                     echo $field('login_customer_id', 'settings.login_customer_id', 'Manager account ID (optional)', $text('login_customer_id', $stored('login_customer_id')), 'Only when your access to that account is through a manager account.');
                     echo $field('conversion_action', 'settings.conversion_action', 'Conversion action ID', $text('conversion_action', $stored('conversion_action')), 'Goals › Conversions › your action: the number after ctId= in its address.');
                 } else {
@@ -701,7 +727,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                 <?php } ?>
                 <div class="form-text mb-3"><?php echo p202_setup_e($isOai ? p202_destination_openai_privacy_sentence('') : ($isCapi ? p202_destination_capi_privacy_sentence('') : $privacy)); ?> Change it in <?php echo p202_destination_privacy_link($base); ?>.</div>
                 <?php if ($isAds) {
-                    echo $field('developer_token', 'credentials.developer_token', 'Developer token', '', $keep, 'password');
+                    echo $field('developer_token', 'credentials.developer_token', 'Developer token (optional)', '', $keep . ' Google no longer asks for one.', 'password');
                     echo $field('oauth_client_id', 'credentials.oauth_client_id', 'OAuth client ID', '', $keep . ' A different client needs Connect Google Ads again.');
                     echo $field('oauth_client_secret', 'credentials.oauth_client_secret', 'OAuth client secret', '', $keep, 'password');
                 } ?>

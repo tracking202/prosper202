@@ -6400,6 +6400,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\UserTables::ipqsProgress(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+                // Google Ads conversions sent through the Data Manager API, which says later whether it counted them.
+                \Prosper202\Database\Tables\ConversionTables::destinationVerdicts(),
                 // device_name, on the keys apps sign in for (AppSignIn).
                 \Prosper202\Database\Tables\UserTables::apiKeys(),
             ]) && $dropped_ok && $partitions_ok;

@@ -1234,6 +1234,17 @@ function RunSecondsCronjob()
             error_log('Destinations failed: ' . $e->getMessage());
         }
 
+        // The Data Manager API says later whether it counted what it took.
+        try {
+            $verdicts = (new \Prosper202\Destinations\DestinationVerdicts(new \Prosper202\Database\Connection($db)))->checkDue(200);
+            if (array_sum($verdicts) > 0) {
+                echo 'Google Ads said: ' . (int) $verdicts['counted'] . ' counted, ' . (int) $verdicts['retrying'] . ' retrying, '
+                    . (int) $verdicts['failed'] . ' failed, ' . (int) $verdicts['undecided'] . ' undecided<br>';
+            }
+        } catch (\Throwable $e) {
+            error_log('Asking Google about sent conversions failed: ' . $e->getMessage());
+        }
+
         echo 'Done<br>';
         ob_flush();
         flush();

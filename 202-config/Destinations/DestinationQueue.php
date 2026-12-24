@@ -845,6 +845,12 @@ final class DestinationQueue
         }
 
         if ($destination['adapter'] instanceof GoogleAdsDestination) {
+            if (GoogleAdsDestination::api($destination['settings']) === GoogleDataManager::DATA_MANAGER) {
+                $wait = $this->verdictWait((int) $destination['user_id'], (int) $destination['destination_id'], $facts->clickId, $facts->transactionId, $now);
+                if ($wait !== null) {
+                    return $wait;
+                }
+            }
             $uploaded = $facts;
         }
         return $this->dispatch($destination, $facts, $now);
@@ -867,6 +873,9 @@ final class DestinationQueue
             $userId,
             function (?array $click) use ($deliveryId, $userId, $destinationId, $facts, $result, $now): bool {
                 $saved = $this->finish($deliveryId, 'sent', $result->status, $result->reason, $result->summary, $now);
+                if ($saved) {
+                    $this->askVerdict($userId, $destinationId, $deliveryId, $result, $now);
+                }
                 if ($saved && $click !== null && $facts->convId !== null && empty($result->summary['already_in_google_ads'])
                     && !$this->saleMatches($userId, $facts->clickId, $facts->convId, $facts->value, $facts->currency)) {
                     $this->queueCorrectionRow($userId, $destinationId, $facts->convId, true, $now);
@@ -875,6 +884,33 @@ final class DestinationQueue
                 return $saved;
             }
         );
+    }
+
+    /** Google decides on an event after taking it: note the question with the send (DestinationVerdicts). */
+    private function askVerdict(int $userId, int $destinationId, int $deliveryId, SendResult $result, int $now): void
+    {
+        $requestId = $result->summary['request_id'] ?? null;
+        if (is_string($requestId)) {
+            DestinationVerdicts::ask($this->conn, $userId, $destinationId, $deliveryId, $requestId, $now);
+        }
+    }
+
+    /**
+     * Why a send through the Data Manager API waits: the upgrade has not
+     * made the table its verdicts are asked from, or Google has not decided
+     * on the last event of the same order.
+     *
+     * @return array{0: string, 1: SendResult}|null
+     */
+    private function verdictWait(int $userId, int $destinationId, int $clickId, string $eventId, int $now): ?array
+    {
+        if (!DestinationVerdicts::available($this->conn)) {
+            return ['pending', new SendResult(false, true, null, 'waiting: finish the upgrade of this install first (open 202-config/upgrade.php)', waitUntil: $now + 600)];
+        }
+        $until = DestinationVerdicts::openUntil($this->conn, $userId, $destinationId, $clickId, $eventId);
+
+        return $until === null ? null : ['pending', new SendResult(false, true, null,
+            'waiting: Google has not said yet whether it counted what was sent of this order before', waitUntil: max($now, $until) + 60)];
     }
 
     /**
@@ -907,12 +943,15 @@ final class DestinationQueue
                     ]);
                     $changed = $refusal !== null || $revision !== $sent->googleRevision;
                 }
-                if ($changed && $sent->value === null) {
+                if ($changed && $sent->value === null && $sent->googleApi === GoogleDataManager::GOOGLE_ADS) {
                     // A retraction is terminal. A second adjustment cannot restore the order.
                     $status = 'withheld';
                     $reason = 'Google Ads retracted this order while its ledger changed. Review and reconcile the order in Google Ads.';
                 }
                 $saved = $this->finish($deliveryId, $status, $result->status, $reason, $summary, $now);
+                if ($saved && $status === 'sent') {
+                    $this->askVerdict($userId, $destinationId, $deliveryId, $result, $now);
+                }
                 if ($saved && $changed && $status === 'sent') {
                     $this->queueCorrectionRow($userId, $destinationId, $sent->convId, true, $now);
                 }
@@ -1058,7 +1097,7 @@ final class DestinationQueue
      * for a restatement, its value now; for a refund event, the refund's.
      *
      * @param array<string, mixed> $destination
-     * @param array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, order_currency?: string, ga4_purchase?: array{transaction_id: string, units: int, currency: string, client_source: string, client_fingerprint: string}|null} $sent
+     * @param array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, order_currency?: string, google_api?: string, ga4_purchase?: array{transaction_id: string, units: int, currency: string, client_source: string, client_fingerprint: string}|null} $sent
      * @param array<string, scalar> $tokens
      * @return Correction|array{0: string, 1: SendResult}
      */
@@ -1076,9 +1115,11 @@ final class DestinationQueue
         ?int $deliveryId = null,
     ): Correction|array {
         $userId = (int) $destination['user_id'];
-        // GA4's refund payload can carry consent. The Google adjustment
-        // payload currently assembled here carries neither consent field.
-        $takesConsent = $destination['adapter'] instanceof Ga4Destination;
+        $isGa4 = $destination['adapter'] instanceof Ga4Destination;
+        $googleApi = $sent['google_api'] ?? GoogleDataManager::GOOGLE_ADS;
+        // GA4's refund and the Data Manager API's event carry consent; the
+        // Google Ads API's adjustment has no field for it.
+        $takesConsent = $isGa4 || $googleApi === GoogleDataManager::DATA_MANAGER;
         $settings = $destination['settings'];
         $target = self::correctionTarget((string) $destination['type'], $settings, $sent['campaign_id']);
         if ($target === null || $sent['correction_target'] !== $target) {
@@ -1089,8 +1130,16 @@ final class DestinationQueue
             return ['withheld', new SendResult(false, false, null, $privacy)];
         }
         $googleRevision = null;
+        // What Google holds the sale in: a sale with nothing left names no currency of its own.
+        $wireCurrency = null;
         if ($refund === null) {
             $destinationId = (int) $destination['destination_id'];
+            if ($googleApi === GoogleDataManager::DATA_MANAGER) {
+                $wait = $this->verdictWait($userId, $destinationId, $clickId, $eventId, time());
+                if ($wait !== null) {
+                    return $wait;
+                }
+            }
             [$units, $currency, $refusal, $googleRevision] = $this->orderValue($destinationId, $userId, $clickId, $sent);
             if ($refusal !== null) {
                 return ['withheld', new SendResult(false, false, null, $refusal)];
@@ -1102,6 +1151,12 @@ final class DestinationQueue
             if ($units !== null && $currency !== ($sent['order_currency'] ?? null)) {
                 return ['withheld', new SendResult(false, false, null, self::GOOGLE_CORRECTION_CURRENCY)];
             }
+            if ($googleApi === GoogleDataManager::DATA_MANAGER) {
+                $wireCurrency = $sent['order_currency'] ?? RowCurrency::UNKNOWN;
+                if ($wireCurrency === RowCurrency::UNKNOWN) {
+                    return ['withheld', new SendResult(false, false, null, self::GOOGLE_CORRECTION_CURRENCY)];
+                }
+            }
             $value = $units === null ? null : Amount::fromUnits($units);
             if ($deliveryId !== null && $this->orderRestatedOtherwise($destinationId, $userId, $deliveryId, $clickId, $sent, $value, $currency, $googleRevision)) {
                 return ['cancelled', new SendResult(false, false, null, 'the sale\'s value goes in a later send to Google Ads, or that revision already went')];
@@ -1110,9 +1165,10 @@ final class DestinationQueue
             [$units, $value, $currency] = [null, null, (string) $refundCurrency];
         }
         $customerId = null;
-        $sendCustomerId = $takesConsent && self::sendsGa4CustomerId($settings);
+        $sendCustomerId = $isGa4 && self::sendsGa4CustomerId($settings);
         $ga4 = null;
-        if ($takesConsent) {
+        $contact = $googleApi === GoogleDataManager::DATA_MANAGER ? $this->saleContact($destination, $sent['conv_id']) : null;
+        if ($isGa4) {
             $purchase = $sent['ga4_purchase'] ?? null;
             if ($purchase === null || $currency !== $purchase['currency'] || $refund === null) {
                 return ['withheld', new SendResult(false, false, null, 'withheld: the original GA4 purchase or its reported currency cannot be verified')];
@@ -1121,7 +1177,7 @@ final class DestinationQueue
             if (!hash_equals($purchase['client_fingerprint'], $fingerprint)) {
                 return ['withheld', new SendResult(false, false, null, 'withheld: the current GA4 client ID does not match the original purchase')];
             }
-            $customerId = $sendCustomerId ? $this->ga4CustomerId($userId, $sent['conv_id']) : null;
+            $customerId = $sendCustomerId ? $this->saleCustomerId($userId, $sent['conv_id']) : null;
             $ga4 = [
                 'sale_id' => $sent['conv_id'],
                 'sale_units' => $purchase['units'],
@@ -1139,7 +1195,7 @@ final class DestinationQueue
             $sent['campaign_id'],
             $eventId,
             array_map('strval', $tokens),
-            $currency,
+            $wireCurrency ?? $currency,
             $this->zone($userId),
             $sent['conv_time'],
             $sent['sent_at'],
@@ -1160,10 +1216,28 @@ final class DestinationQueue
                 reserveHandoff: $reserveHandoff,
                 googleRevision: $googleRevision,
                 recordedConsent: $recordedConsent,
+                contact: $contact,
+                adapter: $destination['adapter'],
             ),
             googleRevision: $googleRevision,
             recordedConsent: $recordedConsent,
+            googleApi: $googleApi,
+            emailHashes: $contact[1] ?? [],
+            phoneHashes: $contact[2] ?? [],
         );
+    }
+
+    /**
+     * The hashed contact details a sale is sent with again, read as customer() reads them for its first send.
+     *
+     * @param array<string, mixed> $destination
+     * @return array{0: int|null, 1: list<string>, 2: list<string>}
+     */
+    private function saleContact(array $destination, int $saleId, bool $current = false): array
+    {
+        $userId = (int) $destination['user_id'];
+
+        return $this->customer($destination['adapter'], $destination['settings'], $this->saleCustomerId($userId, $saleId, $current) ?? 0, $userId, $current);
     }
 
     /**
@@ -1246,6 +1320,7 @@ final class DestinationQueue
      * @param array<string, string>|null $recordedConsent privacy()'s signals when the correction was built
      * @param array{sale_id: int, sale_units: int, refund_units: int, client_source: string, client_fingerprint: string, customer_id: ?int}|null $ga4
      * @param (\Closure(int, string, string, string, string, array): void)|null $reserveHandoff
+     * @param array{0: int|null, 1: list<string>, 2: list<string>}|null $contact what a Data Manager event names the customer by
      */
     private function assertCorrectionReady(
         int $userId,
@@ -1265,15 +1340,17 @@ final class DestinationQueue
         ?\Closure $reserveHandoff,
         ?string $googleRevision,
         ?array $recordedConsent,
+        ?array $contact,
+        DestinationType $adapter,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
             $userId, $clickId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target, $takesConsent,
-            $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent,
+            $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent, $contact, $adapter,
         ): void {
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use (
                 $click, $clickId, $userId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target,
-                $takesConsent, $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent,
+                $takesConsent, $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent, $contact, $adapter,
             ): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
@@ -1291,6 +1368,10 @@ final class DestinationQueue
                     throw new DestinationConsentWithdrawn($privacy);
                 }
                 if ($click === null || ($settings['consent'] ?? []) !== $consent || $currentConsent !== $recordedConsent) {
+                    throw new DestinationSaleChanged();
+                }
+                if ($contact !== null
+                    && $this->saleContact(['user_id' => $userId, 'settings' => $settings, 'adapter' => $adapter], $saleId, true) !== $contact) {
                     throw new DestinationSaleChanged();
                 }
                 if ($ga4 === null) {
@@ -1316,7 +1397,7 @@ final class DestinationQueue
                 }
                 if (self::sendsGa4CustomerId($settings) !== $sendsCustomerId
                     || Ga4Destination::clientSource($settings) !== $ga4['client_source']
-                    || ($sendsCustomerId && $this->ga4CustomerId($userId, $ga4['sale_id'], current: true) !== $ga4['customer_id'])) {
+                    || ($sendsCustomerId && $this->saleCustomerId($userId, $ga4['sale_id'], current: true) !== $ga4['customer_id'])) {
                     throw new DestinationSaleChanged();
                 }
                 $currentClient = $this->ga4ClientFingerprint($clickId, $ga4['client_source']);
@@ -1347,7 +1428,7 @@ final class DestinationQueue
     }
 
     /** Read only a customer still owned by the purchase's account. */
-    private function ga4CustomerId(int $userId, int $saleId, bool $current = false): ?int
+    private function saleCustomerId(int $userId, int $saleId, bool $current = false): ?int
     {
         $stmt = $this->conn->prepareWrite('SELECT c.customer_id FROM 202_conversion_logs cl
             JOIN 202_customers c ON c.customer_id = cl.customer_id AND c.user_id = cl.user_id
@@ -2041,7 +2122,7 @@ final class DestinationQueue
 
     /**
      * @param array<string, mixed> $changed The ledger sale whose order changed
-     * @return array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, order_currency: string}|null
+     * @return array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, order_currency: string, google_api: string}|null
      */
     private function sentGoogleOrder(int $destinationId, int $userId, int $clickId, array $changed, int $exclude = 0): ?array
     {
@@ -2090,6 +2171,7 @@ final class DestinationQueue
                 'campaign_id' => (int) $row['campaign_id'],
                 'correction_target' => !$isAdjustment && $recordedId && empty($summary['already_in_google_ads']) && is_string($target) ? $target : null,
                 'order_currency' => RowCurrency::read($summary['currency'] ?? null),
+                'google_api' => $summary[GoogleDataManager::SETTING] ?? GoogleDataManager::GOOGLE_ADS,
             ];
             if (!$isAdjustment) {
                 return $sent;
@@ -2364,7 +2446,7 @@ final class DestinationQueue
 
             return $d;
         } catch (DestinationInputException $e) {
-            return 'destination ' . $destinationId . ' has an unknown type: ' . $e->getMessage();
+            return 'destination ' . $destinationId . ' has a type or setting this version cannot use: ' . $e->getMessage();
         } catch (QueryException | \mysqli_sql_exception $e) {
             // A database error is the run's, not the destination's: its rows keep their tries for the next run.
             throw $e;
@@ -2507,7 +2589,7 @@ final class DestinationQueue
         // A summary too long for its column is dropped whole, never cut into
         // invalid JSON; the correction target stays, or the sale's
         // corrections could never be confirmed.
-        $receipt = array_intersect_key($summary, array_flip(['correction_target', 'ga4_purchase', 'ga4_refund', 'order_id', 'currency', 'already_in_google_ads', 'adjustment_type']));
+        $receipt = array_intersect_key($summary, array_flip(['correction_target', 'ga4_purchase', 'ga4_refund', 'order_id', 'currency', 'already_in_google_ads', 'adjustment_type', GoogleDataManager::SETTING]));
         if ($receipt === []) {
             return null;
         }

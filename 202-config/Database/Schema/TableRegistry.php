@@ -147,6 +147,7 @@ final class TableRegistry
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';
+    public const string DESTINATION_VERDICTS = '202_destination_verdicts';
     public const string AD_CONNECTIONS = '202_ad_connections';
     public const string INBOUND_LOG = '202_inbound_log';
     public const string INBOUND_LOG_PRUNE = '202_inbound_log_prune';

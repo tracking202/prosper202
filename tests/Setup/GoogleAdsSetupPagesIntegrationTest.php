@@ -254,10 +254,10 @@ final class GoogleAdsSetupPagesIntegrationTest extends TestCase
         $page = 'tracking202/setup/destinations.php';
         $store = new DestinationStore(self::conn());
 
-        // The add form asks for a name and the three credentials; the IDs sit under Advanced.
+        // The add form asks for a name and the OAuth client; the API, the developer token and the IDs sit under Advanced.
         [$html] = self::page($page);
         self::assertStringContainsString('Add and connect Google Ads', $html);
-        self::assertMatchesRegularExpression('~<details class="p202-disclosure[^>]*>\s*<summary>Advanced.*name="gads_customer_id".*name="gads_conversion_action".*</details>~s', $html);
+        self::assertMatchesRegularExpression('~<details class="p202-disclosure[^>]*>\s*<summary>Advanced.*name="gads_google_api".*name="gads_developer_token".*name="gads_customer_id".*name="gads_conversion_action".*</details>~s', $html);
 
         [$out] = self::page($page, [], ['action' => 'create_google_ads', 'token' => 'SESSION', 'gads_name' => 'Search campaigns',
             'gads_developer_token' => self::CREDENTIALS['developer_token'], 'gads_oauth_client_id' => self::CREDENTIALS['oauth_client_id'],
@@ -268,7 +268,7 @@ final class GoogleAdsSetupPagesIntegrationTest extends TestCase
         self::assertCount(1, $made);
         $id = (int) $made[0]['destination_id'];
         self::assertSame('needs_authorisation', $made[0]['status']);
-        self::assertSame(['campaign_ids' => [], 'send_user_data' => false, 'consent' => []], (array) $made[0]['settings']);
+        self::assertSame(['google_api' => 'google_ads', 'campaign_ids' => [], 'send_user_data' => false, 'consent' => []], (array) $made[0]['settings'], 'a developer token without a choice of API is the Google Ads API\'s');
 
         // Not connected: nothing is picked from yet, and Google is not asked.
         [$html] = self::page($page);
@@ -334,5 +334,44 @@ final class GoogleAdsSetupPagesIntegrationTest extends TestCase
         self::assertStringContainsString('?choose=' . $id . '#d' . $id, $html);
         self::assertStringNotContainsString('name="gads_account"', $html);
         self::assertSame(GoogleAdsDestination::TYPE, $store->get(self::USER, $id)['type']);
+    }
+
+    public function testTheAddFormMakesADataManagerDestinationAndAnEditSwitchesTheApi(): void
+    {
+        $page = 'tracking202/setup/destinations.php';
+        $store = new DestinationStore(self::conn());
+        [$html] = self::page($page);
+        self::assertMatchesRegularExpression('~<select[^>]*name="gads_google_api">\s*<option value="data_manager" selected~', $html, 'the form offers the Data Manager API first');
+
+        $add = ['action' => 'create_google_ads', 'token' => 'SESSION', 'gads_name' => 'New project', 'gads_developer_token' => '',
+            'gads_oauth_client_id' => self::CREDENTIALS['oauth_client_id'], 'gads_oauth_client_secret' => self::CREDENTIALS['oauth_client_secret'],
+            'gads_google_api' => 'data_manager', 'gads_customer_id' => '5556667777', 'gads_login_customer_id' => '', 'gads_conversion_action' => '55',
+            'gads_ad_user_data' => '', 'gads_ad_personalization' => ''];
+        $before = $store->list(self::USER);
+        [$html] = self::page($page, [], ['gads_google_api' => 'bogus'] + $add);
+        self::assertStringContainsString('google_api must be one of', $html);
+        self::assertSame($before, $store->list(self::USER), 'nothing is made with an API that does not exist');
+
+        [$out] = self::page($page, [], $add);
+        self::assertSame('', trim($out), 'the page redirected: ' . substr($out, 0, 300));
+        $made = array_values(array_filter($store->list(self::USER), static fn (array $d): bool => $d['name'] === 'New project'));
+        self::assertCount(1, $made);
+        $id = (int) $made[0]['destination_id'];
+        self::assertSame('data_manager', ((array) $store->get(self::USER, $id)['settings'])['google_api']);
+        self::assertArrayNotHasKey('developer_token', $store->forSending(self::USER, $id)['credentials']);
+        [$html] = self::page($page);
+        self::assertStringContainsString('through the Data Manager API', $html);
+        self::assertMatchesRegularExpression('~<select[^>]*id="e' . $id . '_google_api"[^>]*>\s*<option value="data_manager" selected~', $html);
+
+        $edit = ['action' => 'update', 'destination_id' => (string) $id, 'token' => 'SESSION', 'name' => 'New project', 'customer_id' => '5556667777',
+            'login_customer_id' => '', 'conversion_action' => '55', 'cca_campaign' => [''], 'cca_action' => [''], 'google_api' => 'google_ads',
+            'all_campaigns' => '1', 'ad_user_data' => '', 'ad_personalization' => '', 'developer_token' => '', 'oauth_client_id' => '', 'oauth_client_secret' => ''];
+        $store->authorise(self::USER, $id, '1//0refreshTokenValue-xyz', time());
+        self::assertSame('needs_authorisation', $store->get(self::USER, $id)['status'], 'a grant for the Google Ads API alone does not do');
+        [$out] = self::page($page, [], $edit);
+        self::assertSame('', trim($out), 'the edit was saved: ' . substr($out, 0, 300));
+        self::assertSame(['google_ads', 'ready'], [((array) $store->get(self::USER, $id)['settings'])['google_api'], $store->get(self::USER, $id)['status']]);
+        [$html] = self::page($page);
+        self::assertStringContainsString('through the Google Ads API', $html);
     }
 }

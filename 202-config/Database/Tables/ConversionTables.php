@@ -88,6 +88,7 @@ final class ConversionTables
             self::destinations(),
             self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
+            self::destinationVerdicts(),
             self::adConnections(),
             self::inboundLog(),
             self::inboundLogPrune(),
@@ -665,6 +666,29 @@ final class ConversionTables
                 KEY `user_destination` (`user_id`,`destination_id`,`delivery_id`),
                 KEY `user_destination_status` (`user_id`,`destination_id`,`kind`,`status`,`created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Conversions queued for and sent to destinations'"
+        );
+    }
+
+    /**
+     * The sends whose platform decides later (DestinationVerdicts): the
+     * request to ask about and when. A row goes once it is answered.
+     */
+    public static function destinationVerdicts(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::DESTINATION_VERDICTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::DESTINATION_VERDICTS . "` (
+                `delivery_id` bigint(20) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `destination_id` int(10) unsigned NOT NULL,
+                `request_id` varbinary(255) NOT NULL,
+                `accepted_at` int(10) unsigned NOT NULL,
+                `check_at` int(10) unsigned NOT NULL,
+                `checks` smallint(5) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`delivery_id`),
+                KEY `check_at` (`check_at`),
+                KEY `user_destination` (`user_id`,`destination_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Sent conversions whose platform has not said whether it counted them'"
         );
     }
 

@@ -7,8 +7,8 @@ conversion, its value and its ids, and at most a SHA-256 hash of the
 customer's email or phone, never the address or number itself.
 
 Six destinations exist: **Google Analytics 4**, through its Measurement
-Protocol; **Google Ads**, as click conversions uploaded through the
-Google Ads API with your own developer token and OAuth client (gclid, wbraid
+Protocol; **Google Ads**, as click conversions through Google's Data
+Manager API or the Google Ads API with your own OAuth client (gclid, wbraid
 or gbraid, and optionally enhanced conversions for leads); **ChatGPT
 Ads**, through OpenAI's Conversions API with a pixel id and a Conversions
 API key; and **Meta**, **TikTok** and **LinkedIn**, through their
@@ -42,8 +42,8 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 
 | Status | Meaning |
 | --- | --- |
-| `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (the developer token, access, the customer IDs or the conversion action). |
-| `sent` | The platform accepted it. |
+| `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (access, the customer IDs or the conversion action). |
+| `sent` | The platform accepted it. Through Google's Data Manager API that is not yet a yes: Google decides within a day, and one it does not count becomes `failed` then, with Google's reason. |
 | `failed` | Tries ran out, or the platform refused it, or it was not sent (a GA4 event more than 72 hours old, a private address). `last_error` says which. It stays failed until you send it again. |
 | `withheld` | Nothing was sent: the click was guessed, it looks like a bot and nothing confirmed the sale, or the visitor is held back (below). `last_error` says which. Never retried by itself, except one that waited for a visitor's yes and got it. |
 | `cancelled` | The conversion or the destination was deleted before it went out. |
@@ -140,7 +140,8 @@ the platform can take it.
 
 | Platform | A refund before the sale goes | A refund after the sale went |
 | --- | --- | --- |
-| Google Ads | The sale goes at its value net of the refund. | The order's value is restated (a conversion adjustment): what is left after every refund so far, or the order retracted when nothing is left. |
+| Google Ads, sent through the Data Manager API | The sale goes at its value net of the refund. | The sale's value becomes what is left after every refund so far. With nothing left it becomes 0, and Google still counts one conversion: this API takes none back. |
+| Google Ads, sent through the Google Ads API | The sale goes at its value net of the refund. | The order's value is restated (a conversion adjustment): what is left after every refund so far, or the order retracted when nothing is left. |
 | GA4 | The sale goes at its full value, then each refund as a `refund` event. | A `refund` event with the refund's amount, under the sale's `transaction_id`. |
 | ChatGPT Ads, Meta, TikTok, LinkedIn | The sale goes at its expected kept value (below). | Nothing: none of them takes a refund. |
 
@@ -148,7 +149,7 @@ On every platform, a sale refunded in full before it goes is not sent
 (`withheld`, "refunded in full").
 
 A Google Ads conversion that still counts at zero can be uploaded at zero.
-A replacement that reduces the counted value to zero is withheld for
+Through the Google Ads API, a replacement that reduces the counted value to zero is withheld for
 reconciliation, because a zero restatement prevents later adjustments.
 
 **Expected kept value.** ChatGPT Ads, Meta, TikTok and LinkedIn keep the
@@ -191,6 +192,16 @@ is retried (Google can take hours to hold a new upload), an order already
 retracted counts as done for a retraction and fails a restatement (Google
 restates no retracted order), a newer restatement already there counts as
 done, and `CONVERSION_EXPIRED` fails.
+
+Through the Data Manager API a correction is the sale's event again, with the
+same transaction id and its value now. Google does not say which of two
+events for one sale it reads last, so a correction waits until Google has
+decided on the sale or on the correction before it (half an hour to a day),
+rather than a fixed 24 hours. The 54-day limit holds here too: Google counts
+an event whose transaction id it does not find as a new conversion, so an
+older sale is left alone and the row says so. The log of a sale refunded in
+full says it still counts as one conversion; to stop it counting, remove it
+in Google Ads. When a sale counts again after that, its value is sent again.
 
 If a sale changes while Google is accepting its upload, Prosper202 checks
 the ledger again when it saves the receipt and queues the correction then.
@@ -326,9 +337,10 @@ destination is sent, for your visitors; this section is the detail.
   Rotating credentials for the same target preserves corrections. Changing the
   Google account or action, or changing the GA4 stream, holds corrections for
   sales sent to the old target. A GA4 refund of a visitor who may be in
-  Europe needs their recorded yes, as its sale does, and carries that yes.
-  A Google Ads adjustment carries no consent signals, so adjustments for
-  those visitors are withheld whatever is recorded.
+  Europe needs their recorded yes, as its sale does, and carries that yes;
+  so does a change sent through Google's Data Manager API. An adjustment
+  through the Google Ads API carries no consent signals, so there adjustments
+  for those visitors are withheld whatever is recorded.
 - **Hashed email and phone are off by default.** With *send hashed email
   and phone* on, the conversion's LTV customer email is trimmed and
   lower-cased (for gmail.com, dots and a `+tag` are dropped, as Google
@@ -449,8 +461,8 @@ destination is sent, for your visitors; this section is the detail.
   who may be in Europe they come from that visitor's recorded yes, as
   above, never from what you state. Hashed data (and `user_id`) go only
   when `ad_user_data` is unstated or `granted`.
-- Credentials (the GA4 API secret; the Google Ads developer token, OAuth
-  client secret and refresh token) are stored encrypted (AES-256-GCM, bound
+- Credentials (the GA4 API secret; the Google Ads OAuth client secret,
+  refresh token and any developer token) are stored encrypted (AES-256-GCM, bound
   to the destination) and are never shown again. Every error stored or shown
   has them replaced by `…`.
 
@@ -520,35 +532,55 @@ in GA4's Realtime report.
 
 ## Google Ads
 
-Each conversion is uploaded to one Google Ads account as a click conversion
-(`customers/{id}:uploadClickConversions`, Google Ads API v26), straight from
-your server to Google with your own developer token and your own OAuth
-client: nothing passes through Tracking202.
+Each conversion goes to one Google Ads account as a click conversion,
+straight from your server to Google with your own OAuth client: nothing
+passes through Tracking202.
+
+### Which of Google's two APIs
+
+Google takes conversions through two APIs, and a destination sends through
+one of them (*Send through* on Setup › Destinations, `--google-api`, the
+setting `google_api`):
+
+| | Data Manager API (`data_manager`) | Google Ads API (`google_ads`) |
+| --- | --- | --- |
+| Who can use it | Any Google Cloud project | Only a project or developer token that uploaded click conversions between 17 December 2025 and 15 June 2026. Google refuses the others (`CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`). |
+| Turn on in Google Cloud | *Data Manager API*, and *Google Ads API* to pick the account and action by name | *Google Ads API* |
+| Developer token | Not used to send | Optional: Google no longer reads it |
+| Google's answer | Taken at once, decided within a day | At once |
+| A partial refund | The sale's value is changed | The sale's value is changed |
+| A sale refunded in full | Its value becomes 0, and it still counts as one conversion | The conversion is taken back |
+
+**If you are setting this up now, use the Data Manager API**: it is what a
+new destination uses unless you give a developer token. **If your
+destination already sends**, leave it: one made before 1.9.82 stays on the
+Google Ads API and nothing changes. If its conversions wait with
+`CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`, switch it:
+
+1. In the Google Cloud project of your OAuth client, enable the **Data
+   Manager API**.
+2. On Setup › Destinations, edit the destination and set *Send through* to
+   the Data Manager API (`p202 destination update <id> --google-api
+   data_manager`).
+3. Connect Google again. The earlier connection did not ask for the Data
+   Manager permission, so the status is `needs_authorisation` until you do.
+   Allow every permission Google lists.
+
+What waited then goes. A refund of a sale goes through the API the sale went
+by, whichever the destination uses now.
 
 ### What you need
 
-1. **A developer token.** It belongs to a Google Ads *manager* account (MCC):
-   in the manager account, **Admin › API Center** shows it and its access
-   level. A new token starts at *Test* access, which reaches test accounts
-   only; apply there for *Basic* access, which is enough for a single
-   business's conversions. Google's policy is at
-   https://developers.google.com/google-ads/api/docs/api-policy/developer-token.
+1. **The API turned on**: in Google Cloud Console, *APIs & Services ›
+   Library*, enable the **Data Manager API**, and the **Google Ads API**
+   beside it, which lists your accounts and conversion actions so they can be
+   picked by name. Until Google gives a new project access to the Google Ads
+   API for real accounts, those lists can come back refused; type the IDs
+   instead, and conversions are sent all the same.
 
-   **Google's changes in 2026, as its documentation reads on 2026-11-04:**
-   developer tokens were sunset on 9 September 2026 in favour of access
-   granted to the Google Cloud project that owns your OAuth client (applied
-   for on that project's *Google Ads API* page in Cloud Console, not the API
-   Center; Test access there still reaches test accounts only), and since
-   15 June 2026 `UploadClickConversions` answers
-   `CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE` to developer tokens that made
-   no offline conversion upload between 17 December 2025 and 15 June 2026.
-   Google recommends its Data Manager API for new integrations. A token that
-   was uploading conversions in that window keeps working; a delivery that
-   gets that answer fails and its log says so. See
-   https://developers.google.com/google-ads/api/docs/conversions/upload-clicks.
-2. **An OAuth client** in Google Cloud Console, in the same project as the
-   API access:
-   - *APIs & Services › Library*: enable the **Google Ads API**.
+   A **developer token** is optional. If you have one, it is in your
+   manager account's **Admin › API Center**.
+2. **An OAuth client** in Google Cloud Console, in the same project:
    - *OAuth consent screen*: set it up (Internal for a Workspace
      organisation, otherwise External) and **publish it to production**: a
      client left in *Testing* gets refresh tokens that Google expires after
@@ -574,8 +606,9 @@ account through a manager, and the conversion action's ID, the number after
 
 ### Connect it
 
-On Setup › Destinations, *Add Google Ads* takes a name, the developer token
-and the OAuth client's ID and secret, and sends you straight to Google to
+On Setup › Destinations, *Add Google Ads* takes a name and the OAuth
+client's ID and secret (*Advanced* has *Send through* and the developer
+token), and sends you straight to Google to
 allow access to your Google Ads account. Back on the page, the destination
 lists the accounts that Google user can open, each with the manager it is
 reached through, if any: pick the one the conversions go to, then its
@@ -623,6 +656,10 @@ install or an old attempt is refused.
 
 ### What is sent
 
+The names are the Google Ads API's; the Data Manager API is sent the same
+values under its own (`adIdentifiers`, `transactionId`, `eventTimestamp`,
+`conversionValue`, `currency`, `userData`, `consent`).
+
 | Field | |
 | --- | --- |
 | `gclid`, `wbraid` or `gbraid` | One of them, from the click, in that order (gbraid and wbraid together are refused by Google). |
@@ -641,7 +678,18 @@ fails: no conversion window is longer. When the click's time is not on record,
 the conversion's time stands in for it (a click is never later than its
 conversion), so every wait ends by 90 days at the latest.
 
-Google's answers: a conversion Google already holds (`ORDER_ID_ALREADY_IN_USE`,
+**What Google decides later (Data Manager API).** Google takes a conversion
+at once and decides on it afterwards, so the row is `sent` with *accepted by
+Google, which says within a day whether it counted it*. The cron job asks
+Google half an hour later and then at most hourly for a day. A conversion
+Google counted keeps `sent` with nothing beside it; one it did not count
+becomes `failed` with Google's reason (`CLICK_NOT_FOUND`, `EXPIRED_CLICK`,
+`DENIED_CONSENT` …), and one that came too soon after its click goes again 6
+hours later. If Google never says, the row stays `sent` and says so. If Google
+cannot be asked (the connection was revoked), the question stays open for 7
+days.
+
+Google's answers through the Google Ads API: a conversion Google already holds (`ORDER_ID_ALREADY_IN_USE`,
 `CLICK_CONVERSION_ALREADY_EXISTS`) counts as sent. Google keeps the one it
 holds, and its API reads no click conversion back, so the value and time of
 this one are not compared with it: the row says so in `last_error`, and its
@@ -652,9 +700,10 @@ sent is sent as a restatement of the order instead, see Refunds). `TOO_RECENT_EV
 more than a day after the click is an ordinary, counted retry); a quota error, a timeout and a
 5xx are retried with backoff. What only you can mend waits instead of
 failing, using none of its tries, with Google's error code in `last_error`:
-an authentication or authorization error (a developer token Google has not
-approved yet, the connected Google user losing access, a customer that is not
-enabled), any 403, and a wrong customer or login customer ID hold every
+an authentication or authorization error (the connected Google user losing
+access, a customer that is not enabled), a Google Cloud project the Google Ads
+API takes no conversions from, an API not turned on in the project
+(`SERVICE_DISABLED`), any 403, and a wrong customer or login customer ID hold every
 conversion of the destination for an hour at a time; a missing or wrong
 conversion action holds only that conversion (it may be one campaign's
 action). Setup › Destinations and the destination's `waiting` (API, `p202
@@ -663,16 +712,24 @@ destination's settings or credentials, or connecting it again, makes them
 due at once. Anything else Google refuses (an expired click, a malformed field)
 fails at once, with Google's error code and message in `last_error`.
 
-**Test it**: *send test* uploads a made-up conversion with `validateOnly`,
+**Test it**: *send test* sends a made-up conversion with `validateOnly`,
 which records nothing in Google Ads. It mints an access token and has Google
-check the developer token, the account, the conversion action and the
-consent; its made-up gclid is expected to be refused, so the test passes
+check it: through the Google Ads API the account, the conversion action and
+the consent; through the Data Manager API little more than that the API is
+turned on, the connection works and the request is well formed; its made-up gclid is expected to be refused, so the test passes
 when nothing else is. It cannot prove a real click will match: check the
 action's *Uploads* in Google Ads after the first real conversions (a
 conversion appears there a few hours after its upload).
 
-Refunds, deletions and replacements of an uploaded order go as conversion
-adjustments (see Refunds). Not yet: batching.
+Refunds, deletions and replacements of an uploaded order go as corrections
+(see Refunds). Not yet: batching. Google allows a project 100,000 Data
+Manager requests a day.
+
+Google's own pages:
+[sending offline conversions](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/upgrade),
+[changing a conversion's value](https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments),
+[access and setup](https://developers.google.com/data-manager/api/devguides/quickstart/set-up-access),
+[limits](https://developers.google.com/data-manager/api/devguides/limits).
 
 ## ChatGPT Ads
 
@@ -882,10 +939,11 @@ p202 destination resend 1 --status failed      # after fixing the cause; --deliv
 p202 destination backfill 1 --days 3           # conversions recorded before it existed
 p202 destination update 1 --disable
 
-# Google Ads: google-ads.json holds developer_token, oauth_client_id, oauth_client_secret
+# Google Ads: google-ads.json holds oauth_client_id and oauth_client_secret
 p202 destination create --type google_ads --name "Search campaigns" --customer-id 123-456-7890 \
     --conversion-action 987654 --credentials-file google-ads.json
 p202 destination connect 2          # open the authorisation_url it prints
+p202 destination update 2 --google-api data_manager   # moves an older one to the Data Manager API; then connect again
 p202 destination update 2 --campaign-conversion-action 12=987655   # sets campaign 12's, keeps the others; 12= removes it
 p202 destination test 2
 
@@ -950,8 +1008,8 @@ POST /api/v3/destinations
 {
   "type": "google_ads",
   "name": "Search campaigns",
-  "settings": {"customer_id": "123-456-7890", "conversion_action": "987654", "campaign_conversion_actions": {"12": "987655"}},
-  "credentials": {"developer_token": "…", "oauth_client_id": "….apps.googleusercontent.com", "oauth_client_secret": "…"}
+  "settings": {"google_api": "data_manager", "customer_id": "123-456-7890", "conversion_action": "987654", "campaign_conversion_actions": {"12": "987655"}},
+  "credentials": {"oauth_client_id": "….apps.googleusercontent.com", "oauth_client_secret": "…"}
 }
 ```
 
@@ -975,6 +1033,12 @@ POST /api/v3/destinations
 }
 ```
 
+`google_ads` takes `google_api`, `data_manager` or `google_ads`. Left out when
+the destination is made, it is `data_manager`, or `google_ads` when the
+credentials hold a `developer_token` (optional); left out of an update, it stays
+as it is. A destination that shows none was made before 1.9.82 and sends
+through the Google Ads API.
+
 `tiktok_events` takes `event_source_id`, `event_name`, `event_source`
 (`web`, `offline`, `crm`) and `test_event_code`; `linkedin_capi` takes
 `conversion_rule_id`. Every type takes `ip_address` (`full`, `truncated`,
@@ -982,11 +1046,12 @@ POST /api/v3/destinations
 campaigns' sales can be sent under (see Meta above).
 
 A read shows `status`: `ready`, `needs_authorisation` (a Google Ads
-destination not connected yet), `needs_account` (connected, with no
+destination not connected yet, or switched to the Data Manager API and not
+connected again), `needs_account` (connected, with no
 `customer_id` or `conversion_action` yet: pick them on Setup › Destinations
 or set them with an update) or `credentials_unreadable`, and `waiting`:
 null, or `{"reason", "status_code", "until"}` while conversions wait for you
-(not connected, a refused refresh token, a developer token Google has not
-approved, lost access, a wrong customer ID or conversion action). `until` is
+(not connected, a refused refresh token, a Google API your project cannot
+use, lost access, a wrong customer ID or conversion action). `until` is
 when the next one is tried; saving or connecting the destination makes them
 due at once.

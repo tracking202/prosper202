@@ -8,15 +8,21 @@ use Prosper202\Attribution\WebhookSender;
 use Prosper202\Http\PostedId;
 
 /**
- * Google Ads click conversions (ConversionUploadService.UploadClickConversions)
- * with the operator's own developer token and OAuth client: one conversion
- * per request, posted through WebhookSender::post(). An access token is
- * minted from the stored refresh token (GoogleAdsOAuth) once per run and
- * kept only in memory. A test fire sets validateOnly, so nothing is recorded.
+ * Google Ads click conversions with the operator's own OAuth client, through
+ * one of two Google APIs (the google_api setting): the Data Manager API
+ * (GoogleDataManager), or the Google Ads API's
+ * ConversionUploadService.UploadClickConversions, which Google closed to
+ * Cloud projects that were not uploading by 15 June 2026. A destination that
+ * states neither was made before there was a choice and uses the second. One
+ * conversion goes per request, posted through WebhookSender::post(). An
+ * access token is minted from the stored refresh token (GoogleAdsOAuth) once
+ * per run and kept only in memory. A test fire sets validateOnly, so nothing
+ * is recorded.
  *
- * A refund of a sale already sent is a conversion adjustment by its order
- * id (sendCorrection()): a restatement to the sale's value now, or a
- * retraction when nothing of it is left.
+ * A refund of a sale already sent is a correction by its order id
+ * (sendCorrection()), through the API the sale went by: in the Google Ads
+ * API a restatement to the sale's value now, or a retraction when nothing of
+ * it is left; in the Data Manager API the sale's value now, 0 when nothing is.
  *
  * Google matches a conversion to its click by gclid, wbraid or gbraid (one,
  * in that order), or, for enhanced conversions for leads, by hashed email and
@@ -61,12 +67,17 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
     /** Google already holds this conversion (the same order id, or the same click and time). */
     private const ALREADY_THERE = ['ORDER_ID_ALREADY_IN_USE', 'CLICK_CONVERSION_ALREADY_EXISTS'];
     private const RETRY_FAMILIES = ['quotaError', 'internalError'];
-    /** The token, the OAuth user's access or the account: nothing sends until the operator mends it, so every row of the destination waits. */
+    /** The OAuth user's access, the Cloud project or the account: nothing sends until the operator mends it, so every row of the destination waits. */
     private const OPERATOR_FAMILIES = ['authenticationError', 'authorizationError'];
     private const OPERATOR_CODES = ['INVALID_CUSTOMER_ID', 'INVALID_LOGIN_CUSTOMER_ID', 'INVALID_LINKED_CUSTOMER_ID', 'CUSTOMER_NOT_ACCEPTED_CUSTOMER_DATA_TERMS'];
     /** The conversion action, which may be one campaign's: only the row waits. */
     private const ACTION_CODES = ['NO_CONVERSION_ACTION_FOUND', 'INVALID_CONVERSION_ACTION_TYPE'];
     private const NOT_ALLOWLISTED = 'CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE';
+    /** How a sale refunded in full is logged when it went through the Data Manager API. */
+    public const VALUE_ZEROED = 'set to 0 in Google Ads, where it still counts as one conversion (the Data Manager API takes none back)';
+    private const CORRECTION_CLOSED = 'not sent: Google takes no correction of this conversion from your Google Cloud project; change its value in Google Ads by hand: ';
+    /** The credential key holding what the Google user allowed at the consent screen (GoogleAdsOAuth::grants()). */
+    public const GRANTED_SCOPE = 'granted_scope';
     private const ACTION = '/\Acustomers\/([0-9]{10})\/conversionActions\/([1-9][0-9]{0,18})\z/D';
 
     /** @var array<string, array{0: string, 1: int}> access tokens minted this run, by client and grant */
@@ -80,29 +91,57 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
 
     public function settingKeys(): array
     {
-        return ['customer_id', 'login_customer_id', 'conversion_action', 'campaign_conversion_actions', 'labels'];
+        return [GoogleDataManager::SETTING, 'customer_id', 'login_customer_id', 'conversion_action', 'campaign_conversion_actions', 'labels'];
     }
 
-    /** The grant (refresh_token) is not one: only the consent screen fills it. */
+    /** The grant (refresh_token) and its scope are not ones: only the consent screen fills them. */
     public function credentialKeys(): array
     {
         return ['developer_token', 'oauth_client_id', 'oauth_client_secret'];
     }
 
-    public function host(array $settings): string
+    /**
+     * Which of Google's APIs the destination sends through.
+     *
+     * @param array<string, mixed> $settings
+     * @throws DestinationInputException for a stored value that names neither
+     */
+    public static function api(array $settings): string
     {
-        return self::HOST;
+        $api = $settings[GoogleDataManager::SETTING] ?? GoogleDataManager::GOOGLE_ADS;
+        if (!in_array($api, GoogleDataManager::APIS, true)) {
+            throw new DestinationInputException('settings.' . GoogleDataManager::SETTING, GoogleDataManager::SETTING . ' must be one of: ' . implode(', ', GoogleDataManager::APIS) . '.');
+        }
+
+        return $api;
     }
 
-    public function authorised(array $credentials): bool
+    public function host(array $settings): string
+    {
+        return self::api($settings) === GoogleDataManager::DATA_MANAGER ? GoogleDataManager::HOST : self::HOST;
+    }
+
+    /** Connected, and with the permission the chosen API asks for: a grant made for the Google Ads API lacks the Data Manager API's. */
+    public function authorised(array $settings, array $credentials): bool
+    {
+        if (!self::hasGrant($credentials)) {
+            return false;
+        }
+
+        return ($settings[GoogleDataManager::SETTING] ?? GoogleDataManager::GOOGLE_ADS) === GoogleDataManager::GOOGLE_ADS
+            || GoogleAdsOAuth::grants($credentials[self::GRANTED_SCOPE] ?? null, GoogleDataManager::SCOPE);
+    }
+
+    /** @param array<string, mixed> $credentials */
+    public static function hasGrant(array $credentials): bool
     {
         return is_string($credentials[self::GRANT] ?? null) && $credentials[self::GRANT] !== '';
     }
 
     public function keptOnReplace(array $stored, array $given): array
     {
-        if ($this->authorised($stored) && ($stored['oauth_client_id'] ?? null) === ($given['oauth_client_id'] ?? null)) {
-            $given[self::GRANT] = $stored[self::GRANT];
+        if (self::hasGrant($stored) && ($stored['oauth_client_id'] ?? null) === ($given['oauth_client_id'] ?? null)) {
+            $given += array_intersect_key($stored, [self::GRANT => true, self::GRANTED_SCOPE => true]);
         }
 
         return $given;
@@ -137,6 +176,9 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
 
     public function formSettings(array $post, array $settings): array
     {
+        if (array_key_exists(GoogleDataManager::SETTING, $post)) {
+            $settings[GoogleDataManager::SETTING] = DestinationForm::text($post, GoogleDataManager::SETTING);
+        }
         $settings['customer_id'] = DestinationForm::text($post, 'customer_id');
         $settings['login_customer_id'] = DestinationForm::text($post, 'login_customer_id');
         $settings['conversion_action'] = DestinationForm::text($post, 'conversion_action');
@@ -163,7 +205,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
 
     public function validate(array $settings, ?array $credentials): array
     {
-        $out = [];
+        $out = array_key_exists(GoogleDataManager::SETTING, $settings) ? [GoogleDataManager::SETTING => self::statedApi($settings[GoogleDataManager::SETTING])] : [];
         $customer = self::customerId($settings['customer_id'] ?? null, 'customer_id', false);
         if ($customer !== null) {
             $out['customer_id'] = $customer;
@@ -212,13 +254,16 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             throw new DestinationInputException('credentials.' . self::GRANT, 'The refresh token is not typed in: connect Google Ads from Setup › Destinations, which stores it.');
         }
         $patterns = [
-            'developer_token' => ['/\A[A-Za-z0-9_\-]{10,100}\z/D', 'credentials.developer_token must be your Google Ads API developer token (your manager account\'s API Center).'],
+            'developer_token' => ['/\A[A-Za-z0-9_\-]{10,100}\z/D', 'credentials.developer_token must be your Google Ads API developer token (your manager account\'s API Center), or left out: Google no longer asks for one.'],
             'oauth_client_id' => ['/\A[A-Za-z0-9\-_.]{5,200}\.apps\.googleusercontent\.com\z/D', 'credentials.oauth_client_id must be an OAuth client ID from Google Cloud Console, ending .apps.googleusercontent.com.'],
             'oauth_client_secret' => ['/\A[A-Za-z0-9_\-]{10,200}\z/D', 'credentials.oauth_client_secret must be that OAuth client\'s secret.'],
         ];
         $creds = [];
         foreach ($patterns as $key => [$pattern, $message]) {
             $value = $credentials[$key] ?? '';
+            if ($key === 'developer_token' && $value === '') {
+                continue;
+            }
             if (!is_string($value) || preg_match($pattern, trim($value)) !== 1) {
                 throw new DestinationInputException('credentials.' . $key, $message);
             }
@@ -230,9 +275,9 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
 
     public function send(array $settings, array $credentials, ConversionFacts $facts, bool $test, int $now): SendResult
     {
-        $secrets = [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[self::GRANT] ?? null];
-        if (!$this->authorised($credentials)) {
-            return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'Google Ads is not connected yet; press Connect Google Ads on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
+        $secrets = self::secrets($credentials);
+        if (!$this->authorised($settings, $credentials)) {
+            return self::notConnected($credentials, $now);
         }
         if (!$this->configured($settings)) {
             return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'pick the Google Ads account and conversion action on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
@@ -254,15 +299,22 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
                 return new SendResult(false, true, null, 'waiting: Google takes a click\'s conversion 6 hours after the click', $summary, waitUntil: $facts->clickTime + self::CLICK_HOLD);
             }
         }
+        if (self::api($settings) === GoogleDataManager::DATA_MANAGER) {
+            return $this->ingest(
+                GoogleDataManager::request($conversion, $settings, $test ? $now : $facts->convTime, $facts->zone, $test),
+                $credentials,
+                $summary + [GoogleDataManager::SETTING => GoogleDataManager::DATA_MANAGER],
+                $test,
+                $now,
+                $facts->beforeTransport,
+            );
+        }
         $token = $this->accessToken($credentials, $now);
         if ($token instanceof SendResult) {
             return self::redacted($token, $secrets, $summary);
         }
         $secrets[] = $token;
-        $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . $token, 'developer-token: ' . $credentials['developer_token'], 'User-Agent: Prosper202-Destinations/1'];
-        if (isset($settings['login_customer_id'])) {
-            $headers[] = 'login-customer-id: ' . $settings['login_customer_id'];
-        }
+        $headers = ['Content-Type: application/json', ...self::headers($credentials, $token, $settings['login_customer_id'] ?? null)];
         $body = ['conversions' => [$conversion], 'partialFailure' => true] + ($test ? ['validateOnly' => true] : []);
         $this->sender ??= new WebhookSender();
         $sent = $this->sender->post(
@@ -379,21 +431,38 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         return 'Google Ads';
     }
 
+    /** Through the API the conversion went by, which the destination may have left since: then only the correction waits for it. */
+    public function sendCorrection(array $settings, array $credentials, Correction $correction, int $now): SendResult
+    {
+        $result = $this->correct($settings, $credentials, $correction, $now);
+        if (!$result->destinationWaits || $correction->googleApi === self::api($settings) || !$this->authorised($settings, $credentials) || !$this->configured($settings)) {
+            return $result;
+        }
+
+        return new SendResult($result->delivered, $result->retry, $result->status, $result->reason, $result->summary, $result->messages, $result->waitUntil);
+    }
+
     /**
      * A conversion adjustment (uploadConversionAdjustments) by the order id
      * the conversion went under: a restatement to what the sale is worth
      * now, or a retraction when nothing of it counts. It is dated when it
      * is sent, so a later correction is always the more recent one Google
-     * keeps.
+     * keeps. One that went by the Data Manager API: restateByEvent().
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $credentials
      */
-    public function sendCorrection(array $settings, array $credentials, Correction $correction, int $now): SendResult
+    private function correct(array $settings, #[\SensitiveParameter] array $credentials, Correction $correction, int $now): SendResult
     {
-        $secrets = [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[self::GRANT] ?? null];
-        if (!$this->authorised($credentials)) {
-            return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'Google Ads is not connected yet; press Connect Google Ads on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
+        $secrets = self::secrets($credentials);
+        if (!$this->authorised($settings, $credentials)) {
+            return self::notConnected($credentials, $now);
         }
         if (!$this->configured($settings)) {
             return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'pick the Google Ads account and conversion action on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
+        }
+        if ($correction->googleApi === GoogleDataManager::DATA_MANAGER) {
+            return $this->restateByEvent($settings, $credentials, $correction, $now);
         }
         // Google treats a zero restatement as terminal. Keep counted zero
         // available for a later correction and surface the difference locally.
@@ -418,10 +487,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             return self::redacted($token, $secrets, $summary);
         }
         $secrets[] = $token;
-        $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . $token, 'developer-token: ' . $credentials['developer_token'], 'User-Agent: Prosper202-Destinations/1'];
-        if (isset($settings['login_customer_id'])) {
-            $headers[] = 'login-customer-id: ' . $settings['login_customer_id'];
-        }
+        $headers = ['Content-Type: application/json', ...self::headers($credentials, $token, $settings['login_customer_id'] ?? null)];
         $this->sender ??= new WebhookSender();
         $sent = $this->sender->post(
             'https://' . self::HOST . '/' . self::API_VERSION . '/customers/' . $settings['customer_id'] . ':uploadConversionAdjustments',
@@ -446,6 +512,187 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         return self::redacted(self::adjustmentAnswer(
             $sent['status'], $sent['body'], $retract, $correction, $now, $adjustment['conversionAction']
         ), $secrets, $summary);
+    }
+
+    /**
+     * A correction through the Data Manager API: the sale's event again under
+     * its transaction id, with its value now. The 54-day limit is the Google
+     * Ads API's; Data Manager states none, but Google makes a new conversion
+     * of an event that matches none it holds, so an old sale is not risked.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $credentials
+     */
+    private function restateByEvent(array $settings, #[\SensitiveParameter] array $credentials, Correction $correction, int $now): SendResult
+    {
+        $nothingLeft = $correction->value === null;
+        [$conversion, $clickType] = self::conversion($settings, new ConversionFacts(
+            $correction->sentConvId,
+            $correction->clickId,
+            $correction->campaignId,
+            $correction->saleTime,
+            $correction->value ?? '0',
+            $correction->currency,
+            $correction->eventId,
+            $correction->click,
+            null,
+            $correction->emailHashes,
+            $correction->phoneHashes,
+            $correction->zone,
+            recordedConsent: $correction->recordedConsent,
+        ));
+        if ($conversion === null) {
+            return new SendResult(false, false, null, 'withheld: nothing Google can match the sale by any more: its click has no gclid, wbraid or gbraid, and no hashed email or phone is sent', withheld: true);
+        }
+        $summary = [
+            'adjustment_type' => 'RESTATEMENT',
+            'adjustment_date_time' => self::dateTime($now, $correction->zone),
+            GoogleDataManager::SETTING => GoogleDataManager::DATA_MANAGER,
+        ] + self::summary($conversion, $clickType, false);
+        if ($now - $correction->saleTime > self::ADJUSTMENT_MAX_AGE) {
+            return new SendResult(false, false, null, 'not sent: the sale is more than 54 days old, and Google may count a change to an older one as a second sale', $summary);
+        }
+        $result = $this->ingest(
+            GoogleDataManager::request($conversion, $settings, $correction->saleTime, $correction->zone, false),
+            $credentials,
+            $summary,
+            false,
+            $now,
+            $correction->beforeTransport,
+        );
+        if (!$result->delivered || !$nothingLeft) {
+            return $result;
+        }
+
+        return new SendResult(true, false, $result->status, self::VALUE_ZEROED . '; ' . $result->reason, $result->summary, $result->messages);
+    }
+
+    /**
+     * Post one event to the Data Manager API.
+     *
+     * @param array<string, mixed> $request
+     * @param array<string, mixed> $credentials
+     * @param array<string, mixed> $summary
+     */
+    private function ingest(array $request, #[\SensitiveParameter] array $credentials, array $summary, bool $test, int $now, ?\Closure $beforeTransport): SendResult
+    {
+        $secrets = self::secrets($credentials);
+        $token = $this->accessToken($credentials, $now);
+        if ($token instanceof SendResult) {
+            return self::redacted($token, $secrets, $summary);
+        }
+        $secrets[] = $token;
+        $this->sender ??= new WebhookSender();
+        $sent = $this->sender->post(
+            GoogleDataManager::INGEST_URL,
+            json_encode($request, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
+            ['Content-Type: application/json', 'Authorization: Bearer ' . $token, 'User-Agent: Prosper202-Destinations/1'],
+            [443],
+            beforeTransport: $beforeTransport,
+        );
+        if ($sent['refused'] !== null) {
+            return self::redacted(new SendResult(false, false, null, 'not sent: ' . $sent['refused']), $secrets, $summary);
+        }
+        if ($sent['strayed'] !== null) {
+            return new SendResult(false, false, null, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], $summary);
+        }
+        if ($sent['status'] === 0) {
+            return self::redacted(new SendResult(false, true, null, 'no answer: ' . ($sent['error'] ?? 'the request failed')), $secrets, $summary);
+        }
+        if ($sent['status'] === 401) {
+            unset($this->tokens[self::tokenKey($credentials)]);
+        }
+        $result = GoogleDataManager::answer($sent['status'], $sent['body'], $test, $now);
+        $summary += $result->summary;
+
+        return self::redacted(new SendResult(
+            $result->delivered,
+            $result->retry,
+            $result->status,
+            $result->reason,
+            $summary,
+            $result->messages,
+            $result->waitUntil,
+            $result->destinationWaits,
+        ), $secrets, $summary);
+    }
+
+    /**
+     * What Google decided about an event it took, by the request id its
+     * answer gave (GoogleDataManager::verdict()).
+     *
+     * @param array<string, mixed> $credentials
+     * @return array{state: string, reason: string, status: int} status 0 when Google did not answer
+     */
+    public function verdict(#[\SensitiveParameter] array $credentials, string $requestId, int $now): array
+    {
+        $unread = static fn (string $why): array => ['state' => GoogleDataManager::UNREAD, 'reason' => $why, 'status' => 0];
+        $secrets = self::secrets($credentials);
+        if (!self::hasGrant($credentials)) {
+            return $unread('Google Ads is not connected');
+        }
+        $token = $this->accessToken($credentials, $now);
+        if ($token instanceof SendResult) {
+            return ['status' => $token->status ?? 0] + $unread(GoogleAdsOAuth::redact($token->reason, $secrets));
+        }
+        $this->sender ??= new WebhookSender();
+        $sent = $this->sender->read(
+            GoogleDataManager::STATUS_URL . rawurlencode($requestId),
+            null,
+            ['Authorization: Bearer ' . $token, 'User-Agent: Prosper202-Destinations/1'],
+            [443]
+        );
+        $problem = match (true) {
+            $sent['refused'] !== null => 'not asked: ' . $sent['refused'],
+            $sent['strayed'] !== null => 'the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'],
+            $sent['status'] === 0 => 'no answer: ' . ($sent['error'] ?? 'the request failed'),
+            default => null,
+        };
+        if ($problem !== null) {
+            return $unread(GoogleAdsOAuth::redact($problem, [...$secrets, $token]));
+        }
+        if ($sent['status'] === 401) {
+            unset($this->tokens[self::tokenKey($credentials)]);
+        }
+        $verdict = GoogleDataManager::verdict($sent['status'], $sent['body']);
+
+        return ['reason' => GoogleAdsOAuth::redact($verdict['reason'], [...$secrets, $token])] + $verdict;
+    }
+
+    /**
+     * @param array<string, mixed> $credentials
+     * @return list<mixed>
+     */
+    private static function secrets(#[\SensitiveParameter] array $credentials): array
+    {
+        return [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[self::GRANT] ?? null];
+    }
+
+    /**
+     * A Google Ads API request's own headers. Google no longer reads the
+     * developer token; one is sent when the destination has it.
+     *
+     * @param array<string, mixed> $credentials
+     * @return list<string>
+     */
+    public static function headers(#[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token, ?string $loginCustomerId): array
+    {
+        $developerToken = $credentials['developer_token'] ?? null;
+
+        return [
+            'Authorization: Bearer ' . $token,
+            ...(is_string($developerToken) && $developerToken !== '' ? ['developer-token: ' . $developerToken] : []),
+            'User-Agent: Prosper202-Destinations/1',
+            ...($loginCustomerId !== null ? ['login-customer-id: ' . $loginCustomerId] : []),
+        ];
+    }
+
+    /** @param array<string, mixed> $credentials */
+    private static function notConnected(array $credentials, int $now): SendResult
+    {
+        return new SendResult(false, true, null, SendResult::FOR_OPERATOR . (self::hasGrant($credentials)
+            ? 'this Google connection does not allow the Data Manager API; press Connect Google Ads on Setup › Destinations again and allow every permission'
+            : 'Google Ads is not connected yet; press Connect Google Ads on Setup › Destinations'), waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
     }
 
     /**
@@ -520,6 +767,9 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             $text = $errors !== [] ? self::describe($errors)
                 : trim(mb_substr((string) preg_replace('/\s+/', ' ', (string) ($decoded['error']['message'] ?? $body)), 0, 200));
             $why = 'Google Ads answered ' . $status . ($text !== '' ? ': ' . $text : '');
+            if (in_array(self::NOT_ALLOWLISTED, array_column($errors, 1), true)) {
+                return new SendResult(false, false, $status, self::CORRECTION_CLOSED . $why);
+            }
 
             return self::operatorWait($status, $errors, false, $now, $why) ?? new SendResult(false, $retry, $status, $why);
         }
@@ -578,6 +828,9 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         }
         if (in_array('CANNOT_RESTATE_CONVERSION_ACTION_THAT_ALWAYS_USES_DEFAULT_CONVERSION_VALUE', $codes, true)) {
             return new SendResult(false, false, $status, 'not sent: the conversion action gives every conversion its one default value, so Google Ads takes no new value for it: ' . $text);
+        }
+        if (in_array(self::NOT_ALLOWLISTED, $codes, true)) {
+            return new SendResult(false, false, $status, self::CORRECTION_CLOSED . $text);
         }
         $waits = self::operatorWait($status, $errors, false, $now, 'Google Ads refused it: ' . $text);
         if ($waits !== null) {
@@ -838,8 +1091,8 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
     }
 
     /**
-     * An error the operator mends (the developer token not yet approved, the
-     * OAuth user's access, the customer or login customer, the conversion
+     * An error the operator mends (the Google Ads API closed to their Cloud
+     * project, the OAuth user's access, the customer or login customer, the conversion
      * action) waits uncounted rather than failing: Google takes a click's
      * conversion for 90 days, so nothing queued meanwhile is lost.
      *
@@ -852,6 +1105,10 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         }
         $families = array_column($errors, 0);
         $codes = array_column($errors, 1);
+        if (in_array(self::NOT_ALLOWLISTED, $codes, true)) {
+            return new SendResult(false, true, $status, SendResult::FOR_OPERATOR . 'on Setup › Destinations, edit this destination to send through the Data Manager API, then connect Google again; '
+                . $why, waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
+        }
         // A 401 is an access token gone stale mid-run: a plain retry mints another.
         $account = $status !== 401 && ($status === 403 || array_intersect($families, self::OPERATOR_FAMILIES) !== [] || array_intersect($codes, self::OPERATOR_CODES) !== []);
         if (!$account && array_intersect($codes, self::ACTION_CODES) === []) {
@@ -859,7 +1116,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         }
         // The fix first: the log keeps 255 characters.
         $fix = SendResult::FOR_OPERATOR . ($account
-            ? 'fix the developer token, the connected Google user\'s access or the customer IDs on Setup › Destinations'
+            ? 'fix the connected Google user\'s access, the customer IDs or the Google Cloud project\'s access to the Google Ads API'
             : 'fix this conversion action on Setup › Destinations');
 
         return new SendResult(false, true, $status, $fix . '; ' . $why, waitUntil: $now + self::AUTH_WAIT, destinationWaits: $account);
@@ -884,7 +1141,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
     private static function allowlistNote(array $errors): string
     {
         return in_array(self::NOT_ALLOWLISTED, array_column($errors, 1), true)
-            ? ' (Google takes click conversion uploads only from developer tokens that made such uploads between 17 December 2025 and 15 June 2026.)'
+            ? ' (The Google Ads API takes click conversions only from Google Cloud projects that uploaded some between 17 December 2025 and 15 June 2026.)'
             : '';
     }
 
@@ -921,6 +1178,12 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             $facts->zone,
             $facts->clickTime,
         );
+    }
+
+    private static function statedApi(mixed $value): string
+    {
+        // A null is refused, never read as the default (CLAUDE.md #4).
+        return self::api([GoogleDataManager::SETTING => $value ?? '']);
     }
 
     private static function customerId(mixed $value, string $key, bool $required): ?string

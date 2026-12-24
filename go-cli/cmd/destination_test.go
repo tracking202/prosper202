@@ -427,6 +427,61 @@ func TestAGoogleAdsDestinationIsCreatedWithoutItsIDs(t *testing.T) {
 	}
 }
 
+// The developer token is optional and --google-api is sent only when given,
+// so the server picks the API; a bad value never reaches it.
+func TestAGoogleAdsDestinationNeedsNoDeveloperToken(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"data":{"destination_id":2,"type":"google_ads","status":"needs_authorisation"}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	t.Cleanup(func() { resetAllFlags(destinationCreateCmd) })
+	run := func(credentials string, extra ...string) error {
+		bodies = nil
+		resetAllFlags(destinationCreateCmd)
+		file := filepath.Join(tmp, "google-ads.json")
+		if err := os.WriteFile(file, []byte(credentials), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := executeCommand(append([]string{"destination", "create", "--type", "google_ads", "--name", "Search", "--credentials-file", file, "--json"}, extra...)...)
+		return err
+	}
+	const client = `"oauth_client_id":"1234-abcd.apps.googleusercontent.com","oauth_client_secret":"GOCSPX-clientSecret99"`
+
+	if err := run("{" + client + "}"); err != nil {
+		t.Fatalf("without a developer token: %v", err)
+	}
+	if len(bodies) != 1 || strings.Contains(bodies[0], "developer_token") || strings.Contains(bodies[0], "google_api") {
+		t.Errorf("sent %v", bodies)
+	}
+	if err := run("{"+client+"}", "--google-api", "data_manager"); err != nil {
+		t.Fatalf("with --google-api: %v", err)
+	}
+	if len(bodies) != 1 || !strings.Contains(bodies[0], `"google_api":"data_manager"`) {
+		t.Errorf("sent %v", bodies)
+	}
+
+	refused := map[string]error{
+		"an unknown API":           run("{"+client+"}", "--google-api", "ads"),
+		"an empty developer token": run(`{"developer_token":"",` + client + `}`),
+		"no client secret":         run(`{"oauth_client_id":"1234-abcd.apps.googleusercontent.com"}`),
+	}
+	for name, err := range refused {
+		if err == nil || exitCodeForError(err) != 1 || hintFor(err) == "" {
+			t.Errorf("%s: err %v, hint %q", name, err, hintFor(err))
+		}
+	}
+	if len(bodies) != 0 {
+		t.Errorf("a refused create reached the server: %v", bodies)
+	}
+}
+
 func TestAChatGptAdsDestinationIsCreatedWithItsKeyFromAFile(t *testing.T) {
 	var bodies []string
 	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {

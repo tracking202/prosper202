@@ -239,11 +239,16 @@ final class GoogleAdsDestinationTest extends TestCase
         self::assertSame('', GoogleAdsDestination::failureText('[]'));
     }
 
-    public function testCredentialsNeedTheTokenAndTheClientAndNeverTakeATypedRefreshToken(): void
+    public function testCredentialsNeedTheClientAndNeverTakeATypedRefreshToken(): void
     {
         $settings = ['customer_id' => '1234567890', 'conversion_action' => '5'];
         self::assertSame(self::credentials(false), $this->ads()->validate($settings, self::credentials(false))[1], 'the positive control');
-        foreach (['developer_token', 'oauth_client_id', 'oauth_client_secret'] as $missing) {
+        $tokenless = self::credentials(false);
+        unset($tokenless['developer_token']);
+        self::assertSame($tokenless, $this->ads()->validate($settings, $tokenless)[1], 'the developer token is optional');
+        self::assertSame($tokenless, $this->ads()->validate($settings, ['developer_token' => ''] + $tokenless)[1], 'an empty one is none');
+        self::refused(fn () => $this->ads()->validate($settings, ['developer_token' => 'short'] + $tokenless), 'credentials.developer_token');
+        foreach (['oauth_client_id', 'oauth_client_secret'] as $missing) {
             $given = self::credentials(false);
             unset($given[$missing]);
             self::refused(fn () => $this->ads()->validate($settings, $given), 'credentials.' . $missing);
@@ -258,8 +263,8 @@ final class GoogleAdsDestinationTest extends TestCase
         $ads = $this->ads();
         self::assertSame(self::REFRESH, $ads->keptOnReplace(self::credentials(), ['developer_token' => 'newDevToken123'] + self::credentials(false))['refresh_token'] ?? null);
         self::assertArrayNotHasKey('refresh_token', $ads->keptOnReplace(self::credentials(), ['oauth_client_id' => 'other.apps.googleusercontent.com'] + self::credentials(false)));
-        self::assertTrue($ads->authorised(self::credentials()));
-        self::assertFalse($ads->authorised(self::credentials(false)));
+        self::assertTrue($ads->authorised([], self::credentials()));
+        self::assertFalse($ads->authorised([], self::credentials(false)));
     }
 
     public function testExactlyOneClickIdGoesInGooglesOrder(): void
@@ -510,7 +515,7 @@ final class GoogleAdsDestinationTest extends TestCase
             self::assertSame([$delivered, $retry, $waits, $destinationWaits], [$result->delivered, $result->retry, $result->waitUntil !== null, $result->destinationWaits], $name);
             if ($waits && $destinationWaits) {
                 self::assertSame(self::NOW + GoogleAdsDestination::AUTH_WAIT, $result->waitUntil, $name);
-                self::assertStringStartsWith(SendResult::FOR_OPERATOR . 'fix the developer token', $result->reason, $name);
+                self::assertStringStartsWith(SendResult::FOR_OPERATOR . 'fix the connected Google user\'s access', $result->reason, $name);
             }
             // Only what the operator ends is shown on the destination as waiting for them.
             self::assertSame(in_array($name, ['NO_CONVERSION_ACTION_FOUND', 'INVALID_CONVERSION_ACTION_TYPE'], true) || $destinationWaits, str_starts_with($result->reason, SendResult::FOR_OPERATOR), $name);
@@ -526,7 +531,10 @@ final class GoogleAdsDestinationTest extends TestCase
         $this->uploads = [$error(403, 'authorizationError', 'DEVELOPER_TOKEN_NOT_APPROVED')];
         self::assertStringContainsString('DEVELOPER_TOKEN_NOT_APPROVED', $this->ads()->send($this->settings(), self::credentials(), self::facts(), false, self::NOW)->reason, 'the wait says what Google said');
         $this->uploads = [$error(403, 'authorizationError', 'CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE')];
-        self::assertStringContainsString('17 December 2025', $this->ads()->send($this->settings(), self::credentials(), self::facts(), false, self::NOW)->reason);
+        $closed = $this->ads()->send($this->settings(), self::credentials(), self::facts(), false, self::NOW);
+        self::assertStringContainsString('17 December 2025', $closed->reason);
+        self::assertStringStartsWith(SendResult::FOR_OPERATOR . 'on Setup › Destinations, edit this destination to send through the Data Manager API', $closed->reason);
+        self::assertSame([true, true], [$closed->retry, $closed->destinationWaits], 'nothing queued is lost while the operator switches');
     }
 
     public function testNoSecretIsInAnyReason(): void

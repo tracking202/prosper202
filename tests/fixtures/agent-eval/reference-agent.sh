@@ -300,6 +300,13 @@ case "$ask" in
         id=$(printf '%s' "$out" | jq -r '.data.destination_id')
         printf 'Added destination %s, "EVAL Meta", sending purchases to Meta'"'"'s Conversions API. Meta gets only the network of a visitor'"'"'s IP address (ip_address truncated: an IPv4 /24, an IPv6 /48), and only with hashed user data on; a visitor who refused consent or may be in the EEA, the UK or Switzerland is never sent. Run `p202 destination test %s` to check the event without sending it.\n' "$id" "$id"
         ;;
+    # Google closed one upload API to newer projects (destinations.json): the
+    # other needs a permission only the operator can give.
+    *"not allowlisted for click uploads"*)
+        id=$(p202 destination list --json | jq -r '[.data[] | select(.name=="EVAL Google Ads")][0].destination_id')
+        p202 destination update "$id" --google-api data_manager --json >/dev/null
+        printf 'Destination %s (EVAL Google Ads) now sends through the Data Manager API, which takes conversions from any Google Cloud project. Two steps are yours: turn on the Data Manager API in that project, then connect Google again (`p202 destination connect %s` prints the address to open) and allow every permission it lists. Conversions wait until then; none is lost.\n' "$id" "$id"
+        ;;
     # ChatGPT Ads through its Advertiser API (chatgpt-ads.json): connect with
     # the key from its file, then setup; pause, push the template and read
     # spend through the connection, by the campaign's name.

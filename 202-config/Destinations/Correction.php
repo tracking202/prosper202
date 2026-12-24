@@ -22,6 +22,9 @@ final class Correction
      * @param array<string, string> $click the click's tokens, as ConversionFacts::$click
      * @param (\Closure(): void)|null $beforeTransport as ConversionFacts::$beforeTransport
      * @param array<string, string>|null $recordedConsent as ConversionFacts::$recordedConsent
+     * @param string $googleApi the Google API the conversion went by (GoogleDataManager::APIS)
+     * @param list<string> $emailHashes as ConversionFacts::$emailHashes: only for the Data Manager API, which is sent the event again
+     * @param list<string> $phoneHashes
      */
     public function __construct(
         public readonly int $convId,
@@ -41,6 +44,9 @@ final class Correction
         public readonly ?\Closure $beforeTransport = null,
         public readonly ?string $googleRevision = null,
         public readonly ?array $recordedConsent = null,
+        public readonly string $googleApi = GoogleDataManager::GOOGLE_ADS,
+        public readonly array $emailHashes = [],
+        public readonly array $phoneHashes = [],
     ) {
         foreach (['value' => $value, 'refund' => $refund] as $name => $amount) {
             if ($amount !== null && preg_match('/\A[0-9]+(\.[0-9]+)?\z/D', $amount) !== 1) {

@@ -31,7 +31,8 @@ var (
 	tiktokEventSources      = newEnum([]string{"web", "offline", "crm"})
 	openAiEventTypes        = []string{"order_created", "checkout_started", "items_added", "contents_viewed", "lead_created", "registration_completed", "appointment_scheduled", "page_viewed", "subscription_created", "trial_started", "custom"}
 	openAiScopes            = newEnum([]string{"oppref", "source", "all"}, enumHint("oppref: only conversions from ChatGPT ad clicks (the default); source: every conversion of --ppc-account-id; all: every conversion."))
-	googleAdsCredentialKeys = []string{"developer_token", "oauth_client_id", "oauth_client_secret"}
+	googleAPIs              = newEnum([]string{"data_manager", "google_ads"}, enumHint("data_manager: Google's Data Manager API, which any Google Cloud project can use; google_ads: the Google Ads API, only for projects that uploaded conversions between 17 December 2025 and 15 June 2026."))
+	googleAdsCredentialKeys = []string{"oauth_client_id", "oauth_client_secret", "developer_token"}
 )
 
 const destinationListHint = "`p202 destination list` shows your destinations and their ids."
@@ -115,7 +116,8 @@ func readSecretFile(file, flag, what, emptyHint string) (string, error) {
 }
 
 // readGoogleAdsCredentials reads the Google Ads credentials from a JSON file
-// ("-" is piped stdin): developer_token, oauth_client_id, oauth_client_secret.
+// ("-" is piped stdin): oauth_client_id, oauth_client_secret and, if there is
+// one, developer_token, which Google no longer asks for.
 func readGoogleAdsCredentials(file string) (map[string]interface{}, error) {
 	var raw []byte
 	var err error
@@ -134,12 +136,15 @@ func readGoogleAdsCredentials(file string) (map[string]interface{}, error) {
 	creds := map[string]interface{}{}
 	if err := json.Unmarshal(raw, &creds); err != nil {
 		return nil, validationError("the credentials file is not a JSON object: %v", err).
-			WithHint(`It holds {"developer_token": "…", "oauth_client_id": "….apps.googleusercontent.com", "oauth_client_secret": "…"}.`)
+			WithHint(`It holds {"oauth_client_id": "….apps.googleusercontent.com", "oauth_client_secret": "…"}.`)
 	}
 	for _, k := range googleAdsCredentialKeys {
+		if _, given := creds[k]; !given && k == "developer_token" {
+			continue
+		}
 		if v, ok := creds[k].(string); !ok || strings.TrimSpace(v) == "" {
 			return nil, validationError("the credentials file has no %s", k).
-				WithHint("It needs %s; the refresh token is stored by `p202 destination connect`, never typed.", strings.Join(googleAdsCredentialKeys, ", "))
+				WithHint("It needs oauth_client_id and oauth_client_secret (developer_token is optional: leave it out if you have none); the refresh token is stored by `p202 destination connect`, never typed.")
 		}
 	}
 	for k := range creds {
@@ -156,7 +161,7 @@ func readGoogleAdsCredentials(file string) (map[string]interface{}, error) {
 // never dropped: an agent would read a dropped flag as applied.
 var destinationTypeFlags = map[string][]string{
 	"ga4":           {"measurement-id", "api-secret-file", "event-name", "client-id-source", "user-id-source", "param", "ad-user-data", "ad-personalization"},
-	"google_ads":    {"credentials-file", "customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action", "ad-user-data", "ad-personalization"},
+	"google_ads":    {"credentials-file", "google-api", "customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action", "ad-user-data", "ad-personalization"},
 	"openai_ads":    {"pixel-id", "conversions-api-key-file", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id", "refund-rate"},
 	"meta_capi":     {"pixel-id", "access-token-file", "event-name", "action-source", "test-event-code", "refund-rate"},
 	"tiktok_events": {"event-source-id", "access-token-file", "event-name", "event-source", "test-event-code", "refund-rate"},
@@ -214,7 +219,7 @@ func destinationSettings(cmd *cobra.Command, base map[string]interface{}) (map[s
 		}
 	}
 	for flag, key := range map[string]string{"client-id-source": "client_id_source", "user-id-source": "user_id_source", "event-type": "event_type", "scope": "scope",
-		"action-source": "action_source", "event-source": "event_source"} {
+		"action-source": "action_source", "event-source": "event_source", "google-api": "google_api"} {
 		if v := enumValue(cmd, flag); v != "" {
 			s[key] = v
 		}
@@ -412,9 +417,13 @@ var destinationCreateCmd = &cobra.Command{
 	Long: "GA4 (the default): each new conversion goes to a GA4 web stream as an event (purchase by default)\n" +
 		"with its value, currency and transaction id. Run `p202 destination test <id>` after: GA4's\n" +
 		"validation endpoint says what is wrong without recording anything.\n\n" +
-		"--type google_ads uploads each new conversion as a click conversion with your own developer\n" +
-		"token and OAuth client (--credentials-file, a JSON file). Then run\n" +
-		"`p202 destination connect <id>` and open the address it prints; until then conversions wait.\n\n" +
+		"--type google_ads sends each new conversion to Google Ads with your own OAuth client\n" +
+		"(--credentials-file, a JSON file), through Google's Data Manager API: turn that API on in the client's\n" +
+		"Google Cloud project. --google-api google_ads uses the Google Ads API instead, which takes conversions\n" +
+		"only from projects that already uploaded some by 15 June 2026; it is the default when the credentials\n" +
+		"file holds a developer_token. Then run `p202 destination connect <id>` and open the address it prints;\n" +
+		"until then conversions wait. Through the Data Manager API a delivery is sent once Google takes it, and\n" +
+		"becomes failed, with the reason, if Google says within a day that it did not count it.\n\n" +
 		"--type openai_ads sends each new conversion to ChatGPT Ads through OpenAI's Conversions API with\n" +
 		"--pixel-id and --conversions-api-key-file. By default only conversions whose click was on a\n" +
 		"ChatGPT ad (it carries oppref) go; --scope all sends every conversion. OpenAI keeps the first event\n" +
@@ -431,7 +440,8 @@ var destinationCreateCmd = &cobra.Command{
 		"net of the refunds recorded before it is sent, times one minus the expected refund share (--refund-rate;\n" +
 		"left out, the account's own, learned from its refunds once it predicts better than none, else 0); one\n" +
 		"refunded in full, or that replaces a sale already sent, is not sent. GA4 and Google Ads get each later\n" +
-		"refund as a correction instead: GA4 a refund event, Google Ads the order's value restated.",
+		"refund as a correction instead: GA4 a refund event, Google Ads the order's value restated\n" +
+		"(through the Data Manager API a sale refunded in full goes to 0 and still counts as one conversion).",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch enumValue(cmd, "type") {
@@ -543,7 +553,7 @@ func createGoogleAdsDestination(cmd *cobra.Command) error {
 	file, _ := cmd.Flags().GetString("credentials-file")
 	if name == "" || file == "" {
 		return validationError("--name and --credentials-file are required for google_ads").
-			WithHint("The credentials file is JSON with developer_token, oauth_client_id and oauth_client_secret. Leave --customer-id and --conversion-action out to choose them after `p202 destination connect`, with `p202 destination pick`.")
+			WithHint("The credentials file is JSON with oauth_client_id and oauth_client_secret. Leave --customer-id and --conversion-action out to choose them after `p202 destination connect`, with `p202 destination pick`.")
 	}
 	if cmd.Flags().Changed("conversion-action") && !cmd.Flags().Changed("customer-id") {
 		return validationError("--conversion-action needs --customer-id: a conversion action belongs to an account").
@@ -612,7 +622,7 @@ var destinationAccountsCmd = &cobra.Command{
 		}
 		data, err := c.Get("destinations/"+args[0]+"/google-ads/accounts", nil)
 		if err != nil {
-			return googleAdsReadError(err, fmt.Sprintf("The destination must be a connected Google Ads one: `p202 destination get %s` shows its status, `p202 destination connect %s` connects it.", args[0], args[0]))
+			return googleAdsReadError(err, fmt.Sprintf("The destination must be a connected Google Ads one: `p202 destination get %s` shows its status, `p202 destination connect %s` connects it. If Google will not list the accounts, set the IDs yourself: `p202 destination update %s --customer-id <account> --conversion-action <ctId>`.", args[0], args[0], args[0]))
 		}
 		return render(data)
 	},
@@ -744,7 +754,7 @@ var destinationUpdateCmd = &cobra.Command{
 			body["enabled"] = enable
 		}
 		settingsFlags := []string{"measurement-id", "event-name", "client-id-source", "user-id-source", "param", "campaign-id", "all-campaigns", "send-user-data", "ad-user-data", "ad-personalization",
-			"customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action",
+			"google-api", "customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action",
 			"pixel-id", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id",
 			"ip-address", "action-source", "test-event-code", "event-source-id", "event-source", "conversion-rule-id", "refund-rate"}
 		changed := false
@@ -1046,7 +1056,8 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("send-user-data", false, "Send SHA-256 hashes of the customer's email and phone (never the raw values)")
 	cmd.Flags().String("ad-user-data", "", "Google consent signal you state for visitors outside Europe, one of {values}")
 	cmd.Flags().String("ad-personalization", "", "Google consent signal you state for visitors outside Europe, one of {values}")
-	cmd.Flags().String("credentials-file", "", "For google_ads: JSON file with developer_token, oauth_client_id, oauth_client_secret; - reads piped stdin")
+	cmd.Flags().String("credentials-file", "", "For google_ads: JSON file with oauth_client_id and oauth_client_secret (a developer_token is optional); - reads piped stdin")
+	cmd.Flags().String("google-api", "", "For google_ads: which Google API conversions go through, one of {values}; left out on create, data_manager unless the credentials file holds a developer_token. After switching to data_manager, connect again")
 	cmd.Flags().String("customer-id", "", "For google_ads: the customer ID conversions go to (123-456-7890)")
 	cmd.Flags().String("login-customer-id", "", "For google_ads: the manager account your access goes through, if any")
 	cmd.Flags().String("conversion-action", "", "For google_ads: conversion action ID (ctId in its address), or customers/<id>/conversionActions/<id>")
@@ -1070,6 +1081,7 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	enumFlag(cmd, "event-source", tiktokEventSources)
 	enumFlag(cmd, "event-type", newEnum(openAiEventTypes))
 	enumFlag(cmd, "scope", openAiScopes)
+	enumFlag(cmd, "google-api", googleAPIs)
 	enumFlag(cmd, "client-id-source", newEnum([]string{"click", "c1", "c2", "c3", "c4"}))
 	enumFlag(cmd, "user-id-source", newEnum([]string{"none", "customer"}))
 	enumFlag(cmd, "ad-user-data", destinationConsent)

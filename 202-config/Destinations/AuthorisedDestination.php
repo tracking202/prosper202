@@ -13,8 +13,13 @@ interface AuthorisedDestination
     /** The credential key the grant is stored under. */
     public const GRANT = 'refresh_token';
 
-    /** @param array<string, mixed> $credentials */
-    public function authorised(array $credentials): bool;
+    /**
+     * Whether the credentials hold a grant that allows what these settings send.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $credentials
+     */
+    public function authorised(array $settings, array $credentials): bool;
 
     /**
      * The credentials to store when new ones are typed in: $given, plus the

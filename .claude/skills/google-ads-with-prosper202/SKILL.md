@@ -180,6 +180,9 @@ there is nothing to join and no Google quota is spent.
 - Where Prosper202 sends conversions to Google: `destination_list` and
   `destination_deliveries` (local `p202 mcp` only, loaded through
   `get_more_tools`) give each delivery's status and why one was withheld.
+  Through Google's Data Manager API (`settings.google_api` `data_manager`)
+  `sent` means Google took it; one it decides within a day not to count
+  becomes `failed`, and a sale refunded in full stays one conversion worth 0.
   Setup › Offline Conversions' export summary says which conversions were
   left out of a CSV and why.
 

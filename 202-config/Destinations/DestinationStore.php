@@ -85,6 +85,10 @@ final class DestinationStore
     {
         $adapter = $this->type($type);
         $name = self::name($name);
+        if ($adapter instanceof GoogleAdsDestination && !array_key_exists(GoogleDataManager::SETTING, $settings)) {
+            // A developer token says the project is one of the older ones the Google Ads API may still take uploads from.
+            $settings[GoogleDataManager::SETTING] = ($credentials['developer_token'] ?? '') === '' ? GoogleDataManager::DATA_MANAGER : GoogleDataManager::GOOGLE_ADS;
+        }
         [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $credentials);
         $id = $this->atomically(function () use ($userId, $type, $name, $settings, $credentials, $now): int {
             $count = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . TableRegistry::DESTINATIONS . '` WHERE user_id = ? AND deleted_at IS NULL FOR UPDATE');
@@ -172,6 +176,10 @@ final class DestinationStore
                     $settings += $held;
                 }
                 $adapter = $this->type((string) $row['type']);
+                if ($adapter instanceof GoogleAdsDestination && isset($held[GoogleDataManager::SETTING]) && !array_key_exists(GoogleDataManager::SETTING, $settings)) {
+                    // Which API it sends through changes only when asked: the other one needs its own permission.
+                    $settings[GoogleDataManager::SETTING] = $held[GoogleDataManager::SETTING];
+                }
                 // The key is read (and minted, as writeCredentials() would) outside the forgiving decode, so a
                 // lock error on that read reaches transaction() instead of being taken for unreadable ones.
                 $stored = $given !== null && (string) $row['credentials'] !== ''
@@ -213,6 +221,7 @@ final class DestinationStore
             if ($this->conn->executeUpdate($stmt) !== 1) {
                 return false;
             }
+            DestinationVerdicts::forget($this->conn, $userId, $destinationId);
             $cancel = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
                 . "` SET status = 'cancelled', last_error = 'the destination was deleted before this was sent' WHERE destination_id = ? AND user_id = ? AND status = 'pending'");
             $this->conn->bind($cancel, 'ii', [$destinationId, $userId]);
@@ -225,11 +234,14 @@ final class DestinationStore
     /**
      * Store the grant the platform's consent screen gave (AuthorisedDestination),
      * beside the typed credentials, and make the destination's waiting
-     * conversions due now. False when the account has no such destination.
+     * conversions due now. $about is what the platform said of the grant,
+     * kept with it. False when the account has no such destination.
+     *
+     * @param array<string, string> $about
      */
-    public function authorise(int $userId, int $destinationId, #[\SensitiveParameter] string $grant, int $now): bool
+    public function authorise(int $userId, int $destinationId, #[\SensitiveParameter] string $grant, int $now, array $about = []): bool
     {
-        return $this->conn->transaction(function () use ($userId, $destinationId, $grant, $now): bool {
+        return $this->conn->transaction(function () use ($userId, $destinationId, $grant, $now, $about): bool {
             $lock = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . ' FROM `' . TableRegistry::DESTINATIONS . '` WHERE destination_id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE');
             $this->conn->bind($lock, 'ii', [$destinationId, $userId]);
             $row = $this->conn->fetchOne($lock);
@@ -238,7 +250,7 @@ final class DestinationStore
             }
             $sealed = (string) $row['credentials'];
             $credentials = $sealed === '' ? [] : self::decode(self::open($sealed, $this->key(false), $destinationId, $userId));
-            $credentials[AuthorisedDestination::GRANT] = $grant;
+            $credentials = $about + [AuthorisedDestination::GRANT => $grant] + $credentials;
             $this->writeCredentials($userId, $destinationId, $credentials);
             $touch = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATIONS . '` SET updated_at = ? WHERE destination_id = ? AND user_id = ?');
             $this->conn->bind($touch, 'iii', [$now, $destinationId, $userId]);
@@ -490,7 +502,13 @@ final class DestinationStore
             }
         }
 
-        if (!$adapter->authorised($credentials)) {
+        try {
+            $settings = self::decode((string) $row['settings']);
+        } catch (\JsonException | \RuntimeException) {
+            // Unreadable settings are shown as such by shape().
+            $settings = [];
+        }
+        if (!$adapter->authorised($settings, $credentials)) {
             return 'needs_authorisation';
         }
 

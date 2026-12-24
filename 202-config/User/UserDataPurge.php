@@ -175,6 +175,7 @@ final class UserDataPurge
         'DELETE FROM 202_notification_pending WHERE user_id = ?',
         self::ACK_COUNTER_PURGE,
         'DELETE FROM 202_notification_correction_urls WHERE user_id = ?',
+        'DELETE FROM 202_destination_verdicts WHERE user_id = ?',
         'DELETE FROM 202_destination_deliveries WHERE user_id = ?',
         'DELETE FROM 202_destinations WHERE user_id = ?',
         'DELETE FROM 202_google_ads_geo_receipts WHERE user_id = ?',

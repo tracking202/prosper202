@@ -1130,9 +1130,11 @@ p202 destination create --name S --measurement-id G-XXXX --api-secret-file FILE|
                        [--param name=field]... [--campaign-id N]... | [--all-campaigns] [--send-user-data]
                        [--ad-user-data granted|denied|unset] [--ad-personalization granted|denied|unset] [--json]
 p202 destination create --type google_ads --name S --customer-id 123-456-7890 --conversion-action ID
-                       --credentials-file FILE|- [--login-customer-id N] [--campaign-conversion-action N=ID]...
+                       --credentials-file FILE|- [--google-api data_manager|google_ads] [--login-customer-id N] [--campaign-conversion-action N=ID]...
                        [--send-user-data] [--ad-user-data ...] [--ad-personalization ...] [--json]
-                       # credentials JSON: developer_token, oauth_client_id, oauth_client_secret; status needs_authorisation
+                       # credentials JSON: oauth_client_id, oauth_client_secret (developer_token optional); status needs_authorisation
+                       # --google-api: data_manager (default without a developer_token) or google_ads, which Google closed to projects that sent
+                       # no conversions between 2025-12-17 and 2026-06-15. After `update --google-api data_manager`, `connect` again
                        # a flag of the other type (e.g. --credentials-file without --type google_ads) is a validation error, never ignored
                        # update: --campaign-conversion-action merges with the stored map; N= removes campaign N's
 p202 destination create --type openai_ads --name S --pixel-id ID --conversions-api-key-file FILE|-   # ChatGPT Ads Conversions API
@@ -1178,8 +1180,10 @@ answered. With `--period` the window moves, so a later apply can answer 409; `--
 `details.reason` `unconfirmed` means the changes may have been made: preview again before applying. Servers with it list
 `features.google_ads_geo_bids`.
 `destination create --type google_ads` needs only `--name` and `--credentials-file`; the IDs are optional. A click under 6 hours
-old also waits; one with no gclid/wbraid/gbraid and no hashed data is `withheld`. While conversions wait on
-something only a person can fix (a developer token Google has not approved, lost access, a wrong customer ID or
+old also waits; one with no gclid/wbraid/gbraid and no hashed data is `withheld`. Through the Data Manager API
+(`settings.google_api` `data_manager`) `sent` means Google took it: Google decides within a day, and one it does not count
+becomes `failed` with its reason. There a sale refunded in full goes to 0 and still counts as one conversion. While conversions wait on
+something only a person can fix (a Google API their project cannot use, lost access, a wrong customer ID or
 conversion action), `destination get` shows `waiting` (`reason`, `status_code`, `until`); report the `reason`,
 and after the fix `destination update` (same settings or credentials) makes them due at once.
 

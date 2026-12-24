@@ -139,12 +139,9 @@ final class GoogleAdsApi
     {
         $secrets = [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[AuthorisedDestination::GRANT] ?? null, $token];
         $failed = static fn (string $why, int $status = 0, bool $sent = true): array => ['json' => new \stdClass(), 'error' => GoogleAdsOAuth::redact($why, $secrets), 'status' => $status, 'sent' => $sent];
-        $headers = ['Authorization: Bearer ' . $token, 'developer-token: ' . (string) ($credentials['developer_token'] ?? ''), 'User-Agent: Prosper202-Destinations/1'];
+        $headers = GoogleAdsDestination::headers($credentials, $token, $loginCustomerId);
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
-        }
-        if ($loginCustomerId !== null) {
-            $headers[] = 'login-customer-id: ' . $loginCustomerId;
         }
         $this->sender ??= new WebhookSender();
         $sent = $this->sender->read(
