@@ -122,6 +122,9 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' second of the visit being written: whichever they are, they are the rows that visit rewrites.'],
         '202-config/Click/LatestVisit.php::refresh' => [1, 'MAX(click_time) over every visit\'s row: the latest'
             . ' visit\'s time is what it records.'],
+        '202-config/Update/CpcUpdate.php::throughTime' => [1, 'MAX(click_time) over the rows the update\'s own scope'
+            . ' chooses the click by: its first visit\'s, or, where it has no latest-visit record yet, each of its'
+            . ' rows in the range, the latest of which the check counted up to.'],
         '202-config/Report/RollupDirty.php::summedHours' => [1, 'DISTINCT over every visit\'s row of the clicks an'
             . ' id list built at runtime names: each visit\'s hour is marked.'],
         '202-config/Report/RollupDirty.php::clickCost' => [1, 'DISTINCT over every visit\'s row (an INSERT … SELECT):'
@@ -144,7 +147,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     ];
 
     /** How many reads ANY_VISIT holds. Lower it when one goes. */
-    private const CEILING = 17;
+    private const CEILING = 18;
 
     /**
      * A table reference: after FROM, a JOIN or a comma; its name, and its
