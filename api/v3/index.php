@@ -733,6 +733,25 @@ try {
             // The postback token rides in the URLs only for a key that may write conversions.
             $r->get('/conversions/postback-code', fn() => $crud($code)->postbackCode($queryParams, null, $auth->hasScope('conversions:write')));
         }, [$setupSection]);
+        // "Is my tracking working?": what the account's records say, and a test
+        // click, postback and conversion through this install's own endpoints.
+        // The read shows clicks and conversions, so it needs read scope on both;
+        // the kinds of record a check writes are writtenAreas()'. Not stageable, and
+        // no preview: a check changes no setup and no report.
+        $router->group('/setup', function (Router $r) use ($crud, $queryParams, $payload, $auth, $stateStore, $actorUserId) {
+            $cls = \Api\V3\Controllers\TrackingCheckController::class;
+            $r->get('/tracking-check', function () use ($crud, $cls, $auth, $queryParams): array {
+                $auth->requireScope('clicks:read');
+                $auth->requireScope('conversions:read');
+
+                return $crud($cls)->show($queryParams);
+            });
+            $r->post('/tracking-check', fn() => $crud($cls)->run(
+                $payload,
+                new \Api\V3\Support\TrackingCheckLimit($stateStore(), $actorUserId),
+                $queryParams
+            ));
+        }, [$setupSection]);
         // Postback authentication: what Account › API Integrations asks for,
         // as the page does. The read too needs conversions:write: it hands out
         // the token and the signing secret, which record and reverse conversions
@@ -2231,7 +2250,7 @@ try {
                 'ppc_accounts'  => '/ppc-accounts',
                 'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
-                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /conversions/postbacks[/{id}[/readiness|/rotate]|/apply-mode], /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
+                'setup'         => '/setup/tracking-check, /landing-pages/{id}/code, /conversions/postback-code, /conversions/postbacks[/{id}[/readiness|/rotate]|/apply-mode], /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'campaign_overview' => '/campaigns/overview',
@@ -3253,6 +3272,9 @@ function scopeAreaForPath(string $path): ?string
  */
 function writtenAreas(string $method, string $path, array $body): array
 {
+    if ($method === 'POST' && $path === '/setup/tracking-check') {
+        return \Api\V3\Controllers\TrackingCheckController::WRITTEN_AREAS;
+    }
     if ($method === 'POST' && $path === '/campaigns/setup') {
         return \Api\V3\Controllers\CampaignsController::setupAreas($body);
     }

@@ -448,6 +448,14 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. A verdict of follows_demand or moves_with_sales means spend rises with sales and its return may be demand: no budget goes to it. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
 		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 
+	// "Is my tracking working?" (Help): what the records say, and a test click and conversion through the
+	// install's own endpoints. The setup area is not one an AI connection's key reaches; a check is not stageable.
+	{Name: "tracking_health", Command: []string{"setup", "health"}, Title: "Is my tracking working?", Kind: mcpRead, NotHosted: true,
+		Note:  "One status and a check each for the latest click, postback, conversion, the cron job, the postback queue, the tracking domain and the last tracking check.",
+		Words: []string{"is my tracking working", "are clicks being recorded", "why are there no conversions", "is the cron job running"}},
+	{Name: "tracking_check", Command: []string{"setup", "check"}, Title: "Run a test click and postback", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Note:  "The records belong to a test account no report reads; nothing is sent to an ad platform. The answer names the step that broke.",
+		Words: []string{"send a test conversion", "test my postback", "test click and conversion", "verify my tracking"}},
 	// What Prosper202 learned (My Account › What Prosper202 Learned): values learned from the account's own
 	// data that replaced an expert default only where they did better on its past results. The learning
 	// area is not one an AI connection's key reaches, and the writes are not stageable.

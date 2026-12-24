@@ -85,6 +85,12 @@ final class PostbackAuthStore
     {
     }
 
+    /** Whose credentials a request for $userId is held to: a tracking check's test account answers for its operator. */
+    public function credentialAccount(int $userId): int
+    {
+        return \Prosper202\Setup\TestAccount::credentialOwner($this->conn, $userId);
+    }
+
     /**
      * The account's mode, read without opening any credential: what deciding
      * a request that presents none needs, so an unreadable credential never
@@ -158,6 +164,44 @@ final class PostbackAuthStore
         }
 
         return $this->conn->transaction(fn (): PostbackAuthSettings => $this->ensureLocked($userId, $now, $this->lockRow($userId, $now)));
+    }
+
+    /**
+     * The settings a request for the account presents, for a caller that
+     * hands no credential out (a tracking check): with the one the mode asks
+     * for, made when the account never had any. Unlike ensureCredentials(),
+     * one that is stored and cannot be read is left as it is, and throws:
+     * the networks still hold it, and it works again once its key is back.
+     *
+     * @throws UnreadableCredential
+     */
+    public function presentable(int $userId, int $now): PostbackAuthSettings
+    {
+        $required = $this->requirement($userId, $now);
+        $needed = match ($required->mode) {
+            PostbackAuthMode::OFF => null,
+            PostbackAuthMode::TOKEN => PostbackCredential::TOKEN,
+            PostbackAuthMode::SIGNED => PostbackCredential::SIGNING_SECRET,
+        };
+        if ($needed === null) {
+            return $required;
+        }
+
+        return $this->conn->transaction(function () use ($userId, $now, $needed): PostbackAuthSettings {
+            $row = $this->lockRow($userId, $now);
+            [$current, , $previous] = self::COLUMN[$needed->value];
+            $row[$previous] = null; // only the current one is presented
+            if (($row[$current] ?? null) === null) {
+                $this->writeCredential($userId, $needed, self::generate($needed), null, null, $now, $now);
+                $row = $this->row($userId, true) ?? throw new \RuntimeException(
+                    'The postback settings of account ' . $userId . ' were written but cannot be read back'
+                );
+            } elseif (self::tryOpen($row[$current], $this->loadKey(), $userId, $needed) === null) {
+                throw new UnreadableCredential($needed);
+            }
+
+            return $this->fromRow($userId, $row, [$needed], $now);
+        });
     }
 
     /**

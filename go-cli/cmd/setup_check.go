@@ -1,0 +1,156 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"p202/internal/api"
+
+	"github.com/spf13/cobra"
+)
+
+// "Is my tracking working?" (/setup/tracking-check on the server, Help's
+// panel of the same name): health reads what the account's records say,
+// check records a test click and conversion through the install's own
+// endpoints and reads them back.
+
+const trackingCheckEndpoint = "setup/tracking-check"
+
+var setupCmd = &cobra.Command{
+	Use:   "setup",
+	Short: "Is tracking working on this install",
+	Long: "  p202 setup health    the latest click, postback and conversion, the cron job, the postback\n" +
+		"                       queue and the tracking domain, in one answer; nothing is sent\n" +
+		"  p202 setup check     records a test click and conversion and reads both back",
+}
+
+type trackingCheckStep struct {
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+func hintTrackingCheckError(c *api.Client, err error) error {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		switch {
+		case apiErr.Status == 404 && !c.SupportsCapability("features", "tracking_check") && c.CapabilitiesError() == nil:
+			return withHint(err, "This server has no tracking check (capabilities features.tracking_check): upgrade Prosper202, or follow one tracker's link with `p202 conversion simulate`.")
+		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "one at a time"):
+			return withHint(err, "Nothing was recorded. Wait a minute, then run `p202 setup check` again; `p202 setup health` shows the last check now.")
+		case apiErr.Status == 429 && apiErr.RetryAfter > 0:
+			return withHint(err, "Nothing was recorded. Wait %d seconds, then run `p202 setup check` again; `p202 setup health` shows the last check now.", apiErr.RetryAfter)
+		case apiErr.Status == 403 && strings.Contains(apiErr.Message, "scope"):
+			return withHint(err, "`p202 setup check` makes a category, a campaign, a tracker, a click and a conversion under a test account, so its key needs setup, aff-networks, campaigns, trackers, clicks and conversions with :write. `p202 setup health` needs setup:read, clicks:read and conversions:read.")
+		}
+	}
+	return setupRequestError(c, err, "Help > Is my tracking working?")
+}
+
+// printTrackingSteps prints one line per step or check, worst named first by the caller's order.
+func printTrackingSteps(steps []trackingCheckStep) {
+	for _, s := range steps {
+		fmt.Printf("%-9s %-15s %s\n", s.Status, s.ID, s.Message)
+	}
+}
+
+func trackingAnswerError(err error) error {
+	return &CLIError{Category: "server", ExitCode: ExitServer,
+		Message: fmt.Sprintf("the server's answer is not a tracking check (%v)", err),
+		Hint:    "Check the server with `p202 system health`; rerun with --json to see what it sent."}
+}
+
+var setupHealthCmd = &cobra.Command{
+	Use:   "health",
+	Short: "Is my tracking working: latest click, postback, cron, domain",
+	Long: "Reads what this account's records say about its tracking. Nothing is requested or written.\n" +
+		"`status` is working, attention (something is late or refused), broken (the last\n" +
+		"`p202 setup check` failed) or not_checked (nothing has shown yet that conversions are\n" +
+		"recorded). Each check is ok, waiting, warning or failed.",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Get(trackingCheckEndpoint, nil)
+		if err != nil {
+			return hintTrackingCheckError(c, err)
+		}
+		if setupMachineOutput() || quietOutput {
+			return render(data)
+		}
+		var health struct {
+			Data struct {
+				Status  string              `json:"status"`
+				Summary string              `json:"summary"`
+				Checks  []trackingCheckStep `json:"checks"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(data, &health); err != nil || health.Data.Status == "" {
+			return trackingAnswerError(err)
+		}
+		fmt.Printf("%s: %s\n", health.Data.Status, health.Data.Summary)
+		printTrackingSteps(health.Data.Checks)
+		return nil
+	},
+}
+
+var setupTrackingCheckCmd = &cobra.Command{
+	Use:   "check",
+	Short: "Run a test click and postback and read them back",
+	Long: "The server clicks a test tracking link on its own tracking domain, reads the SubID from the\n" +
+		"redirect, fires its postback URL with that SubID and your postback credentials, and looks for\n" +
+		"the click and the conversion in the database. Each step says passed, failed or skipped.\n\n" +
+		"The records belong to a test account that no report, export or destination reads. Nothing is\n" +
+		"sent to an ad platform, a webhook or a network, and the test offer is never opened.\n" +
+		"The command exits 0 whatever was found: read `status` and `failed_step` under --json.\n" +
+		"An account may run 6 checks a minute, and an install runs one at a time. To follow one of\n" +
+		"your own trackers instead, with a conversion your reports do count, use\n" +
+		"`p202 conversion simulate`.",
+	Example: "  p202 setup check\n" +
+		"  p202 setup check --json",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if api.StagedMode() {
+			return validationError("--staged cannot apply to `setup check`: its click and conversion are recorded at once").
+				WithHint("Run it without --staged.")
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Post(trackingCheckEndpoint, map[string]interface{}{})
+		if err != nil {
+			return hintTrackingCheckError(c, err)
+		}
+		if setupMachineOutput() || quietOutput {
+			return render(data)
+		}
+		var check struct {
+			Data struct {
+				Status        string              `json:"status"`
+				Steps         []trackingCheckStep `json:"steps"`
+				Domain        string              `json:"domain"`
+				DomainProblem *string             `json:"domain_problem"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(data, &check); err != nil || check.Data.Status == "" {
+			return trackingAnswerError(err)
+		}
+		fmt.Printf("Tracking check: %s\n", check.Data.Status)
+		printTrackingSteps(check.Data.Steps)
+		if check.Data.DomainProblem != nil {
+			fmt.Printf("This server could not reach its own tracking domain %s, so it checked itself directly: %s\n",
+				check.Data.Domain, *check.Data.DomainProblem)
+		}
+		return nil
+	},
+}
+
+func init() {
+	setupCmd.AddCommand(setupHealthCmd, setupTrackingCheckCmd)
+	rootCmd.AddCommand(setupCmd)
+}

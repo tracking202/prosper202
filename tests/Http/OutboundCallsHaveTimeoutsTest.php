@@ -24,6 +24,7 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
 {
     /** @var array<string, string> path => where the options holding both limits are built */
     private const OPTIONS_BUILT_ELSEWHERE = [
+        '202-config/Setup/TrackingCheck/InstallRequests.php' => "get(): CONNECT_TIMEOUT and TIMEOUT; byDomain(): PostbackSender::curlOptions()'s",
         '202-config/Attribution/WebhookSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Notifications/PostbackSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/GeoIp/GuardedCurlTransport.php' =>
@@ -76,6 +77,7 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
             'api/v3/Support/RemoteApiClient.php',
             '202-config/DataEngine/SelfCall.php',
             '202-config/Http/VendorFetch.php',
+            '202-config/Setup/TrackingCheck/InstallRequests.php',
         ];
         foreach ($builders as $path) {
             self::assertMatchesRegularExpression('/CURLOPT_CONNECTTIMEOUT\s*=>/', $sources[$path], $path);
@@ -83,7 +85,7 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
         }
         $throughPostbackSender = [
             '202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php',
-            '202-config/Setup/PreflightProbe.php',
+            '202-config/Setup/PreflightProbe.php', '202-config/Setup/TrackingCheck/InstallRequests.php',
         ];
         foreach ($throughPostbackSender as $path) {
             self::assertStringContainsString('PostbackSender::curlOptions(', $sources[$path], $path);

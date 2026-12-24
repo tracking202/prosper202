@@ -62,6 +62,7 @@ final class PostbackAuthGate
         if ($userId <= 0) {
             return new PostbackAuthRefusal('no_account', 'The request names no account this install can authenticate it for.');
         }
+        $userId = $this->store->credentialAccount($userId);
         $named = $this->named($userId, $queryString, $now, $read);
         if ($named instanceof PostbackAuthRefusal) {
             return $named;
@@ -107,6 +108,7 @@ final class PostbackAuthGate
      */
     public function seen(int $userId, string $endpoint, string $queryString, int $now, array $read = []): array
     {
+        $userId = $this->store->credentialAccount($userId);
         $named = $this->named($userId, $queryString, $now, $read);
         if ($named instanceof PostbackAuthRefusal) {
             return ['auth' => 'invalid', 'postback' => $named->postbackId ?? 0];

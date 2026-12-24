@@ -175,6 +175,10 @@ class CapabilitiesController
                     // variables and an account's pixels under
                     // /ppc-networks/{id}/variables and /ppc-accounts/{id}/pixels.
                     'setup_section' => true,
+                    // GET and POST /setup/tracking-check: whether tracking
+                    // works, and a test click and conversion that show it.
+                    // Not stageable.
+                    'tracking_check' => true,
                     // POST /trackers/check-links: Setup › Check Links, links
                     // checked as an ad platform is handed them and held to
                     // the caller's trackers. Reads only (trackers:read).

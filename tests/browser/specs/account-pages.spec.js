@@ -600,6 +600,32 @@ module.exports = {
     },
 
     {
+      name: 'Help answers whether tracking works, and runs a test that stays out of the reports',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const count = (table, owner) => db.value('SELECT COUNT(*) FROM ' + table + ' WHERE user_id=' + owner);
+        const mine = [count('202_clicks', ctx.state.owner), count('202_conversion_logs', ctx.state.owner)].join();
+        const testAccount = 8000000 + Number(ctx.state.owner);
+        const before = Number(count('202_conversion_logs', testAccount));
+        await app.goto('/202-account/help.php');
+        expect.ok(await ui.page.isVisible('#tracking h2'), 'the panel is the first thing on Help');
+        expect.notOk(await ui.page.isVisible('#tracking .list-group'), 'what was checked is folded away');
+        await ui.page.click('#tracking summary');
+        expect.eq(await ui.page.locator('#tracking details li').count(), 7, 'one line for each thing checked');
+        await checks.baseline(ctx);
+        await ui.page.click('#tracking button[type="submit"]');
+        await ui.page.waitForSelector('#tracking-check-result li', { timeout: 30000 });
+        const said = await ui.page.innerText('#tracking-check-result');
+        expect.ok(said.includes('Your tracking works'), 'the answer says it works', said);
+        expect.eq(await ui.page.locator('#tracking-check-result .p202-pill--good').count(), 4, 'every step passed');
+        expect.eq(Number(count('202_conversion_logs', testAccount)), before + 1, 'the conversion is in the ledger, under the test account');
+        expect.eq([count('202_clicks', ctx.state.owner), count('202_conversion_logs', ctx.state.owner)].join(), mine, 'and none of it is the account\'s');
+        await app.goto('/202-account/help.php');
+        expect.ok((await ui.page.innerText('#tracking')).length > 0 && await ui.page.isVisible('#tracking .alert, #tracking [role="status"], #tracking [class*="flash"]'), 'the page says so afterwards');
+      },
+    },
+
+    {
       name: 'The primary action is reachable from the keyboard',
       async run(ctx) {
         const { app, ui, expect } = ctx;

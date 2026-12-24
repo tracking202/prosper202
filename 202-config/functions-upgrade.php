@@ -6310,6 +6310,8 @@ class UPGRADE
                 // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
                 \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // What each account's tracking checks found.
+                \Prosper202\Database\Tables\MiscTables::setupChecks(),
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),

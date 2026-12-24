@@ -976,6 +976,13 @@ hint names the new `tracker_id`: run `tracker get-url` for it, never
 | `--leave-behind-page-url` | optional | string (`update --leave-behind-page-url ""` clears it) |
 | `--landing-page-type` | optional | integer: 0 simple, 1 advanced (with `--aff-campaign-id 0`) |
 
+Is my tracking working? (Help):
+
+```
+p202 setup health [--json]   # data.status working|attention|broken|not_checked, data.checks[]
+p202 setup check [--json]    # test click + postback, read back: data.status passed|failed, data.failed_step; one at a time per install (409: nothing recorded, ask again), 6/min per account (429)
+```
+
 Landing page code (Setup > Get LP Code):
 
 ```
@@ -1897,6 +1904,8 @@ Rules:
 | conversion undo-upload | Yes | A batch already undone removes nothing more (`removed: 0`); after a failure part way, it deletes what is left |
 | --dry-run on the Update commands | Yes | None (the endpoint's own `?dry_run=1`) |
 | landing-page code, conversion postback-url / pixel | Yes | None (reads) |
+| setup health | Yes | None (read) |
+| setup check | Yes | Each run records another test click and conversion, which no report reads |
 | landing-page check | Yes | The answer kept beside the page is replaced by the newer one |
 | ppc-network variable create / ppc-account pixel create | With `--idempotency-key` | Without a key, adds another each call |
 | ppc-network variable / ppc-account pixel update, delete | Yes | Same state; a second delete is a 404 |

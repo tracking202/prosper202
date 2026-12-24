@@ -247,6 +247,9 @@ final class TableRegistry
     // Forecast tables
     public const string FORECAST_EVENTS = '202_forecast_events';
 
+    // Tracking checks (Prosper202\Setup\TrackingCheck): what each account's own test click and postback found
+    public const string SETUP_CHECKS = '202_setup_checks';
+
     // Review plans: saved checks of chosen reports, run on a schedule
     public const string REVIEW_PLANS = '202_review_plans';
     public const string REVIEW_PLAN_CHECKS = '202_review_plan_checks';

@@ -56,6 +56,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
+        '202-config/Setup/TrackingCheck/InstallRequests.php' => [
+            1,
+            "the tracking check's requests to this install: the stored tracking domain, WebhookGuard::checkPostback()"
+            . " and PostbackSender's options (" . self::ROUTED . '), or else ' . "SelfCall's pin to this listener;"
+            . ' no redirects, body capped',
+            self::GUARDED,
+        ],
         '202-config/Setup/PreflightProbe.php' => [
             1,
             "the install's own address, asked for a file just written here (the server check):"
@@ -259,7 +266,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(6, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+        self::assertSame(7, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests,'
             . ' PreflightProbe, GuardedCurlTransport, RemoteApiClient');
     }
 

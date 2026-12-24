@@ -24226,6 +24226,108 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /setup/tracking-check:
+    get:
+      tags: [Setup]
+      summary: Whether tracking works, from the account's own records
+      description: |
+        Help's "Is my tracking working?". One read of the account's latest
+        click, postback or pixel, and conversion (30 days back), the cron job,
+        the conversions waiting to be sent to traffic sources, the tracking
+        domain, and the last tracking check. Nothing is requested or written.
+
+        `status` is `broken` when the last check failed, `attention` when
+        something is late, refused or needs a change, `working` when a check
+        passed or both a click and a conversion arrived, and `not_checked`
+        otherwise. A check counts for 30 days and for the tracking domain it
+        was run on; after that its entry in `checks` is `waiting`.
+
+        Takes no parameters. Needs `access_to_setup_section` and
+        `setup:read`, `clicks:read` and `conversions:read`.
+      operationId: getTrackingHealth
+      responses:
+        "200":
+          description: What the records say
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TrackingHealth"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Setup]
+      summary: Record a test click and conversion and read them back
+      description: |
+        Prosper202 clicks a test tracking link on the account's tracking
+        domain, reads the SubID from the redirect, calls its own postback URL
+        with that SubID and the account's postback credentials, then looks for
+        the click and the conversion in the database. A check that fails is an
+        answer (200, `status: failed`, `failed_step`), not a failed request.
+
+        The records belong to a reserved test account, so no report, export,
+        attribution model, destination or webhook has them, and nothing is
+        sent to an ad platform or a network. The test offer is under
+        `.invalid` and is never opened. When the tracking domain is not set,
+        is a private address or does not answer this server, the server asks
+        itself directly: `reached_by` is then `this_server` and
+        `domain_problem` says why.
+
+        `evidence` is this install's own unsigned statement of what it wrote.
+
+        Send an empty object. Not stageable and no dry run. Needs
+        `access_to_setup_section` and `setup:write`, and `aff-networks:write`,
+        `campaigns:write`, `trackers:write`, `clicks:write` and
+        `conversions:write` for the kinds of record it makes; the AI agent
+        limits are asked for each. An account may run 6 checks a minute, and
+        an install runs one at a time.
+
+        A check changes no setup. It uses the postback token or signing secret
+        the account has, and makes one only when the account never had any. One
+        that is stored and cannot be read fails the `postback` step and is left
+        as it is.
+      operationId: runTrackingCheck
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: What the check found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TrackingCheck"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Another tracking check is running on this install, so nothing was recorded (ask again in a minute); or this account's id is above those with a test account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: The account has run its 6 checks for this minute; nothing was recorded. `Retry-After` says when to ask again.
+          headers:
+            Retry-After:
+              description: Seconds until another check may run
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /landing-pages/{id}/check:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -28873,6 +28975,74 @@ components:
             traffic_source_account:
               type: string
               nullable: true
+    TrackingHealth:
+      type: object
+      properties:
+        status: {type: string, enum: [broken, attention, working, not_checked]}
+        summary: {type: string, description: "One sentence: the first problem, or that tracking works."}
+        checked_at: {type: integer, description: "When this was read (unix seconds)."}
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, enum: [click, postback, conversion, cron, queue, domain, test]}
+              status: {type: string, enum: [ok, waiting, warning, failed]}
+              message: {type: string}
+              at: {type: integer, nullable: true, description: "When the record behind it is from (unix seconds)."}
+              click_id: {type: integer, nullable: true, description: "On click."}
+              endpoint: {type: string, nullable: true, description: "On postback: the URL that was called."}
+              outcome: {type: string, nullable: true, description: "On postback: the inbound log's outcome."}
+              conversion_id: {type: integer, nullable: true, description: "On conversion."}
+              overdue: {type: integer, description: "On queue: postbacks to traffic sources past due."}
+              domain: {type: string, nullable: true, description: "On domain."}
+              base_url: {type: string, description: "On domain: what tracking links start with."}
+              https: {type: boolean, description: "On domain."}
+        last_check:
+          allOf:
+            - $ref: "#/components/schemas/TrackingCheck"
+          nullable: true
+
+    TrackingCheck:
+      type: object
+      properties:
+        check_id: {type: integer}
+        status: {type: string, enum: [passed, failed]}
+        failed_step: {type: string, nullable: true, enum: [click, click_recorded, postback, conversion, null]}
+        started_at: {type: integer}
+        finished_at: {type: integer}
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, enum: [click, click_recorded, postback, conversion]}
+              status: {type: string, enum: [passed, failed, skipped]}
+              message: {type: string}
+        domain: {type: string, description: "The account's tracking domain; empty when none is saved."}
+        reached_by: {type: string, enum: [tracking_domain, this_server]}
+        domain_problem: {type: string, nullable: true, description: "Why this server could not use its tracking domain."}
+        evidence:
+          type: object
+          properties:
+            format: {type: string, enum: [p202-tracking-check/1]}
+            signed: {type: boolean, enum: [false]}
+            test_data: {type: boolean, enum: [true]}
+            install_id: {type: string}
+            version: {type: string}
+            user_id: {type: integer}
+            test_account_id: {type: integer, description: "The reserved account the records belong to."}
+            click_id: {type: integer, nullable: true}
+            transaction_id: {type: string}
+            postback_auth_mode: {type: string, nullable: true, enum: ["off", token, signed, null]}
+            postback_presented: {type: string, nullable: true}
+            postback_log_id: {type: integer, nullable: true}
+            conversion_id: {type: integer, nullable: true}
+            conversion_amount: {type: number, nullable: true}
+            conversion_currency: {type: string, nullable: true, description: "The currency the ledger recorded; null when the row has none."}
+            conversion_recorded_at: {type: integer, nullable: true}
+            cron_last_run_at: {type: integer, nullable: true}
+
     LandingPageCheck:
       type: object
       properties:
