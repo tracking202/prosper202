@@ -213,16 +213,22 @@ final class DestinationsController
 
     /**
      * Put failed or withheld conversions back in the queue with all their
-     * tries: the one `delivery_id` names, or every one of `status`.
+     * tries: the one `delivery_id` names, or every one of `status`. With
+     * `real_sale` the caller says the delivery held back because its click
+     * looks like a bot is a real sale (BotHold), and it is sent.
      *
      * @param array<string, mixed> $payload
      */
     public function resend(int $id, array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, ['delivery_id', 'status'], 'a resend');
+        PayloadKeys::refuseUnknown($payload, ['delivery_id', 'status', 'real_sale'], 'a resend');
         $hasDelivery = array_key_exists('delivery_id', $payload);
         if ($hasDelivery === array_key_exists('status', $payload)) {
             throw new ValidationException('Validation failed', ['body' => 'Send delivery_id (one delivery) or status (every delivery of it: ' . implode(' or ', DestinationQueue::RESENDABLE) . '), not both.']);
+        }
+        $realSale = $payload['real_sale'] ?? false;
+        if (!is_bool($realSale)) {
+            throw new ValidationException('Validation failed', ['real_sale' => 'Must be true or false.']);
         }
         $deliveryId = null;
         if ($hasDelivery) {
@@ -234,7 +240,8 @@ final class DestinationsController
             throw new ValidationException('Validation failed', ['status' => 'Must be one of: ' . implode(', ', DestinationQueue::RESENDABLE)]);
         }
         $queue = new DestinationQueue($this->conn, $this->store);
-        $result = $queue->resend($this->userId, $id, $deliveryId, $hasDelivery ? '' : (string) $payload['status'], time()) ?? throw self::notFound($id);
+        $result = $this->refusing(fn (): ?array => $queue->resend($this->userId, $id, $deliveryId, $hasDelivery ? '' : (string) $payload['status'], time(), $realSale))
+            ?? throw self::notFound($id);
         if ($hasDelivery && $result['queued'] === 0) {
             throw new ValidationException('Nothing to send again', ['delivery_id' => 'Delivery ' . $deliveryId . ' is not a failed or withheld conversion of destination ' . $id . '.']);
         }

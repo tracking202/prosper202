@@ -38,7 +38,13 @@ is alerted again.
 campaign whose cost today reaches the cap with no conversion today is alerted,
 at most once a day. Any conversion recorded today counts, an upload included.
 "Today" is your account's day in its time zone, and cost
-is every click's, filtered clicks included, since each was paid for.
+is every click's, filtered clicks included, since each was paid for. It is
+the campaign's cost in the reports: where the
+[spend ledger](../api/29-spend-ledger.md) has a click's ad and hour, what the
+platform billed instead of the CPC typed on the tracking link, and the CPC
+otherwise. Billed spend counts from the hourly run after it reaches the
+ledger; spend in hours no click carried its ad belongs to no campaign and is
+not counted.
 When today's clicks came from ChatGPT Ads (the `campaign_id` the ChatGPT Ads
 tracking template puts on each click, on a traffic source account linked to
 an [ad connection](../api/28-ad-connections.md)), the alert names those
@@ -155,7 +161,8 @@ campaign for spend with no conversions, Check Links for missing click IDs. Webho
 every place your saved settings switch on, the way a real one is sent, and
 the page then says what each did: Slack took it or why it did not, whether
 the server's mail system accepted the email (and what to do when it does not
-arrive), and whether a webhook was queued. Webhooks receive it as the event
+arrive), and whether a webhook was queued, or every webhook that takes the
+alerts is dead. Webhooks receive it as the event
 `alert.test`, on every webhook subscribed to any of the alerts or to every
 event. A test is not listed as an alert, and an account can send one every
 30 seconds.
@@ -172,5 +179,8 @@ the page without a link, and the settings card says so.
 
 If every channel tried for an alert fails (Slack answered an error, `mail()`
 refused it, the webhook could not be queued), the alert is tried again the
-next hour, at most three times per incident. Failures are written to the PHP
+next hour, at most three times per incident. When every webhook that takes the
+alert is dead, webhooks count as failed: the event is held for them, once
+however often the alert is tried, and is sent when one is
+[revived](../api/20-ltv.md) with what it missed. Failures are written to the PHP
 error log, and the alert's row in the app says which channel failed and why.

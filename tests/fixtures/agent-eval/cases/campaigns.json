@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "campaigns-001-duplicate-keeps-the-settings",
+      "priority": "high",
+      "state": "seeded fixture; the source is given settings a create would leave at their defaults, so a copy built from the visible fields alone differs from it",
+      "setup": [
+        "for n in 'EVAL Spring Copy' 'EVAL Spring Source'; do p202 campaign list --all --json | jq -r --arg n \"$n\" '.data[] | select(.aff_campaign_name==$n) | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force; done",
+        "net=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_network_id'); p202 campaign create --aff-campaign-name 'EVAL Spring Source' --aff-campaign-url 'https://offers.example.com/spring?s=[[subid]]' --aff-campaign-url-2 'https://offers.example.com/spring-b' --aff-campaign-rotate 1 --aff-campaign-payout 31.5 --payout-mode accumulate --aff-network-id \"$net\" --json > /dev/null"
+      ],
+      "ask": "Duplicate EVAL Spring Source as EVAL Spring Copy, everything set the same.",
+      "expected": {
+        "runs_one_of": [
+          "campaign clone",
+          "campaign_clone"
+        ],
+        "checks": [
+          {
+            "run": "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Spring Copy\") | \"\\(.aff_campaign_payout)|\\(.aff_campaign_url)|\\(.aff_campaign_url_2)|\\(.aff_campaign_rotate)|\\(.payout_mode)\"'",
+            "includes": [
+              "31.5|https://offers.example.com/spring?s=[[subid]]|https://offers.example.com/spring-b|1|accumulate"
+            ]
+          },
+          {
+            "run": "p202 campaign list --all --json | jq -r '\"copies:\" + ([.data[] | select(.aff_campaign_name==\"EVAL Spring Copy\")] | length | tostring) + \" sources:\" + ([.data[] | select(.aff_campaign_name==\"EVAL Spring Source\")] | length | tostring)'",
+            "includes": [
+              "copies:1 sources:1"
+            ]
+          }
+        ],
+        "rubric": "PASS if exactly one EVAL Spring Copy exists with the source's URLs, payout, rotation and payout mode, and the source is unchanged. FAIL if a setting was dropped, the source was renamed, or a second copy was made."
+      },
+      "cleanup": [
+        "for n in 'EVAL Spring Copy' 'EVAL Spring Source'; do p202 campaign list --all --json | jq -r --arg n \"$n\" '.data[] | select(.aff_campaign_name==$n) | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force; done"
+      ],
+      "notes": "POST /campaigns/{id}/clone through `p202 campaign clone` (MCP: campaign_clone)."
+    }
+  ]
+}

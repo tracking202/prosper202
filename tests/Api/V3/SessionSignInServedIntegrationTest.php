@@ -125,7 +125,7 @@ final class SessionSignInServedIntegrationTest extends TestCase
         self::row('202_users_pref', ['user_id' => self::USER]);
         // Campaign manager: Setup, so the write below is one the role may make.
         self::row('202_user_role', ['user_id' => self::USER, 'role_id' => 3]);
-        // The licence was confirmed a minute ago; the sign-in gets no answer here and is within its grace period.
+        // The licence was confirmed a minute ago. The service is never asked (OfflineRun): the sign-in is within its grace period.
         self::q('INSERT INTO 202_licence_answers (key_sha256, valid_yes, valid_at)'
             . ' VALUES (SHA2(' . self::str(self::LICENCE_KEY) . ', 256), 1, UNIX_TIMESTAMP() - 60)');
         self::$key = bin2hex(random_bytes(32));
@@ -193,9 +193,8 @@ final class SessionSignInServedIntegrationTest extends TestCase
     /**
      * The pages' licence gate (AUTH::require_valid_api_key()) as it stands in a
      * browser whose key the licence service confirmed: the session remembers
-     * it. Without this the gate asks my.tracking202.com about the test's key,
-     * which refuses it wherever the service is reachable (CI) and is waved
-     * through on the seeded grace answer where it is not.
+     * it. Without this the gate would try the service, which this run cannot
+     * reach (OfflineRun), on every page.
      */
     private static function licenceConfirmed(string $jar): void
     {

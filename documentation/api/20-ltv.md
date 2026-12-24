@@ -97,6 +97,12 @@ time with its offset). Anything else is a `422` with the list: `period=0`
 and `period=last7d` used to answer over all time as though they were the
 window asked for.
 
+**A breakdown's `spend`**, and the `cac` and `ltv_cac` worked out from it, is
+the cost of the dimension's clicks in the window as the reports cost them: a
+click's share of what the platform billed where the
+[spend ledger](11-reports.md#cost-from-the-spend-ledger) has its ad and hour,
+its CPC otherwise. The answer then carries `spend_ledger`, as a report does.
+
 **Custom-field filters** (the same four reads): up to three `cf.<key>=value`,
 or `cf.<key>.min=` / `cf.<key>.max=` for a number or date field. A key that
 is not a field is a `422` naming it (`cf.nope`).
@@ -894,7 +900,8 @@ money-loss alerts (Account ›
 Personal settings › Money-loss alerts). The cron job's hourly run queues
 them for webhooks subscribed to them, or to every event, unless the account
 turned the alerts or their webhook channel off. All carry `{alert,
-campaign_id, campaign_name, message, url}`; `url` is the page of this
+campaign_id, campaign_name, message, url, incident}`; `incident` names the
+problem, the same in every delivery about it, and `url` is the page of this
 install that shows the problem (the Inbound Log, the campaign, or Check
 Links), `null`
 when the run does not know the install's address.
@@ -926,13 +933,23 @@ ID at half the usual share) and `since` (the Unix time of the hour the
 incident opened). It is sent once per incident, not once a day. See
 [Money-loss alerts](../features/money-loss-alerts.md).
 
-`subscription.changed` carries `{subscription_id, customer_id, action}`:
-`upsert`, `renewal`, `cancel` or `refund` for a write through the API, and
-`upsert` (to `past_due`) or `cancel` when the hourly sweep moves a
-subscription that stopped renewing, a trial no first charge reached, or a
-pause past its end (see [When a subscription stops
-renewing](#when-a-subscription-stops-renewing)). Read the subscription for
-its status.
+`subscription.changed` carries `{subscription_id, customer_id, action, status,
+previous_status}`. `action` is `upsert`, `renewal`, `cancel` or `refund` for a
+write through the API, and `upsert` (to `past_due`) or `cancel` when the hourly
+sweep moves a subscription that stopped renewing, a trial no first charge
+reached, or a pause past its end (see [When a subscription stops
+renewing](#when-a-subscription-stops-renewing)). `status` is what this change
+left the subscription at and `previous_status` what it was before, each
+`trialing`, `active`, `past_due`, `paused` or `canceled`. They are equal when
+the change was not to the status (a refund, a renewal of an active
+subscription, a new amount), and `previous_status` is `null` when the change
+created the subscription:
+
+```json
+{"subscription_id": 91, "customer_id": 42, "action": "upsert", "status": "past_due", "previous_status": "active"}
+```
+
+Deliveries can arrive out of order. Read the subscription for its status now.
 
 `events` is a list of the events this install sends — `customer.updated`,
 `revenue.recorded`, `subscription.changed`, `conversion.recorded`,

@@ -65,4 +65,19 @@ final class Notification
             throw new InvalidArgumentException('a notification\'s time is a Unix time a conversion row can hold');
         }
     }
+
+    /** The same notification on the click its sale names, for a refund that names none, or another item's. */
+    public function onClick(int $clickId): self
+    {
+        return new self($this->kind, $this->event, $this->transactionId, $this->originalTransactionId, $this->amount,
+            $this->currency, $clickId, $this->occurredAt, $this->allowHistoricalDirect);
+    }
+
+    /** The same notification in its sale's currency, for a refund that states none. */
+    public function inCurrency(string $currency): self
+    {
+        return new self($this->kind, $this->event, $this->transactionId, $this->originalTransactionId, $this->amount,
+            $currency, $this->purLinkSubid !== null ? ClickRef::parse($this->purLinkSubid) : $this->clickId,
+            $this->occurredAt, $this->allowHistoricalDirect);
+    }
 }

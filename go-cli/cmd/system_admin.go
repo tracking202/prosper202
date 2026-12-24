@@ -34,8 +34,8 @@ import (
 // permission (access_to_settings; access_to_api_integrations for the
 // integrations). None of the writes can be staged: the server refuses
 // staged=1 on them, and the commands refuse --staged before any request
-// (CLAUDE.md #14). AutoCron and "update available" are not here: the page
-// reaches a remote Prosper202 service for both.
+// (CLAUDE.md #14). AutoCron is system_autocron.go; "update available" is not
+// here: the page asks a remote Prosper202 service for it.
 
 const (
 	systemSettingsNeeds     = "Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks)"
@@ -119,6 +119,35 @@ var systemInfoCmd = &cobra.Command{
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return systemGet("system/info", nil)
+	},
+}
+
+var releaseVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){2,3}(-[a-zA-Z0-9]+)?$`)
+
+var systemReleaseNotesCmd = &cobra.Command{
+	Use:   "release-notes",
+	Short: "What changed in the installed version, or since another",
+	Long: "The release notes this install ships: the installed version's, or with --since every version's\n" +
+		"after that one, newest first. installed_version_has_notes false: the file has none for the\n" +
+		"installed version, and latest_version_with_notes is the newest it has. Notes for a version\n" +
+		"newer than the installed one are not here.\n\n" +
+		systemSettingsNeeds + ", and system:read.",
+	Example: "  p202 system release-notes --json\n  p202 system release-notes --since 1.9.76",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params := map[string]string{}
+		if cmd.Flags().Changed("since") {
+			since, err := cmd.Flags().GetString("since")
+			if err != nil {
+				return err
+			}
+			if !releaseVersion.MatchString(since) {
+				return validationError("--since must be a version, three or four numbers with dots and no v, got %q", since).
+					WithHint("Pass the version you had, as --since 1.9.76; `p202 system info` says which is installed now.")
+			}
+			params["since"] = since
+		}
+		return systemGet("system/release-notes", params)
 	},
 }
 
@@ -676,6 +705,7 @@ func init() {
 	systemIspLookupCmd.AddCommand(systemIspLookupShowCmd, systemIspLookupEnableCmd, systemIspLookupDisableCmd)
 	systemIntegrationsCmd.AddCommand(systemIntegrationsRecordHeldCmd)
 
-	systemCmd.AddCommand(systemInfoCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
+	systemReleaseNotesCmd.Flags().String("since", "", "List every version after this one, as 1.9.76 (default: the installed version only)")
+	systemCmd.AddCommand(systemInfoCmd, systemReleaseNotesCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
 		systemRetentionCmd, systemIspLookupCmd)
 }

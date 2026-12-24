@@ -6,8 +6,11 @@ namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionWorker;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\PostbackCredential;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TestAccount;
 use Prosper202\Setup\TrackingCheck\CheckTurn;
@@ -34,6 +37,7 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
 
     private const USER = 5391;
     private const TEST_ACCOUNT = TestAccount::BASE + self::USER;
+    private const OTHER = self::USER + 1;
     private const CLICK = 987650001;
 
     private static string $state = '';
@@ -65,7 +69,9 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             self::$db->query("DELETE FROM $table WHERE user_id = " . self::TEST_ACCOUNT);
         }
         self::$db->query('DELETE FROM 202_setup_checks WHERE user_id = ' . self::USER);
-        self::$db->query('DELETE FROM 202_postback_auth WHERE user_id = ' . self::USER);
+        foreach (['202_postback_auth', '202_saved_postbacks', '202_integration_secrets', '202_integration_secret_events'] as $table) {
+            self::$db->query("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
+        }
     }
 
     protected function setUp(): void
@@ -216,6 +222,29 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
         self::exec('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::TEST_ACCOUNT);
         self::assertSame('passed', self::conversionCheck('1.00', true)['status']);
         self::assertSame($stored, self::storedCredentials());
+    }
+
+    /** A saved postback a test account's request names is looked for among its operator's, and no one else's. */
+    public function testATestAccountsRequestIsHeldToTheSavedPostbackOfItsOperator(): void
+    {
+        $now = time();
+        $conn = new Connection(self::$db);
+        $saved = new SavedPostbackStore($conn);
+        $gate = PostbackAuthGate::forConnection($conn);
+        (new PostbackAuthStore($conn))->setMode(self::USER, PostbackAuthMode::OFF, $now);
+        $mine = $saved->create(self::USER, 'Mine', PostbackAuthMode::TOKEN, self::USER, 'page', $now);
+        $theirs = $saved->create(self::OTHER, 'Theirs', PostbackAuthMode::OFF, self::OTHER, 'page', $now);
+        $token = (string) $saved->settings($mine, [PostbackCredential::TOKEN], $now)->token;
+
+        foreach ([
+            'its token' => ["p202_postback={$mine->publicId}&p202_token=$token", null, ['auth' => 'token', 'postback' => $mine->id]],
+            'no token' => ["p202_postback={$mine->publicId}", 'token_required', ['auth' => 'none', 'postback' => $mine->id]],
+            'another account\'s' => ["p202_postback={$theirs->publicId}", 'postback_unknown', ['auth' => 'invalid', 'postback' => 0]],
+            'none named' => ['subid=1', null, ['auth' => 'none', 'postback' => null]],
+        ] as $case => [$query, $refusal, $seen]) {
+            self::assertSame($refusal, $gate->check(self::TEST_ACCOUNT, 'gpb', $query, $now)?->reason, $case);
+            self::assertSame($seen, $gate->seen(self::TEST_ACCOUNT, 'gpb', $query, $now), $case);
+        }
     }
 
     /** @return array<string, ?string> */
