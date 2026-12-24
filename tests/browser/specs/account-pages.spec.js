@@ -582,6 +582,20 @@ module.exports = {
         expect.ok(text.includes('Whoever started the connection gets the access you choose'), 'and who gets the access');
         expect.notOk(/verif/i.test(text), 'nothing on the page says verified');
         expect.ok(await ui.page.isVisible('form[method="post"] button[type="submit"]'), 'the approval form is offered');
+        expect.ok(await ui.page.isChecked('#access-read'), 'read only is selected when the link asks for nothing');
+        expect.notOk(await ui.page.isVisible('#customer-records'), 'and the customer records stay under Advanced');
+
+        // The MCP server's reconnect link: what a refused request lacked.
+        query.set('ask_access', 'write');
+        query.set('ask_customer_records', '1');
+        await app.goto('/202-account/connect-ai.php?' + query);
+        const asked = await ui.page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+        expect.ok(asked.includes('The link asks for Read and change, which is not selected for you'), 'the page says who asked');
+        expect.ok(asked.includes('Read and change (what the link asks for)'), 'and marks it');
+        expect.eq(await ui.page.locator('input[name="access"]:checked').count(), 0, 'nothing is selected for the person');
+        expect.notOk(await ui.page.evaluate(() => document.querySelector('form').checkValidity()), 'so Allow alone sends nothing');
+        expect.ok(await ui.page.isVisible('#customer-records'), 'the customer records are shown');
+        expect.notOk(await ui.page.isChecked('#customer-records'), 'and left for the person to tick');
       },
     },
 

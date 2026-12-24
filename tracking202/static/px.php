@@ -96,7 +96,7 @@ if ($click_id > 0) {
 	// below, as always, with the event's name kept on the row.
 	$webEvent = null;
 	try {
-		$webEvent = p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, ['user_id' => (int) $mysql['user_id'], 'browser' => false]);
+		$webEvent = p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, ['user_id' => (int) $mysql['user_id'], 'browser' => false, 'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING]);
 	} catch (\Throwable $webEventError) {
 		error_log('px: event recording failed for click ' . $click_id . ': ' . $webEventError->getMessage());
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The event could not be recorded just now.');
@@ -119,8 +119,12 @@ if ($click_id > 0) {
 			'ip'         => p202StoredVisitorIp(),
 			'user_agent' => (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''),
 			'event_name' => $webEvent['event_name'] ?? null,
+            // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+            'notify_traffic_source' => true,
             // A refusal on this request: no destination is sent it.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+            // A browser pixel proves nothing: its token is in the page.
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING,
 		]);
 		if ($outcome['recorded'] || ($outcome['duplicate'] ?? false)) {
 			p202LinkConversionIdentity($db, $click_id, $_GET);
@@ -136,3 +140,6 @@ if ($click_id > 0) {
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The conversion could not be recorded just now.');
 	}
 }
+
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, ($outcome['recorded'] ?? false) ? (int) $outcome['conv_id'] : 0);

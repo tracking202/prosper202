@@ -44,7 +44,7 @@ final class HostSurveyIntegrationTest extends TestCase
             [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
-            ['P202_SURVEY_LOG' => self::$log, 'PATH' => (string) getenv('PATH')]
+            ['P202_SURVEY_LOG' => self::$log] + getenv()
         );
         self::assertIsResource($server);
         self::$server = $server;
@@ -79,7 +79,7 @@ final class HostSurveyIntegrationTest extends TestCase
     /**
      * @dataProvider damage
      */
-    public function testAnInstallAlreadyOn1982GetsTheTable(string $damage): void
+    public function testTheUpgradeBringsTheTableToItsDefinition(string $damage): void
     {
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
@@ -88,7 +88,7 @@ final class HostSurveyIntegrationTest extends TestCase
         try {
             self::q($damage);
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.82']);
+            self::row('202_version', ['version' => '1.9.81']);
 
             self::assertStringContainsString('RETURNED true', self::ladder('--needed'), 'the upgrade is offered');
             self::assertStringContainsString('RETURNED true', self::ladder());

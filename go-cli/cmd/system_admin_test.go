@@ -21,6 +21,8 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		path, query string
 	}{
 		{[]string{"system", "info"}, "/system/info", ""},
+		{[]string{"system", "release-notes"}, "/system/release-notes", ""},
+		{[]string{"system", "release-notes", "--since", "1.9.76"}, "/system/release-notes", "since=1.9.76"},
 		{[]string{"system", "login-log"}, "/system/login-log", ""},
 		{[]string{"system", "login-log", "--limit", "200"}, "/system/login-log", "limit=200"},
 		{[]string{"system", "login-log", "--status", "not_completed"}, "/system/login-log", "status=not_completed"},
@@ -41,6 +43,17 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 				t.Errorf("requests = %+v, want GET %s?%s", *seen, c.path, c.query)
 			}
 		})
+	}
+}
+
+func TestSystemReleaseNotesRefusesABadVersionBeforeAnyRequest(t *testing.T) {
+	for _, v := range []string{"v1.9.76", "1.9", "latest", "1.9.76 ", "1.2.3.4.5"} {
+		seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
+		_, _, err := executeCommand("system", "release-notes", "--since", v)
+		assertValidationError(t, err)
+		if !strings.Contains(hintFor(err), "--since 1.9.76") || len(*seen) != 0 {
+			t.Errorf("--since %q: hint %q, sent %+v", v, hintFor(err), *seen)
+		}
 	}
 }
 
