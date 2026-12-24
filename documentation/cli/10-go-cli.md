@@ -139,10 +139,11 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
 dead/broken, undo/revert, link/url, create/add/new/set up and delete/remove/get rid
-match, the web UI's "redirector" reads as `rotator`, a query that asks for a new
-thing ("create a", "make a", "I need a") gets the command that makes it first, and "per"/"by" ask for a
-breakdown. A
-page or phrase counts in full only when the query names all of it. Each result says
+match, the web UI's "redirector" reads as `rotator`, a command's own words
+and nothing more find it, in any order or opening with another word for the verb ("remove a goal" is `goal
+delete`, "show my goals" is `goal list`), one sentence that asks for a new thing by
+its name, alone or with "for", "with" or "that" next ("create a campaign for ...", "I
+need a goal"), finds the one command ending in `create` that makes it (a tracker has two), and "per"/"by" ask for a breakdown. A page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
 `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming the
@@ -161,13 +162,14 @@ command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
 three quarters of the query's words, and is false for a command that deletes or
 removes something when the query has no word asking for that ("preview my rotator
-rules"), for one that removes nothing when the query opens by asking for a removal, and
-for one that does not say it renames what the query renames. When it is false, a table
+rules") or names a thing the command does not ("delete a run"), for one that removes nothing when the query asks for a removal ("delete ...", "I need a
+goal deleted"), and for one that renames, replaces or undoes something else than the
+query says. When it is false, a table
 says "No confident match" above the list with the reason, and the JSON's `hint` says it
-too. A command's own name always finds it first. `--quiet` prints the first path alone, for a script to
+too. `--quiet` prints the first path alone, for a script to
 run, and asks more than `good_match` before it does: no word in `unknown_terms`,
 and a first result scoring at least 1.25 times the next command in one of the two
-rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
+rankings, unless the words are a page's, a task's or a command's own, or ask for a new thing. Otherwise it exits 1
 with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
 on stdout) only when nothing matches, or when the query names, in full, a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,

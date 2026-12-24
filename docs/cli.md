@@ -93,17 +93,19 @@ web UI page that does the same ("Spy") and the words people use for it ("realtim
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
 undo/revert, link/url, create/add/new/set up, delete/remove/get rid), the web UI's
-"redirector" reads as `rotator`, a query that asks for a new thing ("create a", "make a", "I need
-a") gets the command that makes it first, and "per"/"by" ask for a breakdown. Misspellings are not
+"redirector" reads as `rotator`, a command's own words and nothing more
+find it, in any order or opening with another word for the verb ("remove a goal" is `goal delete`),
+one sentence that asks for a new thing by its name, alone or with "for", "with" or "that" next
+("create a campaign for ...", "I need a goal"), finds the one command ending in `create` that makes it (a tracker has two), and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
 JSON: it matched under three quarters of your words, it deletes something your words do not
-ask to delete, or it removes or renames something else than you asked); `--quiet` prints the first path
+ask to delete, or it removes, renames, replaces or undoes something else than you asked); `--quiet` prints the first path
 alone, and only for a confident match with no unknown word whose first result scores at
-least 1.25 times the next (or whose words are a page's or a task's own name); otherwise it
+least 1.25 times the next (or whose words are a page's, a task's or a command's own, or ask for a new thing); otherwise it
 exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
