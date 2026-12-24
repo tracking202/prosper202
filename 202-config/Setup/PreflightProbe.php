@@ -6,6 +6,7 @@ namespace Prosper202\Setup;
 
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookRefused;
+use Prosper202\Database\Schema\PartitionStrategy;
 use Prosper202\Http\CurlOptionRefused;
 use Prosper202\Http\CurlOptions;
 use Prosper202\Http\DnsLookupFailed;
@@ -119,28 +120,19 @@ class PreflightProbe
         }
         $info = (string) $db->server_info;
 
-        return ['info' => $info, 'error' => null, 'partitioning' => $this->partitions($db, $info)];
+        return ['info' => $info, 'error' => null, 'partitioning' => $this->partitions($db)];
     }
 
-    /** MySQL 8 always partitions InnoDB tables; MariaDB does it in a plugin that can be switched off. */
-    private function partitions(\mysqli $db, string $info): ?bool
+    /** Whether the installer will partition the tables here; null when the server did not say. */
+    private function partitions(\mysqli $db): ?bool
     {
-        if (stripos($info, 'mariadb') === false) {
-            return true;
-        }
         try {
-            $result = $db->query("SELECT PLUGIN_STATUS FROM information_schema.PLUGINS
-                WHERE PLUGIN_NAME = 'partition'");
-        } catch (\mysqli_sql_exception) {
-            return null;
-        }
-        if (!$result instanceof \mysqli_result) {
-            return null;
-        }
-        $row = $result->fetch_row();
-        $result->free();
+            return PartitionStrategy::isSupported($db);
+        } catch (\Throwable $e) {
+            error_log('Prosper202 server check: whether this server can partition tables was not read: ' . $e->getMessage());
 
-        return is_array($row) && $row[0] === 'ACTIVE';
+            return null;
+        }
     }
 
     public function isConfigured(): bool

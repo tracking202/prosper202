@@ -2299,15 +2299,7 @@ class UPGRADE
 
         $partition_start = time();
         $partition_end = strtotime('+3 years', $partition_start);
-        $mysql_partitioning_fail = 0;
         $p_count = 0;
-
-        $sql = "SELECT PLUGIN_NAME as Name, PLUGIN_STATUS as Status FROM INFORMATION_SCHEMA.PLUGINS WHERE PLUGIN_TYPE='STORAGE ENGINE' AND PLUGIN_NAME='partition' AND PLUGIN_STATUS='ACTIVE'";
-        $result = _upgrade_query($sql);
-
-        if ($result->num_rows != 1) {
-            $mysql_partitioning_fail = 1;
-        }
 
         // get the old version using static methods
         $prosper202_version = PROSPER202::prosper202_version();
@@ -3461,7 +3453,7 @@ class UPGRADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;";
             $result = _upgrade_query($sql);
 
-            if (!$mysql_partitioning_fail) {
+            if (\Prosper202\Database\Schema\PartitionStrategy::isSupported(DB::getInstance()->getConnection())) {
                 $partition_time = $partition_start;
                 $sql = "/*!50100 ALTER TABLE `202_dataengine` PARTITION BY RANGE (click_time) (";
                 for ($i = 0; $partition_time <= $partition_end; $i++) {
@@ -3932,7 +3924,7 @@ class UPGRADE
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;";
             $result = _upgrade_query($sql);
 
-            if (!$mysql_partitioning_fail) {
+            if (\Prosper202\Database\Schema\PartitionStrategy::isSupported(DB::getInstance()->getConnection())) {
                 $partition_time = $partition_start;
                 $sql = "/*!50100 ALTER TABLE `202_dataengine_new` PARTITION BY RANGE (click_time) (";
                 for ($i = 0; $partition_time <= $partition_end; $i++) {

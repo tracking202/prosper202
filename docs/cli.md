@@ -2199,6 +2199,8 @@ p202 system health       # Health check (unauthenticated) and TLS certificate ch
 p202 system health --cert-warn-days 30
 p202 system version      # Prosper202 + PHP + MySQL versions
 p202 system db-stats     # Database table sizes
+p202 system partitions   # Large tables that are not partitioned here (MySQL 8 installs from before 1.9.82)
+p202 system partitions --sql > partitions.sql   # the SQL that partitions them; its first lines say what it costs
 p202 system cron         # Is cron ticking? Rows and last run per job type
 p202 system cron --raw   # Every 202_cronjobs row, as the server returns them
 p202 system errors       # Recent system errors
@@ -2210,7 +2212,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `autocron …`, `host-survey …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `partitions`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `autocron …`, `host-survey …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 

@@ -70,6 +70,20 @@ class_alias($stand_in::class, 'DB');
 $GLOBALS['db'] = $db;
 $_SESSION = ['user_timezone' => 'UTC'];
 
+// Of functions-tracking202.php, which the upgrade page loads: the 1.9.5 step's registration with the
+// hosted cron service, never made from a test, and the 1.9.47 step's ids for the users the database has.
+function callAutoCron(string $endpoint): ?array
+{
+    return null;
+}
+function createPublisherIds(): void
+{
+    $users = $GLOBALS['db']->query("SELECT 1 FROM 202_users WHERE TRIM(COALESCE(user_public_publisher_id, '')) = ''");
+    if (!$users instanceof mysqli_result || $users->num_rows > 0) {
+        throw new LogicException('the ladder runner makes no publisher ids');
+    }
+}
+
 require $root . '/202-config/version.php';
 require $root . '/202-config/functions-upgrade.php';
 

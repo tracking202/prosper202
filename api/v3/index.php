@@ -2280,6 +2280,7 @@ try {
 
             $r->get('/version',    fn() => $make()->version());
             $r->get('/db-stats',   fn() => $make()->dbStats());
+            $r->get('/partitions', fn() => $make()->partitions($queryParams));
             $r->get('/cron',       fn() => $make()->cronStatus());
             $r->get('/errors',     fn() => $make()->errors($queryParams));
             $r->get('/dataengine', fn() => $make()->dataengineStatus());
@@ -2374,7 +2375,7 @@ try {
                 'events'        => '/events',
                 'users'         => '/users[/{id}[/alert-settings|/alerts]]',
                 'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',
