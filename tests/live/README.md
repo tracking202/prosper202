@@ -45,6 +45,15 @@ instance believes only from a proxy `P202_TRUSTED_PROXIES` lists.
 another way needs `P202_TRUSTED_PROXIES=127.0.0.1,::1` in its server's
 environment.
 
+**Off the network.** A pass, and an instance `install-instance.sh` starts,
+finds no host by name except those in `/etc/hosts`
+(`tests/Support/offline.sh`, which `guard.sh` sources), so a made-up licence
+key never reaches the live service. An instance or database reached by a DNS
+name needs a line in `/etc/hosts`, or `P202_TESTS_ONLINE=yes-i-mean-it`.
+Every script here that runs PHP sources one of the two first
+(`OfflineRunTest`). An instance started another way has its own environment:
+start it from a shell that has sourced `tests/Support/offline.sh`.
+
 ```sh
 P202_BASE=http://127.0.0.1:8097 \
 P202_DB=p202_test P202_DB_USER=root \

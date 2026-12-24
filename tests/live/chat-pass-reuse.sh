@@ -17,6 +17,8 @@
 #   P202_BASE (http://127.0.0.1:8000)  P202_USER (evalci)  P202_PASS (required)
 #   CHAT_STUB_PORT (8787)
 set -uo pipefail
+# shellcheck source=tests/Support/offline.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../Support/offline.sh"
 
 BASE=${P202_BASE:-http://127.0.0.1:8000}
 P202_USER=${P202_USER:-evalci}
