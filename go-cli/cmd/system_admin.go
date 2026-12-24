@@ -27,6 +27,7 @@ import (
 //	p202 system login-log                  the sign-in attempts the page lists
 //	p202 system retention show|set|delete-before
 //	p202 system isp-lookup show|enable|disable
+//	p202 system host-survey show|share|decline   (system_host_survey.go)
 //	p202 system integrations               the IPN / postback URLs to paste into each network
 //	p202 system metrics                    GET /system/metrics (sync counters, queue, alerts)
 //
@@ -34,8 +35,8 @@ import (
 // permission (access_to_settings; access_to_api_integrations for the
 // integrations). None of the writes can be staged: the server refuses
 // staged=1 on them, and the commands refuse --staged before any request
-// (CLAUDE.md #14). AutoCron and "update available" are not here: the page
-// reaches a remote Prosper202 service for both.
+// (CLAUDE.md #14). AutoCron is system_autocron.go; "update available" is not
+// here: the page asks a remote Prosper202 service for it.
 
 const (
 	systemSettingsNeeds     = "Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks)"
@@ -215,7 +216,7 @@ var systemMetricsCmd = &cobra.Command{
 
 var systemIntegrationsCmd = &cobra.Command{
 	Use:   "integrations",
-	Short: "The URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart and Shopify for this install",
+	Short: "The URLs to paste into " + integrationNames + " for this install",
 	Long: "Each integration's notification URL (INS, IPN, ZPN, webhook) on this install's tracking base,\n" +
 		"and whether its secret is stored (secret_stored; set it with `p202 user prefs update <user_id>`). The\n" +
 		"secrets themselves are never shown. --json adds base_url; --wide shows the URLs in full.\n\n" +
@@ -254,21 +255,17 @@ var systemIntegrationsCmd = &cobra.Command{
 	},
 }
 
-// systemHeldIntegrations are the integrations that hold a notification
-// stated in another currency than the account counts in.
-var systemHeldIntegrations = []string{"paykickstart", "shopify", "zaxaa"}
-
 var systemIntegrationsRecordHeldCmd = &cobra.Command{
 	Use:   "record-held <integration>",
 	Short: "Record the notifications an integration holds because they stated another currency",
-	Long: "A PayKickstart, Shopify or Zaxaa notification that states another currency than the account\n" +
-		"counts in records nothing and is held (`p202 system integrations --json` counts them as\n" +
+	Long: "A notification that states another currency than the account counts in records nothing\n" +
+		"and, from an integration below, is held (`p202 system integrations --json` counts them as\n" +
 		"held_notifications). Once the account counts in that currency (`p202 user prefs update <user_id>\n" +
 		"--user-account-currency EUR`), this records the held ones: each goes through the checks a\n" +
 		"notification arriving now goes through, at most 200 a run. Run it again while `left` is above 0;\n" +
-		"run twice, each is recorded once. <integration> is paykickstart, shopify or zaxaa.\n\n" +
+		"run twice, each is recorded once. <integration> is one of " + strings.Join(systemHeldIntegrations, ", ") + ".\n\n" +
 		"Cannot be staged. " + systemIntegrationsNeeds + ", and system:write.",
-	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held paykickstart --json",
+	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held shopify --json",
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return validationError("record-held takes one integration: %s", strings.Join(systemHeldIntegrations, ", ")).

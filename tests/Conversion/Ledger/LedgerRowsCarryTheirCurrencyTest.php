@@ -43,6 +43,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
 
     /** file => [what it does, why] */
     private const READERS = [
+        '202-config/Setup/TrackingCheck/TrackingCheck.php' => [self::ROW, 'the tracking check\'s one conversion, answered with its currency'],
         'api/v3/Controllers/FatigueController.php' => [self::TOTALS, 'compares revenue with spend only when counted click amounts reconcile in the same currency'],
         'api/v3/Controllers/SplitTestsController.php' => [self::TOTALS, 'verifies the rollup against counted click amounts and shows revenue only in one verified currency'],
         '202-config/Conversion/ConversionLog.php' => [self::ROW, 'the conversion log shows each row in its own currency'],
@@ -62,6 +63,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Conversion/BotHold.php' => [self::NETS, 'compares the amount a confirming report states with the sale\'s own, in the currency the report names'],
         '202-config/Conversion/Ledger/TransactionSale.php' => [self::ROW, 'returns the selected reversal sale with its recorded currency'],
         '202-config/PaymentNotification/ProviderReceipt.php' => [self::SIGN, 'checks only the sign of a historic payout to identify a sale that already owns the receipt, regardless of its currency'],
+        '202-config/Goals/WebEvents.php' => [self::SIGN, 'tells an event\'s plain conversion from a refund that arrived without its sale, whatever the currency'],
         '202-config/Update/SubidBatch.php' => [self::NETS, 'compares an uploaded line with the sale already on its click; the message mentions a currency sign'],
         '202-config/Destinations/RefundRate.php' => [self::NETS, 'learns the share of a sale its own reversals took back, a ratio of two amounts in the sale\'s currency'],
         '202-config/Attribution/CountedAmount.php' => [self::NETS, 'a sale less its own reversals, which take the sale\'s currency'],

@@ -646,15 +646,6 @@ function p202_account_key_use(array $key, int $now): array
     ];
 }
 
-/** The IPQualityScore card's description on Account › API integrations. */
-function p202_ipqs_card_desc(): string
-{
-    return 'Score your clicks for fraud. A few minutes after a click arrives, IPQualityScore scores its visitor’s'
-        . ' IP address, and a click scoring ' . \Prosper202\Fraud\IpqsScoring::FRAUD_THRESHOLD . ' or more (out'
-        . ' of 100) is filtered out of your reports: Visitors shows it as "Filtered: fraud score", and its Not fraud'
-        . ' button counts it again and always counts that address from then on.';
-}
-
 /**
  * What the IPQualityScore card says is sent, and, once a key is saved, how
  * the account's scoring went last (Prosper202\Fraud\IpqsScoring::status()),

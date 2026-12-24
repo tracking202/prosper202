@@ -57,4 +57,22 @@ final class ClickCookie
 
         return null;
     }
+
+    /**
+     * The outbound cookie's URL when the page the link names set it; null
+     * for another page's, or one that names no page (set before 1.9.81).
+     * A visitor who saw two pages holds the last one's cookie only.
+     *
+     * @param array<string, mixed> $cookies normally $_COOKIE
+     */
+    public static function outboundOf(array $cookies, string $landingPageIdPublic): ?string
+    {
+        $url = self::value($cookies, 'tracking202outbound');
+        if (!is_string($url)) {
+            return null;
+        }
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        return ($query['lpip'] ?? null) === $landingPageIdPublic ? $url : null;
+    }
 }

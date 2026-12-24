@@ -404,6 +404,20 @@ final class InboundLogIntegrationTest extends TestCase
         self::assertSame(Redactor::REDACTED, self::rows(self::ACCOUNT, false)[0]['transaction_id']);
     }
 
+    /** Masked before it is cut to its column, so no part of an address is left at the cut. */
+    public function testAReasonIsKeptWithoutTheAddressesItQuotes(): void
+    {
+        $log = new InboundLog(self::requireScratch());
+        foreach (['subid is "pat@contoso.example", not a click id', 'subid is "abc-1", not a click id',
+            str_repeat('x', 490) . ' pat@contoso.example'] as $reason) {
+            self::assertTrue($log->append(new Entry('pb', 'GET', 400, 'malformed', $reason, self::ACCOUNT)));
+        }
+        $rows = self::requireScratch()->query('SELECT reason FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $rows);
+        self::assertSame(['subid is "[redacted]", not a click id', 'subid is "abc-1", not a click id',
+            str_repeat('x', 490) . ' [redacted'], array_column($rows->fetch_all(), 0));
+    }
+
     public function testAPayKickstartNotificationKeepsNoLicenceKeyOrBuyerDetail(): void
     {
         $fields = [

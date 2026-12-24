@@ -11,9 +11,10 @@ use PHPUnit\Framework\TestCase;
  * The Administration routes ask for what the pages ask for (CLAUDE.md #5),
  * on top of the Admin role every /system route requires: access_to_settings
  * for what Account › Settings (202-account/administration.php) shows and
- * changes, access_to_api_integrations for the URLs Account › API integrations
- * hands out. The one-off deletion's `?dry_run=1` preview runs in the same
- * handler, so it is gated identically, and none of the writes is stageable.
+ * changes (its AutoCron switch in AutoCronController), and
+ * access_to_api_integrations for the URLs Account › API integrations hands
+ * out. The one-off deletion's `?dry_run=1` preview runs in the same handler,
+ * so it is gated identically, and none of the writes is stageable.
  *
  * Read from api/v3/index.php through ReadsRouteRegistrations: each path is
  * matched in a real Router loaded with every registration in source order, so
@@ -29,7 +30,7 @@ final class AdministrationRoutesPermissionTest extends TestCase
 {
     use ReadsRouteRegistrations;
 
-    /** "METHOD path" => [the controller method its handler calls, the page middleware]. */
+    /** "METHOD path" => [the controller method its handler calls, the page middleware, its controller (default AdministrationController)]. */
     private const ROUTES = [
         'GET /system/info' => ['info', '$settingsPage'],
         'GET /system/release-notes' => ['releaseNotes', '$settingsPage'],
@@ -39,9 +40,15 @@ final class AdministrationRoutesPermissionTest extends TestCase
         'POST /system/retention/delete-before' => ['scheduleDeletion', '$settingsPage'],
         'GET /system/isp-lookup' => ['ispLookup', '$settingsPage'],
         'PUT /system/isp-lookup' => ['setIspLookup', '$settingsPage'],
+        'GET /system/host-survey' => ['hostSurvey', '$settingsPage'],
+        'PUT /system/host-survey' => ['setHostSurvey', '$settingsPage'],
         'GET /system/integrations' => ['integrations', '$integrationsPage'],
         'POST /system/integrations/record-held' => ['recordHeld', '$integrationsPage'],
+        'GET /system/autocron' => ['show', '$settingsPage', 'AutoCronController'],
+        'PUT /system/autocron' => ['set', '$settingsPage', 'AutoCronController'],
     ];
+
+    private const CONTROLLERS = ['AdministrationController', 'AutoCronController'];
 
     public function testEveryAdministrationRouteAnswersBehindAdminAndItsPagesPermission(): void
     {
@@ -49,7 +56,9 @@ final class AdministrationRoutesPermissionTest extends TestCase
         $main = $this->router($registrations, '$router');
         self::assertGreaterThan(150, count(array_filter($registrations, static fn (array $r): bool => $r['router'] === '$router')), 'the scan reads the main router');
 
-        foreach (self::ROUTES as $operation => [$method, $page]) {
+        foreach (self::ROUTES as $operation => $expected) {
+            [$method, $page] = $expected;
+            $controller = $expected[2] ?? 'AdministrationController';
             [$verb, $path] = explode(' ', $operation, 2);
             $match = $main->match($verb, $path);
             self::assertNotNull($match, "$operation is served");
@@ -62,12 +71,12 @@ final class AdministrationRoutesPermissionTest extends TestCase
             self::assertMatchesRegularExpression(
                 '/->' . $method . '\(/',
                 $route['handler'],
-                "$operation (line {$route['line']}) calls AdministrationController::$method"
+                "$operation (line {$route['line']}) calls $controller::$method"
             );
             self::assertTrue(
-                str_contains($route['handler'], 'AdministrationController::class')
-                    || str_contains($route['group'], '$cls=\Api\V3\Controllers\AdministrationController::class;'),
-                "$operation (line {$route['line']}) builds an AdministrationController"
+                str_contains($route['handler'], $controller . '::class')
+                    || str_contains($route['group'], '$cls=\Api\V3\Controllers\\' . $controller . '::class;'),
+                "$operation (line {$route['line']}) builds its $controller"
             );
             self::assertStringNotContainsString('requirePermission', $route['handler'], "$operation asks for nothing beyond its group's middleware");
         }
@@ -75,12 +84,14 @@ final class AdministrationRoutesPermissionTest extends TestCase
         $dryRun = $registrations[($main->match('POST', '/system/retention/delete-before')['handler'])()];
         self::assertStringContainsString('->scheduleDeletion($payload,writeDryRunRequested($queryParams))', $dryRun['handler'], 'the preview is the strictly-read dry_run of the same handler');
 
-        // AdministrationController is reached through these routes and nothing else.
+        // Both controllers are reached through these routes and nothing else.
         foreach ($registrations as $route) {
-            $reaches = str_contains($route['handler'], 'AdministrationController')
-                || (str_contains($route['group'], 'AdministrationController::class') && str_contains($route['handler'], '$crud($cls)'));
-            if ($reaches) {
-                self::assertArrayHasKey($route['method'] . ' ' . $route['path'], self::ROUTES, "line {$route['line']}: {$route['method']} {$route['path']} reaches AdministrationController without being checked here");
+            foreach (self::CONTROLLERS as $controller) {
+                $reaches = str_contains($route['handler'], $controller)
+                    || (str_contains($route['group'], $controller . '::class') && str_contains($route['handler'], '$crud($cls)'));
+                if ($reaches) {
+                    self::assertArrayHasKey($route['method'] . ' ' . $route['path'], self::ROUTES, "line {$route['line']}: {$route['method']} {$route['path']} reaches $controller without being checked here");
+                }
             }
         }
     }

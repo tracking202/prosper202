@@ -5,16 +5,15 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
-use Prosper202\Database\Tables\ConversionTables;
-use Prosper202\Destinations\GeoReceiptSchema;
+use Prosper202\Database\Tables\UserTables;
 use Prosper202\User\UserDataPurge;
 
 /** @group integration */
-final class GeoReceiptUpgradeIntegrationTest extends TestCase
+final class ProposalNoticeUpgradeIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const USER = 990741;
+    private const USER = 990769;
 
     public static function setUpBeforeClass(): void
     {
@@ -30,7 +29,7 @@ final class GeoReceiptUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @dataProvider stamps */
+    /** @dataProvider damage */
     public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndCanDeleteAUser(string $stamp, string $damage): void
     {
         $db = self::requireScratch();
@@ -40,7 +39,6 @@ final class GeoReceiptUpgradeIntegrationTest extends TestCase
             self::q($damage);
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
-            self::assertTrue(GeoReceiptSchema::needsRepair($db));
 
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
@@ -48,19 +46,19 @@ final class GeoReceiptUpgradeIntegrationTest extends TestCase
 
             self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse(GeoReceiptSchema::needsRepair($db));
             self::assertSame($fresh, self::shape());
 
             self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
             self::row('202_users', [
-                'user_id' => self::USER, 'user_name' => 'geo-receipts', 'user_pass' => 'x', 'user_email' => 'geo-receipts@example.test',
+                'user_id' => self::USER, 'user_name' => 'proposal-notices', 'user_pass' => 'x', 'user_email' => 'proposal-notices@example.test',
                 'user_dash_email' => '', 'user_time_register' => 0, 'install_hash' => '', 'user_hash' => '',
             ]);
             (new UserDataPurge($db))->deleteUser(self::USER);
             self::assertSame('1', (string) $db->query('SELECT user_deleted FROM 202_users WHERE user_id = ' . self::USER)
                 ->fetch_row()[0]);
         } finally {
-            self::q(ConversionTables::googleAdsGeoReceipts()->createStatement);
+            self::q('DROP TABLE IF EXISTS 202_proposal_notices');
+            self::q(UserTables::proposalNotices()->createStatement);
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
                 self::row('202_version', $row);
@@ -69,20 +67,17 @@ final class GeoReceiptUpgradeIntegrationTest extends TestCase
     }
 
     /** @return array<string, array{string, string}> */
-    public static function stamps(): array
+    public static function damage(): array
     {
-        $drop = 'DROP TABLE 202_google_ads_geo_receipts';
-
         return [
-            '1.9.81 without the table' => ['1.9.81', $drop],
-            '1.9.82 without the table' => ['1.9.82', $drop],
-            '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_google_ads_geo_receipts DROP COLUMN resolved_at'],
+            '1.9.81 without the table' => ['1.9.81', 'DROP TABLE 202_proposal_notices'],
+            '1.9.81 with a column missing' => ['1.9.81', 'ALTER TABLE 202_proposal_notices DROP COLUMN retry_at'],
         ];
     }
 
     private static function shape(): string
     {
-        return (string) self::requireScratch()->query('SHOW CREATE TABLE 202_google_ads_geo_receipts')->fetch_row()[1];
+        return (string) self::requireScratch()->query('SHOW CREATE TABLE 202_proposal_notices')->fetch_row()[1];
     }
 
     private static function runLadder(string ...$args): string

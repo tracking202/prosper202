@@ -1533,9 +1533,9 @@ func init() {
 	}
 
 	if campaignCmd != nil {
-		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignReplaceURLCmd())
+		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignSetupCmd(), newCampaignTemplatesCmd(), newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
-		campaignCmd.AddCommand(newCampaignEconomicsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd(), campaignOverviewCmd)
 	}
 
 	if trackerCmd != nil {

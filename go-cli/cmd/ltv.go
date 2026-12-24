@@ -315,6 +315,10 @@ var ltvCustomersCmd = &cobra.Command{
 var ltvBreakdownCmd = &cobra.Command{
 	Use:   "breakdown",
 	Short: "LTV by acquisition source (campaign, ppc_account, landing_page) or by product",
+	Long: `Customers, revenue, LTV and, for an acquisition source, its spend, CAC and LTV:CAC.
+
+Spend is what the ad platform billed for the clicks the spend ledger has, and their CPC otherwise,
+as in the reports; spend_ledger in the JSON answer says how far the spend data reaches.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params, err := collectLtvParams(cmd)
 		if err != nil {

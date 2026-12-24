@@ -64,6 +64,8 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' value a grouped click has.'],
         '202-config/Click/ParallelTrackingClick.php::read' => [1, self::TIE],
         '202-config/Goals/WebEvents.php::clickForVisitor' => [2, self::TIE],
+        '202-config/Setup/SetupProgress.php::click' => [1, self::TIE . ' The clicks compared are those of the account\'s'
+            . ' earliest click_time.'],
         '202-config/Update/CpcUpdate.php::preview' => [1, self::TIE . ' MAX() is over (time, id) as one text; the'
             . ' update is bounded by that click\'s time, never by its id.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, self::TIE], // list(), whose name PHP reads as a keyword
@@ -123,7 +125,7 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' latest visit.'],
         '202-config/Click/ReClickBackfill.php::moveCursor' => [1, 'Whether that walk is past the click it failed on.'],
         '202-config/Click/ReClickBackfill.php::progress' => [1, 'How far that walk is.'],
-        '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [3, self::BEFORE_EDGE],
+        '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [2, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_measurement_tables' => [1, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_reclick_backfill_mark' => [1, self::BEFORE_EDGE],
     ];

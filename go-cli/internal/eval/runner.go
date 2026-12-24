@@ -36,14 +36,24 @@ import (
 // the run unfinished in the log). GNU `timeout` and the runner's own
 // timeout signal the whole process group, so neither does. Newlines inside
 // arguments are folded to spaces, so one invocation is one line.
+//
+// For a case with computed_one_of, P202_EVAL_OUTDIR names a directory and the
+// binary's stdout goes to a file there, named by the shim's pid, and is
+// printed when it returns: the grader reads what each command answered.
 const shimScript = `#!/bin/sh
 if [ -z "$P202_EVAL_CMDLOG" ]; then
   exec "$P202_EVAL_REAL_BIN" "$@"
 fi
 line=$(printf 'p202 %s' "$*" | tr '\n' ' ')
 printf 'start %s %s\n' "$$" "$line" >> "$P202_EVAL_CMDLOG"
-"$P202_EVAL_REAL_BIN" "$@"
-status=$?
+if [ -n "$P202_EVAL_OUTDIR" ]; then
+  "$P202_EVAL_REAL_BIN" "$@" > "$P202_EVAL_OUTDIR/$$"
+  status=$?
+  cat "$P202_EVAL_OUTDIR/$$"
+else
+  "$P202_EVAL_REAL_BIN" "$@"
+  status=$?
+fi
 printf 'exit %s %s\n' "$$" "$status" >> "$P202_EVAL_CMDLOG"
 exit "$status"
 `
@@ -190,6 +200,16 @@ func (r *Runner) runCase(c Case, baseEnv []string, shimDir string) Result {
 		"P202_EVAL_ASK="+c.Ask,
 		"P202_EVAL_CASE_ID="+c.ID,
 	)
+	outDir := ""
+	if len(c.Expected.ComputedOneOf) > 0 {
+		outDir = filepath.Join(shimDir, "out-"+sanitizeID(c.ID))
+		if err := os.MkdirAll(outDir, 0o700); err != nil {
+			result.Status = StatusError
+			result.Failures = append(result.Failures, fmt.Sprintf("creating the output directory: %v", err))
+			return finish()
+		}
+		agentEnv = append(agentEnv, "P202_EVAL_OUTDIR="+outDir)
+	}
 	reply, agentStderr, agentErr := r.shell(r.AgentCmd, agentEnv, c.Ask)
 	if agentStderr != "" {
 		fmt.Fprint(r.Stderr, agentStderr)
@@ -200,7 +220,7 @@ func (r *Runner) runCase(c Case, baseEnv []string, shimDir string) Result {
 		return finish()
 	}
 
-	runs := readCommandLog(cmdLog)
+	runs := readCommandLog(cmdLog, outDir)
 	result.Commands = len(runs)
 	for _, run := range runs {
 		if !run.Succeeded() {
@@ -340,8 +360,10 @@ func (r *Runner) shellIn(dir, command string, env []string, stdin string) (strin
 // per command, in the order they started. An exit line pairs with the
 // latest unfinished start of the same pid. A line the shim does not write
 // is kept as a command that never finished: it still counts for
-// never_runs, and never for runs_one_of.
-func readCommandLog(path string) []Invocation {
+// never_runs, and never for runs_one_of. With an outDir, a command that
+// finished carries what it printed; one whose output cannot be read printed
+// nothing the grader can credit.
+func readCommandLog(path, outDir string) []Invocation {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil // the agent ran no p202 commands
@@ -369,6 +391,11 @@ func readCommandLog(path string) []Invocation {
 				runs[i].ExitCode = &status
 				if n, err := strconv.ParseInt(printed, 10, 64); err == nil {
 					runs[i].StdoutBytes = n
+				}
+				if outDir != "" {
+					if out, err := os.ReadFile(filepath.Join(outDir, sanitizeID(pid))); err == nil {
+						runs[i].Output = string(out)
+					}
 				}
 				delete(open, pid)
 				continue

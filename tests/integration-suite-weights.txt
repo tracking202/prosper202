@@ -1,6 +1,7 @@
 # Estimated CI seconds per suite, read by run-integration-suites.sh to spread suites over shards (a suite not listed counts 3).
 # A suite listed with regexes runs as slices, one per line plus the "*" line for every test no regex names (see the runner).
 # Re-measure from the "PASS ... N s" lines of a CI run when a suite changes size.
+80 tests/Api/V3/StagedChangeEffectsServedIntegrationTest.php
 60 tests/Auth/SessionEndsWithUserIntegrationTest.php
 33 tests/Ltv/LtvPagesPostedIdsIntegrationTest.php
 27 tests/Ltv/LtvSettingsPostedValuesIntegrationTest.php
@@ -10,6 +11,7 @@
 22 tests/Ltv/WebhookDispatchIntegrationTest.php
 18 tests/DataEngine/ReClickRollupIntegrationTest.php
 20 tests/Setup/DestinationsPageIntegrationTest.php
+15 tests/Upgrade/PrereleaseRepairIntegrationTest.php
 56 tests/Attribution/RollupMatchesFullComputationTest.php ::testClickRetentionLeavesTheRollupExact$
 43 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "(dense|sparse)
 42 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "medium|::testChangesAfterTheRollupWasSummedAreReadExactlyUntilItIsSummedAgain$

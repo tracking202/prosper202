@@ -15,14 +15,17 @@ use Api\V3\Support\HourByDayAnswer;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PreviousWindow;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\ReportDimension;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\VisitorEstimate;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Prosper202\Click\AgentCatalog;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
+use Prosper202\Conversion\Ledger\LedgerLevels;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
@@ -89,6 +92,9 @@ class ReportsController
      *    redirect's id, not the rule's). A rotator's default (no rule
      *    matched) is no rule and in no rotator_rule row; rotatorStats() has
      *    it.
+     *  - rotator_rule_redirect: the group overview's level, the destination
+     *    the matched rule sent the click to, the account's through its rule's
+     *    redirector.
      *  - publisher: the publisher a publisher link credited the click to
      *    (202_clicks_publisher, Prosper202\Click\PublisherCredit), by user
      *    id, named as Get Links names it. The click is the link's account's,
@@ -99,6 +105,11 @@ class ReportsController
      *    with the credit since 1.9.80. No join onto 202_trackers: the public
      *    id is not unique, and a link since removed still names its clicks.
      *    A credited click from before the id was stored is in no row.
+     *  - agent, agent_kind, agent_proof: the AI agent a click came from
+     *    (202_click_agents, Prosper202\Click\AgentCatalog): which one, whether
+     *    it acts for a person (1), crawls (2) or is unknown (3), and whether
+     *    only the request says so (1) or its address is one the operator
+     *    publishes (2). A click from no agent is in no row.
      */
     private const array BREAKDOWNS = [
         'campaign'     => ['table' => '202_aff_campaigns',      'id' => 'aff_campaign_id',  'name' => 'aff_campaign_name',  'de_id' => 'aff_campaign_id'],
@@ -183,6 +194,10 @@ class ReportsController
             'table' => '202_rotator_rules', 'id' => 'id', 'name' => 'rule_name', 'de_id' => 'rule_id',
             'extra' => ['rotator_id' => 'ref.rotator_id'],
         ],
+        'rotator_rule_redirect' => [
+            'table' => '202_rotator_rules_redirects', 'id' => 'id', 'name' => 'name', 'de_id' => 'rule_redirect_id',
+            'extra' => ['rule_id' => 'ref.rule_id'],
+        ],
         'publisher' => [
             'table' => '202_users', 'id' => 'user_id', 'name' => 'user_name', 'de_id' => 'click_id',
             'join' => "INNER JOIN 202_clicks_publisher cp ON cp.click_id = de.click_id\n"
@@ -196,7 +211,25 @@ class ReportsController
             'join' => 'INNER JOIN 202_clicks_publisher ref ON ref.click_id = de.click_id AND ref.tracker_id_public <> 0',
             'name_sql' => 'CAST(ref.tracker_id_public AS CHAR)',
         ],
+        'agent' => [
+            'table' => '202_click_agents', 'id' => 'agent_id', 'name' => 'agent_id', 'de_id' => 'click_id',
+            'join' => self::AGENT_JOIN,
+            'name_sql' => AgentCatalog::NAME_SQL,
+        ],
+        'agent_kind' => [
+            'table' => '202_click_agents', 'id' => 'kind_id', 'name' => 'kind_id', 'de_id' => 'click_id',
+            'join' => 'INNER JOIN (SELECT ref.click_id, ' . AgentCatalog::KIND_SQL . ' AS kind_id'
+                . ' FROM 202_click_agents ref) ref ON ref.click_id = de.click_id',
+            'name_sql' => "CASE ref.kind_id WHEN 1 THEN 'person' WHEN 2 THEN 'crawler' WHEN 3 THEN 'unknown' END",
+        ],
+        'agent_proof' => [
+            'table' => '202_click_agents', 'id' => 'proof', 'name' => 'proof', 'de_id' => 'click_id',
+            'join' => self::AGENT_JOIN,
+            'name_sql' => "CASE ref.proof WHEN 1 THEN 'declared' WHEN 2 THEN 'verified' END",
+        ],
     ];
+
+    private const string AGENT_JOIN = 'INNER JOIN 202_click_agents ref ON ref.click_id = de.click_id';
 
     /**
      * Breakdown dimensions whose `name` values are visitor-authored or
@@ -370,15 +403,133 @@ class ReportsController
     }
 
     /**
-     * The dimensions breakdown() accepts, in BREAKDOWNS order. /capabilities
-     * advertises this list (features.report_breakdowns) so clients validate
-     * against the server rather than a copy.
+     * The dimensions breakdown() and groups() accept: BREAKDOWNS in its
+     * order, then ReportDimension::CONVERSIONS. /capabilities advertises this
+     * list (features.report_breakdowns) so clients validate against the
+     * server rather than a copy. Besides these, var:<parameter> names one of
+     * the account's custom variables; the answers list them
+     * (available_variables).
      *
      * @return list<string>
      */
     public static function breakdownDimensions(): array
     {
-        return array_keys(self::BREAKDOWNS);
+        return [...array_keys(self::BREAKDOWNS), ...array_keys(ReportDimension::CONVERSIONS)];
+    }
+
+    /**
+     * The dimension $name names, as the report reads it. Anything else is a
+     * 422 naming $field and what it takes.
+     *
+     * @param array<string, non-empty-list<int>> $variables customVariables()
+     * @param bool $conversions whether the report can split a click by its conversions
+     */
+    private static function dimension(mixed $name, string $field, array $variables, bool $conversions = true): ReportDimension
+    {
+        if (is_string($name)) {
+            if (isset(self::BREAKDOWNS[$name])) {
+                return self::clickDimension($name);
+            }
+            if ($conversions && isset(ReportDimension::CONVERSIONS[$name])) {
+                return ReportDimension::conversions($name);
+            }
+            if (isset($variables[$name])) {
+                return ReportDimension::variable($name, $variables[$name]);
+            }
+            if (str_starts_with($name, ReportDimension::VARIABLE_PREFIX)) {
+                throw new ValidationException('Invalid breakdown type', [
+                    $field => "No traffic source of this account has a custom variable with the parameter \""
+                        . substr($name, strlen(ReportDimension::VARIABLE_PREFIX)) . '" (compared exactly); '
+                        . ($variables === [] ? 'it has none' : 'it has: ' . implode(', ', array_keys($variables))),
+                ]);
+            }
+        }
+        $valid = $conversions ? self::breakdownDimensions() : array_keys(self::BREAKDOWNS);
+        throw new ValidationException('Invalid breakdown type', [
+            $field => (is_string($name) && $field === 'by' ? "\"$name\" is not a dimension; valid: " : 'Valid values: ')
+                . implode(', ', $valid) . ', or var:<parameter> for a traffic source\'s custom variable',
+        ]);
+    }
+
+    /** @return list<string> groups()'s `by`, outermost first, as sent */
+    private static function levels(array $params): array
+    {
+        $by = $params['by'] ?? '';
+
+        return is_string($by) && $by !== '' ? array_map('trim', explode(',', $by)) : [];
+    }
+
+    /**
+     * Whether a breakdown or groups request asks for a dimension read from
+     * the conversions: its route then asks for their scope.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function readsConversions(array $params): bool
+    {
+        // A value that is not text is dimension()'s to refuse.
+        $asked = array_filter([$params['breakdown'] ?? null, ...self::levels($params)], is_string(...));
+
+        return array_intersect($asked, array_keys(ReportDimension::CONVERSIONS)) !== [];
+    }
+
+    /** A BREAKDOWNS entry as a report reads it. */
+    private static function clickDimension(string $name): ReportDimension
+    {
+        $bd = self::BREAKDOWNS[$name];
+        $extra = $bd['extra'] ?? [];
+
+        return new ReportDimension(
+            $name,
+            self::dimensionJoin($name),
+            "ref.{$bd['id']}",
+            $bd['name_sql'] ?? "ref.{$bd['name']}",
+            implode(', ', [$bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}", ...array_values($extra)]),
+            $extra,
+            in_array($name, self::VISITOR_AUTHORED_BREAKDOWNS, true)
+        );
+    }
+
+    /**
+     * The account's custom variables by the dimension that names them,
+     * var:<parameter> => the ids of its variables with exactly that
+     * parameter, removed ones included.
+     *
+     * @return array<string, non-empty-list<int>>
+     */
+    private function customVariables(): array
+    {
+        $stmt = $this->prepare('SELECT v.ppc_variable_id, v.parameter FROM 202_ppc_network_variables v'
+            . ' JOIN 202_ppc_networks n ON n.ppc_network_id = v.ppc_network_id AND n.user_id = ?'
+            . " WHERE v.parameter <> '' ORDER BY v.parameter, v.ppc_variable_id");
+        $this->bind($stmt, 'i', $this->userId);
+        $this->execute($stmt, 'Custom variables query failed');
+        $variables = [];
+        foreach ($this->fetchAll($stmt, 'Custom variables query failed') as $row) {
+            $variables[ReportDimension::VARIABLE_PREFIX . $row['parameter']][] = (int) $row['ppc_variable_id'];
+        }
+
+        return $variables;
+    }
+
+    /**
+     * The one join every conversion dimension of a report reads
+     * (LedgerLevels), over the account's clicks in the report's window; ''
+     * when no dimension splits by conversion.
+     *
+     * @param list<ReportDimension> $dimensions
+     * @param array<string, mixed> $params already through rejectUnknown()
+     */
+    private function conversionsJoin(array $dimensions, array $params): string
+    {
+        if (array_filter($dimensions, static fn (ReportDimension $d): bool => $d->splitsByConversion()) === []) {
+            return '';
+        }
+        [$from, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+
+        return LedgerLevels::join('de', 's.user_id = ' . $this->userId
+            . ($from === null ? '' : ' AND s.click_time >= ' . $from)
+            . ($to === null ? '' : ' AND s.click_time <= ' . $to));
     }
 
     /**
@@ -843,12 +994,8 @@ class ReportsController
         if ($breakdownType === '') {
             $breakdownType = 'campaign';
         }
-        if (!is_string($breakdownType) || !isset(self::BREAKDOWNS[$breakdownType])) {
-            throw new ValidationException(
-                'Invalid breakdown type',
-                ['breakdown' => 'Valid values: ' . implode(', ', array_keys(self::BREAKDOWNS))]
-            );
-        }
+        $variables = $this->customVariables();
+        $dimension = self::dimension($breakdownType, 'breakdown', $variables);
 
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'page with offset for more');
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX, 'the number of rows to skip');
@@ -862,7 +1009,7 @@ class ReportsController
             : $this->goalTotals($funnel, 'WHERE ' . implode(' AND ', $where), $binds, $types);
         $ledger = $this->ledger($params);
         $rows = $this->dimensionRows(
-            $breakdownType,
+            $dimension,
             $where,
             $binds,
             $types,
@@ -871,15 +1018,18 @@ class ReportsController
             // One row past the page says whether rows remain (`truncated`).
             PageRows::fetchLimit($limit),
             $offset,
-            $funnel
+            $funnel,
+            '',
+            $this->conversionsJoin([$dimension], $params)
         );
 
         [$rows, $truncated] = PageRows::cut($rows, $limit);
 
         $answer = [
             'data' => $rows,
-            'breakdown' => $breakdownType,
-            'available_breakdowns' => array_keys(self::BREAKDOWNS),
+            'breakdown' => $dimension->name,
+            'available_breakdowns' => self::breakdownDimensions(),
+            'available_variables' => array_keys($variables),
             'truncated' => $truncated,
             'limit' => $limit,
             'offset' => $offset,
@@ -934,12 +1084,9 @@ class ReportsController
         if ($breakdownType === '') {
             $breakdownType = 'keyword';
         }
-        if (!is_string($breakdownType) || !isset(self::BREAKDOWNS[$breakdownType])) {
-            throw new ValidationException(
-                'Invalid breakdown type',
-                ['breakdown' => 'Valid values: ' . implode(', ', array_keys(self::BREAKDOWNS))]
-            );
-        }
+        // Not by conversion: a goal's row is the clicks that reached it, so
+        // none of them could be waste and the spend that was is in no row.
+        $dimension = self::dimension($breakdownType, 'breakdown', $this->customVariables(), false);
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'the rows to list; the totals and fix lists cover every row judged');
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX, 'the listed rows to skip');
         $targetCpa = self::positiveAmount($params, 'target_cpa', 'the most a conversion may cost');
@@ -1014,7 +1161,7 @@ class ReportsController
             $now ??= time();
             $delay = $this->wasteDelayCurve($params, $now);
             $rows = $this->dimensionRows(
-                $breakdownType,
+                $dimension,
                 $where,
                 $binds,
                 $types,
@@ -1031,7 +1178,7 @@ class ReportsController
             $elsewhere = [];
             if ($show !== 'all') {
                 [$elsewhere, $keptKeys, $keptGrams, $cutsUnchecked] = $this->wasteConverted(
-                    $breakdownType,
+                    $dimension,
                     $params,
                     $rows,
                     $candidates ?? [],
@@ -1056,7 +1203,7 @@ class ReportsController
             }
             if ($truncated && $searchBreakdown) {
                 $keys = WasteFixes::exactKeys($scored);
-                [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
+                [$pastTheCut, $unchecked] = $this->wasteVetoes($dimension, $where, $binds, $types, $rows, $keys);
                 $keptKeys += $pastTheCut;
             }
         }
@@ -1128,11 +1275,11 @@ class ReportsController
      * @param array<string, true> $wantGrams the candidates from the rows read
      * @return array{0: array<string, int>, 1: array<string, true>, 2: array<string, true>, 3: bool}
      */
-    private function wasteConverted(string $breakdownType, array $params, array $read, array $wantGrams): array
+    private function wasteConverted(ReportDimension $dimension, array $params, array $read, array $wantGrams): array
     {
         $readIds = [];
         $wantKeys = [];
-        $search = WasteFixes::kindOf($breakdownType) === 'search';
+        $search = WasteFixes::kindOf($dimension->name) === 'search';
         foreach ($read as $r) {
             $readIds[(string) $r['id']] = true;
             $name = $r['name'] ?? null;
@@ -1143,14 +1290,11 @@ class ReportsController
         }
 
         [$where, $binds, $types] = $this->filtered(['show' => 'all'] + $params);
-        $bd = self::BREAKDOWNS[$breakdownType];
-        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
-        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
-        $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS converted_name, SUM(de.leads) AS converted
+        $sql = "SELECT $dimension->idSql AS id, $dimension->nameSql AS converted_name, SUM(de.leads) AS converted
             FROM 202_dataengine de
-            " . self::dimensionJoin($breakdownType) . '
-            WHERE ' . implode(' AND ', $where) . "
-            GROUP BY $group
+            $dimension->join
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY $dimension->groupSql
             HAVING SUM(de.leads) > 0
             LIMIT ?";
         $stmt = $this->prepare($sql);
@@ -1162,7 +1306,7 @@ class ReportsController
             throw new DatabaseException('Waste conversion check failed');
         }
 
-        $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
+        $sanitize = $dimension->visitorAuthored;
         $converted = [];
         $keys = [];
         $grams = [];
@@ -1333,7 +1477,7 @@ class ReportsController
      * @return array{0: array<string, true>, 1: bool}
      */
     private function wasteVetoes(
-        string $breakdownType,
+        ReportDimension $dimension,
         array $where,
         array $binds,
         string $types,
@@ -1343,14 +1487,11 @@ class ReportsController
         if ($keys === []) {
             return [[], false];
         }
-        $bd = self::BREAKDOWNS[$breakdownType];
-        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
-        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
-        $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS veto_name
+        $sql = "SELECT $dimension->idSql AS id, $dimension->nameSql AS veto_name
             FROM 202_dataengine de
-            " . self::dimensionJoin($breakdownType) . '
-            WHERE ' . implode(' AND ', $where) . "
-            GROUP BY $group
+            $dimension->join
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY $dimension->groupSql
             LIMIT ?";
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
@@ -1365,7 +1506,7 @@ class ReportsController
         foreach ($read as $r) {
             $readIds[(string) $r['id']] = true;
         }
-        $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
+        $sanitize = $dimension->visitorAuthored;
         $vetoes = [];
         $seen = 0;
         try {
@@ -1441,12 +1582,17 @@ class ReportsController
      * each row's goal funnel when $funnel is given. The id breaks ties after
      * $orderBy, so offset paging neither skips nor repeats a row between pages.
      *
+     * A dimension that splits by conversion reads $conversions
+     * (conversionsJoin()): its rows are over the parts of each click
+     * (LedgerLevels), and the clicks with no conversion are in no row. A
+     * click is in the funnel of the one row that counts it.
+     *
      * @param list<string> $where
      * @param list<int|string> $binds
      * @return list<array<string, mixed>>
      */
     private function dimensionRows(
-        string $breakdownType,
+        ReportDimension $dimension,
         array $where,
         array $binds,
         string $types,
@@ -1455,10 +1601,16 @@ class ReportsController
         int $fetch,
         int $offset,
         ?GoalFunnel $funnel = null,
-        string $moreSelect = ''
+        string $moreSelect = '',
+        string $conversions = ''
     ): array {
-        $bd = self::BREAKDOWNS[$breakdownType];
         $sum = self::summed($ledger);
+        $split = $dimension->splitsByConversion();
+        if ($split) {
+            $sums = LedgerLevels::sums('de', $ledger?->costSql() ?? 'de.cost');
+            $sum = static fn (string $column): string => $sums[$column];
+            $where[] = LedgerLevels::converted('de');
+        }
         $funnelJoin = '';
         $funnelSelect = '';
         if ($funnel !== null) {
@@ -1466,7 +1618,7 @@ class ReportsController
             $binds = [...$funnelBinds, ...$binds];
             $types = $funnelTypes . $types;
             $funnelJoin = $funnel->join();
-            $funnelSelect = ",\n                " . $funnel->select();
+            $funnelSelect = ",\n                " . $funnel->select($split ? LedgerLevels::carriesTheClick() : null);
         }
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -1475,27 +1627,23 @@ class ReportsController
 
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
-        $idSql = "ref.{$bd['id']}";
-        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
-        $join = self::dimensionJoin($breakdownType);
-        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
         $extraSelect = '';
-        foreach ($bd['extra'] ?? [] as $alias => $expr) {
+        foreach ($dimension->extra as $alias => $expr) {
             $extraSelect .= "\n                $expr as $alias,";
-            $group .= ", $expr";
         }
 
         $sql = "SELECT
-                $idSql as id,
-                $nameSql as name,$extraSelect
+                $dimension->idSql as id,
+                $dimension->nameSql as name,$extraSelect
                 " . self::metricsSelect($sum) . $funnelSelect . "$moreSelect
             FROM 202_dataengine de
             {$ledger?->join}
-            $join
+            $dimension->join
+            $conversions
             $funnelJoin
             $whereClause
-            GROUP BY $group
-            ORDER BY $orderBy, $idSql ASC
+            GROUP BY $dimension->groupSql
+            ORDER BY $orderBy, $dimension->idSql ASC
             LIMIT ? OFFSET ?";
 
         $binds[] = $fetch;
@@ -1514,12 +1662,9 @@ class ReportsController
             throw new DatabaseException('Breakdown query failed');
         }
 
-        $sanitizeNames = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
         $rows = [];
         while ($row = $result->fetch_assoc()) {
-            if ($sanitizeNames) {
-                $row = ResponseSanitizer::cleanRowFields($row, ['name']);
-            }
+            $row = $dimension->present($row['id'], $row['name'], array_intersect_key($row, $dimension->extra)) + $row;
             $metrics = self::typedMetrics($row);
             if ($funnel !== null) {
                 [$row, $steps] = $funnel->take($row, $metrics['total_clicks']);
@@ -1530,6 +1675,46 @@ class ReportsController
         $stmt->close();
 
         return $rows;
+    }
+
+    /**
+     * The figures of a report row, in the order it answers them.
+     *
+     * @return list<string>
+     */
+    public static function metricFields(): array
+    {
+        return self::METRIC_FIELDS;
+    }
+
+    /**
+     * The campaign breakdown's figures as a derived table, for
+     * CampaignsController::overview() to join its campaigns to: a row per
+     * campaign with clicks in the window, its id as `figures_campaign_id`.
+     * `answer` is what the breakdown says beside its rows (the currency, the
+     * revenue in others, the spend ledger's part). `ledger` is held until
+     * the SQL has run: the rows it joins are deleted with the object.
+     *
+     * @param array<string, mixed> $params the window and `show`
+     * @return array{sql: string, binds: list<int|string>, types: string, answer: array<string, mixed>, ledger: ?LedgerCost}
+     */
+    public function campaignFigures(array $params): array
+    {
+        [$where, $binds, $types] = $this->filtered($params);
+        $ledger = $this->ledger($params);
+
+        return [
+            'sql' => 'SELECT ref.aff_campaign_id AS figures_campaign_id, ' . self::metricsSelect(self::summed($ledger)) . "
+                FROM 202_dataengine de
+                {$ledger?->join}
+                " . self::dimensionJoin('campaign') . '
+                WHERE ' . implode(' AND ', $where) . '
+                GROUP BY ref.aff_campaign_id',
+            'binds' => [...($ledger->binds ?? []), ...$binds],
+            'types' => ($ledger->types ?? '') . $types,
+            'answer' => $this->money($params) + $this->ledgerMeta($ledger),
+            'ledger' => $ledger,
+        ];
     }
 
     /**
@@ -1575,7 +1760,9 @@ class ReportsController
      * Unlike a breakdown, a group keeps the clicks a level has no value for
      * (no keyword, a direct link's landing page): they are its `none` child
      * (id and name null), as the page's "[No keyword]" row, so a group's
-     * totals are the sum of its children's. Children are sorted by name, or
+     * totals are the sum of its children's. The levels that split a click by
+     * its conversions keep that: the click's own figures sit on one of its
+     * parts (LedgerLevels). Children are sorted by name, or
      * by `sort`; the `none` child comes last.
      *
      * Every group's metrics, and the totals, are metricsSelect() computed by
@@ -1592,17 +1779,13 @@ class ReportsController
     public function groups(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('groups'));
-        $by = $params['by'] ?? '';
-        $levels = is_string($by) && $by !== '' ? array_map('trim', explode(',', $by)) : [];
-        $dims = implode(', ', array_keys(self::BREAKDOWNS));
+        $levels = self::levels($params);
         if ($levels === [] || count($levels) > self::GROUPS_MAX_LEVELS) {
-            throw new ValidationException('Invalid by', ['by' => 'One to ' . self::GROUPS_MAX_LEVELS . ' dimensions, comma separated, outermost first, from: ' . $dims]);
+            throw new ValidationException('Invalid by', ['by' => 'One to ' . self::GROUPS_MAX_LEVELS . ' dimensions, comma separated, outermost first, from: '
+                . implode(', ', self::breakdownDimensions()) . ', or var:<parameter> for a traffic source\'s custom variable']);
         }
-        foreach ($levels as $level) {
-            if (!isset(self::BREAKDOWNS[$level])) {
-                throw new ValidationException('Invalid by', ['by' => "\"$level\" is not a dimension; valid: $dims"]);
-            }
-        }
+        $variables = $this->customVariables();
+        $dimensions = array_map(static fn (string $level): ReportDimension => self::dimension($level, 'by', $variables), $levels);
         if (count(array_unique($levels)) !== count($levels)) {
             throw new ValidationException('Invalid by', ['by' => 'Each dimension once']);
         }
@@ -1616,14 +1799,18 @@ class ReportsController
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
         }
+        $conversions = $this->conversionsJoin($dimensions, $params);
+        $sums = $conversions !== '' ? LedgerLevels::sums('de', $cost) : [
+            'clicks' => 'SUM(de.clicks)', 'click_out' => 'SUM(de.click_out)', 'leads' => 'SUM(de.leads)',
+            'income' => 'SUM(de.income)', 'cost' => 'SUM(' . $cost . ')',
+        ];
         $last = count($levels) - 1;
         $select = [];
         $joins = [];
         $group = [];
         $metrics = [self::metricsSelect(static fn (string $column): string => "leaf.$column")];
         $windows = [];
-        foreach ($levels as $n => $level) {
-            $bd = self::BREAKDOWNS[$level];
+        foreach ($dimensions as $n => $dimension) {
             $alias = static fn (string $sql): string => (string) preg_replace(
                 '/\\b(' . implode('|', self::JOIN_ALIASES) . ')\\b/',
                 '${1}' . $n,
@@ -1631,14 +1818,13 @@ class ReportsController
             );
             // Left joins: a click with no value at this level stays in its
             // parent's totals, as the page's "[No …]" row.
-            $joins[] = str_replace('INNER JOIN', 'LEFT JOIN', $alias(self::dimensionJoin($level)));
-            $select[] = $alias("ref.{$bd['id']}") . " AS l{$n}_id";
-            $select[] = $alias($bd['name_sql'] ?? "ref.{$bd['name']}") . " AS l{$n}_name";
-            foreach ($bd['extra'] ?? [] as $key => $expr) {
+            $joins[] = str_replace('INNER JOIN', 'LEFT JOIN', $alias($dimension->join));
+            $select[] = $alias($dimension->idSql) . " AS l{$n}_id";
+            $select[] = $alias($dimension->nameSql) . " AS l{$n}_name";
+            foreach ($dimension->extra as $key => $expr) {
                 $select[] = $alias($expr) . " AS l{$n}_x_$key";
-                $group[] = $alias($expr);
             }
-            $group[] = $alias($bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}");
+            $group[] = $alias($dimension->groupSql);
             if ($n < $last) {
                 // An outer group is keyed by its id under its parent's, as
                 // the tree below keys it; NULL ids partition together, as
@@ -1659,10 +1845,10 @@ class ReportsController
         $sql = 'SELECT leaf.*,
                 ' . implode(",\n                ", $metrics) . '
             FROM (SELECT ' . implode(', ', $select) . ',
-                    SUM(de.clicks) AS clicks, SUM(de.click_out) AS click_out, SUM(de.leads) AS leads,
-                    SUM(de.income) AS income, SUM(' . $cost . ') AS cost
+                    ' . implode(', ', array_map(static fn (string $sum, string $column): string => "$sum AS $column", $sums, array_keys($sums))) . '
                 FROM 202_dataengine de
                 ' . implode("\n                ", $joins) . '
+                ' . $conversions . '
                 ' . ($ledger?->join ?? '') . '
                 WHERE ' . implode(' AND ', $where) . '
                 GROUP BY ' . implode(', ', $group) . '
@@ -1692,24 +1878,20 @@ class ReportsController
         $root = ['children' => []];
         foreach ($leaves as $leaf) {
             $node = &$root;
-            foreach ($levels as $n => $level) {
-                $id = $leaf["l{$n}_id"];
-                $key = $id === null ? 'none' : 'id:' . $id;
+            foreach ($dimensions as $n => $dimension) {
+                $extra = [];
+                foreach (array_keys($dimension->extra) as $x) {
+                    $extra[$x] = $leaf["l{$n}_x_$x"];
+                }
+                $group = $dimension->present($leaf["l{$n}_id"], $leaf["l{$n}_name"], $extra);
+                $key = $group['id'] === null ? 'none' : 'id:' . $group['id'];
                 if ($n === $last && isset($node['children'][$key])) {
                     // Two rows for one group would each hold part of its
                     // figures; keeping either is a silent drop of the other.
-                    throw new DatabaseException("Group report read one $level group twice");
+                    throw new DatabaseException("Group report read one $dimension->name group twice");
                 }
                 if (!isset($node['children'][$key])) {
-                    $name = $leaf["l{$n}_name"];
-                    if ($name !== null && in_array($level, self::VISITOR_AUTHORED_BREAKDOWNS, true)) {
-                        $name = ResponseSanitizer::cleanRowFields(['name' => $name], ['name'])['name'];
-                    }
-                    $child = ['breakdown' => $level, 'id' => $id === null ? null : (int) $id, 'name' => $name];
-                    foreach (array_keys(self::BREAKDOWNS[$level]['extra'] ?? []) as $x) {
-                        $child[$x] = $leaf["l{$n}_x_$x"] === null ? null : (int) $leaf["l{$n}_x_$x"];
-                    }
-                    $node['children'][$key] = $child
+                    $node['children'][$key] = ['breakdown' => $dimension->name] + $group
                         + self::prefixedMetrics($leaf, $n === $last ? '' : "g{$n}_")
                         + ($n < $last ? ['children' => []] : []);
                 }
@@ -1722,15 +1904,16 @@ class ReportsController
             'data' => self::presentGroups($root['children'], $sortBy, $sortDir),
             'totals' => $total,
             'by' => $levels,
-            'available_breakdowns' => array_keys(self::BREAKDOWNS),
+            'available_breakdowns' => self::breakdownDimensions(),
+            'available_variables' => array_keys($variables),
         ] + $this->money($params) + $this->ledgerMeta($ledger);
     }
 
     /**
      * A dimension's join onto 202_dataengine `de` as the alias `ref`: its own
      * `join` when it has one, else its table on its id, within the click's
-     * account for ACCOUNT_DIMENSIONS (a rule through its rotator, which is
-     * the account's).
+     * account for ACCOUNT_DIMENSIONS (a rule, and a rule's redirect, through
+     * its rotator, which is the account's).
      */
     private static function dimensionJoin(string $dimension): string
     {
@@ -1743,6 +1926,9 @@ class ReportsController
             $on .= ' AND ref.user_id = de.user_id';
         } elseif ($dimension === 'rotator_rule') {
             $on .= ' AND ref.rotator_id IN (SELECT ro.id FROM 202_rotators ro WHERE ro.user_id = de.user_id)';
+        } elseif ($dimension === 'rotator_rule_redirect') {
+            $on .= ' AND ref.rule_id IN (SELECT rr.id FROM 202_rotator_rules rr'
+                . ' JOIN 202_rotators ro ON ro.id = rr.rotator_id WHERE ro.user_id = de.user_id)';
         }
 
         return "INNER JOIN {$bd['table']} ref ON $on";
@@ -4453,7 +4639,7 @@ class ReportsController
      * @param array<string, mixed> $row
      * @return array<string, int|float>
      */
-    private static function typedMetrics(array $row): array
+    public static function typedMetrics(array $row): array
     {
         $out = [];
         foreach (self::METRIC_FIELDS as $field) {

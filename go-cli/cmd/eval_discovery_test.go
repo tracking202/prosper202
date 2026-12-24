@@ -1,9 +1,18 @@
 package cmd
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"regexp/syntax"
 	"runtime"
 	"strings"
 	"testing"
@@ -139,9 +148,9 @@ func TestEvalRunDiscoveryErrorContract(t *testing.T) {
 	}
 }
 
-// Every shipped discovery case fits this CLI and can be passed: the answer
-// its own first alternatives spell out passes, and a reply with no answer
-// does not. A case that fails here would fail every agent.
+// Every shipped discovery case fits this CLI, and every alternative of its
+// steps can be passed: the answer the alternative spells out passes. One that
+// fails here would fail every agent.
 func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 	bin := realCLI(t)
 	setTestHome(t, t.TempDir())
@@ -149,57 +158,330 @@ func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) < 3 {
+	if len(cases) < 70 {
 		t.Fatalf("%d discovery cases: the loader no longer reads the directory", len(cases))
 	}
-	answers := t.TempDir()
 	for _, c := range cases {
 		if c.MaxCalls == 0 || c.Priority == "" {
 			t.Errorf("%s: a shipped case says its priority and max_calls", c.ID)
 		}
-		if err := os.WriteFile(filepath.Join(answers, c.ID), []byte(answerTo(c)), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
-	out, err := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--repeat", "1", "--p202-bin", bin,
-		"--agent-cmd", `cat '`+answers+`'/"$P202_EVAL_CASE_ID"`)
-	if err != nil {
-		t.Errorf("a case's own answer does not pass it: %v", err)
-	}
-	for _, r := range out.Data {
+	replies := answersTo(t, cases)
+	for i, r := range gradeReplies(t, bin, replies) {
 		if r.Status != "pass" {
-			t.Errorf("%s: %v", r.ID, r.Attempts[0].Failures)
+			t.Errorf("%s: %q does not pass it: %v", replies[i].c.ID, replies[i].text, r.Attempts[0].Failures)
 		}
-	}
-	if out.Summary["total"] != float64(len(cases)) {
-		t.Errorf("ran %v of %d cases", out.Summary["total"], len(cases))
 	}
 }
 
-// answerTo is the reply a case's own steps spell out.
-func answerTo(c eval.DiscoveryCase) string {
-	if c.None {
-		return "NONE: p202 does not do this\n"
+// caseReply is a reply to grade against a case.
+type caseReply struct {
+	c    eval.DiscoveryCase
+	text string
+}
+
+// gradeReplies grades every reply in one run. Each gets its own copy of the
+// case, whose ask is the reply's number: all the agent knows to answer by.
+func gradeReplies(t *testing.T, bin string, replies []caseReply) []eval.DiscoveryResult {
+	t.Helper()
+	dir := t.TempDir()
+	var copies []eval.DiscoveryCase
+	for i, r := range replies {
+		n := fmt.Sprint(i)
+		c := r.c
+		c.ID, c.Ask = "reply-"+n, n
+		copies = append(copies, c)
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(r.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var b strings.Builder
-	line := func(a eval.Alternative) {
-		b.WriteString("COMMAND: p202 " + a.Cmd)
-		for name, v := range a.Flags {
-			value := "true" // a switch on, or some value for any other flag
-			if v != nil {
-				value = *v
+	raw, err := json.Marshal(copies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "replies.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runDiscoveryEval(t, "--mode", "help-only", "--cases", file, "--repeat", "1", "--p202-bin", bin,
+		"--agent-cmd", `cat '`+dir+`'/"$P202_EVAL_ASK"`)
+	if len(out.Data) != len(replies) {
+		t.Fatalf("%d results for %d replies", len(out.Data), len(replies))
+	}
+	return out.Data
+}
+
+// The eval asks' discovery cases carry the asks of cases/, word for word: an
+// ask reworded there and not here would measure two different tasks.
+func TestEvalAskDiscoveryCasesAreTheEvalAsks(t *testing.T) {
+	behavioral, err := eval.LoadCases(repoPath("tests", "fixtures", "agent-eval", "cases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := map[string]string{}
+	for _, c := range behavioral {
+		asks["eval-"+c.ID] = c.Ask
+	}
+	copies, err := eval.LoadDiscoveryCases(filepath.Join(discoveryDir(), "eval-asks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(copies) != 40 {
+		t.Errorf("%d eval asks as discovery cases, want the 40 the first pilot counted", len(copies))
+	}
+	for _, c := range copies {
+		if want, known := asks[c.ID]; !known || c.Ask != want {
+			t.Errorf("%s: its ask is not the one in cases/ (%q)", c.ID, want)
+		}
+	}
+}
+
+// A reserve set is the one whose hash is recorded, still fits this CLI, and is
+// not read with the development cases. Its failures name no task: a message
+// that quoted one would show it to whoever reads the log.
+func TestReserveDiscoverySetsAreAsRecorded(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	dir := repoPath("tests", "fixtures", "agent-eval", "discovery", "reserve")
+	hashes, err := os.ReadFile(filepath.Join(dir, "HASHES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(hashes)), "\n") {
+		if sum, name, ok := strings.Cut(line, "  "); ok {
+			recorded[name] = sum
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 || len(files) != len(recorded) {
+		t.Fatalf("%d reserve sets and %d recorded hashes", len(files), len(recorded))
+	}
+	development, err := eval.LoadDiscoveryCases(discoveryDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inDevelopment := map[string]bool{}
+	for _, c := range development {
+		inDevelopment[c.Ask], inDevelopment[c.ID] = true, true
+	}
+	for _, file := range files {
+		name := strings.TrimSuffix(filepath.Base(file), ".gz")
+		packed, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unpacked, err := gzip.NewReader(packed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(unpacked)
+		if err := errors.Join(err, packed.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != recorded[name] {
+			t.Errorf("%s is not the set that was recorded: its hash is %s, %s was recorded", name, got, recorded[name])
+			continue
+		}
+
+		plain := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(plain, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		const stale = "%s no longer fits this p202: a command or flag it names is gone. " +
+			"Move it to the development cases, corrected, and write a new set in its place"
+		cases, err := eval.LoadDiscoveryCases(plain)
+		if err != nil || len(cases) < 20 {
+			t.Errorf(stale+" (%d tasks read, 20 needed)", name, len(cases))
+			continue
+		}
+		if stdout, _, err := executeCommand("eval", "run", "--json", "--mode", "help-only", "--cases", plain, "--repeat", "1",
+			"--p202-bin", bin, "--agent-cmd", "echo 'NONE: only asking whether the set loads'"); exitCodeForError(err) == ExitValidation || stdout == "" {
+			t.Errorf(stale, name)
+			continue
+		}
+		for _, c := range cases {
+			if inDevelopment[c.Ask] || inDevelopment[c.ID] {
+				t.Errorf("%s has a task the development cases have too", name)
 			}
-			b.WriteString(" --" + name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'")
 		}
-		b.WriteString("\n")
+		failed := 0
+		for _, r := range gradeReplies(t, bin, answersTo(t, cases)) {
+			if r.Status != "pass" {
+				failed++
+			}
+		}
+		if failed > 0 {
+			t.Errorf("%s: %d of the answers its own steps spell out do not pass", name, failed)
+		}
 	}
-	for _, s := range c.Steps {
-		if len(s.OneOf) > 0 {
-			line(s.OneOf[0])
+}
+
+// The command the reserve sets' README gives prints the figures and names no
+// task. It is run on a development set packed in the reserve one's place.
+func TestReserveReadmeCommandNamesNoTask(t *testing.T) {
+	bin := realCLI(t)
+	if _, err := exec.LookPath("jq"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("the documented command needs jq, and CI has to run it")
 		}
-		for _, a := range s.AllOf {
-			line(a)
+		t.Skip("the documented command needs jq")
+	}
+	readme, err := os.ReadFile(repoPath("tests", "fixtures", "agent-eval", "discovery", "reserve", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, _ := strings.Cut(string(readme), "```bash\n")
+	block, _, closed := strings.Cut(block, "```")
+	const agent = `'/path/to/your-agent "$P202_EVAL_PROMPT"'`
+	if !closed || strings.Count(block, agent) != 1 {
+		t.Fatalf("the README's command is not the one this test runs:\n%s", block)
+	}
+	// --p202-bin, because the program behind go-cli/p202 here is the test binary.
+	block = strings.Replace(block, agent, "'echo COMMAND: p202 report summary' --p202-bin '"+bin+"'", 1)
+
+	set := filepath.Join(discoveryDir(), "search-queries.json")
+	raw, err := os.ReadFile(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := t.TempDir()
+	reserve := filepath.Join(checkout, "tests", "fixtures", "agent-eval", "discovery", "reserve")
+	for _, dir := range []string{reserve, filepath.Join(checkout, "go-cli")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
 		}
 	}
-	return b.String()
+	var packed bytes.Buffer
+	zip := gzip.NewWriter(&packed)
+	if _, err := zip.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zip.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reserve, "reserve-1.json.gz"), packed.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bin, filepath.Join(checkout, "go-cli", "p202")); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("sh", "-c", block)
+	cmd.Dir = checkout
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	said, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, said)
+	}
+	cases, err := eval.LoadDiscoveryCases(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary map[string]interface{}
+	if err := json.Unmarshal(said, &summary); err != nil || summary["total"] != float64(len(cases)) {
+		t.Errorf("it does not print the summary of %d tasks (%v):\n%s", len(cases), err, said)
+	}
+	for _, c := range cases {
+		if strings.Contains(string(said), c.ID) {
+			t.Errorf("it names the task %s", c.ID)
+		}
+	}
+}
+
+// answersTo are the replies the cases' own steps spell out: for each case one
+// with every step's first alternative, one with every second, and so on.
+func answersTo(t *testing.T, cases []eval.DiscoveryCase) []caseReply {
+	t.Helper()
+	var replies []caseReply
+	for _, c := range cases {
+		if c.None {
+			replies = append(replies, caseReply{c, "NONE: p202 does not do this\n"})
+			continue
+		}
+		most := 1
+		for _, s := range c.Steps {
+			most = max(most, len(s.OneOf))
+		}
+		for n := range most {
+			var b strings.Builder
+			for _, s := range c.Steps {
+				list := s.AllOf
+				if len(s.OneOf) > 0 {
+					a := s.OneOf[min(n, len(s.OneOf)-1)]
+					list = append([]eval.Alternative{a}, a.Then...)
+				}
+				for _, a := range list {
+					b.WriteString("COMMAND: p202 " + a.Cmd)
+					for name, v := range a.Flags {
+						value := "true" // a switch on, or some value for any other flag
+						if v != nil {
+							value = sampleOf(t, *v)
+						}
+						b.WriteString(" --" + name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'")
+					}
+					b.WriteString("\n")
+				}
+			}
+			replies = append(replies, caseReply{c, b.String()})
+		}
+	}
+	return replies
+}
+
+var expressionIn = regexp.MustCompile(`"/(?:[^"\\]|\\.)*/"`)
+
+// sampleOf is a value a case's pattern matches: the pattern itself, with what
+// stands for a regular expression (/…/) replaced by a text it matches.
+func sampleOf(t *testing.T, pattern string) string {
+	t.Helper()
+	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
+		re, err := syntax.Parse(pattern[1:len(pattern)-1], syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return shortestMatch(re)
+	}
+	if !json.Valid([]byte(pattern)) {
+		return pattern
+	}
+	return expressionIn.ReplaceAllStringFunc(pattern, func(quoted string) string {
+		var inner string
+		if err := json.Unmarshal([]byte(quoted), &inner); err != nil {
+			t.Fatal(err)
+		}
+		out, err := json.Marshal(sampleOf(t, inner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	})
+}
+
+func shortestMatch(re *syntax.Regexp) string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return string(re.Rune)
+	case syntax.OpCharClass:
+		if regexp.MustCompile("^" + re.String() + "$").MatchString("1") {
+			return "1"
+		}
+		return string(re.Rune[0])
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return "x"
+	case syntax.OpConcat:
+		var b strings.Builder
+		for _, sub := range re.Sub {
+			b.WriteString(shortestMatch(sub))
+		}
+		return b.String()
+	case syntax.OpAlternate, syntax.OpCapture, syntax.OpPlus:
+		return shortestMatch(re.Sub[0])
+	case syntax.OpRepeat:
+		return strings.Repeat(shortestMatch(re.Sub[0]), re.Min)
+	}
+	return "" // ?, * and the empty match
 }
