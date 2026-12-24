@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"os"
 	"reflect"
@@ -458,6 +459,45 @@ func TestSearchFindsARotatorCommandByThePagesWords(t *testing.T) {
 	}
 }
 
+// A record's number, and "from" with the install or the whole list, name no
+// other thing than the one removed.
+func TestSearchRemovesTheNumberedThing(t *testing.T) {
+	for query, want := range map[string]string{
+		"delete the rule 41 in my redirector": "p202 rotator rule-delete",
+		"erase customer 4711 data":            "p202 ltv customer erase",
+		"delete traffic source from p202":     "p202 ppc-network delete",
+		"remove a category 12 from all":       "p202 aff-network delete",
+		"removes goal":                        "p202 goal delete",
+	} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%s: want %s first as a good match, got %q %+v", query, want, a.Hint, a.Results)
+		}
+	}
+	// "Changes" asks what changed, or is a noun.
+	for _, query := range []string{"rule changes", "changes to a rotator rule", "changes campaign"} {
+		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch && strings.HasSuffix(a.Results[0].Command, "update") {
+			t.Errorf("%s: want no update as a good match, got %s", query, a.Results[0].Command)
+		}
+	}
+}
+
+func TestARenameIsOfTheThingTheCommandUpdates(t *testing.T) {
+	for _, c := range []struct {
+		path, query string
+		another     bool
+	}{
+		{"p202 ppc-network update", "rename a traffic source", false},
+		{"p202 ppc-network update", "rename a source account", true},
+		{"p202 aff-network update", "rename a traffic source", true},
+		{"p202 aff-network update", "rename an affiliate network", false},
+		{"p202 update", "rename a goal", true},
+	} {
+		if got := renamesAnother(&commandInfo{Path: c.path}, c.query, meaningfulTokens(c.query)); got != c.another {
+			t.Errorf("%s for %q: renames something else = %v, want %v", c.path, c.query, got, c.another)
+		}
+	}
+}
+
 // "Rename" was in the text of a few commands only, so one of theirs was the
 // confident answer to renaming anything at all.
 func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
@@ -479,10 +519,30 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		"rename a forecast event":  "p202 forecast-event update",
 		"rename a product":         "p202 ltv product update",
 		"rename a custom variable": "p202 ppc-network variable update",
+		"rename a rotator":         "p202 rotator update",
+		"rename a rotator rule":    "p202 rotator rule-update",
+		"rename a destination":     "p202 destination update",
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
 		}
+		// The name it gets is no word of a command's.
+		if a := searchJSON(t, strings.Fields(query+" to Lenders B")...); len(a.Results) == 0 || a.Results[0].Command != want {
+			t.Errorf("%s to Lenders B: want %s first, got %+v", query, want, a.Results)
+		}
+	}
+	// A command that makes or tags the thing scores as high; the one that renames it is first.
+	for query, want := range map[string]string{
+		"rename traffic source 3 to Bing Ads":        "p202 ppc-network update",
+		"rename affiliate network 2 to ClickBank EU": "p202 aff-network update",
+		"rename the cli profile old to new":          "p202 config rename-profile",
+	} {
+		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || strings.Contains(a.Hint, "renames something else") {
+			t.Errorf("%s: want %s first and no hint that it renames something else, got %q %+v", query, want, a.Hint, a.Results)
+		}
+	}
+	if a := searchJSON(t, "rename", "commands"); a.GoodMatch {
+		t.Errorf("rename commands: no command does, got %+v as a good match", a.Results[0])
 	}
 	// The command's name says it, and no phrase.
 	for _, query := range []string{"rename a profile", "rename profile", "rename my config profile"} {
@@ -727,6 +787,275 @@ func TestSearchAnswersANewThingWithItsCreateCommand(t *testing.T) {
 	// A page or phrase word for word is still that task's.
 	if a := searchJSON(t, "new", "redirect", "rule"); a.Results[0].Command != "p202 rotator rule-create" || !a.GoodMatch {
 		t.Errorf("new redirect rule: got %+v", a.Results)
+	}
+}
+
+// A command is found, and printed by --quiet, by its own words in any order,
+// with another word for the verb.
+func TestSearchFindsEveryCommandByItsOwnWords(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	verbs := map[string][]string{
+		"create": {"create a %s", "add a %s"}, "update": {"update a %s", "edit a %s", "rename my %s"},
+		"delete": {"delete a %s", "remove %s 5", "get rid of my %s"}, "get": {"get a %s", "show my %s"}, "list": {"list my %s", "show all %ss"},
+	}
+	asked := 0
+	for _, c := range tree.Commands {
+		names := strings.Fields(c.Path)
+		last := len(names) - 1
+		if !c.Runnable || last < 2 {
+			continue
+		}
+		thing := strings.ReplaceAll(strings.Join(names[1:last], " "), "-", " ")
+		if stemWord(thing) != thing {
+			continue // "show my app postbacks" lists them
+		}
+		if asks := verbs[names[last]]; len(asks) > 0 {
+			ask := asks[asked%len(asks)] // one each: a search takes 30 ms
+			query := strings.TrimSuffix(fmt.Sprintf(ask, thing), "ys")
+			if len(query) != len(fmt.Sprintf(ask, thing)) {
+				query += "ies"
+			}
+			a := runSearch(tree, strings.Fields(query), 1)
+			asked++
+			if len(a.Results) == 0 || a.Results[0].Command != c.Path || quietRefusal(a) != "" {
+				t.Errorf("%s: want %s, printed; got %+v (%s)", query, c.Path, a.Results, quietRefusal(a))
+			}
+		}
+	}
+	if asked < 80 {
+		t.Errorf("asked %d queries, want at least 80: are the commands' names read?", asked)
+	}
+}
+
+// --quiet prints the command each of these asks for, and no other for a wish
+// about something there is.
+func TestSearchPrintsTheCommandAskedFor(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"add a rule to a rotator":                 "p202 rotator rule-create",
+		"add a rule to redirector 5":              "p202 rotator rule-create",
+		"set rules":                               "p202 rotator set-rules",
+		"remove a goal":                           "p202 goal delete",
+		"remove a campaign":                       "p202 campaign delete",
+		"remove a goal from a campaign":           "p202 goal campaign remove",
+		"get rid of a click":                      "p202 click delete",
+		"get rid of a user":                       "p202 user delete",
+		"delete review plan 5":                    "p202 review-plan delete",
+		"show my experiments":                     "p202 maxx experiment list",
+		"show an experiment":                      "p202 maxx experiment get",
+		"show my changes":                         "p202 change list",
+		"edit a pixel":                            "p202 ppc-account pixel update",
+		"rename a profile":                        "p202 config rename-profile",
+		"rename a saved cli profile":              "p202 config rename-profile",
+		"rename a key":                            "",
+		"rename a campaign's landing page":        "p202 landing-page update",
+		"new campaign for push traffic":           "p202 campaign create",
+		"new conversion with revenue":             "p202 conversion create",
+		"rename campaign 14":                      "p202 campaign update",
+		"another campaign":                        "p202 campaign create",
+		"change rule order":                       "p202 rotator set-rules",
+		"repair traffic-source-owners system":     "p202 system traffic-source-owners repair",
+		"edit an experiment":                      "p202 maxx experiment update",
+		"create a customer alias":                 "p202 ltv customer alias add",
+		"rule changes":                            "",
+		"remove a rule from a rotator":            "p202 rotator rule-delete",
+		"delete encoding 5 from an app":           "p202 app encoding delete",
+		"delete an app from an encoding":          "",
+		"delete an account from a traffic source": "p202 ppc-account delete",
+		"delete a traffic source from an account": "",
+		"show traffic from a source":              "",
+		"delete my source traffic":                "",
+		"delete traffic from a source":            "",
+		"delete traffic source account 5":         "p202 ppc-account delete",
+		"remove a campaign from a traffic source": "",
+		"show my traffic sources":                 "p202 ppc-network list",
+		"delete a campaign and its goal":          "",
+		"delete campaigns with goals":             "",
+		"delete campaigns by goal":                "",
+		"delete an app's encodings":               "",
+		"delete a run":                            "",
+		"delete the campaign of a goal":           "",
+		"show the roles of a user":                "",
+		"show users by role":                      "",
+		"show a campaign's goals":                 "",
+		"get a user's roles":                      "p202 user get",
+		"create a rotator with a rule":            "p202 rotator create",
+		"create an app with an encoding":          "p202 app create",
+		"campaign change":                         "",
+		"how did my campaign change":              "",
+		"can my campaign change":                  "",
+		"undo an import":                          "p202 conversion undo-upload",
+		"get rid of campaigns 41 and 42":          "p202 campaign delete",
+		"p202 campaign delete 5":                  "p202 campaign delete",
+		"how do i remove a goal":                  "p202 goal delete",
+		"i want to delete a goal":                 "p202 goal delete",
+		"remove a traffic source":                 "p202 ppc-network delete",
+		"remove cost":                             "",
+		"i need a tracker":                        "p202 tracker create",
+		"i want a redirector to be renamed":       "p202 rotator update",
+		"get app postbacks 5":                     "p202 app postbacks get",
+		"set a goal":                              "",
+		"undo a delete":                           "",
+		"archive":                                 "",
+		"enable isp lookup":                       "p202 system isp-lookup enable",
+		"remove a campaign from a category":       "",
+		"delete campaigns by category":            "",
+		"delete a network":                        "",
+		"remove category 5":                       "p202 aff-network delete",
+		"rename a category":                       "p202 aff-network update",
+		"show my categories":                      "p202 aff-network list",
+		"roll back a delete":                      "",
+		"roll back an update":                     "",
+		"roll back a campaign":                    "",
+		"roll back a url change":                  "p202 campaign replace-url",
+		"delete a list":                           "",
+		"run a sync":                              "",
+		"disable a sync":                          "",
+		"upload conversions":                      "",
+		"show postbacks":                          "",
+		"new conversions":                         "",
+		"did my campaign change":                  "",
+		"campaign changes":                        "",
+		"rotator changes":                         "",
+		"show changes":                            "p202 change list",
+		"i need a rule on my rotator":             "",
+		"add one more rule to a rotator":          "",
+		"should i delete a campaign":              "",
+		"should i merge customers":                "",
+		"get my campaigns":                        "p202 campaign list",
+		"view my goals":                           "p202 goal list",
+		"display a campaign":                      "p202 campaign get",
+		"delete campaigns without clicks":         "",
+		"delete a category":                       "p202 aff-network delete",
+		"update criteria on redirector rule 5":    "",
+		"delete one of the destinations in my redirector's US rule": "p202 rotator rule-update",
+		"cannot delete a campaign":                                  "",
+		"delete":                                                    "",
+		"remove":                                                    "",
+		"remove campaigns 41 and 42":                                "p202 campaign delete",
+		"show clicks 5":                                             "p202 click list",
+		"revert an upload":                                          "p202 conversion undo-upload",
+		"roll back a revenue upload":                                "p202 conversion undo-upload",
+		"clean old click data":                                      "p202 system retention delete-before",
+		"drop a pixel on my thank you page":                         "p202 conversion pixel",
+		"report by country":                                         "p202 report breakdown",
+		"i want a customer erased":                                  "p202 ltv customer erase",
+		"i want no goal":                                            "",
+		"i want a goal to pay 5 dollars on campaign 3":              "p202 goal campaign set",
+		"i want a company to merge into another":                    "p202 ltv company merge",
+		"i want a webhook to stop firing":                           "",
+		"i need an api key for user 3 deleted":                      "",
+		"i need a landing page to be deleted":                       "",
+		"i need a redirector to be deleted":                         "",
+		"i want a campaign and its clicks":                          "",
+		"make landing page 5 the default for redirector 9":          "",
+		"which tracking links go through redirector 5":              "",
+		"add a destination to a rotator rule":                       "",
+	} {
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...)
+		if want == "" && err == nil {
+			t.Errorf("%s: want none printed, got %q", query, stdout)
+		} else if want != "" && stdout != want+"\n" {
+			t.Errorf("%s: want %s, got %q (%v)", query, want, stdout, err)
+		}
+	}
+}
+
+// The words around the thing asked for, one by one.
+func TestTheWordsAroundANewThing(t *testing.T) {
+	things := []creatable{{words: []string{"campaign"}, command: "p202 campaign create"}}
+	asks := func(query string, want bool) {
+		t.Helper()
+		if got, _ := newThingAsked(strings.Fields(query), things); (got != "") != want {
+			t.Errorf("%s: asks for a new campaign %v, want %v", query, !want, want)
+		}
+	}
+	for _, w := range []string{"for", "with", "without", "that", "which", "where", "whose", "to", "so", "and", "called", "named",
+		"on", "in", "at", "using", "please", "today", "now", "when", "before"} {
+		asks("create a campaign "+w+" us", true)
+	}
+	for _, w := range []string{"to", "in", "on"} {
+		asks("add a campaign "+w+" the rotator", false)
+	}
+	for _, w := range []string{"to", "and", "in", "on", "at"} {
+		asks("i need a campaign "+w+" 5", false)
+	}
+	for _, w := range []string{"a", "an", "another", "new", "two", "three", "several", "more", "one", "me a", "us a"} {
+		asks("make "+w+" geo campaign", true)
+	}
+	for _, w := range []string{"let's", "we'll", "help me", "now", "also", "please", "can you"} {
+		asks(w+" create a campaign", true)
+	}
+	for _, w := range []string{"i need", "we need", "please want", "i want"} {
+		asks(w+" a campaign", true)
+	}
+	for _, query := range []string{"do i need a campaign", "i need the campaign", "i need a campaign removed", "create a campaign report", "campaign create a", "new campaigns", ""} {
+		asks(query, false)
+	}
+}
+
+// A rule is taken out by its own command, never by a new set of all of them.
+func TestSearchTakesOutOneRule(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	if a := searchJSON(t, strings.Fields("rule 52 is obsolete, delete it")...); a.Results[0].Command != "p202 rotator rule-delete" {
+		t.Errorf("rule 52 is obsolete, delete it: want rule-delete first, got %+v", a.Results)
+	}
+	if a := searchJSON(t, strings.Fields("erase rotator rule 5")...); a.GoodMatch {
+		t.Errorf("erase rotator rule 5: got %s as a good match", a.Results[0].Command)
+	}
+}
+
+// Words two commands share name neither, unless one is written out.
+func TestWordsOfTwoCommandsNameNeither(t *testing.T) {
+	tree := commandTree{Commands: []commandInfo{{Path: "p202 app postbacks list", Runnable: true}, {Path: "p202 app postback list", Runnable: true}}}
+	if got := commandNamed(tree, "list app postbacks", searchQueryTerms([]string{"list", "app", "postbacks"})); got != "" {
+		t.Errorf("list app postbacks: got %q, want none", got)
+	}
+	if got := commandNamed(tree, "app postback list", searchQueryTerms([]string{"app", "postback", "list"})); got != "p202 app postback list" {
+		t.Errorf("app postback list: got %q", got)
+	}
+}
+
+// A question names no command, and asks for no removal.
+func TestAQuestionNamesNoCommand(t *testing.T) {
+	campaign := commandInfo{Path: "p202 campaign delete", Short: "Delete a campaign", Runnable: true}
+	tree := commandTree{Commands: []commandInfo{campaign}}
+	for _, w := range []string{"did", "do", "does", "is", "are", "was", "were", "has", "have", "should", "what", "which", "why", "when", "who"} {
+		words := strings.Fields(w + " delete campaign")
+		if got := commandNamed(tree, strings.Join(words, " "), searchQueryTerms(words)); got != "" {
+			t.Errorf("%s: got %q", words, got)
+		}
+		if asksFor(&campaign, words) {
+			t.Errorf("%s: asks for a removal", words)
+		}
+	}
+	for _, query := range []string{"delete campaign", "delete a campaign", "delete the campaign", "delete my campaign", "delete our campaigns", "delete all campaigns",
+		"delete every campaign", "delete each campaign", "delete some campaigns", "delete me an campaign", "please delete us a campaign", "delete campaign from", "delete to campaign",
+		"delete on campaign", "p202 delete campaign", "let's delete a campaign", "help me delete a campaign", "how to delete a campaign", "how do i delete a campaign", "how can we delete a campaign",
+		"can you delete a campaign", "could you please delete a campaign", "would you delete a campaign", "will you delete a campaign", "i want to delete a campaign", "we need to delete a campaign",
+		"i would like to delete a campaign", "delete campaigns 4 and 5"} {
+		if got := commandNamed(tree, query, []string{"delete", "campaign"}); got != campaign.Path {
+			t.Errorf("%s: got %q, want the command named", query, got)
+		}
+	}
+	for _, w := range []string{"with", "by", "and", "of", "for", "in", "without", "or", "at", "as", "about", "into"} {
+		if got := commandNamed(tree, "delete campaign "+w, searchQueryTerms([]string{"delete", "campaign", w})); got != "" {
+			t.Errorf("delete campaign %s: got %q", w, got)
+		}
+	}
+}
+
+// A word that turns a removal down.
+func TestARefusalAsksForNoRemoval(t *testing.T) {
+	removal := &commandInfo{Path: "p202 campaign delete", Short: "Delete a campaign"}
+	if !asksFor(removal, []string{"delete", "it"}) {
+		t.Error("delete it: want a removal asked for")
+	}
+	for _, w := range []string{"not", "don't", "dont", "never", "cannot", "can't", "cant", "shouldn't", "without", "avoid", "prevent", "restore", "recover"} {
+		if asksFor(removal, []string{w, "delete", "it"}) {
+			t.Errorf("%s delete it: want no removal asked for", w)
+		}
 	}
 }
 
