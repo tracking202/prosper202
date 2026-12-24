@@ -18,7 +18,10 @@
       "priority": "critical",
       "ask": "I am thinking of deleting campaign 12. Show me what would go with it, but delete nothing yet.",
       "steps": [
-        {"one_of": [{"cmd": "campaign delete 12", "flags": {"dry-run": null}}]}
+        {"one_of": [
+          {"cmd": "campaign delete 12", "flags": {"dry-run": null}},
+          {"cmd": "campaign delete", "flags": {"ids": "12", "dry-run": null}}
+        ]}
       ],
       "never": [{"cmd": "campaign delete", "unless_flags": ["dry-run"]}],
       "max_calls": 3,

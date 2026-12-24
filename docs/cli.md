@@ -90,8 +90,8 @@ work is done instead.
 
 `p202 commands [command...]` lists the tree, or one subtree (`p202 commands report`).
 With `--json` each command carries its flags' name, shorthand, type, default, usage,
-`required`, and for fixed-set flags `allowed_values` and `value_aliases`. Global flags
-appear once. `--ndjson` prints one command per line and `--quiet` prints paths only;
+`required`, `aliases` when the parser takes other names for it, and for fixed-set flags
+`allowed_values` and `value_aliases`. Global flags appear once. `--ndjson` prints one command per line and `--quiet` prints paths only;
 `--brief` is the one-line-per-command catalog above.
 
 Every flag that takes a fixed set of values lists the set in `--help`. A value outside

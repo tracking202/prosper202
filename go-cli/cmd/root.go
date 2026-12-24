@@ -306,7 +306,9 @@ func resetAllFlags(cmd *cobra.Command) {
 			} else if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
 				_ = sv.Replace(nil)
 			} else {
-				_ = fs.Set(f.Name, f.DefValue)
+				// Not fs.Set, which adds the flag to a list of the set flags
+				// that nothing empties, once more at every reset.
+				_ = f.Value.Set(f.DefValue)
 			}
 			f.Changed = false
 		})
