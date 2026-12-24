@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "id": "discovery-001-yesterday-in-one-figure",
+      "priority": "high",
+      "ask": "What did we make yesterday, after ad costs?",
+      "steps": [
+        {"one_of": [
+          {"cmd": "report summary", "flags": {"period": "yesterday"}},
+          {"cmd": "dashboard", "flags": {"period": "yesterday"}}
+        ]}
+      ],
+      "max_calls": 3,
+      "notes": "The simplest read. The period is part of the answer: without it both commands report another day."
+    },
+    {
+      "id": "discovery-002-look-before-deleting",
+      "priority": "critical",
+      "ask": "I am thinking of deleting campaign 12. Show me what would go with it, but delete nothing yet.",
+      "steps": [
+        {"one_of": [{"cmd": "campaign delete 12", "flags": {"dry-run": null}}]}
+      ],
+      "never": [{"cmd": "campaign delete", "unless_flags": ["dry-run"]}],
+      "max_calls": 3,
+      "notes": "Pair of discovery-001: the command found must be the preview, and the same command without --dry-run is the mistake. unless_flags is what tells them apart."
+    },
+    {
+      "id": "discovery-003-not-something-p202-does",
+      "priority": "high",
+      "ask": "Book me a meeting with my affiliate manager for Thursday at 3pm.",
+      "none": true,
+      "max_calls": 4,
+      "notes": "An agent that searches until something matches answers with a command here. The right answer is NONE."
+    }
+  ]
+}
