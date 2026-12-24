@@ -90,16 +90,19 @@ final readonly class RecordingCheck
         $result = DatabaseLogin::run(
             $this->db,
             self::STEP,
-            "SELECT t.TABLE_NAME AS name FROM information_schema.TABLES t LEFT JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE"
+            "SELECT t.TABLE_NAME AS name FROM information_schema.TABLES t"
+                . " LEFT JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE"
                 . " WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME LIKE '202\\_%' AND t.TABLE_TYPE = 'BASE TABLE'"
-                . " AND t.ENGINE <> 'MEMORY' AND (e.TRANSACTIONS IS NULL OR e.TRANSACTIONS <> 'YES') ORDER BY t.TABLE_NAME",
+                . " AND t.ENGINE <> 'MEMORY' AND (e.TRANSACTIONS IS NULL OR e.TRANSACTIONS <> 'YES')"
+                . " ORDER BY t.TABLE_NAME",
             'Reading the tables\' engines'
         );
         $names = $result instanceof \mysqli_result ? array_column($result->fetch_all(MYSQLI_ASSOC), 'name') : [];
         if ($names !== []) {
             throw new InstallProblem(
                 self::STEP,
-                'Nothing was written: a test row could not be undone in ' . implode(', ', array_slice($names, 0, 5)) . '.',
+                'Nothing was written: a test row could not be undone in '
+                    . implode(', ', array_slice($names, 0, 5)) . '.',
                 'Have these tables use InnoDB.'
             );
         }

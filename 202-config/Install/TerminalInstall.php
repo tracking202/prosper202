@@ -82,7 +82,10 @@ final class TerminalInstall
                 );
             }
             if ($tenant !== null && $this->config->tenant() !== $tenant) {
-                throw new InstallProblem('config', '202-config.php is there already, for another deployment; it was left as it is.');
+                throw new InstallProblem(
+                    'config',
+                    '202-config.php is there already, for another deployment; it was left as it is.'
+                );
             }
             $this->report->add('config', InstallReport::ALREADY, '202-config.php was there, and was left as it is');
         } else {

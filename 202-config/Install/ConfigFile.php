@@ -86,10 +86,14 @@ final readonly class ConfigFile
         }
         if ($tenant !== null) {
             $ids = "// Which tenant of a hosting company this is; its licence names both.\n"
-                . sprintf("define('%s', '%s');\ndefine('%s', '%s');\n\n", Identity::TENANT, $tenant[0], Identity::DEPLOYMENT, $tenant[1]);
+                . sprintf("define('%s', '%s');\n", Identity::TENANT, $tenant[0])
+                . sprintf("define('%s', '%s');\n\n", Identity::DEPLOYMENT, $tenant[1]);
             $content = str_replace(self::SETTINGS_END, $ids . self::SETTINGS_END, $content, $placed);
             if ($placed !== 1) {
-                throw new InstallProblem('config', '202-config-sample.php has no place for the tenant\'s ids; nothing was written.');
+                throw new InstallProblem(
+                    'config',
+                    '202-config-sample.php has no place for the tenant\'s ids; nothing was written.'
+                );
             }
         }
         $temp = $this->root . '/.202-config.' . bin2hex(random_bytes(8)) . '.tmp.php';

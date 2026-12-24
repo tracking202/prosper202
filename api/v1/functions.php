@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/legacy/functions.php';
+require_once dirname(__DIR__) . '/legacy/host-paused.php';
 
 function getStats($db, $variables): mixed {
     // Found by its hash, byte for byte (ApiKeyStore); an empty key finds nothing,

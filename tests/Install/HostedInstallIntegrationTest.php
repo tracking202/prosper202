@@ -20,7 +20,8 @@ use Tests\Support\ScratchDir;
 final class HostedInstallIntegrationTest extends TestCase
 {
     private const array COPIED = [
-        '202-config', '202-cronjobs', '202-config-sample.php', '202-login.php', '202-account', '202-css', '202-js', 'bin', 'vendor',
+        '202-config', '202-cronjobs', '202-config-sample.php', '202-login.php', '202-account', '202-css', '202-js',
+        'bin', 'vendor',
         'api', 'tracking202', 'index.php',
     ];
     private const string KEY = 'hosted-install-0123456789abcdef';
@@ -100,7 +101,8 @@ final class HostedInstallIntegrationTest extends TestCase
         self::assertSame(1, $other['exit']);
         self::assertStringContainsString('for another deployment', $other['json']['error']['message']);
         self::assertSame($config, file_get_contents(self::$directory . '/202-config.php'));
-        foreach ([['--tenant-id=' . self::$tenant], ['--tenant-id=x', '--deployment-id=' . self::$deployment]] as $wrong) {
+        $deployment = '--deployment-id=' . self::$deployment;
+        foreach ([['--tenant-id=' . self::$tenant], ['--tenant-id=x', $deployment]] as $wrong) {
             $refused = self::cli(['install', ...$wrong]);
             self::assertStringContainsString('go together', $refused['json']['error']['message']);
         }
@@ -111,14 +113,16 @@ final class HostedInstallIntegrationTest extends TestCase
         foreach (['before there is an owner', 'and after'] as $when) {
             $before = self::counts();
             $check = self::cli(['verify', '--recording', '--cron-wait=0'])['json'];
-            self::assertSame('done', array_column($check['steps'], 'status', 'step')['recording'], json_encode($check) ?: '');
+            $steps = array_column($check['steps'], 'status', 'step');
+            self::assertSame('done', $steps['recording'], json_encode($check) ?: '');
             self::assertMatchesRegularExpression('/\A[1-9][0-9]*\z/', $check['synthetic_click_id']);
             self::assertMatchesRegularExpression('/\A[1-9][0-9]*\z/', $check['synthetic_conversion_id']);
             self::assertSame($before, self::counts(), $when);
             self::assertNull($check['first_click_at'], 'a test click is no first click');
             self::claim();
         }
-        self::assertArrayNotHasKey('synthetic_click_id', self::cli(['verify', '--cron-wait=0'])['json'], 'only when asked for');
+        $plain = self::cli(['verify', '--cron-wait=0'])['json'];
+        self::assertArrayNotHasKey('synthetic_click_id', $plain, 'only when asked for');
     }
 
     /** @depends testTheRecordingCheckLeavesNothing */
@@ -137,7 +141,8 @@ final class HostedInstallIntegrationTest extends TestCase
     public function testALicenceIsTakenOnceThereIsAnOwnerAndAnotherTenantsIsNot(): void
     {
         $file = static fn (string $token): string => (string) json_encode([
-            'p202_licence' => 1, 'entitlement' => $token, 'key_document' => Vectors::lastingDocument(), 'revocations' => null,
+            'p202_licence' => 1, 'entitlement' => $token,
+            'key_document' => Vectors::lastingDocument(), 'revocations' => null,
         ]);
         $now = time();
         $good = $file(Vectors::tenantLicence($now - 60));
@@ -152,14 +157,16 @@ final class HostedInstallIntegrationTest extends TestCase
         self::assertSame('done', $taken['json']['steps'][0]['status']);
         self::assertSame('already', self::cli(['licence'], $good)['json']['steps'][0]['status']);
 
-        $other = self::cli(['licence'], $file(Vectors::tenantLicence($now, ['deployment_id' => 'dep_' . str_repeat('0', 32)])));
+        $elsewhere = Vectors::tenantLicence($now, ['deployment_id' => 'dep_' . str_repeat('0', 32)]);
+        $other = self::cli(['licence'], $file($elsewhere));
         self::assertSame(1, $other['exit'], $other['raw']);
         foreach (['', 'nonsense', '{"p202_licence":1}'] as $wrong) {
             $refused = self::cli(['licence'], $wrong);
             self::assertSame(1, $refused['exit']);
             self::assertSame('licence', $refused['json']['error']['step']);
         }
-        self::assertSame('already', self::cli(['licence'], $good)['json']['steps'][0]['status'], 'the good one is still held');
+        $again = self::cli(['licence'], $good)['json'];
+        self::assertSame('already', $again['steps'][0]['status'], 'the good one is still held');
     }
 
     public function testTheHostsAddressIsTheTrackingDomainOfAnOwnerWhoSavedNone(): void
@@ -168,7 +175,8 @@ final class HostedInstallIntegrationTest extends TestCase
         self::q("UPDATE 202_users_pref SET user_tracking_domain = ''");
         self::q('DELETE FROM 202_licence_entitlement');
         $file = (string) json_encode([
-            'p202_licence' => 1, 'entitlement' => Vectors::tenantLicence(time() - 60), 'key_document' => Vectors::lastingDocument(), 'revocations' => null,
+            'p202_licence' => 1, 'entitlement' => Vectors::tenantLicence(time() - 60),
+            'key_document' => Vectors::lastingDocument(), 'revocations' => null,
         ]);
         $without = self::cli(['licence'], $file);
         self::assertSame(1, $without['exit'], $without['raw']);
@@ -180,7 +188,8 @@ final class HostedInstallIntegrationTest extends TestCase
         self::assertSame($address, self::trackingDomain());
 
         self::q("UPDATE 202_users_pref SET user_tracking_domain = 'other.example.com'");
-        self::assertSame(1, self::cli(['licence', "--url={$address}"], $file)['exit'], 'it is not licensed for the one the owner chose');
+        $refused = self::cli(['licence', "--url={$address}"], $file);
+        self::assertSame(1, $refused['exit'], 'it is not licensed for the one the owner chose');
         self::assertSame('other.example.com', self::trackingDomain());
         self::assertSame(1, self::cli(['licence', '--url=https://a.example.com/?x'], $file)['exit']);
     }
@@ -199,16 +208,19 @@ final class HostedInstallIntegrationTest extends TestCase
         self::claim();
         self::q("REPLACE INTO 202_api_keys SET user_id = 1, api_key = '" . self::KEY . "', created_at = " . time());
         self::q("REPLACE INTO 202_postback_auth SET user_id = 1, auth_mode = 'off', updated_at = " . time());
-        self::q("REPLACE INTO 202_aff_campaigns SET aff_campaign_id = 71, aff_campaign_id_public = 100071, user_id = 1, aff_network_id = 0,"
-            . " aff_campaign_name = 'p', aff_campaign_url = 'https://offer.example/x?s=[[subid]]', aff_campaign_payout = 2,"
+        self::q("REPLACE INTO 202_aff_campaigns SET aff_campaign_id = 71, aff_campaign_id_public = 100071, user_id = 1,"
+            . " aff_network_id = 0, aff_campaign_name = 'p', aff_campaign_payout = 2,"
+            . " aff_campaign_url = 'https://offer.example/x?s=[[subid]]',"
             . ' aff_campaign_foreign_payout = 0, aff_campaign_time = ' . time());
-        self::q('REPLACE INTO 202_trackers SET tracker_id = 72, user_id = 1, tracker_id_public = 100072, aff_campaign_id = 71, text_ad_id = 0,'
-            . ' ppc_account_id = 0, landing_page_id = 0, rotator_id = 0, click_cpc = 0.25, click_cloaking = 0, tracker_time = ' . time());
+        self::q('REPLACE INTO 202_trackers SET tracker_id = 72, user_id = 1, tracker_id_public = 100072,'
+            . ' aff_campaign_id = 71, text_ad_id = 0, ppc_account_id = 0, landing_page_id = 0, rotator_id = 0,'
+            . ' click_cpc = 0.25, click_cloaking = 0, tracker_time = ' . time());
         [$server, $base] = self::serve();
         try {
             $asks = [
                 'page' => '/202-login.php', 'home' => '/index.php', 'v3' => '/api/v3/system/info',
-                'v1' => '/api/v1/reports/?apikey=' . self::KEY . '&type=keywords', 'v1 setup' => '/api/v1/campaigns/?apikey=' . self::KEY,
+                'v1' => '/api/v1/reports/?apikey=' . self::KEY . '&type=keywords',
+                'v1 setup' => '/api/v1/campaigns/?apikey=' . self::KEY,
                 'v2' => '/api/v2/reports/?apikey=' . self::KEY . '&type=keywords',
             ];
             foreach ($asks as $what => $path) {
@@ -250,7 +262,9 @@ final class HostedInstallIntegrationTest extends TestCase
     {
         $bin = self::$directory . '/fakebin';
         self::assertTrue(mkdir($bin));
-        file_put_contents($bin . '/crontab', "#!/bin/sh\nT={$bin}/tab\n[ \"\$1\" = -l ] && { [ -f \$T ] && exec cat \$T; echo 'no crontab for x' >&2; exit 1; }\nexec cat > \$T\n");
+        file_put_contents($bin . '/crontab', "#!/bin/sh\nT={$bin}/tab\n"
+            . "[ \"\$1\" = -l ] && { [ -f \$T ] && exec cat \$T; echo 'no crontab for x' >&2; exit 1; }\n"
+            . "exec cat > \$T\n");
         chmod($bin . '/crontab', 0755);
         file_put_contents($bin . '/tab', "5 4 * * * /usr/bin/true # mine\n");
         $env = ['PATH' => $bin . ':' . getenv('PATH')];
@@ -269,7 +283,8 @@ final class HostedInstallIntegrationTest extends TestCase
 
     private static function claim(): void
     {
-        self::q("REPLACE INTO 202_users SET user_id = 1, user_name = 'o', user_pass = 'x', user_email = 'o@example.com', user_active = 1,"
+        self::q("REPLACE INTO 202_users SET user_id = 1, user_name = 'o', user_pass = 'x', user_active = 1,"
+            . " user_email = 'o@example.com',"
             . " user_deleted = 0, user_timezone = 'UTC'");
         self::q("REPLACE INTO 202_users_pref SET user_id = 1, user_pref_privacy = 'disabled', user_tracking_domain = '"
             . Vectors::tenant()->trackingDomain . "'");
@@ -309,7 +324,10 @@ final class HostedInstallIntegrationTest extends TestCase
         fclose($probe);
         mkdir(self::$directory . '/sessions');
         $server = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=0', '-d', 'session.save_path=' . self::$directory . '/sessions', '-S', $address, '-t', self::$directory],
+            [
+                PHP_BINARY, '-d', 'display_errors=0', '-d', 'session.save_path=' . self::$directory . '/sessions',
+                '-S', $address, '-t', self::$directory,
+            ],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             self::$directory,
@@ -361,7 +379,8 @@ final class HostedInstallIntegrationTest extends TestCase
         $raw = (string) stream_get_contents($pipes[1]);
         $exit = proc_close($process);
         $json = json_decode($raw, true);
-        self::assertIsArray($json, "one JSON answer on stdout: {$raw} " . file_get_contents(self::$directory . '/errors.log'));
+        $log = (string) file_get_contents(self::$directory . '/errors.log');
+        self::assertIsArray($json, "one JSON answer on stdout: {$raw} {$log}");
 
         return ['exit' => $exit, 'raw' => $raw, 'json' => $json];
     }

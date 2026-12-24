@@ -12,8 +12,8 @@ namespace Prosper202\Install;
 final class HostPause
 {
     public const string FILE = '202-config/host-paused';
-    public const string MESSAGE = 'This Prosper202 is paused by the company that hosts it. Its tracking links, pixels and'
-        . ' postbacks keep working. Ask that company to have it resumed.';
+    public const string MESSAGE = 'This Prosper202 is paused by the company that hosts it. Its tracking links,'
+        . ' pixels and postbacks keep working. Ask that company to have it resumed.';
 
     public static function isOn(string $root): bool
     {

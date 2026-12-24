@@ -47,7 +47,11 @@ final class InstallerCommand
             [],
             'Print a new owner invitation; the last one stops working.',
         ],
-        'cron' => [['cron-wait', 'web-user'], ['remove'], 'Add the crontab line and wait to see it run; or take it out.'],
+        'cron' => [
+            ['cron-wait', 'web-user'],
+            ['remove'],
+            'Add the crontab line and wait to see it run; or take it out.',
+        ],
         'verify' => [
             ['cron-wait', 'web-user'],
             ['recording'],
@@ -58,7 +62,8 @@ final class InstallerCommand
         'licence' => [
             ['url'],
             [],
-            'For a hosting company: take the signed licence file given on stdin; --url is the tracking domain if none is saved.',
+            'For a hosting company: take the signed licence file given on stdin; --url is the tracking domain if none'
+                . ' is saved.',
         ],
         'upgrade' => [['zip', 'sha256', 'signature-file'], ['backup-taken'], 'Upgrade from a release zip.'],
         'upgrade-database' => [[], [], 'Only the upgrade\'s database step.'],
@@ -274,13 +279,15 @@ final class InstallerCommand
     private function pause(): void
     {
         $begun = HostPause::begin($this->root, $this->owner());
-        $this->report->add('pause', $begun ? InstallReport::DONE : InstallReport::ALREADY, 'Its pages and API are paused');
+        $status = $begun ? InstallReport::DONE : InstallReport::ALREADY;
+        $this->report->add('pause', $status, 'Its pages and API are paused');
     }
 
     private function resume(): void
     {
         $ended = HostPause::end($this->root);
-        $this->report->add('pause', $ended ? InstallReport::DONE : InstallReport::ALREADY, 'Its pages and API are open');
+        $status = $ended ? InstallReport::DONE : InstallReport::ALREADY;
+        $this->report->add('pause', $status, 'Its pages and API are open');
     }
 
     /** Unconfirmed while the install cannot take one yet, so its host asks again. */
@@ -324,11 +331,17 @@ final class InstallerCommand
         }
         $domain = (string) preg_replace('#\A(https?://[^/]+).*\z#s', '$1', $url);
         $conn = new Connection($db);
-        $stmt = $conn->prepareWrite("UPDATE 202_users_pref SET user_tracking_domain = ? WHERE user_id = 1 AND user_tracking_domain = ''");
+        $stmt = $conn->prepareWrite(
+            "UPDATE 202_users_pref SET user_tracking_domain = ? WHERE user_id = 1 AND user_tracking_domain = ''"
+        );
         $conn->bind($stmt, 's', [$domain]);
         $saved = $conn->executeUpdate($stmt) > 0;
         if ($saved) {
-            $this->report->add('tracking-domain', InstallReport::DONE, "Saved as {$domain}, for its links and its licence");
+            $this->report->add(
+                'tracking-domain',
+                InstallReport::DONE,
+                "Saved as {$domain}, for its links and its licence"
+            );
         }
 
         return $saved;
@@ -338,11 +351,15 @@ final class InstallerCommand
     private function tenant(): ?array
     {
         try {
-            [$tenant, $deployment] = Identity::tenant($this->options['tenant-id'] ?? '', $this->options['deployment-id'] ?? '');
+            [$tenant, $deployment] = Identity::tenant(
+                $this->options['tenant-id'] ?? '',
+                $this->options['deployment-id'] ?? ''
+            );
         } catch (\UnexpectedValueException) {
             throw new InstallProblem(
                 'usage',
-                '--tenant-id and --deployment-id go together: ten_ and dep_, each followed by 32 lower-case hex characters.'
+                '--tenant-id and --deployment-id go together: ten_ and dep_, each followed by 32 lower-case hex'
+                    . ' characters.'
             );
         }
 
