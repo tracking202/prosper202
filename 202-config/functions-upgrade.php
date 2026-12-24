@@ -6442,6 +6442,9 @@ class UPGRADE
                 // key is RollupCurrencySchema::repair()'s, after the ladder.
                 \Prosper202\Database\Tables\AttributionTables::attributionRollup(),
                 \Prosper202\Database\Tables\AttributionTables::attributionRollupState(),
+                // Its user_currency key, with 202_revenue_events' above, tells an
+                // account with one currency from one with more (LtvCurrencies).
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // device_name, on the keys apps sign in for (AppSignIn).

@@ -97,6 +97,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Destinations/RefundRate.php',
         '202-config/Goals/MysqlGoalRepository.php',
         '202-config/InboundLog/InboundLog.php',
+        '202-config/Ltv/LtvCurrencies.php', // customers(): the account it was made for, in every table of it
         '202-config/Ltv/MysqlCompanyRepository.php',
         '202-config/Ltv/MysqlLtvRepository.php',
         '202-config/Ltv/Payback/PaybackMeasures.php',

@@ -32759,7 +32759,9 @@ components:
         status: {type: string, enum: [matched, hold]}
         reason: {type: string}
         customer_id: {type: integer}
-        mrr: {type: number, nullable: true}
+        mrr: {type: number, nullable: true, description: "Active MRR in the account's currency"}
+        currency: {type: string, description: "The account's currency, which mrr is in; on a matched profile"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "The customer's MRR in other currencies (currency and mrr), in none of the mrr above; absent when there is none"}
         contacts: {type: object, description: Preview only}
         signup_at: {type: integer, nullable: true}
         first_payment_at: {type: integer, nullable: true}
@@ -32870,6 +32872,7 @@ components:
         A customer and its rollups, as GET /ltv/customers lists it. Money is a JSON number and a count an
         integer. Until 1.9.79 the money was MySQL's decimal text ("54.12500") here and in a customer's detail,
         while GET /ltv/summary answered numbers.
+      required: [customer_id, primary_ref, first_name, last_name, email, company, city, region, country, status, first_seen_time, last_activity_time, first_click_id, order_count, total_revenue, refunded_amount, active_subscription_count, mrr, currency]
       properties:
         customer_id: {type: integer}
         primary_ref: {type: string, description: "Your reference for the customer; erased:<id> once erased"}
@@ -32889,6 +32892,8 @@ components:
         refunded_amount: {type: number, example: 5}
         active_subscription_count: {type: integer}
         mrr: {type: number, example: 39.99}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvCustomerDetail:
       description: >-
@@ -32896,6 +32901,7 @@ components:
         (POST and PATCH /ltv/customers, a merge, a new alias): the rollups of LtvCustomer, the rest of the
         record, its aliases, custom fields and subscriptions, and its 20 most recent revenue events with their
         line items, newest first.
+      required: [customer_id, primary_ref, first_name, last_name, email, company, city, region, country, status, first_seen_time, last_activity_time, first_click_id, order_count, total_revenue, refunded_amount, active_subscription_count, mrr, currency, merged_into_customer_id, phone, company_id, address_line1, address_line2, postal_code, created_at, updated_at, aliases, custom_fields, subscriptions, recent_events]
       allOf:
       - $ref: '#/components/schemas/LtvCustomer'
       - type: object
@@ -33110,18 +33116,33 @@ components:
       description: >-
         The customers acquired in the window and their realized value. Money and rates are JSON numbers and counts
         integers, here and in every /ltv read since 1.9.79.
+      required: [customers, total_revenue, refunded_amount, total_orders, avg_ltv, aov, repeat_customers, purchasing_customers, repeat_rate, mrr, active_subscriptions, currency]
       properties:
         customers: {type: integer}
         total_revenue: {type: number, example: 89.125}
         refunded_amount: {type: number, example: 5}
         total_orders: {type: integer}
-        avg_ltv: {type: number, example: 44.5625}
-        aov: {type: number, example: 22.28125, description: "Revenue per order"}
+        avg_ltv: {type: number, nullable: true, example: 44.5625}
+        aov: {type: number, nullable: true, example: 22.28125, description: "Revenue per order"}
         repeat_customers: {type: integer}
         purchasing_customers: {type: integer}
         repeat_rate: {type: number, example: 0.5, description: "Repeat customers over purchasing customers, 0 to 1"}
         mrr: {type: number, example: 29.99}
         active_subscriptions: {type: integer}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
+
+    LtvOtherCurrency:
+      type: object
+      description: >-
+        Amounts recorded in a currency other than the account's; nothing converts them. An entry has the amounts
+        its row has. avg_ltv, aov, ltv_cac, ltv_per_customer and avg_revenue_per_customer are null in a row with
+        revenue here, since they would need both; counts are of everything.
+      properties:
+        currency: {type: string, nullable: true, description: "The currency recorded; null when none was"}
+        total_revenue: {type: number}
+        refunded_amount: {type: number}
+        mrr: {type: number}
 
     LtvAcquisitionBreakdownRow:
       type: object
@@ -33129,25 +33150,29 @@ components:
         One campaign, traffic source account or landing page (GET /ltv/breakdown with by=campaign, ppc_account or
         landing_page) and the customers it acquired, by their first click. Until 1.9.79 every amount here was
         MySQL's decimal text ("44.562500000") and total_orders the text "4".
+      required: [id, name, customers, total_revenue, avg_ltv, total_orders, aov, repeat_rate, mrr, spend, cac, ltv_cac, currency]
       properties:
         id: {type: integer}
         name: {type: string, description: "The campaign's name, the account's name or the landing page's URL"}
         customers: {type: integer}
         total_revenue: {type: number, example: 89.125}
-        avg_ltv: {type: number, example: 44.5625}
+        avg_ltv: {type: number, nullable: true, example: 44.5625}
         total_orders: {type: integer}
-        aov: {type: number, example: 22.28125}
+        aov: {type: number, nullable: true, example: 22.28125}
         repeat_rate: {type: number, example: 0.5, description: "0 to 1"}
         mrr: {type: number, example: 29.99}
         spend: {type: number, example: 0.75, description: "Click cost in the window, what the platform billed where the spend ledger has it"}
         cac: {type: number, example: 0.375, description: "Spend per customer acquired"}
-        ltv_cac: {type: number, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
+        ltv_cac: {type: number, nullable: true, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvProductBreakdownRow:
       type: object
       description: >-
         One product and the customers whose orders carried it (GET /ltv/breakdown?by=product). Until 1.9.79 the
         amounts were decimal text, units text such as "1.500" and orders the text "1".
+      required: [id, name, sku, customers, orders, units, total_revenue, avg_revenue_per_customer, aov, repeat_rate, mrr, currency]
       properties:
         id: {type: integer, description: "The product id"}
         name: {type: string, description: "Its name, else its sku, else its key"}
@@ -33156,10 +33181,12 @@ components:
         orders: {type: integer}
         units: {type: number, example: 1.5, description: "A sum of quantities, so it may be fractional"}
         total_revenue: {type: number, example: 10.125}
-        avg_revenue_per_customer: {type: number, example: 10.125}
-        aov: {type: number, example: 10.125}
+        avg_revenue_per_customer: {type: number, nullable: true, example: 10.125}
+        aov: {type: number, nullable: true, example: 10.125}
         repeat_rate: {type: number, example: 0, description: "0 to 1"}
         mrr: {type: number, example: 0, description: "Active subscriptions' MRR, split evenly across the products each bills for"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvCohortCurveRange:
       type: object
@@ -33293,6 +33320,7 @@ components:
 
     LtvCohort:
       type: object
+      required: [cohort_month, customers, m0, m1, m2, m3, m4, m5_plus, total_revenue, ltv_per_customer, currency]
       properties:
         cohort_month: {type: string, example: "2026-10", description: "The month first seen, Y-m, in the account's timezone"}
         customers: {type: integer}
@@ -33303,10 +33331,13 @@ components:
         m4: {type: number}
         m5_plus: {type: number, description: "Revenue five or more months on"}
         total_revenue: {type: number}
-        ltv_per_customer: {type: number}
+        ltv_per_customer: {type: number, nullable: true}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvMrr:
       type: object
+      required: [mrr, arr, active_subscriptions, trialing, past_due, paused, canceled_total, monthly_churn_rate, churn_inputs, currency]
       properties:
         mrr: {type: number, example: 29.99, description: "Active subscriptions' MRR"}
         arr: {type: number, example: 359.88}
@@ -33317,6 +33348,8 @@ components:
         canceled_total: {type: integer}
         monthly_churn_rate: {type: number, example: 0.01}
         churn_inputs: {$ref: '#/components/schemas/LtvChurnInputs'}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvPaybackMeasured:
       type: object
@@ -33846,8 +33879,8 @@ components:
       required: [basis, predicted_ltv_per_customer, predicted_subscriber_pool_value, inputs, caps_applied]
       properties:
         basis: {type: string, enum: [account, cohort, account_fallback]}
-        predicted_ltv_per_customer: {type: number}
-        predicted_subscriber_pool_value: {type: number}
+        predicted_ltv_per_customer: {type: number, nullable: true, description: "null when part of the revenue is in another currency"}
+        predicted_subscriber_pool_value: {type: number, nullable: true, description: "null when part of the MRR is in another currency"}
         inputs: {$ref: '#/components/schemas/LtvPredictionInputs'}
         caps_applied: {type: array, items: {type: string}}
         fallback_reason: {type: string, description: "Why a group took the account's projection; only with basis account_fallback"}
@@ -33856,7 +33889,7 @@ components:
       type: object
       properties:
         customers: {type: integer}
-        aov: {type: number}
+        aov: {type: number, nullable: true}
         repeat_rate: {type: number}
         mrr: {type: number}
         monthly_churn_rate: {type: number}
@@ -33896,6 +33929,7 @@ components:
       description: >-
         A company with its attached customers' rollups (GET /ltv/companies). Until 1.9.79 order_count and
         last_activity_time were text, and the money decimal text.
+      required: [company_id, name, domain, created_at, contacts, order_count, total_revenue, mrr, last_activity_time, currency]
       properties:
         company_id: {type: integer}
         name: {type: string}
@@ -33906,6 +33940,8 @@ components:
         total_revenue: {type: number, example: 89.125}
         mrr: {type: number, example: 29.99}
         last_activity_time: {type: integer, description: "Unix seconds; 0 for a company with no customer"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvCompany:
       type: object
@@ -33923,6 +33959,7 @@ components:
       description: >-
         A subscription with its customer (GET /ltv/subscriptions). Until 1.9.79 amount, mrr and customer_ltv were
         decimal text here while the same subscription in GET /ltv/customers/{id} answered numbers.
+      required: [subscription_id, external_sub_id, plan_name, amount, currency, billing_interval, billing_interval_count, status, mrr, started_at, current_period_end, canceled_at, customer_id, first_name, last_name, email, company, customer_ltv, customer_ltv_currency]
       properties:
         subscription_id: {type: integer}
         external_sub_id: {type: string}
@@ -33941,13 +33978,16 @@ components:
         last_name: {type: string, nullable: true}
         email: {type: string, nullable: true}
         company: {type: string, nullable: true}
-        customer_ltv: {type: number, nullable: true, example: 54.125, description: "The customer's total_revenue"}
+        customer_ltv: {type: number, nullable: true, example: 54.125, description: "The customer's total_revenue, in customer_ltv_currency"}
+        customer_ltv_currency: {type: string, description: "The account's currency; `currency` is that of the subscription's own amounts"}
+        customer_ltv_other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "The customer's revenue in other currencies; absent when there is none"}
 
     LtvAbmAccount:
       type: object
       description: >-
         A company (the customers' CRM company) and its engagement in the window (GET /ltv/abm). Until 1.9.79 the
         money and the averages were decimal text ("30.0000000").
+      required: [company, contacts, total_revenue, mrr, last_activity, engagements, custom_events, top_campaign_name, top_event_name, avg_time_on_page, avg_scroll_depth, avg_video_pct, engagement_score, currency]
       properties:
         company: {type: string}
         contacts: {type: integer}
@@ -33962,12 +34002,15 @@ components:
         avg_scroll_depth: {type: number, description: "Percent"}
         avg_video_pct: {type: number, description: "Percent"}
         engagement_score: {type: integer, description: "0 to 100"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvAbmContact:
       type: object
       description: >-
         One of a company's customers and its engagement in the window (GET /ltv/abm/company). Until 1.9.79 the
         money, the averages and last_activity were text.
+      required: [customer_id, first_name, last_name, email, order_count, total_revenue, mrr, last_activity_time, engagements, avg_time_on_page, avg_scroll_depth, avg_video_pct, last_activity, engagement_score, currency]
       properties:
         customer_id: {type: integer}
         first_name: {type: string, nullable: true}
@@ -33983,6 +34026,8 @@ components:
         avg_video_pct: {type: number}
         last_activity: {type: integer, description: "Unix seconds of the last click or event in the window; 0 for none"}
         engagement_score: {type: integer, description: "0 to 100"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvField:
       type: object

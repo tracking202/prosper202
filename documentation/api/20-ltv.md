@@ -122,6 +122,18 @@ on with `offset` plus `limit` until it is `false` before summing or ranking.
 `breakdown`, `abm` and `products`, which have no `pagination`, also answer the
 `limit` and `offset` of the page.
 
+**Currencies.** Revenue, refunds and MRR are in the row's `currency`, the
+account's. An event or subscription recorded in another is never added to
+them: the row (and `summary`, `mrr` and each cohort) lists it in
+`other_currencies` (`currency`, `total_revenue`, `refunded_amount`, `mrr`),
+which a row in one currency does not have. Counts are of everything.
+`avg_ltv`, `aov`, `ltv_cac`, `avg_revenue_per_customer`, `ltv_per_customer`
+and the projection are `null` where revenue in another currency would be part
+of them (the projection then says `not_projected_across_currencies` in
+`caps_applied`), and customers sort by the revenue in the account's currency.
+In `GET /ltv/subscriptions`, `currency` is the subscription's own and
+`customer_ltv` is in `customer_ltv_currency`.
+
 **Numbers.** Every `/ltv` read answers money, averages and rates as a JSON
 number and a count or a unix time as an integer: a customer's
 `total_revenue`, `refunded_amount` and `mrr`; in the detail each
@@ -1165,7 +1177,7 @@ Save this example as `billing.json` after replacing the references with your own
 }
 ```
 
-1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. No customer or ad click is created.
+1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. A matched profile's `mrr` is in its `currency`, the account's; MRR in another currency is listed in its `other_currencies` (`currency`, `mrr`). No customer or ad click is created.
 2. Check every row before approving `batch_id`. A match already exists. A conflict or hold requires review. Only missing payments and refunds can be recorded. A refund needs its own reference and its original purchase. Enter positive amounts in the account currency with up to five decimal places, and times in Unix seconds. Split large exports at 100 profiles or 500 events, including the payment before its refund across batches.
 3. Send `batch_id` and the same `export` to `POST /ltv/revenue/reconcile/apply`. The server rechecks the approval, records payments before refunds and saves a receipt with the rows in the same transaction. A changed first preview returns 409. Preview again before authorizing. Each request processes up to `limit` entries, 1–100, default 50.
 4. After a timeout, read `GET /ltv/revenue/receipts/{batch}`. If no receipt exists on the approved account, retry with the same export and ID. Otherwise continue with only `batch_id` until `complete`. Even a complete receipt may have holds. Review these separately. Preview the export again to check outstanding work.

@@ -60,7 +60,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
         '202-config/Ltv/Cohort/CohortMeasures.php::unstagedSourcePage' => [1, 'The visits CTE uses the latest visit'
             . ' index when present and ranks candidates by descending click time per click and account.'
             . ' The members CTE joins only rank 1 before counting customers or summing their revenue.'],
-        '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
+        '202-config/Ltv/MysqlLtvRepository.php::breakdownNow' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
             . ' $spendWhere.'],
         'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
             . ' $latest, in a later statement.'],

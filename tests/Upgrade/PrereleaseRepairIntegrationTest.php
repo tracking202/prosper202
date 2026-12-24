@@ -59,12 +59,12 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' DROP COLUMN switch_checked_at, DROP COLUMN switch_evidence_from',
         'ALTER TABLE 202_ppc_network_variables MODIFY ppc_network_id mediumint(8) NOT NULL',
         'ALTER TABLE 202_reclick_backfill DROP COLUMN stopped_at',
-        'ALTER TABLE 202_revenue_events DROP KEY user_transaction, DROP KEY user_customer_event',
+        'ALTER TABLE 202_revenue_events DROP KEY user_transaction, DROP KEY user_customer_event, DROP KEY user_currency',
         'ALTER TABLE 202_rotators DROP KEY user_id',
         'ALTER TABLE 202_rotator_rules DROP KEY rotator_id, DROP COLUMN split_set_at',
         'ALTER TABLE 202_rotator_rules_criteria DROP KEY rule_id',
         'ALTER TABLE 202_rotator_rules_redirects DROP KEY rule_id',
-        'ALTER TABLE 202_subscriptions DROP COLUMN status_before_cancel',
+        'ALTER TABLE 202_subscriptions DROP KEY user_currency, DROP COLUMN status_before_cancel',
         'ALTER TABLE 202_users_pref ADD COLUMN shopify_webhook_secret varchar(250) DEFAULT NULL,'
             . ' ADD COLUMN revcontent_user_id varchar(250) DEFAULT NULL, ADD COLUMN revcontent_user_secret varchar(250) DEFAULT NULL,'
             . ' DROP COLUMN user_pref_consent_banner, DROP COLUMN user_pref_consent_tools, DROP COLUMN user_consent_title,'
