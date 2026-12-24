@@ -45,6 +45,17 @@ var deliveryListCmd = &cobra.Command{
 				params[name] = v
 			}
 		}
+		if v, _ := cmd.Flags().GetString("endpoint-id"); v != "" {
+			if !positiveIDPattern.MatchString(v) {
+				return validationError("--endpoint-id must be a positive integer, got %q", v).
+					WithHint("It is a webhook's id (`p202 ltv webhooks list`) or a destination's (`p202 destination list`).")
+			}
+			if params["channel"] != "webhook" && params["channel"] != "destination" {
+				return validationError("--endpoint-id needs --channel webhook or --channel destination: the id is that channel's own").
+					WithHint("For example `p202 delivery list --channel webhook --endpoint-id %s`.", v)
+			}
+			params["endpoint_id"] = v
+		}
 		if v, _ := cmd.Flags().GetString("limit"); v != "" {
 			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 500 {
 				return validationError("--limit must be a whole number from 1 to 500, got %q", v).
@@ -143,6 +154,7 @@ var deliveryReplayCmd = &cobra.Command{
 func init() {
 	deliveryListCmd.Flags().String("channel", "", "Only this channel's deliveries: {values}")
 	enumFlag(deliveryListCmd, "channel", newEnum(deliveryChannels))
+	deliveryListCmd.Flags().String("endpoint-id", "", "Only this webhook's or destination's deliveries (with --channel)")
 	deliveryListCmd.Flags().String("status", "", "Only deliveries with this status: {values}")
 	enumFlag(deliveryListCmd, "status", newEnum(deliveryStatuses))
 	deliveryListCmd.Flags().String("limit", "", "How many to list, 1 to 500 (default 50)")

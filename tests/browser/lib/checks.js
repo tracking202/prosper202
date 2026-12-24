@@ -353,6 +353,8 @@ const ACCOUNT_PAGES = [
   { name: 'Personal settings', path: '/202-account/account.php' },
   { name: 'Users', path: '/202-account/user-management.php' },
   { name: 'API integrations', path: '/202-account/api-integrations.php', banned: ['label-primary', 'label-important', 'glyphicon'] },
+  { name: 'Connections', path: '/202-account/integration.php' },
+  { name: 'One connection', path: '/202-account/integration.php?connection=postbacks' },
   { name: 'Settings', path: '/202-account/administration.php', banned: ['label-important', 'radio-inline', 'pull-right'] },
   { name: 'Help', path: '/202-account/help.php' },
   { name: 'Document', path: '/202-account/docs.php?doc=ui-standard' },

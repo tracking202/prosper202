@@ -245,6 +245,7 @@ var searchKnownMisses = map[string]string{
 	"deliveries-001-has-the-webhook-been-sent":                       "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
 	"breakdown-002-no-such-transaction-is-said-not-invented":         "the expected command is a lookup step (conversion list), not the task asked",
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said": "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
+	"integrations-001-which-connection-is-broken":                    "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
 	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",
 	"ltv-004-line-items-on-a-sale-with-no-known-customer":            "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
 	"attention-001-clear-a-known-warning-from-home":                  "says what is known and when it is fixed, then two tasks (read the list, dismiss one); autopilot suggest first, attention list second",

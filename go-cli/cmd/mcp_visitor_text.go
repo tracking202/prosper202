@@ -58,6 +58,9 @@ var visitorTools = map[string]string{
 	"offer_test_report":      "decision variant goal roles descriptive_leader approval next_after",
 	"destination_deliveries": "conversion_action click_id action_source event_source event conversion user user_identifiers left_out adUserData adPersonalization ad_user_data ad_personalization",
 	"delivery_list":          "channel channels endpoint event next_before replay_note",
+	"integration_list":       "key name direction does sends api page settings unread",
+	"integration_get":        "key name direction does sends api page settings url event",
+	"integration_test":       "key name sends step",
 	"report_breakdown":       "", "report_groups": "group", "report_crosstab": "",
 	"report_winners": "", "report_losers": "", "report_breakeven": "",
 	"attribution_breakdown": "description cohort backfill model_name model_type",
@@ -98,11 +101,14 @@ var visitorRowFields = map[string][]string{
 	"report_geo":        {"name", "location", "google_ads", "microsoft_ads", "exclusions", "budget_moves"},
 	"autopilot_suggest": {"segment", "reason"},
 	"delivery_list":     {"reason"},
+	"integration_list":  {"detail"},
+	"integration_get":   {"detail", "reason"},
+	"integration_test":  {"detail"},
 }
 
 // quotingTools have no dimension: their visitorRowFields quote an outside
 // system in every row, which can repeat what it was sent.
-var quotingTools = []string{"delivery_list"}
+var quotingTools = []string{"delivery_list", "integration_list", "integration_get", "integration_test"}
 
 // accountRecords hold records of the account's own inside a report by any
 // dimension: a test and its versions, goals, the accounts that pay a flat CPC.

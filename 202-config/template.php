@@ -326,7 +326,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 		$menu[] = ['id' => 'KeyActivityPage', 'href' => '202-account/key-activity.php', 'label' => 'Key activity', 'active' => $nav2 === 'key-activity.php'];
 	}
 	if ($can('access_to_api_integrations')) {
-		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => $nav2 === 'api-integrations.php'];
+		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => in_array($nav2, ['api-integrations.php', 'integration.php'], true)];
+	} elseif ($can('access_to_setup_section')) {
+		$menu[] = ['id' => 'IntegrationStatusPage', 'href' => '202-account/integration.php', 'label' => 'Integration Status', 'active' => $nav2 === 'integration.php'];
 	}
 	if ($can('add_users')) {
 		$menu[] = ['id' => 'UserManagementPage', 'href' => '202-account/user-management.php', 'label' => 'User Management', 'active' => $nav2 === 'user-management.php'];

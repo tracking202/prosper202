@@ -34,7 +34,7 @@ $self = $base . 'tracking202/setup/outbound_log.php';
 $log = new DeliveriesController($db, $userId, DeliveriesController::channelsFor(static fn (string $p): bool => $userObj->hasPermission($p)));
 
 $params = array_filter(
-    array_intersect_key($_GET, array_flip(['channel', 'status', 'before'])),
+    array_intersect_key($_GET, array_flip(['channel', 'endpoint_id', 'status', 'before'])),
     static fn (mixed $v): bool => is_string($v) && $v !== ''
 );
 $here = $self . ($params === [] ? '' : '?' . http_build_query($params));
@@ -103,6 +103,9 @@ if (is_array($flash) && is_string($flash[0] ?? null) && is_string($flash[1] ?? n
 
 <section class="p202-panel">
     <div class="p202-panel__body">
+        <?php if (isset($params['endpoint_id']) && $errors === []) { ?>
+            <p class="p202-decided">Only what was sent to one <?php echo p202_setup_e(lcfirst($channels[$params['channel'] ?? ''] ?? 'receiver')); ?> · <a href="<?php echo p202_setup_e($self); ?>">show everything</a></p>
+        <?php } ?>
         <form method="get" action="<?php echo p202_setup_e($self); ?>" class="row g-2 align-items-end mb-3">
             <div class="col-12 col-md-4">
                 <label class="form-label" for="channel">Sent to</label>

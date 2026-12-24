@@ -954,6 +954,27 @@ it again under the same id (rows with `can_replay`). A stopped webhook is
 revived first (`p202 ltv webhooks revive`), which sends what it missed; the
 row's `replay_note` says so. Same as Setup › Outbound Log.
 
+`--endpoint-id` with `--channel webhook` or `destination` lists one receiver's
+deliveries alone.
+
+### Connections: how each one is doing
+
+```bash
+p202 integration list
+p202 integration get webhook-3 --json
+p202 integration test postbacks
+```
+
+`list` has every connection in one table: providers that notify this install,
+postbacks and pixels, traffic sources, destinations, webhooks, ad accounts,
+apps and offer networks, each with its status, its last event and how many of
+its newest 100 failed. `get <key>` adds its newest 10 events with why each
+failed, the URLs its provider is given and whether its secret is stored (never
+the secret). `test <key>` walks a sample through and records nothing; for a
+webhook, destination, ad account or chat webhook it sends one test to the real
+address, which `get` says first (`test.sends`). It is not staged: `--staged` is
+refused. Same as Account › API integrations › Your connections.
+
 ### Inbound log: postbacks, pixels and payment notifications received
 
 ```bash
