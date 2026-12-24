@@ -645,7 +645,7 @@ final class EdgeIngestIntegrationTest extends TestCase
         $db->stored = static function () use ($gone, &$deleted): void {
             $conn = new Connection(self::requireScratch());
             $deleted = $conn->transaction(static fn (): int
-                => (new ClickRetention($conn))->deleteClicksInTransaction([$gone['id']])['202_clicks']);
+                => (new ClickRetention($conn))->deleteClicksInTransaction([$gone['id']])['rows']['202_clicks']);
         };
         try {
             $answers = (new EdgeIngest($db, new Connection($db)))->store([$gone, $kept], time());

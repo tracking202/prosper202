@@ -59,6 +59,22 @@ All report endpoints accept the window and the filters the Analyze pages offer:
 | `agent_id` | integer or `none` | Clicks from this AI agent (the `id` of a `breakdown=agent` row); `none` is the clicks from no AI agent |
 | `agent_kind` | string | Clicks from AI agents of this kind: `person` (acting for a person), `crawler` or `unknown`; several separated by commas ([AI agents](09-clicks.md#ai-agents)) |
 
+**Repeat visits.** With `show=real`, a conversion or goal outcome recorded on a
+click filtered as a [repeat visit](09-clicks.md#why-a-click-is-filtered) counts
+on the visitor's real click: the latest counted click of the same campaign
+before it, by the same visitor, else from the same address within the
+account's repeat window. When that click converted too, the two are combined as
+two conversions on one click are (`replace`: the latest is the value;
+`accumulate`: they add up). With no such click the outcome counts on the click
+it happened on, which adds no click, click-through or click cost. A cost per
+action goes with its action. `show=filtered` counts the repeat visit's click and
+its cost without the outcome, so nothing is counted twice, and `show=all` leaves
+every outcome on its own click. Outcomes on clicks filtered for any other reason
+stay out of `show=real`. [A click's conversions](09-clicks.md#a-clicks-conversions)
+say where each was moved. Split and price tests count visitors, so an outcome
+with no real click is in neither. A click filtered before 1.9.79 has no reason
+recorded, so its outcomes stay on it.
+
 An id filter of `0` or an empty value is no filter, as the pages' menus send
 it; so is an empty `keyword`, `referer`, `ip`, `show` or
 `method_of_promotion`. Filters combine (all must hold).

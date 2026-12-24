@@ -25,6 +25,7 @@ CLICK_TABLES = (
     "202_clicks_rotator", "202_cpa_trackers", "202_google", "202_bing",
     "202_facebook", "202_dataengine", "202_identity_observations",
     "202_clicks_visitor", "202_clicks_filter_reason",
+    "202_repeat_visit_outcomes", "202_repeat_visit_superseded",
     "202_purlink_exit_order", "202_purlink_pixel_fires", "202_clicks_publisher",
     "202_clicks_ad_ids", "202_click_consent_refusals", "202_consent_records",
     "202_click_openai_refs", "202_click_request_flags", "202_click_agents",
@@ -34,7 +35,7 @@ REQUIRED_TABLES = CLICK_TABLES + (
     "202_edge_state",
     "202_attribution_rollup_dirty", "202_attribution_models",
     "202_attribution_journeys", "202_attribution_journey_meta",
-    "202_attribution_credits",
+    "202_attribution_credits", "202_dirty_hours",
 )
 STATUS_NAMES = (
     "Threads_running", "Innodb_row_lock_current_waits", "Innodb_log_waits",
@@ -154,6 +155,9 @@ BEGIN NOT ATOMIC
         user_id MEDIUMINT UNSIGNED, h INT UNSIGNED,
         PRIMARY KEY (user_id,h)
     ) ENGINE=MEMORY;
+    CREATE TEMPORARY TABLE p202_delete_left (
+        click_id BIGINT UNSIGNED PRIMARY KEY
+    ) ENGINE=MEMORY;
     START TRANSACTION;
     INSERT IGNORE INTO p202_delete_batch (click_id) {selection};
     SELECT COUNT(*) INTO v_count FROM p202_delete_batch;
@@ -177,7 +181,20 @@ BEGIN NOT ATOMIC
           ON cr.model_id=m.model_id AND cr.click_id=b.click_id;
     INSERT INTO 202_attribution_rollup_dirty (user_id,hour_from,hour_to)
         SELECT user_id,h,h FROM p202_delete_hours;
+    INSERT IGNORE INTO p202_delete_left
+        SELECT rv.click_id FROM p202_delete_batch b
+        STRAIGHT_JOIN 202_repeat_visit_outcomes rv ON rv.counted_click_id=b.click_id;
+    INSERT IGNORE INTO p202_delete_left
+        SELECT rv.counted_click_id FROM p202_delete_batch b
+        STRAIGHT_JOIN 202_repeat_visit_outcomes rv ON rv.click_id=b.click_id;
     {deletes}
+    INSERT INTO 202_dirty_hours (ppc_account_id,aff_campaign_id,user_id,
+        click_time_from,click_time_to,landing_page_id)
+        SELECT 0,0,c.user_id,(c.click_time DIV 3600)*3600,
+            (c.click_time DIV 3600)*3600+3599,0
+        FROM p202_delete_left l
+        STRAIGHT_JOIN 202_repeat_visit_outcomes c ON c.click_id=l.click_id
+        ON DUPLICATE KEY UPDATE processed=0,deleted=0;
     COMMIT;
     SELECT v_count;
 END//

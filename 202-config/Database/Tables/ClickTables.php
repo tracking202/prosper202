@@ -41,6 +41,9 @@ final class ClickTables
             self::consentNotices(),
             self::reClickBackfill(),
             self::clicksFilterReason(),
+            self::repeatVisitOutcomes(),
+            self::repeatVisitSuperseded(),
+            self::repeatVisitBackfill(),
             self::clicksPublisher(),
             self::clicksAdIds(),
         ];
@@ -481,6 +484,80 @@ final class ClickTables
                 `filter_reason` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `entry_id` int(10) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a show=real or show=filtered report reads differently from
+     * 202_dataengine: one row for each repeat visit that has a conversion or
+     * goal outcome, naming the click it counts on, and one for each real
+     * click such outcomes were moved to, with its value once they are
+     * combined. Derived by Prosper202\Click\RepeatVisitOutcomes, read by
+     * Prosper202\DataEngine\ShowRows, deleted with the click.
+     */
+    public static function repeatVisitOutcomes(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REPEAT_VISIT_OUTCOMES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REPEAT_VISIT_OUTCOMES . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL DEFAULT '0',
+                `click_time` int(10) unsigned NOT NULL,
+                `counted_click_id` bigint(20) unsigned NOT NULL,
+                `is_repeat` tinyint(1) unsigned NOT NULL,
+                `has_outcomes` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `leads` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `income` decimal(35,5) NOT NULL DEFAULT '0.00000',
+                `cost_moved` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `cost_added` decimal(29,5) NOT NULL DEFAULT '0.00000',
+                PRIMARY KEY (`click_id`),
+                KEY `counted_click_id` (`counted_click_id`),
+                KEY `user_click_time` (`user_id`,`click_time`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The conversions that count on the click they were recorded on and not
+     * in a show=real report, because another conversion replaces them there
+     * once a repeat visit's outcomes are combined with the real click's
+     * (Prosper202\Click\RepeatVisitOutcomes). click_id is the click counted on.
+     */
+    public static function repeatVisitSuperseded(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REPEAT_VISIT_SUPERSEDED,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REPEAT_VISIT_SUPERSEDED . "` (
+                `conv_id` int(11) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `superseded_by` int(11) unsigned DEFAULT NULL,
+                PRIMARY KEY (`conv_id`),
+                KEY `click_id` (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * How far the cron job has worked out 202_repeat_visit_outcomes for the
+     * repeat visits recorded before 1.9.82 (Prosper202\Click\RepeatVisitBackfill):
+     * one row for the installation, written by the upgrade, or none on an
+     * install that had no filtered click to look at.
+     */
+    public static function repeatVisitBackfill(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REPEAT_VISIT_BACKFILL,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REPEAT_VISIT_BACKFILL . "` (
+                `backfill_id` tinyint(3) unsigned NOT NULL,
+                `next_click_id` bigint(20) unsigned NOT NULL DEFAULT '0',
+                `through_click_id` bigint(20) unsigned NOT NULL,
+                `started_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned DEFAULT NULL,
+                `worked_out_clicks` bigint(20) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`backfill_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

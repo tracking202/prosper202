@@ -209,6 +209,9 @@ final class UserDataPurge
         // The click filter's settings and address list (the clicks' reasons stay with the clicks).
         'DELETE FROM 202_click_filter_entries WHERE user_id = ?',
         'DELETE FROM 202_click_filter_settings WHERE user_id = ?',
+        // Where the outcomes of the account's repeat visits counted, derived from the conversions.
+        'DELETE FROM 202_repeat_visit_outcomes WHERE user_id = ?',
+        'DELETE FROM 202_repeat_visit_superseded WHERE user_id = ?',
         // IPQualityScore scoring: the visitors' cached address scores, and how far it walked.
         'DELETE FROM 202_ipqs_scores WHERE user_id = ?',
         'DELETE FROM 202_ipqs_progress WHERE user_id = ?',

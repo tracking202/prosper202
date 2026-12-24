@@ -6,6 +6,7 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 
 /**
  * The revenue of a period that is not in the account's currency, by the
@@ -104,8 +105,9 @@ final class RevenueCurrencies
      * report's WHERE over its rows (202_dataengine as `de`, the account and
      * the window among the terms), so a report filtered to some campaigns,
      * sources or anything else it filters by is told of their revenue
-     * alone, never of the rest of the account's. The period is the report
-     * rows' click time, as the report's totals count it.
+     * alone, never of the rest of the account's; $shown is what the report
+     * reads its rows from. The period is the report rows' click time, as the
+     * report's totals count it.
      *
      * @param list<string> $where
      * @param list<int|string> $binds
@@ -117,10 +119,16 @@ final class RevenueCurrencies
         string $accountCurrency,
         array $where,
         array $binds,
-        string $types
+        string $types,
+        ?ShowRows $shown = null
     ): array {
         if ($where === []) {
             throw new \InvalidArgumentException('A report\'s rows are selected by its account at least');
+        }
+        if ($shown?->isPlain() === false) {
+            // A repeat visit's outcomes count on another click, beside its value from before the ledger.
+            return ClickCurrencies::forReport($conn, $userId, $accountCurrency, null, null, shown: $shown)
+                ?->totals($conn, $where, $binds, $types) ?? [];
         }
         [$currencies, $carried] = self::otherThan($conn, $userId, $accountCurrency, null, null);
         $rows = $carried === null ? [] : self::carriedRows($conn, $userId, $carried, $where, $binds, $types);

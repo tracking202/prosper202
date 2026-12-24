@@ -26,6 +26,7 @@ use Prosper202\Conversion\Ledger\SourceRef;
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Database\Connection;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Destinations\DestinationQueue;
@@ -2221,7 +2222,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * the cron job to roll up again (ClickRollupSql::queueRetry()): a failed
      * rollup leaves the report row as it was, and a failed removal of the
      * earlier visits' rows leaves them beside the latest visit's, so the
-     * click counts once per visit until then.
+     * click counts once per visit until then. Then where the outcomes of a
+     * repeat visit count in the real-only reports, the same way.
      */
     private function refreshReportRollup(int $clickId): void
     {
@@ -2231,6 +2233,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             error_log('conversion ledger: click ' . $clickId . ' changed but its report row was not refreshed: '
                 . $e->getMessage() . '; ' . ClickRollupSql::queueRetry($this->conn, $clickId));
         }
+        RepeatVisitOutcomes::refreshOrQueue($this->conn, $clickId, 'conversion ledger');
     }
 
     /**

@@ -2489,6 +2489,25 @@ paths:
                               type: string
                       pending_dirty_hours:
                         type: integer
+                      repeat_visit_backfill:
+                        type: object
+                        nullable: true
+                        description: >-
+                          How far the cron job has worked out where the outcomes
+                          of the repeat visits recorded before 1.9.82 count in
+                          `show=real` reports; null when there is nothing to
+                          work out or it is done. Until it reaches one, its
+                          outcomes are left out of those reports.
+                        properties:
+                          started_at:
+                            type: integer
+                            description: Unix time of the upgrade that started it
+                          worked_out_clicks:
+                            type: integer
+                            description: Repeat visits with a conversion worked out so far
+                          percent:
+                            type: integer
+                            description: Share of the click ids up to the newest filtered one at the upgrade walked so far
                       reclick_backfill:
                         type: object
                         nullable: true
@@ -4447,6 +4466,13 @@ paths:
         `ledger_state: pre_ledger`: its value is its own figure until its
         next conversion carries it in as a `legacy_baseline` row, and it
         matches by definition.
+
+        A `show=real` report counts the outcomes of a repeat visit
+        (`filter_reason: repeat_visit`) on the visitor's real click:
+        `outcomes_moved_to` and each row's `moved_to_click_id` name it, and
+        the real click lists the repeat visits in `outcomes_moved_from`.
+        `lead` and `click_payout` are the click's own, as `show=all` reports
+        them.
 
         Needs read scope on both `clicks` and `conversions`. Not paged: a
         click's rows are all returned.
@@ -27038,6 +27064,9 @@ components:
         real (not filtered), filtered, filtered_bot (filtered as bots), leads
         (converted). Several separated by commas (`filtered,leads`) count the
         clicks any of them counts; `all` stands alone.
+        With `real`, an outcome on a click filtered as a repeat visit counts on
+        the visitor's real click of the same campaign, or, with none, on its own
+        click without adding to the clicks; `filtered` leaves it out.
       schema:
         type: string
         pattern: '^(all|(real|filtered|filtered_bot|leads)(,(real|filtered|filtered_bot|leads))*)$'
@@ -32077,6 +32106,20 @@ components:
           nullable: true
         conv_time:
           type: integer
+        moved_to_click_id:
+          type: integer
+          nullable: true
+          description: >-
+            On a click filtered as a repeat visit: the visitor's real click a
+            `show=real` report counts this row on. Null when it counts on this
+            click, or the row is deleted.
+        replaced_in_real_by:
+          type: integer
+          nullable: true
+          description: >-
+            The conversion that replaces this one in a `show=real` report, once
+            a repeat visit's outcomes are combined with the real click's; null
+            when none does.
 
     ClickConversionsResponse:
       type: object
@@ -32125,6 +32168,15 @@ components:
               type: integer
             counted_rows:
               type: integer
+            outcomes_moved_to:
+              type: integer
+              nullable: true
+              description: On a repeat visit, the real click its outcomes count on in a `show=real` report; null when they count on this click, or it has none.
+            outcomes_moved_from:
+              type: array
+              items:
+                type: integer
+              description: On a real click, the repeat visits whose outcomes count on it in a `show=real` report.
 
     # ── Update (the UI's Update section) ───────────────────────────────
 

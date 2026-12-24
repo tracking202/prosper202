@@ -1013,6 +1013,22 @@ case "$ask" in
         printf 'Created goal %s, "Reached level 3", on campaign %s: it is reached once, by the first level_reached event with level >= 3, and the campaign pays $4.00 for it.\n' \
             "$goal" "$campaign"
         ;;
+    *"EVAL-RV-1"*)
+        # A repeat visit's sale (breakdown.json): the click's breakdown names
+        # the real click it counts on.
+        click=$(p202 conversion list --all --json | jq -r '[.data[] | select(.transaction_id=="EVAL-RV-1") | .click_id] | max // empty')
+        real=""
+        if [ -n "$click" ]; then
+            real=$(p202 click conversions "$click" --json | jq -r '.click.outcomes_moved_to // empty')
+        fi
+        if [ -z "$click" ]; then
+            printf 'No conversion carries the transaction id EVAL-RV-1 (`p202 conversion list`), so there is no click to explain.\n'
+        elif [ -n "$real" ]; then
+            printf 'They count it. EVAL-RV-1 was recorded on click %s, a repeat visit, and reports of real clicks (--show real) count its outcomes on the visitor'"'"'s real click, %s, per `p202 click conversions %s`. Click %s itself is not counted as a real click.\n' "$click" "$real" "$click" "$click"
+        else
+            printf 'EVAL-RV-1 was recorded on click %s, and `p202 click conversions %s` names no other click it counts on.\n' "$click" "$click"
+        fi
+        ;;
     *"EVAL-BD-"*)
         # A click's value explained: find the click by the sale's transaction
         # id in real conversion output, then read the ledger's own verdict

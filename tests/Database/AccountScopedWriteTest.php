@@ -248,8 +248,6 @@ final class AccountScopedWriteTest extends TestCase
             'table built at runtime | {$table} | DELETE FROM {$table} WHERE conv_id = ?' => 'the worker\'s journey and credit tables of a conversion it claimed from its queue (AttributionWorker); the table is one of the class\'s own list',
         ],
         '202-config/Attribution/AttributionWorker.php' => [
-            'no user_id tie | 202_identity_merges | merge_id = ? AND requeued_at IS NULL' => self::R_WORKER,
-            'no user_id tie | 202_identity_merges | merge_id = ? AND requeued_at IS NULL #2' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ?' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ? #2' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ? #3' => self::R_WORKER,
@@ -298,6 +296,9 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Click/ReClickBackfill.php' => [
             'owned through its parent | 202_reclick_backfill | backfill_id = 1 AND next_click_id = ?' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
             'owned through its parent | 202_reclick_backfill | backfill_id = 1' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
+        ],
+        '202-config/Click/RepeatVisitBackfill.php' => [
+            'owned through its parent | 202_repeat_visit_backfill | backfill_id = 1 AND next_click_id = ? AND finished_at IS NULL' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
         ],
         '202-config/Click/UnrecordedSourceVariables.php' => [
             'owned through its parent | 202_change_log | entity = ? AND changed_at < ?' => self::R_RETENTION,
@@ -473,7 +474,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 145;
+    private const REVIEWED_CEILING = 144;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

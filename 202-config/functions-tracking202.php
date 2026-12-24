@@ -321,12 +321,16 @@ function query(
     // visitor-log view scopes 'leads' to real (non-filtered) leads only.
     // set show preferences
     if ($pref_show == true) {
+        // The clicks every report counts: a repeat visit is no real click,
+        // whether or not a conversion lifted its filter.
+        $filteredFlag = \Prosper202\DataEngine\ShowRows::forPage($db, $dataUserId, (string) $user_row['user_pref_show'])
+            ->clickFiltered('2c');
         if ($user_row['user_pref_show'] == 'filtered') {
-            $click_sql .= " AND click_filtered='1' ";
-            $count_where .= " AND click_filtered='1' ";
+            $click_sql .= " AND $filteredFlag='1' ";
+            $count_where .= " AND $filteredFlag='1' ";
         } elseif ($user_row['user_pref_show'] == 'real') {
-            $click_sql .= " AND click_filtered='0' ";
-            $count_where .= " AND click_filtered='0' ";
+            $click_sql .= " AND $filteredFlag='0' ";
+            $count_where .= " AND $filteredFlag='0' ";
         } elseif ($user_row['user_pref_show'] == 'leads') {
             $click_sql .= " AND click_filtered='0' AND click_lead='1' ";
             $count_where .= " AND click_filtered='0' AND click_lead='1' ";

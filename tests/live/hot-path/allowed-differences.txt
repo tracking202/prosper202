@@ -51,3 +51,7 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_edge_config -- a new table: the version of the configuration an edge redirects from
 (at the end) 202_edge_config_changes -- a new table: that something an edge redirects from was changed since
 (at the end) 202_schema_repairs -- 202_edge_config and 202_edge_config_changes are table definitions of this version, so they change its revision
+(at the end) 202_repeat_visit_outcomes -- a new table: the click a repeat visit's outcomes count on in the reports of real clicks
+(at the end) 202_repeat_visit_superseded -- a new table: the conversions another one replaces once those outcomes are combined
+(at the end) 202_repeat_visit_backfill -- a new table: how far the cron job has worked them out for earlier repeat visits
+(at the end) 202_schema_repairs -- the three repeat visit tables are table definitions of this version, so they change its revision

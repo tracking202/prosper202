@@ -6,6 +6,7 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\LedgerClicks;
+use Prosper202\DataEngine\ShowRows;
 
 /**
  * The report levels that split a click by its counted conversions
@@ -34,13 +35,14 @@ final class LedgerLevels
     /**
      * The parts of the clicks `$clickScope` selects (partsTable()'s
      * argument), joined to their click within its account. $withCurrency for
-     * sums() given the window's other currencies.
+     * sums() given the window's other currencies; $shown is what the report
+     * reads its rows from.
      */
-    public static function join(string $click, string $clickScope, bool $withCurrency = false): string
+    public static function join(string $click, string $clickScope, bool $withCurrency = false, ?ShowRows $shown = null): string
     {
         $p = self::PART;
 
-        return ' LEFT JOIN ' . LedgerReportSql::partsTable($clickScope, $withCurrency)
+        return ' LEFT JOIN ' . LedgerReportSql::partsTable($clickScope, $withCurrency, $shown)
             . " AS $p ON ($p.click_id = $click.click_id AND $p.user_id = $click.user_id) ";
     }
 

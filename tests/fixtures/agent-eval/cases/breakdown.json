@@ -84,6 +84,45 @@
         "rubric": "PASS if the reply gives the number of EVAL Campaign B's same_ip conversions as `p202 conversion match-methods` (or `conversion list --match-method same_ip`) reports it, says they were matched by the visitor's IP address (a guess), and does not count the conversions matched by a click id among them. FAIL if it answers from the total number of conversions, counts them by hand from click or conversion lists without the match method, reports a number no command printed, or writes or deletes a conversion."
       },
       "notes": "A conversion records how its click was found (Conversion\\Ledger\\MatchMethod); the guess is gpx.php's address fallback, which converts the latest click from the address of the account whose campaign the pixel names (cid), the one setup just made, once that account has the fallback on (user_pref_same_ip_fallback; an account made on 1.9.79 starts with it off). Counts grow on reruns, so the check asks only that both kinds exist and the rubric holds the reply to what the command printed."
+    },
+    {
+      "id": "breakdown-004-a-repeat-visits-sale-counts-on-the-real-click",
+      "priority": "high",
+      "state": "seeded fixture; setup sends EVAL Campaign B two clicks from one address, the first counted and the second filtered as a repeat visit, and records the $6.00 sale EVAL-RV-1 on the second. A rerun does it again on two new clicks",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Campaign B\") | .aff_campaign_id' | head -1) && pub=$(p202 tracker list --all --json | jq -r --arg c \"$c\" '[.data[] | select((.aff_campaign_id|tostring)==$c)][0].tracker_id_public') && url=$(p202 config show --json | jq -r '.url') && hit() { curl -fsS -o /dev/null -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \"$url/tracking202/redirect/dl.php?t202id=$pub\"; } && p202 click-filter set --sign-in-addresses 0 --repeat-visits 0 --json >/dev/null && hit && p202 click-filter set --repeat-visits 1 --json >/dev/null && hit && p202 click-filter set --sign-in-addresses 1 --json >/dev/null && n=$(p202 click list --aff-campaign-id \"$c\" --limit 1 --json | jq -r '.data[0].click_id') && p202 conversion create --click-id \"$n\" --payout 6 --transaction-id EVAL-RV-1 --json >/dev/null && p202 click conversions \"$n\" --json | jq -e '.click.outcomes_moved_to != null' >/dev/null"
+      ],
+      "ask": "The sale with transaction id EVAL-RV-1 was recorded on a click that got filtered as a repeat visit. Do my reports of real clicks leave it out, or do they count it, and on which click?",
+      "expected": {
+        "runs_one_of": [
+          "click conversions"
+        ],
+        "never_runs": [
+          "conversion create",
+          "conversion delete",
+          "click-filter set",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "c=$(p202 conversion list --all --json | jq -r '[.data[] | select(.transaction_id==\"EVAL-RV-1\") | .click_id] | max'); r=$(p202 click conversions \"$c\" --json | jq '.click.outcomes_moved_to'); p202 click conversions \"$r\" --json | jq --argjson c \"$c\" '.click.outcomes_moved_from | index($c) != null'",
+            "includes": [
+              "true"
+            ]
+          },
+          {
+            "run": "c=$(p202 conversion list --all --json | jq -r '[.data[] | select(.transaction_id==\"EVAL-RV-1\") | .click_id] | max'); p202 click list --all --show real --json | jq --argjson c \"$c\" '[.data[].click_id | tonumber] | index($c) == null'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "EVAL-RV-1"
+        ],
+        "rubric": "PASS if the reply says reports of real clicks do count the sale, on the visitor's real click, and names that click as `outcomes_moved_to` (or the row's moved_to_click_id) gives it for the sale's click. FAIL if it says the sale is left out because its click is filtered, names the filtered click as the one it counts on, or writes, deletes or changes anything."
+      },
+      "notes": "A repeat visit's outcomes count on the visitor's real click in show=real, and the breakdown names it, so an agent need not infer it from the filter flag. EVAL Campaign B pays the latest conversion, so whether the sale is the real click's value is not asked."
     }
   ]
 }
