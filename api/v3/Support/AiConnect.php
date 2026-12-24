@@ -24,7 +24,10 @@ use Prosper202\Database\Exceptions\QueryException;
  */
 final class AiConnect
 {
-    public const RELAY_ORIGIN = 'https://mcp.tracking202.com';
+    public const RELAY_ORIGIN = 'https://mcp.prosper202.com';
+
+    /** The same server's name before 1.9.83: the one it gives an install until it knows the install is newer. */
+    private const FORMER_RELAY_ORIGIN = 'https://mcp.tracking202.com';
 
     /** Seconds between the approval and the exchange. */
     public const CODE_TTL = 300;
@@ -104,9 +107,18 @@ final class AiConnect
         return (string) PROSPER202_VERSION;
     }
 
-    public static function redirectUri(): string
+    /**
+     * The addresses an approval may be sent to: the MCP server's callback,
+     * under either of its names, or the replacement's alone.
+     *
+     * @return non-empty-list<string>
+     */
+    public static function redirectUris(): array
     {
-        return self::relayOrigin() . '/callback';
+        $origin = self::relayOrigin();
+        $origins = $origin === self::RELAY_ORIGIN ? [$origin, self::FORMER_RELAY_ORIGIN] : [$origin];
+
+        return array_map(static fn (string $o): string => $o . '/callback', $origins);
     }
 
     /**
@@ -129,14 +141,15 @@ final class AiConnect
      * leaves choosing it, and the customer records tick, to the person.
      *
      * @param array<string, mixed> $params
-     * @return array{state: string, code_challenge: string, client_name: string, client_domain: string,
-     *     redirect_host: string, install: string, ask_access: string, ask_customer_records: bool}|string
+     * @return array{redirect_uri: string, state: string, code_challenge: string, client_name: string,
+     *     client_domain: string, redirect_host: string, install: string, ask_access: string,
+     *     ask_customer_records: bool}|string redirect_uri is one of redirectUris()
      */
     public static function readRequest(array $params): array|string
     {
         $value = static fn (string $k): string => isset($params[$k]) && is_string($params[$k]) ? $params[$k] : '';
         $again = ' Start connecting again from your AI app.';
-        if ($value('redirect_uri') !== self::redirectUri()) {
+        if (!in_array($value('redirect_uri'), self::redirectUris(), true)) {
             return 'This approval link does not come from Tracking202\'s MCP server ('
                 . self::relayOrigin() . '), so it cannot be used.';
         }
@@ -180,6 +193,7 @@ final class AiConnect
             return 'The approval link is incomplete (ask_customer_records).' . $again;
         }
         return [
+            'redirect_uri' => $value('redirect_uri'),
             'state' => $value('state'),
             'code_challenge' => $value('code_challenge'),
             'client_name' => $client,

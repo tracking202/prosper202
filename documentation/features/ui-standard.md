@@ -391,7 +391,7 @@ from the same answer as the wallpaper (`getWallpaper()`, one request).
 with no banner shows nothing. An admin of a paid install can hide it on
 Account › Settings. These pages send no referrer to another site, except
 that a link to the customer sign-in for a key carries `referrerpolicy="origin"`:
-my.tracking202.com reads the install to send the key back to from it. A `_die()` message is its caller's markup —
+my.prosper202.com reads the install to send the key back to from it. A `_die()` message is its caller's markup —
 a heading and a sentence — shown in a card; write it without classes.
 
 The pre-login forms carry the session token exactly as
@@ -419,7 +419,7 @@ Changing a setting stays an edit on the server.
 
 ## A feed is read into rows, never printed
 
-TV202, Hot Deals and the App Store show feeds from my.tracking202.com. A
+TV202, Hot Deals and the App Store show feeds from my.prosper202.com. A
 page reads its feed into plain rows (`202-config/functions-feeds-ui.php`) and
 renders the rows with the component layer: a link survives only as a web
 address, a video only as a YouTube embed (in a `.ratio.ratio-16x9` frame, so

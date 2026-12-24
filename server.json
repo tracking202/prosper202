@@ -4,7 +4,7 @@
   "title": "Prosper202",
   "description": "Self-hosted conversion and click tracking: read reports and manage campaigns on your own install.",
   "version": "1.9.81",
-  "websiteUrl": "https://prosper.tracking202.com/ai/",
+  "websiteUrl": "https://prosper202.com/ai/",
   "repository": {
     "url": "https://github.com/tracking202/prosper202",
     "source": "github"
@@ -12,7 +12,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://mcp.tracking202.com/mcp"
+      "url": "https://mcp.prosper202.com/mcp"
     }
   ]
 }

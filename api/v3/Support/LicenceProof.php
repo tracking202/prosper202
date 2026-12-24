@@ -17,7 +17,7 @@ use Prosper202\User\ApiKeyStore;
  * connections, that it holds its ClickServer API key. The key never leaves
  * the install: the answer is an HMAC-SHA256 under it of one challenge from
  * Tracking202, together with this install's address, the connection's
- * user and access, and the connection's id. my.tracking202.com builds the
+ * user and access, and the connection's id. my.prosper202.com builds the
  * same string and compares.
  *
  * The address is one the asker cannot choose (CLAUDE.md #16): where the

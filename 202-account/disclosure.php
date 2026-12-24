@@ -49,7 +49,7 @@ template_top('What Is Sent');
 		</ul>
 		<p class="mt-3 mb-0 text-secondary">An AI app you connect is the exception: what it asks for passes through Tracking202's connector
 			on its way to the app. The rules for what Tracking202 receives are in its
-			<a href="https://prosper.tracking202.com/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
+			<a href="https://prosper202.com/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
 	</div>
 </section>
 

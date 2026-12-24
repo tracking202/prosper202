@@ -52,7 +52,7 @@ final class MessagingTransportAllowlistTest extends TestCase
         $loopback = CURLPROTO_HTTPS | CURLPROTO_HTTP;
 
         return [
-            'central https'    => ['https://my.tracking202.com/api/v3/messaging', $httpsOnly],
+            'central https'    => ['https://my.prosper202.com/api/v3/messaging', $httpsOnly],
             'https any host'   => ['https://10.0.0.9/messaging', $httpsOnly],
             'local stub'       => ['http://127.0.0.1:8787/messaging', $loopback],
             'loopback name'    => ['http://localhost:8787/messaging', $loopback],
@@ -61,8 +61,8 @@ final class MessagingTransportAllowlistTest extends TestCase
             'uppercase scheme' => ['HTTP://127.0.0.1:8787/messaging', $loopback],
             'padded'           => ["  http://127.0.0.1:8787/messaging  ", $loopback],
             'private lan'      => ['http://10.0.0.9/messaging', null],
-            'public cleartext' => ['http://my.tracking202.com/api/v3/messaging', null],
-            'no scheme'        => ['my.tracking202.com/api/v3/messaging', null],
+            'public cleartext' => ['http://my.prosper202.com/api/v3/messaging', null],
+            'no scheme'        => ['my.prosper202.com/api/v3/messaging', null],
             'empty'            => ['', null],
             'http no host'     => ['http:///messaging', null],
         ];
@@ -110,7 +110,7 @@ final class MessagingTransportAllowlistTest extends TestCase
      */
     public function testTheConstructorRefusesACleartextUrlThatIsNotLoopback(): void
     {
-        define('MESSAGING_API_URL', 'http://my.tracking202.com/api/v3/messaging');
+        define('MESSAGING_API_URL', 'http://my.prosper202.com/api/v3/messaging');
         require_once __DIR__ . '/../../202-config/Messaging/MessagingClient.class.php';
 
         $this->expectException(\RuntimeException::class);
@@ -132,7 +132,7 @@ final class MessagingTransportAllowlistTest extends TestCase
         $bypass = [CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*'];
 
         return [
-            'portal https takes the environment\'s proxy' => ['https://my.tracking202.com/api/v3/chat/pass', [CURLOPT_PROTOCOLS => CURLPROTO_HTTPS]],
+            'portal https takes the environment\'s proxy' => ['https://my.prosper202.com/api/v3/chat/pass', [CURLOPT_PROTOCOLS => CURLPROTO_HTTPS]],
             'loopback http never goes through one' => ['http://127.0.0.1:8787/api/v3/chat/pass', [CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP] + $bypass],
             'loopback name' => ['http://localhost:8787/x', [CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP] + $bypass],
             'loopback https' => ['https://127.0.0.1:8787/x', [CURLOPT_PROTOCOLS => CURLPROTO_HTTPS] + $bypass],

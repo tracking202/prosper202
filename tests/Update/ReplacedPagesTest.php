@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class ReplacedPagesTest extends TestCase
 {
-    /** Each once sent the ClickServer API key in an address on my.tracking202.com. */
+    /** Each once sent the ClickServer API key in an address on my.prosper202.com. */
     private const REPLACED = ['202-account/clickservers.php', '202-config/clickserver_api_management.php'];
 
     public function testAReplacedPageLoadsNothingAndSendsNothing(): void

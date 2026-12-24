@@ -11,7 +11,7 @@
 # Requirements: a reachable MySQL, PHP with the app's extensions, curl, and
 # a full `composer install` (the click path needs ua-parser/uap-php's
 # shipped regexes). Run from the repository root. The license check must
-# answer "Key valid" for the customer key: in CI that is the my.tracking202.com
+# answer "Key valid" for the customer key: in CI that is the my.prosper202.com
 # stub (licence-stub.sh), found in /etc/hosts. The instance reaches no other
 # host by name (tests/Support/offline.sh), so a made-up key is never sent to
 # the live service. To install against that service, set
@@ -23,7 +23,7 @@
 #   P202_HTTP_HOST (127.0.0.1)  P202_HTTP_PORT (8000)
 #   P202_ADMIN_EMAIL (eval-ci@example.com)  P202_ADMIN_NAME (evalci)
 #   P202_ADMIN_PASS (generated when unset)
-#   P202_CUSTOMER_KEY (agent-eval-ci) — the my.tracking202.com key
+#   P202_CUSTOMER_KEY (agent-eval-ci) — the my.prosper202.com key
 #   P202_EVAL_RUNTIME_DIR (mktemp -d)  — server log, cookie jar, pid file
 
 set -euo pipefail

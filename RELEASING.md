@@ -112,8 +112,8 @@ for its required reviewer, and it fails the release when the secret is missing o
 
 An install's 1-click upgrader (`202-account/auto-upgrade.php` and
 `202-account/auto-upgrade-premium.php`) downloads over HTTPS from
-`my.tracking202.com` only, follows a redirect only to that host over HTTPS,
-and checks the downloaded bytes against that key before it writes anything.
+`my.prosper202.com` only (or its former name, `my.tracking202.com`, which the
+feed may still give), follows a redirect only to those over HTTPS, and checks the downloaded bytes against that key before it writes anything.
 It then extracts the zip only when its `202-config/version.php` names the
 version the feed offered and that version is newer than the install's, so an
 older signed release cannot be passed off as the latest. The signature
@@ -238,7 +238,7 @@ This is the normal path. CI builds and publishes; you only tag.
    the release checks without changing the tested tree.
 
 3. **Check that the privacy page is still true, before tagging.** The policy
-   at `prosper.tracking202.com/privacy` (`privacy.html` in
+   at `prosper202.com/privacy` (`privacy.html` in
    `tracking202/prosper202-marketing`) says what an install sends to
    Tracking202 and to others, what it loads from other hosts, what Prosper202
    does with a visitor's consent, and how long things are kept. Each release
@@ -275,6 +275,13 @@ This is the normal path. CI builds and publishes; you only tag.
    change "Last updated", and get the owner's yes before merging it; merge it
    when the release goes live, with the docs pass (step 7). When nothing
    changed, say so in the version branch's pull request to master.
+
+   Then run `scripts/check-service-addresses.sh`. It asks each Tracking202
+   address the version names (my., mcp., ads. and support.prosper202.com, and
+   the site) whether it answers; the Release workflow runs it on the tag and
+   stops when one does not. From 1.9.83 those are the prosper202.com names.
+   The tracking202.com ones have to keep answering too: installs up to 1.9.82
+   know no others.
 
 4. **Tag and push the tag.** The tag must be `v` + the exact version you set:
 
@@ -324,7 +331,7 @@ This is the normal path. CI builds and publishes; you only tag.
    version's changelog, then check **every** guide on the site and **every**
    page on ReadMe against it, not only the pages below, and fix whatever the
    release made wrong or out of date. At a minimum, that covers:
-   - **prosper.tracking202.com** (repo `tracking202/prosper202-marketing`):
+   - **prosper202.com** (repo `tracking202/prosper202-marketing`):
      - `documentation/tutorials-and-guides/upgrading.html`: the "Upgrading to
        <version>" section, covering requirements, what changes for an
        upgrader, the one-way backup note, and the changelog link at the new
@@ -360,7 +367,7 @@ This is the normal path. CI builds and publishes; you only tag.
      behaves. They never say what earlier versions allowed.
 
 8. **Publish a launch post on the blog when the release goes live**, at
-   `prosper.tracking202.com/blog/` (repo `prosper202-marketing`, `blog/`; see
+   `prosper202.com/blog/` (repo `prosper202-marketing`, `blog/`; see
    the Blog section of `documentation/build.py`). Draft it on a branch, check
    it in the branch's Cloudflare preview, and merge it with the docs.
    - **No fixed formula.** Each post gets its own title and shape, written for
@@ -425,7 +432,7 @@ Give the owner the three answers and what was reported, serious or not.
    `ApiController::getVersion()` and `P202Release::INSTALLS_ZIP` in one pull
    request, because a zip that does not match the feed is refused. 1.9.79 does
    not ask for a signature; every later version refuses a release without one.
-3. Read `https://my.tracking202.com/api/v2/premium-p202/version` and compare
+3. Read `https://my.prosper202.com/api/v2/premium-p202/version` and compare
    both values with the release.
 4. On a test install of the version offered until now, with its database
    backed up, sign in, take the offer, and finish the upgrade. The install

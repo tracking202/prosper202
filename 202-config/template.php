@@ -408,18 +408,18 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 					&middot;
 					<a href="<?php echo $base; ?>202-account/help.php">Help</a>
 					&middot;
-					<a href="http://support.tracking202.com" target="_blank" rel="noopener">Documentation</a>
+					<a href="https://support.prosper202.com" target="_blank" rel="noopener">Documentation</a>
 					&middot;
 
 					<?php if (isset($_SESSION['update_needed']) && $_SESSION['update_needed'] == true) { ?>
-						<strong class="p202c-footer__warn">Your Prosper202 ClickServer <?php echo $version; ?> is out of date. <a href="https://my.tracking202.com/api/customers/login" target="_blank" rel="noopener">Download New Version</a>.</strong>
+						<strong class="p202c-footer__warn">Your Prosper202 ClickServer <?php echo $version; ?> is out of date. <a href="https://my.prosper202.com/api/customers/login" target="_blank" rel="noopener">Download New Version</a>.</strong>
 					<?php } else { ?>
 						Your Prosper202 ClickServer <?php echo $version; ?> is up to date.
 					<?php } ?>
 
 					<br>Local time: <?php echo date(DATE_RFC2822); ?>
 
-					<br><a rel="license noopener" href="https://my.tracking202.com/license/" target="_blank">Copyright &copy; <?php echo date("Y") ?> Blue Terra LLC. All rights reserved</a>.
+					<br><a rel="license noopener" href="https://my.prosper202.com/license/" target="_blank">Copyright &copy; <?php echo date("Y") ?> Blue Terra LLC. All rights reserved</a>.
 				</footer>
 			</div>
 

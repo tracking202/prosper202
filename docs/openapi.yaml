@@ -1191,7 +1191,7 @@ paths:
       tags: [System]
       summary: Install a licence file
       description: |
-        For a server that cannot reach my.tracking202.com: the body is the
+        For a server that cannot reach my.prosper202.com: the body is the
         licence file shown there, as it is. It is taken only when its
         signatures verify, it is for this install and its tracking domain,
         and it is newer than the licence installed. A `422` says which of
@@ -1239,7 +1239,7 @@ paths:
       tags: [System]
       summary: Ask for this install's licence now
       description: |
-        As the cron job does by itself: my.tracking202.com, or on an install
+        As the cron job does by itself: my.prosper202.com, or on an install
         a partner company hosts, the service that issued the licence it holds
         (`issued_by`). Whatever the answer, a licence that
         is installed stays until a newer one replaces it. A `409` says why
@@ -17828,7 +17828,7 @@ paths:
                           description: >-
                             What the key is for, when something named it. A key
                             an AI app's connection created is labelled "AI:
-                            <app> via mcp.tracking202.com".
+                            <app> via mcp.prosper202.com".
                         created_at:
                           type: integer
                         last_used_at:
@@ -20254,7 +20254,7 @@ paths:
               properties:
                 challenge:
                   type: string
-                  description: The one-time challenge from my.tracking202.com, 64 hex digits
+                  description: The one-time challenge from my.prosper202.com, 64 hex digits
                 install:
                   type: string
                   description: >-

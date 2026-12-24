@@ -44,7 +44,7 @@ $download_signature = '';
 $signature_problem = null;
 $files_problem = null;
 
-$rss_xml = getUrl('https://my.tracking202.com/clickserver/currentversion/paid/', 'GET', 10);
+$rss_xml = getUrl('https://my.prosper202.com/clickserver/currentversion/paid/', 'GET', 10);
 if ($rss_xml === '') {
 	$rss_xml = null;
 }
@@ -270,7 +270,7 @@ template_top('1-Click Upgrade');
 					<?php } ?>
 
 					<?php if ($upgrade_done != true) { ?>
-						<p>Upgrade automatically here, or <a href="https://my.tracking202.com/clickserver/download/latest/paid" target="_blank" rel="noopener">download the latest version</a> and upgrade by hand. The upgrade replaces this install's files, so PHP must be able to write to the install directory.</p>
+						<p>Upgrade automatically here, or <a href="https://my.prosper202.com/clickserver/download/latest/paid" target="_blank" rel="noopener">download the latest version</a> and upgrade by hand. The upgrade replaces this install's files, so PHP must be able to write to the install directory.</p>
 						<form method="post" action="">
 							<input type="hidden" name="start_upgrade" value="1">
 							<input type="hidden" name="token" value="<?php echo htmlspecialchars((string) ($_SESSION['token'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">

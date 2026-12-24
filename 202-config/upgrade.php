@@ -76,7 +76,7 @@ if (!function_exists('xml_parser_create')) {
 if (!empty($version_error)) {
     // header("Location: /202-config/requirements.php");
     info_top(['title' => 'Upgrade - Prosper202 ClickServer', 'wide' => true]);
-    $partners = json_decode((string) getData('https://my.tracking202.com/api/v2/hostings'), true);
+    $partners = json_decode((string) getData('https://my.prosper202.com/api/v2/hostings'), true);
     $tone = static fn (bool $ok, string $whenNot = 'bad'): string => $ok ? 'good' : $whenNot;
     echo p202_standalone_card('This server does not meet the requirements', 'Prosper202 cannot upgrade here until the items marked below are fixed. An Official Hosting Partner runs it without changes.');
     echo p202_standalone_requirements([

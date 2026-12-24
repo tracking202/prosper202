@@ -262,7 +262,7 @@ final class ExchangeRateRefreshIntegrationTest extends TestCase
     {
         $endpoint = new \ReflectionMethod(ExchangeRates::class, 'endpoint');
         $real = (new \ReflectionClassConstant(ExchangeRates::class, 'ENDPOINT'))->getValue();
-        self::assertSame('https://my.tracking202.com/api/v2/get-foreign-payout', $real);
+        self::assertSame('https://my.prosper202.com/api/v2/get-foreign-payout', $real);
         self::assertSame(self::$stub->origin . '/api/v2/get-foreign-payout', $endpoint->invoke(null));
 
         $stub = (string) getenv('P202_EXCHANGE_RATES_ORIGIN');

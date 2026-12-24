@@ -34,7 +34,7 @@ use Tests\Support\SourceScan;
  */
 final class OutboundCurlCallsAreListedTest extends TestCase
 {
-    private const FIXED = 'a fixed vendor host (my.tracking202.com) over verified TLS';
+    private const FIXED = 'a fixed vendor host (my.prosper202.com) over verified TLS';
     private const ROUTED = 'pinned or tunnelled to the checked address (EgressProxy::routeOptions())';
 
     /** How each call reaches its host. */
@@ -77,7 +77,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/License/Entitlement/CurlLicencePortal.php' => [
             1,
-            "the licence's renewal: my.tracking202.com, or the issuer of a tenant's licence that the root-signed key"
+            "the licence's renewal: my.prosper202.com, or the issuer of a tenant's licence that the root-signed key"
             . " document lists, through WebhookGuard::check(), PostbackSender's options ("
             . self::ROUTED . '), no redirects, body capped; the override (P202_LICENCE_ORIGIN) is loopback only',
             self::GUARDED,
@@ -101,7 +101,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/Update/ReleaseSignature.php' => [
             1,
-            'the fixed host my.tracking202.com, https only, redirects only to that host',
+            'the fixed host my.prosper202.com, https only, redirects only to that host',
             self::FIXED_ROUTE,
         ],
         '202-config/Lpo/PairingClient.php' => [
@@ -148,7 +148,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         '202-config/functions-tracking202.php' => [15, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,
-            'getData() and getUrl(): only https://my.tracking202.com (ReleaseSignature::allowedUrl()), each redirect'
+            'getData() and getUrl(): only https://my.prosper202.com (ReleaseSignature::allowedUrl()), each redirect'
             . ' followed by hand and held to that host, the answer capped',
             self::FIXED_ROUTE,
         ],
@@ -157,7 +157,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         '202-resources/index.php' => [1, self::FIXED, self::FIXED_ROUTE],
         'api/v3/Support/AiWatchers.php' => [
             1,
-            "Tracking202's MCP server: AiConnect::relayOrigin(), the fixed https://mcp.tracking202.com or the"
+            "Tracking202's MCP server: AiConnect::relayOrigin(), the fixed https://mcp.prosper202.com or the"
             . ' operator constant P202_MCP_RELAY_ORIGIN, https (http only to loopback), no redirects',
             self::FIXED_ROUTE,
         ],

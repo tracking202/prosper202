@@ -299,7 +299,7 @@ should mention it is a question for your lawyer.
   Prosper202 cannot check that.
 - **An AI assistant** you connected through Tracking202's MCP server
   ([how](../cli/10-go-cli.md)) reads your clicks, with their IP addresses, and
-  your conversions through `mcp.tracking202.com`, so both Tracking202 and the
+  your conversions through `mcp.prosper202.com`, so both Tracking202 and the
   assistant's maker receive what it reads. It reads customers' names and
   contact details only if you ticked *Also read my customers' records*.
 - **Pixels you pasted into the page yourself** are outside Prosper202: its

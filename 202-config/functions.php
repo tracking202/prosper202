@@ -297,7 +297,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		global $version;
 		$log = ''; // Initialize log variable to store update errors
 
-		$rssData = getData('https://my.tracking202.com/api/v2/premium-p202/version');
+		$rssData = getData('https://my.prosper202.com/api/v2/premium-p202/version');
 		$rss = null;
 		if ($rssData !== false && !empty($rssData)) {
 			$rss = json_decode((string) $rssData);
@@ -459,7 +459,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 	function check_premium_update()
 	{
 		global $version;
-		$json = @getData('https://my.tracking202.com/api/v2/premium-p202/version', 5, 3);
+		$json = @getData('https://my.prosper202.com/api/v2/premium-p202/version', 5, 3);
 		$array = json_decode((string) $json, true);
 		if (!is_array($array) || !isset($array['version'])) {
 			return 0;
@@ -615,7 +615,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 
 		$ch = curl_init();
 		$result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-			CURLOPT_URL => 'https://my.tracking202.com/api/ads/wallpapers/extern',
+			CURLOPT_URL => 'https://my.prosper202.com/api/ads/wallpapers/extern',
 			CURLOPT_SSL_VERIFYPEER => true,
 			CURLOPT_SSL_VERIFYHOST => 2,
 			CURLOPT_RETURNTRANSFER => true,
@@ -625,7 +625,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 
 		$fallback = [
 			'wallpaperImg' => 'https://tracking202-static.s3.amazonaws.com/wallpaper202.jpg',
-			'wallpaperUrl' => 'https://prosper.tracking202.com/apps/?utm_source=p202profb'
+			'wallpaperUrl' => 'https://prosper202.com/apps/?utm_source=p202profb'
 		];
 
 		if (!is_string($result) || $result === '' || strlen($result) > 2000) {

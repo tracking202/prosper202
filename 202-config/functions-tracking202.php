@@ -952,7 +952,7 @@ function get_user_data_feedback($user_id)
 
 /**
  * Whether a ClickServer API key is valid for this install, as
- * my.tracking202.com's auth answers: true, false, or null when no usable
+ * my.prosper202.com's auth answers: true, false, or null when no usable
  * answer came (an outage, an error page). A caller must not read null as
  * "invalid". The service does not ask for the key, so none is sent.
  * The call is bounded, and no redirect is followed.
@@ -970,7 +970,7 @@ function clickserver_api_key_validate(): ?bool
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_TIMEOUT => 10,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/auth/',
     ]);
     $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     return clickserver_auth_answer(is_string($result) ? $result : null, $status);
@@ -1064,7 +1064,7 @@ function getSurveyData($install_hash)
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/deep/survey/' . $install_hash,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/deep/survey/' . $install_hash,
         CURLOPT_CONNECTTIMEOUT => 3,
         CURLOPT_TIMEOUT => 5,
     ]);
@@ -1083,7 +1083,7 @@ function updateSurveyData($install_hash, $post)
     // Initiate curl
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/deep/survey/' . $install_hash,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/deep/survey/' . $install_hash,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1105,7 +1105,7 @@ function rotator_data($query, $type)
     // Initiate curl
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/deep/rotator/' . $type . '/' . $query,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/deep/rotator/' . $type . '/' . $query,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1178,7 +1178,7 @@ function changelog_remote(): array
 {
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/clickserver/currentversion/paid/changelogs.php',
+        CURLOPT_URL => 'https://my.prosper202.com/clickserver/currentversion/paid/changelogs.php',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1249,7 +1249,7 @@ function getAllDniNetworks($install_hash)
     // Initiate curl
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $install_hash . '/networks/all',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $install_hash . '/networks/all',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1289,7 +1289,7 @@ function authDniNetworks($hash, $network, $key, $affId)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/auth/' . $network,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/auth/' . $network,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1340,7 +1340,7 @@ function getDniOffers($hash, $network, $key, $affId, $offset, $limit, $sort_by, 
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/all/' . $offset . '/' . $limit,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/all/' . $offset . '/' . $limit,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1362,7 +1362,7 @@ function getDniOfferById($hash, $network, $key, $affId, $id)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/id/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/id/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1384,7 +1384,7 @@ function requestDniOfferAccess($hash, $network, $key, $affId, $id, $type)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/' . $type . '/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/' . $type . '/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1406,7 +1406,7 @@ function submitDniOfferAnswers($hash, $network, $api_key, $affId, $id, $answers)
     $fields = http_build_query($fields);
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/answers/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/answers/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1430,7 +1430,7 @@ function setupDniOffer($hash, $network, $key, $affId, $currency, $id, $ddlci)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1452,7 +1452,7 @@ function getDNICacheProgress($hash, $data)
     }
     $ch = curl_init();
     $results = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/cache/progress',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/cache/progress',
         CURLOPT_HEADER => false,
         CURLOPT_RETURNTRANSFER => false,
         CURLOPT_HTTPHEADER => [
@@ -1474,7 +1474,7 @@ function setupDniOfferTrack($hash, $network, $key, $affId, $id, $ddlci = false)
         'ddlci' => $ddlci
     ];
 
-    $url = 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/track/';
+    $url = 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/track/';
 
     if ($ddlci) {
         $url .= 'dl/';
@@ -1508,7 +1508,7 @@ function getForeignPayout($currency, $payout_currency, $payout)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/get-foreign-payout',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/get-foreign-payout',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,

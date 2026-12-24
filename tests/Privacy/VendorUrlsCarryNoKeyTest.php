@@ -9,7 +9,7 @@ use Tests\Support\AssembledStrings;
 use Tests\Support\SourceScan;
 
 /**
- * No address on my.tracking202.com is built with a key in it: an address is
+ * No address on my.prosper202.com is built with a key in it: an address is
  * kept in access logs, and a key goes in the request's body. Read from each
  * string as PHP assembles it, so not one built in a variable first.
  */
@@ -20,7 +20,7 @@ final class VendorUrlsCarryNoKeyTest extends TestCase
         $found = [];
         $read = 0;
         foreach (SourceScan::phpFiles() as $path => $source) {
-            if (!str_contains($source, 'my.tracking202.com')) {
+            if (!str_contains($source, 'my.prosper202.com')) {
                 continue;
             }
             $read++;
@@ -36,16 +36,16 @@ final class VendorUrlsCarryNoKeyTest extends TestCase
     {
         foreach (
             [
-                "'https://my.tracking202.com/a/' . rawurlencode(\$row['p202_customer_api_key'])",
-                "'https://my.tracking202.com/a/?' . http_build_query(['apiKey' => \$x])",
-                "'https://my.tracking202.com/a/?apiKey=' . \$x",
-                '"https://my.tracking202.com/a/{$key}"',
-                '"https://my.tracking202.com/a/$apiKey"',
+                "'https://my.prosper202.com/a/' . rawurlencode(\$row['p202_customer_api_key'])",
+                "'https://my.prosper202.com/a/?' . http_build_query(['apiKey' => \$x])",
+                "'https://my.prosper202.com/a/?apiKey=' . \$x",
+                '"https://my.prosper202.com/a/{$key}"',
+                '"https://my.prosper202.com/a/$apiKey"',
             ] as $url
         ) {
             self::assertCount(1, self::keyed("<?php\nget($url);\n"), $url);
         }
-        self::assertSame([], self::keyed("<?php\nget('https://my.tracking202.com/a/' . \$hash);\n"));
+        self::assertSame([], self::keyed("<?php\nget('https://my.prosper202.com/a/' . \$hash);\n"));
         self::assertSame([], self::keyed("<?php\nget('https://other.example/?key=' . \$key);\n"));
     }
 
@@ -54,7 +54,7 @@ final class VendorUrlsCarryNoKeyTest extends TestCase
     {
         $lines = [];
         foreach (AssembledStrings::of($source) as $string) {
-            $url = strpos($string['text'], 'my.tracking202.com/');
+            $url = strpos($string['text'], 'my.prosper202.com/');
             if (
                 $url !== false && $string['holes'] !== []
                 && preg_match('/key/i', substr($string['text'], $url) . "\n" . implode("\n", $string['holes'])) === 1

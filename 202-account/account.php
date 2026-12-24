@@ -224,7 +224,7 @@ if (isset($_POST['stop_ai_watcher'])) {
 	p202_account_redirect('202-account/account.php#api-keys');
 }
 
-// The customer-dashboard hand-back: my.tracking202.com returns the person
+// The customer-dashboard hand-back: my.prosper202.com returns the person
 // here with their key base64'd in the query string. A GET must not change
 // state: the dashboard cannot carry our session token, so writing here let
 // any site <img src="...account.php?customers_api_key=..."> rewrite the
@@ -235,7 +235,7 @@ $pendingCustomerApiKey = null;
 if (!empty($_GET['customers_api_key'])) {
 	$decodedCustomerApiKey = base64_decode((string) $_GET['customers_api_key'], true);
 	if ($decodedCustomerApiKey === false || trim($decodedCustomerApiKey) === '') {
-		$keyErrors['p202_customer_api_key'] = 'That API key link was malformed. Copy your key from my.tracking202.com and paste it in the field below.';
+		$keyErrors['p202_customer_api_key'] = 'That API key link was malformed. Copy your key from my.prosper202.com and paste it in the field below.';
 	} else {
 		$pendingCustomerApiKey = trim($decodedCustomerApiKey);
 	}
@@ -1391,7 +1391,7 @@ $extraFlashes = $pageFlashes;
 $customerKeySaved = \Prosper202\Setup\SavedSecret::isSaved($user_row['p202_customer_api_key'] ?? null);
 $customerKeyHint = \Prosper202\Setup\SavedSecret::hint($user_row['p202_customer_api_key'] ?? null);
 if ($pendingCustomerApiKey !== null) {
-	$extraFlashes[] = ['kind' => 'info', 'text' => 'Your customer API key from my.tracking202.com is ready under Prosper202 customer API key below. Press Save this key to connect it to this account; nothing is saved until you do.'];
+	$extraFlashes[] = ['kind' => 'info', 'text' => 'Your customer API key from my.prosper202.com is ready under Prosper202 customer API key below. Press Save this key to connect it to this account; nothing is saved until you do.'];
 }
 foreach (['user_api_key', 'user_stats202_app_key'] as $keyField) {
 	if (isset($keyErrors[$keyField])) {
@@ -2017,7 +2017,7 @@ echo p202_account_render_flashes($extraFlashes);
 						<?php echo p202_account_shown_field('p202_customer_api_key', $accountShown('p202_customer_api_key', $user_row)); ?>
 						<?php // The hand-back's key, from this request's own URL, carried to the token-checked save. ?>
 						<input type="hidden" name="p202_customer_api_key" value="<?php echo $e($pendingCustomerApiKey); ?>">
-						<p class="mb-2">Key from my.tracking202.com: <span data-saved-secret><?php echo $e(str_replace('Saved', 'Ready to save', \Prosper202\Setup\SavedSecret::hint($pendingCustomerApiKey))); ?></span></p>
+						<p class="mb-2">Key from my.prosper202.com: <span data-saved-secret><?php echo $e(str_replace('Saved', 'Ready to save', \Prosper202\Setup\SavedSecret::hint($pendingCustomerApiKey))); ?></span></p>
 						<button class="btn btn-primary" type="submit">Save this key</button>
 					</form>
 					<?php } ?>
@@ -2033,7 +2033,7 @@ echo p202_account_render_flashes($extraFlashes);
 							<button class="btn btn-outline-danger" type="submit" name="remove_p202_customer_api_key" value="1" formnovalidate>Remove key</button>
 							<?php } ?>
 						</div>
-						<div class="form-text">From your <a href="https://my.tracking202.com/api/customers/register" target="_blank" rel="noopener">Prosper202 customer dashboard</a>. It is checked with the dashboard before it is saved<?php echo $customerKeySaved ? '; leave the field empty to keep the saved key' : ''; ?>.</div>
+						<div class="form-text">From your <a href="https://my.prosper202.com/api/customers/register" target="_blank" rel="noopener">Prosper202 customer dashboard</a>. It is checked with the dashboard before it is saved<?php echo $customerKeySaved ? '; leave the field empty to keep the saved key' : ''; ?>.</div>
 						<?php echo p202_account_field_error($keyErrors, 'p202_customer_api_key'); ?>
 					</form>
 				</div>

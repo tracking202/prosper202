@@ -115,7 +115,7 @@ func autocronError(err error) error {
 	case "settings_busy", "address_unreadable", "switch_off_key_unreadable", "turned_away":
 		return withHint(err, "Nothing was changed. Run the same command again in a few minutes.")
 	case "no_answer":
-		return withHint(err, "Check that the server can make outbound HTTPS requests to my.tracking202.com, then run the same command again; `p202 system autocron show` reads the setting saved here.")
+		return withHint(err, "Check that the server can make outbound HTTPS requests to my.prosper202.com, then run the same command again; `p202 system autocron show` reads the setting saved here.")
 	case "address_refused":
 		return withHint(err, "Run a cron job on the server instead: 202-cronjobs/index.php every minute (`p202 system cron` shows whether it ticks). AutoCron needs the install at a public web address.")
 	case "switch_off_key_damaged":

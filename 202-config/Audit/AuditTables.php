@@ -314,7 +314,7 @@ final class AuditTables
         '202_export_keywords' => self::UNUSED,
         '202_export_sessions' => self::UNUSED,
         '202_export_textads' => self::UNUSED,
-        'user_data_feedback' => 'answers to the my.tracking202.com survey prompt',
+        'user_data_feedback' => 'answers to the my.prosper202.com survey prompt',
     ];
 
     /** Rows that are a counter the app moves on by itself beside other writes: table => the id. */

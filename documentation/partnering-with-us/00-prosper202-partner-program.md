@@ -1,3 +1,3 @@
 # Prosper202 Partner Program
 
-content from here http://prosper.tracking202.com/apps/partner/
+content from here https://prosper202.com/apps/partner/

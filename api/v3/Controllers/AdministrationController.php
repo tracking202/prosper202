@@ -69,7 +69,7 @@ use Prosper202\User\SignInOutcome;
  *
  * No route here makes a network request: AutoCron, which asks the hosted
  * service before it saves, is AutoCronController's, and "update available"
- * (a feed on my.tracking202.com) is the page's alone.
+ * (a feed on my.prosper202.com) is the page's alone.
  */
 final class AdministrationController
 {

@@ -702,7 +702,7 @@ final class ConsentSyncIntegrationTest extends TestCase
 }
 
 /**
- * Captures every wire call instead of talking to my.tracking202.com, so the
+ * Captures every wire call instead of talking to my.prosper202.com, so the
  * consent boundary can be asserted on the exact payloads that would have
  * been transmitted.
  */

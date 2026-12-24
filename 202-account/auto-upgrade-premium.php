@@ -39,7 +39,7 @@ if (!empty($user_row['p202_customer_api_key'])) {
 	$missing_api_key = true;
 }
 
-$json = @getData('https://my.tracking202.com/api/v2/premium-p202/version');
+$json = @getData('https://my.prosper202.com/api/v2/premium-p202/version');
 $array = json_decode((string) $json, true);
 // An unreadable answer is "no update known", never an update to nothing.
 $latest_version = is_array($array) ? (string) ($array['version'] ?? '') : '';
@@ -82,7 +82,7 @@ if (($_POST['start_upgrade'] ?? '') === '1' && AUTH::check_csrf_token() && $bloc
 	$installlog = "Downloading new update...\n";
 	$signature_problem = \Prosper202\Update\ReleaseSignature::notReady();
 	$download = $signature_problem === null
-		? \Prosper202\Update\ReleaseSignature::download('https://my.tracking202.com/api/v2/premium-p202/download/install/upgrade')
+		? \Prosper202\Update\ReleaseSignature::download('https://my.prosper202.com/api/v2/premium-p202/download/install/upgrade')
 		: ['body' => null, 'error' => $signature_problem];
 	$GetUpdate = $download['body'] ?? false;
 	if ($GetUpdate === false) {
@@ -275,7 +275,7 @@ template_top('1-Click Upgrade');
 						<?php } else { ?>
 							<?php echo p202_flash('bad', $files_problem ?? 'Prosper202 was unable to upgrade. Make sure PHP has permission to change files; your old version keeps working.'); ?>
 							<div class="p202-toolbar">
-								<a class="btn btn-secondary" href="https://support.tracking202.com/" target="_blank" rel="noopener">Get help</a>
+								<a class="btn btn-secondary" href="https://support.prosper202.com/" target="_blank" rel="noopener">Get help</a>
 								<?php if (!$files_changed) { ?>
 									<?php echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Continue with the old version', 'btn btn-secondary'); ?>
 								<?php } ?>

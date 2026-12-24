@@ -7,7 +7,7 @@ visitors to what converts. Its sites and experiments live on Maxx itself
 and read a test without the Maxx dashboard.
 
 Every call is forwarded to Maxx's agent API (`/api/v1/mcp/lpo` on
-my.tracking202.com, the same API the hosted Maxx MCP server proxies) with
+my.prosper202.com, the same API the hosted Maxx MCP server proxies) with
 the install's **Prosper202 customer API key**: the user's own, else the
 account owner's. What the key may do is Maxx's decision, by its plan:
 

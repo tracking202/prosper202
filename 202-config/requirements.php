@@ -21,7 +21,7 @@ $report = (new Preflight(
 $stopped = Preflight::stopsInstall($report['checks']);
 $notRun = count(array_filter($report['checks'], static fn (array $check): bool => $check['status'] === Preflight::NOT_RUN));
 
-$partners_data = getData('https://my.tracking202.com/api/v2/hostings');
+$partners_data = getData('https://my.prosper202.com/api/v2/hostings');
 $partners = $partners_data ? json_decode((string) $partners_data, true) : null;
 
 info_top(['title' => 'Server check - Prosper202 ClickServer', 'wide' => true]);

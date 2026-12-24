@@ -115,7 +115,7 @@ final class ClickServerAuthAnswerTest extends TestCase
                 'CURLOPT_FOLLOWLOCATION => false,',
                 'CURLOPT_CONNECTTIMEOUT => 5,',
                 'CURLOPT_TIMEOUT => 10,',
-                "CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/',",
+                "CURLOPT_URL => 'https://my.prosper202.com/api/v1/auth/',",
                 '$status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);',
                 'return clickserver_auth_answer(is_string($result) ? $result : null, $status);',
             ] as $line

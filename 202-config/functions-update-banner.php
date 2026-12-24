@@ -46,7 +46,7 @@ function p202_update_banner(array $state, string $base): string
     $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
     $details = is_array($state['premium_details'] ?? null) ? $state['premium_details'] : [];
     $detail = static fn (string $key): string => is_scalar($details[$key] ?? null) ? trim((string) $details[$key]) : '';
-    $manual = '<a class="btn btn-sm btn-outline-secondary" href="https://my.tracking202.com/" target="_blank" rel="noopener">Download the upgrade files</a>';
+    $manual = '<a class="btn btn-sm btn-outline-secondary" href="https://my.prosper202.com/" target="_blank" rel="noopener">Download the upgrade files</a>';
     $oneClick = '<a class="btn btn-sm btn-primary" href="' . $e($base . '202-account/auto-upgrade-premium.php') . '">1-Click Upgrade</a>';
 
     $title = 'A new version of Prosper202 is available.';

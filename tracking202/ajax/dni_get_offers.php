@@ -6,7 +6,7 @@ AUTH::require_permissions('access_to_setup_section');
 
 /*
  * Setup › Campaigns' offer browser for a Direct Network Integration: every
- * branch reaches my.tracking202.com with this account's network key.
+ * branch reaches my.prosper202.com with this account's network key.
  *
  * Two kinds of branch. Reading (all_offers, get_offer) asks the network for
  * offers and changes nothing anywhere, so a forged request gains nothing it

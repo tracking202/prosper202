@@ -70,7 +70,7 @@ if [ "${P202_INSIDE:-}" != 1 ]; then
     else
         (cd "$ROOT/go-cli" && go build -o "$WORK/p202" .) || { echo "the Go CLI did not build; set P202_BIN" >&2; exit 2; }
     fi
-    printf '127.0.0.1 localhost my.tracking202.com\n' > "$WORK/hosts"
+    printf '127.0.0.1 localhost my.prosper202.com\n' > "$WORK/hosts"
     chown -R "$RUN_AS" "$WORK"
     export P202_INSIDE=1 WORK RUN_AS ADDR HERE
     unshare -m -n bash -c '
@@ -122,7 +122,7 @@ mkdir site site-run && (cd "$ROOT" && tar --exclude=./.git --exclude=./go-cli --
     --exclude=node_modules -cf - .) | tar -xf - -C site || stop "the checkout could not be copied"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj '/CN=p202 extension pass CA' 2>/dev/null || stop "no CA"
 openssl req -newkey rsa:2048 -nodes -keyout tls.key -out tls.csr -subj '/CN=p202 extension pass' 2>/dev/null || stop "no key"
-printf 'subjectAltName=IP:%s,DNS:my.tracking202.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$ADDR" > tls.cnf
+printf 'subjectAltName=IP:%s,DNS:my.prosper202.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$ADDR" > tls.cnf
 openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out tls.pem -days 1 -extfile tls.cnf 2>/dev/null || stop "no certificate"
 mkdir ini && printf 'curl.cainfo=%s/ca.pem\nopenssl.cafile=%s/ca.pem\n' "$WORK" "$WORK" > ini/pass.ini
 export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-}:$WORK/ini"
@@ -149,7 +149,7 @@ PY
 python3 licence.py & PIDS+=($!)
 socat TCP-LISTEN:3306,bind=127.0.0.1,reuseaddr,fork "UNIX-CONNECT:$DB_SOCKET" & PIDS+=($!)
 socat "OPENSSL-LISTEN:8443,bind=$ADDR,reuseaddr,fork,cert=tls.pem,key=tls.key,verify=0" TCP:127.0.0.1:8808 2>/dev/null & PIDS+=($!)
-for _ in $(seq 20); do curl -s --cacert ca.pem https://my.tracking202.com/ >/dev/null && break; sleep 0.3; done
+for _ in $(seq 20); do curl -s --cacert ca.pem https://my.prosper202.com/ >/dev/null && break; sleep 0.3; done
 M -e "DROP DATABASE IF EXISTS \`$DB\`; CREATE DATABASE \`$DB\`" || stop "the database could not be made"
 UI_PASS="ext-live-$(head -c8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 KEY=$(cd site && P202_DB_HOST=127.0.0.1 P202_DB_PORT=3306 P202_DB_NAME="$DB" P202_DB_USER="$DB_USER" P202_DB_PASS="$DB_PASS" \

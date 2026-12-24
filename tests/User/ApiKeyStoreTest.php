@@ -221,7 +221,7 @@ final class ApiKeyStoreTest extends TestCase
         self::assertNull(ApiKeyStore::labelFrom("  \t"));
         self::assertSame(str_repeat('é', 100), ApiKeyStore::labelFrom(str_repeat('é', 100)));
         $refused = [str_repeat('é', 101), "two\nlines", ['list'], null, "bad\xC3(bytes", 'ai:claude',
-            'AI: Claude via mcp.tracking202.com'];
+            'AI: Claude via mcp.prosper202.com'];
         foreach ($refused as $posted) {
             self::assertFalse(ApiKeyStore::labelFrom($posted), var_export($posted, true));
         }

@@ -377,7 +377,7 @@ switch ($step) {
 				<li>Are you sure that the database server is running?</li>
 			</ul>
 			</small>
-			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help, please visit the <a href='http://support.tracking202.com/how-to-set-up-and-use-prosper202-pro/installing-prosper202?utm_source=db-install-error'>Prosper202 Support Site</a>.</small> </p>
+			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help, please visit the <a href='https://prosper202.com/documentation/setting-up-prosper202-pro/installation?utm_source=db-install-error'>Prosper202 Support Site</a>.</small> </p>
 			<p><a href='setup-config.php?step=1' class='btn btn-primary w-100'>Go back and enter your database credentials again</a></p>
 		");
 		}

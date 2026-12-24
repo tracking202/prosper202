@@ -2254,7 +2254,7 @@ p202 system isp-lookup enable       # refused while GeoIP2-ISP.mmdb / GeoIPISP.d
 p202 system isp-lookup disable
 
 p202 system licence show                          # licensed or not, until when, and what to do
-p202 system licence renew                         # ask my.tracking202.com for the licence now
+p202 system licence renew                         # ask my.prosper202.com for the licence now
 p202 system licence install --file licence.json   # for a server that cannot reach it; - reads stdin
 
 p202 system autocron show           # on/off, and when a cron job or AutoCron last ran the cron

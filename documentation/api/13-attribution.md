@@ -247,7 +247,7 @@ up the name, and must allow CONNECT to the receiver's port. An address only
 `P202_WEBHOOK_ALLOW_NETWORKS` admits is reached directly, as without a proxy.
 A value that does not read as a proxy URL, or a saved one that cannot be
 read, stops every webhook, postback, Slack notice, sync and destination, and
-every call to my.tracking202.com and the other fixed services, until it is
+every call to my.prosper202.com and the other fixed services, until it is
 fixed; nothing is sent around the proxy instead. The same setting, and
 the same address rules, govern the LTV webhooks ([20-ltv.md](20-ltv.md#webhooks))
 and, with http:// allowed, the traffic sources' server-to-server postbacks

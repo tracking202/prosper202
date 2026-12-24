@@ -13,7 +13,7 @@ use Prosper202\Http\FixedHostRoute;
  */
 final class AutoCronService
 {
-    private const BASE = 'https://my.tracking202.com/api/v2/autocron/';
+    private const BASE = 'https://my.prosper202.com/api/v2/autocron/';
 
     /** @param string $installAddress the install owner's stored address (TrackingBaseUrl::build()), never the request's */
     public static function url(string $endpoint, string $installAddress): string

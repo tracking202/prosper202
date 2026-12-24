@@ -2,13 +2,13 @@
 
 ## Downloading Prosper202
 
-You can download our latest version here: **https://my.tracking202.com**.
+You can download our latest version here: **https://my.prosper202.com**.
 
 Please note that our software is free to download.
 
 Documentation, tutorials, and what you find here are available for free but beyond that, if you require support of any kind, you'll need to be on a premium paid support plan. You can sign up and view our support plans here:
 
-**https://my.tracking202.com**
+**https://my.prosper202.com**
 
 ## Installing Prosper202
 
@@ -42,7 +42,7 @@ These are:
 
 Begin your installation by:
 
-1. Checking to ensure that you and your web host has the [minimum requirements](http://prosper.tracking202.com/apps/about/requirements.php) to run Prosper202.
+1. Checking to ensure that you and your web host has the [minimum requirements](https://prosper202.com/apps/about/requirements.php) to run Prosper202.
 2. Download the latest release of Prosper202.
 3. Unzip the downloaded file to a folder on your hard drive.
 4. Print this page out if necessary so you have it handy during the installation.

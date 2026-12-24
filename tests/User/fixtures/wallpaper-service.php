@@ -1,7 +1,7 @@
 <?php
 
 /**
- * my.tracking202.com for SignInPageAdIntegrationTest: a CONNECT proxy on a
+ * my.prosper202.com for SignInPageAdIntegrationTest: a CONNECT proxy on a
  * loopback port that answers every tunnel itself, over TLS with a certificate
  * made here, so 202-login.php's own request runs and leaves the machine never.
  *
@@ -18,10 +18,10 @@ if (PHP_SAPI !== 'cli') {
 
 $dir = $argv[1];
 $conf = $dir . '/openssl.cnf';
-file_put_contents($conf, "[req]\ndistinguished_name=dn\n[dn]\n[v3]\nsubjectAltName=DNS:my.tracking202.com\nbasicConstraints=critical,CA:TRUE\n");
+file_put_contents($conf, "[req]\ndistinguished_name=dn\n[dn]\n[v3]\nsubjectAltName=DNS:my.prosper202.com\nbasicConstraints=critical,CA:TRUE\n");
 $options = ['config' => $conf, 'x509_extensions' => 'v3', 'digest_alg' => 'sha256', 'private_key_bits' => 2048];
 $key = openssl_pkey_new($options);
-$request = openssl_csr_new(['commonName' => 'my.tracking202.com'], $key, $options);
+$request = openssl_csr_new(['commonName' => 'my.prosper202.com'], $key, $options);
 $certificate = openssl_csr_sign($request, null, $key, 2, $options, 1);
 if (!openssl_x509_export($certificate, $pem) || !openssl_pkey_export($key, $keyPem, null, $options)) {
     fwrite(STDERR, 'no certificate: ' . openssl_error_string() . "\n");

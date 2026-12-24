@@ -195,7 +195,7 @@ final class UpgradeFailureReportTest extends TestCase
             'class="btn btn-secondary btn-sm p202-copy" data-p202-copy="Prosper202 database upgrade stopped at',
             $html
         );
-        self::assertStringContainsString('href="https://support.tracking202.com/"', $html);
+        self::assertStringContainsString('href="https://support.prosper202.com/"', $html);
         self::assertStringContainsString(
             'The server&#039;s PHP error log may say more.',
             p202_upgrade_failure_report([], '1.9.79', '1.9.80')
@@ -208,7 +208,7 @@ final class UpgradeFailureReportTest extends TestCase
         foreach ($pages as $page) {
             $source = (string) file_get_contents(__DIR__ . '/../../' . $page);
             self::assertStringContainsString('UPGRADE::failures()', $source, $page);
-            self::assertStringNotContainsString('http://support.tracking202.com', $source, $page);
+            self::assertStringNotContainsString('http://support.prosper202.com', $source, $page);
         }
     }
 

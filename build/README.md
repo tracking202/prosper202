@@ -73,7 +73,7 @@ on first boot, so the setup wizard opens with the database step already done.
 | `staging-config.sample.php` | Committed template for the above; defaults already match the staging compose stack, so the copy works as-is. |
 | `one-click/` | Templates for Docker, DigitalOcean, Hetzner, Render and Railway, filled in for a release by `one-click/make.py`; its README says what each was checked with and what listing needs. |
 | `coolify-service-template/` | Ready-to-submit kit for listing Prosper202 in Coolify's one-click service catalog: the image-based service template, logo SVG, and submission checklist (see its README). Derived from `../docker-compose.coolify.yaml` — keep the two in sync. |
-| `apache/my-tracking-proxy.conf` | Example **host-side** Apache reverse-proxy vhost (port 80/443 → the app container) so you can hit a real hostname like `my.tracking202.com` with TLS during local dev. Not part of any compose file; drop it into a host Apache and adjust the `ProxyPass` target port to whatever you bound the app to. |
+| `apache/my-tracking-proxy.conf` | Example **host-side** Apache reverse-proxy vhost (port 80/443 → the app container) so you can hit a real hostname like `my.prosper202.com` with TLS during local dev. Not part of any compose file; drop it into a host Apache and adjust the `ProxyPass` target port to whatever you bound the app to. |
 
 ---
 

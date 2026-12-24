@@ -458,17 +458,17 @@ try {
     }
 
     // The Go CLI is free, but it needs an active free ClickServer licence:
-    // this install's ClickServer key must be one my.tracking202.com answers as
+    // this install's ClickServer key must be one my.prosper202.com answers as
     // valid (no paid subscription; the web sign-in asks the same question).
     // /capabilities, the API root and three diagnostic reads stay open, so the
-    // CLI can explain the refusal (isCliGateExempt). When my.tracking202.com
+    // CLI can explain the refusal (isCliGateExempt). When my.prosper202.com
     // can't be reached, a valid answer within the grace period still counts
     // (see CapabilitiesController::cliAccess). The PHP bin/p202 CLI is not
     // gated.
     // The check keys on the User-Agent the Go CLI sends — a licensing prompt,
     // not an access control (see isGoCliUserAgent) — and runs after the rate
     // limiter above, so a burst that is refused there never reaches
-    // my.tracking202.com on a cold cache.
+    // my.prosper202.com on a cold cache.
     $licenceGate = new \Api\V3\Controllers\CapabilitiesController($db, $userId);
     if (\Api\V3\Controllers\CapabilitiesController::isGoCliUserAgent((string)($_SERVER['HTTP_USER_AGENT'] ?? ''))
         && !\Api\V3\Controllers\CapabilitiesController::isCliGateExempt($method, $path)

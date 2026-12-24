@@ -60,7 +60,7 @@ final class LicenceView
         $askWho = $tenant ? 'the company that hosts this install' : 'Tracking202 (support@tracking202.com)';
         $getOne = $tenant
             ? 'Ask the company that hosts this install for a new licence.'
-            : 'Ask my.tracking202.com for a new one on Account › Licence. If this server cannot reach it, copy the licence'
+            : 'Ask my.prosper202.com for a new one on Account › Licence. If this server cannot reach it, copy the licence'
                 . ' file from there and install that.';
 
         return match ($state->standing) {
@@ -69,7 +69,7 @@ final class LicenceView
                 . ' API key decides whether this install is licensed, as before.'],
             Standing::None => ['No signed licence is installed.', $state->identity?->problem ?? ($tenant ? $getOne
                 : 'Your ClickServer API key decides whether this install is licensed, as before. The cron job asks for a signed licence by itself.'
-                    . ' If this server cannot reach my.tracking202.com, copy the licence file from there and install that.')],
+                    . ' If this server cannot reach my.prosper202.com, copy the licence file from there and install that.')],
             Standing::Refused => ['The installed licence was refused.', $state->problem . ' ' . $getOne],
             Standing::NotThisInstall => [
                 'The installed licence is for another install or tracking domain.',
@@ -81,7 +81,7 @@ final class LicenceView
             Standing::Licensed => [$class . ', licensed until ' . $ends . '.', $tenant
                 ? 'It renews by itself from ' . $issuer . ' while the cron job runs and this server can reach it. Otherwise the'
                     . ' company that hosts this install can send a new one before then.'
-                : 'It renews by itself while the cron job runs and this server can reach my.tracking202.com. Otherwise'
+                : 'It renews by itself while the cron job runs and this server can reach my.prosper202.com. Otherwise'
                     . ' install a new licence file before then.'],
             Standing::Grace => [$class . '. The licence ran out on ' . $ends . ' and still works until ' . $worksUntil . '.', $tenant
                 ? 'The cron job keeps asking ' . $issuer . ' for the next one. If none comes, ask the company that hosts this install.'
@@ -89,9 +89,9 @@ final class LicenceView
             Standing::Expired => $state->endedByTheClock() ? [
                 'The licence stopped because this server\'s clock was ahead.',
                 'It is good until ' . $ends . ', and the clock has already read ' . self::day($state->now) . '. Check that the'
-                    . ' clock is right now. ' . ($tenant ? $getOne : 'The cron job then asks my.tracking202.com for a licence to'
+                    . ' clock is right now. ' . ($tenant ? $getOne : 'The cron job then asks my.prosper202.com for a licence to'
                     . ' replace it by itself, or ask on Account › Licence. If this server cannot reach it, ask for a new file on'
-                    . ' the licence file page there (my.tracking202.com/customers/licence-file), ticking that the clock ran'
+                    . ' the licence file page there (my.prosper202.com/customers/licence-file), ticking that the clock ran'
                     . ' ahead, and install that.'),
             ] : ['The licence ran out on ' . $ends . '.', $getOne . ($tenant
                 ? ' The cron job keeps asking ' . $issuer . ' for one too.' : '')],

@@ -14,7 +14,7 @@
  *
  * It needs an instance that is NOT installed yet. It installs it as
  * P202_USER / P202_PASS, so the other specs can sign in afterwards. The
- * installer checks the key with my.tracking202.com from the server, so the
+ * installer checks the key with my.prosper202.com from the server, so the
  * instance's PHP must reach a stub that answers "Key valid" (as CI's
  * licence-stub.sh does), never the real service with a test key: set
  * P202_LICENCE_STUB=1 to say it does. The browser itself never reaches the
@@ -36,7 +36,7 @@ module.exports = {
   async setup(ctx) {
     const { db } = ctx;
     if (process.env.P202_LICENCE_STUB !== '1') {
-      throw new Error('Refusing to run: the installer checks the key with my.tracking202.com. Point the instance\'s PHP at a stub and set P202_LICENCE_STUB=1.');
+      throw new Error('Refusing to run: the installer checks the key with my.prosper202.com. Point the instance\'s PHP at a stub and set P202_LICENCE_STUB=1.');
     }
     const hasUsers = db.value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '202_users'");
     if (hasUsers !== '0' && db.value('SELECT COUNT(*) FROM 202_users') !== '0') {

@@ -22,7 +22,7 @@ use Prosper202\License\InstallLicence;
  *
  * - GET  /system/licence        what is held, when it ends and what to do
  * - POST /system/licence        install one: the body is the licence file
- *                               my.tracking202.com shows for an install that
+ *                               my.prosper202.com shows for an install that
  *                               cannot reach it
  * - POST /system/licence/renew  ask whoever issues it for one now
  *

@@ -171,7 +171,7 @@ final class ChatPassClientTest extends TestCase
     {
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('refusing to send credentials in cleartext');
-        new \ChatPassClient('http://my.tracking202.com/api/v3/chat/pass');
+        new \ChatPassClient('http://my.prosper202.com/api/v3/chat/pass');
     }
 
     public function testAnUnreachablePortalIsAnErrorNotAPass(): void
