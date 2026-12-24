@@ -11,6 +11,7 @@ use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\PaymentNotification\AnswersWithItsOwnStatus;
 use Prosper202\PaymentNotification\ClickField;
+use Prosper202\PaymentNotification\FindsReversedSalesByTransactionId;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
@@ -37,7 +38,7 @@ use Prosper202\Security\UnreadableSecret;
  * recorded on or, when it is not on file, the click of a refunded line item.
  * A test order and every other topic are acknowledged and record nothing.
  */
-final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
+final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, FindsReversedSalesByTransactionId
 {
     public const HMAC_HEADER = 'X-Shopify-Hmac-Sha256';
     public const TOPIC_HEADER = 'X-Shopify-Topic';
@@ -157,7 +158,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
      */
     public function storedSecrets(Connection $conn): array
     {
-        if (SchemaVersion::pendingUpgrade($conn->writeConnection(), self::SECRETS_SINCE) !== null) {
+        if (SchemaVersion::pendingUpgrade($conn->writeConnection(), self::SECRETS_SINCE, false) !== null) {
             throw new \RuntimeException('the Shopify webhook secrets move into the encrypted store in the '
                 . self::SECRETS_SINCE . ' upgrade, which has not run');
         }

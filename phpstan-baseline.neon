@@ -242,11 +242,6 @@ parameters:
 
 		-
 			identifier: prosper202.numericCastOfRequestParam
-			count: 1
-			path: 'tracking202/ajax/custom_variables.php'
-
-		-
-			identifier: prosper202.numericCastOfRequestParam
 			count: 2
 			path: 'tracking202/ajax/dni_get_offers.php'
 

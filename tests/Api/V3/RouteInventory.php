@@ -43,6 +43,7 @@ final class RouteInventory
         "\$path === '/connect/app' && \$method === 'GET'" => ['GET /connect/app'],
         "\$path === '/connect/app/token' && \$method === 'POST'" => ['POST /connect/app/token'],
         "\$path === '/connect/revoke' && \$method === 'POST'" => ['POST /connect/revoke'],
+        "\$path === '/connect/licence-proof' && \$method === 'POST'" => ['POST /connect/licence-proof'],
         "str_starts_with(\$path, '/offline-conversions/')" => ['GET /offline-conversions/{}'],
     ];
 

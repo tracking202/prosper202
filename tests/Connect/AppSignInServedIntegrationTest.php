@@ -711,7 +711,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         $dirs = glob(self::$dir . '/state/*', GLOB_ONLYDIR) ?: [];
         self::assertCount(1, $dirs);
         $scope = (string) AiConnect::scopeFor('read');
-        $aiCode = AiConnect::approve(new ServerStateStore($dirs[0]), self::ADMIN, $scope, self::challenge(self::VERIFIER), 'Claude');
+        $aiCode = AiConnect::approve(new ServerStateStore($dirs[0]), self::ADMIN, $scope, self::challenge(self::VERIFIER), 'Claude', 'https://track.example.com/');
         $asApp = self::exchange($aiCode);
         self::assertSame([400, 'invalid_grant'], [$asApp['status'], $asApp['json']['code']]);
         // The connection is made as before, and is an AI connection's key, not a device's.

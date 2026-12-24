@@ -222,7 +222,8 @@ final class ApiKeyStore
     /**
      * Stores a new key of $userId's. A $scope is always written, so an
      * install without the column refuses the key rather than storing it with
-     * full access; a $label is written where the column exists. A
+     * full access; a $label is written where the column exists, and so is
+     * $connectInstall, the address an AI connection was approved at. A
      * $deviceName is always written, as a scope is: an install without the
      * column refuses the key rather than listing a device's key as any other.
      *
@@ -235,6 +236,7 @@ final class ApiKeyStore
         ?string $scope,
         ?string $label,
         int $createdAt,
+        ?string $connectInstall = null,
         ?string $deviceName = null
     ): void {
         if ($key === '') {
@@ -264,6 +266,9 @@ final class ApiKeyStore
         }
         if ($label !== null && Auth::apiKeyLabelColumnExists($db)) {
             $add('label', 's', $label);
+        }
+        if ($connectInstall !== null && Auth::apiKeyConnectInstallColumnExists($db)) {
+            $add('connect_install', 's', $connectInstall);
         }
         if ($deviceName !== null) {
             $add('device_name', 's', $deviceName);

@@ -231,7 +231,7 @@ final class ApiKeyStoreTest extends TestCase
     public function testADevicesNameIsWrittenWhateverTheTableHolds(): void
     {
         $db = self::db(true);
-        ApiKeyStore::insert($db, 7, self::KEY, null, 'App on Mac', 100, 'Mac');
+        ApiKeyStore::insert($db, 7, self::KEY, null, 'App on Mac', 100, deviceName: 'Mac');
         $insert = $db->statementsContaining('INSERT INTO 202_api_keys')[0];
         self::assertStringContainsString('scope, label, device_name, created_at)', $insert->sql);
         self::assertSame([null, 'App on Mac', 'Mac', 100], array_slice($insert->boundValues, -4));

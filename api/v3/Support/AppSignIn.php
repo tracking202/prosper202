@@ -271,7 +271,7 @@ final class AppSignIn
     {
         foreach (['/[^\x{0}-\x{FFFF}]/u', '/[^\x20-\x7E]/u', null] as $next) {
             try {
-                ApiKeyStore::insert($db, $userId, $key, $scope, self::label($client, $device), time(), $device);
+                ApiKeyStore::insert($db, $userId, $key, $scope, self::label($client, $device), time(), deviceName: $device);
                 return $device;
             } catch (QueryException $e) {
                 if ($next === null || !(ApiKeyStore::isUnstorableText($e) || Connection::isMysqlError($e, 1406, 'Data too long'))) {

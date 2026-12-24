@@ -6,13 +6,13 @@ namespace Tests\Upgrade;
 
 use Api\V3\Auth;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\Tables\UserTables;
 use Prosper202\User\ApiKeyStore;
-use Prosper202\User\DeviceKeySchema;
 
 /**
- * 202_api_keys.device_name on an install whose version was stamped before the
- * column was added, and on one the 1.9.82 step reaches.
+ * 202_api_keys.device_name on an install an earlier build stamped before the
+ * column was added (PrereleaseRepair), and on one the 1.9.82 step reaches.
  *
  * @group integration
  */
@@ -47,6 +47,11 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_api_keys DROP COLUMN device_name');
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
+            if ($stamp === '1.9.82') {
+                self::q("UPDATE 202_schema_repairs SET revision = REPEAT('0', 64) WHERE `repair` = '" . PrereleaseRepair::trigger() . "'");
+                self::assertSame(1, $db->affected_rows, 'the installer records its build');
+                self::assertTrue(PrereleaseRepair::needed($db, $stamp));
+            }
             $key = bin2hex(random_bytes(32));
             // A connection of its own: Auth remembers which columns a connection saw.
             $before = self::connection();
@@ -54,21 +59,23 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
             self::assertSame('', ApiKeyStore::deviceColumn($before));
             $before->close();
 
-            self::assertTrue(DeviceKeySchema::needsRepair($db));
+            self::assertFalse(self::hasColumn());
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
             self::assertStringContainsString('RETURNED true', self::runLadder());
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse(DeviceKeySchema::needsRepair($db));
+            self::assertFalse(PrereleaseRepair::needed($db, '1.9.82'));
+            self::assertTrue(self::hasColumn());
             self::assertSame($fresh, self::shape());
             self::assertTrue(Auth::apiKeyDeviceColumnExists($db));
 
             $row = $db->query('SELECT key_hash, scope, label, device_name FROM 202_api_keys WHERE user_id = ' . self::USER)->fetch_row();
             self::assertSame([ApiKeyStore::hash($key), 'read', 'Kept', null], $row, 'a key from before is no device\'s');
         } finally {
-            if (DeviceKeySchema::needsRepair($db)) {
+            if (!self::hasColumn()) {
                 self::q('DROP TABLE 202_api_keys');
                 self::q(UserTables::apiKeys()->createStatement);
             }
+            PrereleaseRepair::record($db);
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
                 self::row('202_version', $row);
@@ -80,6 +87,11 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
     public static function stamps(): array
     {
         return ['from 1.9.81, by the step' => ['1.9.81'], 'stamped 1.9.82 already, by the repair' => ['1.9.82']];
+    }
+
+    private static function hasColumn(): bool
+    {
+        return in_array('device_name', array_column(self::shape(), 'COLUMN_NAME'), true);
     }
 
     private static function connection(): \mysqli

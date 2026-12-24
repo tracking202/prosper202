@@ -13,7 +13,9 @@ declare(strict_types=1);
  * to (CLAUDE.md #16). The id is 128 random bits in the page's own storage,
  * so a caller can only report events for clicks its own browser made. A
  * visitor who refused consent, or a campaign with identity capture off,
- * has no id, and the script sends nothing.
+ * has no id, and the script sends nothing. A request that itself refuses
+ * (Global Privacy Control, p202_consent in its query) stores nothing either,
+ * as p13n_event.php's.
  *
  * Trust: a page script is the least trusted caller there is, so `revenue`
  * is stored and reported but never paid (revenue_trusted false); a goal
@@ -30,7 +32,8 @@ declare(strict_types=1);
  *   props      optional JSON object of properties
  *   revenue    optional decimal amount
  * Answer: 202 with {"accepted": bool, "duplicate": bool, "event_id"} when
- * stored; 204 when no click can be tied to the visitor (nothing is stored);
+ * stored; 204 when the visitor refuses or no click can be tied to them
+ * (nothing is stored);
  * 422 naming the bad field; 409 for an event id reused with other content.
  * The body never says which click was found, only that one was.
  */
@@ -114,7 +117,9 @@ try {
         'properties' => $p202Props === [] ? null : $p202Props,
         'revenue' => $p202Revenue,
         'revenue_trusted' => false,
-    ], static fn ($v): bool => $v !== null), 'event')->clockedByServer();
+    ], static fn ($v): bool => $v !== null), 'event')->clockedByServer()
+        // A page's script proves nothing about who sent the event.
+        ->confirmedBy(\Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING);
 } catch (\Prosper202\Goals\InvalidGoalDefinition $p202Invalid) {
     foreach ($p202Invalid->errors() as $p202Path => $p202Message) {
         $p202EventErrors[str_starts_with($p202Path, 'event.properties') ? 'props' . substr($p202Path, strlen('event.properties')) : substr($p202Path, strlen('event.'))] ??= $p202Message;
@@ -123,6 +128,10 @@ try {
 if ($p202EventErrors !== []) {
     ksort($p202EventErrors);
     $p202EventRefuse(422, 'The event is invalid', $p202EventErrors);
+}
+if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)) {
+    http_response_code(204);
+    exit;
 }
 
 try {

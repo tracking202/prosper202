@@ -178,9 +178,9 @@ not in this table is refused with `422` naming it rather than dropped, and a
 free-text value given as `""` clears it. `GET` returns the whole preferences
 row, and never an integration secret: each one is answered as whether one is
 stored, `"cb_key": {"stored": true}` (or `false`). Those are the ClickBank,
-JVZoo, Zaxaa and IPQS keys, the Slack webhook, the RevContent id and secret,
-the Landing Page Optimizer's `lpo_site_key` and `lpo_bridge_config`, and the
-PayKickstart IPN secret keys (`GET /system/integrations` says how many). A
+JVZoo, Zaxaa and IPQS keys, the Slack webhook, the Landing Page Optimizer's
+`lpo_site_key` and `lpo_bridge_config`, and the PayKickstart IPN secret keys
+(`GET /system/integrations` says how many). A
 column is served as stored only once it is on the list of columns that hold
 no credential (`Prosper202\User\ServedPreferences`), so a new one is a secret
 until someone decides otherwise.
@@ -364,6 +364,10 @@ so `GET /conversions?match_method=same_ip` lists them.
   privacy setting holds back, one whose pixel request carries a
   `p202_consent` other than `1`, and one on a campaign whose
   `identity_signals` is `0`.
+- **Not from an address a visitor refused at.** When a click of the account's
+  from that address refused consent in the last 30 days, or was made in them
+  and refused, nothing is guessed for the address: the pixel may be that
+  visitor's, and it does not say so.
 - **Whose clicks.** The account whose campaign the pixel names: `px.php`'s
   `acip`, and `cid` on `gpx.php` and `upx.php` (the advanced pixel). A
   `gpx.php` or `upx.php` request with no `cid` (the simple pixel, and the

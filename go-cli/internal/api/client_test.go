@@ -600,6 +600,21 @@ func TestHintForAStaleVersion(t *testing.T) {
 	}
 }
 
+// A clone of a campaign that changed since the copy was previewed: neither
+// "a matching record already exists" nor "send it without version" helps.
+func TestHintForACloneOfAnOlderCampaign(t *testing.T) {
+	h := HintFor(&APIError{Status: 409, Message: "Campaign 7 changed after this clone was previewed; nothing was created",
+		Raw: map[string]interface{}{"details": map[string]interface{}{"source_version": "a", "current_version": "b"}}})
+	for _, want := range []string{"Nothing was created", "p202 campaign clone <id> --dry-run", "p202 change discard <change_id>"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("hint lacks %q: %q", want, h)
+		}
+	}
+	if strings.Contains(h, "already exists") {
+		t.Errorf("the duplicate's hint: %q", h)
+	}
+}
+
 // An advanced landing page's delete refused while its text ads and trackers
 // name it is a 409 too; "update it instead of creating" is wrong advice.
 func TestHintForAPageItsTrackersName(t *testing.T) {

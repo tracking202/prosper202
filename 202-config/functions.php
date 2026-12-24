@@ -107,15 +107,14 @@ function is_installed(): bool
 
 function upgrade_needed(): bool
 {
-    if (PROSPER202::prosper202_version() != PROSPER202::php_version()) {
+    $stored = PROSPER202::prosper202_version();
+    if ($stored != PROSPER202::php_version()) {
         return true;
     }
-
     $db = DB::getInstance()->getConnection();
 
-    return \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
-        || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db)
-        || \Prosper202\User\DeviceKeySchema::needsRepair($db);
+    return \Prosper202\Database\PrereleaseRepair::needed($db, (string) $stored)
+        || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db);
 }
 
 // info_top() and info_bottom(), the standalone shell: 202-config/functions-standalone-ui.php (U7).

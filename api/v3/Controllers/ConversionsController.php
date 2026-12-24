@@ -461,6 +461,7 @@ class ConversionsController
             // Provenance: written through the API, by this key (a digest of
             // it; the breakdown names the key from it).
             'source' => \Prosper202\Conversion\Ledger\ConversionSource::API->value,
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
         ];
         $keyRef = \Api\V3\RequestContext::apiKeyRef();
         if ($keyRef !== '') {
@@ -617,7 +618,14 @@ class ConversionsController
         // same transaction id with another payout or customer answered 201
         // `duplicate: true` and the change was dropped (CLAUDE.md #15).
         if ($duplicate && $convId > 0) {
-            $this->refuseADifferentSale($convId, $clickId, $payload, $data, (string) ($recorded['dedupeKey'] ?? ''));
+            $this->refuseADifferentSale(
+                $convId,
+                $clickId,
+                $payload,
+                $data,
+                (string) ($recorded['dedupeKey'] ?? ''),
+                $recorded['refundUnits'] ?? null
+            );
         }
 
         // A customer_ref on an authenticated request is the operator's own
@@ -668,13 +676,16 @@ class ConversionsController
      *
      * @param array<string, mixed> $payload the body as sent
      * @param array<string, mixed> $data what record() was given
+     * @param int|null $refundUnits what a refund of several goals took in all,
+     *        a reversal row for each: the amount it stated is that, not one row's
      */
     private function refuseADifferentSale(
         int $convId,
         int $clickId,
         array $payload,
         array $data,
-        string $dedupeKey
+        string $dedupeKey,
+        ?int $refundUnits
     ): void {
         $statesConvTime = array_key_exists('conv_time', $payload) && $payload['conv_time'] !== null;
         $statesAnything = array_key_exists('payout', $data) || $statesConvTime || isset($data['customer_id'])
@@ -701,7 +712,7 @@ class ConversionsController
             if ($row['reverses_conv_id'] !== null) {
                 $sent = -abs($sent);
             }
-            $kept = \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
+            $kept = $refundUnits ?? \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
             if ($sent !== $kept) {
                 $differences['payout'] = 'recorded ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($kept)
                     . ', sent ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($sent);
@@ -753,6 +764,8 @@ class ConversionsController
             $sale = 'The sale with transaction_id "' . substr($dedupeKey, 3) . '" on click ' . $clickId;
         } elseif (str_starts_with($dedupeKey, 'rev:')) {
             $sale = 'This reversal on click ' . $clickId;
+        } elseif (str_starts_with($dedupeKey, 'neg:')) {
+            $sale = 'This refund on click ' . $clickId . ', which came before its sale,';
         } else {
             $sale = 'Click ' . $clickId . '\'s conversion without a transaction_id';
         }
