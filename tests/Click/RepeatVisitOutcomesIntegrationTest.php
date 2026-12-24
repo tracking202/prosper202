@@ -302,6 +302,24 @@ final class RepeatVisitOutcomesIntegrationTest extends TestCase
         self::assertSplit();
     }
 
+    /** A click filtered before a reason was recorded, that converted, holds the marker for "no reason": it is still the real click. */
+    public function testAClickMarkedAsFilteredForNoRecordedReasonIsStillARealClickOnceItConverted(): void
+    {
+        $real = self::click(1, 0);
+        self::q("UPDATE 202_clicks SET click_filtered = 1 WHERE click_id = $real");
+        ClickRollupSql::rollUpClick(self::conn(), $real);
+        self::convert($real, '10', ['transaction_id' => 'a'], cpa: '');
+        self::assertSame(
+            [ClickFilterVerdict::NOT_RECORDED],
+            self::$db->query("SELECT filter_reason FROM 202_clicks_filter_reason WHERE click_id = $real")->fetch_row()
+        );
+        $repeat = self::click(2, 15, self::REPEAT);
+        self::convert($repeat, '25', ['transaction_id' => 'b']);
+
+        self::assertSame($real, RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to']);
+        self::assertSplit();
+    }
+
     public function testDeletingAndReversingAMovedConversionUndoesIt(): void
     {
         $real = self::click(1, 0);
@@ -553,5 +571,23 @@ final class RepeatVisitOutcomesIntegrationTest extends TestCase
         self::assertSame(0, self::pendingHours());
         self::assertNull(RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to']);
         self::assertSame('1|1|25.00|0.50|1', self::total('real'));
+    }
+
+    /** The row is found by the hour it was written with, which the click has left. */
+    public function testARealClickClickedAgainInALaterHourIsWorkedOutAgain(): void
+    {
+        $real = self::click(1, 0);
+        $repeat = self::click(2, 15, self::REPEAT);
+        self::convert($repeat, '25');
+        self::assertSame($real, RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to']);
+
+        $visit = self::requireScratch()->query("SELECT * FROM 202_clicks WHERE click_id = $real")->fetch_assoc();
+        self::row('202_clicks', ['click_time' => (int) $visit['click_time'] + 7200] + array_filter($visit, static fn (mixed $v): bool => $v !== null));
+        LatestVisit::refresh(self::conn(), $real);
+        ClickRollupSql::rollUpClick(self::conn(), $real);
+        RepeatVisitOutcomes::rolledUp(self::conn(), $real);
+        self::assertSame(1, self::pendingHours());
+        self::assertSame('', self::runDirtyHours());
+        self::assertNull(RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to'], 'no real click is before it now');
     }
 }

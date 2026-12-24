@@ -70,7 +70,10 @@ its cost without the outcome, so nothing is counted twice, and `show=all` leaves
 every outcome on its own click. Outcomes on clicks filtered for any other reason
 stay out of `show=real`. [A click's conversions](09-clicks.md#a-clicks-conversions)
 say where each was moved. Split and price tests count visitors, so an outcome
-with no real click is in neither. A click filtered before 1.9.79 has no reason
+with no real click is in neither. A conversion counts in these reports at once.
+When a click whose outcomes are placed already goes out to an offer or is
+clicked again, which can change where they count, the reports show it after the
+next cron run: the visitor does not wait for it. A click filtered before 1.9.79 has no reason
 recorded, so its outcomes stay on it.
 
 An id filter of `0` or an empty value is no filter, as the pages' menus send

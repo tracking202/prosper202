@@ -403,7 +403,9 @@ final class RepeatVisitOutcomes
             return null;
         }
         $real = ' AND c.aff_campaign_id = ? AND c.click_filtered = 0 AND c.click_bot = 0'
-            . ' AND NOT EXISTS (SELECT 1 FROM 202_clicks_filter_reason AS fr WHERE fr.click_id = c.click_id)'
+            // NOT_RECORDED stands for no reason, so it is none here either.
+            . ' AND NOT EXISTS (SELECT 1 FROM 202_clicks_filter_reason AS fr WHERE fr.click_id = c.click_id'
+            . " AND fr.filter_reason <> '" . ClickFilterVerdict::NOT_RECORDED . "')"
             . ' AND c.click_time >= ? AND c.click_time <= ? AND (c.click_time < ? OR (c.click_time = ? AND c.click_id < ?))'
             . ' AND ' . LatestVisit::isLatest('c')
             . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1';
