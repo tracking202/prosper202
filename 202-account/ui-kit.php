@@ -168,6 +168,16 @@ $sections = [
 							</div>
 						</div>
 					</details>
+					<details class="p202-disclosure mb-3">
+						<summary>A long list <span class="p202-disclosure__hint">scrolls inside its section</span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="A long list">
+							<ul class="small mb-0">
+								<?php for ($i = 1; $i <= 20; $i++) { ?>
+									<li>Change <?php echo $i; ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
 					<div class="p202-form-actions">
 						<button type="button" class="btn btn-secondary">Cancel</button>
 						<button type="submit" class="btn btn-primary">Register app</button>

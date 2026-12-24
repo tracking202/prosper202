@@ -40,7 +40,7 @@ pieces Bootstrap does not have. Each is a thin class on Bootstrap primitives:
 | `.p202-strip` | Stacked status rows: pill, label, value, aside. |
 | `.p202-flash` | An alert with an icon. |
 | `.p202-skeleton` | A loading placeholder. |
-| `.p202-disclosure` | The "Advanced" section of a form: a `<details>` closed by default; `data-p202-remember="<key>"` keeps the open state, per browser (it is `localStorage`, so it does not follow the user to another browser or machine). |
+| `.p202-disclosure` | The "Advanced" section of a form: a `<details>` closed by default; `data-p202-remember="<key>"` keeps the open state, per browser (it is `localStorage`, so it does not follow the user to another browser or machine). `__body--scroll` holds a long list in a box of its own. |
 | `.p202-decided` | A one-line note where the app made a decision, with a `change` link. |
 
 `202-account/ui-kit.php` (admin only) renders every component in every state.
