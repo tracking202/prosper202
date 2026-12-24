@@ -235,9 +235,7 @@ if ($campaignId !== null) {
             if ($failure instanceof HttpException && $failure->getHttpStatus() < 500) {
                 $reportError = $failure->getMessage() . '.';
             } else {
-                // A DatabaseException's own message is "Internal server error"; its cause is the reason.
-                $reason = ($failure->getPrevious() ?? $failure)->getMessage();
-                error_log('Analyze target bids: the report failed: ' . $reason);
+                error_log(p202UncaughtLogLine('Analyze target bids: the report failed', $failure));
                 $reportError = 'The bids could not be worked out. Try again in a moment;'
                     . ' if it keeps happening, the server log says why.';
             }

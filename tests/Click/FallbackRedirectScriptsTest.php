@@ -205,6 +205,35 @@ final class FallbackRedirectScriptsTest extends TestCase
         self::assertSame(2, $counted['count']);
     }
 
+    /**
+     * A visitor who refuses is asked for by the redirects kept in memcache
+     * too: the request alone says it, as no click is recorded or read.
+     *
+     * @dataProvider outageRedirects
+     * @param array<string, mixed> $request
+     */
+    public function testAnOutageRedirectRemovesARefusedVisitorsClickCookies(string $script, array $request): void
+    {
+        $request['down'] = true;
+        $request['get']['p202_consent'] = '0';
+        $run = self::runScript($script, $request);
+
+        self::assertSame(302, $run['status']);
+        self::assertSame([[0, $request['get']]], $run['forgot']);
+    }
+
+    /** off.php naming a click the offer's account does not have goes to the kept URL. */
+    public function testOffToAnUnknownClickRemovesARefusedVisitorsClickCookies(): void
+    {
+        $get = ['acip' => self::ACIP, 'pci' => '9', 'p202_consent' => '0'];
+        $run = self::runScript('off.php', [
+            'get' => $get, 'cookie' => [], 'row' => ['aff_campaign_id' => '3'], 'cache' => [self::offKey() => self::NEW_URL],
+        ]);
+
+        self::assertSame([302, self::NEW_URL], [$run['status'], $run['url']]);
+        self::assertSame([[0, $get]], $run['forgot']);
+    }
+
     /** No URL kept: the visitor is answered 503, and no redirect is counted. */
     public function testAnOutageWithNoUrlKeptCountsNoRedirect(): void
     {
@@ -327,6 +356,7 @@ final class FallbackRedirectScriptsTest extends TestCase
 
         return [
             'reads' => $result['reads'], 'writes' => $result['writes'],
+            'forgot' => $result['forgot'] ?? null,
             'status' => $result['status'] ?? null, 'url' => $result['url'] ?? null, 'output' => $stdout,
         ];
     }

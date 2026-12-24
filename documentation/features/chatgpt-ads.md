@@ -94,6 +94,9 @@ connection):
    destination over makes `order_created`). A setting already on the pixel is found rather than made
    again, and a new destination sends the first type picked. Each step says
    what it did.
+   To move to another pixel later, run setup again with the pixel id, its
+   source id and its Conversions API key under Advanced: the destination sends
+   to that pixel from then on, conversions still waiting included.
    Where OpenAI has pixel or key creation switched off for your account, setup
    says so: make them in Ads Manager and give them under Advanced.
 3. Test the destination. *Send test* sends a made-up event that OpenAI checks
@@ -213,6 +216,9 @@ picked another; for a `custom` type, its custom event name), and as its
 revenue upload does, goes under the first one's id). Otherwise OpenAI counts
 the sale twice. Don't load it twice: with the switch on, remove your own.
 
+The page can also ask these visitors a short question and match its wording to
+the ad ([A question and matching wording for AI ad visitors](ai-ad-visitors.md)).
+
 ## 5. Make cost what OpenAI billed
 
 Until now each click costs the CPC typed on its tracker. To use what OpenAI
@@ -223,8 +229,9 @@ billed per ad per hour into the spend ledger; the first runs read back about
 30 days. After a rate limit or a refused key it waits longer before trying
 again (doubling from an hour to a day, or as long as OpenAI asks, up to a week), and the card says why. Without a cron job it still runs once an hour while someone is signed
 in and loading pages; a cron job or AutoCron keeps it going when nobody is on
-the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, and
-any error.
+the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, what
+is still to be read, and any error. OpenAI's own conversion counts are read with it: a sale counts on the day of
+its click, so once a day the last 30 days are read again.
 
 Reports then cost each click that carries an ad at its share of that ad's
 spend for the hour, and say how far the spend data reaches. A click whose ad

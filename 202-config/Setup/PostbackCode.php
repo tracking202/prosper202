@@ -26,6 +26,8 @@ namespace Prosper202\Setup;
  * Every URL ends with the account's postback token, `&p202_token=…`
  * (Prosper202\Conversion\PostbackAuth), which an account in mode token
  * refuses a postback or pixel without unless it is signed; '' leaves it out.
+ * Built for a saved postback, it names that one before the token, which is
+ * then its own: `&p202_postback=…&p202_token=…`.
  *
  * $root is `scheme://host[:port]/<install path>/tracking202/static/`. The
  * values are written in as given: a network's macro such as {aff_sub} or
@@ -46,9 +48,10 @@ final class PostbackCode
      *
      * @return array{simple: array{pixel: string, postback_url: string}, advanced: array{pixel: string, postback_url: string}, universal: array{javascript: string, iframe: string}}
      */
-    public static function snippets(string $root, string $amount, string $campaignId, string $subid, string $token): array
+    public static function snippets(string $root, string $amount, string $campaignId, string $subid, string $token, string $postback = ''): array
     {
-        $t = \Prosper202\Conversion\PostbackAuth\PostbackToken::queryPart($token);
+        $t = \Prosper202\Conversion\PostbackAuth\PostbackReference::queryPart($postback)
+            . \Prosper202\Conversion\PostbackAuth\PostbackToken::queryPart($token);
         return [
             'simple' => [
                 'pixel' => '<img height="1" width="1" border="0" style="display: none;" src="' . $root . 'gpx.php?amount=' . $amount . '&subid=' . $subid . $t . '" />',

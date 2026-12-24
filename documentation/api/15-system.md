@@ -20,6 +20,7 @@ System health checks, diagnostics, and administration.
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/host-survey` | Admin + `access_to_settings` | Whether this install tells Tracking202 what it runs on, and the values |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
+| `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
@@ -149,12 +150,11 @@ page asks for: `access_to_settings` (`access_to_api_integrations` for
 required.`; an Admin whose role lacks the permission is answered `403 This
 account's role does not have the 'access_to_settings' permission.` Reads need
 `system:read`, writes `system:write`. No write here can be staged
-(`?staged=1` is a `422`), and none makes a network request.
+(`?staged=1` is a `422`), and only `PUT /system/autocron` makes a network
+request.
 
-Not available here, because the page reaches a remote Prosper202 service for
-them: AutoCron (the page registers the install with the hosted cron service
-before it stores the switch) and "update available" (a feed on
-my.tracking202.com).
+Not available here, because the page asks a remote Prosper202 service for it:
+"update available" (a feed on my.tracking202.com).
 
 ### Install details
 
@@ -454,6 +454,56 @@ redirects read it for the trackers the caller owns), `database_file`
 a `422` naming the directory. Live traffic picks a change up within five
 minutes.
 
+### AutoCron
+
+`GET /system/autocron`
+
+```json
+{
+  "data": {
+    "enabled": false,
+    "cron_last_ran_at": 1797894000,
+    "cron_last_ran_seconds_ago": 42,
+    "own_cron_job_ran_recently": true
+  }
+}
+```
+
+`enabled` is the caller's switch, the one Account › Settings › AutoCron shows
+them. `cron_last_ran_at` is the last run a cron job or AutoCron made, or `null`;
+the ping a signed-in page sends is not one. `own_cron_job_ran_recently` is the
+page's five-minute check: `true` or `false` while AutoCron is off, and `null`
+while it is on and in the answer that turns it off, because the run recorded
+may be AutoCron's own. For five minutes after that, a `true` may still be
+AutoCron's last run. Anyone can open the cron's address, so a run is a sign of
+a cron job and not proof of one.
+
+`PUT /system/autocron` with `{"enabled": true}` or `{"enabled": false}` (JSON
+booleans only) answers the same fields and `warning`. It asks the hosted
+AutoCron service to add or remove this install's address (the install owner's
+tracking domain), and saves the switch only once the service has taken the
+change. It can take up to 20 seconds.
+
+Turning it on while a cron job ran in the last five minutes is a `409`, as
+the page leaves it off. If that run was not your own cron job's, send
+`{"enabled": true, "no_own_cron_job": true}`.
+
+| Answer | `details.reason` | What happened |
+| ------ | ---------------- | ------------- |
+| `409` | `cron_ran_recently` | Left off, and the service not asked |
+| `409` | `settings_busy` | Another save of the same user's settings held its lock; nothing changed |
+| `409` | `address_refused` | The service calls only public web addresses |
+| `409` | `switch_off_key_damaged`, `switch_off_key_refused` | The switch-off key stored here is damaged, or the service did not accept it: turn AutoCron on again for a new one, then off |
+| `503` | `switch_off_key_unreadable`, `address_unreadable` | The database could not be read; the service was not asked |
+| `503` | `turned_away` | The service refused the change for now |
+| `503` | `no_answer` | No usable answer. The setting here is unchanged; the service may have taken the change |
+| `500`, code `write_committed` | | The service switched, and the setting could not be saved here, so the two differ until the same request is sent again |
+
+`details.enabled` is the setting as it stands. The service takes a repeated
+request, so sending one again is always safe. `warning` on a `200` says the
+switch is on but the service's switch-off key could not be kept; turning
+AutoCron on again gets a new one.
+
 ### Integration URLs
 
 `GET /system/integrations`
@@ -507,7 +557,8 @@ days, and how the account reads that URL (`read_as`); `more` is true when
 the newest 499 JVZoo requests do not reach back that far, so the counts are
 at least these. Either key is left out when it cannot be read (before the
 upgrade has run), never served as zero. A notification is held for 90 days,
-and only in a currency an account can count in.
+and only in a currency an account can count in. A refund that arrives while
+its sale is held is held with it, whatever the account counts in by then.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
 (or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held

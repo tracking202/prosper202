@@ -58,6 +58,9 @@ function p202_spend_sync_card(mysqli $db, int $userId, string $base, string $tok
             . '<button type="submit" class="p202-list__action">' . ($on ? 'turn off' : 'turn on') . '</button>'
             . '</form></span>'
             . '<div class="form-text w-100">' . p202_setup_e($detail) . '</div>'
+            // A run cut short, or OpenAI's conversions still to be read: it goes on by itself.
+            . ($on && $state['complete'] !== true && $state['last_error'] === null && $state['last_note'] !== null
+                ? '<div class="form-text w-100">Not complete yet: ' . p202_setup_e($state['last_note']) . '</div>' : '')
             . ($state['last_error'] !== null ? '<div class="form-text text-danger w-100">' . p202_setup_e($state['last_error']) . '</div>' : '')
             // Spend OpenAI sent that the ledger could not take: reports are short of it until this clears.
             . ($state['left_out'] !== null ? '<div class="form-text text-warning w-100">Spend missing from reports: ' . p202_setup_e($state['left_out']) . '</div>' : '')
