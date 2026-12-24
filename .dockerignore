@@ -25,10 +25,12 @@
 tests
 
 # build/ holds release tools and stack configs, none of them the app's. Only
-# the two files the Dockerfile copies out of the docroot by name are sent, and
-# the app stage removes build/ after its COPY . (TestScriptsAreNotServedTest).
+# the files the Dockerfile copies out of the docroot by name are sent, and the
+# app stage removes build/ after its COPY . (TestScriptsAreNotServedTest).
 build
+!build/docker
 !build/scripts/docker-entrypoint.sh
+!build/scripts/docker-serve.sh
 !build/scripts/write-config.php
 
 # Dependencies are installed during the image build (composer) or not needed
@@ -42,6 +44,7 @@ mysql_data_staging
 mysql_data_test_install
 dist
 docs
+schemas
 .ax-session
 202-cronjobs/cron.lock
 202-cronjobs/cron-run.lock

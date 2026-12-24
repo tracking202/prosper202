@@ -295,6 +295,8 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             ['PUT', "/campaigns/$c", ['app_registration_id' => $and, 'attribution_model_id' => $m1]],
             ['PUT', "/campaigns/$c", ['app_registration_id' => 0, 'payout_mode' => 'accumulate', 'identity_signals' => '1', 'aff_campaign_rotate' => 1, 'aff_campaign_cloaking' => 1]],
             ['PUT', "/campaigns/$c", ['aff_campaign_payout' => '7.999', 'aff_campaign_name' => 'Same?']],
+            ['POST', "/campaigns/$c/clone", []],
+            ['POST', "/campaigns/$c2/clone", ['aff_campaign_name' => ' Copy ']],
             ['POST', '/aff-networks', ['aff_network_name' => 'Z']],
             ['PUT', "/aff-networks/$cat", ['aff_network_name' => 'Zed']],
             ['POST', '/ppc-networks', ['ppc_network_name' => 'Q']],

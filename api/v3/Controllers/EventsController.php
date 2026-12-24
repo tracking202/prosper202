@@ -110,7 +110,7 @@ final class EventsController
                 ], $path);
                 // Without an occurred_at the time is this server's, and a
                 // retry of the event later is still the same event.
-                $event = $event->viaEventsApi();
+                $event = $event->viaEventsApi()->confirmedBy(\Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT);
                 $events[] = array_key_exists('occurred_at', $e) ? $event : $event->clockedByServer();
             } catch (InvalidGoalDefinition $ex) {
                 $errors += $ex->errors();

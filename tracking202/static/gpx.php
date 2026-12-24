@@ -130,8 +130,8 @@ if (is_numeric($mysql['click_id'])) {
 	$eventName = null;
 	try {
 		$webEvent = $purLinkSubid !== null
-			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET)
-			: p202RecordWebEvent($db, (int) $mysql['click_id'], $_GET, $matchedBy, ['browser' => false]);
+			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET, \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING)
+			: p202RecordWebEvent($db, (int) $mysql['click_id'], $_GET, $matchedBy, ['browser' => false, 'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING]);
 	} catch (\Throwable $webEventError) {
 		error_log('gpx: event recording failed for click ' . $mysql['click_id'] . ': ' . $webEventError->getMessage());
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The event could not be recorded just now.');
@@ -205,8 +205,12 @@ if (is_numeric($mysql['click_id'])) {
                 // A refusing pixel passed the click_lead fast path above; the writer applies it under the lock.
                 'once_per_click_strict' => p202ExtractTransactionId($_GET) === ''
                     && !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+                'notify_traffic_source' => true,
                 // A refusal on this request: no destination is sent it.
                 'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // A browser pixel proves nothing: its token is in the page.
+                'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING,
 			],
 			$matchedBy,
 			(string) ($cpa_row['click_cpa'] ?? ''),
@@ -237,3 +241,5 @@ if (is_numeric($mysql['click_id'])) {
 	}
 }
 
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, (int) ($conversionId ?? 0));

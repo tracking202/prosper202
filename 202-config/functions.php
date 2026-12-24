@@ -115,7 +115,6 @@ function upgrade_needed(): bool
 
     return \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
         || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db)
-        || \Prosper202\Proposals\ProposalNoticeSchema::needsRepair($db)
         || \Prosper202\User\ApiKeyActivitySchema::needsRepair($db);
 }
 

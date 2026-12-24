@@ -18,7 +18,7 @@ Once the Landing Page Optimizer is connected, its card no longer shows the site 
 <script async src="https://…/b.js" data-site="p202_…"></script>
 ```
 
-The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored.
+The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored. What the snippet stores in a visitor's browser and sends to the optimizer is in [What to put in your privacy policy](../features/privacy-policy.md#maxx-the-landing-page-optimizer).
 
 ## IPQualityScore
 
@@ -69,7 +69,7 @@ What is sent, and what is not:
 
 IPQualityScore is a company in the USA, and the addresses go there for fraud
 prevention; name it in your own privacy policy as a processor of your
-visitors' IP addresses. Prosper202 keeps only the score of each address, for
+visitors' IP addresses ([sample wording](../features/privacy-policy.md#preventing-fraud)). Prosper202 keeps only the score of each address, for
 24 hours, after which it is deleted, and why each click was filtered.
 Deleting a user deletes the account's scores.
 
@@ -303,6 +303,44 @@ A few things JVZoo's documentation leaves to the receiver:
 Each notification is logged in the server's error log in one line: the
 outcome, the type, the click, the receipt and the account, never the key or
 the buyer's details.
+
+### JVZoo's affiliate server-to-server postback
+
+An affiliate can use JVZoo's server-to-server (S2S) postback instead of the
+Affiliate IPN. One URL covers every product you promote, where the Affiliate
+IPN is set product by product.
+
+**Use one of the two for a product, not both.** A sale both report is counted
+once only when both give it the same transaction id, and JVZoo's help pages do
+not say that the postback's `{transaction_id}` is JVZIPN's `ctransreceipt`. If
+they differ, the sale is recorded twice.
+
+| | Affiliate IPN (JVZIPN) | S2S postback |
+| --- | --- | --- |
+| Set in JVZoo | on each product | once, for all products or the ones you choose |
+| Shown to be JVZoo's by | a signature made with your JVZIPN secret key | the token in the URL; JVZoo documents no signature |
+| Refunds | refunds and chargebacks | refunds, but none for CPA campaigns |
+
+1. Make the campaign's offer URL your JVZoo affiliate link with
+   `?tid=[[subid]]` added, as for the Affiliate IPN.
+2. In JVZoo, open **My Account › Account Details › Affiliate Settings ›
+   Manage S2S Postbacks** and choose **Add New Postback**.
+3. Set **Type** to **Purchase**. *Initiated* fires when a visitor opens the
+   checkout, and each would be recorded as a sale.
+4. Paste the **Affiliate postback URL** from **Account › API integrations ›
+   JVZoo** (under *Use JVZoo's server-to-server postback instead*):
+   `https://<your tracking domain>/tracking202/static/gpb.php?amount={affiliate_amount}&subid={tid}&txid={transaction_id}&status={transaction_type}&p202_token=<your token>`.
+   Leave **Exclude refunded transactions** off, and set it to **Active**.
+
+`{transaction_type}` is `SALE` or `RFND`. A sale is recorded at your
+commission, in the campaign's currency, under JVZoo's transaction id, and a
+repeat of it changes nothing. `status=RFND` takes back the sale with that
+transaction id, once: the amount sent, or the whole sale when the amount is
+empty or 0. One that names no sale on the click is answered `404` and shows as
+*Failed* in JVZoo's postback log.
+
+An account that accepts **signed postbacks only** refuses this URL, since JVZoo
+documents no way to sign it: use the Affiliate IPN there.
 
 ## A sale in another currency than the account's
 
