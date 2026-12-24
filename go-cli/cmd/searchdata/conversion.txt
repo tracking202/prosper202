@@ -1118,6 +1118,204 @@ need the whole network's conversions blanked so I can reupload the corrected mon
 clear the conversions of one campaign so i can upload them again
 start the subid upload over for this category
 
+[conversion saved-postback apply-mode]
+require the token on every saved postback
+apply the postback setting to all postbacks
+Apply the account's mode to saved postbacks not set individually
+conversion saved-postback apply-mode
+The ones that were are listed under left_alone and keep theirs;
+name them with --override-ids to make them follow the account too.
+apply mode to saved postbacks
+apply the account mode to every saved postback
+put my account's postback mode on all the saved ones
+make all saved postbacks follow the account
+push the account's setting out to each network's postback
+see which saved postbacks would change before i apply the account mode
+which postbacks were left alone when the account mode was applied
+make saved postbacks 3 and 5 follow the account again
+override the postbacks that were set individually
+i switched the account to token, now every network's own postback should require it too
+roll the account's token rule out to all my saved postbacks
+bring every saved postback in line with the account
+sync the saved postbacks with the account's mode
+the account is on signed now, apply that to the saved postbacks as well
+dry run of putting the account mode on my saved postbacks
+apply our security setting to each network's saved postback in one go
+all the per network postbacks should use the same mode as the account
+accept the account's mode everywhere, even on postbacks somebody set by hand
+i changed what the whole account requires and the saved postbacks still have the old mode
+set every saved postback back to whatever the account says
+
+[conversion saved-postback create]
+separate postback for each network
+a postback of its own for one network
+save a postback
+per network postback token
+named postback
+Save a postback for one network, with its own URL and token
+conversion saved-postback create
+Makes the postback with an id, a token and a signing secret of its own.
+Without --mode, or with --mode account, it takes your account's mode;
+create a saved postback
+add a postback for maxbounty
+new saved postback for a network
+give clickdealer its own postback token
+make a separate postback for our in-house server that must be signed
+one postback per network so i can cut one off without the others
+i just joined a new network and want a postback only they use
+add another named postback
+set up a postback just for one partner
+each network should get its own secret, make one for this one
+save a second postback with its own signing secret
+create a postback called MaxBounty EU
+i don't want all my networks sharing one token, make a new postback for this network
+register a new network's postback with token mode on
+start a dedicated postback for the shop's server
+new per partner postback, signed only
+make one more saved postback and have it follow the account's mode
+
+[conversion saved-postback delete]
+Delete a saved postback: requests that name it are refused
+conversion saved-postback delete
+Erases its token and signing secret.
+Requests that name it are refused, whatever your account's setting is, so move the network to another URL first.
+Conversions it recorded stay.
+delete a saved postback
+remove saved postback 4
+delete one network's postback
+get rid of the postback i made for maxbounty
+we left that network, remove its saved postback
+erase a saved postback and its token
+delete saved postbacks 3 and 5
+drop the postback of a network we no longer work with
+remove the named postback for our old server
+this network is gone, delete the postback we saved for it
+trash the test postback i saved
+delete the saved postback and refuse whatever still calls it
+i made the same postback twice, delete one of the saved ones
+revoke a network's own postback for good
+remove a partner's postback without touching the others
+wipe saved postback 7
+the partnership ended, so take their postback away
+delete a per network postback
+
+[conversion saved-postback get]
+Show a saved postback, its token and signing secret
+conversion saved-postback get
+show saved postback 3
+get a saved postback
+open one saved postback
+what token does the maxbounty postback have
+show one network's postback token
+look up the signing secret of a saved postback
+what mode is saved postback 4 on
+look at saved postback 9
+details of the postback i saved for clickdealer
+which token did we give this one network
+read the secret of our in-house server's postback
+does this saved postback follow the account or have its own mode
+i need the token of a single network's postback, not the account's
+see everything about saved postback 12
+view a network's own postback settings
+the network asks for the token of its own postback again
+show me what postback 6 requires
+when does the old token of saved postback 3 stop working
+check the name and mode of one saved postback
+
+[conversion saved-postback list]
+which postbacks are saved
+list my postbacks
+List your saved postbacks and what each requires
+conversion saved-postback list
+list saved postbacks
+show all saved postbacks
+show my saved postbacks
+view the saved postbacks
+what saved postbacks are there
+our saved postbacks
+which networks have a postback of their own
+all my per network postbacks
+what are the ids of my saved postbacks
+which saved postbacks need a token and which are open
+overview of the postbacks we made, one per network
+how many saved postbacks do i have
+show every named postback with its mode
+i need the id of the postback for maxbounty
+list the networks that have their own postback token
+see all the postbacks i set up for partners
+which saved postbacks follow the account's mode
+the postbacks saved on this account
+find a saved postback by its name
+do we have a separate postback for clickdealer already
+
+[conversion saved-postback readiness]
+Who a stricter mode of a saved postback would refuse
+conversion saved-postback readiness
+The same report as postback-auth readiness, of the requests whose URL names this postback.
+safe_to_require_token is null, not true, when none arrived.
+is saved postback 3 ready for token mode
+who would be refused if this saved postback went strict
+can i require the token on one network's postback safely
+check one saved postback before i make it stricter
+is this network sending its own token yet
+did the network of saved postback 4 switch to the new url
+would signed mode on this saved postback lose sales
+readiness of a saved postback
+does every request to maxbounty's postback carry the token
+has the partner started using the postback i saved for them
+test whether one network's postback is safe to lock down
+look at what a single saved postback received this week and how much came without a token
+before i set postback 6 to signed, tell me what it would turn away
+would requiring the token on the clickdealer postback turn any sale away
+one saved postback's requests by what they carried
+how many calls to this saved postback had a stale token
+
+[conversion saved-postback rotate]
+one network's postback token leaked
+new token for one network
+Replace a saved postback's token or signing secret
+conversion saved-postback rotate
+Makes a new --credential (token, the default, or signing_secret) for this postback only.
+No other postback, nor your account's own token, changes.
+rotate a saved postback's token
+rotate the token of saved postback 3
+rotate saved postback 5
+new signing secret for one saved postback
+replace the token of maxbounty's postback only
+a single network leaked its token, give that one a new one
+change one partner's postback token without touching the others
+swap the secret of our in-house server's saved postback
+regenerate the token for one saved postback, old one good for two days
+the old token of postback 4 must stop working right now
+roll the signing secret of saved postback 6
+this network posted its postback url in public, replace only its token
+renew a saved postback's credentials
+give clickdealer a fresh token and keep everyone else's
+one affiliate network was hacked, change just their postback secret with no grace
+
+[conversion saved-postback update]
+Rename a saved postback or change what it requires
+conversion saved-postback update
+--mode off, token or signed sets this postback individually;
+--mode account makes it take your account's mode again.
+Its id, token and signing secret stay, so its URLs keep working.
+rename a saved postback
+update saved postback 3
+change the mode of one saved postback
+require the token on just one network's postback
+set saved postback 4 to signed
+change the name of the maxbounty postback
+make this one postback accept anything for now
+edit a saved postback
+turn the token check off for one network only
+let one network's postback follow the account's mode again
+only the postback of this partner should need a signature
+switch saved postback 6 to token mode
+one network cannot send a token, so relax only its postback
+give the saved postback a clearer name
+i want stricter rules on a single network's postback and not on the rest
+call saved postback 2 MaxBounty EU instead
+
 [conversion shopify-refunds close]
 dismiss a shopify refund
 ignore refund with no money back

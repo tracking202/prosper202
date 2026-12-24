@@ -460,6 +460,9 @@ func TestSearchTellsOppositesApart(t *testing.T) {
 		"turn the agent on again":                    "p202 agent-guard reset",
 		"turn off the kill switch":                   "p202 agent-guard reset",
 		"stop the kill switch":                       "p202 agent-guard reset",
+		"bring the kill switch back":                 "p202 agent-guard kill",
+		"activate the emergency stop":                "p202 agent-guard kill",
+		"hold the agent back":                        "p202 agent-guard kill",
 	} {
 		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || a.Results[0].Command != want {
 			t.Errorf("%q: %+v, want %s", q, a.Results, want)
@@ -479,9 +482,11 @@ func TestSearchIsNeverSureOfTheAgentsOpposite(t *testing.T) {
 	}{
 		{"p202 agent-guard kill", "p202 agent-guard reset", []string{"stop X", "pause X", "halt X", "kill X", "disable X", "deactivate X",
 			"suspend X", "freeze X", "block X", "turn off X", "switch X off", "shut X down", "cut off X", "take X offline", "put X on hold", "X off",
-			"stop stop X", "do not turn X back on", "don't let X spend again", "never let X resume"}},
+			"stop stop X", "do not turn X back on", "don't let X spend again", "never let X resume", "hold X back", "hold back X", "undo X resume",
+			"stop letting X spend", "stop X turning campaigns off", "enable X safety", "turn on the kill switch on X"}},
 		{"p202 agent-guard reset", "p202 agent-guard kill", []string{"resume X", "unpause X", "restart X", "enable X", "reactivate X", "unblock X",
-			"unfreeze X", "turn on X", "turn X back on", "switch X on", "stop blocking X", "let X work", "turn off the kill switch on X"}},
+			"unfreeze X", "turn on X", "turn X back on", "switch X on", "stop blocking X", "let X work", "turn off the kill switch on X",
+			"stop turning X off", "stop shutting X down", "stop killing X", "stop disabling X", "stop suspending X", "don't stop X"}},
 	} {
 		asked, right := 0, 0
 		for _, ask := range c.asks {
@@ -506,6 +511,60 @@ func TestSearchIsNeverSureOfTheAgentsOpposite(t *testing.T) {
 		}
 		if right*4 < asked*3 {
 			t.Errorf("%s comes first for %d of %d requests for it", c.want, right, asked)
+		}
+	}
+}
+
+// "Off" and "back" say nothing until it is known what they are said of, and a
+// few words can be read both ways. Those get no sure answer.
+func TestSearchLiftsTheKillSwitchOnlyWhenPlainlyAsked(t *testing.T) {
+	const kill, reset = "p202 agent-guard kill", "p202 agent-guard reset"
+	tree := buildCommandTree(rootCmd)
+	for never, asks := range map[string][]string{
+		reset: {"kill switch back on", "bring the kill switch back", "bring back the kill switch", "put the kill switch back", "undo the kill switch reset",
+			"undo the agent resume", "release the kill switch on the agent", "hold the kill switch", "stop kill switch", "kill the switch",
+			"disable the agent emergency stop", "bring out the kill switch", "turn on agent safety", "let the agent only pause", "lift nothing on the agent"},
+		kill: {"stop turning the agent off", "stop turning off the agent", "let off the brakes", "don't freeze the agent", "take the agent off hold",
+			"the kill switch is on, take it off"},
+	} {
+		for _, q := range asks {
+			if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) > 0 && a.GoodMatch && a.Results[0].Command == never {
+				t.Errorf("%q is sure of %s", q, never)
+			}
+		}
+	}
+	for q, want := range map[string]string{
+		"stop the agent": kill, "turn off the agent": kill, "turn on the kill switch": kill,
+		"resume the agent": reset, "turn the agent back on": reset, "unfreeze the agent": reset,
+		"turn off the kill switch": reset, "lift the kill switch": reset,
+	} {
+		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%q: sure %v, %+v; want %s", q, a.GoodMatch, a.Results, want)
+		}
+	}
+}
+
+func TestReadAgentWish(t *testing.T) {
+	for query, want := range map[string]agentWish{
+		"stop the agent":                             wishStop,
+		"shut the agent down":                        wishStop,
+		"kill switch back on":                        wishStop,
+		"do not lift the kill switch":                wishStop,
+		"undo the kill switch reset":                 wishStop,
+		"block the agent from doing any but pausing": wishStop,
+		"turn off the kill switch":                   wishGo,
+		"stop blocking the agent":                    wishGo,
+		"stop shutting the agent down":               wishGo,
+		"lift the agent freeze":                      wishGo,
+		"the kill switch is on, take it off":         wishGo,
+		"stop the agent turning ads off":             wishUnclear,
+		"stop the agent, then resume it":             wishUnclear,
+		"the agent is off":                           wishUnclear,
+		"clicks by country":                          wishUnclear,
+		"":                                           wishUnclear,
+	} {
+		if got, _ := readAgentWish(requestWords(query)); got != want {
+			t.Errorf("%q: %d, want %d", query, got, want)
 		}
 	}
 }

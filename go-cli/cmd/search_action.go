@@ -278,10 +278,8 @@ type statedRequest struct {
 	// it names what a thing is taken from ("remove the payout from campaign
 	// 4"). Neither is to delete the thing.
 	partOf, takenFrom bool
-	// agentMayNotStart, agentMayNotStop: agent-guard reset, or kill, would do
-	// the opposite of what it asks.
-	agentMayNotStart, agentMayNotStop bool
-	freesAgent                        bool // it asks to let the agent go
+	agent             agentWish
+	plainlyFreesAgent bool
 }
 
 // beforeAPlainOrder are the words that may stand before the verb of one.
@@ -348,28 +346,45 @@ func statedActions(tokens []string) statedRequest {
 	}
 	out.plain, out.notToDo = readsPlainly(tokens)
 	out.partOf, out.takenFrom = namesAPart(tokens, out.plain)
-	out.agentMayNotStart, out.agentMayNotStop = agentDirection(tokens)
-	out.freesAgent = !out.agentMayNotStart && (out.agentMayNotStop || onlyFrees(tokens)) && !saysNo(tokens)
+	out.agent, out.plainlyFreesAgent = readAgentWish(tokens)
 	return out
 }
 
 // To stop the agent is agent-guard kill, and to stop the kill switch is
-// agent-guard reset: the verb is the same, so what it acts on decides.
-var (
-	agentWords = wordSet("agent agents ai bot bots robot assistant claude automation automations")
-	// brakeWords name the kill switch, or what it does to the agent.
-	brakeWords = wordSet("switch killswitch brake brakes freeze block lock hold stop pause halt suspension restriction ban")
-	// freeing are verbs that let the agent go, whatever they act on.
-	freeing     = wordSet("unblock unfreeze unlock unsuspend unpause lift release")
-	startsAgain = wordSet("restart reenable")
-	stopsAgent  = wordSet("stop pause halt disable deactivate kill freeze suspend block end shut quit cancel")
-	// besideAThing are the words between a verb and what it acts on.
-	besideAThing = wordSet("the my our a an all any this that these those of off down on back up again emergency kill safety tripped s every")
-	itself       = wordSet("it them that this")
-	letsGo       = wordSet("let allow permit restore reset back")
+// agent-guard reset. The verbs are the same, so agentWish counts the words
+// that turn the meaning round: "stop", "off", "do not" and the kill switch
+// itself each do, once. An odd count is to stop the agent, an even one to let
+// it go: "kill switch back on" is one, "turn off the kill switch" two.
+type agentWish int
+
+const (
+	wishUnclear agentWish = iota
+	wishStop
+	wishGo
 )
 
 var agentOpposite = map[string]string{"p202 agent-guard kill": "p202 agent-guard reset", "p202 agent-guard reset": "p202 agent-guard kill"}
+
+var (
+	agentWords = wordSet("agent ai bot robot assistant claude automation")
+	// brakeWords are nouns for what holds the agent, after "the" or "kill".
+	brakeWords = wordSet("switch killswitch brake freeze block lock hold stop pause halt suspension restriction ban")
+	haltWords  = wordSet("stop pause halt disable deactivate kill freeze suspend block end shut quit cancel undo reverse remove clear cut lock hold ban")
+	freeWords  = wordSet("unblock unfreeze unlock unsuspend unpause lift release free reset")
+	goWords    = wordSet("resume start restart enable reenable activate reactivate restore reinstate let allow permit bring on")
+	// particleVerbs say nothing without their particle: "turn off".
+	particleVerbs = wordSet("turn switch power take put flip")
+	offWords      = wordSet("off offline down out away")
+	// asides start what is no longer the order: "so it can work", "from spending".
+	asides     = wordSet("so from except until while because since when if after")
+	statements = wordSet("is are was were been")
+	// plainWords are the others a sure request to let the agent go may have.
+	plainWords = wordSet("the my our a an all any this these those every again back up work run continue spend make change")
+	// endWords, before the kill switch, can only mean to lift it. "Hold the kill
+	// switch" and "stop kill switch" can be the opposite.
+	endWords = wordSet("off disable deactivate cancel undo remove clear")
+	alarms   = wordSet("emergency safety tripped")
+)
 
 func anyForm(set map[string]bool, w string) bool {
 	if set[w] {
@@ -383,120 +398,135 @@ func anyForm(set map[string]bool, w string) bool {
 	return false
 }
 
-// isBrakeAt reports whether the word at i names the kill switch. "Switch off"
-// and "stop the" are verbs unless a word before makes a noun of them.
+// isBrakeAt reports whether the word at i is a noun for what holds the agent.
 func isBrakeAt(tokens []string, i int) bool {
-	if !brakeWords[tokens[i]] {
-		return false
-	}
 	switch tokens[i] {
 	case "brake", "killswitch", "suspension", "restriction":
 		return true
 	}
-	if i == 0 {
-		return false
+	if i == 0 || !brakeWords[tokens[i]] {
+		return false // "stop" and "freeze" are verbs too
 	}
 	before := tokens[i-1]
 	return determiners[before] || before == "kill" || before == "emergency" || before == "safety" || before == "tripped"
 }
 
-// isBrakeAfter reports whether the word at j, after a verb and perhaps the
-// agent, is a noun for what holds the agent: "the agent block", but not the
-// second verb of "stop the agent block it" or "stop stop the agent".
-func isBrakeAfter(tokens []string, j int) bool {
-	switch tokens[j] {
-	case "stop", "pause", "halt", "freeze", "block", "lock", "hold":
-		if isBrakeAt(tokens, j) {
-			return true
+// readAgentWish is what a request wants of the agent, and whether it is a
+// plain request to let it go: one order, in words that are all known.
+func readAgentWish(tokens []string) (wish agentWish, plainGo bool) {
+	sawAgent, sawBrake, unclear := false, false, false
+	plainGo = len(tokens) > 0 && tokens[0] != "do"
+	for start := 0; start < len(tokens); {
+		end := start
+		for end < len(tokens) && (end == start || !isClauseStart(tokens[end])) {
+			end++
 		}
-		return tokens[j] != "stop" && tokens[j] != "halt" && agentWords[tokens[j-1]] &&
-			(j+1 == len(tokens) || tokens[j+1] == clauseBreak || tokens[j+1] == "please" || tokens[j+1] == "now")
+		c := readAgentClause(tokens, start, end)
+		if c.saysIt && !c.agent && !c.brake && sawBrake { // "the kill switch is on, take it off"
+			c.flips++
+			unclear = unclear || sawAgent
+		}
+		sawAgent, sawBrake = sawAgent || c.agent, sawBrake || c.brake
+		plainGo = plainGo && c.plainGo && start == 0 && end == len(tokens)
+		start = end
+		if c.flips == 0 && !c.goes || c.states {
+			continue
+		}
+		said := wishGo
+		if c.flips%2 == 1 {
+			said = wishStop
+		}
+		unclear = unclear || c.unclear || wish != wishUnclear && wish != said
+		wish = said
 	}
-	return brakeWords[tokens[j]]
+	if unclear {
+		return wishUnclear, false
+	}
+	return wish, plainGo && wish == wishGo
 }
 
-// actsOn reads what the verb at i acts on: the agent, the kill switch, or
-// neither. For "it", that is what the words before name; both is unclear.
-func actsOn(tokens []string, i int) (agent, brake bool) {
-	for j := i + 1; j < len(tokens) && tokens[j] != clauseBreak; j++ {
-		t := tokens[j]
+type agentClause struct {
+	flips        int
+	goes         bool // a word for letting it go
+	states       bool // it tells how things are
+	unclear      bool
+	agent, brake bool // it names them
+	saysIt       bool
+	plainGo      bool
+}
+
+func readAgentClause(tokens []string, start, end int) agentClause {
+	c := agentClause{plainGo: true}
+	halts, brakes, freed, hasParticle, maybe, alarm := 0, 0, false, false, false, false
+	for i := start; i < end; i++ {
+		t := tokens[i]
+		ing := strings.HasSuffix(t, "ing")
+		happened := strings.HasSuffix(t, "ed") && (anyForm(haltWords, t) || anyForm(freeWords, t) || anyForm(goWords, t) || t == "tripped")
 		switch {
+		case i+1 < end && t == "kill" && isBrakeAt(tokens, i+1), t == "t", isClauseStart(t):
+		case negates(tokens, i):
+			c.plainGo = false
+			c.unclear = c.unclear || !tellsNotTo(tokens, i)
+			c.flips++
+		case asides[t]:
+			c.plainGo = false
+			end = i
+		case t == "only": // "let it only pause"
+			c.flips, brakes, c.plainGo = 1, 0, false
+			end = i
 		case agentWords[t]:
-			agent = true
-		case isBrakeAfter(tokens, j), !agent && strings.HasSuffix(t, "ing") && anyForm(brakeWords, t): // "the agent block", "stop blocking"
-			return false, true
-		case itself[t] && !agent && (j+1 == len(tokens) || !agentWords[tokens[j+1]] && !brakeWords[tokens[j+1]]):
-			for k := range tokens[:i] {
-				agent = agent || agentWords[tokens[k]]
-				brake = brake || isBrakeAt(tokens, k)
+			c.agent = true
+		case isBrakeAt(tokens, i):
+			c.brake = true
+			// "Kill the switch" may be meant either way.
+			c.plainGo = c.plainGo && (t != "switch" || !determiners[tokens[i-1]])
+			brakes++
+		case statements[t], happened && i > start && !determiners[tokens[i-1]]:
+			c.states = true
+		case anyForm(freeWords, t):
+			c.goes, freed = true, true
+		case freed && brakeWords[t], i > start && t == tokens[i-1]: // "lift the agent freeze", "stop stop"
+		case anyForm(haltWords, t):
+			// "Stop blocking the agent" is two, "stop the agent blocking ads"
+			// one, and "stop pause it" anybody's guess.
+			c.unclear = c.unclear || halts > 0 && (!ing || c.agent)
+			c.flips++
+			halts++
+			hasParticle = true // "shut down", "cut off" are one
+			maybe = maybe || !endWords[t]
+		case offWords[t]:
+			if !hasParticle {
+				c.flips++
 			}
-			return agent, brake
-		case !besideAThing[t]:
-			return agent, false
+			maybe = maybe || !endWords[t]
+			hasParticle = false
+		case particleVerbs[baseOf(t)] || anyForm(particleVerbs, t):
+			c.unclear = c.unclear || halts > 0 && c.agent // "stop the agent turning ads off"
+			hasParticle = false
+		case anyForm(goWords, t):
+			c.goes = true
+			maybe = true
+		case alarms[t]:
+			alarm = true
+		case t == "it" || t == "them":
+			c.saysIt, c.plainGo = true, false
+		default:
+			c.plainGo = c.plainGo && (plainWords[t] || beforeAPlainOrder[t])
+			maybe = maybe || t == "back" || t == "again"
 		}
 	}
-	return agent, false
-}
-
-// agentDirection reports whether the first order in a request is to stop the
-// agent (or anything but the kill switch), and whether it is to let it go.
-func agentDirection(tokens []string) (stop, start bool) {
-	for i, t := range tokens {
-		if negated, told := negatedAt(tokens, i); negated {
-			if told && (freeing[t] || startsAgain[t] || letsGo[t] || actionAt(tokens, i) == actionMake) {
-				if agent, brake := actsOn(tokens, i); agent && !brake {
-					return true, false // "do not turn the agent back on"
-				}
-			}
-			continue
-		}
-		first := i == 0 || isClauseStart(tokens[i-1]) || beforeAPlainOrder[tokens[i-1]]
-		if freeing[t] && first {
-			return false, true
-		}
-		if t == "off" || t == "on" || t == "offline" {
-			// "Agent off", "kill switch on", "cut off the bot", "put the bot on hold".
-			if i == 0 {
-				continue
-			}
-			next := clauseBreak
-			if i+1 < len(tokens) {
-				next = tokens[i+1]
-			}
-			if t == "on" && (next == "pause" || next == "hold") && tokens[0] == "put" {
-				return true, false
-			}
-			brake := isBrakeAt(tokens, i-1)
-			agent := !brake && (agentWords[tokens[i-1]] || tokens[i-1] == "cut")
-			if agent && t == "on" && next != clauseBreak && next != "please" && next != "now" && next != "again" {
-				continue // "the agent on campaign 5"
-			}
-			if brake || agent {
-				return agent == (t != "on"), agent == (t == "on")
-			}
-			continue
-		}
-		a := actionAt(tokens, i)
-		makes := a == actionMake || startsAgain[t]
-		stops := a == actionStop && (stopsAgent[baseVerb(t)] || baseVerb(t) == "")
-		if !makes && !stops && a != actionDelete || isBrakeAt(tokens, i) || i > 0 && determiners[tokens[i-1]] || strings.HasSuffix(t, "ed") {
-			continue
-		}
-		if i+1 < len(tokens) && (tokens[i+1] == "switch" || tokens[i+1] == "is" || tokens[i+1] == "was") {
-			continue // "kill switch on", "the pause is over"
-		}
-		switch agent, brake := actsOn(tokens, i); {
-		case agent && brake:
-			return true, true
-		case brake:
-			return makes, !makes
-		case agent:
-			return !makes, makes
-		case stops && (first || orders(tokens, i, false)):
-			return true, false
-		}
+	switch {
+	case freed: // a lifted kill switch is no longer one
+		c.plainGo = c.plainGo && c.flips == 0 && (c.brake && !maybe || !c.brake && c.agent && !alarm)
+	case c.brake: // "kill switch back on" and "disable the agent kill switch" may be to stop it
+		c.plainGo = c.plainGo && c.flips == 1 && !maybe && !c.agent
+	default:
+		c.plainGo = c.plainGo && c.agent && c.goes && c.flips == 0 && !alarm
 	}
-	return false, false
+	if !freed {
+		c.flips += brakes
+	}
+	return c
 }
 
 // readsPlainly is the verb of one plain order to take something away or
@@ -615,10 +645,10 @@ var askedInOwnWords = func() map[string]string {
 	out := map[string]string{}
 	for words, paths := range map[string]string{
 		"rotate roll regenerate renew replace cycle reset swap revoke expire": "app rotate-token|maxx site rotate-ingest|" +
-			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate",
+			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate|conversion saved-postback rotate",
 		"merge combine join unify consolidate dedupe":          "ltv customer merge|ltv company merge",
 		"set replace reorder change edit update rewrite split": "rotator set-rules|maxx experiment set-sections",
-		"apply approve accept confirm publish push":            "change apply|ltv offer-pools apply",
+		"apply approve accept confirm publish push":            "change apply|ltv offer-pools apply|conversion saved-postback apply-mode",
 		"repair fix split move":                                "system traffic-source-owners repair|system traffic-source-owners split",
 		"publish launch start":                                 "maxx experiment publish",
 		"close settle":                                         "conversion shopify-refunds close",
@@ -657,7 +687,7 @@ func (r statedRequest) rulesOut(path string) bool {
 	refused := func(a requestAction) bool { return r.refuses[a] && r.opens != a }
 	verbs := commandVerbs(path)
 	switch {
-	case r.agentMayNotStart && path == "p202 agent-guard reset", r.agentMayNotStop && path == "p202 agent-guard kill":
+	case r.agent == wishStop && path == "p202 agent-guard reset", r.agent == wishGo && path == "p202 agent-guard kill":
 		return true
 	case refused(actionDelete) && deletes(path),
 		refused(actionStop) && stopVerbs[verbs[0]] && takesAway(path),
@@ -688,7 +718,10 @@ func (r statedRequest) asksFor(path string) bool {
 		return false
 	}
 	if path == "p202 agent-guard reset" {
-		return r.freesAgent
+		return r.plainlyFreesAgent
+	}
+	if path == "p202 agent-guard kill" && r.agent != wishStop {
+		return false
 	}
 	if words, ok := askedInOwnWords[path]; ok {
 		return r.mentions(path) && r.plain != "" && sharesWord(words, " "+r.plain+" ")
@@ -709,28 +742,6 @@ const actionDepth = 10
 // unaskedLead is the lead a command that takes something away needs when the
 // request says nothing about that.
 const unaskedLead = 1.5
-
-func saysNo(tokens []string) bool {
-	for i := range tokens {
-		if negates(tokens, i) {
-			return true
-		}
-	}
-	return false
-}
-
-// onlyFrees reports whether a request with no clear order still asks to let
-// the agent go ("let claude work again"), with no word of stopping in it.
-func onlyFrees(tokens []string) bool {
-	frees := false
-	for i, t := range tokens {
-		if t == "only" || t == "lock" || t == "ban" || t == "restrict" || t == "off" || t == "offline" || t == "down" || t == "cut" || anyForm(stopsAgent, t) && !isBrakeAt(tokens, i) && t != "kill" {
-			return false
-		}
-		frees = frees || freeing[t] || startsAgain[t] || letsGo[t] || actionAt(tokens, i) == actionMake
-	}
-	return frees
-}
 
 func isRanked(ranked []tableScore, path string) bool {
 	for _, s := range ranked {
@@ -759,8 +770,10 @@ func keepActionInCharge(ranked []tableScore, said statedRequest) {
 	limit := 0.0 // the least score to lift
 	depth := len(ranked)
 	switch {
+	case first == "p202 agent-guard kill" && said.agent == wishStop:
+		return // "enable the kill switch" makes nothing
 	case said.opens == actionMake && !said.takes && takesAway(first) && !said.asksFor(first):
-		fits = func(p string) bool { return !takesAway(p) }
+		fits = func(p string) bool { return !takesAway(p) && !said.rulesOut(p) }
 	case said.rulesOut(first) && agentOpposite[first] != "" && !said.rulesOut(agentOpposite[first]):
 		fits = func(p string) bool { return p == agentOpposite[first] }
 	case said.rulesOut(first):
