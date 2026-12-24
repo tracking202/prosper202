@@ -996,13 +996,19 @@ p202 conversion postback-auth get [--json]   # mode, the URL token (p202_token),
 p202 conversion postback-auth readiness [--json]  # run before set --mode token: who came without the token in the last 7 days
 p202 conversion postback-auth set --mode off|token|signed  # token: token or signature; signed: signatures only, unsigned pixels refused
 p202 conversion postback-auth rotate [--credential token|signing_secret] [--grace-hours 0-720]  # the old one works this long (168)
+p202 conversion saved-postback list|get <id>|readiness <id> [--json]   # one postback per network, each with its own URL id, token, secret and mode
+p202 conversion saved-postback create --name S [--mode off|token|signed|account]   # no --mode: the account's
+p202 conversion saved-postback update <id> [--name S] [--mode ...] ; rotate <id> [--credential ...] [--grace-hours ...]
+p202 conversion saved-postback delete <id> [--dry-run] [--force]       # every request naming it is refused from then on
+p202 conversion saved-postback apply-mode [--override-ids 3,5] [--dry-run]  # the account's mode on those not set individually; left_alone lists the rest
+p202 conversion postback-url --postback-id <id>                        # the URL to give that network
 p202 conversion offline-export --format google|google_uploads|microsoft [--days 1-90] [--aff-campaign-id N]
                        [--conversion-name S] [--ad-user-data granted|denied] [--ad-personalization granted|denied]
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
 p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart]
-                       [--search SUBID|TXID] [--click-id N] [--limit 1-500] [--before ID] [--json]
+                       [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
 p202 conversion inbound-log record <inbound_id> [--json]

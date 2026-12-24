@@ -194,5 +194,10 @@ final class GoPhpBeforeBootstrapTest extends TestCase
         self::assertSame('', $stderr, 'go.php reached a class it did not load');
         self::assertSame(0, $exit);
         self::assertSame(['outbound' => $outbound, 'lp' => false], json_decode(trim($stdout), true));
+
+        [, $stdout, $stderr] = self::runGo(['lpip' => '999999999', 'p202_consent' => '0'], ['tracking202outbound-legacy' => $outbound]);
+        self::assertStringNotContainsString('not found', $stderr, 'the refusal is read without the autoloader');
+        $lines = explode("\n", trim($stdout));
+        self::assertSame(['outbound' => null, 'lp' => true], json_decode((string) end($lines), true), 'on to lp.php');
     }
 }
