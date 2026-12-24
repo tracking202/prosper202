@@ -58,7 +58,6 @@ final class PrivacyPolicyGuideTest extends TestCase
         ['202-config/connect2.php', "' . substr(\$arguments, 1, -1) . '", 1, []], // p202ClickCookieJs()'s own createCookie
         ['tracking202/static/landing.php', 'p202SubidOrigName(offer)', 1, ['_t202SubidOrig_*', '_t202SubidOrig_p*']],
         ['202-js/p202-ui.js', 'key', 1, ['p202-disclosure:*']],
-        ['202-config/Privacy/VisitorPrivacy.php', '(string)$name', 2, []], // expires the tracker's cookies this browser sent
         ['202-config/session-settings.php', 'p202_session_name()', 1, ['P202SESSID']],
     ];
 

@@ -196,12 +196,11 @@ class SyncController
         $jobPayload['source'] = $this->keys()->seal($jobPayload['source'], 'source');
         $jobPayload['target'] = $this->keys()->seal($jobPayload['target'], 'target');
         $jobId = bin2hex(random_bytes(16));
-        $create = function () use (&$mayStand, $jobPayload, $jobId): array {
+        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, function () use (&$mayStand, $jobPayload, $jobId): array {
             $mayStand = true;
 
             return $this->store->createJob($jobPayload, $this->userId, $jobId);
-        };
-        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, $create);
+        });
         $job['attempts'] = 0;
         $job['max_attempts'] = $jobPayload['max_attempts'];
         $job['next_run_at'] = time();

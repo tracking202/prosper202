@@ -34,6 +34,7 @@ final class AuditTables
         '202_trackers' => ['trackers', 'tracker_id', self::SETUP],
         '202_landing_pages' => ['landing-pages', 'landing_page_id', self::SETUP],
         '202_landing_page_split_tests' => ['landing-page-split-tests', 'landing_page_id', self::SETUP],
+        '202_landing_page_ai_steps' => ['landing-page-ai-steps', 'landing_page_id', self::SETUP],
         '202_landing_page_openai_pixel' => ['landing-pages', 'landing_page_id', self::SETUP],
         '202_bot202_facebook_pixel_assistant' => ['landing-pages', 'landing_page_id', self::SETUP],
         '202_text_ads' => ['text-ads', 'text_ad_id', self::SETUP],
@@ -69,6 +70,7 @@ final class AuditTables
         '202_extension_versions' => ['extensions', 'installation_id', self::SETUP],
 
         '202_postback_auth' => ['postback-auth', 'user_id', self::SETUP],
+        '202_saved_postbacks' => ['saved-postbacks', 'postback_id', self::SETUP],
         '202_integration_secrets' => ['integration-secrets', null, self::SETUP],
         '202_deployment_secrets' => ['deployment-secrets', 'secret_name', self::SETUP],
         '202_egress_proxy' => ['egress-proxy', null, self::SETUP],
@@ -151,6 +153,7 @@ final class AuditTables
         '202_audit_chain' => 'the log itself',
         '202_audit_state' => 'the log itself; a change to its setting is recorded by AuditRetention',
         '202_version' => 'the schema version, written by the upgrade',
+        '202_schema_repairs' => 'which repairs the upgrade has made, written by it',
         '202_sessions' => self::SIGN_IN,
         '202_auth_keys' => self::SIGN_IN,
         '202_users_log' => self::RECORDS_OF_IT,
@@ -354,6 +357,7 @@ final class AuditTables
         ],
         '202_offline_conversion_feeds' => ['last_fetched_at', 'last_fetch_rows'],
         '202_postback_auth' => ['switch_checked_at', 'switch_evidence_from', 'updated_at'],
+        '202_saved_postbacks' => ['switch_checked_at', 'updated_at'],
     ];
 
     /** What a caller names itself (AuditRecord::of()): writes to files, and acts that are not one table's. */

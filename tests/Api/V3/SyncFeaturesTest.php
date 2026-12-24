@@ -383,12 +383,12 @@ final class SyncFeaturesTest extends TestCase
             /** @var (\Closure(): mixed)|null what happens while the job is being stored */
             public ?\Closure $meanwhile = null;
 
-            public function createJob(array $payload, int $actorUserId): array
+            public function createJob(array $payload, int $actorUserId, ?string $jobId = null): array
             {
                 [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
                 $meanwhile?->__invoke();
 
-                return parent::createJob($payload, $actorUserId);
+                return parent::createJob($payload, $actorUserId, $jobId);
             }
         };
         $controller = new SyncController($db, 42, $store, new FakeSyncEngine($store), self::syncKeys());
