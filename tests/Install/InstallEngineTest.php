@@ -14,6 +14,7 @@ use Prosper202\Install\InstallOwner;
 use Prosper202\Install\InstallProblem;
 use Prosper202\Install\OwnerInvitation;
 use Prosper202\Install\ReleaseCheck;
+use Prosper202\Install\SetupCode;
 use Prosper202\Install\WebUser;
 use Tests\Support\ScratchDir;
 
@@ -205,6 +206,84 @@ final class InstallEngineTest extends TestCase
         self::assertTrue(unlink($config->path));
         $config->create(self::target(''), WebUser::none());
         self::assertFalse(InstallOwner::knowsDatabasePassword($config, ''), 'an empty password is known to everyone');
+    }
+
+    /** @dataProvider wizardSettings */
+    public function testTheWizardAsksForItsCodeUnlessThisServersOwnDatabaseTakesAPassword(
+        string $host,
+        string $pass,
+        bool $needed
+    ): void {
+        self::assertSame($needed, SetupCode::neededFor(new DatabaseTarget($host, 'track', 'tracker', $pass)));
+    }
+
+    /** @return iterable<string, array{string, string, bool}> */
+    public static function wizardSettings(): iterable
+    {
+        foreach (
+            ['localhost', 'LocalHost', 'localhost:3307', '127.0.0.1', '127.0.0.1:3306', '127.1.2.3', '::1', '[::1]', '[::1]:3306'] as $host
+        ) {
+            yield "{$host}, a password" => [$host, 'x', false];
+            yield "{$host}, none" => [$host, '', true];
+        }
+        foreach (
+            ['db.example', '203.0.113.9', '10.0.0.1', '0.0.0.0', 'db', 'localhost.example', '127.0.0.1.example', '127.0.0.1@example',
+                'p:localhost', "localhost\n", ' localhost', 'localhost:x', 'localhost:3306:x', '[::1', '::2', ''] as $host
+        ) {
+            yield json_encode($host) . ', a password' => [$host, 'x', true];
+        }
+    }
+
+    public function testTheSetUpCodeIsTheOneInTheFileAndIsKeptUntilItIsUsed(): void
+    {
+        $code = new SetupCode($this->root);
+        $file = $this->root . '/' . SetupCode::FILE;
+        self::assertFalse($code->accepts(''), 'no file, no code');
+        self::assertTrue($code->isReady());
+        $content = (string) file_get_contents($file);
+        self::assertSame(1, preg_match('/code: ([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})\n/', $content, $found), $content);
+        self::assertTrue($code->isReady());
+        self::assertSame($content, file_get_contents($file), 'the one the owner is reading is not replaced');
+        self::assertSame(0644, fileperms($file) & 0777);
+        self::assertSame([], array_values(array_filter(
+            scandir($this->root) ?: [],
+            static fn (string $name): bool => str_starts_with($name, SetupCode::FILE . '.')
+        )), 'nothing is left beside it');
+
+        self::assertTrue($code->accepts($found[1]));
+        self::assertTrue($code->accepts(' ' . strtolower(str_replace('-', ' ', $found[1]))));
+        foreach (['', '-', substr($found[1], 0, -1), $found[1] . 'A', 'AAAA-AAAA-AAAA', $content] as $typed) {
+            self::assertFalse($code->accepts($typed), $typed);
+        }
+        $code->discard();
+        self::assertFileDoesNotExist($file);
+        self::assertFalse($code->accepts($found[1]));
+        self::assertTrue($code->isReady());
+        self::assertNotSame($content, file_get_contents($file));
+    }
+
+    public function testAFileWithoutACodeIsReplacedAndAcceptsNothing(): void
+    {
+        $code = new SetupCode($this->root);
+        foreach (['', '<?php', "// Prosper202 set-up code: \n", "// Prosper202 set-up code: AAAA-AAAA\n"] as $content) {
+            file_put_contents($this->root . '/' . SetupCode::FILE, $content);
+            self::assertFalse($code->accepts(''), $content);
+            self::assertFalse($code->accepts('AAAA-AAAA'), $content);
+            self::assertTrue($code->isReady(), $content);
+            self::assertNotSame($content, file_get_contents($this->root . '/' . SetupCode::FILE));
+        }
+    }
+
+    public function testTheSetUpCodeFileServedAsAPageAnswersNothing(): void
+    {
+        self::assertTrue((new SetupCode($this->root))->isReady());
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->root . '/' . SetupCode::FILE), $said, $status);
+        self::assertSame([0, []], [$status, $said]);
+    }
+
+    public function testACodeThatCannotBeWrittenIsNotReady(): void
+    {
+        self::assertFalse((new SetupCode($this->root . '/not-there'))->isReady());
     }
 
     public function testOnlyTheMarkThatRanIsSeen(): void

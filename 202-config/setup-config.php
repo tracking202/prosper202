@@ -185,7 +185,81 @@ if (!$config_owner) {
 	exit;
 }
 
+/**
+ * The database form, with what is already known filled in.
+ *
+ * @param array<string, string|null> $known dbname, dbuser, dbpass, dbhost, dbhostro, mchost; null for the usual value
+ * @param string $code '' for no set-up code, else 'ask' or 'wrong' (Prosper202\Install\SetupCode)
+ */
+function p202_setup_config_form(array $known, string $token, string $code = ''): void
+{
+		info_top(['title' => 'Database - Prosper202 ClickServer', 'wide' => true]);
+		echo p202_standalone_card('Your database', "Enter your database connection details. If you're not sure about these, contact your host.");
+		if ($code === 'wrong') { ?>
+			<div class="alert alert-danger p202-flash" role="alert"><i class="bi bi-x-circle"></i>
+				<div class="p202-flash__body">That is not the code in the file. Nothing was written.</div>
+			</div>
+<?php } ?>
+			<form method="post" action="setup-config.php?step=2" id="setup-config-form">
+				<input type="hidden" name="token" value="<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>">
+				<?php if ($code !== '') { ?>
+				<div class="mb-3">
+					<label for="setup_code" class="form-label">Set-up code</label>
+					<input type="text" class="form-control" id="setup_code" name="setup_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required autofocus>
+					<div class="form-text">
+						One check that this server is yours, because these settings do not show it: they do when the database is on
+						this server and has a password. On your server, open <code><?php echo htmlspecialchars(\Prosper202\Install\SetupCode::FILE, ENT_QUOTES, 'UTF-8'); ?></code>,
+						the file next to <code>202-config-sample.php</code> (your host's file manager or FTP shows it), and type the code in it.
+					</div>
+				</div>
+				<?php } ?>
+				<div class="mb-3">
+					<label for="dbname" class="form-label">Database name</label>
+					<input type="text" class="form-control" id="dbname" name="dbname" value="<?php echo htmlspecialchars($known['dbname'] ?? 'prosper202', ENT_QUOTES, 'UTF-8'); ?>" required>
+					<div class="form-text">The database to run Prosper202 in. It is created if it does not exist and your user may create it.</div>
+				</div>
+				<div class="row g-3 mb-3">
+					<div class="col-sm-6">
+						<label for="dbuser" class="form-label">Username</label>
+						<input type="text" class="form-control" id="dbuser" name="dbuser" value="<?php echo htmlspecialchars($known['dbuser'] ?? 'root', ENT_QUOTES, 'UTF-8'); ?>" autocomplete="off" required>
+					</div>
+					<div class="col-sm-6">
+						<label for="dbpass" class="form-label">Password</label>
+						<input type="password" class="form-control" id="dbpass" name="dbpass" value="<?php echo htmlspecialchars($known['dbpass'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" autocomplete="off">
+					</div>
+				</div>
+				<div class="mb-3">
+					<label for="dbhost" class="form-label">Database host</label>
+					<input type="text" class="form-control" id="dbhost" name="dbhost" value="<?php echo htmlspecialchars($known['dbhost'] ?? 'localhost', ENT_QUOTES, 'UTF-8'); ?>" required>
+					<div class="form-text">Almost always localhost.</div>
+				</div>
+				<details class="p202-disclosure mb-3" data-p202-remember="setup-config-advanced">
+					<summary>Advanced <span class="p202-disclosure__hint">reporting database, Memcache, table prefix</span></summary>
+					<div class="p202-disclosure__body">
+						<div class="mb-3">
+							<label for="dbhostro" class="form-label">Reporting database host</label>
+							<input type="text" class="form-control" id="dbhostro" name="dbhostro" value="<?php echo htmlspecialchars($known['dbhostro'] ?? 'localhost', ENT_QUOTES, 'UTF-8'); ?>">
+							<div class="form-text">A dedicated database for reports, if you have one. Leave it as localhost if not.</div>
+						</div>
+						<div class="mb-3">
+							<label for="mchost" class="form-label">Memcache host</label>
+							<input type="text" class="form-control" id="mchost" name="mchost" value="<?php echo htmlspecialchars($known['mchost'] ?? 'localhost', ENT_QUOTES, 'UTF-8'); ?>">
+							<div class="form-text">Leave it alone if you do not know what it is.</div>
+						</div>
+						<div class="mb-1">
+							<label for="prefix" class="form-label">Table prefix</label>
+							<input type="text" class="form-control" id="prefix" name="prefix" value="202_" readonly>
+							<div class="form-text">Always 202_; it cannot be changed.</div>
+						</div>
+					</div>
+				</details>
+				<button class="btn btn-primary w-100" type="submit">Save database settings</button>
+			</form>
+<?php
+		echo p202_standalone_card_end();
 
+		info_bottom();
+}
 
 switch ($step) {
 	case 0:
@@ -209,58 +283,14 @@ switch ($step) {
 		break;
 
 	case 1:
-		info_top(['title' => 'Database - Prosper202 ClickServer', 'wide' => true]);
-		$action = "setup-config.php?step=2";
-		echo p202_standalone_card('Your database', "Enter your database connection details. If you're not sure about these, contact your host.");
-		?>
-			<form method="post" action="<?php echo htmlspecialchars($action, ENT_QUOTES, 'UTF-8'); ?>" id="setup-config-form">
-				<input type="hidden" name="token" value="<?php echo htmlspecialchars($wizard_token, ENT_QUOTES, 'UTF-8'); ?>">
-				<div class="mb-3">
-					<label for="dbname" class="form-label">Database name</label>
-					<input type="text" class="form-control" id="dbname" name="dbname" value="<?php echo htmlspecialchars($odbname ?? 'prosper202', ENT_QUOTES, 'UTF-8'); ?>" required>
-					<div class="form-text">The database to run Prosper202 in. It is created if it does not exist and your user may create it.</div>
-				</div>
-				<div class="row g-3 mb-3">
-					<div class="col-sm-6">
-						<label for="dbuser" class="form-label">Username</label>
-						<input type="text" class="form-control" id="dbuser" name="dbuser" value="<?php echo htmlspecialchars($odbuser ?? 'root', ENT_QUOTES, 'UTF-8'); ?>" autocomplete="off" required>
-					</div>
-					<div class="col-sm-6">
-						<label for="dbpass" class="form-label">Password</label>
-						<input type="password" class="form-control" id="dbpass" name="dbpass" value="<?php echo htmlspecialchars($odbpass ?? '', ENT_QUOTES, 'UTF-8'); ?>" autocomplete="off">
-					</div>
-				</div>
-				<div class="mb-3">
-					<label for="dbhost" class="form-label">Database host</label>
-					<input type="text" class="form-control" id="dbhost" name="dbhost" value="<?php echo htmlspecialchars($odbhost ?? 'localhost', ENT_QUOTES, 'UTF-8'); ?>" required>
-					<div class="form-text">Almost always localhost.</div>
-				</div>
-				<details class="p202-disclosure mb-3" data-p202-remember="setup-config-advanced">
-					<summary>Advanced <span class="p202-disclosure__hint">reporting database, Memcache, table prefix</span></summary>
-					<div class="p202-disclosure__body">
-						<div class="mb-3">
-							<label for="dbhostro" class="form-label">Reporting database host</label>
-							<input type="text" class="form-control" id="dbhostro" name="dbhostro" value="<?php echo htmlspecialchars($odbhostro ?? 'localhost', ENT_QUOTES, 'UTF-8'); ?>">
-							<div class="form-text">A dedicated database for reports, if you have one. Leave it as localhost if not.</div>
-						</div>
-						<div class="mb-3">
-							<label for="mchost" class="form-label">Memcache host</label>
-							<input type="text" class="form-control" id="mchost" name="mchost" value="<?php echo htmlspecialchars($omchost ?? 'localhost', ENT_QUOTES, 'UTF-8'); ?>">
-							<div class="form-text">Leave it alone if you do not know what it is.</div>
-						</div>
-						<div class="mb-1">
-							<label for="prefix" class="form-label">Table prefix</label>
-							<input type="text" class="form-control" id="prefix" name="prefix" value="202_" readonly>
-							<div class="form-text">Always 202_; it cannot be changed.</div>
-						</div>
-					</div>
-				</details>
-				<button class="btn btn-primary w-100" type="submit">Save database settings</button>
-			</form>
-<?php
-		echo p202_standalone_card_end();
-
-		info_bottom();
+		p202_setup_config_form([
+			'dbname' => $odbname ?? null,
+			'dbuser' => $odbuser ?? null,
+			'dbpass' => $odbpass ?? null,
+			'dbhost' => $odbhost ?? null,
+			'dbhostro' => $odbhostro ?? null,
+			'mchost' => $omchost ?? null,
+		], $wizard_token);
 		break;
 
 	case 2:
@@ -287,6 +317,39 @@ switch ($step) {
 
 		// Tells wrong credentials from a missing database, which it creates.
 		$target = new \Prosper202\Install\DatabaseTarget($dbhost, $dbname, $dbuser, $dbpass, $dbhostro, $mchost);
+
+		// Typing a password this server's own database takes shows whose install
+		// this is. Other settings do not, and are not connected to until the code does.
+		$setup_code = new \Prosper202\Install\SetupCode(dirname(__DIR__));
+		$unproven = $config_source === false && !\Prosper202\Install\InstallOwner::holds($_SESSION ?? [], dirname(__DIR__));
+		$code_needed = $unproven && \Prosper202\Install\SetupCode::neededFor($target);
+		$guess_lock = null;
+		if ($unproven && !$code_needed) {
+			// A password might be guessed: one wrong one a second for the whole install, as on claim.php.
+			try {
+				$guess_lock = \Prosper202\Lock\FileLock::take(__DIR__ . '/temp/claim.lock');
+				if ($guess_lock === null) {
+					_die("<h6>Someone else is setting this up</h6>
+			<p><small>Another set-up request is being checked at this moment, so yours was not. Nothing was written. Try again in a few seconds.</small></p>
+			<p><a href='setup-config.php?step=1' class='btn btn-primary w-100'>Enter the database settings</a></p>");
+				}
+			} catch (\Prosper202\Lock\FileLockFailed $e) {
+				error_log('Prosper202 install: ' . $e->getMessage() . '; the setup wizard asks for its code instead');
+				$code_needed = true;
+			}
+		}
+		if ($code_needed) {
+			$typed_code = is_string($_POST['setup_code'] ?? null) ? trim($_POST['setup_code']) : '';
+			if ($typed_code === '' || !$setup_code->accepts($typed_code)) {
+				if (!$setup_code->isReady()) {
+					_die("<p>Could not write <code>" . \Prosper202\Install\SetupCode::FILE . "</code>, which holds a code to check that this server is yours. Nothing was changed; check the directory permissions, or create <code>202-config.php</code> yourself from <code>202-config-sample.php</code>.</p>");
+				}
+				p202_setup_config_form($target->toConfig(), $wizard_token, $typed_code === '' ? 'ask' : 'wrong');
+				break;
+			}
+			\Prosper202\Install\InstallOwner::grant(dirname(__DIR__));
+		}
+
 		try {
 			(new \Prosper202\Install\ExistingProvisioner())->apply($target);
 			$database_problem = null;
@@ -296,6 +359,10 @@ switch ($step) {
 
 		//if it could not connect, error
 		if ($database_problem?->step === \Prosper202\Install\ExistingProvisioner::CONNECT) {
+			if ($guess_lock !== null) {
+				sleep(1);
+				$guess_lock->release();
+			}
 			$db_error_msg = htmlspecialchars($database_problem->getMessage(), ENT_QUOTES, 'UTF-8');
 			$db_error_no = $database_problem->errno;
 			$dbhost_html = htmlspecialchars($dbhost, ENT_QUOTES, 'UTF-8');
@@ -345,6 +412,7 @@ switch ($step) {
 			_die("<p>Could not write <code>202-config.php</code>. Please check the directory permissions, or create the file manually from <code>202-config-sample.php</code>.</p>");
 		}
 		\Prosper202\Install\InstallOwner::grant(dirname(__DIR__));
+		$setup_code->discard();
 
 			_die("<h6>Database connected</h6><p><small>All right sparky! You've made it through this part of the installation. Prosper202 can now communicate with your database.</small></p><p><a class='btn btn-primary w-100' href=\"requirements.php\">Continue the install</a></p>");
 	}

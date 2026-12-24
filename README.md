@@ -102,6 +102,9 @@ zip**, not a `git clone` — the release already bundles all PHP dependencies
 3. Browse to your site. The setup wizard runs automatically and walks you through
    every step — it checks requirements, **creates the database for you**, validates
    your API key, and creates your admin account. No config file editing, no terminal.
+   If your database is on another server or has no password, it also asks for a code
+   from `202-set-up-code.php`, a small file it makes beside `202-config-sample.php`,
+   to check that the server is yours.
 
 > Maintainers build this zip with `build/scripts/package-release.sh` (see
 > [Building a release](#building-a-release)).
@@ -199,7 +202,7 @@ Because anyone can deploy this compose file as-is, it ships with no known creden
 - MySQL and memcached are not published on any host port — they are reachable only from the other containers.
 - phpMyAdmin does not start by default. It requires the `debug` profile and binds to `127.0.0.1` only, so it is never reachable from another machine.
 - The web container denies all dotfile requests (keeping `/.well-known/` for ACME), so `.env` and `.git` in the bind-mounted document root are not servable over port 8000.
-- The application itself is published on port 8000 with **no account until you finish the install wizard** — anyone who can reach the port before you do can claim the install. Complete the wizard immediately after `docker compose up`, especially on a machine with a public address.
+- The application itself is published on port 8000 with **no account until you open the link in the web container's log** and finish the install. Nobody without that link, or the database password, can create the account.
 
 This stack is a development configuration (PHP `display_errors` is on). For production click servers, use the Manual Installation below with the tuned Nginx or Apache configs.
 

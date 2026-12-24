@@ -83,9 +83,22 @@ send everyone else to `202-config/claim.php`. That page also takes the
 database password from `202-config.php`, which only someone who can read the
 server's files has.
 
-One case is as it was before: a copy uploaded with **no** `202-config.php` opens
-the setup wizard for its first visitor, who can point it at a database of their
-own. Run the wizard as soon as you upload, or install from the terminal.
+A copy uploaded with **no** `202-config.php` opens the setup wizard, and the
+database settings typed there decide who owns the install:
+
+- **The database is on this server and has a password** (the usual case on
+  shared hosting): typing the right one is the proof, and nothing more is asked.
+  A wrong one is answered after a second, one at a time.
+- **The database is on another server, or takes no password:** the wizard asks
+  for a set-up code before it connects to anything. The code is in
+  `202-set-up-code.php`, which the wizard makes beside `202-config-sample.php`;
+  read it with your host's file manager or over FTP. The file shows nothing in a
+  browser and is deleted once `202-config.php` is written.
+
+"This server" is `localhost`, a `127.…` address or `::1`; any other name is asked
+for the code. On shared hosting the other customers of the same server have
+databases on it too, and one of them could finish a set-up you left open, so run
+the wizard as soon as you upload.
 
 ## 4. Check it
 
