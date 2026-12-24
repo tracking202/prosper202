@@ -92,6 +92,7 @@ final class ClickIdOrderIsDecidedTest extends TestCase
         'api/v3/Controllers/ClicksController.php::bounded' => [1, 'The highest id a preview listed. A click that came'
             . ' since with a lower one is let in here and changes selection_hash, which delete() compares: nothing is'
             . ' deleted, and the preview is asked for again.'],
+        '202-config/Conversion/Ledger/MysqlConversionLedger.php::lockStoredVisits' => [1, self::SET],
         '202-config/Update/SubidBatch.php::resetClicks' => [2, self::SET . ' The earliest is read from click_time.'],
 
         // A stretch of the index, not of time.
@@ -102,6 +103,10 @@ final class ClickIdOrderIsDecidedTest extends TestCase
 
         // The id as a number.
         '202-config/Click/ClickId.php::isEdge' => [1, 'Which allocator an id came from, the one thing its size says.'],
+        '202-config/Edge/EdgeLedger.php::count' => [1, 'The highest id stored from each of the edge\'s own two ranges, kept'
+            . ' apart: which ids were used, for the edge\'s allocators, never which click is the latest.'],
+        '202-config/Click/ClicksRecorded.php::total' => [1, 'The last id the install\'s own counter gave out, which is how'
+            . ' many it did; an edge\'s clicks are counted beside it.'],
         '202-config/Click/PublicClickId.php::assertClickId' => [1, 'The largest id a public id has digits for.'],
 
         // A deletion an earlier version scheduled by id (ClickRetention's docblock). Nothing schedules one now.

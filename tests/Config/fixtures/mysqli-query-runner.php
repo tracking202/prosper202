@@ -28,6 +28,8 @@ foreach (['_mysqli_query', 'p202Mysqli', 'p202LogFailedQuery'] as $function) {
     eval(lift_function($functions, $function));
 }
 require_once __DIR__ . '/../../../202-config/mysql-error-args.php';
+// No autoloader here: what _mysqli_query() asks before it runs a statement.
+require_once __DIR__ . '/../../../202-config/Edge/ConfigChanges.php';
 
 mysqli_report(MYSQLI_REPORT_STRICT);
 $db = new mysqli(

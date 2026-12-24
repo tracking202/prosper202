@@ -585,6 +585,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"instance url", "api url", "install address", "server address", "connect the cli to an install"}},
 	{Run: "p202 system info", Pages: []string{"Settings"},
 		Phrases: []string{"install settings", "versions", "database size", "geoip database age", "geolite build date"}},
+	{Run: "p202 system partitions",
+		Phrases: []string{"table partitions", "tables not partitioned", "partition the click tables", "mysql 8 partitioning"}},
 	{Run: "p202 system integrations", Pages: []string{"3rd Party API Integrations"},
 		Phrases: append([]string{"instant notification url"}, integrationURLPhrases...)},
 	{Run: "p202 system integrations record-held",
@@ -630,6 +632,11 @@ var searchTasks = []searchTask{
 		Phrases: []string{"missing traffic source", "traffic source taken by another user", "traffic source in the wrong account", "move a traffic source back"}},
 	{Run: "p202 system traffic-source-owners split",
 		Phrases: []string{"traffic source shared by two users", "give each user their own traffic source", "split a shared traffic source"}},
+
+	{Run: "p202 system edge key create",
+		Phrases: []string{"connect an edge"}},
+	{Run: "p202 system edge key revoke",
+		Phrases: []string{"replace a leaked edge key"}},
 
 	// Pages and tasks with no command.
 	// The menu shows "Watch" and "& Discounts" only on wide screens

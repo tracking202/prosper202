@@ -801,7 +801,7 @@ if ($logDestination !== null) {
                     </select>
                 </div>
                 <?php } ?>
-                <div class="form-text mb-3">Prosper202 does not record a visitor's consent: state what your consent banner collected, or leave it unstated. <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?></div>
+                <div class="form-text mb-3">State what your consent banner collected from visitors outside Europe, or leave it unstated. <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?></div>
                 <div class="p202-form-actions">
                     <button type="submit" class="btn btn-primary">Add destination</button>
                 </div>

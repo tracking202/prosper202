@@ -25,7 +25,7 @@ final class RequestLog
     private const ID = '/\A[A-Za-z0-9][A-Za-z0-9._-]{7,63}\z/';
 
     /** First path segments that are routes without a scope area of their own. */
-    private const OTHER_ROUTES = ['audit', 'capabilities', 'changes', 'connect', 'me', 'offline-conversions', 'versions'];
+    private const OTHER_ROUTES = ['audit', 'capabilities', 'changes', 'connect', 'edge', 'me', 'offline-conversions', 'versions'];
 
     private string $route = '-';
 

@@ -8,8 +8,11 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\RequestFlag;
 use Prosper202\Click\ReClickBackfill;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\TablePartitions;
 use Prosper202\Notifications\OutboxBacklog;
 
 class SystemController
@@ -124,6 +127,29 @@ class SystemController
                 'database_size_mb'    => round((int)$sizeRow['size'] / 1048576, 2),
             ],
         ];
+    }
+
+    /**
+     * The tables a new install partitions that are in one piece here, and,
+     * with sql=1, the SQL that partitions them (null when there is nothing to
+     * do). It is for the operator to run: no route does.
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: array<string, mixed>}
+     */
+    public function partitions(array $params): array
+    {
+        $withSql = RequestFlag::param($params, 'sql', false);
+        try {
+            $read = TablePartitions::read($this->db);
+        } catch (QueryException | \mysqli_sql_exception $e) {
+            throw new DatabaseException('Partitions query failed: ' . $e->getMessage(), $e);
+        }
+
+        return ['data' => $read + [
+            'notice' => TablePartitions::notice($read),
+            'sql' => $withSql ? TablePartitions::sql($read, time()) : null,
+        ]];
     }
 
     public function cronStatus(): array

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Destinations;
 
+use Prosper202\Consent\RecordedYes;
+
 /**
  * What a destination may say about one conversion, read at send time. The
  * identifiers are digests (PiiHash), present only when the destination
@@ -34,6 +36,8 @@ final class ConversionFacts
      * @param string|null $obref the ChatGPT Ads pixel's browser reference the click's landing page posted
      *        (OpenAiBrowserRef): read only for a ChatGPT Ads destination that sends user data, under a campaign
      *        that captures identity; null otherwise or when the click has none
+     * @param array<string, string>|null $recordedConsent the consent signals of the visitor's own recorded yes
+     *        (RecordedYes::signals()), set for a visitor who may be in Europe; null when the destination's stand
      */
     public function __construct(
         public readonly ?int $convId,
@@ -57,7 +61,21 @@ final class ConversionFacts
         public readonly ?string $obref = null,
         public readonly bool $ipIsNetworkOnly = false,
         public readonly ?\Closure $beforeTransport = null,
+        public readonly ?array $recordedConsent = null,
     ) {
+    }
+
+    /**
+     * Google's consent signals as they are sent, GRANTED or DENIED: those of
+     * the visitor's recorded yes when they may be in Europe, else what the
+     * destination states. A signal neither names is not in it.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, string>
+     */
+    public function consentSignals(array $settings): array
+    {
+        return RecordedYes::sent($this->recordedConsent, $settings);
     }
 
     /** A made-up conversion for a test fire: no visitor's data. */

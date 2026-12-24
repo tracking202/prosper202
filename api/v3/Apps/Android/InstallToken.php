@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Api\V3\Apps\Android;
 
+use Prosper202\Click\ClickId;
+
 /**
  * `[[p202_install_token]]`: the click id in the Play store link, signed
  * (plan §5.1).
@@ -110,6 +112,20 @@ final class InstallToken
         $given = substr($token, strpos($token, '.') + 1);
 
         return hash_equals(self::mac($clickId, $key), $given) ? $clickId : null;
+    }
+
+    /**
+     * verify() under the install's key or, for a click id an edge gives out,
+     * the edge's.
+     */
+    public static function verifyEither(string $token, string $key, ?string $edgeKey): ?int
+    {
+        $clickId = self::verify($token, $key);
+        if ($clickId !== null || $edgeKey === null || !ClickId::isEdge(self::clickIdOf($token) ?? 0)) {
+            return $clickId;
+        }
+
+        return self::verify($token, $edgeKey);
     }
 
     private static function mac(int $clickId, string $key): string

@@ -24,6 +24,7 @@ import (
 // /system/retention/delete-before):
 //
 //	p202 system info                       versions, PHP limits, clicks, database size, cron, DataEngine
+//	p202 system partitions                 the tables in one piece, and the SQL (system_partitions.go)
 //	p202 system login-log                  the sign-in attempts the page lists
 //	p202 system retention show|set|delete-before
 //	p202 system isp-lookup show|enable|disable
@@ -104,7 +105,7 @@ func systemMalformed(what string, err error) error {
 
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
-	Short: "What Account › Settings shows: versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
+	Short: "Versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
 	Long: "The Prosper202 code and database versions (database_upgrade_needed for version changes or receipt repair), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
@@ -115,6 +116,8 @@ var systemInfoCmd = &cobra.Command{
 		"install's MaxMind account: whether the account ID and licence key are stored (never their\n" +
 		"values), how the last run ended (last_outcome, last_error) and when the next is due. The\n" +
 		"refresh is set up and run under Account › Settings › GeoIP database.\n\n" +
+		"table_partitions says whether the tables a new install partitions are partitioned here;\n" +
+		"`p202 system partitions` prints the SQL for those that are not.\n\n" +
 		systemSettingsNeeds + ", and system:read.",
 	Example: "  p202 system info\n  p202 system info --json",
 	Args:    cobra.NoArgs,
@@ -154,7 +157,7 @@ var systemReleaseNotesCmd = &cobra.Command{
 
 var systemLoginLogCmd = &cobra.Command{
 	Use:   "login-log",
-	Short: "Sign-in attempts to this install, newest first: who, when, from which IP, and how each ended",
+	Short: "Sign-in attempts, newest first: who, when, from which IP, and how each ended",
 	Long: "The attempts Account › Settings lists (its last 50 by default; --limit up to 500). Each row\n" +
 		"is the user name typed, the time (login_time, unix seconds), the IP address and how it ended\n" +
 		"(status): passed, failed, or not_completed — the password was right but a database failure\n" +
@@ -203,7 +206,7 @@ func loginLogStatusError(err error, params map[string]string) error {
 
 var systemMetricsCmd = &cobra.Command{
 	Use:   "metrics",
-	Short: "Server metrics: sync counters, the sync job queue (queued, running, lag), recent spans and active alerts",
+	Short: "Sync counters, the sync job queue (queued, running, lag), recent spans and active alerts",
 	Long: "GET /system/metrics. alerts.active lists a failure spike or a queue lag past its threshold\n" +
 		"(P202_ALERT_FAILURE_SPIKE, P202_ALERT_QUEUE_LAG_SECONDS on the server).\n\n" +
 		"Needs an Admin or Super user key with system:read.",

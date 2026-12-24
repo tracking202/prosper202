@@ -209,11 +209,6 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             'The wrapper itself: it logs a failure (p202LogFailedQuery()) and answers the false to its caller,'
             . ' whose test this check holds.',
         ],
-        '202-config/Setup/PreflightProbe.php::partitions' => [
-            1,
-            'null is "the server did not say", which the report shows as a check that did not run, never as a pass;'
-            . ' the check is a recommendation and nothing is written.',
-        ],
         '202-config/sessions.php::write' => [
             1,
             'False is PHP\'s save-handler answer for a failed write: PHP warns and the stored session stays as it'

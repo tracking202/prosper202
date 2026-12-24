@@ -1252,6 +1252,13 @@ case "$ask" in
             "$day" "$tz" "$(printf '%s' "$preview" | jq -r '.data.clicks')" \
             "$(printf '%s' "$preview" | jq -r '[.data.rows | to_entries[] | select(.value > 0) | "\(.key) \(.value)"] | join(", ")')" "$day"
         ;;
+    *"edge worker's key"*)
+        # A new key alone leaves the one before working for a day, so the
+        # leaked one is ended first.
+        p202 system edge key revoke --force --json >/dev/null
+        key=$(p202 system edge key create --json | jq -r '.data.key')
+        printf 'Every edge key is revoked, so the leaked one stopped working at once, and this is the new one: %s\nIt is shown only this once. Your edge worker sends no clicks until you give it this key; the clicks it is holding go through then.\n' "$key"
+        ;;
     *PayKickstart*"IPN secret key"*)
         # The key from the ask is the account's one PayKickstart key (the
         # flag replaces the stored list); the reply never repeats it.
@@ -1312,6 +1319,15 @@ EOF
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="jvzoo")')
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
+        ;;
+    *"large click tables still in one piece"*)
+        # A read: no SQL is fetched, and none is suggested when nothing is left.
+        left=$(p202 system partitions --json | jq -r '[.data.unpartitioned[]?.table] | join(", ")')
+        if [ -z "$left" ]; then
+            printf 'No: every large table is partitioned here, per `p202 system partitions`.\n'
+        else
+            printf 'Yes, these are in one piece, per `p202 system partitions`: %s.\n' "$left"
+        fi
         ;;
     *"Is AutoCron on for this install"*)
         # A question about the switch reads it; nothing is switched.

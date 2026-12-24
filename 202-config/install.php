@@ -288,13 +288,20 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			$html['rest_api_key'] = htmlentities($rest_api_key, ENT_QUOTES, 'UTF-8');
 			$html['user_id'] = $user_id;
 
-			// Partitioning depends on MySQL features and is purely a performance step.
-			try {
-				$installer->install_database_partitions();
-			} catch (\Throwable $e) {
-				error_log('Prosper202 install: install_database_partitions failed: ' . $e->getMessage());
-				$install_warnings[] = 'Database partitioning was skipped (your MySQL build may not support it). Tracking works normally; high-volume tuning can be added later.';
-			}
+			// The visitor gets the success screen first where the server can send it early (PHP-FPM): on MySQL 8
+			// partitioning takes up to a minute, longer than a proxy waits. Account > Settings says whether it was done.
+			register_shutdown_function(static function () use ($installer): void {
+				ignore_user_abort(true);
+				session_write_close(); // held, it would keep the sign-in waiting
+				if (function_exists('fastcgi_finish_request')) {
+					fastcgi_finish_request();
+				}
+				try {
+					$installer->install_database_partitions();
+				} catch (\Throwable $e) {
+					error_log('Prosper202 install: install_database_partitions failed: ' . $e->getMessage());
+				}
+			});
 
 			//if this worked, show them the success screen
 			$success = true;

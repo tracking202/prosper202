@@ -231,38 +231,20 @@ function p202TrackingDomainUserId(?int $userId, array $session): int
  */
 function p202StoredTrackingDomain(?int $userId = null): string
 {
-    $lookup_user_id = (string) p202TrackingDomainUserId($userId, $_SESSION ?? []);
-
-    $database = DB::getInstance();
-    $db = $database->getConnection();
-    $failed = 'Unable to read the tracking domain of account ' . $lookup_user_id;
-    $tracking_domain_sql = "
-		SELECT
-			`user_tracking_domain`
-		FROM
-			`202_users_pref`
-		WHERE
-			`user_id`='" . $db->real_escape_string($lookup_user_id) . "'
-	";
+    $lookup_user_id = p202TrackingDomainUserId($userId, $_SESSION ?? []);
     try {
-        $tracking_domain_result = _mysqli_query($tracking_domain_sql);
-    } catch (\mysqli_sql_exception $e) {
-        // Strict reporting throws MySQL's sentence; name whose read it was.
-        throw new \RuntimeException($failed . ': ' . $e->getMessage(), 0, $e);
-    }
-    if (!$tracking_domain_result instanceof \mysqli_result) {
-        try {
-            $error = (string) $db->error;
-        } catch (\Error) {
-            $error = '';
-        }
-        throw new \RuntimeException($failed . ($error !== '' ? ': ' . $error : ''));
-    }
-    try {
-        // A failed fetch throws too: false read as "no preferences row".
-        $row = p202FetchRow($tracking_domain_result, $tracking_domain_sql);
+        $row = p202PreparedRow(
+            p202Mysqli(),
+            'SELECT `user_tracking_domain` FROM `202_users_pref` WHERE `user_id` = ?',
+            [$lookup_user_id],
+            0
+        );
     } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-        throw new \RuntimeException($failed . ': ' . $e->getMessage(), 0, $e);
+        throw new \RuntimeException(
+            'Unable to read the tracking domain of account ' . $lookup_user_id . ': ' . $e->getMessage(),
+            0,
+            $e
+        );
     }
 
     return is_string($row['user_tracking_domain'] ?? null) ? $row['user_tracking_domain'] : '';
@@ -376,6 +358,7 @@ function _mysqli_query(mixed $db_or_sql, ?string $sql = null): \mysqli_result|bo
         $connection = p202Mysqli();
     }
 
+    \Prosper202\Edge\ConfigChanges::beforeQuery($connection, $sql);
     $result = $connection->query($sql);
     if ($result === false) {
         p202LogFailedQuery($connection, $sql, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0] ?? []);
@@ -455,8 +438,7 @@ function foreach_memcache_mysql_fetch_assoc(mixed ...$args): array
             }
             return $rows;
         },
-        static fn (mixed $kept): bool => is_array($kept) && array_is_list($kept)
-            && array_filter($kept, static fn (mixed $row): bool => !p202IsRow($row)) === [],
+        p202IsRowList(...),
     );
 }
 
@@ -500,10 +482,104 @@ function p202CachedReadArgs(array $args, int $defaultMinutes): array
 }
 
 /**
- * Read through memcache: a kept answer when there is one and caching is on,
- * else the statement's, kept for $minutes. A kept value that does not
- * unserialize to an answer of the right shape ($isAnswer) is a miss: the one
- * key is shared by the single-row and the every-row read of a statement.
+ * The one row a prepared statement selects, by the ids its placeholders
+ * take: null when there is none. Cached as memcache_mysql_fetch_assoc()
+ * caches, under the statement, a NUL (which no statement holds) and its
+ * ids; $minutes 0 is not cached. A failed read is logged and throws, and
+ * every value is text or null, as the unprepared read answers it.
+ *
+ * @param list<int> $ids
+ * @return array<string, string|null>|null
+ */
+function p202PreparedRow(\mysqli $db, string $sql, array $ids, ?int $minutes = null): ?array
+{
+    $minutes ??= p202CachedReadMinutes(false);
+
+    return p202ThroughCache(
+        $sql . "\0" . implode(',', $ids),
+        $minutes > 0,
+        $minutes,
+        static fn (): ?array => p202PreparedRead($db, $sql, $ids)[0] ?? null,
+        static fn (mixed $kept): bool => $kept === null || p202IsRow($kept),
+    );
+}
+
+/**
+ * Every row a prepared statement selects, as p202PreparedRow() answers one.
+ *
+ * @param list<int> $ids
+ * @return list<array<string, string|null>>
+ */
+function p202PreparedRows(\mysqli $db, string $sql, array $ids, ?int $minutes = null): array
+{
+    $minutes ??= p202CachedReadMinutes(true);
+
+    return p202ThroughCache(
+        $sql . "\0" . implode(',', $ids),
+        $minutes > 0,
+        $minutes,
+        static fn (): array => p202PreparedRead($db, $sql, $ids),
+        p202IsRowList(...),
+    );
+}
+
+/**
+ * @param list<int> $ids
+ * @return list<array<string, string|null>>
+ */
+function p202PreparedRead(\mysqli $db, string $sql, array $ids): array
+{
+    $connection = new \Prosper202\Database\Connection($db);
+    try {
+        $stmt = $connection->prepareRead($sql);
+        $connection->bind($stmt, str_repeat('i', count($ids)), $ids);
+        $rows = $connection->fetchAll($stmt);
+    } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+        $errno = preg_match('/ \[errno (\d+)\]\z/', $e->getMessage(), $m) === 1 ? (int) $m[1] : 0;
+        $message = p202FailedQueryMessage($errno, $e->getMessage());
+        error_log('MySQL query failed at ' . p202UncaughtAt($e) . ': ' . $message . ' | ' . p202RedactedStatement($sql));
+        throw new \Prosper202\Database\Exceptions\QueryException($message, 0, $e);
+    }
+
+    return array_map(\Prosper202\Click\ClickPathReads::text(...), $rows);
+}
+
+/**
+ * p202CachedRead()'s cache: the answer kept for $subject when there is one
+ * and caching is on, else $read's, kept for $minutes. A kept value that does
+ * not unserialize to an answer of the right shape ($isAnswer) is a miss: the
+ * one key is shared by the single-row and the every-row read of a statement.
+ *
+ * @template T of array<string, mixed>|list<array<string, mixed>>|null
+ * @param callable(): T $read
+ * @param callable(mixed): bool $isAnswer
+ * @return T
+ */
+function p202ThroughCache(string $subject, bool $allowCaching, int $minutes, callable $read, callable $isAnswer): mixed
+{
+    global $memcacheWorking, $memcache;
+
+    // Before the cache is ruled out: without memcache the first key of a request
+    // draws random bytes (InstallIdCache), which tests/live/hot-path replays.
+    $key = md5($subject . systemHash());
+    if ($memcacheWorking != true || !$allowCaching || !is_object($memcache)) {
+        return $read();
+    }
+    $kept = $memcache->get($key);
+    if (is_string($kept)) {
+        $answer = @unserialize($kept, ['allowed_classes' => false]);
+        if (($answer !== false || $kept === serialize(false)) && $isAnswer($answer)) {
+            return $answer;
+        }
+    }
+    $answer = $read();
+    setCache($key, serialize($answer), 60 * $minutes);
+
+    return $answer;
+}
+
+/**
+ * An unprepared statement's answer, through the cache (p202ThroughCache()).
  *
  * @template T of array<string, mixed>|list<array<string, mixed>>|null
  * @param callable(\mysqli_result): T $read
@@ -518,34 +594,25 @@ function p202CachedRead(
     callable $read,
     callable $isAnswer,
 ): mixed {
-    global $memcacheWorking, $memcache;
-
-    $useCache = $memcacheWorking == true && $allowCaching && is_object($memcache);
-    $key = md5($sql . systemHash());
-    if ($useCache) {
-        $kept = $memcache->get($key);
-        if (is_string($kept)) {
-            $answer = @unserialize($kept, ['allowed_classes' => false]);
-            if (($answer !== false || $kept === serialize(false)) && $isAnswer($answer)) {
-                return $answer;
-            }
+    return p202ThroughCache($sql, $allowCaching, $minutes, static function () use ($connection, $sql, $read): mixed {
+        $result = $connection->query($sql);
+        if (!$result instanceof \mysqli_result) {
+            // The caller of the cached read: this closure, the cache and this function are the frames before it.
+            p202LogFailedQuery($connection, $sql, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4)[3] ?? []);
+            throw new \Prosper202\Database\Exceptions\QueryException(
+                'MySQL query failed: ' . p202FailedQueryMessage($connection->errno, $connection->error)
+                    . ' [errno ' . $connection->errno . ']'
+            );
         }
-    }
 
-    $result = $connection->query($sql);
-    if (!$result instanceof \mysqli_result) {
-        p202LogFailedQuery($connection, $sql, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1] ?? []);
-        throw new \Prosper202\Database\Exceptions\QueryException(
-            'MySQL query failed: ' . p202FailedQueryMessage($connection->errno, $connection->error)
-                . ' [errno ' . $connection->errno . ']'
-        );
-    }
-    $answer = $read($result);
-    if ($useCache) {
-        setCache($key, serialize($answer), 60 * $minutes);
-    }
+        return $read($result);
+    }, $isAnswer);
+}
 
-    return $answer;
+function p202IsRowList(mixed $rows): bool
+{
+    return is_array($rows) && array_is_list($rows)
+        && array_filter($rows, static fn (mixed $row): bool => !p202IsRow($row)) === [];
 }
 
 /** A row as mysqli fetches one: column names to text, numbers or nulls. */
@@ -601,6 +668,20 @@ function p202UncaughtAt(\Throwable $e): string
     }
 
     return basename($file) . ':' . $line;
+}
+
+/**
+ * The statement that sets the SQL mode clicks are written under, whichever
+ * door they come in by (connect2.php, and an edge's batches): a value one
+ * mode cuts and the other refuses would be two answers for a click. Strict
+ * when P202_SQL_STRICT is defined and truthy in config; permissive by
+ * default, for existing installs.
+ */
+function p202ClickSqlMode(): string
+{
+    return defined('P202_SQL_STRICT') && P202_SQL_STRICT
+        ? "SET session sql_mode= 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'"
+        : "SET session sql_mode= ''";
 }
 
 /**

@@ -1673,6 +1673,32 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
     }
 
+    /** An edge's batch: what is written once its clicks are committed. */
+    public function testABatchsLateRowsFollowTheLifetimeOfEachClick(): void
+    {
+        $click = static fn (int $id): ClickRecord => new ClickRecord(
+            clickId: $id,
+            userId: 1,
+            clickTime: self::T,
+            affCampaignId: 7,
+            clickIdPublic: (string) $id,
+            publisherUserId: 7,
+            recordsCampaignRows: true,
+            identity: ClickIdentity::fromRequest([], ['p202vid' => str_repeat('a', 32)], true),
+            requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_DIRECT_LINK, true)
+        );
+        $clicks = [$click(101), $click(100)];
+        $conn = new Connection(self::$db);
+        $repo = new MysqlClickRepository($conn);
+        $conn->transaction(static fn () => $repo->recordClicksInTransaction($clicks));
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        $repo->finishClicks($clicks);
+        foreach (['202_clicks_publisher', '202_click_request_flags', '202_clicks_visitor', '202_identity_observations'] as $table) {
+            self::assertSame(0, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 100"), $table);
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 101"), $table);
+        }
+    }
+
     private function connectRequestDb(\mysqli $db): void
     {
         $db->real_connect(

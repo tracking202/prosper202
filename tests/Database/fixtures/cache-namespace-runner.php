@@ -41,7 +41,7 @@ $_SERVER['HTTP_HOST'] = 'track.example';
 $namespace = systemHash();
 $lookupNamespace = \Prosper202\Repository\LookupRepositoryFactory::cacheNamespace();
 // What a click reads, keyed as its readers key it: a lookup id
-// (MemcacheIdCache), a tracker row by its SQL (p202CachedRead()), and
+// (MemcacheIdCache), a tracker row by its SQL (p202ThroughCache()), and
 // dl.php's outage URL.
 $read = [];
 foreach ([

@@ -325,6 +325,15 @@ final class TableRegistry
     public const string AGENT_GUARD = '202_agent_guard';
     public const string AGENT_GUARD_LOG = '202_agent_guard_log';
 
+    // An edge in front of the install (Prosper202\Edge)
+    public const string EDGE_KEYS = '202_edge_keys';
+    public const string EDGE_CLICKS = '202_edge_clicks';
+    public const string EDGE_STATE = '202_edge_state';
+    public const string EDGE_REFUSALS = '202_edge_refusals';
+    public const string EDGE_DELIVERIES = '202_edge_deliveries';
+    public const string EDGE_CONFIG = '202_edge_config';
+    public const string EDGE_CONFIG_CHANGES = '202_edge_config_changes';
+
     /**
      * Get all table names as an array.
      *

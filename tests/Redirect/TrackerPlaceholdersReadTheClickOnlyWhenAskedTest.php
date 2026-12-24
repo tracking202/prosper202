@@ -21,7 +21,7 @@ final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase
     private static function placeholders(string $url, string $clickId, string $answer = 'row'): array
     {
         $answer = self::runner($url, $clickId, $answer, '6');
-        unset($answer['read']);
+        unset($answer['read'], $answer['ids']);
 
         return $answer;
     }
@@ -48,8 +48,8 @@ final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase
     {
         $answer = self::runner('https://offer.example/go?cpc=[[cpc]]', '4215', 'row', '9');
 
-        self::assertStringContainsString("2c.click_id='4215'", (string) $answer['read']);
-        self::assertStringContainsString("AND 2c.user_id='9'", (string) $answer['read']);
+        self::assertMatchesRegularExpression('/2c\.click_id = \?\s+AND 2c\.user_id = \?/', (string) $answer['read']);
+        self::assertSame([4215, 4215, 9], $answer['ids']);
     }
 
     public function testAUrlAskingOnlyForWhatTheRequestHoldsReadsNothing(): void

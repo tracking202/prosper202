@@ -699,11 +699,8 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             'orderId' => $facts->transactionId,
         ];
         $consent = [];
-        foreach (['ad_user_data' => 'adUserData', 'ad_personalization' => 'adPersonalization'] as $signal => $field) {
-            $stated = $settings['consent'][$signal] ?? null;
-            if (is_string($stated)) {
-                $consent[$field] = strtoupper($stated);
-            }
+        foreach ($facts->consentSignals($settings) as $signal => $value) {
+            $consent[$signal === 'ad_user_data' ? 'adUserData' : 'adPersonalization'] = $value;
         }
         if ($consent !== []) {
             $conversion['consent'] = $consent;

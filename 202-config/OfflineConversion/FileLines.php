@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\OfflineConversion;
 
+use Prosper202\Consent\RecordedYes;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 
@@ -21,12 +22,14 @@ final class FileLines
 
     /**
      * @param resource|null $handle null writes nothing and only counts
+     * @param \Closure(string): bool $mayBeEuropean whether an address may be a European visitor's
      */
     public function __construct(
         private ExportOptions $options,
         private string $zone,
         private string $currency,
-        private $handle
+        private $handle,
+        private \Closure $mayBeEuropean
     ) {
         $this->leftOut = array_fill_keys(LeftOut::values(), 0);
         $this->seconds = new ClickSeconds();
@@ -52,6 +55,12 @@ final class FileLines
         }
         $this->conversions++;
         $reason = OfflineExport::reasonFor($row, $this->options, $name);
+        $consent = [$this->options->adUserData, $this->options->adPersonalization];
+        // Asked last: only a conversion that would be a line has its address placed.
+        if ($reason === null && $format->takesConsent()) {
+            $consent = $this->consent($row);
+            $reason = $consent === null ? LeftOut::NO_RECORDED_YES : null;
+        }
         $limit = $format->rowLimit();
         if ($reason === null && $limit !== null && $this->rows >= $limit) {
             $reason = LeftOut::OVER_ROW_LIMIT;
@@ -60,7 +69,7 @@ final class FileLines
             $this->leftOut[$reason->value]++;
             return;
         }
-        if ($this->handle !== null && $name !== null) {
+        if ($this->handle !== null && $name !== null && $consent !== null) {
             OfflineExport::put($this->handle, $format->cells(
                 OfflineExport::ids($row, $format),
                 $name,
@@ -68,11 +77,33 @@ final class FileLines
                 $format->value(Amount::toUnits(StoredRow::text($row, 'counted_amount'))),
                 RowCurrency::read(StoredRow::text($row, 'currency')),
                 $convId,
-                $this->options->adUserData,
-                $this->options->adPersonalization
+                $consent[0],
+                $consent[1]
             ));
         }
         $this->rows++;
+    }
+
+    /**
+     * A Google line's two consent columns: what the account states, or, for
+     * a visitor who may be in Europe, their recorded yes. Null when they
+     * have none, and the conversion is left out.
+     *
+     * @param array<string, mixed> $row
+     * @return array{0: Consent|null, 1: Consent|null}|null
+     */
+    private function consent(array $row): ?array
+    {
+        [$userData, $personalization] = [$this->options->adUserData, $this->options->adPersonalization];
+        if (!($this->mayBeEuropean)(StoredRow::nullableText($row, 'ip_address') ?? '')) {
+            return [$userData, $personalization];
+        }
+        $signals = RecordedYes::signals(['ad_user_data' => $userData?->value, 'ad_personalization' => $personalization?->value]);
+        if ($signals === null || !RecordedYes::isYes(StoredRow::nullableInt($row, 'recorded_yes'))) {
+            return null;
+        }
+
+        return [Consent::from($signals['ad_user_data']), Consent::tryFrom($signals['ad_personalization'] ?? '')];
     }
 
     public function summary(): ExportSummary

@@ -283,6 +283,21 @@ final class ClickDefaultsServedIntegrationTest extends TestCase
         self::assertSame([['Cj0-rtr-test']], $rows, 'one row, the first visit\'s');
     }
 
+    /** An account with no preferences row: its keyword setting is null, which is no reason to answer 500. */
+    public function testARotatorOfAnAccountWithNoPreferencesRowSendsTheVisitorOn(): void
+    {
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::OWNER);
+        try {
+            $before = self::clicks();
+            [$status, $headers] = self::get('/tracking202/redirect/rtr.php?t202id=' . (3932 + 100000));
+            self::assertSame(302, $status, $headers . $this->serverLog());
+            self::assertMatchesRegularExpression('~^Location: https://own\.example/lp\r?$~mi', $headers);
+            self::assertSame($before + 1, self::clicks(), 'the click is recorded');
+        } finally {
+            self::q('INSERT INTO 202_users_pref SET user_id = ' . self::OWNER . ", user_pref_privacy = 'disabled'");
+        }
+    }
+
     /** dl.php: the visit's URLs are stored, and capture follows the tracker's campaign. */
     public function testADirectLinkStoresTheVisitsUrlsAndCapturesForItsOwnCampaign(): void
     {
