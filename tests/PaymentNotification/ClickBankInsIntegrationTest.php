@@ -622,7 +622,8 @@ final class ClickBankInsIntegrationTest extends TestCase
         [$handle, $file] = \Prosper202\OfflineConversion\OfflineFile::write(
             $conn,
             self::EUROS,
-            new \Prosper202\OfflineConversion\ExportOptions(\Prosper202\OfflineConversion\Format::GOOGLE, 30, $later)
+            new \Prosper202\OfflineConversion\ExportOptions(\Prosper202\OfflineConversion\Format::GOOGLE, 30, $later),
+            static fn (string $ip): bool => false
         );
         rewind($handle);
         $lines = explode("\r\n", trim((string) stream_get_contents($handle)));

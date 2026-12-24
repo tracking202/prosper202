@@ -62,7 +62,7 @@ final class RedirectPathTest extends TestCase
         'foreign 202-config/Click/ClickBotDetector.php::deviceFamily' => 1,
         'foreign 202-config/connect2.php::getGeoData' => 1,
         'foreign 202-config/connect2.php::getIspData' => 1,
-        'foreign 202-config/Http/EuropeanVisitor.php::mayBe' => 1,
+        'foreign 202-config/Http/EuropeanVisitor.php::forMany' => 1,
         // Lookups by a column no index serves: the whole table, when memcache does not have the answer.
         'unbounded 202-config/Rotator/RuleOrder.php::activeRules' => 1,
         'unbounded tracking202/redirect/offrtr.php::{main}' => 3,
@@ -131,6 +131,7 @@ final class RedirectPathTest extends TestCase
             . ' operator\'s 202-config.php.'],
         'calls a value 202-config/Database/InstallIdCache.php::resolve' => [3, self::OWN],
         'calls a value 202-config/Http/EgressProxy.php::configured' => [1, self::OWN],
+        'calls a value 202-config/Http/EuropeanVisitor.php::mayBe' => [1, self::OWN],
         'calls a value 202-config/Http/FixedHostRoute.php::target' => [1, self::OWN],
         'calls a value 202-config/Http/PrivacyMode.php::tracksInFull' => [1, self::OWN],
         'calls a value 202-config/Identity/ClickIdentity.php::writeOwnedClickAgain' => [1, self::OWN],

@@ -17,6 +17,7 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\DataEngine\IpAddressSql;
+use Prosper202\Consent\RecordedYes;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
@@ -49,9 +50,12 @@ use Prosper202\Report\AccountZone;
  * (not named: MatchMethod::namesTheClick()) is withheld; so is one on a bot's
  * click that nothing confirmed (BotHold); so is every visitor under
  * privacy 'all', and a visitor who may be in the EEA or UK (EuropeanVisitor)
- * unless the setting is 'disabled' and the destination states both consent
- * signals granted. Withheld rows are never retried by the worker; the
- * operator can send one again (resend()), and it is checked again.
+ * unless the setting is 'disabled' and their own yes is recorded for the
+ * click (RecordedYes); what the destination states about consent stands only
+ * for visitors placed outside Europe. Withheld rows are not retried by the
+ * worker; the operator can send one again (resend()), and it is checked
+ * again. A yes that arrives after its click's rows were withheld for want of
+ * one puts them back in the queue (releaseHeldForYes()).
  *
  * A send that says to wait (SendResult::$waitUntil: a click too recent for
  * the platform, a destination not yet authorised) is not a try: the row
@@ -84,6 +88,8 @@ final class DestinationQueue
 
     /** Why a conversion with no currency recorded is held back; releaseHeldForCurrency() finds its rows by it. */
     public const NO_CURRENCY = 'withheld: nothing recorded which currency this conversion\'s amount is in';
+    /** Why a possibly-European visitor's conversion is held back; releaseHeldForYes() finds its rows by it. */
+    public const NO_RECORDED_YES = 'withheld: the visitor may be in the EEA or UK, and no yes of theirs to consent is recorded for this click';
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
     private const PRIVACY_ALL = 'withheld: your privacy setting holds back every visitor';
@@ -328,6 +334,31 @@ final class DestinationQueue
     }
 
     /**
+     * Queue again the conversions, and refunds of them, of click $clickId
+     * held back because no yes was recorded for it, once one is
+     * (ConsentIntake): each is sent at the worker's next run under every
+     * rule a new one is. Returns how many.
+     */
+    public function releaseHeldForYes(int $userId, int $clickId, int $now): int
+    {
+        // Read by the deliveries' unique key, then written by id: an UPDATE over the join would lock the ledger's rows (CLAUDE.md #36).
+        $stmt = $this->conn->prepareWrite("SELECT q.delivery_id FROM 202_conversion_logs cl
+            JOIN 202_destinations d ON d.user_id = cl.user_id AND d.deleted_at IS NULL
+            JOIN 202_destination_deliveries q ON q.destination_id = d.destination_id AND q.conv_id = cl.conv_id AND q.kind IN ('conversion', 'correction') AND q.user_id = cl.user_id
+            WHERE cl.click_id = ? AND cl.user_id = ? AND q.status = 'withheld' AND q.last_error = ?");
+        $this->conn->bind($stmt, 'iis', [$clickId, $userId, self::NO_RECORDED_YES]);
+        $released = 0;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $update = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+                . "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_error = NULL WHERE delivery_id = ? AND user_id = ? AND status = 'withheld' AND last_error = ?");
+            $this->conn->bind($update, 'iiis', [$now, (int) $row['delivery_id'], $userId, self::NO_RECORDED_YES]);
+            $released += $this->conn->executeUpdate($update);
+        }
+
+        return $released;
+    }
+
+    /**
      * Send what is due, oldest first: at most $limit rows, none claimed after $seconds.
      *
      * @return array{sent: int, retrying: int, failed: int, withheld: int, cancelled: int}
@@ -470,6 +501,9 @@ final class DestinationQueue
                     continue;
                 }
                 $out[$status === 'pending' ? 'retrying' : $status]++;
+                if ($status === 'withheld' && $result?->reason === self::NO_RECORDED_YES) {
+                    $this->releaseIfAnswered((int) $row['user_id'], (int) $row['conv_id'], $now);
+                }
                 if ($status === 'withheld' && str_starts_with($result->reason, BotHold::HELD)) {
                     BotHold::releasedMeanwhile($this->conn, (int) $row['user_id'], (int) $row['conv_id'], $now);
                 }
@@ -776,6 +810,21 @@ final class DestinationQueue
     }
 
     /**
+     * A yes recorded between the worker's read and its write found no
+     * withheld row to release, so the row just withheld is asked about once
+     * more, after it is written: one of the two sees the other.
+     */
+    private function releaseIfAnswered(int $userId, int $convId, int $now): void
+    {
+        if (!RecordedYes::ofConversion($this->conn, $userId, $convId)) {
+            return;
+        }
+        $stmt = $this->conn->prepareWrite('SELECT cl.click_id FROM 202_conversion_logs cl WHERE cl.conv_id = ? AND cl.user_id = ?');
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        $this->releaseHeldForYes($userId, (int) ($this->conn->fetchOne($stmt)['click_id'] ?? 0), $now);
+    }
+
+    /**
      * One conversion's send. Returns the row's next status and the send's
      * answer (null when nothing was sent).
      *
@@ -1035,7 +1084,7 @@ final class DestinationQueue
         if ($target === null || $sent['correction_target'] !== $target) {
             return ['withheld', new SendResult(false, false, null, self::UNVERIFIED_CORRECTION_TARGET)];
         }
-        $privacy = $this->privacyRefusal($userId, $this->clickAddress($userId, $clickId), $takesConsent, $settings);
+        [$privacy, $recordedConsent] = $this->privacy($userId, $sent['conv_id'], $this->clickAddress($userId, $clickId), $takesConsent, $settings);
         if ($privacy !== null) {
             return ['withheld', new SendResult(false, false, null, $privacy)];
         }
@@ -1110,8 +1159,10 @@ final class DestinationQueue
                 ga4: $ga4,
                 reserveHandoff: $reserveHandoff,
                 googleRevision: $googleRevision,
+                recordedConsent: $recordedConsent,
             ),
             googleRevision: $googleRevision,
+            recordedConsent: $recordedConsent,
         );
     }
 
@@ -1192,6 +1243,7 @@ final class DestinationQueue
      * order's, a refund still counts, and the visitor has not refused.
      *
      * @param array<string, mixed> $consent
+     * @param array<string, string>|null $recordedConsent privacy()'s signals when the correction was built
      * @param array{sale_id: int, sale_units: int, refund_units: int, client_source: string, client_fingerprint: string, customer_id: ?int}|null $ga4
      * @param (\Closure(int, string, string, string, string, array): void)|null $reserveHandoff
      */
@@ -1212,15 +1264,16 @@ final class DestinationQueue
         ?array $ga4,
         ?\Closure $reserveHandoff,
         ?string $googleRevision,
+        ?array $recordedConsent,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
             $userId, $clickId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target, $takesConsent,
-            $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision,
+            $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent,
         ): void {
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use (
                 $click, $clickId, $userId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target,
-                $takesConsent, $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision,
+                $takesConsent, $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent,
             ): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
@@ -1233,11 +1286,11 @@ final class DestinationQueue
                 if (!is_array($settings) || self::correctionTarget((string) $destination['type'], $settings, $campaignId) !== $target) {
                     throw new DestinationConsentWithdrawn(self::UNVERIFIED_CORRECTION_TARGET);
                 }
-                $privacy = $this->privacyRefusal($userId, $this->clickAddress($userId, $clickId), $takesConsent, $settings, current: true);
+                [$privacy, $currentConsent] = $this->privacy($userId, $saleId, $this->clickAddress($userId, $clickId), $takesConsent, $settings, current: true);
                 if ($privacy !== null) {
                     throw new DestinationConsentWithdrawn($privacy);
                 }
-                if ($click === null || ($settings['consent'] ?? []) !== $consent) {
+                if ($click === null || ($settings['consent'] ?? []) !== $consent || $currentConsent !== $recordedConsent) {
                     throw new DestinationSaleChanged();
                 }
                 if ($ga4 === null) {
@@ -1388,27 +1441,36 @@ final class DestinationQueue
         return (string) ($this->conn->fetchOne($stmt)['ip_address'] ?? '');
     }
 
-    /** @param array<string, mixed> $settings */
-    private function privacyRefusal(int $userId, string $ip, bool $takesConsent, array $settings, bool $current = false): ?string
+    /**
+     * Why the visitor of conversion $convId's click is held back, null when
+     * they are not, and the consent signals of their recorded yes (null when
+     * the destination's stand). Asked again before the handoff, under the
+     * click lock a choice is recorded under (ConsentRecords::record()).
+     *
+     * @param array<string, mixed> $settings
+     * @return array{0: ?string, 1: array<string, string>|null}
+     */
+    private function privacy(int $userId, int $convId, string $ip, bool $takesConsent, array $settings, bool $current = false): array
     {
         $setting = PrivacySetting::forAccount($this->conn, $userId, $current);
         if ($setting === 'all') {
-            return self::PRIVACY_ALL;
+            return [self::PRIVACY_ALL, null];
         }
         if (!(($this->mayBeEuropean)($ip))) {
-            return null;
+            return [null, null];
         }
         if ($setting !== 'disabled') {
-            return 'withheld: your privacy setting holds back visitors who may be in Europe, and this click\'s address is not placed outside it';
+            return ['withheld: your privacy setting holds back visitors who may be in Europe, and this click\'s address is not placed outside it', null];
         }
         if (!$takesConsent) {
-            return 'withheld: the visitor may be in the EEA or UK, and this destination\'s platform has no field that states their consent to measurement';
+            return ['withheld: the visitor may be in the EEA or UK, and this destination\'s platform has no field that states their consent to measurement', null];
         }
-        if (!self::consentGranted($settings)) {
-            return 'withheld: the visitor may be in the EEA or UK, and this destination does not state consent granted (ad_user_data and ad_personalization)';
+        $signals = RecordedYes::signals($settings['consent'] ?? null);
+        if ($signals === null) {
+            return ['withheld: the visitor may be in the EEA or UK, and this destination states ad_user_data denied, or a consent that cannot be read', null];
         }
 
-        return null;
+        return RecordedYes::ofConversion($this->conn, $userId, $convId) ? [null, $signals] : [self::NO_RECORDED_YES, null];
     }
 
     /** Whether a conversion of the click waits to be sent to the destination. */
@@ -1631,7 +1693,7 @@ final class DestinationQueue
         if ($held !== null) {
             return ['withheld', new SendResult(false, false, null, $held)];
         }
-        $privacy = $this->privacyRefusal($userId, $ip, $destination['adapter']->takesConsent(), $destination['settings']);
+        [$privacy, $recordedConsent] = $this->privacy($userId, $convId, $ip, $destination['adapter']->takesConsent(), $destination['settings']);
         if ($privacy !== null) {
             return ['withheld', new SendResult(false, false, null, $privacy)];
         }
@@ -1760,6 +1822,7 @@ final class DestinationQueue
                 $identified,
                 $style === CorrectingDestination::REFUND,
             ),
+            recordedConsent: $recordedConsent,
         );
     }
 
@@ -1813,8 +1876,9 @@ final class DestinationQueue
             if ($fresh === null) {
                 throw new DestinationSaleChanged();
             }
-            $privacy = $this->privacyRefusal(
+            [$privacy] = $this->privacy(
                 $userId,
+                $convId,
                 (string) ($fresh['ip_address'] ?? ''),
                 $destination['adapter']->takesConsent(),
                 $destination['settings'],
@@ -2267,12 +2331,6 @@ final class DestinationQueue
         $page = $scheme . '://' . $host . (isset($parts['port']) ? ':' . (int) $parts['port'] : '') . ($path === '' ? '/' : $path);
 
         return mb_strlen($page) <= self::PAGE_URL_CHARS ? $page : null;
-    }
-
-    /** @param array<string, mixed> $settings */
-    private static function consentGranted(array $settings): bool
-    {
-        return ($settings['consent']['ad_user_data'] ?? null) === 'granted' && ($settings['consent']['ad_personalization'] ?? null) === 'granted';
     }
 
     /** @param array<string, mixed> $settings */

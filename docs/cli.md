@@ -1309,7 +1309,7 @@ p202 destination check-payload --file body.json
 | `--send-user-data` | Send SHA-256 hashes of the customer's normalised email and E.164 phone, never the raw values |
 | `--all-campaigns` | Every campaign again (clears `--campaign-id`) |
 | `--ip-address full\|truncated\|none` | With `--send-user-data`, how much of the visitor's IP address goes: as stored (the default), its network only (/24, /48; never counted as an identifier a platform requires), or none |
-| `--ad-user-data`, `--ad-personalization` | Google's consent signals as you state them: `granted`, `denied`, or `unset` to stop sending one |
+| `--ad-user-data`, `--ad-personalization` | Google's consent signals as you state them for visitors placed outside Europe: `granted`, `denied`, or `unset` to stop sending one |
 | `--customer-id`, `--login-customer-id` | Google Ads: the account the conversions go to, and the manager account your access goes through |
 | `--conversion-action` | Google Ads: the conversion action ID (`ctId`), or `customers/<id>/conversionActions/<id>` |
 | `--campaign-conversion-action N=ACTION` | Google Ads: the conversion action for one campaign (repeatable). On `update` it is merged with the stored ones; `N=` removes campaign N's |
@@ -1319,8 +1319,8 @@ A flag of the other type is refused, not ignored: `--credentials-file`, `--custo
 A conversion goes out with the minutely cron job and is retried with backoff,
 8 tries in all. A conversion whose click was guessed (same IP, visitor id), a
 visitor your privacy setting holds back, and a visitor who may be in Europe
-when the destination does not state both consent signals `granted` are
-`withheld`, never sent. ChatGPT Ads, Meta, TikTok and LinkedIn take no
+with no yes of their own recorded for the click are `withheld`, never sent
+(one is queued again when that yes is recorded). ChatGPT Ads, Meta, TikTok and LinkedIn take no
 consent signal, so a visitor who may be in the EEA, the UK or Switzerland is
 never sent to them.
 
