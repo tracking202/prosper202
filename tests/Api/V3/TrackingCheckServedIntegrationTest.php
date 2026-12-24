@@ -34,6 +34,8 @@ final class TrackingCheckServedIntegrationTest extends TestCase
      * a check.
      */
     private const NOT_COMPARED = [
+        '/audit' => 'the log of what was done: a check is, and the first makes the test account\'s link',
+        '/audit/verify' => 'counts the same log',
         '/connect' => 'the browser page of the AI connection, not JSON',
         '/system/db-stats' => 'counts every row of the install, whoever owns it',
         '/system/info' => 'counts every row of the install, whoever owns it',
