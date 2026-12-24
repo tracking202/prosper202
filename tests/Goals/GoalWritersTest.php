@@ -21,7 +21,7 @@ use Tests\Support\SqlLiteralText;
  *    outbox that make the click's value explainable.
  * 2. Only the engine writes a subject's goal state: INSERT, UPDATE or
  *    DELETE of 202_goal_outcomes, _progress, _events and _subjects appears
- *    in GoalEngine, and — deletes only — in UserDataPurge.
+ *    in GoalEngine, and — deletes only — in UserDataPurge and ClickDeletion.
  * 3. Every read of 202_goal_outcomes goes through
  *    MysqlGoalRepository::liveOutcomes()/countLiveOutcomes(), whose filter
  *    always carries `superseded_at IS NULL`. The one other reader is the
@@ -43,6 +43,8 @@ final class GoalWritersTest extends TestCase
     private const STATE_WRITERS = [
         '202-config/Goals/GoalEngine.php' => 'any',
         '202-config/User/UserDataPurge.php' => 'delete',
+        // A deleted click's subjects go with it (ClickDeletionIntegrationTest).
+        '202-config/Click/ClickDeletion.php' => 'delete',
     ];
 
     private const OUTCOME_READERS = [
@@ -52,13 +54,19 @@ final class GoalWritersTest extends TestCase
         // was told outlives the row that told it (plan §5.7 (2)).
         '202-config/Goals/GoalEngine.php' => 2,
         '202-config/User/UserDataPurge.php' => 1,        // the purge's DELETE … FROM
+        // A click deletion's preview and its DELETE: it removes retired rows
+        // too, so it counts them, and reports the live ones apart.
+        '202-config/Click/ClickDeletion.php' => 2,
+        // Identify the version a pre-upgrade correction replaced so deletion
+        // retracts it once. The receiver can have heard a now-retired version.
+        '202-config/Notifications/NotificationOutbox.php' => 1,
         // The app report's aggregates (GROUP BY over outcomes joined to
         // their installs), which liveOutcomes()' paged rows cannot answer;
         // each carries the live filter itself, which
         // testTheReportsOutcomeAggregatesReadLiveRowsOnly() holds it to.
-        // The fourth is the fast_goals filter's EXISTS (FAST_OUTCOME_EXISTS),
+        // The third is the fast_goals filter's EXISTS (FAST_OUTCOME_EXISTS),
         // a constant spliced into the WHERE of the others.
-        'api/v3/Apps/Android/InstallReport.php' => 4,
+        'api/v3/Apps/Android/InstallReport.php' => 3,
         // Which app a queued postback belongs to: the outcome a conversion
         // is, retired or not — a correction announces a replaced outcome,
         // so the live filter would lose exactly the rows it lists. Nothing
@@ -218,6 +226,20 @@ final class GoalWritersTest extends TestCase
                 'a report read of 202_goal_outcomes without the live filter counts a replaced outcome twice');
         }
         self::assertSame(self::OUTCOME_READERS['api/v3/Apps/Android/InstallReport.php'], $reads, 'every read was split out and checked');
+    }
+
+    /** Only the historical lookup for acknowledged legacy corrections needs retired rows. */
+    public function testOutboxHistoryIsLimitedToTheUsersPayableGoalConversions(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/Notifications/NotificationOutbox.php');
+        $method = explode('private function legacyGoalLinks(', $source, 2)[1] ?? '';
+        $sql = explode("\n    }", $method, 2)[0];
+        self::assertSame(1, self::outcomeReads($sql));
+        self::assertStringContainsString('c.conv_id = o.conversion_id AND c.user_id = o.user_id', $sql);
+        self::assertStringContainsString(
+            "o.user_id = ? AND o.payable = 1 AND c.source = 'goal' AND o.conversion_id IN (",
+            $sql
+        );
     }
 
     /** GoalFunnel's one read of the table, by the same test. */

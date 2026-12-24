@@ -42,6 +42,8 @@ SERVER_LOG=${P202_SERVER_LOG:-}
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+# shellcheck source=tests/Support/offline.sh
+. "$ROOT/tests/Support/offline.sh"
 
 MYSQL_ARGS=(-u "$DB_USER")
 [ -n "$DB_PASS" ] && MYSQL_ARGS+=("-p$DB_PASS")

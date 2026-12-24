@@ -152,7 +152,7 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
             'P202_TEST_APP_DIR' => "{$root}/app",
             'P202_TEST_COMPOSER_LOG' => "{$root}/calls.log",
             'P202_TEST_REAL_COMPOSER' => $composer,
-        ];
+        ] + \Tests\Support\OfflineRun::variables();
         if ($appEnv !== null) {
             $env['APP_ENV'] = $appEnv;
         }

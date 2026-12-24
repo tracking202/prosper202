@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Goals;
 
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 
 /**
@@ -38,6 +39,9 @@ use Prosper202\Conversion\Ledger\MatchMethod;
  *                    ledger rows its outcomes write send a destination no
  *                    user data. The request's, not the event's: not stored
  *                    with it and not in its fingerprint.
+ *   confirmed_by     what the request that reported it proved (ConfirmedBy):
+ *                    stored with it and on the ledger rows of its outcomes,
+ *                    not in its fingerprint.
  *
  * The evaluation time is `min(occurred_at, received_at)`: a reporter's clock
  * can move an event earlier, never later than it arrived, so it cannot be
@@ -70,6 +74,7 @@ final class GoalEvent
         public readonly MatchMethod $matchMethod = MatchMethod::UNKNOWN,
         public readonly bool $consentWithheld = false,
         public readonly bool $viaApi = false,
+        public readonly ConfirmedBy $confirmedBy = ConfirmedBy::NOT_RECORDED,
     ) {
     }
 
@@ -79,7 +84,7 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
-            $this->consentWithheld, $this->viaApi,
+            $this->consentWithheld, $this->viaApi, $this->confirmedBy,
         );
     }
 
@@ -89,7 +94,7 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, true, $this->matchMethod,
-            $this->consentWithheld, $this->viaApi,
+            $this->consentWithheld, $this->viaApi, $this->confirmedBy,
         );
     }
 
@@ -99,7 +104,17 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $method,
-            $this->consentWithheld, $this->viaApi,
+            $this->consentWithheld, $this->viaApi, $this->confirmedBy,
+        );
+    }
+
+    /** The same event, with what the request that reported it proved. */
+    public function confirmedBy(ConfirmedBy $by): self
+    {
+        return new self(
+            $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
+            $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
+            $this->consentWithheld, $this->viaApi, $by,
         );
     }
 
@@ -109,13 +124,13 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
-            $this->consentWithheld, true,
+            $this->consentWithheld, true, $this->confirmedBy,
         );
     }
 
     public const API_MARKER = '@p202:events-api';
 
-    /** The marker is stored alongside, never exposed to predicates. Source is fingerprinted separately. */
+    /** The marker is stored alongside, never exposed to predicates or included in the caller's retry key. Source is fingerprinted separately. */
     public function storedProperties(): array
     {
         $props = $this->properties;
@@ -129,7 +144,11 @@ final class GoalEvent
     /** The install itself, as the one event an install trigger matches. */
     public static function install(int $installAt): self
     {
-        return new self(self::INSTALL_EVENT_ID, null, $installAt, $installAt, [], null, false, null, true);
+        // An app on a visitor's device reported it.
+        return new self(
+            self::INSTALL_EVENT_ID, null, $installAt, $installAt, [], null, false, null, true,
+            confirmedBy: ConfirmedBy::NOTHING,
+        );
     }
 
     /** The time the event is ordered and windowed by. */

@@ -44,7 +44,7 @@ updates:
   # Composer: the release zip and the image install exactly composer.lock, so
   # a fix in a PHP library reaches installs only through a lock bump. Minor
   # and patch releases come grouped, one pull request a week. A new major
-  # (Slim 4, Symfony 7) comes as a pull request of its own: it is a migration
+  # (Symfony 7) comes as a pull request of its own: it is a migration
   # to plan, so close it with `@dependabot ignore this major version` rather
   # than merge it as a bump. Majors are not ignored here, because an ignore
   # rule could also hold back a security update that only a major carries.

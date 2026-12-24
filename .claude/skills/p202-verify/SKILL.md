@@ -23,7 +23,7 @@ before any claim is made about it, and so the claim names its own scope.
 ## Step 1: establish the environment before running anything
 
 `composer install` fails in network-restricted sandboxes, leaving a partial
-`vendor/` with no `vendor/bin/`. Suites needing Symfony Console, Slim, a live
+`vendor/` with no `vendor/bin/`. Suites needing Symfony Console, a live
 DB singleton, or memcache then error out with class-not-found messages. Those
 are not regressions, and reporting them as failures wastes a review cycle.
 

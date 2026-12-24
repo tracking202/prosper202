@@ -107,6 +107,8 @@ if (!$cvar_sql_row || $notTheListingAccounts || $notThePurLinksAccount) {
 
 // Postback authentication: the click's account's token or signature, before anything is written.
 p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
+// What the request proved is kept with what it records, whatever the account's mode.
+$confirmedBy = p202PostbackConfirmedBy($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
 
 // The traffic source and cost, whose pixels announce it: the first visit's,
 // when it is the same account's (p202ClickSourceSql()).
@@ -125,7 +127,8 @@ $mysql['payout'] = (string) ($cvar_sql_row['click_payout'] ?? '');
 $mysql['cpc'] = (string) ($source_row['click_cpc'] ?? '');
 $mysql['ppc_account_id'] = (string) ($source_row['ppc_account_id'] ?? '');
 
-if (array_key_exists('amount', $request) && is_numeric($request['amount'])) {
+if (array_key_exists('amount', $request) && is_numeric($request['amount'])
+	&& !\Prosper202\Conversion\Ledger\ReversalStatus::takesBackAll($request['status'] ?? null, $request['amount'])) {
 	$mysql['use_pixel_payout'] = 1;
 	$mysql['payout'] = $db->real_escape_string((string)$request['amount']);
 	$mysql['click_payout'] = $db->real_escape_string((string)$request['amount']);
@@ -158,10 +161,11 @@ $mysql['conv_time'] = $conv_time;
 // has, with the event's name kept on the row.
 try {
     $webEvent = $signedPurLinkValue !== null
-        ? p202RecordPurLinkWebEvent($db, $signedPurLinkValue, $purLinkKey, $request)
+        ? p202RecordPurLinkWebEvent($db, $signedPurLinkValue, $purLinkKey, $request, $confirmedBy)
         : p202RecordWebEvent($db, (int) $mysql['click_id'], $request, $matchedBy, [
             'browser' => false,
             'expected_campaign_id' => $legacyPurLink['campaign_id'] ?? null,
+            'confirmed_by' => $confirmedBy,
         ]);
 } catch (\Throwable $webEventError) {
 	error_log('gpb: event recording failed for click ' . $mysql['click_id'] . ': ' . $webEventError->getMessage());
@@ -200,6 +204,7 @@ try {
             'notify_traffic_source' => true,
             // The visitor's refusal, relayed: no destination is sent it.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($request),
+            'confirmed_by' => $confirmedBy,
 		],
 		$matchedBy,
 		(string) ($cvar_sql_row['click_cpa'] ?? ''),

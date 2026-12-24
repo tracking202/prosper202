@@ -36,6 +36,7 @@ use Prosper202\Ltv\LtvNumbers;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RevenueReplay;
+use Prosper202\Ltv\SubscriptionChange;
 use Prosper202\Ltv\SubscriptionNotFoundException;
 
 /**
@@ -353,6 +354,33 @@ class LtvController
 
             return ['data' => $current + ['catalog' => $catalog]];
         });
+    }
+
+    /** A read-only, keyset-paged comparison against the currently published policy. */
+    public function compareOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['after', 'limit', 'revision', 'policy'], 'an offer comparison');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        $after = QueryInt::param($payload, 'after', 0, 0, PHP_INT_MAX, 'last customer id');
+        $limit = QueryInt::param($payload, 'limit', 10, 1, 20, 'customers per page');
+        $revision = QueryInt::param($payload, 'revision', -1, 0, PHP_INT_MAX, 'saved policy revision');
+        if ($after && $revision < 0) {
+            throw new ValidationException('Missing revision', ['revision' => 'Use the revision from the first page']);
+        }
+
+        return $this->wrap(fn (): array => $this->conn->transaction(function () use ($payload, $after, $limit, $revision): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId);
+            if ($revision >= 0 && $revision !== ($current['revision'] ?? 0)) {
+                throw new ConflictException('The saved offer policy changed. Restart the comparison.');
+            }
+            if (array_key_exists('policy', $payload) && $payload['policy'] === null) {
+                throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+            }
+            $draft = $payload['policy'] ?? null;
+
+            return ['data' => $repo->compare($this->userId, $current, $draft, $after, $limit, time())];
+        }, consistentRead: true));
     }
 
     /** Validate only, or simulate a saved policy or a draft for a customer. */
@@ -1047,17 +1075,27 @@ class LtvController
             + LtvBody::identity($payload)
         );
         $result = $this->wrap(fn (): array => $this->subscriptions->upsert($this->userId, $payload));
-        $this->enqueueEvent('subscription.changed', [
-            'subscription_id' => $result['subscriptionId'],
-            'customer_id' => $result['customerId'],
-            'action' => 'upsert',
-        ]);
+        $this->announceSubscription('upsert', $result);
 
         // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
         return ['data' => [
             'subscription_id' => $result['subscriptionId'],
             'customer_id' => $result['customerId'],
-        ] + $result];
+            'subscriptionId' => $result['subscriptionId'],
+            'customerId' => $result['customerId'],
+        ]];
+    }
+
+    /** @param array{subscriptionId: int, customerId: int, status: string, previousStatus: ?string} $result */
+    private function announceSubscription(string $action, array $result): void
+    {
+        $this->enqueueEvent('subscription.changed', SubscriptionChange::body(
+            $result['subscriptionId'],
+            $result['customerId'],
+            $action,
+            $result['status'],
+            $result['previousStatus']
+        ));
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array
@@ -1087,12 +1125,9 @@ class LtvController
         // Idempotent replays (duplicate renewal/refund keys, repeat cancels)
         // change nothing — notifying downstream would duplicate side effects.
         if (!empty($result['changed'])) {
-            $this->enqueueEvent('subscription.changed', [
-                'subscription_id' => $result['subscriptionId'],
-                'customer_id' => $result['customerId'],
-                'action' => $eventType,
-            ]);
+            $this->announceSubscription($eventType, $result);
         }
+        unset($result['status'], $result['previousStatus']); // the webhook's, not this answer's
 
         return ['data' => $result];
     }

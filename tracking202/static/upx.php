@@ -161,8 +161,8 @@ if (is_numeric($mysql['click_id'])) {
 	// without goals records its plain conversion below, as always.
 	try {
 		$webEvent = $purLinkSubid !== null
-			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET)
-			: p202RecordWebEvent($db, $clickId, $_GET, $matchedBy, ['browser' => true]);
+			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET, \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING)
+			: p202RecordWebEvent($db, $clickId, $_GET, $matchedBy, ['browser' => true, 'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING]);
 	} catch (\Throwable $webEventError) {
 		error_log('upx: event recording failed for click ' . $clickId . ': ' . $webEventError->getMessage());
 		p202RespondJsonError(500, 'Failed to record event');
@@ -196,6 +196,8 @@ if (is_numeric($mysql['click_id'])) {
             'notify_traffic_source' => true,
             // A refusal on this request: no destination is sent it.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+            // A browser pixel proves nothing: its token is in the page.
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING,
 		],
 		$matchedBy,
 		(string) ($cvar_sql_row['click_cpa'] ?? ''),

@@ -14,6 +14,7 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Database\Connection;
 use Prosper202\Notifications\SlackWebhook;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The money-loss alerts against a real server: the account's conversions,
@@ -813,8 +814,15 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $result = self::$db->query('SELECT user_id, event_name, payload FROM 202_ltv_webhook_deliveries'
             . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
+        $deliveries = $result->fetch_all(MYSQLI_ASSOC);
+        foreach ($deliveries as $delivery) {
+            InterfaceSchemasMatchCodeTest::assertAnswers(
+                'webhook-event',
+                json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR)
+            );
+        }
 
-        return $result->fetch_all(MYSQLI_ASSOC);
+        return $deliveries;
     }
 
     /**

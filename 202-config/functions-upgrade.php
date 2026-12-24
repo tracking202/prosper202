@@ -383,6 +383,32 @@ if (!function_exists('_upgrade_shopify_secret_into_store')) {
     }
 }
 
+if (!function_exists('_upgrade_drop_revcontent_credentials')) {
+    /**
+     * 1.9.82 drops the RevContent id and secret from 202_users_pref: the
+     * push that used them is gone, and nothing reads or writes them. False
+     * leaves the version, so the next run drops what is left.
+     */
+    function _upgrade_drop_revcontent_credentials(): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_users_pref`', 'Field', 'Null');
+        if ($columns === null) {
+            _upgrade_note('could not read whether 202_users_pref still holds the RevContent credentials; they are dropped on the next run.');
+            return false;
+        }
+        $left = array_intersect(['revcontent_user_id', 'revcontent_user_secret'], array_keys($columns));
+        if ($left === []) {
+            return true;
+        }
+        if (_upgrade_query('ALTER TABLE `202_users_pref` DROP COLUMN `' . implode('`, DROP COLUMN `', $left) . '`') === false) {
+            _upgrade_note('the unused RevContent credentials could not be dropped from 202_users_pref; the next run drops them.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_purlink_carryover')) {
     /**
      * Paid 1.9.56's pending PurLink click-outs, carried into the PurLink
@@ -2077,6 +2103,18 @@ class UPGRADE
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
+                if ($laddered) {
+                    $laddered = \Prosper202\Notifications\NotificationSchema::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
+                    $laddered = \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
+                    $laddered = \Prosper202\PaymentNotification\ProviderReceiptSchema::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
+                    $laddered = \Prosper202\Destinations\GeoReceiptSchema::repair(DB::getInstance()->getConnection());
+                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
@@ -6028,6 +6066,20 @@ class UPGRADE
             if (!$reversal_cap_ok || !$reversal_requested_ok) {
                 _upgrade_note('could not add partial refund amount provenance; the 1.9.81 upgrade will retry.');
             }
+            $ingestion_time_ok = $reversal_requested_ok
+                && \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
+            $paid_confirmation_ok = $ingestion_time_ok && (array_key_exists('maxx_paid_confirmed', $ledger_columns)
+                || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed`"
+                    . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `ingested_at`") !== false);
+            if (!$paid_confirmation_ok) {
+                _upgrade_note('could not add Maxx payment confirmation state. The 1.9.81 upgrade will retry.');
+            }
+            $ledger_indexes = _upgrade_conversion_ledger_probe('SHOW INDEX FROM `202_conversion_logs`', 'Key_name', 'Key_name');
+            $receipt_index_ok = $ledger_indexes !== null && (isset($ledger_indexes['provider_receipt'])
+                || _upgrade_query('ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)') !== false);
+            if (!$receipt_index_ok) {
+                _upgrade_note('could not index historical provider receipts. The 1.9.81 upgrade will retry.');
+            }
             // Personal Settings' "Hide Ads On Login Screen" (hide_login) hid
             // nothing: the sign-in page has no signed-in user. Its rows show
             // every ad, as show_all says; the install's setting replaces it.
@@ -6040,8 +6092,14 @@ class UPGRADE
             // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).
             $switch_ok = _upgrade_schedule_postback_token();
             $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
-                && $reversal_cap_ok && $reversal_requested_ok && $hide_login_ok && $switch_ok;
+                && $reversal_cap_ok && $reversal_requested_ok && $ingestion_time_ok && $hide_login_ok && $paid_confirmation_ok && $receipt_index_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
+                \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+                \Prosper202\Database\Tables\ConversionTables::providerReceiptClaims(),
+                \Prosper202\Database\Tables\ConversionTables::providerPaymentAliases(),
+                \Prosper202\Database\Tables\ConversionTables::heldPaymentNotifications(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
+                \Prosper202\Database\Tables\ConversionTables::notificationAckCounters(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
                 \Prosper202\Database\Tables\ConversionTables::conversionUploads(),
@@ -6141,6 +6199,7 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.81') {
+            $dropped_ok = _upgrade_drop_revcontent_credentials();
             // Reconcile all 1.9.82 tables before advancing the stored version.
             $step_ok = _upgrade_measurement_tables([
                 // The company-linking probe's index (user_company_string), so an
@@ -6152,7 +6211,13 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
-            ]);
+                // What proved each conversion's report (confirmed_by,
+                // Ledger\ConfirmedBy); every row already there is '', not recorded.
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                \Prosper202\Database\Tables\GoalTables::goalEvents(),
+                // Added to the 1.9.81 step after some installs had passed it.
+                \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+            ]) && $dropped_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
                     $prosper202_version = '1.9.82';
@@ -6160,7 +6225,7 @@ class UPGRADE
                     _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
                 }
             } else {
-                _upgrade_note('a table of the 1.9.82 step could not be reconciled (the list above);'
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled, or a dropped column is still there (the list above);'
                     . ' leaving version at 1.9.81 so the next run retries.');
             }
         }

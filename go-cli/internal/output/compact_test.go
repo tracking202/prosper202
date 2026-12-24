@@ -122,7 +122,7 @@ func TestCanonicalCompactNonASCIINameTakesOldPath(t *testing.T) {
 			t.Fatalf("%s took the canonical path: got %s, old path %s", in, got, want)
 		}
 		want, _ := decodeEncodeCompact([]byte(in))
-		printed := captureStdout(t, func() { renderJSON([]byte(in), true) })
+		printed := captureStdout(t, func() { renderJSON([]byte(in), true, false) })
 		if printed != string(want) {
 			t.Fatalf("%s: printed %s, old path %s", in, printed, want)
 		}

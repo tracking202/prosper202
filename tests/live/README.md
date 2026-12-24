@@ -6,7 +6,10 @@ exception: `upgrade-csrf.sh` and `cli-free.sh` also run in CI, in the
 Agent Evals job, against the instance that job installs, so the token guard on
 the upgrade page and the Go CLI's free-licence gate are driven over HTTP on every
 push — and `upgrade-equals-install.sh`, which needs no instance, runs in its
-own workflow, as `hot-path.sh` does when the click path changes.
+own workflow, as `hot-path.sh` does when the click path changes, and as
+does `image-load.sh <image>`, which starts a container image
+of its own beside MySQL and memcached and clicks on it (the Docker Image
+workflow).
 
 They sit between the PHP suites and the browser passes:
 
@@ -44,6 +47,15 @@ instance believes only from a proxy `P202_TRUSTED_PROXIES` lists.
 `install-instance.sh` serves with loopback listed; an instance started
 another way needs `P202_TRUSTED_PROXIES=127.0.0.1,::1` in its server's
 environment.
+
+**Off the network.** A pass, and an instance `install-instance.sh` starts,
+finds no host by name except those in `/etc/hosts`
+(`tests/Support/offline.sh`, which `guard.sh` sources), so a made-up licence
+key never reaches the live service. An instance or database reached by a DNS
+name needs a line in `/etc/hosts`, or `P202_TESTS_ONLINE=yes-i-mean-it`.
+Every script here that runs PHP sources one of the two first
+(`OfflineRunTest`). An instance started another way has its own environment:
+start it from a shell that has sourced `tests/Support/offline.sh`.
 
 ```sh
 P202_BASE=http://127.0.0.1:8097 \
