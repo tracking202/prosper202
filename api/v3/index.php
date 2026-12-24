@@ -261,13 +261,15 @@ try {
     // exchanging a one-time approval for the connection's key, so it has no
     // key to present yet: the code and its verifier are the credential.
     // POST /connect/revoke (after authentication, below) is a connection's
-    // key removing itself. Neither write previews or proposes, so ?dry_run
-    // and ?staged are refused rather than ignored (CLAUDE.md #14).
+    // key removing itself, and POST /connect/licence-proof (there too) this
+    // install confirming its ClickServer API key for a connection. None
+    // previews or proposes, so ?dry_run and ?staged are refused rather than
+    // ignored (CLAUDE.md #14).
     if ($path === '/connect' && $method === 'GET') {
         Bootstrap::jsonResponse(['data' => ['connect' => 1]]);
         exit;
     }
-    if ($path === '/connect/token' || $path === '/connect/revoke') {
+    if ($path === '/connect/token' || $path === '/connect/revoke' || $path === '/connect/licence-proof') {
         $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
         if ($withheld !== null) {
             Bootstrap::errorResponse(
@@ -382,6 +384,22 @@ try {
         exit;
     }
 
+    // Any connection's key asks, whatever its scope: LicenceProof answers
+    // for what that key may do.
+    if ($path === '/connect/licence-proof' && $method === 'POST') {
+        if ($signedInBySession) {
+            Bootstrap::errorResponse('This request is signed in by its session. Send the connection\'s key in the Authorization header.', 400);
+            exit;
+        }
+        [$connectStatus, $connectBody] = (new \Api\V3\Controllers\ConnectController($db, ServerStateStore::forInstall($db)))->licenceProof(
+            $auth,
+            Auth::bearerKey($headers),
+            $_SERVER,
+            $payload
+        );
+        Bootstrap::jsonResponse($connectBody, $connectStatus);
+        exit;
+    }
     // Built by the first route that uses it: building it reads the install's
     // id from the database, which a route that keeps no API state need not.
     $stateStoreBuilt = null;

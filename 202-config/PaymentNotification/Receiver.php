@@ -225,9 +225,10 @@ final class Receiver
 
     /**
      * What the log keeps of a notification: the outcome and the values the
-     * adapter read, never a secret or the buyer's details. A request that
-     * did not verify is named by the address it came from; one the adapter
-     * refused, by that and the type and receipt it could read. One that more
+     * adapter read, never a secret or the buyer's details, nor an address
+     * sent as one of them (Redactor). A request that did not verify is named
+     * by the address it came from; one the adapter refused, by that and the
+     * type and receipt it could read. One that more
      * than one account's stored secret verifies names them all: the
      * click's owner among them is the one credited (K4SH), and the
      * operator sees which accounts store the key.
@@ -249,12 +250,12 @@ final class Receiver
             $line .= ', transaction ' . $this->refused['receipt'];
         }
         if ($notification !== null) {
-            $parts = [$notification->event . ' (' . $notification->kind->value . ')'];
+            $parts = [Redactor::sentence($notification->event) . ' (' . $notification->kind->value . ')'];
             if ($notification->clickId !== null) {
                 $parts[] = 'click ' . $notification->clickId;
             }
             if ($notification->transactionId !== null) {
-                $parts[] = 'transaction ' . $notification->transactionId;
+                $parts[] = 'transaction ' . Redactor::scalar($notification->transactionId);
             }
             if ($outcome->accountId !== null) {
                 $parts[] = 'account ' . $outcome->accountId;
@@ -265,6 +266,6 @@ final class Receiver
             $line .= ', ' . implode(', ', $parts);
         }
 
-        return $line . ': ' . $outcome->message;
+        return $line . ': ' . Redactor::sentence($outcome->message);
     }
 }

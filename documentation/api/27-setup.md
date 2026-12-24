@@ -57,6 +57,10 @@ works on an http or an https landing page.
 | `outbound_php` | Option 2: a PHP redirect page to save on your site and link to (hides the offer link) |
 | `outbound_javascript` | Option 3: a JavaScript redirect page (lets other tags fire first) |
 
+Each of the three leaves for the offer of the page it was made for, whichever
+of your pages the visitor saw last. A redirect page saved before 1.9.81 follows
+the last page seen: copy it again if you run several pages on one site.
+
 Its campaign must be live, as the page only lists those (`422` on
 `aff_campaign_id` otherwise); `offers` is refused.
 

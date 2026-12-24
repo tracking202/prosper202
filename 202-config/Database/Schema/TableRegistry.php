@@ -11,6 +11,7 @@ final class TableRegistry
 {
     // Core tables
     public const string VERSION = '202_version';
+    public const string SCHEMA_REPAIRS = '202_schema_repairs';
     public const string SESSIONS = '202_sessions';
     public const string CRONJOBS = '202_cronjobs';
     public const string CRONJOB_LOGS = '202_cronjob_logs';

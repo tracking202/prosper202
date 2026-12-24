@@ -273,6 +273,118 @@ final class ConversionLedgerIntegrationTest extends TestCase
         self::assertSame('6.00000', $this->clickState(100)['payout']);
     }
 
+    /** @return iterable<string, array{string, array<string, mixed>}> */
+    public static function salesAfterTheirRefund(): iterable
+    {
+        foreach (['replace', 'accumulate'] as $mode) {
+            yield "$mode, an amount" => [$mode, ['payout' => '20']];
+            yield "$mode, the campaign's payout" => [$mode, []];
+            yield "$mode, a payment platform's sale" => [$mode, ['payout' => '20', 'source' => 'clickbank']];
+        }
+    }
+
+    /**
+     * A refund can be reported before its sale. The sale is recorded when it
+     * comes, and the refund is taken off it, as in the other order.
+     *
+     * @dataProvider salesAfterTheirRefund
+     * @param array<string, mixed> $sale
+     */
+    public function testARefundThatComesBeforeItsSaleIsTakenOffTheSale(string $mode, array $sale): void
+    {
+        self::truncateLtv();
+        $this->campaign(7, $mode, '20.00');
+        $this->click(100, 7, '20.00');
+        $customer = ['customer_ref' => 'early-1', 'customer_ref_type' => 'custom'];
+        $early = $this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'] + $customer);
+        self::assertFalse($early['duplicate']);
+        self::assertTrue($this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'] + $customer)['duplicate'], 'a retry before the sale');
+        self::assertCount(1, $this->rows(100));
+
+        $recorded = $this->record(100, $sale + ['transaction_id' => 'S-1'] + $customer);
+        self::assertFalse($recorded['duplicate'], 'the sale is recorded');
+        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00'], $this->clickState(100));
+        $live = array_values(array_filter($this->rows(100), static fn (array $r): bool => (int) $r['deleted'] === 0));
+        self::assertSame(['20.00000', '-20.00000'], array_column($live, 'click_payout'));
+        self::assertSame((string) $recorded['convId'], (string) $live[1]['reverses_conv_id'], 'the refund names its sale');
+        $this->assertLtv('early-1', '0.00', 'and the customer paid nothing');
+
+        $rows = $this->rows(100);
+        self::assertTrue($this->record(100, $sale + ['transaction_id' => 'S-1'] + $customer)['duplicate'], 'a retry of the sale');
+        self::assertTrue($this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'] + $customer)['duplicate'], 'a retry of the refund');
+        self::assertSame($rows, $this->rows(100));
+    }
+
+    public function testAPartialRefundBeforeItsSaleLeavesTheRestAndAnotherSaleIsUntouched(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1', 'reversal_ref' => 'RF-1']);
+
+        $this->record(100, ['payout' => '8', 'transaction_id' => 'S-2']);
+        self::assertSame('3.00000', $this->clickState(100)['payout'], 'S-2 is another sale');
+        $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1']);
+        self::assertSame('23.00000', $this->clickState(100)['payout']);
+        self::assertTrue($this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1', 'reversal_ref' => 'RF-1'])['duplicate']);
+
+        try {
+            $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1', 'reversal_ref' => 'RF-2']);
+            self::fail('a second, different reversal of one sale was accepted');
+        } catch (ReversalException $e) {
+            self::assertSame(ReversalException::CONFLICT, $e->kind);
+        }
+    }
+
+    public function testASecondDifferentRefundBeforeTheSaleIsRefused(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1', 'reversal_ref' => 'RF-1']);
+
+        try {
+            $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1', 'reversal_ref' => 'RF-2']);
+            self::fail('a second, different refund of one sale was accepted');
+        } catch (ReversalException $e) {
+            self::assertSame(ReversalException::CONFLICT, $e->kind);
+        }
+        self::assertCount(1, $this->rows(100));
+    }
+
+    public function testARefundOnFileFromBeforeThisVersionDoesNotHoldItsSalesPlace(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $early = (int) $this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'])['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET dedupe_key = 'tx:S-1' WHERE conv_id = $early");
+
+        self::assertTrue($this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'])['duplicate'], 'a retry is not taken off it again');
+        self::assertSame('-20.00000', $this->clickState(100)['payout']);
+        self::assertFalse($this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'])['duplicate']);
+        self::assertSame('0.00000', $this->clickState(100)['payout']);
+        self::assertTrue($this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'])['duplicate']);
+    }
+
+    public function testADeletedEarlyRefundIsNotTakenOffTheSale(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->repo->softDelete((int) $this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'])['convId'], 1);
+
+        $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1']);
+        self::assertSame('20.00000', $this->clickState(100)['payout']);
+    }
+
+    /** A click's value can be below 0; the next sale that names no amount is still worth the campaign's payout. */
+    public function testASaleWithNoAmountIsNeverWorthAClicksNegativeValue(): void
+    {
+        $this->campaign(7, 'replace', '12.00');
+        $this->click(100, 7, '12.00');
+        $this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1']);
+
+        $this->record(100, ['transaction_id' => 'S-2']);
+        self::assertSame('12.00000', $this->clickState(100)['payout']);
+    }
+
     public function testAPreLedgerClickKeepsItsValueAsABaselineRow(): void
     {
         $this->campaign(7);

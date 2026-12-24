@@ -160,8 +160,8 @@ info:
     | `bad_request` | 400 | The request could not be read as sent |
     | `invalid_json` | 400 | The body is not a JSON object |
     | `unsupported_api_version` | 400 | `X-P202-API-Version` names a version this server does not serve |
-    | `invalid_request` | 400 | `POST /ai-connect/token`: a parameter is missing or malformed |
-    | `invalid_grant` | 400 | `POST /ai-connect/token`: the approval is used, expired or does not match |
+    | `invalid_request` | 400 | `POST /connect/token` or `/connect/licence-proof`: a parameter is missing or malformed |
+    | `invalid_grant` | 400 | `POST /connect/token`: the approval is used, expired or does not match |
     | `unauthorized` | 401 | No usable key or session |
     | `licence` | 402 | The Go CLI needs an active ClickServer licence on this install |
     | `forbidden` | 403 | The user's role does not allow this |
@@ -1290,7 +1290,8 @@ paths:
         The Record button of Account › API integrations. A PayKickstart,
         Shopify or Zaxaa notification that states another currency than the
         account counts in records nothing and is held (`held_notifications`
-        on `GET /system/integrations`). This records the caller's held
+        on `GET /system/integrations`). A refund that arrives while its sale
+        is held is held with it. This records the caller's held
         notifications of one integration that are stated in the currency the
         account counts in now: each goes through the checks a notification
         arriving now goes through, in the order it arrived, at most 200 a
@@ -4736,10 +4737,13 @@ paths:
         trailing 72 hours and the hours rows were left out of, and stops
         between pages at its budget (500 pages, or 30 seconds with PHP's time
         limit raised to cover the last request where it may be); the next
-        run goes on from there. The run is recorded either
+        run goes on from there. OpenAI's conversions are read after the
+        spend: those of the last 30 days on the first run of each UTC day,
+        else those of the days whose spend was read. The run is recorded either
         way (GET /spend-ledger/sync). On success `data.run` is this run:
         `rows` written, how far it read (`from`, `to`), `complete` (false
-        when it stopped early, left a row out or `left_out` says anything) and
+        when it stopped early, left a row out, has conversions still to
+        read or `left_out` says anything) and
         `note`. A failure is answered as the ad connections answer OpenAI:
         its rate limit `429` and its outage `503`, both with `Retry-After`,
         an answer that cannot be used `502` (`details.reason`
@@ -12165,19 +12169,22 @@ paths:
       summary: Set up the pixel, Conversions API key, destination and event settings
       description: |
         Runs four steps in order, each reported in `steps` with an `outcome`
-        (`created`, `found`, `given`, `kept`, `skipped`, `needs_input`,
-        `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
+        (`created`, `found`, `given`, `changed`, `kept`, `skipped`,
+        `needs_input`, `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
         web pixel or creates one; `conversions_key` creates a Conversions API
         key and stores it encrypted; `destination` creates an `openai_ads`
         destination with both when this version has that type
         (`unavailable` otherwise); `event_settings` finds or creates one
         event setting per event type (30-day click window) on the pixel's
         source. A step that ran before is kept, so setup can be run again.
+        A run given another pixel moves the destination made before to it,
+        with the Conversions API key of the run, else the connection's, in
+        one write (`changed`); conversions still waiting go to that pixel.
         Where OpenAI answers 404 to pixel or key creation (the feature is off
         for the account) the step is `needs_input`: give `pixel_id` with
         `source_id`, or `conversions_api_key`, from Ads Manager. Creates carry
         an Idempotency-Key. A step did something when it is `created`,
-        `found` or `given` (or made or found event settings though it
+        `found`, `given` or `changed` (or made or found event settings though it
         failed); `kept` is not this run's doing. A run in which a step did
         something is a 200 with each step's outcome. A run in which none
         did and a call to OpenAI failed is a failure: 422 naming `api_key`
@@ -12226,7 +12233,7 @@ paths:
                           type: object
                           properties:
                             step: {type: string, enum: [pixel, conversions_key, destination, event_settings]}
-                            outcome: {type: string, enum: [created, found, given, kept, skipped, needs_input, unavailable, failed]}
+                            outcome: {type: string, enum: [created, found, given, changed, kept, skipped, needs_input, unavailable, failed]}
                             detail: {type: string}
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -18217,6 +18224,95 @@ paths:
         '422':
           description: ?dry_run or ?staged
 
+  /connect/licence-proof:
+    post:
+      tags:
+      - System
+      summary: Confirm this install's ClickServer API key for an AI connection
+      description: >-
+        Called by Tracking202's MCP server with a connection's own key, before
+        the connection uses Maxx. The answer is an HMAC-SHA256 under the
+        ClickServer API key (trimmed and lowercased) of these fields, each as
+        `<length in bytes>:<value>` and a newline, in this order:
+        `p202-maxx-licence-proof-v1`, `challenge`, `install`, the connection's
+        user id, `access`, `connection`, `expires_at`. The key itself is never
+        sent. The connection's user needs `access_to_setup_section`. Nothing
+        is stored. `?dry_run` and `?staged` are refused.
+      operationId: connectLicenceProof
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, install, access, connection, expires_at, licence_key_sha256]
+              properties:
+                challenge:
+                  type: string
+                  description: The one-time challenge from my.tracking202.com, 64 hex digits
+                install:
+                  type: string
+                  description: >-
+                    The address the connection was approved at. For a
+                    connection approved before 1.9.81, the install's tracking
+                    domain
+                access:
+                  type: string
+                  enum: [read, propose, write]
+                  description: The access the connection was approved with
+                connection:
+                  type: string
+                  description: The MCP server's id for the connection, 64 hex digits
+                expires_at:
+                  type: integer
+                  description: When the challenge ends, a Unix time
+                licence_key_sha256:
+                  type: string
+                  description: The hash `POST /connect/token` answered for this connection
+      responses:
+        '200':
+          description: The proof
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      user_id:
+                        type: integer
+                        description: The connection's user
+                      proof:
+                        type: string
+                        description: The HMAC, 64 hex digits
+        '400':
+          description: >-
+            invalid_request (`details.reason` names the malformed field), or
+            the request bears a session and no key
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          description: >-
+            forbidden, with `details.reason`. not_a_connection (the key is not
+            an AI app's connection), no_setup (its user cannot open Setup),
+            other_access (it was approved with another access),
+            other_install (`install` is not where it was approved) or
+            no_address (it was approved before 1.9.81, and `install` is not
+            the install's tracking domain; connect the AI app again)
+        '409':
+          description: >-
+            conflict, with `details.reason`. no_key (no ClickServer API key is
+            saved here) or key_changed (it changed after the connection was
+            approved; connect the AI app again)
+        '422':
+          description: An unknown field, or ?dry_run or ?staged
+        '503':
+          description: >-
+            upstream_unavailable, with `details.reason` key_unreadable (the
+            install could not read its key just now)
+
   /capabilities:
     get:
       tags:
@@ -18565,7 +18661,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18594,6 +18691,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18610,7 +18717,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18639,6 +18747,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18655,7 +18773,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18684,6 +18803,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18700,7 +18829,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18729,6 +18859,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18745,7 +18885,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18774,6 +18915,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18790,7 +18941,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18819,6 +18971,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18835,7 +18997,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18864,6 +19027,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18880,7 +19053,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18909,6 +19083,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -20435,6 +20619,8 @@ paths:
                   breakdown:
                     type: string
                     description: The grouping; product rows are LtvProductBreakdownRow, the others LtvAcquisitionBreakdownRow
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   limit:
                     type: integer
                     description: The page size this answer was read with (the request's, or 50).
@@ -22497,6 +22683,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -22787,6 +22983,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -29479,7 +29685,7 @@ components:
         aov: {type: number, example: 22.28125}
         repeat_rate: {type: number, example: 0.5, description: "0 to 1"}
         mrr: {type: number, example: 29.99}
-        spend: {type: number, example: 0.75, description: "Click cost in the window"}
+        spend: {type: number, example: 0.75, description: "Click cost in the window, what the platform billed where the spend ledger has it"}
         cac: {type: number, example: 0.375, description: "Spend per customer acquired"}
         ltv_cac: {type: number, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
 
@@ -30553,6 +30759,10 @@ components:
             has a source marked chatgpt_ads: that spend went only to those
             sources' clicks, and a click of another source with the same ad id
             kept its CPC.
+        currency:
+          type: string
+          description: The account currency the amounts are in (the attribution and LTV breakdowns only).
+          example: USD
 
     SpendRow:
       type: object
@@ -30637,7 +30847,7 @@ components:
           type: boolean
         complete:
           type: boolean
-          description: Whether the last run read through to now and left nothing out, and `left_out` is empty
+          description: Whether the last run read through to now, with OpenAI's conversions, and left nothing out, and `left_out` is empty
         backfilled_at:
           type: integer
           nullable: true
@@ -31738,6 +31948,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttributionBreakdownRow"
+        spend_ledger:
+          $ref: "#/components/schemas/SpendLedgerNote"
         totals:
           type: object
           properties:
@@ -32427,7 +32639,8 @@ components:
             days, recorded as match_method same_ip; 0 credits none. An account
             made from 1.9.79 on starts at 0, one from before the upgrade at 1.
             Never made for a visitor given no p202vid cookie (the privacy
-            setting, a p202_consent other than 1, a campaign's identity_signals 0).
+            setting, a p202_consent other than 1, a campaign's identity_signals 0),
+            nor at an address one of the account's clicks was refused from in that time.
         user_pref_click_id_params:
           type: string
           maxLength: 255

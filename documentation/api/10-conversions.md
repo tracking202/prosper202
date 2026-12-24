@@ -76,7 +76,7 @@ conversion stores one:
 | `ad_click_id` | an ad platform's click id the postback sent back (`gclid`, `gbraid`, `wbraid`, `ttclid`, `msclkid`, `fbclid` or `oppref`), carried by a click visited in the last 30 days (the latest of one visitor's clicks on one campaign) | `gpb.php`, `pb.php`, `gpx.php` and `upx.php` when the `subid` is empty or arrives as the network's unfilled macro (the pixels when no cookie names the click either) |
 | `cookie` | a tracking cookie in the visitor's browser | `gpx.php` and `upx.php` with no subid (the campaign's `tracking202subid_a_<cid>` cookie, then `tracking202subid`); `px.php` |
 | `visitor_id` | the landing-page script's own visitor id (`p202lpid`), on the click it was last seen on | `p202.track()` events (`event.php`) |
-| `same_ip` | nothing naming a click: the account's latest click from the visitor's address in the last 30 days, a guess, made only for an account with the [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) on and a visitor the privacy setting does not hold back | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a cookie |
+| `same_ip` | nothing naming a click: the account's latest click from the visitor's address in the last 30 days, a guess, made only for an account with the [same-IP fallback](14-users.md#same-ip-fallback-user_pref_same_ip_fallback) on, a visitor the privacy setting does not hold back, and an address no click of the account's was refused from in that time | `gpx.php`, `upx.php` and `px.php` with neither a subid nor a cookie |
 | `unknown` | not recorded | a conversion recorded before 1.9.79, the `legacy_baseline` row that carries a pre-ledger value, and a goal reached by an event stored before 1.9.79 |
 
 A goal's conversion carries the method of the event that reached it, whenever
@@ -220,7 +220,8 @@ A row that recorded nothing carries `fix` (what to do, and the page that does
 it) and `can_record`. `POST /conversions/inbound-log/{id}/record` records what
 a refused postback or pixel would have recorded, from the request the log
 kept: a `pb`, `gpb`, `px`, `gpx` or `upx` request refused as `unauthenticated`
-or `failed`, whose kept values are whole. A conversion is dated when the
+or `failed`, whose kept values are whole and whose `amount`, where the
+endpoint reads one, is a decimal number. A conversion is dated when the
 request arrived; a request that carries an event is handed to the click's
 goals. Each is recorded as its own endpoint records it, with the same checks:
 the click must be the account's, a `pb` request's click must have visited the
@@ -370,7 +371,7 @@ deactivated account or of a role that no longer reads campaign data, alike.
 | `payout` | decimal | No | Override payout (defaults to the click's campaign payout). At most what one conversion holds, -999999.99999 to 999999.99999 once rounded to five places (`click_payout` is `decimal(11,5)`); a larger one is a `422` naming `payout`, not a value cut to the column |
 | `transaction_id` | string | No | Deduplication key: a string of at most 255 bytes, or a JSON integer up to 9223372036854775807 read as its digits. A longer number, a fraction, `true` or an object is a `422` naming it; send a longer number as a string, because JSON decoding makes it a floating-point number, which cannot tell `12345678901234567891` from `12345678901234567892` |
 | `conv_time` | integer | No | Unix timestamp (defaults to now) |
-| `status` | string | No | Only `"reversed"`: records a reversal of the click's conversion with this `transaction_id` instead of a new conversion (a sale is reversed once; `404` when the click has no such conversion) |
+| `status` | string | No | Only `"reversed"`: records a reversal of the click's conversion with this `transaction_id` instead of a new conversion (a sale is reversed once; `404` when the click has no such conversion, or its goals only tracked it). A sale that reached several paid goals is taken back from every one of them, a reversal row for each; the answer is the first of these |
 | `reversal_id` | string | No | With `status: "reversed"`, the network's id for the reversal (a non-empty string of at most 255 bytes, or a JSON integer, as `transaction_id`); without that status it is a 422, since the body would otherwise record a new sale |
 | `customer_id` | integer | No | The LTV customer the revenue belongs to; it wins over `customer_ref`. Anything but a positive id (`0`, `""`) is a `422` |
 | `customer_ref` | string | No | Your id for the customer: resolved to one, or a customer is created for it. `"0"` is an id like any other; a blank one is a `422`, as is anything but a string or a JSON integer (read as its digits), or one past 255 characters |
@@ -390,7 +391,9 @@ retried request without one records another conversion there.
 A request that matches a recorded conversion this way is that sale again
 only when it states what was recorded: the `payout` (compared as the ledger
 stores it, so `"10.00"` is `10`), `conv_time`, the customer it names and its
-`items`, each compared when the request sends it. A different one is a
+`items`, each compared when the request sends it. The `payout` of a refund that
+was taken from several goals is compared with what its reversal rows took in
+all. A different one is a
 `422` naming `transaction_id`, with what differs in the message (`payout
 recorded 10.00000, sent 20.00000`); nothing is written and an
 `Idempotency-Key` sent with it is not spent. It used to answer `201
@@ -496,6 +499,16 @@ curl -X POST https://your-domain.com/api/v3/conversions \
 `DELETE /conversions/{id}` soft-deletes the conversion, recomputes its click's
 value, voids its revenue event (a compensating adjustment) and corrects the
 customer's LTV rollups, in one transaction.
+
+A refund can arrive before its sale: a negative `payout` (or a postback's
+`amount`) under a `transaction_id` the click has no conversion for. It is
+recorded as the correction it states, once per `transaction_id`, and when the
+sale arrives the sale is recorded and the refund becomes its reversal: that
+first row is deleted and the reversal takes its place, with its time and
+amount, in the sale's currency ([Currencies](../features/conversion-currency.md#refunds)).
+When two refunds of it came first (the network's and a payment platform's) and
+the first took back the whole sale, the second is deleted: a sale is taken
+back once. `status: "reversed"` still needs its sale on file.
 
 A reversal nets only while the sale it reverses counts, so deleting a sale
 that has a live reversal leaves the reversal row in place but no longer

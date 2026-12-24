@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 /**
- * The click ids THIS request allocated, and nothing else.
+ * The click ids THIS request allocated, and, kept apart, the ones it matched.
  *
  * A click id reaches the redirect code from two kinds of place: the counter
  * insert this request made (dl.php, rtr.php, record_simple.php,
@@ -19,11 +19,19 @@ namespace Prosper202\Click;
  *
  * Every `INSERT INTO 202_clicks_counter` in the tree notes its id
  * (RecordedClicksAreNotedTest). The set lives for one PHP request.
+ *
+ * A click the server itself found to be this page view's
+ * (ParallelTrackingClick::find()) is noted with the page and account it was
+ * found for: a page's proof may name it there (PurLinkProof), and
+ * has(), which the install token asks, never answers for it.
  */
 final class RecordedClicks
 {
     /** @var array<int, true> */
     private static array $ids = [];
+
+    /** @var array<string, true> click:page:account */
+    private static array $matched = [];
 
     private function __construct()
     {
@@ -53,9 +61,24 @@ final class RecordedClicks
         return isset(self::$ids[(int) $clickId]);
     }
 
+    /** Only for a click read back by the page, account and signals of this request, never by an id it named. */
+    public static function noteMatched(int $clickId, int $landingPageId, int $userId): void
+    {
+        if ($clickId > 0 && $landingPageId > 0 && $userId > 0) {
+            self::$matched["$clickId:$landingPageId:$userId"] = true;
+        }
+    }
+
+    /** Whether this request matched the click to this page of this account. */
+    public static function isMatched(int $clickId, int $landingPageId, int $userId): bool
+    {
+        return isset(self::$matched["$clickId:$landingPageId:$userId"]);
+    }
+
     /** For tests: forget every noted click. */
     public static function reset(): void
     {
         self::$ids = [];
+        self::$matched = [];
     }
 }

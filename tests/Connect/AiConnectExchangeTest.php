@@ -52,7 +52,7 @@ final class AiConnectExchangeTest extends TestCase
         }
         $verifier = str_repeat('v', 50);
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
-        $code = AiConnect::approve(new ServerStateStore($this->stateDir), 7, $storedScope, $challenge, 'Claude');
+        $code = AiConnect::approve(new ServerStateStore($this->stateDir), 7, $storedScope, $challenge, 'Claude', 'https://track.example.com/');
 
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'label'", [['Field' => 'label']]);
@@ -159,7 +159,7 @@ final class AiConnectExchangeTest extends TestCase
         $verifier = str_repeat('w', 50);
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
         $scope = (string) AiConnect::scopeFor('read');
-        $code = AiConnect::approve(new ServerStateStore($this->stateDir), 7, $scope, $challenge, 'Claude');
+        $code = AiConnect::approve(new ServerStateStore($this->stateDir), 7, $scope, $challenge, 'Claude', 'https://track.example.com/');
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'label'", [['Field' => 'label']]);
         $db->whenQueryContainsReturnRows('SELECT user_name FROM 202_users', [['user_name' => 'ann']]);

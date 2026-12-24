@@ -7,6 +7,7 @@ namespace Prosper202\Ltv;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Report\LocalTime;
+use Prosper202\Spend\ClickRowCost;
 use RuntimeException;
 
 /**
@@ -82,6 +83,9 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
     private const SUBSCRIBER_LTV_CAP_MONTHS = 60;
     private const REPEAT_RATE_CAP = 0.95;
     private const MIN_COHORT_SIZE = 20;
+
+    /** How the last breakdown() costed its spend. */
+    private ?ClickRowCost $cost = null;
 
     public function __construct(private Connection $conn)
     {
@@ -234,8 +238,21 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         return ['rows' => $rows, 'total' => $total];
     }
 
+    /**
+     * What the last breakdown()'s reader is told beside its spend when the
+     * spend ledger has a part in its window (LedgerCost::meta()); null when
+     * it has none, or for the product breakdown, which has no spend.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function spendLedger(string $timezone): ?array
+    {
+        return $this->cost?->meta($timezone);
+    }
+
     public function breakdown(LtvQuery $query, string $breakdownType, int $limit, int $offset): array
     {
+        $this->cost = null;
         if ($breakdownType === 'product') {
             return $this->productBreakdown($query, $limit, $offset);
         }
@@ -249,7 +266,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
 
         [$joins, $where, $types, $binds] = $this->buildCustomerScope($query);
 
-        // Ad spend for the SAME dimension and window, from the click log —
+        // Ad spend for the SAME dimension and window, from the click log,
+        // costed as the reports cost it (ClickRowCost) —
         // this is what turns LTV into a scaling decision: cac = spend per
         // acquired customer, ltv_cac = revenue returned per ad dollar. The
         // spend subquery renders before the scope joins, so its binds come
@@ -257,8 +275,9 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         $latest = LatestVisit::isLatest('ck');
         $spendWhere = 'sc.user_id = ? AND '
             . LatestVisit::isLatest('sc');
-        $spendTypes = 'i';
-        $spendBinds = [$query->userId];
+        $cost = $this->cost = ClickRowCost::forWindow($this->conn, $query->userId, $query->timeFrom, $query->timeTo, 'sc');
+        $spendTypes = $cost->types() . 'i';
+        $spendBinds = [...$cost->binds(), $query->userId];
         if ($query->timeFrom !== null) {
             $spendWhere .= ' AND sc.click_time >= ?';
             $spendTypes .= 'i';
@@ -270,8 +289,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             $spendBinds[] = $query->timeTo;
         }
         $spendJoin = "LEFT JOIN (
-                SELECT sc.{$bd['spend_col']} AS dim_id, SUM(sc.click_cpc) AS spend
-                FROM 202_clicks sc
+                SELECT sc.{$bd['spend_col']} AS dim_id, SUM({$cost->costSql()}) AS spend
+                FROM 202_clicks sc{$cost->join()}
                 WHERE {$spendWhere}
                 GROUP BY sc.{$bd['spend_col']}
             ) sp ON sp.dim_id = {$bd['id']}";
