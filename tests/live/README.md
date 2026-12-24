@@ -6,7 +6,9 @@ exception: `upgrade-csrf.sh` and `cli-free.sh` also run in CI, in the
 Agent Evals job, against the instance that job installs, so the token guard on
 the upgrade page and the Go CLI's free-licence gate are driven over HTTP on every
 push — and `upgrade-equals-install.sh`, which needs no instance, runs in its
-own workflow.
+own workflow, as does `image-load.sh <image>`, which starts a container image
+of its own beside MySQL and memcached and clicks on it (the Docker Image
+workflow).
 
 They sit between the PHP suites and the browser passes:
 
