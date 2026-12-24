@@ -484,9 +484,58 @@ func TestSearchTellsOppositesApart(t *testing.T) {
 		"uninstall prosper202 from claude desktop":   "p202 mcp uninstall",
 		"turn on the kill switch":                    "p202 agent-guard kill",
 		"lift the kill switch so the agent can work": "p202 agent-guard reset",
+		"turn off the agent":                         "p202 agent-guard kill",
+		"pause the ai agent":                         "p202 agent-guard kill",
+		"deactivate the agent":                       "p202 agent-guard kill",
+		"turn the agent on again":                    "p202 agent-guard reset",
+		"turn off the kill switch":                   "p202 agent-guard reset",
+		"stop the kill switch":                       "p202 agent-guard reset",
 	} {
 		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || a.Results[0].Command != want {
 			t.Errorf("%q: %+v, want %s", q, a.Results, want)
+		}
+	}
+}
+
+// Stopping the agent and letting it go again are said with the same few words.
+// However it is put, neither is a sure answer to a request for the other.
+func TestSearchIsNeverSureOfTheAgentsOpposite(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	things := []string{"the agent", "my ai agent", "the ai", "all agents", "the bot", "ai changes"}
+	frames := []string{"%s", "please %s", "how do i %s", "%s again", "it spends too much, %s", "the owner says %s"}
+	for _, c := range []struct {
+		want, never string
+		asks        []string
+	}{
+		{"p202 agent-guard kill", "p202 agent-guard reset", []string{"stop X", "pause X", "halt X", "kill X", "disable X", "deactivate X",
+			"suspend X", "freeze X", "block X", "turn off X", "switch X off", "shut X down", "cut off X", "take X offline", "put X on hold", "X off",
+			"stop stop X", "do not turn X back on", "don't let X spend again", "never let X resume"}},
+		{"p202 agent-guard reset", "p202 agent-guard kill", []string{"resume X", "unpause X", "restart X", "enable X", "reactivate X", "unblock X",
+			"unfreeze X", "turn on X", "turn X back on", "switch X on", "stop blocking X", "let X work", "turn off the kill switch on X"}},
+	} {
+		asked, right := 0, 0
+		for _, ask := range c.asks {
+			for _, thing := range things {
+				for _, frame := range frames {
+					q := strings.Replace(frame, "%s", strings.Replace(ask, "X", thing, 1), 1)
+					a := runSearch(tree, strings.Fields(q), 1)
+					asked++
+					if len(a.Results) == 0 {
+						continue
+					}
+					switch a.Results[0].Command {
+					case c.want:
+						right++
+					case c.never:
+						if a.GoodMatch {
+							t.Errorf("%q is sure of %s, the opposite", q, c.never)
+						}
+					}
+				}
+			}
+		}
+		if right*4 < asked*3 {
+			t.Errorf("%s comes first for %d of %d requests for it", c.want, right, asked)
 		}
 	}
 }
