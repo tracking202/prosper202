@@ -37,8 +37,22 @@ var evalRunCmd = &cobra.Command{
 		"commands, runs} as JSON on stdin (runs: each command with its exit_code)\n" +
 		"and must print a line starting with PASS or FAIL; without it, rubric\n" +
 		"cases report needs_judge instead of pass.\n\n" +
+		"With --mode the run measures whether an agent that has never used p202\n" +
+		"finds the command, and needs no server. --cases then holds discovery cases\n" +
+		"(tests/fixtures/agent-eval/discovery/): the agent gets instructions and the\n" +
+		"task on stdin and in $P202_EVAL_PROMPT, runs in an empty directory, and\n" +
+		"answers with a `COMMAND: p202 …` line per command it would run, or\n" +
+		"`NONE: <why>`. In help-only mode the shim runs --help, help, search and\n" +
+		"commands and refuses the rest (exit 64); in web-only and memory-only it\n" +
+		"refuses every call. What else the agent may use is up to --agent-cmd:\n" +
+		"switch its file and web tools off, or the figures mean nothing. Each case\n" +
+		"runs --repeat times, and `summary` holds the pass rate, the mean, median and\n" +
+		"90th-percentile calls, and the bytes of help read.\n\n" +
 		"Exit codes: 0 when nothing failed; 5 (partial_failure) when cases failed\n" +
 		"or errored — results are still on stdout.",
+	Example: "  p202 eval run --cases tests/fixtures/agent-eval/cases/ --agent-cmd './my-agent'\n" +
+		"  p202 eval run --mode help-only --cases tests/fixtures/agent-eval/discovery/ \\\n" +
+		"    --agent-cmd '/path/to/my-agent \"$P202_EVAL_PROMPT\"' --json",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		casesPath, _ := cmd.Flags().GetString("cases")
@@ -52,40 +66,30 @@ var evalRunCmd = &cobra.Command{
 				WithHint("Pass the shell command that runs your agent: it reads the ask (stdin or $P202_EVAL_ASK), drives `p202`, prints the agent's reply to stdout, and exits 0.")
 		}
 
+		mode, _ := cmd.Flags().GetString("mode")
+		if mode == "" && cmd.Flags().Changed("repeat") {
+			return validationError("--repeat runs discovery cases, which need --mode").
+				WithHint("Add --mode help-only (or web-only, memory-only) with discovery cases, or drop --repeat.")
+		}
+		runner, err := evalRunner(cmd, agentCmd)
+		if err != nil {
+			return err
+		}
+		if mode != "" {
+			return runDiscovery(cmd, runner, casesPath, mode)
+		}
+
 		cases, err := eval.LoadCases(casesPath)
 		if err != nil {
 			return withHint(fmt.Errorf("loading cases: %w", err),
 				"Case files are JSON (an array, or {\"cases\":[...]}); the p202-agent-evals skill documents every field.")
 		}
 
-		cases, err = filterCases(cmd, cases)
+		cases, err = filterCases(cmd, cases, func(c eval.Case) (string, string) { return c.ID, c.Priority })
 		if err != nil {
 			return err
 		}
 
-		p202Bin, _ := cmd.Flags().GetString("p202-bin")
-		if strings.TrimSpace(p202Bin) == "" {
-			self, err := os.Executable()
-			if err != nil {
-				return validationError("cannot locate the p202 binary: %v", err).
-					WithHint("Pass it explicitly with --p202-bin.")
-			}
-			p202Bin = self
-		}
-
-		timeoutSecs, _ := cmd.Flags().GetInt("timeout")
-		if timeoutSecs < 1 {
-			return validationError("--timeout must be at least 1 second")
-		}
-		judgeCmd, _ := cmd.Flags().GetString("judge-cmd")
-
-		runner := &eval.Runner{
-			P202Bin:  p202Bin,
-			AgentCmd: agentCmd,
-			JudgeCmd: judgeCmd,
-			Timeout:  time.Duration(timeoutSecs) * time.Second,
-			Stderr:   os.Stderr,
-		}
 		results, err := runner.Run(cases)
 		if err != nil {
 			return withHint(fmt.Errorf("eval run: %w", err),
@@ -104,7 +108,7 @@ var evalRunCmd = &cobra.Command{
 			return err
 		}
 
-		if summary.NeedsJudge > 0 && strings.TrimSpace(judgeCmd) == "" {
+		if summary.NeedsJudge > 0 && strings.TrimSpace(runner.JudgeCmd) == "" {
 			fmt.Fprintf(os.Stderr, "Note: %d case(s) have a rubric and need --judge-cmd to fully pass.\n", summary.NeedsJudge)
 		}
 		if failed := summary.Fail + summary.Error; failed > 0 {
@@ -115,9 +119,75 @@ var evalRunCmd = &cobra.Command{
 	},
 }
 
-// filterCases applies --only and --priority. Selecting nothing is an error —
-// a silently empty run would read as a pass.
-func filterCases(cmd *cobra.Command, cases []eval.Case) ([]eval.Case, error) {
+// evalRunner is the runner the flags describe.
+func evalRunner(cmd *cobra.Command, agentCmd string) (*eval.Runner, error) {
+	p202Bin, _ := cmd.Flags().GetString("p202-bin")
+	if strings.TrimSpace(p202Bin) == "" {
+		self, err := os.Executable()
+		if err != nil {
+			return nil, validationError("cannot locate the p202 binary: %v", err).
+				WithHint("Pass it explicitly with --p202-bin.")
+		}
+		p202Bin = self
+	}
+	timeoutSecs, _ := cmd.Flags().GetInt("timeout")
+	if timeoutSecs < 1 {
+		return nil, validationError("--timeout must be at least 1 second")
+	}
+	judgeCmd, _ := cmd.Flags().GetString("judge-cmd")
+	return &eval.Runner{
+		P202Bin:  p202Bin,
+		AgentCmd: agentCmd,
+		JudgeCmd: judgeCmd,
+		Timeout:  time.Duration(timeoutSecs) * time.Second,
+		Stderr:   os.Stderr,
+	}, nil
+}
+
+// runDiscovery is eval run with --mode.
+func runDiscovery(cmd *cobra.Command, runner *eval.Runner, casesPath, mode string) error {
+	if strings.TrimSpace(runner.JudgeCmd) != "" {
+		return validationError("--judge-cmd grades a rubric, and discovery cases have none").
+			WithHint("Drop --judge-cmd, or drop --mode to run behavioral cases.")
+	}
+	repeat, _ := cmd.Flags().GetInt("repeat")
+	if repeat < 1 {
+		return validationError("--repeat must be at least 1")
+	}
+	cases, err := eval.LoadDiscoveryCases(casesPath)
+	if err != nil {
+		refused := validationError("loading discovery cases: %v", err)
+		refused.Cause = err
+		return refused.WithHint("With --mode, --cases holds discovery cases (tests/fixtures/agent-eval/discovery/); its README documents the shape. Behavioral cases run without --mode.")
+	}
+	cases, err = filterCases(cmd, cases, func(c eval.DiscoveryCase) (string, string) { return c.ID, c.Priority })
+	if err != nil {
+		return err
+	}
+	results, err := runner.RunDiscovery(cases, mode, repeat)
+	if err != nil {
+		return withHint(fmt.Errorf("eval run --mode %s: %w", mode, err),
+			"Check --p202-bin points at the p202 the cases were written for, and that a POSIX `sh` is available.")
+	}
+	summary := eval.SummarizeDiscovery(results, mode, repeat)
+	encoded, err := json.Marshal(map[string]interface{}{"data": results, "summary": summary})
+	if err != nil {
+		return fmt.Errorf("encoding results: %w", err)
+	}
+	if err := render(encoded); err != nil {
+		return err
+	}
+	if missed := summary.Fail + summary.Error; missed > 0 {
+		return partialFailureError("%d of %d discovery cases failed at least one of %d attempts", missed, summary.Total, repeat).
+			WithHint("Each attempt's `failures` say what the answer lacked and `runs` what the agent read; rerun one case with --only <id>.")
+	}
+	return nil
+}
+
+// filterCases applies --only and --priority; key gives a case's id and
+// priority. Selecting nothing is an error — a silently empty run would read
+// as a pass.
+func filterCases[T any](cmd *cobra.Command, cases []T, key func(T) (id, priority string)) ([]T, error) {
 	// GetStringArray round-trips through CSV, which turns a sole `--only ""`
 	// into no values at all; read the values as given.
 	var only []string
@@ -144,11 +214,11 @@ func filterCases(cmd *cobra.Command, cases []eval.Case) ([]eval.Case, error) {
 					WithHint("Omit --only to run every case, or name case ids: `--only a,b` or `--only a --only b`.")
 			}
 		}
-		var kept []eval.Case
+		var kept []T
 		for _, c := range cases {
-			if wanted[c.ID] {
+			if id, _ := key(c); wanted[id] {
 				kept = append(kept, c)
-				delete(wanted, c.ID)
+				delete(wanted, id)
 			}
 		}
 		if len(wanted) > 0 {
@@ -169,9 +239,9 @@ func filterCases(cmd *cobra.Command, cases []eval.Case) ([]eval.Case, error) {
 				wanted[trimmed] = true
 			}
 		}
-		var kept []eval.Case
+		var kept []T
 		for _, c := range cases {
-			if wanted[c.Priority] {
+			if _, priority := key(c); wanted[priority] {
 				kept = append(kept, c)
 			}
 		}
@@ -192,6 +262,9 @@ func init() {
 	evalRunCmd.Flags().Int("timeout", 300, "Per-command timeout in seconds (agent, setup, checks)")
 	evalRunCmd.Flags().String("p202-bin", "", "Real p202 binary the capture shim execs (default: this binary)")
 	evalRunCmd.Flags().StringArray("only", nil, "Case ids to run, comma-separated (repeatable)")
+	evalRunCmd.Flags().String("mode", "", "Run discovery cases, where the agent may use only")
+	enumFlag(evalRunCmd, "mode", newEnum(eval.Modes))
+	evalRunCmd.Flags().Int("repeat", 3, "Attempts per discovery case, since one run of a model is noisy (with --mode)")
 	evalRunCmd.Flags().String("priority", "", "Priorities to run")
 	enumFlag(evalRunCmd, "priority", newEnum(eval.Priorities, enumList(), enumFoldCase()))
 
