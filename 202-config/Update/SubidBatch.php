@@ -487,6 +487,7 @@ final class SubidBatch
                 'source' => ConversionSource::SUBID_UPLOAD->value,
                 'user_agent' => 'subid-upload',
                 'pixel_type' => 0,
+                'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
             ];
             if (isset($entry['transaction_id'])) {
                 $data['transaction_id'] = $entry['transaction_id'];
@@ -501,7 +502,8 @@ final class SubidBatch
                 $data['conv_time'] = $entry['conv_time'];
             }
             $unfilter = function (int $lockedClickId) use ($userId): void {
-                // A converting click is never left filtered.
+                // A converting click is never left filtered; what the filter decided stays (BotHold).
+                (new \Prosper202\Click\MysqlClickRepository($this->conn))->keepUnrecordedVerdict($lockedClickId);
                 foreach (['UPDATE 202_clicks SET click_filtered = 0 WHERE click_id = ? AND user_id = ?',
                     'UPDATE 202_clicks_spy SET click_filtered = 0 WHERE click_id = ? AND user_id = ?'] as $sql) {
                     $stmt = $this->conn->prepareWrite($sql);
@@ -627,6 +629,11 @@ final class SubidBatch
             // reports by return value (the pages), mysqli_sql_exception
             // where it throws (the API) — escaping here would report a
             // committed clear as a failure (CLAUDE.md #13).
+            try {
+                (new \Prosper202\Click\MysqlClickRepository($this->conn))->keepUnrecordedVerdict($clickId);
+            } catch (QueryException | \mysqli_sql_exception $e) {
+                error_log('delete subids: noting that click ' . $clickId . ' was filtered failed: ' . $e->getMessage());
+            }
             foreach (['UPDATE 202_clicks SET click_filtered = 0 WHERE click_id = ? AND user_id = ?',
                 'UPDATE 202_clicks_spy SET click_filtered = 0 WHERE click_id = ? AND user_id = ?'] as $sql) {
                 try {

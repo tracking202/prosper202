@@ -109,7 +109,8 @@ info:
     (record, soft/hard mode, cascade counts) without deleting. Fail-closed
     on unsupported endpoints. Advertised via `features.delete_dry_run`.
     A POST, PUT or PATCH takes `dry_run=1` only where the route documents a
-    preview (the Update routes, `POST /system/retention/delete-before`);
+    preview (the Update routes, `POST /campaigns/{id}/clone`,
+    `POST /system/retention/delete-before`);
     every other write answers `422` naming `dry_run` and writes nothing.
 
     ## Staged Writes
@@ -238,7 +239,7 @@ tags:
   - name: Conversions
     description: Conversion tracking
   - name: Setup
-    description: The UI's Setup section's code and per-source settings — a landing page's tracking code (Get LP Code), the conversion pixels and postback URLs (Postback / Pixel), a traffic source's custom variables and an account's pixels (Traffic Sources). Role permission `access_to_setup_section` on every route, and `remove_traffic_source` as well on a traffic source's variables (Setup > Traffic Sources shows its variables dialog only to a role with it)
+    description: The UI's Setup section's code and per-source settings — a landing page's tracking code (Get LP Code), the conversion pixels and postback URLs (Postback / Pixel), a traffic source's custom variables and an account's pixels (Traffic Sources). Role permission `access_to_setup_section` on every route, and `remove_traffic_source` as well to remove a traffic source's variable (as the variables dialog on Setup > Traffic Sources asks)
   - name: Update
     description: The UI's Update section — set past clicks' CPC, mark subids converted, delete subids, reset a campaign's subids, upload a revenue report. Role permission `access_to_update_section` (and `delete_individual_subids` to delete subids); every write has a `?dry_run=1` preview
   - name: Reports
@@ -754,6 +755,66 @@ paths:
                               that cannot be read or kept; null otherwise
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /system/release-notes:
+    get:
+      tags: [System]
+      summary: What changed in the installed version, or since another
+      description: |
+        The release notes this install ships (`202-config/changelogs.json`);
+        no network request is made. The installed version's, or with `since`
+        those of every version after it, newest first. When the file has none
+        for the installed version, `installed_version_has_notes` is false and
+        `releases` is empty.
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemReleaseNotes
+      parameters:
+        - name: since
+          in: query
+          description: List every version after this one; three or four numbers with dots and no v
+          schema:
+            type: string
+            pattern: '^\d+(?:\.\d+){2,3}(?:-[a-zA-Z0-9]+)?$'
+            example: 1.9.76
+      responses:
+        "200":
+          description: The notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      installed_version:
+                        type: string
+                      installed_version_has_notes:
+                        type: boolean
+                      latest_version_with_notes:
+                        type: string
+                        nullable: true
+                      since:
+                        type: string
+                        nullable: true
+                      releases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            version:
+                              type: string
+                            installed:
+                              type: boolean
+                            notes:
+                              type: array
+                              items:
+                                type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /system/login-log:
     get:
@@ -1952,6 +2013,96 @@ paths:
                 $ref: "#/components/schemas/LibraryUsesResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /campaigns/{id}/clone:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Campaigns]
+      summary: Clone a campaign
+      description: |
+        Creates a campaign with every setting of this one: its offer URLs,
+        payout, currency, category, cloaking, rotation, payout mode,
+        identity signals, app registration and attribution model. The copy
+        gets its own id and public id. The trackers, landing pages, text
+        ads, goals, unit economics and clicks stay with the source.
+
+        `aff_campaign_name` names the copy. Without it the copy takes the
+        source's name with ` (Clone)` after it, the source's name cut so that
+        the whole fits in 50 characters. Any other field is a `422`.
+
+        The source is read and the copy written in one transaction: a
+        failure at any step leaves nothing behind. A campaign whose category
+        was removed is a `422` on `aff_network_id`, as creating one in it is.
+
+        `?dry_run=1` answers the copy as it would be stored and writes
+        nothing; an `Idempotency-Key` sent with it is not spent. Send its
+        `source_version` with the clone to get that copy or a `409`.
+        Stageable (`?staged=1`); the proposal's `preview` is the dry run's
+        answer, and the proposal keeps the `source_version`: once the
+        campaign has changed, applying it is a `409` and nothing is made. Role
+        permission `access_to_setup_section`. Advertised as
+        `features.campaign_clone`.
+      operationId: cloneCampaign
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                aff_campaign_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+                source_version:
+                  type: string
+                  pattern: "^[0-9a-f]{40}$"
+                  description: The campaign's `version` the copy is made from, as the dry run or GET answers it.
+      responses:
+        "200":
+          description: The preview (`dry_run=1`); nothing was written.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      action:
+                        type: string
+                        enum: [clone]
+                      resource:
+                        type: string
+                        enum: [campaigns]
+                      source_id: {type: integer}
+                      source_version: {type: string}
+                      record:
+                        allOf:
+                          - $ref: "#/components/schemas/CampaignCreate"
+                        description: The fields the copy would hold. Its ids are given when it is created.
+        "201":
+          description: The copy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignResponse"
+        "202":
+          description: Staged (`?staged=1`); nothing was written.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            The campaign is no longer at the `source_version` sent (code
+            `version_conflict`; `details.current_version` is the one it has).
+            Nothing was created.
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /campaigns/{id}/economics:
     parameters:
@@ -14281,7 +14432,13 @@ paths:
         when others remain; call again). The send's checks run again, so a
         conversion still held back is withheld again. A conversion already
         sent is never sent twice. 422 when `delivery_id` is not a failed or
-        withheld conversion of this destination.
+        withheld conversion of this destination. A conversion withheld with
+        a `last_error` that begins `withheld: bot check` is on a click with a
+        bot or fraud verdict and nothing authenticated confirmed it: send its
+        `delivery_id` with `real_sale` true to say the sale is real. It is
+        then sent, and every destination and offline conversion file takes
+        it from then on. 422 on `real_sale` for any other delivery, or with
+        `status`.
       operationId: resendDestinationDeliveries
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
@@ -14294,6 +14451,7 @@ paths:
               properties:
                 delivery_id: {type: integer, description: One delivery; not with status}
                 status: {type: string, enum: [failed, withheld], description: Every delivery of this status; not with delivery_id}
+                real_sale: {type: boolean, default: false, description: "With delivery_id, and only for one withheld by the bot check: the sale is real, so send it"}
       responses:
         "200":
           description: How many were queued again
@@ -17188,7 +17346,10 @@ paths:
         breakdowns count every install beside them. `events`, `goals_reached` and
         `revenue` are the goals trusted installs reached (`trusted=`
         recomputes `installs` and these over that class, `meta.trusted:
-        as-filtered`); `revenue` is the value of payable outcomes.
+        as-filtered`); `revenue` is the value of payable outcomes, in the
+        account's `currency`. What the ledger credited in another currency is
+        never added to it: `other_currencies` lists it, on the row, total or
+        event that earned it and beside `data` for the whole answer.
         `installs` has one meaning in every grouping: the install groupings'
         rows sum to the totals, and `group_by=goal` — the funnel, one row per
         goal with its `after` and owner — counts the installs of that class
@@ -21684,6 +21845,25 @@ paths:
       tags:
       - LTV
       summary: Create an outbound webhook
+      callbacks:
+        subscriptionChanged:
+          '{$request.body#/url}':
+            post:
+              summary: What `subscription.changed` delivers
+              requestBody:
+                content:
+                  application/json:
+                    schema:
+                      type: object
+                      properties:
+                        type: {type: string, enum: [subscription.changed.v1]}
+                        timestamp: {type: string, format: date-time}
+                        data: {$ref: '#/components/schemas/LtvSubscriptionChanged'}
+                        id: {type: string}
+                        event: {type: string, enum: [subscription.changed], deprecated: true, description: Read type}
+                        occurred_at: {type: integer, deprecated: true, description: Read timestamp}
+              responses:
+                '200': {description: Any 2xx takes the delivery}
       description: |
         Needs the `ltv:write` scope. The answer carries the webhook's secret, once: a `whsec_` secret, which a
         Standard Webhooks library takes as it is. Every delivery is signed the Standard Webhooks way:
@@ -22785,9 +22965,9 @@ paths:
   # ─── Setup ──────────────────────────────────────────────────────────
   # The UI's Setup section's code and per-source settings. Every route asks
   # for the role permission `access_to_setup_section` (as every Setup page
-  # does) and the path's scope area; the variables routes ask for
-  # `remove_traffic_source` first (as the Traffic Sources page does before
-  # it shows the variables dialog).
+  # does) and the path's scope area; removing a variable asks for
+  # `remove_traffic_source` first (as the Traffic Sources page's variables
+  # dialog does).
 
   /landing-pages/{id}/split-test:
     parameters:
@@ -23541,11 +23721,11 @@ paths:
         sets that token's default instead. The traffic source must be the
         caller's and not removed.
 
-        Every variables route needs the role permissions
-        `remove_traffic_source` and `access_to_setup_section` (Super user and
-        Admin have both): Setup > Traffic Sources shows the variables dialog,
-        and the variables it edits, only to a role with both. A role without
-        them is answered `403` naming `remove_traffic_source` first.
+        Every variables route needs the role permission
+        `access_to_setup_section` (Super user, Admin and Campaign manager);
+        removing one also needs `remove_traffic_source` (Super user and
+        Admin), as the variables dialog on Setup > Traffic Sources does. A
+        role without it is answered `403` naming `remove_traffic_source`.
       operationId: listPpcNetworkVariables
       responses:
         "200":
@@ -23644,7 +23824,8 @@ paths:
       description: >-
         Retires the variable (soft delete), as the Setup dialog retires a row
         it no longer lists: new links stop carrying it, and clicks already
-        recorded with it keep their values. Stageable with `?staged=1`.
+        recorded with it keep their values. Needs the role permission
+        `remove_traffic_source` as well. Stageable with `?staged=1`.
       operationId: deletePpcNetworkVariable
       responses:
         "200":
@@ -28262,6 +28443,7 @@ components:
             click_too_old: {type: integer}
             before_click: {type: integer}
             not_accounts_click: {type: integer}
+            bot_click: {type: integer, description: "The click has a bot or fraud verdict (or was filtered for a reason nothing recorded) and nothing authenticated confirmed the sale"}
             click_too_recent: {type: integer}
             negative_value: {type: integer}
             no_currency: {type: integer}
@@ -30169,6 +30351,17 @@ components:
         status: {type: string, enum: [active, disabled, dead]}
         created_at: {type: integer, description: "Unix seconds"}
         updated_at: {type: integer, description: "Unix seconds"}
+
+    LtvSubscriptionChanged:
+      type: object
+      description: The `data` of a `subscription.changed` delivery, from an API write and the hourly sweep alike.
+      required: [subscription_id, customer_id, action, status, previous_status]
+      properties:
+        subscription_id: {type: integer}
+        customer_id: {type: integer}
+        action: {type: string, enum: [upsert, renewal, cancel, refund]}
+        status: {type: string, enum: [trialing, active, past_due, paused, canceled], description: "What this change left it at"}
+        previous_status: {type: string, nullable: true, enum: [trialing, active, past_due, paused, canceled, null], description: "What it was before; null when this change created it"}
 
     LtvWebhookDelivery:
       type: object
@@ -32164,8 +32357,6 @@ components:
         user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
         zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
         # end generated
-        revcontent_user_id: {$ref: "#/components/schemas/StoredSecret"}
-        revcontent_user_secret: {$ref: "#/components/schemas/StoredSecret"}
         lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
         lpo_bridge_config: {$ref: "#/components/schemas/StoredSecret"}
 
@@ -33756,6 +33947,19 @@ components:
         revenue:
           type: number
           description: Both platforms — iOS `decoded_revenue`, Android the value of trusted installs' payable outcomes
+        currency:
+          type: string
+          description: The account's currency, which `revenue` and the events' revenue are in
+        other_currencies:
+          type: array
+          description: >-
+            Android — what the ledger credited in another currency (null where it
+            recorded none), which `revenue` leaves out and nothing converts.
+            Absent on a row with none, and on every iOS row: a postback's decoded
+            revenue is the amount set on its goal or encoding, in the account's
+            currency by definition.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         received:
           type: integer
           description: Android — every install in the group, whatever its state
@@ -33840,6 +34044,12 @@ components:
                 type: integer
               revenue:
                 type: number
+              other_currencies:
+                type: array
+                description: >-
+                  As on the row, for this goal; absent when it has none.
+                items:
+                  $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     AppReportTotals:
       type: object
@@ -33866,6 +34076,14 @@ components:
           type: integer
         revenue:
           type: number
+        currency:
+          type: string
+        other_currencies:
+          type: array
+          description: >-
+            As on a group; absent when there is none.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         measurable:
           type: integer
         decoded:
@@ -33887,6 +34105,10 @@ components:
                 type: integer
               revenue:
                 type: number
+              other_currencies:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OtherCurrencyRevenue"
         received:
           type: integer
         organic:
@@ -33955,6 +34177,14 @@ components:
               type: integer
             revenue:
               type: number
+            currency:
+              type: string
+            other_currencies:
+              type: array
+              description: >-
+                Android's; absent when there is none.
+              items:
+                $ref: "#/components/schemas/OtherCurrencyRevenue"
 
     AdPlatformObject:
       type: object
@@ -34308,7 +34538,7 @@ components:
         summary:
           type: object
           nullable: true
-          description: What was sent - event, value, currency and transaction_id, the mapped params' names (true), consent, and which identifiers went (client_id and user_id true or false, user_data the hashed fields' names), never their values.
+          description: What was sent - event, value, currency and transaction_id, the mapped params' names (true), consent, and which identifiers went (client_id and user_id true or false, user_data the hashed fields' names), never their values. A GA4 delivery that left mapped parameters out because the value looks personal has left_out, each parameter's name with email or phone; absent when none was.
         created_at: {type: integer}
         sent_at: {type: integer, nullable: true}
     AppNotification:
@@ -34470,6 +34700,16 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/AppReportTotals"
                 - $ref: "#/components/schemas/AppReportTotalsByPlatform"
+        currency:
+          type: string
+          description: The account's currency
+        other_currencies:
+          type: array
+          description: >-
+            The window's revenue credited in another currency than `currency`,
+            that of `data.totals`. Empty when there is none. No figure adds it.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
         meta:
           type: object
           properties:

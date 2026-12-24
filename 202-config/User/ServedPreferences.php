@@ -69,7 +69,7 @@ final class ServedPreferences
      * signing key; `cb_verified` is ClickBank's flag, not the key.)
      */
     private const OTHER_SECRETS = [
-        'revcontent_user_id', 'revcontent_user_secret', 'lpo_site_key', 'lpo_bridge_config',
+        'lpo_site_key', 'lpo_bridge_config',
     ];
 
     private function __construct()

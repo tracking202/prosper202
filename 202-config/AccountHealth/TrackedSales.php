@@ -155,7 +155,7 @@ final class TrackedSales
             } elseif (!isset($sales[$key])) {
                 $notFound++;
                 if ($cost > 0) {
-                    $missing[] = [$k->raw, $cost];
+                    $missing[$i] = $cost;
                 }
             } elseif (($saw = self::sawTheClicks($sales[$key]['clicks'], $k->clicks)) !== 'ok') {
                 $saw === 'few' ? $fewClicks++ : $manyClicks++;
@@ -177,21 +177,17 @@ final class TrackedSales
             }
         }
         unset($keys, $places, $sales);
-        usort($missing, static fn (array $a, array $b): int => $b[1] <=> $a[1]);
+        arsort($missing);
+        $missing = array_map(static fn (int $i): string => $d->keywords[$i]->raw, array_slice(array_keys($missing), 0, 10));
 
         // Each campaign's keywords, read once: the keywords give the
         // campaign they belong to, so no campaign reads every keyword.
-        $own = [];
-        foreach ($d->keywords as $k) {
-            if ($k->c !== null) {
-                $own[spl_object_id($k->c)][] = $k;
-            }
-        }
+        $own = new RowsByKey($d->keywords, static fn (ExportKeyword $k): ?int => $k->c === null ? null : spl_object_id($k->c));
         $byUtm = self::byName($campaigns, static fn (string $n): string => mb_strtolower(Numbers::trim($clean($n)), 'UTF-8'));
         $utm = $viaKeywords = $notMatched = 0;
         foreach ($d->campaigns as $c) {
             $key = mb_strtolower(Numbers::trim($clean($c->name)), 'UTF-8');
-            $mine = $own[spl_object_id($c)] ?? [];
+            $mine = $own->of(spl_object_id($c));
             $clicks = self::clicksOf($c, $mine);
             if (isset($byUtm[$key]) && self::sawTheClicks($byUtm[$key]['clicks'], $clicks) === 'ok') {
                 $c->trackedCover = $byUtm[$key]['clicks'] / $clicks;
@@ -269,7 +265,7 @@ final class TrackedSales
                 'too_many_clicks' => $manyClicks,
                 'not_found' => $notFound,
                 'matched_spend_share' => $spend > 0 ? Numbers::round($matchedSpend / $spend * 10000) / 10000 : null,
-                'not_found_by_spend' => array_map(static fn (array $m): string => $m[0], array_slice($missing, 0, 10)),
+                'not_found_by_spend' => $missing,
             ],
             'campaigns' => ['matched_by_utm_campaign' => $utm, 'matched_by_keywords' => $viaKeywords, 'not_matched' => $notMatched],
             'google_conversions' => $googleConversions,

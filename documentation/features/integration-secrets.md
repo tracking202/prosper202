@@ -69,8 +69,8 @@ saved.
 
 The Shopify webhook secret is the first. These are still plaintext and move
 in later releases: the other [integrations'
-secrets](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance) and
-the RevContent credentials in `202_users_pref`; the DNI network API keys (`202_dni_networks.apiKey`); the
+secrets](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance) in
+`202_users_pref`; the DNI network API keys (`202_dni_networks.apiKey`); the
 LTV webhook and attribution export signing secrets. The Play Integrity
 credentials, destination and ad platform credentials, postback credentials
 and sync job API keys are already sealed, under keys in

@@ -485,7 +485,7 @@ final class SetupPagesAccountScopeIntegrationTest extends TestCase
     /**
      * Check my page reads only the account's own landing page: another
      * account's is refused before any fetch, and the account's own is
-     * fetched from its saved URL (mine.example never resolves).
+     * fetched from its saved URL (mine.example is not looked up in a test run, OfflineRun).
      */
     public function testCheckMyPageReadsOnlyTheAccountsOwnLandingPage(): void
     {
@@ -503,7 +503,7 @@ final class SetupPagesAccountScopeIntegrationTest extends TestCase
             self::q('UPDATE 202_landing_pages SET landing_page_id_public = NULL WHERE landing_page_id = ' . self::USER);
         }
         self::assertStringNotContainsString('not yours', $mine);
-        self::assertStringContainsString('Your page was not fetched: mine.example does not resolve to an address from this server.', $mine);
+        self::assertStringContainsString('Your page was not fetched: mine.example was not looked up: no nameserver', $mine);
 
         self::assertStringContainsString('Choose a landing page', $check(0), 'an id that is not one is refused by name');
     }

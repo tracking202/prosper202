@@ -21,7 +21,6 @@ final class ServedPreferencesTest extends TestCase
     /** The credentials the table holds today; none may move to SERVED. */
     private const KNOWN_SECRETS = [
         'cb_key', 'jvzoo_ipn_secret_key', 'zaxaa_api_signature', 'ipqs_api_key',
-        'revcontent_user_id', 'revcontent_user_secret',
         'user_slack_incoming_webhook', 'lpo_site_key', 'lpo_bridge_config', 'paykickstart_ipn_secret_keys',
     ];
 
@@ -204,7 +203,7 @@ final class ServedPreferencesTest extends TestCase
         return [
             'user_id' => 1, 'user_pref_limit' => 50, 'user_pref_show' => null, 'cb_verified' => 1,
             'cb_key' => 'stored-cb', 'jvzoo_ipn_secret_key' => null, 'zaxaa_api_signature' => '',
-            'ipqs_api_key' => 'stored-ipqs', 'revcontent_user_id' => null, 'revcontent_user_secret' => 'stored-rc',
+            'ipqs_api_key' => 'stored-ipqs',
             'user_slack_incoming_webhook' => 'https://hooks.slack.com/services/T/B/stored-slack',
             'lpo_site_key' => 'stored-lpo', 'lpo_bridge_config' => '{"ctx_key":"stored-ctx"}',
             'user_daily_email' => '07', 'lpo_status' => 'active',

@@ -177,8 +177,7 @@ free-text value given as `""` clears it. `GET` returns the whole preferences
 row, and never an integration secret: each one is answered as whether one is
 stored, `"cb_key": {"stored": true}` (or `false`). Those are the fields set on
 Integrations below (`GET /system/integrations` says how many PayKickstart keys),
-the RevContent id and secret, and the Landing Page Optimizer's `lpo_site_key`
-and `lpo_bridge_config`. A
+and the Landing Page Optimizer's `lpo_site_key` and `lpo_bridge_config`. A
 column is served as stored only once it is on the list of columns that hold
 no credential (`Prosper202\User\ServedPreferences`), so a new one is a secret
 until someone decides otherwise.

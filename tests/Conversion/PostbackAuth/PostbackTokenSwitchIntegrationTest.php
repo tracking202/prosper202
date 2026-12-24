@@ -69,7 +69,8 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::requireScratch();
         $users = self::A . ',' . self::B;
         self::q("DELETE FROM 202_postback_auth WHERE user_id IN ($users)");
-        self::q("DELETE FROM 202_inbound_log WHERE user_id IN ($users)");
+        // Not DELETE: while InnoDB purges deleted rows, a newest-first read can miss live ones.
+        self::q('TRUNCATE TABLE 202_inbound_log');
         self::q("DELETE FROM 202_inbound_log_prune WHERE user_id IN ($users)");
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = '
             . self::CLICK . ')');

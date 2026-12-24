@@ -88,7 +88,8 @@ final class StagedChangesController
      *   'site_key'        -> lpo_site_key only
      *   'api_signature'   -> zaxaa_api_signature only
      *   'bridge_config'   -> lpo_bridge_config only
-     *   'revcontent_user' -> revcontent_user_id and revcontent_user_secret only
+     *   'revcontent_user' -> revcontent_user_id and revcontent_user_secret only,
+     *                        which 1.9.82 dropped; a proposal stored before it can still hold them
      * The broader forms were measured and rejected: '_key' also matches
      * export_keyword*, user_pref_keyword and user_keyword_searched_or_bidded;
      * 'signature' also matches attribution_signature and signature_state;

@@ -428,6 +428,34 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertMatchesRegularExpression('~name="ipqs_api_key" required~', $out, 'one not saved is asked for');
     }
 
+    /** The JVZoo card's postback URL is the account's own, and an account that takes only signed postbacks is told it is refused. */
+    public function testTheJvzooCardShowsTheAffiliatePostbackUrl(): void
+    {
+        $shown = static function (): array {
+            $out = self::page(self::PAGE);
+            self::assertSame(1, preg_match('~<details[^>]*data-jvzoo-s2s>.*?</details>~s', $out, $card));
+            self::assertSame(1, preg_match('~data-p202-copy="([^"]+gpb\.php[^"]+)"~', $card[0], $url), $card[0]);
+
+            return [$card[0], html_entity_decode($url[1])];
+        };
+        [$card, $url] = $shown();
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $token = (string) $store->ensureCredentials(self::USER, time())->token;
+        self::assertSame(32, strlen($token));
+        $root = substr($url, 0, (int) strpos($url, 'gpb.php'));
+        self::assertMatchesRegularExpression('~^https?://[^/]+/(?:.*/)?tracking202/static/$~', $root);
+        self::assertSame(\Prosper202\Setup\PostbackCode::jvzooAffiliate($root, $token), $url);
+        self::assertStringContainsString('Use this or the Affiliate IPN URL for a product, not both.', $card);
+        self::assertStringNotContainsString('data-jvzoo-s2s-refused', $card);
+
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'signed' WHERE user_id = " . self::USER);
+        try {
+            self::assertStringContainsString('data-jvzoo-s2s-refused', $shown()[0]);
+        } finally {
+            self::q('DELETE FROM 202_postback_auth WHERE user_id = ' . self::USER);
+        }
+    }
+
     public function testAnEmptyFieldKeepsEachSavedSecret(): void
     {
         $before = self::secrets();

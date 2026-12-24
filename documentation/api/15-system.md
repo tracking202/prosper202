@@ -14,6 +14,7 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/dataengine` | Admin | Data engine job status and pending work |
 | `GET` | `/system/metrics` | Admin | Comprehensive system metrics |
 | `GET` | `/system/info` | Admin + `access_to_settings` | What Account › Settings shows: versions, PHP limits, memcache, clicks, database size, cron, DataEngine, the GeoIP database and its refresh |
+| `GET` | `/system/release-notes` | Admin + `access_to_settings` | The installed version's release notes, or those since a version |
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
@@ -260,6 +261,36 @@ deleting the file. A count waits for no other, so under contention it can come
 out low, never high. rtr.php, offrtr.php and a click answered 503 because no
 URL was kept for an outage lose their clicks without being counted.
 
+### Release notes
+
+`GET /system/release-notes`
+
+```json
+{
+  "data": {
+    "installed_version": "1.9.79",
+    "installed_version_has_notes": true,
+    "latest_version_with_notes": "1.9.79",
+    "since": null,
+    "releases": [
+      { "version": "1.9.79", "installed": true, "notes": ["New: …", "Fixed: …"] }
+    ]
+  }
+}
+```
+
+The notes come from the file this install ships (`202-config/changelogs.json`),
+so nothing newer than the installed version is in them and no network request
+is made. Without parameters, `releases` holds the installed version. When the
+file has no notes for it (a build made between releases),
+`installed_version_has_notes` is `false` and `releases` is empty;
+`latest_version_with_notes` is the newest version that has some.
+
+`?since=1.9.76` lists every version after that one, newest first, compared as
+versions (`1.9.10` is after `1.9.9`). A version is three or four numbers with
+dots and no `v`; anything else, and any other parameter, is a `422` naming it.
+A file that cannot be read is a `500`, never an empty list.
+
 ### Sign-in log
 
 `GET /system/login-log?limit=50&status=not_completed`
@@ -486,6 +517,9 @@ IPN**, where the click is the `tid=[[subid]]` on the affiliate link, and
 click is the `subid=[[subid]]` on the buy link. A sale or rebill is recorded,
 a refund or chargeback reverses it (see
 [3rd party integrations](../tutorials-and-guides/09-3rd-party-integrations.md#jvzoo)).
+The JVZoo card's other affiliate URL, for JVZoo's server-to-server postback, is
+the account's own postback URL and not in this answer: it carries the postback
+token.
 
 ## Traffic sources taken before 1.9.79
 
