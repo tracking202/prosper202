@@ -73,9 +73,9 @@ var actionPhrases = []struct {
 	verbs, particles string
 	action           requestAction
 }{
-	{"turn switch", "on", actionMake},
+	{"turn switch power", "on", actionMake},
 	{"hook", "up", actionMake},
-	{"turn switch shut", "off down", actionStop},
+	{"turn switch shut power", "off down", actionStop},
 	{"take throw", "out off away down gone back", actionDelete},
 	{"pull peel strip", "out off", actionDelete},
 }
@@ -278,6 +278,10 @@ type statedRequest struct {
 	// it names what a thing is taken from ("remove the payout from campaign
 	// 4"). Neither is to delete the thing.
 	partOf, takenFrom bool
+	// agentMayNotStart, agentMayNotStop: agent-guard reset, or kill, would do
+	// the opposite of what it asks.
+	agentMayNotStart, agentMayNotStop bool
+	freesAgent                        bool // it asks to let the agent go
 }
 
 // beforeAPlainOrder are the words that may stand before the verb of one.
@@ -344,7 +348,155 @@ func statedActions(tokens []string) statedRequest {
 	}
 	out.plain, out.notToDo = readsPlainly(tokens)
 	out.partOf, out.takenFrom = namesAPart(tokens, out.plain)
+	out.agentMayNotStart, out.agentMayNotStop = agentDirection(tokens)
+	out.freesAgent = !out.agentMayNotStart && (out.agentMayNotStop || onlyFrees(tokens)) && !saysNo(tokens)
 	return out
+}
+
+// To stop the agent is agent-guard kill, and to stop the kill switch is
+// agent-guard reset: the verb is the same, so what it acts on decides.
+var (
+	agentWords = wordSet("agent agents ai bot bots robot assistant claude automation automations")
+	// brakeWords name the kill switch, or what it does to the agent.
+	brakeWords = wordSet("switch killswitch brake brakes freeze block lock hold stop pause halt suspension restriction ban")
+	// freeing are verbs that let the agent go, whatever they act on.
+	freeing     = wordSet("unblock unfreeze unlock unsuspend unpause lift release")
+	startsAgain = wordSet("restart reenable")
+	stopsAgent  = wordSet("stop pause halt disable deactivate kill freeze suspend block end shut quit cancel")
+	// besideAThing are the words between a verb and what it acts on.
+	besideAThing = wordSet("the my our a an all any this that these those of off down on back up again emergency kill safety tripped s every")
+	itself       = wordSet("it them that this")
+	letsGo       = wordSet("let allow permit restore reset back")
+)
+
+var agentOpposite = map[string]string{"p202 agent-guard kill": "p202 agent-guard reset", "p202 agent-guard reset": "p202 agent-guard kill"}
+
+func anyForm(set map[string]bool, w string) bool {
+	if set[w] {
+		return true
+	}
+	for _, base := range inflectedBases(w) {
+		if set[base] {
+			return true
+		}
+	}
+	return false
+}
+
+// isBrakeAt reports whether the word at i names the kill switch. "Switch off"
+// and "stop the" are verbs unless a word before makes a noun of them.
+func isBrakeAt(tokens []string, i int) bool {
+	if !brakeWords[tokens[i]] {
+		return false
+	}
+	switch tokens[i] {
+	case "brake", "killswitch", "suspension", "restriction":
+		return true
+	}
+	if i == 0 {
+		return false
+	}
+	before := tokens[i-1]
+	return determiners[before] || before == "kill" || before == "emergency" || before == "safety" || before == "tripped"
+}
+
+// isBrakeAfter reports whether the word at j, after a verb and perhaps the
+// agent, is a noun for what holds the agent: "the agent block", but not the
+// second verb of "stop the agent block it" or "stop stop the agent".
+func isBrakeAfter(tokens []string, j int) bool {
+	switch tokens[j] {
+	case "stop", "pause", "halt", "freeze", "block", "lock", "hold":
+		if isBrakeAt(tokens, j) {
+			return true
+		}
+		return tokens[j] != "stop" && tokens[j] != "halt" && agentWords[tokens[j-1]] &&
+			(j+1 == len(tokens) || tokens[j+1] == clauseBreak || tokens[j+1] == "please" || tokens[j+1] == "now")
+	}
+	return brakeWords[tokens[j]]
+}
+
+// actsOn reads what the verb at i acts on: the agent, the kill switch, or
+// neither. For "it", that is what the words before name; both is unclear.
+func actsOn(tokens []string, i int) (agent, brake bool) {
+	for j := i + 1; j < len(tokens) && tokens[j] != clauseBreak; j++ {
+		t := tokens[j]
+		switch {
+		case agentWords[t]:
+			agent = true
+		case isBrakeAfter(tokens, j), !agent && strings.HasSuffix(t, "ing") && anyForm(brakeWords, t): // "the agent block", "stop blocking"
+			return false, true
+		case itself[t] && !agent && (j+1 == len(tokens) || !agentWords[tokens[j+1]] && !brakeWords[tokens[j+1]]):
+			for k := range tokens[:i] {
+				agent = agent || agentWords[tokens[k]]
+				brake = brake || isBrakeAt(tokens, k)
+			}
+			return agent, brake
+		case !besideAThing[t]:
+			return agent, false
+		}
+	}
+	return agent, false
+}
+
+// agentDirection reports whether the first order in a request is to stop the
+// agent (or anything but the kill switch), and whether it is to let it go.
+func agentDirection(tokens []string) (stop, start bool) {
+	for i, t := range tokens {
+		if negated, told := negatedAt(tokens, i); negated {
+			if told && (freeing[t] || startsAgain[t] || letsGo[t] || actionAt(tokens, i) == actionMake) {
+				if agent, brake := actsOn(tokens, i); agent && !brake {
+					return true, false // "do not turn the agent back on"
+				}
+			}
+			continue
+		}
+		first := i == 0 || isClauseStart(tokens[i-1]) || beforeAPlainOrder[tokens[i-1]]
+		if freeing[t] && first {
+			return false, true
+		}
+		if t == "off" || t == "on" || t == "offline" {
+			// "Agent off", "kill switch on", "cut off the bot", "put the bot on hold".
+			if i == 0 {
+				continue
+			}
+			next := clauseBreak
+			if i+1 < len(tokens) {
+				next = tokens[i+1]
+			}
+			if t == "on" && (next == "pause" || next == "hold") && tokens[0] == "put" {
+				return true, false
+			}
+			brake := isBrakeAt(tokens, i-1)
+			agent := !brake && (agentWords[tokens[i-1]] || tokens[i-1] == "cut")
+			if agent && t == "on" && next != clauseBreak && next != "please" && next != "now" && next != "again" {
+				continue // "the agent on campaign 5"
+			}
+			if brake || agent {
+				return agent == (t != "on"), agent == (t == "on")
+			}
+			continue
+		}
+		a := actionAt(tokens, i)
+		makes := a == actionMake || startsAgain[t]
+		stops := a == actionStop && (stopsAgent[baseVerb(t)] || baseVerb(t) == "")
+		if !makes && !stops && a != actionDelete || isBrakeAt(tokens, i) || i > 0 && determiners[tokens[i-1]] || strings.HasSuffix(t, "ed") {
+			continue
+		}
+		if i+1 < len(tokens) && (tokens[i+1] == "switch" || tokens[i+1] == "is" || tokens[i+1] == "was") {
+			continue // "kill switch on", "the pause is over"
+		}
+		switch agent, brake := actsOn(tokens, i); {
+		case agent && brake:
+			return true, true
+		case brake:
+			return makes, !makes
+		case agent:
+			return !makes, makes
+		case stops && (first || orders(tokens, i, false)):
+			return true, false
+		}
+	}
+	return false, false
 }
 
 // readsPlainly is the verb of one plain order to take something away or
@@ -464,15 +616,15 @@ var askedInOwnWords = func() map[string]string {
 	for words, paths := range map[string]string{
 		"rotate roll regenerate renew replace cycle reset swap revoke expire": "app rotate-token|maxx site rotate-ingest|" +
 			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate",
-		"merge combine join unify consolidate dedupe":                "ltv customer merge|ltv company merge",
-		"set replace reorder change edit update rewrite split":       "rotator set-rules|maxx experiment set-sections",
-		"apply approve accept confirm publish push":                  "change apply|ltv offer-pools apply",
-		"repair fix split move":                                      "system traffic-source-owners repair|system traffic-source-owners split",
-		"publish launch start":                                       "maxx experiment publish",
-		"close settle":                                               "conversion shopify-refunds close",
-		"discard reject cancel undo delete remove trash":             "change discard",
-		"kill turnon":                                                "agent-guard kill",
-		"set change keep delete purge limit extend shorten schedule": "system retention set",
+		"merge combine join unify consolidate dedupe":          "ltv customer merge|ltv company merge",
+		"set replace reorder change edit update rewrite split": "rotator set-rules|maxx experiment set-sections",
+		"apply approve accept confirm publish push":            "change apply|ltv offer-pools apply",
+		"repair fix split move":                                "system traffic-source-owners repair|system traffic-source-owners split",
+		"publish launch start":                                 "maxx experiment publish",
+		"close settle":                                         "conversion shopify-refunds close",
+		"discard reject cancel undo delete remove trash":       "change discard",
+		"kill turnon stop pause halt freeze suspend disable deactivate off block shut quit cancel": "agent-guard kill",
+		"set change keep delete purge limit extend shorten schedule":                               "system retention set",
 	} {
 		for _, p := range strings.Split(paths, "|") {
 			out["p202 "+p] = words
@@ -505,6 +657,8 @@ func (r statedRequest) rulesOut(path string) bool {
 	refused := func(a requestAction) bool { return r.refuses[a] && r.opens != a }
 	verbs := commandVerbs(path)
 	switch {
+	case r.agentMayNotStart && path == "p202 agent-guard reset", r.agentMayNotStop && path == "p202 agent-guard kill":
+		return true
 	case refused(actionDelete) && deletes(path),
 		refused(actionStop) && stopVerbs[verbs[0]] && takesAway(path),
 		refused(actionMake) && makes(path, false):
@@ -533,6 +687,9 @@ func (r statedRequest) asksFor(path string) bool {
 	if r.notToDo || r.rulesOut(path) {
 		return false
 	}
+	if path == "p202 agent-guard reset" {
+		return r.freesAgent
+	}
 	if words, ok := askedInOwnWords[path]; ok {
 		return r.mentions(path) && r.plain != "" && sharesWord(words, " "+r.plain+" ")
 	}
@@ -553,9 +710,47 @@ const actionDepth = 10
 // request says nothing about that.
 const unaskedLead = 1.5
 
+func saysNo(tokens []string) bool {
+	for i := range tokens {
+		if negates(tokens, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// onlyFrees reports whether a request with no clear order still asks to let
+// the agent go ("let claude work again"), with no word of stopping in it.
+func onlyFrees(tokens []string) bool {
+	frees := false
+	for i, t := range tokens {
+		if t == "only" || t == "lock" || t == "ban" || t == "restrict" || t == "off" || t == "offline" || t == "down" || t == "cut" || anyForm(stopsAgent, t) && !isBrakeAt(tokens, i) && t != "kill" {
+			return false
+		}
+		frees = frees || freeing[t] || startsAgain[t] || letsGo[t] || actionAt(tokens, i) == actionMake
+	}
+	return frees
+}
+
+func isRanked(ranked []tableScore, path string) bool {
+	for _, s := range ranked {
+		if s.command == path {
+			return true
+		}
+	}
+	return false
+}
+
 // keepActionInCharge moves another command first when the first one does the
 // opposite of what the request says to do.
 func keepActionInCharge(ranked []tableScore, said statedRequest) {
+	if len(ranked) == 0 {
+		return
+	}
+	if other := agentOpposite[ranked[0].command]; other != "" && said.rulesOut(ranked[0].command) && !said.rulesOut(other) && !isRanked(ranked, other) {
+		ranked[0].command = other
+		return
+	}
 	if len(ranked) < 2 {
 		return
 	}
@@ -566,6 +761,8 @@ func keepActionInCharge(ranked []tableScore, said statedRequest) {
 	switch {
 	case said.opens == actionMake && !said.takes && takesAway(first) && !said.asksFor(first):
 		fits = func(p string) bool { return !takesAway(p) }
+	case said.rulesOut(first) && agentOpposite[first] != "" && !said.rulesOut(agentOpposite[first]):
+		fits = func(p string) bool { return p == agentOpposite[first] }
 	case said.rulesOut(first):
 		fits = func(p string) bool { return !said.rulesOut(p) }
 	case (said.opens == actionDelete || said.opens == actionStop) && makes(first, said.opens == actionStop):
@@ -573,7 +770,7 @@ func keepActionInCharge(ranked []tableScore, said statedRequest) {
 		fits = func(p string) bool { return takesAway(p) && !said.rulesOut(p) && strings.HasPrefix(p, beside) }
 		depth = actionDepth
 	case !said.mentions(first):
-		fits = said.mentions
+		fits = func(p string) bool { return said.mentions(p) && !said.rulesOut(p) }
 		limit = ranked[0].score - unaskedLead
 		depth = actionDepth
 	default:

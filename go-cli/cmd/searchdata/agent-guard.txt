@@ -56,6 +56,26 @@ agent proposes a bid from 1.10 to 1.45, tell it go or no go under the policy bef
 before the bot unpauses the retargeting set, run that call past the spend rules and log the verdict
 
 [agent-guard kill]
+turn off the agent
+turn the agent off
+switch off the ai agent
+switch my agent off
+shut off the ai
+shut down the agent
+pause the agent
+pause the ai agent
+halt all agents
+kill the agent
+kill the ai
+disable the ai agent
+suspend the assistant
+block the agent from writing
+turn off all ai agents
+switch the assistant off
+halt the agent now
+disable all agents
+deactivate the ai agent
+power off the ai agent
 stop the agent
 turn the kill switch on
 freeze agent changes
@@ -156,6 +176,26 @@ agent says it was denied a bid lift this morning, find that denial and tell me w
 running in dry run mode for a week, let me review everything it would have done and why
 
 [agent-guard reset]
+turn on the ai agent
+switch the agent on again
+switch all agents back on
+start the ai agent up again
+restart all agents
+reactivate all ai agents
+enable the ai agent
+unpause the ai agent
+unpause all agents
+unblock the ai agent
+unblock all agents
+unsuspend the ai
+turn the robot back on
+switch the kill switch off again
+disable the ai kill switch
+cancel the kill switch
+remove the kill switch
+take the kill switch off
+lift the agent freeze
+stop blocking the ai agent
 turn off the kill switch
 let ai agents make changes again
 resume agents after emergency stop
