@@ -20,8 +20,11 @@ import (
 
 const (
 	// confidentCoverage is the share of the query's words the first result
-	// must match to be a confident answer. On 137 development queries (the
-	// UI's page names, ways of asking for Spy, the agent-eval asks, phrasings
+	// must pass to be a confident answer. At exactly three quarters a first
+	// result was right 15 times in 34, and 13 of 90 requests no command does
+	// reached it, so three quarters itself is not enough. When it was, on 137
+	// development queries (the UI's page names, ways of asking for Spy, the
+	// agent-eval asks, phrasings
 	// written before tuning, typos, the queries search_test pins) 90 first
 	// results reach it and 84 of those are right; 30 right answers fall below
 	// it, which is why it is a flag and not a refusal. Sets sealed until
@@ -261,7 +264,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
 	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
 	answer.Terms = terms
-	bySummed, byBM25F := rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping)
+	fit := bm25f.queryFit(terms, grouping)
+	bySummed, byBM25F := rankSummed(summed, terms, grouping, fit), rankBM25F(bm25f, terms, grouping, fit)
 	fused := fuseRankings(bySummed, byBM25F, terms)
 	docs := map[string]*rankDoc{}
 	for i := range bm25f.docs {
@@ -292,7 +296,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			break
 		}
 	}
-	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage >= confidentCoverage
+	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage > confidentCoverage
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
@@ -421,7 +425,7 @@ var searchCmd = &cobra.Command{
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +
-		"good_match says whether the first is a confident answer (it matched at least three\n" +
+		"good_match says whether the first is a confident answer (it matched more than three\n" +
 		"quarters of your words); a table says so above the list when it is not. --quiet\n" +
 		"prints that first command alone, and asks more before it does, so a script never\n" +
 		"runs a guess: a confident answer, every word one a command has, and a first\n" +

@@ -105,7 +105,10 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
 dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
-ask for a breakdown. A
+ask for a breakdown. Every
+command has phrases people ask for it in, listed by `p202 commands --json` under
+`tasks`; a command gains the nearer one of its phrases is to the whole query, and
+gains when the query opens with the action in its name (`delete`, `create`, `import`). A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
@@ -122,7 +125,7 @@ are fused (reciprocal rank fusion):
 one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
 field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
-first (`--limit`, default 5); `good_match` is true when the first matched at least
+first (`--limit`, default 5); `good_match` is true when the first matched more than
 three quarters of the query's words, and a table says "No confident match" above
 the list when it did not. `--quiet` prints the first path alone, for a script to
 run, and asks more than `good_match` before it does: no word in `unknown_terms`,

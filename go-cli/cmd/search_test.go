@@ -46,7 +46,7 @@ func TestSearchFindsTheCommandForEachTask(t *testing.T) {
 	}
 
 	a = searchJSON(t, "dead links")
-	if !a.GoodMatch || rankOf(a, "p202 campaign check-urls") != 1 || !containsString(a.Results[0].Matched, `command name "check-urls" (for "link")`) {
+	if !a.GoodMatch || rankOf(a, "p202 campaign check-urls") != 1 || !containsString(a.Results[0].Matched, `task "dead domains in my offer urls"`) {
 		t.Errorf("dead links: %+v", a.Results)
 	}
 
@@ -164,8 +164,8 @@ func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
 		// The command is `change apply`: no command says "approve".
-		"approve staged url change":    "no command mentions approve",
-		"show conversions for a click": "too close to call",
+		"approve staged campaign url change": "no command mentions approve",
+		"show conversions for a click":       "too close to call",
 	} {
 		words := strings.Fields(query)
 		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {
