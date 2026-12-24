@@ -615,9 +615,9 @@ stops part-way exits 4 (or 3) and the message says how much stands.
 
 The UI's Setup section's code and per-source settings. Each needs a role with
 `access_to_setup_section` (a Campaign optimizer or viewer is exit 2, and the
-hint names `p202 user role assign`); `ppc-network variable` needs
-`remove_traffic_source` too (Super user or Admin, as the Traffic Sources page's
-variables dialog does).
+hint names `p202 user role assign`); `ppc-network variable delete`
+needs `remove_traffic_source` too (Super user or Admin, as removing one in the
+Traffic Sources page's variables dialog does).
 
 ```bash
 # The landing page's tracking code (Setup > Get LP Code).

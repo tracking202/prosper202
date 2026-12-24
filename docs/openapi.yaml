@@ -238,7 +238,7 @@ tags:
   - name: Conversions
     description: Conversion tracking
   - name: Setup
-    description: The UI's Setup section's code and per-source settings — a landing page's tracking code (Get LP Code), the conversion pixels and postback URLs (Postback / Pixel), a traffic source's custom variables and an account's pixels (Traffic Sources). Role permission `access_to_setup_section` on every route, and `remove_traffic_source` as well on a traffic source's variables (Setup > Traffic Sources shows its variables dialog only to a role with it)
+    description: The UI's Setup section's code and per-source settings — a landing page's tracking code (Get LP Code), the conversion pixels and postback URLs (Postback / Pixel), a traffic source's custom variables and an account's pixels (Traffic Sources). Role permission `access_to_setup_section` on every route, and `remove_traffic_source` as well to remove a traffic source's variable (as the variables dialog on Setup > Traffic Sources asks)
   - name: Update
     description: The UI's Update section — set past clicks' CPC, mark subids converted, delete subids, reset a campaign's subids, upload a revenue report. Role permission `access_to_update_section` (and `delete_individual_subids` to delete subids); every write has a `?dry_run=1` preview
   - name: Reports
@@ -22865,9 +22865,9 @@ paths:
   # ─── Setup ──────────────────────────────────────────────────────────
   # The UI's Setup section's code and per-source settings. Every route asks
   # for the role permission `access_to_setup_section` (as every Setup page
-  # does) and the path's scope area; the variables routes ask for
-  # `remove_traffic_source` first (as the Traffic Sources page does before
-  # it shows the variables dialog).
+  # does) and the path's scope area; removing a variable asks for
+  # `remove_traffic_source` first (as the Traffic Sources page's variables
+  # dialog does).
 
   /landing-pages/{id}/split-test:
     parameters:
@@ -23621,11 +23621,11 @@ paths:
         sets that token's default instead. The traffic source must be the
         caller's and not removed.
 
-        Every variables route needs the role permissions
-        `remove_traffic_source` and `access_to_setup_section` (Super user and
-        Admin have both): Setup > Traffic Sources shows the variables dialog,
-        and the variables it edits, only to a role with both. A role without
-        them is answered `403` naming `remove_traffic_source` first.
+        Every variables route needs the role permission
+        `access_to_setup_section` (Super user, Admin and Campaign manager);
+        removing one also needs `remove_traffic_source` (Super user and
+        Admin), as the variables dialog on Setup > Traffic Sources does. A
+        role without it is answered `403` naming `remove_traffic_source`.
       operationId: listPpcNetworkVariables
       responses:
         "200":
@@ -23724,7 +23724,8 @@ paths:
       description: >-
         Retires the variable (soft delete), as the Setup dialog retires a row
         it no longer lists: new links stop carrying it, and clicks already
-        recorded with it keep their values. Stageable with `?staged=1`.
+        recorded with it keep their values. Needs the role permission
+        `remove_traffic_source` as well. Stageable with `?staged=1`.
       operationId: deletePpcNetworkVariable
       responses:
         "200":

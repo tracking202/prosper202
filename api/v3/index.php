@@ -607,11 +607,10 @@ try {
         // (Prosper202\Setup\LandingPageCode, PostbackCode) and held to the
         // pages' rules. Every route asks for access_to_setup_section
         // ($setupSection, above), reads included: these pages are the only
-        // place the code, the variables and the pixels are shown. The
-        // variables dialog opens only for a role with remove_traffic_source
-        // as well (ppc_accounts.php renders its button, and the variables it
-        // edits, inside that check), so the variables routes ask for both,
-        // the narrower first, as the deletes above do. Registered before the
+        // place the code, the variables and the pixels are shown. Removing
+        // a traffic source's variable asks for remove_traffic_source as well,
+        // the narrower first, as the deletes above do: the variables dialog
+        // refuses a save that leaves one out without it. Registered before the
         // /conversions routes, whose GET /conversions/{id} would otherwise
         // answer GET /conversions/postback-code. SetupRoutesPermissionTest
         // holds all of this.
@@ -665,6 +664,9 @@ try {
             $r->get('', fn($ctx) => $crud($vars)->list(PathId::of($ctx)));
             $r->post('', fn($ctx) => ['_status' => 201] + $idempotent('ppc-networks/' . PathId::of($ctx) . '/variables', $payload, fn() => $crud($vars)->create(PathId::of($ctx), $payload)));
             $r->put('/{variableId}', fn($ctx) => $crud($vars)->update(PathId::of($ctx), PathId::of($ctx, 'variableId'), $payload));
+        }, [$setupSection]);
+        $router->group('/ppc-networks/{id}/variables', function (Router $r) use ($crud) {
+            $vars = \Api\V3\Controllers\PpcNetworkVariablesController::class;
             $r->delete('/{variableId}', fn($ctx) => tap($crud($vars), fn($c) => $c->delete(PathId::of($ctx), PathId::of($ctx, 'variableId'))));
         }, [$setupRemove['ppc-networks'], $setupSection]);
         $router->group('/ppc-accounts/{id}/pixels', function (Router $r) use ($crud, $idempotent, $payload) {
@@ -2334,7 +2336,7 @@ try {
     // A traffic source's variables and an account's pixels are Setup records
     // like the CRUD entities they hang off: stageable, and applied through
     // the real route, whose permission middleware (access_to_setup_section,
-    // and remove_traffic_source for the variables) runs against the applier.
+    // and remove_traffic_source to remove a variable) runs against the applier.
     $stageableRouter->group('/ppc-networks/{id}/variables', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->put('/{variableId}', $stageable);
