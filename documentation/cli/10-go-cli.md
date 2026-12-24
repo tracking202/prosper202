@@ -1179,6 +1179,8 @@ envelope, so an agent reads structured fields instead of parsing prose:
 | `http_status` | API errors | The server's status code |
 | `api_code` | API errors from a server that sends one | The server's stable error code (`version_conflict`, `name_taken`, `upgrade_pending`, …; the list is in the API's Errors section) |
 | `field_errors` | 422 responses | Per-field messages from the server |
+| `connect_access` | A scope refusal that connecting the AI app again would lift | The access to choose on the approval page: `read`, `propose` or `write` |
+| `connect_customer_records` | Beside `connect_access`, when needed | `true`: the approval page's "Also read my customers' records" must be ticked too |
 | `retry_after_seconds` | 429 responses that say | Seconds to wait before running the same command again: the server's `retry_after_seconds`, else its `Retry-After` header |
 
 A multi-profile report whose profiles all fail, in different ways, names
