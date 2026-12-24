@@ -36,8 +36,9 @@ interface ClickRepositoryInterface
      * record's account's (\LogicException otherwise).
      *
      * @param \Closure(): int $redirectSiteUrlId as for recordClick()
+     * @param bool $mayBeLate the visit may be stored after a later one of the click, whose values then stay
      */
-    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId): void;
+    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId, bool $mayBeLate = false): void;
 
     /**
      * A recorded click leaving its landing page (ClickExit), together or not

@@ -233,7 +233,7 @@ final class Ga4Destination implements CorrectingDestination
         if ($correction->refundTime <= $now && $now - $correction->refundTime < self::MAX_AGE_SECONDS - 3600) {
             $body['timestamp_micros'] = $correction->refundTime * 1_000_000;
         }
-        $consent = self::consent($settings);
+        $consent = $correction->consentSignals($settings);
         if ($consent !== []) {
             $body['consent'] = $consent;
         }
@@ -348,7 +348,7 @@ final class Ga4Destination implements CorrectingDestination
             $body['user_id'] = 'p202c.' . $facts->customerId;
         }
         $body['timestamp_micros'] = ($testTime ?? $facts->convTime) * 1_000_000;
-        $consent = self::consent($settings);
+        $consent = $facts->consentSignals($settings);
         if ($consent !== []) {
             $body['consent'] = $consent;
         }
@@ -466,23 +466,6 @@ final class Ga4Destination implements CorrectingDestination
         }
 
         return $clientId;
-    }
-
-    /**
-     * @param array<string, mixed> $settings
-     * @return array<string, string>
-     */
-    private static function consent(array $settings): array
-    {
-        $consent = [];
-        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
-            $stated = $settings['consent'][$signal] ?? null;
-            if (is_string($stated)) {
-                $consent[$signal] = strtoupper($stated);
-            }
-        }
-
-        return $consent;
     }
 
     /** @return list<string>|null the debug endpoint's messages, null when its answer is not its JSON */

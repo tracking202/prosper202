@@ -7,6 +7,7 @@ namespace Prosper202\InboundLog;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Edge\EdgeDelivery;
 use Prosper202\Integrations\Registry;
 
 /**
@@ -70,6 +71,9 @@ final class InboundLog
     ];
     public const MAX_SEARCH = 255;
 
+    /** The seconds whose undelivered conversions are said to be all listed, or not. */
+    public const UNDELIVERED_WINDOW = 7 * 86400;
+
     /** How long a "record it now" in progress keeps another from starting on the same row. */
     public const REPLAY_CLAIM_SECONDS = 120;
 
@@ -124,14 +128,58 @@ final class InboundLog
                 $entry->matchMethod === null ? null : substr($entry->matchMethod, 0, 16),
                 ...($onPostback ? [$entry->postbackId] : []),
             ]);
-            $conn->executeInsert($stmt);
-
-            return true;
+            $inboundId = $conn->executeInsert($stmt);
         } catch (\Throwable $e) {
             error_log('Inbound log: the ' . $entry->endpoint . ' request could not be logged: ' . $e->getMessage());
 
             return false;
         }
+        try {
+            EdgeDelivery::ofRequest($_SERVER, $conn, $now)?->note($conn, $inboundId, self::settles($entry->outcome));
+        } catch (\Throwable $e) {
+            error_log('Inbound log: request ' . $inboundId . ' could not be noted as one the edge passed on: ' . $e->getMessage());
+        }
+
+        return true;
+    }
+
+    /** Whether the outcome leaves an edge's delivery nothing to report: a duplicate recorded nothing for it. */
+    private static function settles(string $outcome): bool
+    {
+        return $outcome !== 'duplicate' && in_array($outcome, self::ACCEPTED_OUTCOMES, true);
+    }
+
+    /**
+     * The conversions an edge accepted from the network and this install did
+     * not record, newest first: rows of list() an edge passed on whose latest
+     * answer recorded nothing, a sale already on file included, and that
+     * neither an earlier answer nor "record it now" has settled. `complete`
+     * is false when the log may have dropped one of the last
+     * UNDELIVERED_WINDOW (its cap a minute, or its prune).
+     *
+     * @return array{rows: list<array<string, mixed>>, complete: bool} each row with edge: {delivery_id, accepted_at}
+     */
+    public function undelivered(int $userId, bool $withUnattributed, int $limit, int $now, ?int $before = null): array
+    {
+        $conn = new Connection($this->db);
+        $columns = 'l.' . implode(', l.', explode(', ', self::COLUMNS));
+        $stmt = $conn->prepareRead(
+            'SELECT ' . $columns . ', d.delivery_id, d.accepted_at FROM 202_inbound_log AS l'
+            . ' JOIN 202_edge_deliveries AS d ON d.inbound_id = l.inbound_id'
+            . ' WHERE ' . ($withUnattributed ? '(l.user_id = ? OR l.user_id = 0)' : 'l.user_id = ?')
+            . ' AND d.settled = 0 AND l.replay_done = 0 AND d.inbound_id < ? ORDER BY d.inbound_id DESC LIMIT ?'
+        );
+        $conn->bind($stmt, 'iii', [$userId, $before ?? PHP_INT_MAX, $limit]);
+
+        $stored = $conn->fetchAll($stmt);
+        $names = self::postbackNames($conn, $userId, $stored);
+
+        return [
+            'rows' => array_map(static fn (array $row): array => self::row($row, $names) + [
+                'edge' => ['delivery_id' => (string) $row['delivery_id'], 'accepted_at' => (int) $row['accepted_at']],
+            ], $stored),
+            'complete' => $this->keptEveryUnbacked($conn, $userId, $now - self::UNDELIVERED_WINDOW, null),
+        ];
     }
 
     /**
@@ -660,6 +708,12 @@ final class InboundLog
         $conn = new Connection($this->db);
         $deadline = microtime(true) + $seconds;
         $deleted = 0;
+        // First: what an earlier hour's prune left, however little time this one has.
+        try {
+            EdgeDelivery::prune($conn);
+        } catch (\Throwable $e) {
+            error_log('Inbound log: the notes of what the edge passed on could not be pruned: ' . $e->getMessage());
+        }
         do {
             $behind = false;
             $over = $conn->prepareWrite(

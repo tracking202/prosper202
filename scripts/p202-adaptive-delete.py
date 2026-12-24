@@ -29,9 +29,10 @@ CLICK_TABLES = (
     "202_purlink_exit_order", "202_purlink_pixel_fires", "202_clicks_publisher",
     "202_clicks_ad_ids", "202_click_consent_refusals", "202_consent_records",
     "202_click_openai_refs", "202_click_request_flags", "202_click_agents",
-    "202_click_latest_visits", "202_clicks",
+    "202_edge_clicks", "202_click_latest_visits", "202_clicks",
 )
 REQUIRED_TABLES = CLICK_TABLES + (
+    "202_edge_state",
     "202_attribution_rollup_dirty", "202_attribution_models",
     "202_attribution_journeys", "202_attribution_journey_meta",
     "202_attribution_credits", "202_dirty_hours",
@@ -96,6 +97,13 @@ class MariaDB:
         rows = self.query("SELECT user_id FROM 202_clicks GROUP BY user_id "
                           "HAVING MIN(click_time)<%d ORDER BY user_id;" % cutoff)
         return [int(value) for value in rows.splitlines()]
+
+    def note_deletion(self, cutoff):
+        # What an edge sends again from before the cutoff is not stored again.
+        # As EdgeLedger::clicksDeleted(): the row may not be there yet.
+        self.query("INSERT INTO 202_edge_state (state_id,clicks_deleted_before) VALUES (1,%d) "
+                   "ON DUPLICATE KEY UPDATE clicks_deleted_before="
+                   "GREATEST(clicks_deleted_before,VALUES(clicks_deleted_before));" % cutoff)
 
     def status(self):
         names = ",".join("'" + name + "'" for name in STATUS_NAMES)
@@ -362,6 +370,8 @@ def run(args, db, sampler, stop):
     if not accounts:
         log("Complete: no accounts have clicks older than the cutoff")
         return 0
+    if args.execute:
+        db.note_deletion(cutoff)
     sampler.sample()
     if stop.wait(1):
         return 130

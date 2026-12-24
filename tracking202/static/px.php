@@ -35,7 +35,7 @@ if ($aff_campaign_row === null) {
     die();
 }
 
-$mysql['user_id'] = $db->real_escape_string((string)$aff_campaign_row['user_id']);
+$mysql['user_id'] = (string)$aff_campaign_row['user_id'];
 // The privacy setting in force: the stricter of the install's and the
 // campaign's account's (p202ApplyOwnerPrivacy()) — whose clicks the lookup
 // below searches, and whose click alone may convert here — before the

@@ -31,6 +31,31 @@ func TestInboundLogSendsTheFiltersAndShowsWhy(t *testing.T) {
 	}
 }
 
+func TestUndeliveredListsWhatTheEdgeAcceptedAndNothingRecorded(t *testing.T) {
+	_, seen := goalServer(t, 200, inboundLogJSON)
+	out, _, err := executeCommand("--table", "--wide", "conversion", "inbound-log", "--undelivered", "--limit", "1")
+	if err != nil {
+		t.Fatalf("conversion inbound-log --undelivered: %v", err)
+	}
+	if len(*seen) != 1 || !strings.HasSuffix((*seen)[0].Path, "/conversions/undelivered") || (*seen)[0].Query != "limit=1" {
+		t.Fatalf("requests = %+v, want one GET /conversions/undelivered?limit=1", *seen)
+	}
+	for _, want := range []string{"No click has this id.", "p202 conversion inbound-log --undelivered --before 42"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output should show %q:\n%s", want, out)
+		}
+	}
+	for _, with := range [][]string{{"--endpoint", "pb"}, {"--postback-id", "3"}} {
+		_, _, err = executeCommand(append([]string{"conversion", "inbound-log", "--undelivered"}, with...)...)
+		if code := exitCodeForError(err); code != ExitValidation || !strings.Contains(hintFor(err), "--limit") {
+			t.Errorf("--undelivered with %s: exit %d, hint %q; want 1 and what it goes with", with[0], code, hintFor(err))
+		}
+	}
+	if len(*seen) != 1 {
+		t.Errorf("a refused flag should send nothing, sent %+v", (*seen)[1:])
+	}
+}
+
 func TestInboundLogRefusesABadLimitWithAHint(t *testing.T) {
 	_, seen := goalServer(t, 200, inboundLogJSON)
 	_, _, err := executeCommand("conversion", "inbound-log", "--limit", "0")

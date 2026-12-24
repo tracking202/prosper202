@@ -27,7 +27,8 @@ use InvalidArgumentException;
  *    two installs a second apart never share a boundary, and 1.9.55 cut one
  *    more week than the current installer does. The `PARTITION BY` line —
  *    the scheme, which is schema — is compared; each `PARTITION pN VALUES
- *    LESS THAN (…)` line is not.
+ *    LESS THAN (…)` line is not. A table cut by id (click_id, ip_id, …) has
+ *    the same ranges on every install, so its are compared.
  *
  * Those are exactly the differences SchemaReconciler's docblock lists as
  * left alone; a normalisation added here must be listed there too.
@@ -51,6 +52,8 @@ final class SchemaDiff
      */
     private const PARTITION_RANGE =
         '/^\s*\(?PARTITION `?\w+`? VALUES LESS THAN (?:\(-?\d+\)|MAXVALUE)(?: ENGINE = \w+)?\)?,?(?: \*\/)?$/';
+
+    private const PARTITION_BY_TIME = '/PARTITION BY RANGE \(`?click_time`?\)/';
 
     /**
      * Normalise one `SHOW CREATE TABLE` statement to the lines that are
@@ -106,12 +109,15 @@ final class SchemaDiff
 
         $options[0] = self::stripTableOptions($options[0]);
 
-        // Partition boundaries are the install's clock (see the class
-        // docblock): the PARTITION BY line stays, the ranges go.
-        $options = array_values(array_filter(
-            $options,
-            static fn(string $line): bool => preg_match(self::PARTITION_RANGE, $line) !== 1
-        ));
+        // A weekly table's boundaries are the install's clock (see the class
+        // docblock): the PARTITION BY line stays, the ranges go. A table cut
+        // by id has the same ranges on every install, so they are compared.
+        if (preg_grep(self::PARTITION_BY_TIME, $options) !== []) {
+            $options = array_values(array_filter(
+                $options,
+                static fn(string $line): bool => preg_match(self::PARTITION_RANGE, $line) !== 1
+            ));
+        }
 
         return array_merge([(string) $head], $columnsAndPrimary, $indexes, $constraints, $options);
     }

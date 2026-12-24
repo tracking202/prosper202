@@ -12,6 +12,7 @@ List, inspect, manually create, and delete conversions.
 | `GET` | `/conversions/offline-export` | The conversions as Google Ads' or Microsoft Advertising's offline conversion import CSV ([below](#offline-conversion-files)) |
 | `GET` | `/conversions/offline-export/summary` | What that file holds, and why each other conversion is left out |
 | `GET` | `/conversions/inbound-log` | The postbacks, pixels and payment notifications received, and why each was refused ([below](#inbound-log)) |
+| `GET` | `/conversions/undelivered` | The conversions an [edge](34-edge.md#postbacks) accepted from the network that this install did not record, with the reason, the request's `inbound_id` and `log_page`, where Setup › Inbound Log shows it. Empty with no edge |
 | `POST` | `/conversions/inbound-log/{id}/record` | Record the conversion of a refused postback from the log ([below](#inbound-log)) |
 | `GET` | `/conversions/shopify-refunds` | The Shopify refunds not recorded while their order's sale is ([below](#shopify-refunds-left-to-settle)) |
 | `POST` | `/conversions/shopify-refunds/{id}/record` | Record one as a reversal of its order's sale |
@@ -294,7 +295,7 @@ fetch it on a schedule.
 | `days` | integer | 90 | Conversions from the last this many days, by conversion time (1 to 90) |
 | `campaign_id` | integer | — | Only this campaign's conversions |
 | `conversion_name` | string | — | Every line under this name, whatever its campaign's |
-| `ad_user_data`, `ad_personalization` | string | empty | Google's consent columns, the same on every line: `granted` or `denied`. Refused for `microsoft` |
+| `ad_user_data`, `ad_personalization` | string | empty | Google's consent columns for visitors placed outside Europe: `granted` or `denied`. A visitor who may be in Europe has their recorded yes instead. Refused for `microsoft` |
 
 A conversion is a line when all of these hold, and is counted in the summary
 under the first that does not:
@@ -327,7 +328,10 @@ under the first that does not:
    (`no_currency`; see [Currencies](../features/conversion-currency.md)), and it has a conversion name:
    its campaign's or the account's, set on the Setup page, or `conversion_name`
    (`no_conversion_name`);
-7. a Microsoft file stops at Microsoft's 100,000 rows an upload, newest first
+7. in a Google file, its visitor is placed outside Europe, or their own yes to
+   consent is recorded for the click and `ad_user_data` is not `denied`
+   (`no_recorded_yes`; see [Consent](../features/offline-conversions.md#consent-google));
+8. a Microsoft file stops at Microsoft's 100,000 rows an upload, newest first
    (`over_row_limit`).
 
 Each line's `Conversion Time` is the conversion's in the account's time zone

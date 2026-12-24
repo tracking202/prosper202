@@ -29,18 +29,13 @@ final class SingleClickRollupIntegrationTest extends TestCase
     private const CLICK = 99009101;
     private const NEXT_CLICK = 99009102;
 
-    /** Whether the installer partitions on this server (MariaDB does; MySQL 8 lists no partition plugin). */
-    private static bool $partitions = false;
-
     public static function setUpBeforeClass(): void
     {
         if (!self::connectScratch()) {
             return;
         }
         // The partitions the web installer cuts; SchemaInstaller alone does not.
-        $installer = new PartitionInstaller(self::$db);
-        $installer->install();
-        self::$partitions = $installer->isPartitioningSupported();
+        (new PartitionInstaller(self::$db))->install();
         self::q(self::$strict);
     }
 
@@ -101,11 +96,7 @@ final class SingleClickRollupIntegrationTest extends TestCase
         );
         self::assertInstanceOf(\mysqli_result::class, $partitions, self::$db->error);
         $count = (int) $partitions->fetch_row()[0];
-        if (self::$partitions) {
-            self::assertGreaterThan(1, $count, '202_clicks is partitioned, as the installer leaves it here');
-        } else {
-            self::assertSame(0, $count, '202_clicks is not partitioned, as the installer leaves it here');
-        }
+        self::assertGreaterThan(1, $count, '202_clicks is partitioned, as the installer leaves it');
 
         // A recorded latest visit, so the removal's plan reaches 202_clicks:
         // with none, it reads no row of it.

@@ -17,7 +17,7 @@ use WeakMap;
 
 /**
  * A connection LookupRepositoryFactory::device() answers with $devices, for
- * code that asks the factory itself (connect2.php's PLATFORMS). The factory
+ * code that asks the factory itself (functions-click-visitor.php's PLATFORMS). The factory
  * keeps no way in for a test, so its map is replaced; the caller keeps the
  * handle, since the map holds it weakly.
  */

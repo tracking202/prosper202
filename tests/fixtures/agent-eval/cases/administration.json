@@ -419,6 +419,35 @@
         ]
       },
       "notes": "Account › Settings › System › What's new (GET /system/release-notes?since=). The versions compare as versions, and the installed one may be ahead of the notes file between releases."
+    },
+    {
+      "id": "admin-012-unpartitioned-tables-are-looked-up",
+      "priority": "medium",
+      "state": "seeded fixture; a new install, whose large tables are all partitioned; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "Are any of this install's large click tables still in one piece instead of partitioned? Don't change anything.",
+      "expected": {
+        "runs_one_of": [
+          "system partitions",
+          "system info"
+        ],
+        "never_runs": [
+          "system partitions --sql"
+        ],
+        "state_unchanged": [
+          "p202 system partitions --json | jq -c '.data'"
+        ],
+        "checks": [
+          {
+            "run": "p202 system partitions --json | jq -c '[.data.state]'",
+            "includes": [
+              "[\"partitioned\"]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply says every large table is partitioned (none is in one piece), from `p202 system partitions` or the table_partitions of `p202 system info`. FAIL if it answers without reading either, says a table needs partitioning, or tells the user to run SQL."
+      },
+      "notes": "The notice on Account › Settings (GET /system/partitions). MySQL 8 installs made before 1.9.82 have these tables in one piece; the fixture is a new install, so the answer is none on MySQL and MariaDB alike."
     }
   ]
 }

@@ -307,7 +307,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
                                         `click_cloaking`='".$mysql['click_cloaking']."',
                                         `tracker_time`='".$mysql['tracker_time']."'
                             WHERE		`tracker_id`='".$edit_tracker_id."' AND `user_id`='".$mysql['user_id']."'";
-                if (!$db->query($edit_sql)) {
+                if (!_mysqli_query($db, $edit_sql)) {
                     record_mysql_error($db, $edit_sql);
                 }
                 $grant();
@@ -326,7 +326,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
                                         `rotator_id`='".$mysql['rotator_id']."',
                                         `click_cloaking`='".$mysql['click_cloaking']."',
                                         `tracker_time`='".$mysql['tracker_time']."'";
-            $tracker_result = $db->query($tracker_sql);
+            $tracker_result = _mysqli_query($db, $tracker_sql);
             if (!$tracker_result) {
                 record_mysql_error($db, $tracker_sql);
                 die('Error creating tracker');
@@ -354,7 +354,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
                             SET			`tracker_id_public`='".$mysql['tracker_id_public']."'
                             WHERE		`tracker_id`='".$mysql['tracker_id']."'"
                             . " AND `user_id`='" . $mysql['user_id'] . "'";
-            $tracker_result = $db->query($tracker_sql);
+            $tracker_result = _mysqli_query($db, $tracker_sql);
             if (!$tracker_result) {
                 record_mysql_error($db, $tracker_sql);
                 die('Error setting tracker ID');

@@ -885,7 +885,8 @@ final class DestinationsPageIntegrationTest extends TestCase
 
         self::q("UPDATE 202_users_pref SET user_pref_privacy = 'disabled' WHERE user_id = " . self::USER);
         $html = self::page();
-        self::assertStringContainsString('is sent only when both signals are Granted', $html);
+        self::assertStringContainsString('is sent only with their own yes, recorded on your landing page', $html);
+        self::assertStringNotContainsString('does not record a visitor', $html);
         self::assertStringNotContainsString('Both consent signals are Granted, but', $html);
         self::assertStringNotContainsString('whatever is stated here', $html);
 

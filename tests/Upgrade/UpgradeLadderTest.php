@@ -762,12 +762,13 @@ final class UpgradeLadderTest extends TestCase
         $end = $close !== null && $close <= $to ? $this->nextSignificant($tokens, $close + 1, $to) : null;
         // `… && $other_ok;` only narrows success to "this and an earlier
         // step both succeeded" (the paid 1.9.56 baseline in the 1.9.79 step),
-        // so it is the one addition allowed; `|| …` and anything else are not.
-        if ($end !== null && $tokens[$end]['text'] === '&&') {
+        // so it is the one addition allowed, once for each such step (two in
+        // the 1.9.82 step); `|| …` and anything else are not.
+        while ($end !== null && $tokens[$end]['text'] === '&&') {
             $other = $this->nextSignificant($tokens, $end + 1, $to);
             $after = $other === null ? null : $this->nextSignificant($tokens, $other + 1, $to);
             $end = $other !== null && $tokens[$other]['id'] === T_VARIABLE
-                && $after !== null && $tokens[$after]['text'] === ';' ? $after : null;
+                && $after !== null && in_array($tokens[$after]['text'], [';', '&&'], true) ? $after : null;
         }
         $this->assertTrue(
             $equals !== null && $tokens[$equals]['text'] === '='

@@ -39,6 +39,13 @@ function memcache_mysql_fetch_assoc($db, $sql)
     return $p202Harness['row'];
 }
 
+function p202PreparedRow($db, $sql, $ids, $minutes = null): ?array
+{
+    global $p202Harness;
+
+    return $p202Harness['row'];
+}
+
 // The script's first write after the refresh ends the run.
 function record_mysql_error(...$args)
 {
@@ -52,6 +59,12 @@ function p202IsSpeculativeRequest(): bool
 
 function p202DeclineSpeculativeRequest(): void
 {
+}
+
+// dl.php's first question after its refresh: the run ends there.
+function p202ClickPublisher($db, $ownerUserId, $query): ?array
+{
+    exit;
 }
 
 function rotateTrackerUrl($db, $row)

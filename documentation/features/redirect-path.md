@@ -58,7 +58,7 @@ and the list may only shrink.
   key, pay it.
 - **Two libraries run on it.** The user agent parser (`ua-parser/uap-php`:
   `parseUserAgentInfo`, `deviceFamily`, `rtr.php`, `offrtr.php`) and the
-  GeoIP reader (`geoip2/geoip2`: `getGeoData`, `getIspData`, `mayBe`). Both
+  GeoIP reader (`geoip2/geoip2`: `getGeoData`, `getIspData`, `forMany`). Both
   ship with Prosper202 and read only local files.
 - **Some lookups have no index.** A redirector's rules, their criteria and
   their redirects are found by columns with no index (`activeRules`,

@@ -9,6 +9,7 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/health` | None | Health check |
 | `GET` | `/system/version` | Admin | Version information |
 | `GET` | `/system/db-stats` | Admin | Database table sizes and row counts |
+| `GET` | `/system/partitions` | Admin + `access_to_settings` | Large tables that are not partitioned here (`?sql=1` adds the SQL that partitions them) |
 | `GET` | `/system/cron` | Admin | Cron job status and recent logs |
 | `GET` | `/system/errors` | Admin | Recent MySQL errors |
 | `GET` | `/system/dataengine` | Admin | Data engine job status and pending work |
@@ -19,6 +20,8 @@ System health checks, diagnostics, and administration.
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/host-survey` | Admin + `access_to_settings` | Whether this install tells Tracking202 what it runs on, and the values |
+| `GET` | `/system/edge`, `/system/edge/refusals` | Admin + `access_to_settings` | An [edge](34-edge.md): its keys, what it has sent, the clicks refused |
+| `POST` `DELETE` | `/system/edge/key` | Admin + `access_to_settings` | Make or replace the edge's key; revoke every one |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
 | `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into each provider ([the list](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance)) |
@@ -65,6 +68,41 @@ days of a new release).
 ## Database Stats
 
 `GET /system/db-stats` — returns estimated row counts and total database size per table.
+
+## Table Partitions
+
+`GET /system/partitions` — which of the 17 tables a new install partitions are in one piece on this one.
+
+Before 1.9.82 Prosper202 took MySQL 8 for a server that cannot partition, so an install made on MySQL 8 has all of them in one piece. Tracking and reports work the same, and an upgrade does not change them. MariaDB installs are not affected.
+
+| Field | Type | Description |
+| ----- | ---- | ----------- |
+| `state` | string | `partitioned`: nothing to do. `unpartitioned`: the tables listed are in one piece. `unsupported`: this server cannot partition (a MariaDB without its partition plugin). |
+| `unpartitioned` | array | `table`, `rows_estimate` and `size_bytes` (the server's estimates), smallest table first. |
+| `notice` | string or null | The sentence Account › Settings shows. |
+| `sql` | string or null | With `?sql=1`, the SQL that partitions them. Account › Settings downloads the same, and `p202 system partitions --sql` prints it. |
+
+Prosper202 never runs that SQL. To partition the tables:
+
+```bash
+p202 system partitions --sql > partitions.sql   # or "Download the SQL" in Account › Settings
+mysql -h HOST -u USER -p DATABASE < partitions.sql
+```
+
+What it costs, measured on MySQL 8.0 with 3 million rows in each table:
+
+| Table | Before | Copy | Free space the copy took | After |
+| ----- | ------ | ---- | ------------------------ | ----- |
+| `202_clicks` | 836 MB | 174 s | 883 MB | 883 MB |
+| `202_clicks_record` | 364 MB | 47 s | 430 MB | 434 MB |
+| `202_clicks_advance` | 564 MB | 41 s | 622 MB | 622 MB |
+| `202_clicks_site` | 304 MB | 28 s | 399 MB | 399 MB |
+
+- **Time:** 9 to 58 seconds for each million rows of a table there (4 cores, shared with other work), and up to a minute more in all to make the empty partitions of the 17 tables. It depends on your disk.
+- **Clicks wait.** Reads of a table go on while it is copied. A write to it waits until the copy is done, so clicks and conversions wait too, and a visitor whose redirect waits longer than your server allows gets an error. With 600,000 clicks in `202_clicks` the longest redirect took 59 seconds, and every click was recorded. Do it when traffic is low or paused.
+- **Disk:** room for a second copy of the largest table and a fifth more. The empty partitions then take about 300 MB in all, in about 2,000 files.
+- **If it stops:** a statement that fails or is killed leaves its table as it was. The SQL gives up on a table after 30 seconds when a long read holds it, rather than hold every click behind that read. Get the SQL again: it lists only the tables still in one piece.
+- **Clicks already recorded** stay together in the first weekly partition of `202_clicks` and `202_dataengine`; new weeks get their own, as on an install that starts today.
 
 ## Cron Status
 

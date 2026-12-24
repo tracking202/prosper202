@@ -33,8 +33,9 @@ final class RuleWeightsAreReadFreshTest extends TestCase
             preg_match_all('/\$' . $variable . '\s*=\s*"[^;]*' . $table . '\b/', $source),
             "every read of $table is built in \$$variable"
         );
-        self::assertGreaterThan(0, preg_match_all('/memcache_mysql_fetch_assoc\(\$db, \$' . $variable . '([^)]*)\)/', $source, $calls));
-        self::assertSame([', 0'], array_values(array_unique($calls[1])), "$script reads $table through the cache");
+        $fetch = '/\bp202PreparedRows?\(\s*\$db,\s*\$' . $variable . ',\s*\[.*?\](?:\s*,\s*(\w+))?\s*,?\s*\);/s';
+        self::assertSame(substr_count($source, $table), preg_match_all($fetch, $source, $calls), "each \$$variable is fetched once, prepared");
+        self::assertSame(['0'], array_values(array_unique($calls[1])), "$script reads $table through the cache");
     }
 
     /** rtr.php records this time for the click: a rule saved after it is a rule the click was not sent by. */

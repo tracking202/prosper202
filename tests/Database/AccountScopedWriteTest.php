@@ -133,6 +133,10 @@ final class AccountScopedWriteTest extends TestCase
         . ' click\'s own) and writes nothing when it finds none';
     private const R_CREDENTIAL = 'the row the request\'s own secret found (a fetch key, a personalization token, a bearer'
         . ' key): the secret is the caller\'s standing, and no account signs in';
+    private const R_EDGE_CONFIG = 'which configuration the install\'s edge should be redirecting from (EdgeConfig): one row'
+        . ' and its change notes, the install\'s own';
+    private const R_EDGE_KEY = 'the install\'s own keys, which no account owns: an administrator replaces or'
+        . ' revokes every one of them, and the request names none';
     private const R_INSTALL_ROW = 'an Android install row the intake wrote or its worker claimed for the app registration'
         . ' the SDK\'s token named, by its own id';
 
@@ -206,6 +210,35 @@ final class AccountScopedWriteTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const REVIEWED = [
+        '202-config/Edge/EdgeKeys.php' => [
+            'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at > 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at = 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | revoked_at = 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | edge_key_id = ?' => self::R_CREDENTIAL,
+        ],
+        '202-config/Edge/EdgeConfig.php' => [
+            'owned through its parent | 202_edge_config | config_id = 1 AND version = ?' => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config | config_id = 1 AND version = ? #2' => self::R_EDGE_CONFIG,
+            'no WHERE read | 202_edge_config_changes | DELETE FROM 202_edge_config_changes' => self::R_EDGE_CONFIG,
+            'no WHERE read | 202_edge_config | DELETE FROM 202_edge_config' => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config_changes | change_id IN ( {implode(\', \', array_fill(0, count($notes), \'?\'))} )'
+                => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config | config_id = 1' => self::R_EDGE_CONFIG,
+        ],
+        '202-config/Edge/EdgeDelivery.php' => [
+            'owned through its parent | 202_edge_deliveries | inbound_id NOT IN ( SELECT inbound_id FROM 202_inbound_log )' =>
+                'the hourly prune: notes whose row of the inbound log is gone, whoever\'s it was; no request names one',
+        ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'owned through its parent | 202_edge_clicks | ( click_id , kind , fingerprint ) IN ( {implode(\', \', array_fill(0, count($clicks), \'(?, ?, UNHEX(?))\'))} )'
+                => 'the receipts of the clicks this request stored, or found stored with the same contents: the edge key'
+                . ' is the install\'s, over every account, and what is written is only that they are finished',
+            'owned through its parent | 202_edge_clicks | click_id IN ( {implode(\', \', array_fill(0, count($clickIds), \'?\'))} )'
+                => 'the receipts of a click ClickDeletion is deleting: it read every visit of it as the account\'s, under its lock',
+            'owned through its parent | 202_edge_clicks | click_time < ? AND click_id IN ( {implode(\', \', array_fill(0, count($ids), \'?\'))} )'
+                => self::R_RETENTION,
+            'owned through its parent | 202_edge_refusals | refusal_id <= ?' => self::R_RETENTION,
+        ],
         '202-config/Attribution/AttributionRollup.php' => [
             'no user_id tie | 202_attribution_rollup_dirty_clicks | dirty_id IN ( {self::intList(array_map(static fn (array $r): int => (int) $r[\'dirty_id\'], $rows))} )' => self::R_WORKER,
             'no user_id tie | 202_attribution_rollup_dirty | dirty_id = ?' => self::R_WORKER,
@@ -420,6 +453,9 @@ final class AccountScopedWriteTest extends TestCase
         'api/v3/Apps/Android/OrphanedPendingClicks.php' => [
             'no user_id tie | 202_app_installs | match_state = \'pending_click\' AND {$scope}' => '$scope is one of the callers\' fixed clauses: `registration_id = ? AND user_id = ?` (a registration\'s own) or the cron sweep\'s install ids',
         ],
+        'api/v3/Apps/Android/InstallTokenKey.php' => [
+            'owned through its parent | 202_deployment_secrets | secret_name = ?' => self::R_EDGE_KEY,
+        ],
         'api/v3/Apps/Android/PendingClickSettler.php' => [
             'no user_id tie | 202_app_installs | install_row_id = ?' => self::R_INSTALL_ROW,
             'no user_id tie | 202_app_installs | install_row_id = ? #2' => self::R_INSTALL_ROW,
@@ -438,7 +474,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 128;
+    private const REVIEWED_CEILING = 144;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
