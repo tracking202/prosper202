@@ -149,7 +149,8 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::q('INSERT INTO 202_user_role (user_id, role_id) VALUES (' . self::USER . ', 1)');
         $areas = 'setup:write,aff-networks:write,campaigns:write,trackers:write,clicks:write,conversions:write';
         foreach (['plain' => ['reporting script', null], 'ai' => ['AI: Claude', null], 'narrow' => ['narrow', 'setup:write'],
-            'areas' => ['areas', $areas], 'reader' => ['reader', 'setup:read']] as $name => [$label, $scope]) {
+            'areas' => ['areas', $areas], 'reader' => ['reader', 'setup:read'],
+            'readers' => ['readers', 'setup:read,ppc-accounts:read,campaigns:read,trackers:read,clicks:read,conversions:read']] as $name => [$label, $scope]) {
             $key = bin2hex(random_bytes(32));
             self::q('INSERT INTO 202_api_keys (user_id, api_key, scope, label, created_at) VALUES (' . self::USER . ', '
                 . self::str($key) . ', ' . ($scope === null ? 'NULL' : self::str($scope)) . ', ' . self::str($label) . ', ' . time() . ')');
@@ -244,6 +245,80 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame(['waiting', 'waiting', 'waiting', 'ok'], [
             $byId['click']['status'], $byId['postback']['status'], $byId['conversion']['status'], $byId['test']['status'],
         ], $raw);
+    }
+
+    public function testProgressCountsATestConversionAsATestAndNeedsEveryReadScope(): void
+    {
+        self::requireScratch();
+        self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::USER . ", auth_mode = 'off', updated_at = " . time());
+        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::TEST_ACCOUNT);
+        self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
+        [, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['readers']);
+        self::assertSame(0, $body['data']['done'] ?? null, 'the install\'s own check tries no network\'s URL: ' . $raw);
+        [, $body, $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], ['url' => self::$base . '/tracking202/static/gpb.php?subid={s}&txid={t}']);
+        self::assertSame('passed', $body['data']['status'] ?? null, $raw . $this->serverLog());
+        [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['readers']);
+        self::assertSame(200, $status, $raw . $this->serverLog());
+        self::assertSame([1, 5, 'traffic_source', false, false], array_map(static fn (string $k): mixed => $body['data'][$k], ['done', 'total', 'next', 'complete', 'activated']), $raw);
+        self::assertSame(['conversion', true, 'test'], [$body['data']['steps'][4]['id'], $body['data']['steps'][4]['done'], $body['data']['steps'][4]['from']]);
+        self::assertSame('UTC', $body['data']['settings']['timezone']);
+        foreach (['reader', 'narrow'] as $key) {
+            [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys[$key]);
+            self::assertSame([403, 'insufficient_scope'], [$status, $body['code'] ?? null], $raw);
+        }
+        [$status, , $raw] = self::request('GET', '/setup/progress?period=today', self::$keys['plain']);
+        self::assertSame(422, $status, $raw);
+
+        self::q("SET SESSION sql_mode = ''");
+        self::q('INSERT INTO 202_trackers SET user_id = ' . self::USER . ', tracker_id_public = 4711');
+        self::q(self::$strict);
+        [, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['plain']);
+        self::assertStringContainsString('/tracking202/redirect/dl.php?t202id=4711', (string) $body['data']['steps'][2]['url'], $raw . $this->serverLog());
+        self::q('DELETE FROM 202_trackers WHERE user_id = ' . self::USER);
+    }
+
+    /** A tracker outlives its campaign, and its redirect still answers. */
+    public function testProgressNeverHandsOutTheLinkOfACampaignThatWasRemoved(): void
+    {
+        self::requireScratch();
+        $make = static function (string $path, array $body, string $id): int {
+            [$status, $answer, $raw] = self::request('POST', $path, self::$keys['plain'], $body);
+            self::assertSame(201, $status, $raw);
+
+            return (int) $answer['data'][$id];
+        };
+        $category = $make('/aff-networks', ['aff_network_name' => 'Shops'], 'aff_network_id');
+        $campaign = static fn (string $name, string $url): int => $make(
+            '/campaigns',
+            ['aff_network_id' => $category, 'aff_campaign_name' => $name, 'aff_campaign_url' => $url, 'aff_campaign_payout' => 10],
+            'aff_campaign_id'
+        );
+        $link = static function (): array {
+            [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['plain']);
+            self::assertSame(200, $status, $raw);
+            $step = $body['data']['steps'][2];
+
+            return [$step['done'], $step['tracker_id'], $step['url']];
+        };
+
+        $old = $campaign('Old shop', 'https://old.example/');
+        $oldLink = $make('/trackers', ['aff_campaign_id' => $old], 'tracker_id');
+        self::assertSame([true, $oldLink], array_slice($link(), 0, 2));
+        [$status, , $raw] = self::request('DELETE', '/campaigns/' . $old, self::$keys['plain']);
+        self::assertSame(204, $status, $raw);
+        $new = $campaign('New shop', 'https://new.example/');
+        self::assertSame([false, null, null], $link());
+
+        $newLink = $make('/trackers', ['aff_campaign_id' => $new], 'tracker_id');
+        [$done, $tracker, $url] = $link();
+        self::assertSame([true, $newLink], [$done, $tracker]);
+        $ch = curl_init(self::$base . '/tracking202/redirect/dl.php?' . (string) parse_url((string) $url, PHP_URL_QUERY));
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*']);
+        curl_exec($ch);
+        self::assertStringStartsWith('https://new.example/', (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL), $this->serverLog());
+        foreach (['202_trackers', '202_aff_campaigns', '202_aff_networks', '202_clicks'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+        }
     }
 
     public function testATestCampaignSomeoneBrokeIsMadeAgain(): void

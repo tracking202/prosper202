@@ -20,9 +20,10 @@ const trackingCheckEndpoint = "setup/tracking-check"
 
 var setupCmd = &cobra.Command{
 	Use:   "setup",
-	Short: "Is tracking working on this install",
+	Short: "First-run steps, and whether tracking works",
 	Long: "  p202 setup health    the latest click, postback and conversion, the cron job, the postback\n" +
 		"                       queue and the tracking domain, in one answer; nothing is sent\n" +
+		"  p202 setup progress  how far this account is from its first conversion, and the next step\n" +
 		"  p202 setup check     records a test click and conversion and reads both back; with --url,\n" +
 		"                       through the postback or pixel URL you gave a network",
 }
@@ -184,8 +185,92 @@ var setupTrackingCheckCmd = &cobra.Command{
 	},
 }
 
+// The checklist on Home, "Get started" (/setup/progress).
+var setupProgressCmd = &cobra.Command{
+	Use:   "progress",
+	Short: "First-run steps, and the next one",
+	Long: "Reads the five first-run steps: traffic source, campaign, tracking link, first click and first\n" +
+		"sale (a test one counts). `next` is the first step left, `complete` says none is, and\n" +
+		"`activated` says a real sale has been recorded. Under --json the link step carries `url`,\n" +
+		"the link to put in the ad. Nothing is written.",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Get("setup/progress", nil)
+		if err != nil {
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "setup_progress") && c.CapabilitiesError() == nil {
+				return withHint(err, "This server has no setup progress (capabilities features.setup_progress): upgrade Prosper202, or look with `p202 campaign list` and `p202 tracker list`.")
+			}
+			if errors.As(err, &apiErr) && apiErr.Status == 403 && strings.Contains(apiErr.Message, "scope") {
+				return withHint(err, "The key needs setup, ppc-accounts, campaigns, trackers, clicks and conversions with :read.")
+			}
+			return setupRequestError(c, err, "Home > Get started")
+		}
+		if setupMachineOutput() || quietOutput {
+			return render(data)
+		}
+		var progress struct {
+			Data struct {
+				Done  int     `json:"done"`
+				Total int     `json:"total"`
+				Next  *string `json:"next"`
+				Steps []struct {
+					ID   string  `json:"id"`
+					Done bool    `json:"done"`
+					From *string `json:"from"`
+					URL  *string `json:"url"`
+				} `json:"steps"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(data, &progress); err != nil || len(progress.Data.Steps) == 0 {
+			return &CLIError{Category: "server", ExitCode: ExitServer,
+				Message: fmt.Sprintf("the server's answer is not setup progress (%v)", err),
+				Hint:    "Check the server with `p202 system health`; rerun with --json to see what it sent."}
+		}
+		fmt.Printf("%d of %d steps done\n", progress.Data.Done, progress.Data.Total)
+		for _, s := range progress.Data.Steps {
+			mark, more := "to do", ""
+			if s.Done {
+				mark = "done"
+				if s.From != nil {
+					more = " (" + *s.From + ")"
+				}
+			}
+			fmt.Printf("%-6s %s%s\n", mark, s.ID, more)
+			if s.URL != nil {
+				fmt.Printf("       %s\n", *s.URL)
+			}
+		}
+		if progress.Data.Next != nil {
+			fmt.Printf("Next: %s\n", setupNextCommand(*progress.Data.Next))
+		}
+		return nil
+	},
+}
+
+// setupNextCommand is the command that does a step.
+func setupNextCommand(step string) string {
+	switch step {
+	case "traffic_source":
+		return "p202 ppc-network create, then p202 ppc-account create"
+	case "campaign":
+		return "p202 aff-network create, then p202 campaign create"
+	case "link":
+		return "p202 tracker create-with-url"
+	case "click":
+		return "open the link once, or wait for a visitor"
+	case "conversion":
+		return "p202 setup check --url '<your network's postback URL>'"
+	}
+	return step
+}
+
 func init() {
 	setupTrackingCheckCmd.Flags().String("url", "", "Test the postback or pixel URL you gave a network")
-	setupCmd.AddCommand(setupHealthCmd, setupTrackingCheckCmd)
+	setupCmd.AddCommand(setupProgressCmd, setupHealthCmd, setupTrackingCheckCmd)
 	rootCmd.AddCommand(setupCmd)
 }

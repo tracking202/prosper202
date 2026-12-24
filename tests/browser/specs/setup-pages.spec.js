@@ -649,7 +649,12 @@ module.exports = {
           await ui.page.evaluate(() => { document.querySelector('#test-conversion-result').textContent = ''; });
           await ui.click('#test-conversion button[type="submit"]');
           await ui.page.waitForSelector('#test-conversion-result .alert, #test-conversion-result [role="alert"], #test-conversion-result [role="status"], #test-conversion-result li', { timeout: 30000 });
-          return ui.text('#test-conversion-result');
+          const answer = await ui.text('#test-conversion-result');
+          // The account's limit counts the checks of a pass run just before this one.
+          const wait = /Try again in (\d+) seconds/.exec(answer);
+          if (wait === null) { return answer; }
+          await new Promise((resolve) => { setTimeout(resolve, (Number(wait[1]) + 1) * 1000); });
+          return send(url);
         };
 
         const said = await send(pasted);
@@ -660,7 +665,22 @@ module.exports = {
 
         expect.match(await send(pasted.replace('{aff_sub}', '')), /The URL gives no SubID/, 'a URL with no SubID is named, not tried');
         expect.match(await send('https://example.com/pixel'), /This is not a postback or pixel URL/, 'and another address is refused');
-        expect.eq(ledger(), before + 1, 'neither recorded anything');
+        expect.match(await send(pasted.replace('/tracking202/static/', '/elsewhere/tracking202/static/')), /Copy the URL again from Setup/, 'so is another path on this host');
+        expect.match(await send(pasted + '&status=reversed'), /takes a sale back instead of recording one/, 'and a URL that reverses a sale');
+        expect.eq(ledger(), before + 1, 'none of them recorded anything');
+
+        const amount = (value) => pasted.replace(/([?&]amount=)[^&]*/, '$1' + value);
+        expect.match(await send(amount('[[payout]]')), /but not its amount: amount=\[\[payout\]\] is Prosper202's own token/, 'an amount in our own token fails, by name');
+        expect.match(await send(amount('$25')), /The conversion was refused: amount=\$25 is not a plain number, so no sale is recorded/, 'and one that is no number is refused');
+
+        const elsewhere = await send(pasted.replace(/^https?:\/\/[^/]+/, 'https://track.example.test'));
+        expect.match(elsewhere, /was recorded through this URL/, 'a URL on another host is tried here');
+        expect.match(elsewhere, /The test did not open track\.example\.test/, 'and the page says that host was not opened');
+
+        await app.goto('/202-account/');
+        if (await ui.exists('#p202-gs-body')) {
+          expect.match(await ui.text('#p202-gs-body'), /(Test|First) conversion recorded/, 'Get started counts a test of the network\'s URL');
+        }
       },
     },
 

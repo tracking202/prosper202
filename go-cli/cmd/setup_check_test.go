@@ -88,3 +88,20 @@ func TestSetupCheckSendsThePastedURLAsItIsAndSaysWhatWasRecorded(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupProgressNamesTheStepsTheLinkAndTheNextCommand(t *testing.T) {
+	seen := reviewPlanServer(t, map[string]string{"GET setup/progress": `{"data":{"complete":false,"activated":false,"done":3,"total":5,"next":"click","steps":[
+		{"id":"link","done":true,"url":"https://t.example.com/tracking202/redirect/dl.php?t202id=5"},{"id":"click","done":false},{"id":"conversion","done":true,"from":"test"}]}}`})
+	out, _, err := executeCommand("setup", "progress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*seen) != 1 || (*seen)[0].Method != "GET" || (*seen)[0].Path != "/api/v3/setup/progress" {
+		t.Fatalf("requests = %+v, want one GET /setup/progress", *seen)
+	}
+	for _, want := range []string{"3 of 5 steps done", "t202id=5", "to do  click", "done   conversion (test)", "Next: open the link once"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q does not say %q", out, want)
+		}
+	}
+}
