@@ -1095,6 +1095,57 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /system/host-survey:
+    get:
+      tags: [System]
+      summary: Whether this install tells Tracking202 what it runs on
+      description: >-
+        Account › Settings › Hosting details. Nothing is sent unless an administrator says yes. A yes is
+        sent once, by the daily cron job: the four values and nothing of the install. Admin with the role
+        permission `access_to_settings`.
+      operationId: getHostSurvey
+      responses:
+        "200":
+          description: The answer, and the values a yes would send
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostSurveyAnswer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [System]
+      summary: Answer it
+      description: >-
+        A yes names all four values as GET shows them; only a panel or container shown as `unknown` may be
+        filled in. A no removes the stored values. Not stageable, and `dry_run` is refused.
+      operationId: setHostSurvey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [answer]
+              properties:
+                answer:
+                  type: string
+                  enum: ["yes", "no"]
+                values:
+                  $ref: "#/components/schemas/HostSurveyValues"
+      responses:
+        "200":
+          description: The answer as stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostSurveyAnswer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: No answer, or a value that is not one this server shows
+
   /system/isp-lookup:
     get:
       tags: [System]
@@ -25982,6 +26033,51 @@ components:
         recovered: {type: string, nullable: true}
         notes: {type: array, items: {type: string}}
 
+    HostSurveyValues:
+      type: object
+      description: Each value is from a closed list; unknown where the server cannot tell
+      required: [panel, container, php, database]
+      properties:
+        panel:
+          type: string
+          enum: [none, cpanel, plesk, directadmin, cyberpanel, hestia, aapanel, cloudpanel, cwp, ispconfig, webmin, runcloud, other, unknown]
+        container:
+          type: string
+          enum: ["yes", "no", unknown]
+          description: Whether it runs in a container, such as Docker
+        php:
+          type: string
+          enum: ["8.3", "8.4", "8.5", other]
+        database:
+          type: string
+          enum: [mysql-8.0, mysql-8.4, mysql-9, mysql-other, mariadb-10.6, mariadb-10.11, mariadb-11.4, mariadb-11.8, mariadb-other, unknown]
+    HostSurveyAnswer:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            answer:
+              type: string
+              nullable: true
+              enum: ["yes", "no", null]
+              description: null is not answered, which sends nothing
+            answered_at:
+              type: integer
+              nullable: true
+            sent_at:
+              type: integer
+              nullable: true
+              description: When the values were sent; an install sends them once
+            tries:
+              type: integer
+              description: Daily tries since the answer, 14 at most
+            agreed_values:
+              nullable: true
+              allOf:
+                - $ref: "#/components/schemas/HostSurveyValues"
+            values:
+              $ref: "#/components/schemas/HostSurveyValues"
     FatigueLearning:
       type: object
       description: >-

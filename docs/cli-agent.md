@@ -1622,6 +1622,7 @@ p202 system isp-lookup show | enable | disable [--json]
 p202 system autocron show [--json]                # enabled, cron_last_ran_at, own_cron_job_ran_recently (null while AutoCron is on: not known)
 p202 system autocron enable [--no-own-cron-job]   # exit 1 when a cron job ran here in the last five minutes, unless that flag says it was not the owner's
 p202 system autocron disable
+p202 system host-survey show | share [--panel P] [--container yes|no] | decline [--json]   # share sends Tracking202 the values, once: run it only when the person says yes to them
 p202 system traffic-source-owners show [--json]   # sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79)
 p202 system traffic-source-owners repair <ppc_network_id> [--to-user-id N] [--force]   # reads the report, says what moves, asks
 p202 system traffic-source-owners repair --all [--force]                             # every source the report names a user for

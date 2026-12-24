@@ -77,6 +77,11 @@ if (!defined('CHAT_PASS_URL')) {
 if (!defined('BENCHMARKS_API_URL')) {
     DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.tracking202.com/api/v3/benchmarks');
 }
+// Where the hosting survey is sent after an administrator says yes
+// (Prosper202\HostSurvey\HostSurveyClient), with the same environment override.
+if (!defined('HOST_SURVEY_API_URL')) {
+    DEFINE('HOST_SURVEY_API_URL', getenv('HOST_SURVEY_API_URL') ?: 'https://my.tracking202.com/api/v3/host-survey');
+}
 if (!defined('MESSAGING_SYNC_THROTTLE')) {
     DEFINE('MESSAGING_SYNC_THROTTLE', (int) (getenv('MESSAGING_SYNC_THROTTLE') ?: 20)); // seconds between per-user analytics deliveries
 }

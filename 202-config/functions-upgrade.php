@@ -6303,6 +6303,8 @@ class UPGRADE
                 // Starts empty: no old click names one.
                 \Prosper202\Database\Tables\ClickTables::clickAgents(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+                // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
+                \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.

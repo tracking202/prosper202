@@ -18,6 +18,7 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
+| `GET` `PUT` | `/system/host-survey` | Admin + `access_to_settings` | Whether this install tells Tracking202 what it runs on, and the values |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
 | `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into each provider ([the list](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance)) |
@@ -422,6 +423,24 @@ from before it. `through_click_id` is no longer part of the request or the
 preview; an id an install scheduled that way is still carried out (it is
 all that was stored, so the day cannot be recovered from it), and
 `GET /system/retention` shows it until a new schedule replaces it.
+
+### Hosting survey
+
+`GET /system/host-survey` and `PUT /system/host-survey`: Account › Settings › Hosting details, also asked once by the installer. It tells Tracking202 which panels, databases and PHP versions to support first.
+
+- **Nothing is sent unless an administrator says yes.** No answer is chosen for you, not answering sends nothing, and nothing asks again.
+- **What a yes sends:** `panel`, `container`, `php` and `database`, each from a closed list, with the message's version number. A version is cut to its release (`8.3`, `mysql-8.0`) and one not listed is `other`. A panel or container the server cannot see is `unknown`, and you may fill it in.
+- **What never goes with it:** a web or email address, a name, the licence key, the install id, or the Prosper202 version. Tracking202 sees the address the request comes from, as with any request, and does not store it with the values. It keeps a count for each month and combination.
+- **When:** the daily cron job sends it, once per install. If Tracking202 cannot be reached it tries once a day, 14 times at most. No page waits for it.
+- **Changing your mind:** a no removes the stored values. Values already sent cannot be traced to the install, so they cannot be taken back.
+
+```bash
+curl -X PUT https://your-domain.com/api/v3/system/host-survey \
+  -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" \
+  -d '{"answer": "yes", "values": {"panel": "cpanel", "container": "no", "php": "8.3", "database": "mysql-8.0"}}'
+```
+
+A yes names all four values as `GET` shows them under `values`. A different value for one the server knows is a 422 naming it. `{"answer": "no"}` takes no `values`. The answer also has `agreed_values`, `answered_at`, `sent_at` and `tries`. For a test, `HOST_SURVEY_API_URL` in the server's environment names another receiver.
 
 ### ISP and carrier lookup
 
