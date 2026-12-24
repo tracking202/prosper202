@@ -486,6 +486,9 @@ IPN**, where the click is the `tid=[[subid]]` on the affiliate link, and
 click is the `subid=[[subid]]` on the buy link. A sale or rebill is recorded,
 a refund or chargeback reverses it (see
 [3rd party integrations](../tutorials-and-guides/09-3rd-party-integrations.md#jvzoo)).
+The JVZoo card's other affiliate URL, for JVZoo's server-to-server postback, is
+the account's own postback URL and not in this answer: it carries the postback
+token.
 
 ## Traffic sources taken before 1.9.79
 

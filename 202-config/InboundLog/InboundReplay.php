@@ -11,6 +11,7 @@ use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\Ledger\ReversalStatus;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
@@ -110,7 +111,10 @@ final class InboundReplay
                 $sentTransaction = $text($name);
             }
         }
-        $sentReversal = strtolower($text('status')) === 'reversed';
+        $sentReversal = ReversalStatus::reverses($text('status'));
+        if (ReversalStatus::takesBackAll($text('status'), $sentAmount)) {
+            $sentAmount = null;
+        }
         $unread = [];
         if ($sentAmount !== null && !$kind['amount']) {
             $unread[] = 'amount';
@@ -119,7 +123,7 @@ final class InboundReplay
             $unread[] = 'transaction id';
         }
         if ($sentReversal && !$kind['reversal']) {
-            $unread[] = 'status=reversed';
+            $unread[] = 'status=' . strtolower($text('status'));
         }
 
         return [
