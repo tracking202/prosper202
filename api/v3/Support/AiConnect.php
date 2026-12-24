@@ -635,19 +635,15 @@ final class AiConnect
      */
     public static function revoke(\mysqli $db, string $apiKey): array
     {
-        $conn = new Connection($db);
         try {
             // Compared byte for byte, as every key lookup is (ApiKeyStore).
-            [$keyMatch, $keyTypes, $keyValues] = \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey);
-            $stmt = $conn->prepareWrite('DELETE FROM 202_api_keys WHERE ' . $keyMatch);
-            $conn->bind($stmt, $keyTypes, $keyValues);
-            $removed = $conn->executeUpdate($stmt);
+            $revoked = \Prosper202\User\RevokedKeys::revoke($db, null, \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey), null, time());
         } catch (QueryException | AuthException $e) {
             error_log('p202: AI connect: revoke: ' . $e->getMessage());
             $message = 'The key could not be removed; remove it in My Account › Personal Settings › API keys.';
             return [500, ['error' => true, 'message' => $message]];
         }
-        if ($removed < 1) {
+        if ($revoked === null) {
             return [404, ['error' => true, 'message' => 'No key with exactly these characters was found; '
                 . 'remove it in My Account › Personal Settings › API keys.']];
         }

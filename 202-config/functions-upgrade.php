@@ -6312,6 +6312,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 // What each account's tracking checks found.
                 \Prosper202\Database\Tables\MiscTables::setupChecks(),
+                // What each API key read, wrote and proposed, by area.
+                \Prosper202\Database\Tables\UserTables::apiKeyActivity(),
+                // What is kept of a revoked key for 30 days.
+                \Prosper202\Database\Tables\UserTables::apiKeyRevocations(),
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),

@@ -33,3 +33,6 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_rotator_rules -- a new column, split_set_at: when a rule's split last changed
 (at the end) 202_schema_repairs -- the revision changes again with that column and the redirector tables' indexes
 (at the end) 202_schema_repairs -- the revision changes again with 202_api_keys.device_name
+(at the end) 202_api_key_activity -- a new table: what each API key read, changed and proposed, by area
+(at the end) 202_api_key_revocations -- a new table: what is kept of a revoked key for 30 days
+(at the end) 202_schema_repairs -- the revision changes again with the two key activity tables

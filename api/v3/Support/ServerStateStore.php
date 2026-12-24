@@ -7,11 +7,15 @@ namespace Api\V3\Support;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\SyncException;
+use Api\V3\RequestContext;
 use Prosper202\Database\InstallId;
 
 class ServerStateStore implements QuotaStore
 {
-    private const int DEFAULT_RETENTION = 5000;
+    public const int DEFAULT_RETENTION = 5000;
+
+    /** Which key made a change ('' for a page): kept for changesByKey(), not served by the feed. */
+    private const string KEY_REF = 'key_ref';
 
     /**
      * How long a recorded Idempotency-Key stays replayable, and how many may
@@ -783,7 +787,8 @@ class ServerStateStore implements QuotaStore
     {
         $epoch = $this->noteRestoreSensitiveWrite();
         $path = $this->changesPath($entity);
-        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $operation, $record, $actorUserId, $epoch): array {
+        $keyRef = RequestContext::apiKeyRef();
+        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $operation, $record, $actorUserId, $keyRef, $epoch): array {
             $seq = (int)($state['next_seq'] ?? 1);
             $state['next_seq'] = $seq + 1;
 
@@ -794,6 +799,7 @@ class ServerStateStore implements QuotaStore
                 'changed_at' => gmdate('c'),
                 'changed_at_epoch' => time(),
                 'actor_user_id' => $actorUserId,
+                self::KEY_REF => $keyRef,
                 'natural_key_digest' => sha1(json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: ''),
                 'record' => $record,
             ], $epoch);
@@ -838,6 +844,7 @@ class ServerStateStore implements QuotaStore
                 continue;
             }
 
+            unset($item[self::KEY_REF]);
             $filtered[] = $item;
         }
 
@@ -860,6 +867,65 @@ class ServerStateStore implements QuotaStore
             'cursor' => $nextCursor,
             'cursor_expires_at' => $cursorExpiresAt,
         ];
+    }
+
+    /**
+     * What the feed of $entity holds of each of these keys: the newest $limit
+     * changes, newest first, by the record's name and id, and the times of the
+     * oldest and the newest change it holds.
+     *
+     * @param list<string> $keyRefs Auth::apiKeyRef()
+     * @return array<string, array{first_at: int, last_at: int, changes: list<array{entity: string, operation: string, at: int, user_id: int, id: string, name: ?string}>}>
+     */
+    public function changesByKey(string $entity, string $idField, ?string $nameField, array $keyRefs, int $limit): array
+    {
+        $this->checkAgainstARestore();
+        $path = $this->changesPath($entity);
+        if (!is_file($path)) {
+            return [];
+        }
+        $raw = file_get_contents($path);
+        if ($raw === false || $raw === '') {
+            throw new DatabaseException('State file ' . basename($path) . ' could not be read');
+        }
+        // A full feed is tens of megabytes decoded, and most hold nothing of these keys.
+        $named = false;
+        foreach ($keyRefs as $ref) {
+            $named = $named || str_contains($raw, $ref);
+        }
+        $state = $named ? json_decode($raw, true) : null;
+        if ($named ? !is_array($state) || !is_array($state['items'] ?? null) : !json_validate($raw)) {
+            throw new DatabaseException('State file ' . basename($path) . ' is not a change feed');
+        }
+        unset($raw);
+        $wanted = array_flip($keyRefs);
+        $found = [];
+        foreach (array_reverse($state['items'] ?? []) as $item) {
+            $ref = is_array($item) ? ($item[self::KEY_REF] ?? '') : '';
+            if (!is_string($ref) || !isset($wanted[$ref])) {
+                continue;
+            }
+            $at = (int)($item['changed_at_epoch'] ?? 0);
+            $found[$ref] ??= ['first_at' => $at, 'last_at' => $at, 'changes' => []];
+            $found[$ref]['first_at'] = min($found[$ref]['first_at'], $at);
+            $found[$ref]['last_at'] = max($found[$ref]['last_at'], $at);
+            if (count($found[$ref]['changes']) >= $limit) {
+                continue;
+            }
+            $record = is_array($item['record'] ?? null) ? $item['record'] : [];
+            $id = $record[$idField] ?? '';
+            $name = $nameField === null ? null : ($record[$nameField] ?? null);
+            $found[$ref]['changes'][] = [
+                'entity' => $entity,
+                'operation' => (string)($item['operation'] ?? ''),
+                'at' => $at,
+                'user_id' => (int)($item['actor_user_id'] ?? 0),
+                'id' => is_scalar($id) ? (string)$id : '',
+                'name' => is_string($name) && $name !== '' ? $name : null,
+            ];
+        }
+
+        return $found;
     }
 
     public function createJob(array $payload, int $actorUserId): array
@@ -1079,11 +1145,18 @@ class ServerStateStore implements QuotaStore
         return null;
     }
 
-    /** @return array<int, array<string, mixed>> newest first */
-    public function listStagedChangesForUser(int $userId): array
+    /**
+     * @param bool $strict throw where the file cannot be read, rather than answer that there is none
+     * @return array<int, array<string, mixed>> newest first
+     */
+    public function listStagedChangesForUser(int $userId, bool $strict = false): array
     {
         $this->checkAgainstARestore();
-        $state = $this->readJsonFile($this->stagedChangesPath($userId), ['items' => []]);
+        $path = $this->stagedChangesPath($userId);
+        $state = $this->readJsonFile($path, ['items' => []], $strict);
+        if ($strict && !is_array($state['items'] ?? null)) {
+            throw new DatabaseException('State file ' . basename($path) . ' holds no list of proposed changes');
+        }
         $items = array_values(array_filter($state['items'] ?? [], 'is_array'));
         usort($items, static fn(array $a, array $b): int => ((int)($b['created_at_epoch'] ?? 0)) <=> ((int)($a['created_at_epoch'] ?? 0)));
         return $items;

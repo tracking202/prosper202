@@ -116,6 +116,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
 | Account › Proposed changes (each proposal in words, approve, discard) | `/staged-changes`, `/staged-changes/{id}/review`, `/staged-changes/{id}/apply`, `/staged-changes/{id}/discard` | `p202 change list/show/apply/discard` | ◐ the notice of a new proposal is set on the page |
+| Account › Key activity (what each key read, changed and proposed, by area; revoke) | `DELETE /users/{id}/api-keys/{keyId}` for the revoke; last use in `/users/{id}/api-keys` | `p202 user apikey list/delete` | ◐ the record by area is the page's |
 | Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: what's new in the installed version | `/system/release-notes` | `p202 system release-notes` (`--since` for every later version) | ✅ |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |

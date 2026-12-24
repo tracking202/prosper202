@@ -34,6 +34,8 @@ final class UserTables
             self::clickFilterEntries(),
             self::ipqsScores(),
             self::ipqsProgress(),
+            self::apiKeyActivity(),
+            self::apiKeyRevocations(),
             self::alertSettings(),
             self::proposalNotices(),
             self::alertState(),
@@ -334,6 +336,51 @@ final class UserTables
                 `connect_install` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `device_name` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * When each key last read, wrote and proposed in each area of API v3
+     * (Prosper202\User\ApiKeyActivity). From 1.9.82, added by its rung.
+     */
+    public static function apiKeyActivity(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::API_KEY_ACTIVITY,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::API_KEY_ACTIVITY . "` (
+                `key_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `area` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `kind` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `first_at` int(10) unsigned NOT NULL,
+                `last_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`key_hash`,`area`,`kind`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What is kept of a revoked key for a time (Prosper202\User\RevokedKeys):
+     * nothing the key can be told by. activity_id is a random stand-in that
+     * its 202_api_key_activity rows carry in place of the key's hash. From
+     * 1.9.82, added by its rung.
+     */
+    public static function apiKeyRevocations(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::API_KEY_REVOCATIONS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::API_KEY_REVOCATIONS . "` (
+                `activity_id` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `label` varchar(100) DEFAULT NULL,
+                `key_start` varchar(4) NOT NULL,
+                `revoked_by` mediumint(8) unsigned NOT NULL,
+                `revoked_at` int(10) unsigned NOT NULL,
+                `listed` mediumtext NOT NULL,
+                PRIMARY KEY (`activity_id`),
+                KEY `user_id` (`user_id`,`revoked_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

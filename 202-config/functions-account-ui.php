@@ -210,7 +210,7 @@ function p202_account_require_shown(
  *
  * @param 'ok'|'bad'|'warn'|'info' $kind p202_flash()'s vocabulary
  */
-function p202_account_flash(string $kind, string $text): void
+function p202_account_flash(string $kind, string $text, ?array $link = null): void
 {
     if (session_status() !== PHP_SESSION_ACTIVE) {
         // A flash that cannot be stored would be a write the person is never
@@ -222,7 +222,7 @@ function p202_account_flash(string $kind, string $text): void
     if (!is_array($queued)) {
         $queued = [];
     }
-    $queued[] = ['kind' => $kind, 'text' => $text];
+    $queued[] = ['kind' => $kind, 'text' => $text, 'link' => $link];
     $_SESSION['p202_account_flash'] = $queued;
 }
 
@@ -241,7 +241,7 @@ function p202_account_take_flashes(): array
     $flashes = [];
     foreach ($queued as $flash) {
         if (is_array($flash) && isset($flash['kind'], $flash['text'])) {
-            $flashes[] = ['kind' => (string) $flash['kind'], 'text' => (string) $flash['text']];
+            $flashes[] = ['kind' => (string) $flash['kind'], 'text' => (string) $flash['text'], 'link' => $flash['link'] ?? null];
         }
     }
     return $flashes;
@@ -265,13 +265,13 @@ function p202_account_redirect(string $path): never
  * fragment names: a redirect to "page.php#section" scrolls past the top of
  * the page, where they render.
  *
- * @param list<array{kind: string, text: string}> $extra
+ * @param list<array{kind: string, text: string, link?: array{href: string, text: string}|null}> $extra
  */
 function p202_account_render_flashes(array $extra = []): string
 {
     $html = '';
     foreach (array_merge(p202_account_take_flashes(), $extra) as $flash) {
-        $html .= p202_flash($flash['kind'], $flash['text']);
+        $html .= p202_flash($flash['kind'], $flash['text'], $flash['link'] ?? null);
     }
     return $html === '' ? '' : '<div data-p202-flashes>' . $html . '</div>';
 }
@@ -648,6 +648,77 @@ function p202_account_key_use(array $key, int $now): array
             && !isset($key['device_name'])
             && !\Api\V3\Support\AiConnect::isConnectionLabel($key['label'] ?? null),
     ];
+}
+
+/**
+ * What a key may do, in words, and its pill's tone: the same reading
+ * api/v3/Auth.php applies.
+ *
+ * @return array{0: string, 1: string}
+ */
+function p202_account_key_scope(mixed $raw): array
+{
+    $scopes = \Api\V3\Auth::parseScopes((string) ($raw ?? ''));
+    if (in_array('*', $scopes, true)) {
+        return ['full access', ''];
+    }
+    if (in_array(\Api\V3\Auth::MALFORMED_SCOPE, $scopes, true)) {
+        return ['scope unreadable · refused everywhere', ' p202-pill--bad'];
+    }
+    return [implode(', ', $scopes), ' p202-pill--accent'];
+}
+
+/**
+ * Revokes the key of $userId's that a page names by its ref
+ * (ApiKeyStore::ref(), never the key), and says how it went as flashes. An
+ * AI connection is its key, so this ends one the same way. True when a key
+ * was removed. Whether $revokedBy may revoke $userId's keys is the page's to
+ * have asked; $whose names the user when it is another's.
+ */
+function p202_account_revoke_key(mysqli $db, int $userId, mixed $ref, int $revokedBy, ?string $whose = null): bool
+{
+    $missing = 'That API key was not found on this account; nothing was revoked.';
+    if (!is_string($ref) || !\Prosper202\User\ApiKeyStore::isRef($ref)) {
+        p202_account_flash('warn', $missing);
+        return false;
+    }
+    // An AI connection's watchers end first; best effort, the key goes either way.
+    $watchersEnded = (new \Api\V3\Support\AiWatchers())->stopBeforeDelete($db, $userId, null, $ref);
+    try {
+        $revoked = \Prosper202\User\RevokedKeys::revoke($db, $userId, \Prosper202\User\ApiKeyStore::matchRef($db, $ref), $revokedBy, time());
+    } catch (\Prosper202\Database\Exceptions\QueryException | \Api\V3\AuthException | \mysqli_sql_exception $failed) {
+        error_log('An API key could not be revoked: ' . $failed->getMessage());
+        p202_account_flash('bad', 'The API key could not be revoked. It still works; try again.');
+        return false;
+    }
+    if ($revoked === null) {
+        p202_account_flash('warn', $missing);
+        return false;
+    }
+    p202_account_flash('ok', ($whose === null ? 'API key revoked.' : 'API key of ' . $whose . ' revoked.') . ' Anything still using it is refused from now on.');
+    if (!$revoked['kept']) {
+        p202_account_flash('warn', 'What it did could not be kept, so Key activity no longer shows it.');
+    }
+    $waiting = p202_account_waiting_proposals($revoked['waiting']);
+    if ($waiting !== null) {
+        p202_account_flash('warn', $waiting, ['href' => get_absolute_url() . \Prosper202\Proposals\ProposalNotices::PAGE, 'text' => 'Open Proposed changes']);
+    }
+    if (!$watchersEnded) {
+        p202_account_flash('warn', 'Tracking202\'s MCP server did not confirm that this key\'s watchers stopped;'
+            . ' without the key they can read nothing more.');
+    }
+    return true;
+}
+
+/** What is said of a revoked key's proposals that still wait; null for none. $waiting is null when they could not be read. */
+function p202_account_waiting_proposals(?int $waiting): ?string
+{
+    return match ($waiting) {
+        0 => null,
+        null => 'Whether any of its proposals still wait could not be read.',
+        1 => '1 of its proposals still waits for an answer.',
+        default => number_format($waiting) . ' of its proposals still wait for an answer.',
+    };
 }
 
 /**

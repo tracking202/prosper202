@@ -24,6 +24,7 @@ use Prosper202\User\ApiKeyStore;
 use Prosper202\User\CurrencyChange;
 use Prosper202\User\ExchangeRates;
 use Prosper202\User\PreferenceRules;
+use Prosper202\User\RevokedKeys;
 use Prosper202\User\ServedPreferences;
 use Prosper202\Security\IntegrationSecretStore;
 
@@ -937,19 +938,19 @@ class UsersController
         ]];
     }
 
-    public function deleteApiKey(int $userId, string $apiKey): void
+    /** @param int $revokedBy the user who asked */
+    public function deleteApiKey(int $userId, string $apiKey, int $revokedBy): void
     {
         // An AI connection's watchers end first; best effort, the key goes either way.
         if (!(new \Api\V3\Support\AiWatchers())->stopBeforeDelete($this->db, $userId, $apiKey)) {
             error_log('p202: API key delete: the MCP server did not confirm that the key\'s watchers stopped');
         }
-        [$keyMatch, $keyTypes, $keyValues] = ApiKeyStore::matchKey($this->db, $apiKey);
-        $stmt = $this->prepare('DELETE FROM 202_api_keys WHERE user_id = ? AND ' . $keyMatch);
-        $this->bind($stmt, 'i' . $keyTypes, $userId, ...$keyValues);
-        $this->execute($stmt, 'Failed to delete API key');
-        $affected = $stmt->affected_rows;
-        $stmt->close();
-        if ($affected === 0) {
+        try {
+            $revoked = RevokedKeys::revoke($this->db, $userId, ApiKeyStore::matchKey($this->db, $apiKey), $revokedBy, time());
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            throw new DatabaseException('Failed to delete API key', $e);
+        }
+        if ($revoked === null) {
             // Callers only ever see masked keys after creation; a mismatched
             // value deleting zero rows must surface as an error — reporting
             // 204 here would tell the caller a live credential was revoked.

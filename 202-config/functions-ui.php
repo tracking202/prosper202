@@ -191,9 +191,11 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
  * as neutral information rather than throwing, because a flash exists to tell
  * the user something and swallowing the message would be the worse failure.
  *
- * $text is escaped here, so callers pass a plain string.
+ * $text is escaped here, so callers pass a plain string. $link follows it.
+ *
+ * @param array{href: string, text: string}|null $link
  */
-function p202_flash(string $kind, string $text): string
+function p202_flash(string $kind, string $text, ?array $link = null): string
 {
     [$variant, $icon] = [
         'ok' => ['alert-success', 'bi-check-circle'],
@@ -202,7 +204,9 @@ function p202_flash(string $kind, string $text): string
     ][$kind] ?? ['alert-info', 'bi-info-circle'];
 
     return '<div class="alert ' . $variant . ' p202-flash" role="status"><i class="bi ' . $icon . '"></i>'
-        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</div></div>';
+        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8')
+        . ($link === null ? '' : ' <a class="alert-link" href="' . htmlspecialchars($link['href'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($link['text'], ENT_QUOTES, 'UTF-8') . '</a>')
+        . '</div></div>';
 }
 
 /**
