@@ -1,0 +1,2 @@
+-- New: The subscription.changed webhook carries status and previous_status, the same from the API and the hourly sweep.
+app: New: Subscription webhooks say the new status and the one before it.

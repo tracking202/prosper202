@@ -3,13 +3,20 @@
 #   base — runtime (PHP extensions, Apache config, entrypoint) with no app
 #          code; the dev compose stack builds this target and bind-mounts the
 #          checkout over /var/www/html.
+#   fpm-bin — the PHP-FPM image of the same PHP, only for its binary.
 #   app  — (default) base plus the application and its composer dependencies
 #          baked in, for deployments that build straight from git with no bind
-#          mount (Coolify, any production docker compose host).
+#          mount (Coolify, any production docker compose host), and tuned for
+#          click traffic: the event MPM with PHP-FPM in place of mod_php.
 
 # Composer writes the app stage's autoloader, so it is pinned by digest. Dependabot
 # reads only FROM lines, so the pin is a stage of its own rather than COPY --from.
 FROM composer:2.11.3@sha256:7300b1d7254fa3d1db0d6b30f006f7898fc768f28db6720607cb66e59566032f AS composer-bin
+
+# The apache image has no php-fpm. The same release from the same build runs on
+# the base stage's libraries and extensions; the two tags move together
+# (ProductionImageTuningTest).
+FROM php:8.3.36-fpm AS fpm-bin
 
 # Pinned to a patch release, not php:8.3-apache: without --pull, a host with
 # the moving tag cached keeps building on the PHP it pulled first. Dependabot
@@ -35,49 +42,9 @@ RUN apt-get update \
 # (see the Apache notes in README.md). The dotfile deny matters here: the
 # compose bind mount puts the whole checkout — including .env and .git — in
 # the document root, and Apache only blocks .ht* by default.
-RUN a2enmod rewrite \
-    && { \
-        echo '<Directory /var/www/html>'; \
-        echo '    Options -Indexes +FollowSymLinks'; \
-        echo '    AllowOverride FileInfo Options=FollowSymLinks'; \
-        echo '    Require all granted'; \
-        echo '</Directory>'; \
-        echo '# 202-config/temp holds attribution export CSVs and upgrade zips,'; \
-        echo '# served only through the authenticated download endpoints. Its'; \
-        echo '# own .htaccess needs AllowOverride AuthConfig, which the block'; \
-        echo '# above does not grant, so the deny is made here, where it holds'; \
-        echo '# whatever the override set.'; \
-        echo '<Directory /var/www/html/202-config/temp>'; \
-        echo '    AllowOverride None'; \
-        echo '    Require all denied'; \
-        echo '</Directory>'; \
-        echo '# The GeoIP databases are read, never served: a refreshed GeoLite2'; \
-        echo '# file is licensed for this install alone.'; \
-        echo '<Directory /var/www/html/202-config/geo>'; \
-        echo '    AllowOverride None'; \
-        echo '    Require all denied'; \
-        echo '</Directory>'; \
-        echo '# Deny dotfiles (.env, .git, ...) but keep /.well-known/ for ACME'; \
-        echo '<LocationMatch "/\.(?!well-known/)">'; \
-        echo '    Require all denied'; \
-        echo '</LocationMatch>'; \
-        echo '# Behind a TLS-terminating proxy (Coolify/Traefik, a load'; \
-        echo '# balancer), PHP only sees plain HTTP. Surface the forwarded'; \
-        echo '# scheme as HTTPS=on so secure cookies and generated URLs work.'; \
-        echo 'SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on'; \
-        echo '# Click throughput. An idle keep-alive connection holds a prefork'; \
-        echo '# worker for KeepAliveTimeout; at the default 5 s the load test'; \
-        echo '# had every worker held idle at 30-40 clicks/s. A worker answering a'; \
-        echo '# click holds one MySQL connection, so the compose files give MySQL'; \
-        echo '# 400 (max_connections) for these 150 and the cron and API besides,'; \
-        echo '# with the binary log off: no point-in-time recovery from it'; \
-        echo '# (documentation/deploying-on-coolify.md).'; \
-        echo 'KeepAliveTimeout 2'; \
-        echo '<IfModule mpm_prefork_module>'; \
-        echo '    MaxRequestWorkers 150'; \
-        echo '</IfModule>'; \
-    } > /etc/apache2/conf-available/prosper202.conf \
-    && a2enconf prosper202
+COPY build/docker/apache-common.conf /etc/apache2/conf-available/prosper202-common.conf
+COPY build/docker/apache-development.conf /etc/apache2/conf-available/prosper202-development.conf
+RUN a2enmod rewrite && a2enconf prosper202-common prosper202-development
 
 COPY --from=composer-bin /usr/bin/composer /usr/local/bin/composer
 
@@ -87,7 +54,8 @@ ENV COMPOSER_ALLOW_SUPERUSER=1
 # The entrypoint and the config writer it runs live outside the docroot: under
 # /var/www/html, write-config.php answers a request by writing 202-config.php
 # from the container's environment before the setup wizard has run. The app
-# stage leaves build/ out of the docroot (.dockerignore sends only these two).
+# stage leaves build/ out of the docroot (.dockerignore sends only the files
+# these COPY lines name).
 COPY build/scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY build/scripts/write-config.php /usr/local/lib/prosper202/write-config.php
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
@@ -104,6 +72,21 @@ CMD ["apache2-foreground"]
 # The entrypoint sees vendor/autoload.php and skips its runtime composer
 # install, so container start stays fast.
 FROM base AS app
+# The server first: it changes less often than the app. mod_php needs the
+# prefork MPM, so both go, with the php image's own Apache settings.
+COPY --from=fpm-bin /usr/local/sbin/php-fpm /usr/local/sbin/php-fpm
+COPY build/docker/apache-production.conf /etc/apache2/conf-available/prosper202-production.conf
+COPY build/docker/php-fpm.conf /usr/local/etc/prosper202-fpm.conf
+COPY build/docker/php-production.ini /usr/local/etc/php/conf.d/prosper202-production.ini
+COPY build/scripts/docker-serve.sh /usr/local/bin/docker-serve.sh
+RUN a2dismod php mpm_prefork \
+    && a2enmod mpm_event proxy_fcgi \
+    && a2disconf docker-php prosper202-development \
+    && a2enconf prosper202-production \
+    && chmod +x /usr/local/bin/docker-serve.sh \
+    && apache2ctl configtest
+ENV P202_PHP_WORKERS=150
+CMD ["docker-serve.sh"]
 # Dependencies first, in their own layer keyed on composer.json and
 # composer.lock: a code change then reuses the cached vendor layer. The install
 # is the locked set, the one the release zip ships; without the lock composer
@@ -115,7 +98,7 @@ RUN composer validate --no-check-publish --no-check-all \
     && composer install --no-dev --no-interaction --no-scripts --no-autoloader --no-progress
 COPY --chown=www-data:www-data . /var/www/html
 RUN composer dump-autoload --optimize --no-dev
-# The two build/ files .dockerignore lets through are for the COPY lines above;
+# The build/ files .dockerignore lets through are for the COPY lines above;
 # nothing under build/ is the app's (TestScriptsAreNotServedTest).
 RUN rm -rf /var/www/html/build
 # Pre-create the volume mount points owned by the web user: a named volume

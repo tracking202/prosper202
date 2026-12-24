@@ -85,6 +85,8 @@ final class InboundReplayQuestionTest extends TestCase
             ['txid' => '  ORD-1 ', 'status' => ' Reversed ', 'reversal_id' => 'R1', 'amount' => '-3'],
             ['order_id' => 'ORD-2', 'transaction_id' => '', 'oid' => 'ORD-3', 'status' => 'reversal'],
             ['t202txid' => 'ORD-4', 'amount' => 'abc'],
+            ['txid' => 'TXN_5', 'status' => 'SALE', 'amount' => '0'],
+            ['txid' => 'TXN_5', 'status' => 'RFND', 'amount' => '15.99'],
             [],
         ];
         foreach (['pb', 'gpb', 'px', 'gpx', 'upx'] as $endpoint) {
@@ -98,6 +100,17 @@ final class InboundReplayQuestionTest extends TestCase
                 self::assertSame($reads[0] && is_numeric($request['amount'] ?? null) ? trim($request['amount']) : null, $plan['amount'], $endpoint);
             }
         }
+    }
+
+    /** As gpb.php reads it: a JVZoo refund of 0 names no amount, so the whole sale is taken back. */
+    public function testAJvzooRefundOfZeroIsReplayedAsTheWholeSale(): void
+    {
+        $plan = InboundReplay::plan(['endpoint' => 'gpb', 'fields' => ['txid' => 'TXN_5', 'status' => 'RFND', 'amount' => '0.00']]);
+
+        self::assertTrue($plan['reversal'] ?? false);
+        self::assertNull($plan['amount'] ?? null);
+        $asked = InboundReplay::question(self::row(['acip' => '11', 'txid' => 'PX-T1', 'status' => 'RFND'], 'none', 5, 'px'), [], self::ARRIVED, null, true);
+        self::assertStringContainsString('px.php does not read its transaction id or status=rfnd, so it is not used.', $asked);
     }
 
     public function testAnAnalyticsDestinationIsNamedWhenTheRequestIsTooOldForIt(): void

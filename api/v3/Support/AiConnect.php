@@ -69,7 +69,7 @@ final class AiConnect
     public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
 
     /**
-     * Preselected on the approval page. Read only, until proposals can be
+     * Preselected on the approval page unless the link asks for more, when nothing is. Read only, until proposals can be
      * applied from a web page: today only `p202 change apply` and the API
      * can, so "propose" would strand a person without the CLI.
      */
@@ -122,9 +122,15 @@ final class AiConnect
      * write one naming any app: the page shows both names as the link's
      * claim. redirect_host is where the MCP server hands the connection.
      *
+     * ask_access and ask_customer_records are what a refused tool call said
+     * the connection lacks (ScopeRefusal's connect_access), carried by the
+     * MCP server's reconnect link: '' when the link asks for nothing. They
+     * are the link's claim too, so the page marks the access it asks for and
+     * leaves choosing it, and the customer records tick, to the person.
+     *
      * @param array<string, mixed> $params
      * @return array{state: string, code_challenge: string, client_name: string, client_domain: string,
-     *     redirect_host: string, install: string}|string
+     *     redirect_host: string, install: string, ask_access: string, ask_customer_records: bool}|string
      */
     public static function readRequest(array $params): array|string
     {
@@ -164,6 +170,15 @@ final class AiConnect
         if (preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/([A-Za-z0-9._~-]+/)*$#D', $install) !== 1) {
             return 'The approval link does not name this install (install).' . $again;
         }
+        // Compared raw: a list or a value outside the page's is refused, not read as "asks for nothing".
+        $askAccess = $params['ask_access'] ?? '';
+        if ($askAccess !== '' && !in_array($askAccess, self::ACCESSES, true)) {
+            return 'The approval link asks for an access this page does not offer (ask_access).' . $again;
+        }
+        $askRecords = $params['ask_customer_records'] ?? '';
+        if ($askRecords !== '' && $askRecords !== '1') {
+            return 'The approval link is incomplete (ask_customer_records).' . $again;
+        }
         return [
             'state' => $value('state'),
             'code_challenge' => $value('code_challenge'),
@@ -171,6 +186,8 @@ final class AiConnect
             'client_domain' => $domain,
             'redirect_host' => $redirectHost,
             'install' => $install,
+            'ask_access' => $askAccess,
+            'ask_customer_records' => $askRecords === '1',
         ];
     }
 

@@ -22,6 +22,7 @@ use Prosper202\Learning\Registry;
 use Prosper202\Learning\Resolved;
 use Prosper202\Learning\Subject;
 use Prosper202\User\UserDataPurge;
+use Tests\Support\FreedLock;
 
 /**
  * The learned-settings layer end to end on a real server, with the test-only
@@ -432,6 +433,7 @@ final class LearningIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
+        FreedLock::await(self::$db, $name);
         self::refresh($setting)->account(self::OWNER, time(), microtime(true) + 30, null, null, true);
         self::assertSame(1, $setting->calls, 'the lock went with the session');
     }
