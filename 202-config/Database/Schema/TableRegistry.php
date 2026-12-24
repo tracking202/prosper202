@@ -331,6 +331,8 @@ final class TableRegistry
     public const string EDGE_STATE = '202_edge_state';
     public const string EDGE_REFUSALS = '202_edge_refusals';
     public const string EDGE_DELIVERIES = '202_edge_deliveries';
+    public const string EDGE_CONFIG = '202_edge_config';
+    public const string EDGE_CONFIG_CHANGES = '202_edge_config_changes';
 
     /**
      * Get all table names as an array.

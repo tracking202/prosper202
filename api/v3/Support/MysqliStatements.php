@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\DatabaseException;
+use Prosper202\Edge\ConfigChanges;
 
 /**
  * Checked prepare/bind/execute/result helpers for classes that hold a
@@ -24,6 +25,7 @@ trait MysqliStatements
         if (!$stmt) {
             throw new DatabaseException('Prepare failed: ' . $this->db->error);
         }
+        ConfigChanges::prepared($this->db, $stmt, $sql);
         return $stmt;
     }
 
@@ -38,6 +40,7 @@ trait MysqliStatements
 
     private function execute(\mysqli_stmt $stmt, string $message = 'Statement execution failed'): void
     {
+        ConfigChanges::beforeExecute($stmt);
         // @phpstan-ignore-next-line prosper202.directStmtCall — this IS the centralized checked-execute wrapper (no Connection instance; routing through $this->conn would self-recurse)
         if (!$stmt->execute()) {
             $stmt->close();

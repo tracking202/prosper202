@@ -248,6 +248,7 @@ template_top('Get Trackers'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Get Links</h1>
 		<p class="p202-page-header__desc">A tracking link for each place you buy traffic: it records the source, the cost and the ad before sending the visitor on.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 

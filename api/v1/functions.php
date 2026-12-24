@@ -87,7 +87,7 @@ function getDataForWP($db, $user): array {
     $mysql['user_id'] = $db->real_escape_string($user);
     
     $sql = "SELECT landing_page_id_public, landing_page_nickname, landing_page_type, aff_campaign_id_public, aff_campaign_name FROM 202_landing_pages LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) WHERE 202_landing_pages.user_id='".$mysql['user_id']."' AND landing_page_deleted='0'";
-    $result = $db->query($sql);
+    $result = _mysqli_query($db, $sql);
     if ($result === false) {
         return legacy_api_database_error($db);
     }
@@ -105,7 +105,7 @@ function getDataForWP($db, $user): array {
     }
 
     $sql = "SELECT aff_campaign_id_public, aff_campaign_name FROM `202_aff_campaigns` WHERE `user_id`='" . $mysql ['user_id'] . "' AND `aff_campaign_deleted`='0' ORDER BY `aff_campaign_name` ASC";
-    $result = $db->query($sql);
+    $result = _mysqli_query($db, $sql);
     if ($result === false) {
         return legacy_api_database_error($db);
     }
@@ -144,7 +144,7 @@ function wpCreateLp($db, $user): array {
 					landing_page_type = '1',
 					user_id = '".$mysql['user_id']."',
 					landing_page_time = '".$mysql['landing_page_time']."'";
-            if ($db->query($sql) === false) {
+            if (_mysqli_query($db, $sql) === false) {
                 return legacy_api_database_error($db);
             }
             $insert_id = $db->insert_id;
@@ -158,7 +158,7 @@ function wpCreateLp($db, $user): array {
             }
 
             $sql = "SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id_public = " . $affCampaignIdPublic . " AND user_id = '".$mysql['user_id']."'";
-            $result = $db->query($sql);
+            $result = _mysqli_query($db, $sql);
             if ($result === false) {
                 return legacy_api_database_error($db);
             }
@@ -176,7 +176,7 @@ function wpCreateLp($db, $user): array {
 						landing_page_type = '0',
 						user_id = '".$mysql['user_id']."',
 						landing_page_time = '".$mysql['landing_page_time']."'";
-                if ($db->query($sql) === false) {
+                if (_mysqli_query($db, $sql) === false) {
                     return legacy_api_database_error($db);
                 }
                 $insert_id = $db->insert_id;
@@ -193,7 +193,7 @@ function wpCreateLp($db, $user): array {
         try {
             // The error is read from the connection before the finally's
             // markDirty() asks the connection again.
-            if ($db->query($landing_page_sql) === false) {
+            if (_mysqli_query($db, $landing_page_sql) === false) {
                 return legacy_api_database_error($db);
             }
         } finally {
@@ -251,7 +251,7 @@ function wpUpdateLp($db, $user): array {
                 \Prosper202\Rotator\RuleSplitTime::PAGE,
                 array_map(intval(...), array_column($pageRows, 'landing_page_id')),
                 static function () use ($db, $sql): void {
-                    if ($db->query($sql) === false) {
+                    if (_mysqli_query($db, $sql) === false) {
                         throw new \Prosper202\Database\Exceptions\QueryException($db->error, $db->errno);
                     }
                 }
@@ -286,7 +286,7 @@ function wpUpdateLp($db, $user): array {
             }
 
             $sql = "SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id_public = " . $affCampaignIdPublic . " AND user_id = '".$mysql['user_id']."'";
-            $result = $db->query($sql);
+            $result = _mysqli_query($db, $sql);
             if ($result === false) {
                 return legacy_api_database_error($db);
             }

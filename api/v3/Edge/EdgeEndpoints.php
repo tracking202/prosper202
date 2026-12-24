@@ -16,6 +16,7 @@ use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestLog;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
+use Prosper202\Edge\EdgeConfig;
 use Prosper202\Edge\EdgeIngest;
 use Prosper202\Edge\EdgeKeys;
 use Prosper202\Edge\EdgeLedger;
@@ -70,6 +71,11 @@ final class EdgeEndpoints
         try {
             $endpoints = new self($db, new Connection($db));
             [$status, $body] = $endpoints->answer($method, $path, $key, $params);
+            if ($body instanceof EdgeSnapshotAnswer) {
+                $body->send();
+
+                return;
+            }
             if ($status === 503) {
                 header('Retry-After: ' . self::RETRY_AFTER);
             }
@@ -94,7 +100,7 @@ final class EdgeEndpoints
 
     /**
      * @param array<string, mixed> $params
-     * @return array{int, array<string, mixed>}
+     * @return array{int, array<string, mixed>|EdgeSnapshotAnswer}
      */
     private function answer(string $method, string $path, string $key, array $params): array
     {
@@ -109,6 +115,8 @@ final class EdgeEndpoints
             ['GET', '/edge/handshake'] => $this->handshake($held, $now),
             ['GET', '/edge/held'] => $this->held($params),
             ['POST', '/edge/clicks'] => $this->clicks($now),
+            ['GET', '/edge/config/version'] => [200, ['data' => (new EdgeConfig($this->conn))->version($now)]],
+            ['GET', '/edge/config'] => $this->config($now),
             default => throw new HttpException('Not found', 404),
         };
     }
@@ -125,8 +133,7 @@ final class EdgeEndpoints
         $totals = (new EdgeLedger($this->conn))->totals();
 
         return [200, ['data' => [
-            // The id itself keys signatures here (OfferTestsController), so its hash names the install.
-            'install_id' => hash('sha256', 'p202-edge-install|' . InstallId::of($this->db)),
+            'install_id' => $this->installId(),
             'key' => ['status' => $key['status'], 'expires_at' => $key['expires_at']],
             'clicks_stored' => $totals['clicks_stored'],
             'highest_click_id' => $totals['highest_click_id'],
@@ -135,6 +142,29 @@ final class EdgeEndpoints
             'clicks_deleted_before' => $totals['clicks_deleted_before'],
             'time' => $now,
         ]]];
+    }
+
+    /** The id itself keys signatures here (OfferTestsController), so its hash names the install. */
+    private function installId(): string
+    {
+        return hash('sha256', 'p202-edge-install|' . InstallId::of($this->db));
+    }
+
+    /** @return array{int, EdgeSnapshotAnswer} */
+    private function config(int $now): array
+    {
+        $config = new EdgeConfig($this->conn);
+        $held = trim((string) RequestContext::header('if-none-match', ''));
+        if ($held !== '') {
+            $version = $config->version($now)['version'];
+            // A proxy that packs the answer again marks its ETag weak.
+            if (preg_match('/\A(?:W\/)?"([^"]*)"\z/', $held, $m) === 1 && $m[1] === $version) {
+                return [304, new EdgeSnapshotAnswer($version, null, 0)];
+            }
+        }
+        $snapshot = $config->snapshot($this->installId(), $now);
+
+        return [200, new EdgeSnapshotAnswer($snapshot['version'], $snapshot['stream'], $snapshot['bytes'])];
     }
 
     /**

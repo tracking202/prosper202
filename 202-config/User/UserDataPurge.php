@@ -452,53 +452,18 @@ final class UserDataPurge
      */
     private function exportFileNames(int $userId): array
     {
-        $stmt = $this->db->prepare('SELECT file_path FROM 202_attribution_exports WHERE user_id = ? AND file_path IS NOT NULL');
-        if ($stmt === false) {
-            throw new \RuntimeException('Prepare failed: export file names: ' . $this->db->error);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — a checked one-shot bind; no Connection in scope
-        if (!$stmt->bind_param('i', $userId)) {
-            $stmt->close();
-            throw new \RuntimeException('Bind failed: export file names');
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — checked, as in run()
-        if (!$stmt->execute()) {
-            $error = $stmt->error;
-            $stmt->close();
-            throw new \RuntimeException('Reading the export file names failed: ' . $error);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — false is checked: it is not "no files"
-        $result = $stmt->get_result();
-        if ($result === false) {
-            $stmt->close();
-            throw new \RuntimeException('Reading the export file names failed: no result set');
-        }
-        $names = [];
-        while (is_array($row = $result->fetch_assoc())) {
-            $names[] = (string) $row['file_path'];
-        }
-        $stmt->close();
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite('SELECT file_path FROM 202_attribution_exports WHERE user_id = ? AND file_path IS NOT NULL');
+        $conn->bind($stmt, 'i', [$userId]);
 
-        return $names;
+        return array_map(static fn (array $row): string => (string) $row['file_path'], $conn->fetchAll($stmt));
     }
 
     private function run(string $sql, int $userId): void
     {
-        $stmt = $this->db->prepare($sql);
-        if ($stmt === false) {
-            throw new \RuntimeException('Prepare failed: ' . $sql . ': ' . $this->db->error);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — a checked one-shot bind; no Connection in scope
-        if (!$stmt->bind_param('i', $userId)) {
-            $stmt->close();
-            throw new \RuntimeException('Bind failed: ' . $sql);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — the checked execute this class exists to make
-        if (!$stmt->execute()) {
-            $error = $stmt->error;
-            $stmt->close();
-            throw new \RuntimeException('Statement failed: ' . $sql . ': ' . $error);
-        }
-        $stmt->close();
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite($sql);
+        $conn->bind($stmt, 'i', [$userId]);
+        $conn->executeUpdate($stmt);
     }
 }

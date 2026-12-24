@@ -183,6 +183,8 @@ final class RedirectPathTest extends TestCase
             . ' account\'s currency was changed since the window began.'],
         'unbounded 202-config/Conversion/Ledger/RowCurrency.php::recorded' => [1, 'By the index it groups by, one'
             . ' entry of it for each currency the account has recorded.'],
+        'unbounded 202-config/Edge/ConfigChanges.php::note' => [1, 'FROM DUAL, one row; the edge\'s secret is asked for by'
+            . ' its primary key.'],
         'unbounded 202-config/Click/EdgeClickIdRefused.php::__construct' => [1, 'A sentence, not a statement.'],
 
         'unread 202-config/connect2.php::include' => [2, 'The operator\'s 202-config.php, and Composer\'s autoloader.'],

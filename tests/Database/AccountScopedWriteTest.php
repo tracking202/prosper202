@@ -133,6 +133,8 @@ final class AccountScopedWriteTest extends TestCase
         . ' click\'s own) and writes nothing when it finds none';
     private const R_CREDENTIAL = 'the row the request\'s own secret found (a fetch key, a personalization token, a bearer'
         . ' key): the secret is the caller\'s standing, and no account signs in';
+    private const R_EDGE_CONFIG = 'which configuration the install\'s edge should be redirecting from (EdgeConfig): one row'
+        . ' and its change notes, the install\'s own';
     private const R_EDGE_KEY = 'the install\'s own keys, which no account owns: an administrator replaces or'
         . ' revokes every one of them, and the request names none';
     private const R_INSTALL_ROW = 'an Android install row the intake wrote or its worker claimed for the app registration'
@@ -213,6 +215,15 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at = 0' => self::R_EDGE_KEY,
             'owned through its parent | 202_edge_keys | revoked_at = 0' => self::R_EDGE_KEY,
             'owned through its parent | 202_edge_keys | edge_key_id = ?' => self::R_CREDENTIAL,
+        ],
+        '202-config/Edge/EdgeConfig.php' => [
+            'owned through its parent | 202_edge_config | config_id = 1 AND version = ?' => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config | config_id = 1 AND version = ? #2' => self::R_EDGE_CONFIG,
+            'no WHERE read | 202_edge_config_changes | DELETE FROM 202_edge_config_changes' => self::R_EDGE_CONFIG,
+            'no WHERE read | 202_edge_config | DELETE FROM 202_edge_config' => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config_changes | change_id IN ( {implode(\', \', array_fill(0, count($notes), \'?\'))} )'
+                => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config | config_id = 1' => self::R_EDGE_CONFIG,
         ],
         '202-config/Edge/EdgeDelivery.php' => [
             'owned through its parent | 202_edge_deliveries | inbound_id NOT IN ( SELECT inbound_id FROM 202_inbound_log )' =>
@@ -462,7 +473,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 139;
+    private const REVIEWED_CEILING = 145;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

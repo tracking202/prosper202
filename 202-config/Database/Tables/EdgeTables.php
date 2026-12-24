@@ -11,15 +11,17 @@ use Prosper202\Database\Schema\TableRegistry;
 /**
  * What an install with an edge in front of it keeps: the edge's keys, a
  * receipt for each click the edge sent, the running totals of them, the
- * clicks refused, and which rows of the inbound log the edge passed on. All
- * stay empty on an install with no edge.
+ * clicks refused, which rows of the inbound log the edge passed on, and
+ * which configuration it should be redirecting from. All stay empty on an
+ * install with no edge.
  */
 final class EdgeTables
 {
     /** @return list<SchemaDefinition> */
     public static function getDefinitions(): array
     {
-        return [self::edgeKeys(), self::edgeClicks(), self::edgeState(), self::edgeRefusals(), self::edgeDeliveries()];
+        return [self::edgeKeys(), self::edgeClicks(), self::edgeState(), self::edgeRefusals(), self::edgeDeliveries(),
+            self::edgeConfig(), self::edgeConfigChanges()];
     }
 
     /**
@@ -132,6 +134,35 @@ final class EdgeTables
                 PRIMARY KEY (`delivery_id`),
                 KEY `inbound` (`inbound_id`),
                 KEY `open` (`settled`,`inbound_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** The configuration published to the edge (Prosper202\Edge\EdgeConfig): one row, made at the first request for it. */
+    public static function edgeConfig(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::EDGE_CONFIG,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::EDGE_CONFIG . "` (
+                `config_id` tinyint(3) unsigned NOT NULL,
+                `version` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `published_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `checked_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `digest` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                PRIMARY KEY (`config_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** One row a write of what the edge redirects from (ConfigChanges), until a version is published for it. */
+    public static function edgeConfigChanges(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::EDGE_CONFIG_CHANGES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::EDGE_CONFIG_CHANGES . "` (
+                `change_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `changed_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`change_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

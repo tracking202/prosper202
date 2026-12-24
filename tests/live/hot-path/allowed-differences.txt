@@ -48,3 +48,6 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_schema_repairs -- the edge's receipts gained an index and its state a column, which are part of the revision
 (at the end) 202_edge_deliveries -- a new table: which rows of the inbound log an edge passed on
 (at the end) 202_schema_repairs -- 202_edge_deliveries is a table definition of this version, so it changes its revision
+(at the end) 202_edge_config -- a new table: the version of the configuration an edge redirects from
+(at the end) 202_edge_config_changes -- a new table: that something an edge redirects from was changed since
+(at the end) 202_schema_repairs -- 202_edge_config and 202_edge_config_changes are table definitions of this version, so they change its revision
