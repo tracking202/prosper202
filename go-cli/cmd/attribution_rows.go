@@ -217,9 +217,9 @@ func attributionSortFlags(cmd *cobra.Command, params map[string]string) (*attrib
 	return s, nil
 }
 
-// apply sorts the answer's rows and cuts the page asked for. The note says
+// reorder sorts the answer's rows and cuts the page asked for. The note says
 // when the report has rows the sort never saw.
-func (s *attributionSort) apply(data []byte) (sorted []byte, note string, err error) {
+func (s *attributionSort) reorder(data []byte) (sorted []byte, note string, err error) {
 	var top map[string]json.RawMessage
 	var rows []json.RawMessage
 	var meta map[string]json.RawMessage

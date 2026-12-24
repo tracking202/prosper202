@@ -83,7 +83,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 text-ad create",
 		Phrases: []string{"add a text ad", "new text ad", "save ad copy", "new ad creative"}},
 	{Run: "p202 rotator create",
-		Phrases: []string{"new rotator", "new rotator with destinations"}},
+		Phrases: []string{"new rotator", "new rotator with destinations", "new redirector with destinations"}},
 	{Run: "p202 goal create",
 		Phrases: []string{"add a goal", "new conversion goal"}},
 	{Run: "p202 conversion create",

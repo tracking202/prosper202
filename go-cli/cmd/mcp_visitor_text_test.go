@@ -264,7 +264,7 @@ var operatorFields = strings.Fields(`click_id aff_campaign_id ppc_account_id lan
 	ppc_network_name landing_page_nickname text_ad_name country_name country_code device_type filter_reason filter_entry_id
 	conv_id campaign_id user_id conv_time deleted source source_ref match_method payable reverses_conv_id superseded_by superseded_reason
 	currency stated_amount stated_currency amount counted not_counted_reason explanation source_label linked_to match_method_label
-	click_reviewed c1_id c2_id c3_id c4_id agent_id agent_proof`)
+	click_reviewed c1_id c2_id c3_id c4_id agent_id agent_proof consent_state`)
 
 // Every member of a click and of a conversion is a visitor's or is not.
 func TestEveryClickAndConversionFieldSaysWhoWroteIt(t *testing.T) {

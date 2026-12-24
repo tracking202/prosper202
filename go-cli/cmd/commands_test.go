@@ -171,7 +171,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised for `p202 system autocron`.
 // Raised when 1.9.82's last commands merged on top, bringing it to 46,811.
 // Raised when 1.9.82's app sign-in, backups and split winners merged on top, bringing it to 47,035.
-const briefCatalogBudget = 47100
+// Raised when 1.9.82's edge and partition commands merged on top, bringing it to 47,350.
+const briefCatalogBudget = 47400
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

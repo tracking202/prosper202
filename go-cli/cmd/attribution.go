@@ -385,7 +385,7 @@ A c1-c4 value used on two traffic sources is one row for both; --ppc-network-id 
 		}
 		if sorting != nil {
 			var unseen string
-			if data, unseen, err = sorting.apply(data); err != nil {
+			if data, unseen, err = sorting.reorder(data); err != nil {
 				return err
 			}
 			note = strings.TrimSpace(note + " " + capitalize(unseen))
