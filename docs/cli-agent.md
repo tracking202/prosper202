@@ -1015,13 +1015,19 @@ p202 conversion postback-auth get [--json]   # mode, the URL token (p202_token),
 p202 conversion postback-auth readiness [--json]  # run before set --mode token: who came without the token in the last 7 days
 p202 conversion postback-auth set --mode off|token|signed  # token: token or signature; signed: signatures only, unsigned pixels refused
 p202 conversion postback-auth rotate [--credential token|signing_secret] [--grace-hours 0-720]  # the old one works this long (168)
+p202 conversion saved-postback list|get <id>|readiness <id> [--json]   # one postback per network, each with its own URL id, token, secret and mode
+p202 conversion saved-postback create --name S [--mode off|token|signed|account]   # no --mode: the account's
+p202 conversion saved-postback update <id> [--name S] [--mode ...] ; rotate <id> [--credential ...] [--grace-hours ...]
+p202 conversion saved-postback delete <id> [--dry-run] [--force]       # every request naming it is refused from then on
+p202 conversion saved-postback apply-mode [--override-ids 3,5] [--dry-run]  # the account's mode on those not set individually; left_alone lists the rest
+p202 conversion postback-url --postback-id <id>                        # the URL to give that network
 p202 conversion offline-export --format google|google_uploads|microsoft [--days 1-90] [--aff-campaign-id N]
                        [--conversion-name S] [--ad-user-data granted|denied] [--ad-personalization granted|denied]
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
 p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart]
-                       [--search SUBID|TXID] [--click-id N] [--limit 1-500] [--before ID] [--json]
+                       [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
 p202 conversion inbound-log record <inbound_id> [--json]
@@ -1135,8 +1141,9 @@ p202 ad-connection delete <id> [--force] [--dry-run] [--json]   # keys erased he
 ```
 
 `setup` runs `pixel`, `conversions_key`, `destination`, `event_settings` and answers each step's `outcome`
-(`created`, `found`, `given`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
-again freely: what a step made is kept. `needs_input` on `pixel` or `conversions_key` means OpenAI has that
+(`created`, `found`, `given`, `changed`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
+again freely: what a step made is kept, except that a run given another pixel (`--pixel`, `--pixel-id`) moves the
+destination to it with its key (`destination` is `changed`). `needs_input` on `pixel` or `conversions_key` means OpenAI has that
 feature off for the account; report the `detail` and ask the person for the pixel id and source id or a
 Conversions API key from Ads Manager. `currency_matches_account` false means the ad account bills in another
 currency than the Prosper202 account; spend is not converted. `--staged` is refused.
@@ -1147,7 +1154,7 @@ currency than the Prosper202 account; spend is not converted. `--staged` is refu
 p202 spend list [--period P | --time-from T --time-to T] [--interval day|hour] [--platform openai_ads] [--limit N] [--json]
 p202 spend conversions [--period P] [--platform openai_ads] [--limit N] [--json]   # OpenAI's conversions per ad per day beside prosper202_conversions
 p202 spend sync list [--json]              # each ChatGPT Ads connection: enabled, backfilled_at, last run, last_error / last_note, left_out
-p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours
+p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours (OpenAI's conversions: 30 days again once a day)
 p202 spend sync disable <connection-id>    # what the ledger holds stays
 p202 spend sync run <connection-id>        # the hourly pull now (sync must be on); exit 7 OpenAI's limit, 4 its outage or unusable answer, 1 a refused key
 ```

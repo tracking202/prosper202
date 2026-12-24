@@ -81,7 +81,7 @@ final class ExchangeRateRefreshIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
         }
         foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending',
-            '202_dataengine', '202_exchange_rates', '202_users_pref'] as $t) {
+            '202_dataengine', '202_exchange_rates', '202_users_pref', '202_currency_changes'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         self::$db->query('INSERT INTO 202_users_pref SET user_id=' . self::USER . ", user_account_currency='USD'");
@@ -161,6 +161,24 @@ final class ExchangeRateRefreshIntegrationTest extends TestCase
         self::$stub->forget();
         self::assertSame(['fetched' => 0, 'failed' => [], 'skipped' => 0], ExchangeRates::refreshKept($this->conn, time()));
         self::assertSame([], self::$stub->requests());
+    }
+
+    /**
+     * A refund is converted into the currency its sale was recorded in: one
+     * the account counted in before, or the dollars ClickBank states.
+     */
+    public function testTheCurrenciesOlderAndClickBankSalesAreInAreAskedForToo(): void
+    {
+        self::$db->query('INSERT INTO 202_users_pref SET user_id=2, user_account_currency=\'EUR\', cb_key=\'demo\'');
+        self::$db->query('INSERT INTO 202_users_pref SET user_id=3, user_account_currency=\'CAD\', cb_key=\'\'');
+        foreach ([[1, 'GBP', 'EUR', 'change'], [1, 'EUR', 'USD', 'change'], [1, 'USD', 'USD', 'upgrade'], [1, '', 'USD', 'upgrade']] as [$user, $from, $to, $kind]) {
+            self::$db->query("INSERT INTO 202_currency_changes SET user_id=$user, changed_at=1700000000, from_currency='$from', to_currency='$to', kind='$kind'");
+        }
+
+        $due = ExchangeRateCache::duePairs($this->conn, time());
+        sort($due);
+        self::assertSame([['EUR', 'USD'], ['GBP', 'USD'], ['USD', 'EUR']], $due);
+        self::assertSame([], ExchangeRateCache::duePairs($this->conn, time(), 2), 'a page that saved does not wait for them');
     }
 
     public function testAServiceThatFailsOrAnswersNonsenseKeepsTheRatesItHadAndIsLoggedOnce(): void

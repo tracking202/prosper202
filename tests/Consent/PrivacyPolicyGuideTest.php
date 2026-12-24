@@ -240,6 +240,7 @@ final class PrivacyPolicyGuideTest extends TestCase
         ];
         yield 'php variable' => ['a.php', '<?php $n = "one"; setcookie($n . "_a_" . $id, $v);', ['one_a_*'], false];
         yield 'php variable set twice' => ['a.php', '<?php $n = "one"; $n = f(); setcookie($n, $v);', [], true];
+        yield 'php removal' => ['a.php', '<?php function f($n) { setcookie($n, \'\', 1); }', [], false];
         yield 'php variable never set' => ['a.php', '<?php function f($n) { setcookie($n, 1); }', [], true];
         yield 'php spread' => ['a.php', '<?php setcookie(...$all);', [], true];
         yield 'php callable string' => ['a.php', '<?php call_user_func("setcookie", "one", 1);', [], true];
@@ -340,6 +341,9 @@ final class PrivacyPolicyGuideTest extends TestCase
                 continue;
             }
             $called++;
+            if (CallArgs::text($call['args'][1] ?? []) === "''") {
+                continue; // PHP sends an empty value as a removal
+            }
             $name = $this->phpName($source, self::nameArgument($call['args']));
             if ($name === null) {
                 $this->unread[] = "$file:{$call['line']}: {$call['name']}() with a name this test cannot read";
