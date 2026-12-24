@@ -44,6 +44,7 @@ final class OneConversionPerSecondTest extends TestCase
             'msclkid' => self::CLICK,
             'conversion_name' => 'Sale',
             'owned' => 1,
+            'bot_held' => 0,
             'refused' => 0,
         ];
     }

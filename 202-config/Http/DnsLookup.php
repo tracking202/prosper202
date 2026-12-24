@@ -167,7 +167,8 @@ final class DnsLookup
                     } elseif ($m[1] === 'timeout') {
                         $timeout = max(1, min($value, self::MAX_TIMEOUT));
                     } else {
-                        $attempts = max(1, min($value, self::MAX_ATTEMPTS));
+                        // 0 asks no nameserver, as in glibc.
+                        $attempts = min($value, self::MAX_ATTEMPTS);
                     }
                 }
             }

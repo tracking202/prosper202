@@ -36,6 +36,7 @@ use Prosper202\Ltv\LtvNumbers;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RevenueReplay;
+use Prosper202\Ltv\SubscriptionChange;
 use Prosper202\Ltv\SubscriptionNotFoundException;
 
 /**
@@ -1066,17 +1067,27 @@ class LtvController
             + LtvBody::identity($payload)
         );
         $result = $this->wrap(fn (): array => $this->subscriptions->upsert($this->userId, $payload));
-        $this->enqueueEvent('subscription.changed', [
-            'subscription_id' => $result['subscriptionId'],
-            'customer_id' => $result['customerId'],
-            'action' => 'upsert',
-        ]);
+        $this->announceSubscription('upsert', $result);
 
         // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
         return ['data' => [
             'subscription_id' => $result['subscriptionId'],
             'customer_id' => $result['customerId'],
-        ] + $result];
+            'subscriptionId' => $result['subscriptionId'],
+            'customerId' => $result['customerId'],
+        ]];
+    }
+
+    /** @param array{subscriptionId: int, customerId: int, status: string, previousStatus: ?string} $result */
+    private function announceSubscription(string $action, array $result): void
+    {
+        $this->enqueueEvent('subscription.changed', SubscriptionChange::body(
+            $result['subscriptionId'],
+            $result['customerId'],
+            $action,
+            $result['status'],
+            $result['previousStatus']
+        ));
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array
@@ -1106,12 +1117,9 @@ class LtvController
         // Idempotent replays (duplicate renewal/refund keys, repeat cancels)
         // change nothing — notifying downstream would duplicate side effects.
         if (!empty($result['changed'])) {
-            $this->enqueueEvent('subscription.changed', [
-                'subscription_id' => $result['subscriptionId'],
-                'customer_id' => $result['customerId'],
-                'action' => $eventType,
-            ]);
+            $this->announceSubscription($eventType, $result);
         }
+        unset($result['status'], $result['previousStatus']); // the webhook's, not this answer's
 
         return ['data' => $result];
     }
