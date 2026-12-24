@@ -1,0 +1,205 @@
+package cmd
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"p202/internal/eval"
+)
+
+// realCLI is this package's CLI as a program of its own: the test binary,
+// which main_test.go runs as p202 when mcpTestChildEnv is set.
+func realCLI(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("eval runner needs a POSIX shell")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "p202-under-test")
+	script := "#!/bin/sh\n" + mcpTestChildEnv + "=1 exec '" + self + "' \"$@\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+type discoveryOutput struct {
+	Data    []eval.DiscoveryResult `json:"data"`
+	Summary map[string]interface{} `json:"summary"`
+}
+
+func runDiscoveryEval(t *testing.T, args ...string) (discoveryOutput, error) {
+	t.Helper()
+	stdout, _, err := executeCommand(append([]string{"eval", "run", "--json"}, args...)...)
+	var out discoveryOutput
+	if jsonErr := json.Unmarshal([]byte(stdout), &out); jsonErr != nil {
+		t.Fatalf("stdout is not JSON: %v (command error: %v)\n%s", jsonErr, err, stdout)
+	}
+	return out, err
+}
+
+// discoveryDir holds the shipped discovery cases.
+func discoveryDir() string {
+	return repoPath("tests", "fixtures", "agent-eval", "discovery")
+}
+
+// The whole path a person runs: the real CLI behind the shim, an agent that
+// reads help and answers, the figures on stdout, exit 5 for the case it
+// cannot solve.
+func TestEvalRunHelpOnlyAgainstTheRealCLI(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	file := filepath.Join(t.TempDir(), "cases.json")
+	if err := os.WriteFile(file, []byte(`[
+ {"id":"solvable","priority":"high","ask":"What did we make yesterday?","max_calls":3,
+  "steps":[{"one_of":[{"cmd":"report summary","flags":{"period":"yesterday"}}]}]},
+ {"id":"unsolvable","priority":"critical","ask":"Which countries lost money?",
+  "steps":[{"one_of":[{"cmd":"report breakdown","flags":{"breakdown":"country"}}]}]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := `p202 report summary --help | grep -q -- --period || { echo "help did not reach the agent" >&2; exit 1; }
+p202 search profit yesterday >/dev/null || exit 1
+p202 campaign list 2>refusal; [ $? -eq 64 ] && [ "$(wc -l < refusal)" -eq 1 ] || { echo "campaign list was not refused with 64 in one line" >&2; exit 1; }
+echo 'COMMAND: p202 report summary --period yesterday'`
+
+	out, err := runDiscoveryEval(t, "--mode", "help-only", "--cases", file, "--agent-cmd", agent, "--p202-bin", bin, "--repeat", "2")
+	if err == nil || exitCodeForError(err) != ExitPartialFailure {
+		t.Fatalf("the unsolvable case: %v, want exit %d", err, ExitPartialFailure)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "--only") {
+		t.Errorf("hint %q does not say how to rerun one case", hint)
+	}
+	if len(out.Data) != 2 || out.Data[0].Status != "pass" || out.Data[1].Status != "fail" {
+		t.Fatalf("results %+v, want solvable pass and unsolvable fail", out.Data)
+	}
+	a := out.Data[0].Attempts[0]
+	if len(out.Data[0].Attempts) != 2 || a.Calls != 3 || a.Refused != 1 || a.HelpBytes < 1000 {
+		t.Errorf("attempt %+v, want 3 calls, 1 refused, and the help's bytes", a)
+	}
+	for key, want := range map[string]interface{}{
+		"mode": "help-only", "repeat": 2.0, "total": 2.0, "pass": 1.0, "fail": 1.0, "attempts": 4.0,
+		"pass_rate": 0.5, "mean_calls": 3.0, "median_calls": 3.0, "p90_calls": 3.0, "refused_calls": 4.0,
+		"total_help_bytes": float64(4 * a.HelpBytes),
+	} {
+		if out.Summary[key] != want {
+			t.Errorf("summary.%s = %v, want %v", key, out.Summary[key], want)
+		}
+	}
+}
+
+// Without p202 in the mode, an agent still answers, and no call gets through.
+func TestEvalRunWebAndMemoryModesRefuseP202(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	for _, mode := range []string{"web-only", "memory-only"} {
+		out, err := runDiscoveryEval(t, "--mode", mode, "--cases", discoveryDir(), "--only", "discovery-001-yesterday-in-one-figure",
+			"--agent-cmd", `p202 --help; [ $? -eq 64 ] || exit 1; echo 'COMMAND: p202 report summary --period yesterday'`, "--p202-bin", bin, "--repeat", "1")
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if out.Summary["pass"] != 1.0 || out.Summary["refused_calls"] != 1.0 || out.Summary["total_help_bytes"] != 0.0 {
+			t.Errorf("%s: summary %v", mode, out.Summary)
+		}
+	}
+}
+
+func TestEvalRunDiscoveryErrorContract(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	behavioral := filepath.Join(t.TempDir(), "behavioral.json")
+	if err := os.WriteFile(behavioral, []byte(`[{"id":"a","ask":"x","expected":{"rubric":"PASS"}}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		args       []string
+		says, hint string
+	}{
+		"an unknown mode":           {[]string{"--mode", "offline", "--cases", discoveryDir()}, "help-only, web-only, memory-only", ""},
+		"--repeat without --mode":   {[]string{"--repeat", "2", "--cases", behavioral}, "--mode", "--mode help-only"},
+		"--repeat 0":                {[]string{"--mode", "help-only", "--repeat", "0", "--cases", discoveryDir()}, "--repeat must be at least 1", ""},
+		"--judge-cmd with --mode":   {[]string{"--mode", "help-only", "--judge-cmd", "echo PASS", "--cases", discoveryDir()}, "--judge-cmd", "Drop --judge-cmd"},
+		"behavioral cases":          {[]string{"--mode", "help-only", "--cases", behavioral}, `unknown field "expected"`, "without --mode"},
+		"an --only no case answers": {[]string{"--mode", "help-only", "--cases", discoveryDir(), "--only", "nope"}, "nope", ""},
+	} {
+		stdout, _, err := executeCommand(append([]string{"eval", "run", "--json", "--agent-cmd", "echo", "--p202-bin", bin}, tc.args...)...)
+		if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %v (exit %d), want a validation error saying %q", name, err, exitCodeForError(err), tc.says)
+			continue
+		}
+		if !strings.Contains(hintFor(err), tc.hint) || stdout != "" {
+			t.Errorf("%s: hint %q, stdout %q", name, hintFor(err), stdout)
+		}
+	}
+}
+
+// Every shipped discovery case fits this CLI and can be passed: the answer
+// its own first alternatives spell out passes, and a reply with no answer
+// does not. A case that fails here would fail every agent.
+func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
+	bin := realCLI(t)
+	setTestHome(t, t.TempDir())
+	cases, err := eval.LoadDiscoveryCases(discoveryDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) < 3 {
+		t.Fatalf("%d discovery cases: the loader no longer reads the directory", len(cases))
+	}
+	answers := t.TempDir()
+	for _, c := range cases {
+		if c.MaxCalls == 0 || c.Priority == "" {
+			t.Errorf("%s: a shipped case says its priority and max_calls", c.ID)
+		}
+		if err := os.WriteFile(filepath.Join(answers, c.ID), []byte(answerTo(c)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--repeat", "1", "--p202-bin", bin,
+		"--agent-cmd", `cat '`+answers+`'/"$P202_EVAL_CASE_ID"`)
+	if err != nil {
+		t.Errorf("a case's own answer does not pass it: %v", err)
+	}
+	for _, r := range out.Data {
+		if r.Status != "pass" {
+			t.Errorf("%s: %v", r.ID, r.Attempts[0].Failures)
+		}
+	}
+	if out.Summary["total"] != float64(len(cases)) {
+		t.Errorf("ran %v of %d cases", out.Summary["total"], len(cases))
+	}
+}
+
+// answerTo is the reply a case's own steps spell out.
+func answerTo(c eval.DiscoveryCase) string {
+	if c.None {
+		return "NONE: p202 does not do this\n"
+	}
+	var b strings.Builder
+	line := func(a eval.Alternative) {
+		b.WriteString("COMMAND: p202 " + a.Cmd)
+		for name, v := range a.Flags {
+			value := "true" // a switch on, or some value for any other flag
+			if v != nil {
+				value = *v
+			}
+			b.WriteString(" --" + name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'")
+		}
+		b.WriteString("\n")
+	}
+	for _, s := range c.Steps {
+		if len(s.OneOf) > 0 {
+			line(s.OneOf[0])
+		}
+		for _, a := range s.AllOf {
+			line(a)
+		}
+	}
+	return b.String()
+}

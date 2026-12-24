@@ -16,8 +16,8 @@
 declare(strict_types=1);
 
 use Api\V3\Controllers\ReportsController;
-use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\HttpException;
 use Api\V3\Support\BidReport;
 use Prosper202\Bids\CampaignEconomics;
 use Prosper202\Conversion\ConversionLog;
@@ -231,12 +231,16 @@ if ($campaignId !== null) {
             }
         } catch (ValidationException $refused) {
             $reportError = implode(' ', $refused->getFieldErrors() ?: [$refused->getMessage()]);
-        } catch (HttpException $refused) {
-            $reportError = $refused->getMessage() . '.';
         } catch (\Throwable $failure) {
-            error_log('Analyze target bids: the report failed: ' . $failure->getMessage());
-            $reportError = 'The bids could not be worked out. Try again in a moment;'
-                . ' if it keeps happening, the server log says why.';
+            if ($failure instanceof HttpException && $failure->getHttpStatus() < 500) {
+                $reportError = $failure->getMessage() . '.';
+            } else {
+                // A DatabaseException's own message is "Internal server error"; its cause is the reason.
+                $reason = ($failure->getPrevious() ?? $failure)->getMessage();
+                error_log('Analyze target bids: the report failed: ' . $reason);
+                $reportError = 'The bids could not be worked out. Try again in a moment;'
+                    . ' if it keeps happening, the server log says why.';
+            }
         }
     }
 }
