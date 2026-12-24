@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Prosper202\Conversion\BotHold;
 use Prosper202\Destinations\Capi\PayloadCheck;
 use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
@@ -12,6 +13,7 @@ use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\RefundRate;
 use Prosper202\Destinations\TikTokEventsDestination;
 use Prosper202\Destinations\VisitorIp;
 
@@ -511,7 +513,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
         'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
         'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
-        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'credentials.access_token'];
+        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'settings.' . RefundRate::SETTING, 'credentials.access_token'];
     $oaiTypes = array_keys(OpenAiAdsDestination::EVENT_TYPES);
     $keep = 'Leave blank to keep the stored one.';
     ob_start(); ?>
@@ -641,7 +643,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         ? 'A campaign listed here is sent as its own event type; every other campaign uses the type above. Set a row to Not set to remove it. Save to get more rows.'
                         : ($isAds
                         ? 'A campaign listed here uploads to its own action; every other campaign uses the action above. Clear a row\'s action to remove it. Save to get more rows.'
-                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
+                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter. Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
                 </div>
                 <?php } ?>
                 <div class="mb-3">
@@ -672,7 +674,18 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
                     <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.</div>
                 </div>
-                <?php } ?>
+                    <?php
+                    $rate = $settings[RefundRate::SETTING] ?? null;
+                    echo $field(
+                        'refund_rate_percent',
+                        'settings.' . RefundRate::SETTING,
+                        'Expected refunds (%)',
+                        $text('refund_rate_percent', is_int($rate) || is_float($rate) ? DestinationForm::refundPercent($rate) : ''),
+                        'This platform takes no refund back, so each sale goes at its value less this share, and a sale refunded in full before it goes is not sent. Blank learns it from your own refunds, and uses none until they predict better than none.',
+                        'text',
+                        'Learned from your refunds'
+                    );
+                } ?>
                 <?php if (!$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-2">
                     <?php foreach (['ad_user_data' => 'Ad User Data', 'ad_personalization' => 'Ad Personalization'] as $key => $label) { ?>
@@ -704,7 +717,8 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
 
 /**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row.
+ * each failed or withheld row that can be retried; on one held back because
+ * its click looks like a bot the button says the sale is real (BotHold).
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -742,12 +756,14 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                     <thead><tr><th>When</th><th>Conversion</th><th>Status</th><th class="num">Tries</th><th>Last answer</th><th></th></tr></thead>
                     <tbody>
                         <?php foreach ($rows as $row) {
+                            $unconfirmedRefund = $row['kind'] === DestinationQueue::KIND_CORRECTION
+                                && str_starts_with((string) ($row['last_error'] ?? ''), Ga4Destination::REFUND_UNCONFIRMED);
                             $conversion = match (true) {
                                 $row['conv_id'] === null => 'test',
                                 $row['click_id'] !== null => '<a href="' . p202_setup_e($base) . 'tracking202/logs/?click_id=' . (int) $row['click_id']
                                     . '" title="This click\'s conversions in Conversion Logs">' . (int) $row['conv_id'] . '</a>',
                                 default => (string) (int) $row['conv_id'],
-                            }; ?>
+                            } . ($row['kind'] === DestinationQueue::KIND_CORRECTION ? ' <span class="text-body-secondary">correction</span>' : ''); ?>
                         <tr>
                             <td><?php echo p202_setup_e($when((int) $row['created_at'])); ?></td>
                             <td><?php echo $conversion; ?></td>
@@ -755,11 +771,19 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                             <td class="num"><?php echo (int) $row['attempts']; ?></td>
                             <td><?php echo p202_setup_e(trim(($row['last_status_code'] !== null ? $row['last_status_code'] . ' ' : '') . (string) ($row['last_error'] ?? ''))); ?></td>
                             <td>
-                                <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
+                                <?php if ($unconfirmedRefund) { ?>
+                                <span class="text-body-secondary">Check the original GA4 stream before making a manual correction.</span>
+                                <code>php bin/reconcile-ga4-refund.php <?php echo (int) $row['user_id']; ?> <?php echo (int) $row['delivery_id']; ?> show</code>
+                                <?php } elseif (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
+                                    <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && $row['status'] === 'withheld' && str_starts_with((string) $row['last_error'], BotHold::HELD)) { ?>
+                                    <input type="hidden" name="real_sale" value="1">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary" title="You know this sale is real, although its click looks like a bot: send it. Offline conversion files take it from now on too.">real sale, send it</button>
+                                    <?php } else { ?>
                                     <button type="submit" class="btn btn-sm btn-outline-secondary">send again</button>
+                                    <?php } ?>
                                 </form>
                                 <?php } ?>
                             </td>

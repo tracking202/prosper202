@@ -89,7 +89,7 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	spec, ok := findMCPSpec(args[0])
 	if !ok {
 		return validationError("there is no MCP tool %q", args[0]).
-			WithHint("`p202 mcp tools` lists the tools.")
+			WithHint("Check get_more_tools and `p202 mcp tools --deferred`. If absent, use a listed command on the authorized CLI profile with the same task target.")
 	}
 	if mcpReadOnly && !spec.readOnly() {
 		return validationError("%s changes data, and this server is read-only", spec.Name).
@@ -168,7 +168,13 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	if api.AnswerTooManyValues(err) {
 		// Whatever the command wrapped it in, it is this refusal, with how
 		// to ask for less and what the tool takes.
-		return &CLIError{Category: "validation", Message: err.Error(), ExitCode: ExitValidation, Hint: mcpAskForLess(spec), Cause: err}
+		refusal := &CLIError{Category: "validation", Message: err.Error(), ExitCode: ExitValidation, Hint: mcpAskForLess(spec), Cause: err}
+		// A failed preflight stops a bound batch. Preserve both the
+		// target recovery step and confirmation that no write was sent.
+		if api.IsTargetRefusal(err) && !api.ChangeSent() {
+			return targetBatchStop{refusal, refusal.Hint}
+		}
+		return refusal
 	}
 	if refusal, ok := api.ScopeRefusalOf(err); ok && mcpHostedRun {
 		// The hosted server's key is the connection's, whatever the install

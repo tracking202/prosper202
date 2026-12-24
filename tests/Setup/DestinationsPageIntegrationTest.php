@@ -227,6 +227,7 @@ final class DestinationsPageIntegrationTest extends TestCase
     public function testAnEditSavesWhatTheFormShowsAndKeepsTheSecretLeftBlank(): void
     {
         $form = self::editForm(self::page(), $this->ga4);
+        self::assertStringContainsString('looks like an email address or a phone number is left out', $form, 'the panel says what GA4 is not sent');
         self::assertStringContainsString('value="G-ABC123"', $form, 'the stored settings are offered');
         self::assertStringNotContainsString(self::SECRET, $form, 'the secret is never shown');
         self::assertStringNotContainsString(' open', substr($form, 0, 80), 'closed until asked for');
@@ -791,6 +792,32 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::assertSame('failed', self::deliveryRow($foreign)['status'], 'another account\'s delivery stays as it was');
     }
 
+    public function testAConversionHeldAsABotsHasItsOwnButtonThatSendsIt(): void
+    {
+        $click = 990990077;
+        self::q("DELETE FROM 202_clicks WHERE click_id = $click");
+        self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = " . self::USER . ', aff_campaign_id = 0, landing_page_id = 0, ppc_account_id = 0,'
+            . ' click_cpc = 0, click_payout = 1, click_lead = 1, click_filtered = 0, click_bot = 1, click_time = ' . (time() - 600) . ', rotator_id = 0, rule_id = 0');
+        $conv = self::insert("INSERT INTO 202_conversion_logs SET click_id = $click, campaign_id = 0, click_payout = 1, user_id = " . self::USER . ', click_time = '
+            . (time() - 600) . ', conv_time = ' . time() . ", time_difference = '', ip = '', pixel_type = 1, user_agent = '', deleted = 0, source = 'pixel',"
+            . " payable = 1, dedupe_key = 'bot-page', match_method = 'click_id', confirmed_by = 'none'");
+        $held = $this->delivery($this->ga4, 'withheld', \Prosper202\Conversion\BotHold::HELD . 'its click is a bot', $conv);
+        $other = $this->delivery($this->ga4, 'withheld', 'withheld: your privacy setting holds back every visitor', 702);
+
+        $html = self::page(['log' => (string) $this->ga4]);
+        self::assertSame(1, preg_match_all('/<input type="hidden" name="real_sale" value="1">/', $html), 'only the bot hold\'s row says it');
+        self::assertStringContainsString('real sale, send it</button>', $html);
+
+        $post = ['action' => 'resend', 'destination_id' => (string) $this->ga4, 'real_sale' => '1'];
+        self::assertStringContainsString('is not held back because its click', self::page(['log' => (string) $this->ga4], $post + ['delivery_id' => (string) $other]));
+        self::assertSame('withheld', self::deliveryRow($other)['status']);
+        self::page(['log' => (string) $this->ga4], $post + ['delivery_id' => (string) $held]);
+        self::assertSame('pending', self::deliveryRow($held)['status']);
+        $by = self::$db->query("SELECT confirmed_by FROM 202_conversion_logs WHERE conv_id = $conv")->fetch_row();
+        self::assertSame('operator', $by[0] ?? null);
+        self::q("DELETE FROM 202_clicks WHERE click_id = $click");
+    }
+
     public function testTheLogListsADestinationsDeliveriesByStatus(): void
     {
         $failed = $this->delivery($this->ga4, 'failed', 'HTTP 400: refused', 601);
@@ -808,6 +835,27 @@ final class DestinationsPageIntegrationTest extends TestCase
         $html = self::page(['log' => (string) $this->theirs]);
         self::assertStringContainsString('not one of yours', $html);
         self::assertStringNotContainsString('Delivery log', $html);
+    }
+
+    public function testTheLogOffersReconciliationForUnconfirmedGa4Refunds(): void
+    {
+        $failed = $this->delivery($this->ga4, 'failed', Ga4Destination::REFUND_UNCONFIRMED . ' Original handoff interrupted.', 601);
+        $restored = $this->delivery($this->ga4, 'withheld', Ga4Destination::REFUND_UNCONFIRMED . ' Restored delivery.', 602);
+        $retryable = $this->delivery($this->ga4, 'failed', 'This correction failed before handoff.', 603);
+        self::q("UPDATE 202_destination_deliveries SET kind = 'correction' WHERE delivery_id IN ($failed, $restored, $retryable)");
+
+        $html = self::page(['log' => (string) $this->ga4]);
+        self::assertStringContainsString('Original handoff interrupted.', $html);
+        self::assertStringContainsString('Restored delivery.', $html);
+        self::assertSame(2, substr_count($html, 'Check the original GA4 stream before making a manual correction.'));
+        self::assertStringNotContainsString('name="delivery_id" value="' . $failed . '"', $html);
+        self::assertStringNotContainsString('name="delivery_id" value="' . $restored . '"', $html);
+        self::assertStringContainsString('name="delivery_id" value="' . $retryable . '"', $html);
+        $failedLog = self::page(['log' => (string) $this->ga4, 'status' => 'failed']);
+        self::assertStringContainsString('php bin/reconcile-ga4-refund.php ' . self::USER . ' ' . $failed . ' show', $failedLog);
+        self::assertStringNotContainsString('name="delivery_id" value="' . $failed . '"', $failedLog);
+        self::assertStringNotContainsString('Restored delivery.', $failedLog);
+        self::assertStringContainsString('name="delivery_id" value="' . $retryable . '"', $failedLog);
     }
 
     public function testEarlierConversionsAreQueuedFromThePage(): void

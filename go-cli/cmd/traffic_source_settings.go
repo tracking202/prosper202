@@ -51,8 +51,8 @@ func newPpcNetworkVariableCmd() *cobra.Command {
 			"source's accounts. A variable whose parameter is a built-in token (c1-c4, utm_*,\n" +
 			"t202kw, t202ref, t202b) sets that token's default instead.\n\n" +
 			"Setup > Traffic Sources > variables edits the same list. Needs a role with\n" +
-			"remove_traffic_source and access_to_setup_section (Super user or Admin; the\n" +
-			"page shows the variables dialog only to them) and a key with ppc-networks scope.",
+			"access_to_setup_section (Super user, Admin or Campaign manager) and a key with\n" +
+			"ppc-networks scope; delete needs remove_traffic_source too (Super user or Admin).",
 	}
 
 	list := &cobra.Command{
@@ -135,7 +135,8 @@ func newPpcNetworkVariableCmd() *cobra.Command {
 		Use:   "delete <ppc_network_id> <variable_id>",
 		Short: "Remove a traffic source's custom variable (new links stop carrying it)",
 		Long: "Retires the variable, as the Setup dialog does: new tracking links stop carrying it,\n" +
-			"and clicks already recorded with it keep their values.",
+			"and clicks already recorded with it keep their values. Needs a role with\n" +
+			"remove_traffic_source (Super user or Admin), as the dialog does.",
 		Example: "  p202 ppc-network variable delete 3 7 --dry-run\n  p202 ppc-network variable delete 3 7 --force",
 		Args:    deleteArgsValidatorN(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -148,7 +149,7 @@ func newPpcNetworkVariableCmd() *cobra.Command {
 				noun:        "variable",
 				plural:      "variables",
 				context:     " from traffic source " + id,
-				explain:     explainSetupNotFound,
+				explain:     explainSetupDelete,
 				idsHintText: fmt.Sprintf("Comma-separate variable ids, e.g. --ids 7,8 (find them with `p202 ppc-network variable list %s`).", id),
 			})
 		},
@@ -265,7 +266,7 @@ func newPpcAccountPixelCmd() *cobra.Command {
 				noun:        "pixel",
 				plural:      "pixels",
 				context:     " from traffic source account " + id,
-				explain:     explainSetupNotFound,
+				explain:     explainSetupDelete,
 				idsHintText: fmt.Sprintf("Comma-separate pixel ids, e.g. --ids 9,10 (find them with `p202 ppc-account pixel list %s`).", id),
 			})
 		},
@@ -276,14 +277,20 @@ func newPpcAccountPixelCmd() *cobra.Command {
 	return group
 }
 
-// explainSetupNotFound names the list to read ids from when a delete (or its
-// preview) answers 404 for a record the Setup controllers name.
-func explainSetupNotFound(err error) error {
+// explainSetupDelete adds the next step to a delete (or its preview) refused:
+// the list to read ids from for a record the Setup controllers name, or the
+// roles that may remove it.
+func explainSetupDelete(err error) error {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 404 {
-		if hint := setupNotFoundHint(apiErr.Message); hint != "" {
-			return withHint(err, "%s", hint)
-		}
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	hint := setupPermissionHint(apiErr)
+	if apiErr.Status == 404 {
+		hint = setupNotFoundHint(apiErr.Message)
+	}
+	if hint != "" {
+		return withHint(err, "%s", hint)
 	}
 	return err
 }

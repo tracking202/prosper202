@@ -351,7 +351,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($action === 'resend' && $deliveryId === null) {
                     $errors['delivery'] = 'The form did not name a delivery; nothing was changed.';
                 } else {
-                    $again = (new DestinationQueue($conn, $store))->resend($userId, $id, $deliveryId, $status, time());
+                    // The log's own button on a conversion held back because its click looks like a bot (BotHold).
+                    $realSale = $action === 'resend' && ($_POST['real_sale'] ?? null) === '1';
+                    $again = (new DestinationQueue($conn, $store))->resend($userId, $id, $deliveryId, $status, time(), $realSale);
                     if ($again === null) {
                         $errors['destination'] = 'That destination is not one of yours, or was deleted.';
                     } elseif ($again['queued'] === 0) {
@@ -781,7 +783,8 @@ if ($logDestination !== null) {
                     <select class="form-select<?php echo p202_setup_invalid($ga4Errors, 'settings.client_id_source'); ?>" id="ga4_client_id_source" name="client_id_source">
                         <?php echo p202_setup_options(['click' => 'Made from the click (p202.<click id>)', 'c1' => 'In c1', 'c2' => 'In c2', 'c3' => 'In c3', 'c4' => 'In c4'], $value('client_id_source', 'click')); ?>
                     </select>
-                    <div class="form-text">GA4 ties an event to a browser session only by its _ga client id. If your landing page passes it on a c variable, pick that one.</div>
+                    <div class="form-text">GA4 ties an event to a browser session only by its _ga client id. If your landing page passes it on a c variable, pick that one. A click whose variable looks like an email address or a phone number is not sent.</div>
+                    <div class="form-text">After adding it, Edit maps c1-c4, the keyword and UTM values to event parameters. A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter.</div>
                 </div>
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="ga4_send_user_data" name="send_user_data" value="1"<?php echo $value('send_user_data') === '1' ? ' checked' : ''; ?>>

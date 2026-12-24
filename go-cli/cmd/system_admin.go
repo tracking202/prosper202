@@ -104,7 +104,7 @@ func systemMalformed(what string, err error) error {
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
 	Short: "What Account › Settings shows: versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
-	Long: "The Prosper202 code and database versions (database_upgrade_needed when they differ), PHP\n" +
+	Long: "The Prosper202 code and database versions (database_upgrade_needed for version changes or receipt repair), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
 		"Whether a newer release exists is not reported: the UI asks a remote service for that.\n\n" +
@@ -119,6 +119,35 @@ var systemInfoCmd = &cobra.Command{
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return systemGet("system/info", nil)
+	},
+}
+
+var releaseVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){2,3}(-[a-zA-Z0-9]+)?$`)
+
+var systemReleaseNotesCmd = &cobra.Command{
+	Use:   "release-notes",
+	Short: "What changed in the installed version, or since another",
+	Long: "The release notes this install ships: the installed version's, or with --since every version's\n" +
+		"after that one, newest first. installed_version_has_notes false: the file has none for the\n" +
+		"installed version, and latest_version_with_notes is the newest it has. Notes for a version\n" +
+		"newer than the installed one are not here.\n\n" +
+		systemSettingsNeeds + ", and system:read.",
+	Example: "  p202 system release-notes --json\n  p202 system release-notes --since 1.9.76",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params := map[string]string{}
+		if cmd.Flags().Changed("since") {
+			since, err := cmd.Flags().GetString("since")
+			if err != nil {
+				return err
+			}
+			if !releaseVersion.MatchString(since) {
+				return validationError("--since must be a version, three or four numbers with dots and no v, got %q", since).
+					WithHint("Pass the version you had, as --since 1.9.76; `p202 system info` says which is installed now.")
+			}
+			params["since"] = since
+		}
+		return systemGet("system/release-notes", params)
 	},
 }
 
@@ -355,6 +384,9 @@ var systemRetentionSetCmd = &cobra.Command{
 		force, _ := cmd.Flags().GetBool("force")
 		c, err := api.NewFromConfig()
 		if err != nil {
+			return err
+		}
+		if err := c.BindTaskReads(); err != nil {
 			return err
 		}
 		data, err := c.Get("system/retention", nil)
@@ -673,6 +705,7 @@ func init() {
 	systemIspLookupCmd.AddCommand(systemIspLookupShowCmd, systemIspLookupEnableCmd, systemIspLookupDisableCmd)
 	systemIntegrationsCmd.AddCommand(systemIntegrationsRecordHeldCmd)
 
-	systemCmd.AddCommand(systemInfoCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
+	systemReleaseNotesCmd.Flags().String("since", "", "List every version after this one, as 1.9.76 (default: the installed version only)")
+	systemCmd.AddCommand(systemInfoCmd, systemReleaseNotesCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
 		systemRetentionCmd, systemIspLookupCmd)
 }

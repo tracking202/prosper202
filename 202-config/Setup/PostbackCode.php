@@ -66,6 +66,28 @@ final class PostbackCode
     }
 
     /**
+     * The global postback URL with a transaction id and a status, for a
+     * network that fills all four: a repeat is then recognised, and a refund
+     * is told from a sale by its status (ReversalStatus).
+     */
+    public static function networkPostback(string $root, string $amount, string $subid, string $transactionId, string $status, string $token): string
+    {
+        return self::snippets($root, $amount, '', $subid, '')['simple']['postback_url']
+            . '&txid=' . $transactionId . '&status=' . $status
+            . \Prosper202\Conversion\PostbackAuth\PostbackToken::queryPart($token);
+    }
+
+    /**
+     * What a JVZoo affiliate pastes as the URL of a Purchase postback
+     * (Manage S2S Postbacks), with the placeholders JVZoo documents:
+     * support.jvzoo.com, "Setting Up Server-to-Server Tracking".
+     */
+    public static function jvzooAffiliate(string $root, string $token): string
+    {
+        return self::networkPostback($root, '{affiliate_amount}', '{tid}', '{transaction_id}', '{transaction_type}', $token);
+    }
+
+    /**
      * Why a value cannot be written into the snippets, or null. Amount and
      * sub id are a number or a network's macro ({payout}, {aff_sub}, #s2#,
      * [=SID=], %subid1%), placed in a URL inside an HTML attribute and a
