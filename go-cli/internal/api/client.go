@@ -131,9 +131,9 @@ func (e *APIError) CategoryName() string {
 
 func (e *RequestError) Error() string {
 	if e.Op == "" {
-		return fmt.Sprintf("%s error: %v", e.Kind, e.Err)
+		return redactAddresses(fmt.Sprintf("%s error: %v", e.Kind, e.Err))
 	}
-	return fmt.Sprintf("%s error (%s): %v", e.Kind, e.Op, e.Err)
+	return redactAddresses(fmt.Sprintf("%s error (%s): %v", e.Kind, e.Op, e.Err))
 }
 
 // checkAPIPath refuses a request path that would address something other
@@ -555,7 +555,7 @@ func (c *Client) ensureCapabilities() {
 	}
 	req, err := http.NewRequest("GET", c.baseURL+"/capabilities", nil)
 	if err != nil {
-		c.capabilitiesErr = err
+		c.capabilitiesErr = RedactURLs(err)
 		return
 	}
 	if c.apiKey != "" {
@@ -569,7 +569,7 @@ func (c *Client) ensureCapabilities() {
 	// another server's answer, reached by a redirect, vouches for nothing.
 	resp, err := c.unredirected().Do(req)
 	if err != nil {
-		c.capabilitiesErr = err
+		c.capabilitiesErr = RedactURLs(err)
 		return
 	}
 	defer resp.Body.Close()
@@ -736,6 +736,8 @@ const UpdateWriteTimeout = 15 * time.Minute
 // maxDownloadSize, refusing a larger one rather than truncating it (a revenue
 // report's answer lists every line it did not record). A dry run is a read,
 // so --staged never stamps it; the commands refuse --staged for the writes.
+// Every other POST the server may answer later than requestTimeout (a spend
+// sync run, an ad connection's setup, a real test event) goes through it too.
 func (c *Client) PostUpdate(path string, params map[string]string, body interface{}) ([]byte, error) {
 	return c.doWith(c.slowClient(), "POST", path, params, body, nil, maxDownloadSize, true)
 }

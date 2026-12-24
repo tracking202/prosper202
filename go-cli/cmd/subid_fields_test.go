@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -504,6 +505,7 @@ type simulateFake struct {
 	recovered      string // its recovered object, as JSON
 	authStatus     int    // that read's status instead, when set
 	postbackStatus int    // gpb.php's status, when set
+	postbackDrops  bool   // gpb.php closes the connection without an answer
 
 	mu       sync.Mutex
 	clicks   int
@@ -586,6 +588,15 @@ func (f *simulateFake) server(t *testing.T) {
 			f.tokens = append(f.tokens, r.URL.Query().Get("p202_token"))
 			f.queries = append(f.queries, r.URL.RawQuery)
 			f.mu.Unlock()
+			if f.postbackDrops {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.Close()
+				return
+			}
 			if f.postbackStatus != 0 {
 				w.WriteHeader(f.postbackStatus)
 			}
@@ -1052,5 +1063,40 @@ func TestConversionSimulateSaysWhenTheCampaignCannotBeRead(t *testing.T) {
 	}
 	if row := simulateRow(t, stdout); !strings.Contains(fmt.Sprint(row["subid_source"]), "campaign 3 could not be read") {
 		t.Errorf("source %v does not say why the field was named", row["subid_source"])
+	}
+}
+
+// A click or postback that could not be fetched is named by its address, and
+// the values that address carried (the postback token, the signature) stay out
+// of the error.
+func TestConversionSimulateErrorsLeaveOutTheAddressesValues(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef"
+	const secret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	for mode, credential := range map[string]string{"token": token, "signed": "p202_sig"} {
+		for _, format := range []string{"--json", "--table"} {
+			f := &simulateFake{
+				campaign: map[string]interface{}{"aff_campaign_url": "https://shop.example/rd?c1=[[subid]]"},
+				location: "https://shop.example/rd?c1=4821",
+				token:    token, secret: secret, mode: mode, postbackDrops: true,
+			}
+			f.server(t)
+			stdout, stderr, err := executeCommand("conversion", "simulate", "--tracker", "7", format)
+			if err == nil || len(f.queries) == 0 || !strings.Contains(f.queries[0], credential) {
+				t.Fatalf("%s: err %v, postbacks %v", mode, err, f.queries)
+			}
+			var printed bytes.Buffer
+			printError(&printed, err)
+			said := stdout + stderr + printed.String() + err.Error()
+			if strings.Contains(said, credential) {
+				t.Errorf("%s: the error holds %s: %s", mode, credential, said)
+			}
+			if !strings.Contains(err.Error(), "postback request failed") || !strings.Contains(err.Error(), "/tracking202/static/gpb.php") {
+				t.Errorf("%s: error %q does not name the address that failed", mode, err)
+			}
+			var urlErr *url.Error
+			if !errors.As(err, &urlErr) {
+				t.Errorf("%s: the cause is no longer reachable from %v", mode, err)
+			}
+		}
 	}
 }

@@ -89,9 +89,10 @@ the values as the server sent them.
 
 **One page of a list.** A command that reads one page (`--limit`, `--offset`) passes the server's
 `truncated` through under `--json`: `true` when rows remain after the page. A table says so on
-stderr, naming the next `--offset`; `--all` reads on while `truncated` is `true` and stops when it is
+stderr, naming the next `--offset`, and `--all` where the command has it; `--all` reads on while `truncated` is `true` and stops when it is
 `false`, whatever `pagination.total` says (from a server before `truncated`, the total and a short
-page decide, as before).
+page decide, as before). `p202 ad-campaign list` pages by cursor: its note names the next `--after`,
+which `--json` has as `meta.after` beside `meta.has_more`.
 
 ## Finding a Command
 
@@ -301,7 +302,7 @@ All entities support standard CRUD operations (`list`, `get`, `create`, `update`
 - every `delete` (including `--ids` bulk and `rotator rule-delete` / `user role remove` / `user apikey delete`) takes `--dry-run` — a read-only preview of the record and cascade counts the delete would remove (`features.delete_dry_run`);
 - `p202 user apikey create|rotate` refuse an *explicitly empty* `--scope` (`--scope "$SCOPE"` with the variable unset): omitting the flag means full access by design, but a blank value is malformed input and must not silently mint a full-access credential;
 - the global `--staged` flag turns any write into a recorded proposal with a server-issued change id instead of executing it; `p202 change list|show|apply|discard` reviews and resolves the queue, with the write re-validated at apply time (`features.staged_writes`);
-- `user apikey create` takes `--scope` to mint least-privilege keys (`*`, `read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage` tokens — `read,stage` is the propose-only agent shape), and `user apikey rotate` replaces a key as My Account does: the new key carries the old key's scope and label, and the old key works for 24 hours more before it is refused as replaced (`user apikey delete` ends it at once) (`features.api_key_scopes`).
+- `user apikey create` takes `--scope` to mint least-privilege keys (`*`, `read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage` tokens — `read,stage` is the propose-only agent shape), and `user apikey rotate` replaces a key as My Account does: the new key carries the old key's scope and label, and the old key works for 24 hours more before it is refused as replaced (`user apikey delete` ends it at once) (`features.api_key_scopes`). The new key is shown once, so `rotate` prints it on stdout whatever fails after the server made it: if `--update-config` could not save it, the output has `config_updated: false` and `error`, and the command exits 5 with a hint to save it with `p202 config set-key`. `--quiet` prints the new key alone.
 - `user identity-key get` shows the key your own server signs customer ids with (`cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>"))`); `user identity-key rotate` replaces it after a confirmation (`--force` skips it, `--staged` proposes it instead).
 
 For teams shipping an AI agent on top of the CLI, `p202 eval run` executes behavioral snapshot evals: it hands each case's ask to a pluggable agent command, captures every `p202` invocation the agent makes via a PATH shim, re-reads instance state, and grades expectations (commands run, state unchanged/changed, reply contents, optional judged rubric). The shim records each command's exit status: `runs_one_of` credits only a matching command that exited 0 (or the case's `runs_one_of_exit`, for an error-path case whose point is the refusal) and names the status of one that failed, `never_runs` counts every attempt, and each result's `commands_failed` counts what did not exit 0. Cases follow the shape in `.claude/skills/p202-agent-evals/SKILL.md`; a starter suite ships in `tests/fixtures/agent-eval/cases/`. Exit code 0 when clean, 5 (`partial_failure`) when cases fail — results stay on stdout.
@@ -822,7 +823,10 @@ unusable, and 1 for a refused key (replace it with `p202 ad-connection
 update`), a sync that is off, another currency, a request OpenAI refused
 (`request`: sending it again gets the same answer) or a page of spend the
 ledger refused (`spend`). A run that stops at its budget or leaves a row out
-says "Not complete"; the next run goes on.
+says "Not complete"; the next run goes on. The command waits for the whole
+run. If the connection drops before its answer, the hint says the run may have
+written rows and names `p202 spend sync list`; running it again adds nothing
+twice.
 
 ## Review Plans
 
@@ -1249,7 +1253,26 @@ is `server`, exit 4: the install could not get a usable answer from OpenAI,
 and no key was judged. Its hint says to wait a minute and run the same
 command again; the command's own hints (where the key is, which command
 lists ids) are attached only to the answers they are true of, a 422 naming
-the field or a 404.
+the field or a 404. A 503 to `p202 destination test --real` differs: the event
+may have reached OpenAI, which counts it, so the hint says to look in Ads
+Manager before sending another.
+
+`p202 spend sync run`, `p202 ad-connection setup`, `p202 destination test`
+and `p202 ltv payback refit` wait up to 15 minutes for their answer, as the
+Update commands do; other requests wait 30 seconds. When no answer arrives, or
+a server failure stands in for one, the work may have been done: the error is
+`network` (exit 3) or `server` (exit 4), and the hint says what may have
+happened and which command shows it. For `p202 destination test --real` that
+is `p202 destination deliveries <id> --kind test`, then `--check-sent-at`,
+rather than a second counted event. A server that could not be connected to,
+or whose certificate was not accepted, did nothing, and the hint is about the
+connection. `p202 attribution retry`
+says "Nothing was run again" only when that is known: the server refused the
+request, or was not reached.
+
+An error names the address a request was sent to without what it carries: the
+query is shown as `?…`, a fragment as `#…`, and a sign-in or an API key in the
+address is left out.
 
 Lists of valid values (supported entities, the metrics a response did
 contain) sit in the message itself, so they are visible even when the hint
@@ -1356,7 +1379,7 @@ those fields out of the bodies they build from another record.
 | 2 | Authentication/authorization failure |
 | 3 | Network error (connection timeout, DNS failure) |
 | 4 | Server error (5xx response, or a 402 that is not the install's licence refusal: a proxy, WAF or host in front of the install answered it, or a success with nothing to print: `no output produced`, naming the request whose answer was empty) |
-| 5 | Partial failure (some items in bulk operation failed, or a check such as `system health` or `rotator check` found a problem; its rows stay on stdout) |
+| 5 | Partial failure (some items in bulk operation failed, a check such as `system health` or `rotator check` found a problem, or `user apikey rotate` replaced the key and a later step failed; the rows, or the new key, stay on stdout) |
 | 6 | Licence: the install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402, category `licence`). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (from 1.9.80; older installs asked for a paid subscription). Tracking202 refuses a key it does not know and, for accounts made since October 2026, a key whose account has no CPM* newsletter subscription; the hint says what to do for both. The install tells the Go CLI apart by its User-Agent, so this is a licensing prompt for the product, not an access control on the API: the same key keeps answering the PHP CLI, curl and the web app. The install remembers an allow for an hour and a refusal for five minutes (`GET /capabilities` reports the verdict as `cli`). When it cannot get an answer from Tracking202, it allows the CLI only if Tracking202 accepted the key within the last 30 days; otherwise the refusal says the licence could not be checked, and its hint asks you to make sure the server can reach my.tracking202.com over HTTPS and names support. A user with no ClickServer API key on the install is refused. A key the install cannot read (its row missing, or the read failing) is the install's own error, not a missing answer from Tracking202, and the CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal; otherwise a shell batch or `exec` is a generic failure (exit 1) and each item's own error says what it needs, and a multi-profile report follows the rule in [Multi-Profile Report Aggregation](#multi-profile-report-aggregation) |
 | 7 | Rate limited: the server answered 429 (category `rate_limited`). Nothing in the request is wrong; wait `retry_after_seconds` (in the `--json` envelope, the error text and the hint). A single request: run the same command again. A run that stopped part-way (`p202 import`, a shell batch, `exec`): run only what the hint names, since the rest already ran |
 

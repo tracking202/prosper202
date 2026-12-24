@@ -663,7 +663,10 @@ and stages writes for a person to apply, but can perform none itself. A
 scoped key is attenuated even for admins, cannot mint a key broader than
 itself, and is refused by the legacy v1/v2 APIs. `p202 user apikey rotate`
 carries the old key's scope and label onto the replacement; the old key
-works for 24 hours more, and `p202 user apikey delete` ends it at once.
+works for 24 hours more, and `p202 user apikey delete` ends it at once. When
+a step after the replacement fails (saving it with `--update-config`), stdout
+still has `new_api_key`, with `config_updated: false` and `error`, and the
+exit code is 5: keep the key, it is not shown again.
 A 403 whose message names a required scope means the key, not the command,
 is wrong -- switch keys or mint one with the scope the message names.
 
@@ -1097,6 +1100,7 @@ p202 destination geo-bids <id> ...same flags... --plan PLAN [--json]   # writes 
 p202 destination update <id> [--enable|--disable] [--name S] [any create flag]   # only the flags given change
 p202 destination test <id> [--json]                     # made-up conversion to GA4's /debug/mp/collect: valid + messages
 p202 destination test <id> --real [--json]              # ChatGPT Ads with an ad connection: a real event (saved, counted), then arrived: true|false; state not_listed = taken, not shown yet; unread = taken, list not read; stream_off = look in Ads Manager
+                                                        # no answer (exit 3 or 4): it may have been sent; `destination deliveries <id> --kind test` has its sent_at
 p202 destination test <id> --check-sent-at <sent_at>    # reads OpenAI's recent events again for that real event (only a sent_at the delivery log holds), sends nothing; use it instead of another --real; a failed read is an error, never not_listed
 p202 destination deliveries <id> [--status pending|sent|failed|withheld|cancelled] [--kind conversion|test]
                        [--conv-id N] [--limit 50] [--offset 0] [--json]    # the log; meta.summary counts by status
