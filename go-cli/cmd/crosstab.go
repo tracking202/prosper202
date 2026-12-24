@@ -117,6 +117,8 @@ var reportCrosstabCmd = &cobra.Command{
 		}
 		sort.Strings(cols)
 		opts := renderOpts()
+		// A column is named by its value, so the metric says what the cells are.
+		opts.Kinds = inMetricUnit(metric, cols...)
 		if len(opts.Fields) == 0 {
 			opts.Fields = append([]string{rowDim}, cols...)
 		}

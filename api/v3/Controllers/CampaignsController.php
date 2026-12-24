@@ -5,11 +5,6 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Controller;
-use Api\V3\Exception\NotFoundException;
-use Api\V3\Exception\ValidationException;
-use Api\V3\Exception\WriteCommittedException;
-use Api\V3\Support\PayloadKeys;
-use Api\V3\Support\QueryInt;
 
 class CampaignsController extends Controller
 {
@@ -297,7 +292,7 @@ class CampaignsController extends Controller
      */
     public static function setupAreas(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
         $areas = ['campaigns'];
         foreach (self::setupParts($payload) as $name => $part) {
             if (is_array($part)) {
@@ -324,7 +319,7 @@ class CampaignsController extends Controller
      */
     public function setup(array $payload, bool $dryRun, ?array $server = null): array
     {
-        PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
         $parts = self::setupParts($payload);
         $makers = [];
         foreach (self::SETUP_PARTS as $name => [$class]) {
@@ -346,7 +341,7 @@ class CampaignsController extends Controller
             }, ...array_values(array_filter($makers, fn (Controller $maker): bool => $maker !== $this)));
         } catch (\Throwable $e) {
             // Set by the last statement of the dry run, so nothing but its own throw can follow it.
-            if ($preview === null || $e instanceof WriteCommittedException) {
+            if ($preview === null || $e instanceof \Api\V3\Exception\WriteCommittedException) {
                 throw $e;
             }
 
@@ -370,7 +365,7 @@ class CampaignsController extends Controller
         foreach (self::SETUP_PARTS as $name => [, $idField]) {
             $value = $payload[$name] ?? null;
             if (is_string($value) && ctype_digit($value)) {
-                $value = QueryInt::param([$name => $value], $name, 0, 0, PHP_INT_MAX, "$idField of one of yours");
+                $value = \Api\V3\Support\QueryInt::param([$name => $value], $name, 0, 0, PHP_INT_MAX, "$idField of one of yours");
             }
             if ($value !== null && !(is_int($value) && $value > 0) && !(is_array($value) && ($value === [] || !array_is_list($value)))) {
                 $errors[$name] = "Send the $idField of one of yours, or an object with a new one's fields";
@@ -405,7 +400,7 @@ class CampaignsController extends Controller
                 . ' belongs to none, so make it with POST /landing-pages';
         }
         if ($errors !== []) {
-            throw new ValidationException('Validation failed', $errors);
+            throw new \Api\V3\Exception\ValidationException('Validation failed', $errors);
         }
 
         return $parts;
@@ -443,13 +438,13 @@ class CampaignsController extends Controller
             };
             try {
                 $made = $makers[$name]->create($part + $links);
-            } catch (ValidationException $e) {
+            } catch (\Api\V3\Exception\ValidationException $e) {
                 $errors = [];
                 foreach ($e->getFieldErrors() as $field => $message) {
                     // A link is another part's: aff_network_id is what `aff_network` named.
                     $errors[isset($links[$field]) ? self::setupPartOf($field) : "$name.$field"] = $message;
                 }
-                throw new ValidationException($e->getMessage() . " ($name)", $errors, $e);
+                throw new \Api\V3\Exception\ValidationException($e->getMessage() . " ($name)", $errors, $e);
             }
             $data[$name] = $made['data'];
             if (isset($made['meta']['normalized'])) {
@@ -487,9 +482,9 @@ class CampaignsController extends Controller
     {
         try {
             $record = (array) ($maker === $this ? parent::get($id) : $maker->get($id))['data'];
-        } catch (NotFoundException) {
+        } catch (\Api\V3\Exception\NotFoundException) {
             $list = '/' . str_replace('_', '-', $name) . 's';
-            throw new ValidationException('Validation failed', [$name => "$id is not one of yours, or it was removed (GET $list lists them)"]);
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [$name => "$id is not one of yours, or it was removed (GET $list lists them)"]);
         }
         $error = match (true) {
             $name === 'campaign' && $ids['aff_network'] !== 0 && (int) $record['aff_network_id'] !== $ids['aff_network']
@@ -501,7 +496,7 @@ class CampaignsController extends Controller
             default => null,
         };
         if ($error !== null) {
-            throw new ValidationException('Validation failed', [$error[0] => $error[1]]);
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [$error[0] => $error[1]]);
         }
     }
 

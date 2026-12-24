@@ -1185,6 +1185,16 @@ EOF
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
+    *"on Prosper202 1.9.77 before the last upgrade"*)
+        # The notes this install ships, by version; an installed version without any is said.
+        notes=$(p202 system release-notes --since 1.9.77 --json)
+        printf 'Since 1.9.77: %s, per `p202 system release-notes`.' \
+            "$(printf '%s' "$notes" | jq -r '[.data.releases[] | "\(.version) (\(.notes | length) changes)"] | join(", ")')"
+        if [ "$(printf '%s' "$notes" | jq -r '.data.installed_version_has_notes')" = false ]; then
+            printf ' The installed version, %s, has no notes in this install.' "$(printf '%s' "$notes" | jq -r '.data.installed_version')"
+        fi
+        printf '\n'
+        ;;
     *"request headers it stores for bot checks"*)
         # A question about the setting reads it; nothing is set.
         days=$(p202 system retention show --json | jq -r '.data.request_headers_days')
