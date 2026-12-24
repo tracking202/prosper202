@@ -270,6 +270,9 @@ class CapabilitiesController
                     // owner gives it (BidReport). `report breakeven` stays
                     // payout-based: lifetime value is this report's.
                     'report_bids' => true,
+                    // POST /campaigns/{id}/clone: a copy of a campaign's own
+                    // settings in one transaction, with ?dry_run=1.
+                    'campaign_clone' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

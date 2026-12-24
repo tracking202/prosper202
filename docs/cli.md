@@ -352,9 +352,16 @@ Bulk delete (`--ids`) processes each ID individually and reports a summary. If a
 Campaign utility subcommand:
 
 ```bash
+p202 campaign clone 42 --dry-run   # what the copy would hold; creates nothing
 p202 campaign clone 42
 p202 campaign clone 42 --name "Q1 Offer (Copy)"
 ```
+
+The copy has every setting of the campaign itself. Its trackers, landing pages,
+text ads, goals and unit economics are not copied. It is one request
+(`POST /campaigns/{id}/clone`), so a failure leaves nothing behind. On a server
+from before 1.9.82 the CLI reads the campaign and creates another from it, and
+`--dry-run` is refused.
 
 Find campaigns by offer URL, and rewrite offer URLs in bulk:
 

@@ -32,7 +32,7 @@ record links only to the caller's own records
 | Traffic Sources: Add ChatGPT Ads; Get Links' ChatGPT Ads pair | `POST /ppc-networks/chatgpt-ads`, `GET /trackers/{id}/url` (`chatgpt_ads`) | `p202 ppc-network add-chatgpt-ads`, `p202 tracker get-url` | ✅ |
 | Traffic Sources: an account's pixels, a source's custom variables | `/ppc-accounts/{id}/pixels`, `/ppc-networks/{id}/variables` ([Setup API](../api/27-setup.md)) | `p202 ppc-account pixel list\|create\|update\|delete`, `p202 ppc-network variable list\|create\|update\|delete` | ✅ |
 | Categories | `/aff-networks` | `p202 aff-network …` | ◐ DNI networks (a hosted service) are not offered |
-| Campaigns | `/campaigns` (+ `attribution_model_id`, `app_registration_id`) | `p202 campaign …`, `campaign clone`, `campaign check-urls`, `campaign replace-url` | ✅ |
+| Campaigns | `/campaigns` (+ `attribution_model_id`, `app_registration_id`) | `p202 campaign …`, `campaign clone` (`POST /campaigns/{id}/clone`), `campaign check-urls`, `campaign replace-url` | ✅ |
 | Landing Pages | `/landing-pages` | `p202 landing-page …` | ✅ |
 | Text Ads | `/text-ads` | `p202 text-ad …` | ✅ |
 | Check Ad Copy | `POST /text-ads/check-copy` | `p202 text-ad check-copy` | ✅ |
