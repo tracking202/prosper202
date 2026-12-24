@@ -96,16 +96,19 @@ final class LedgerReportSql
 
     private static function partsCountedOn(string $clickScope, ShowRows $shown): string
     {
+        // Once each: a click clicked again has a report row for each visit until it is rolled up again.
+        $clicks = '(SELECT DISTINCT s.click_id, s.user_id FROM 202_dataengine s WHERE ' . $clickScope . ') s';
         $goalId = self::goalIdSql();
         $later = 'NOT EXISTS (SELECT 1 ' . $shown->logsOf('lx', 's') . ' AND lx.conv_id > lp.conv_id'
             . ' AND lx.reverses_conv_id IS NULL AND ' . $shown->counted('lx') . ')';
-
-        return '(SELECT lp.conv_id, s.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
+        $parts = 'SELECT lp.conv_id, s.click_id, lp.click_payout AS amount, lp.transaction_id, lp.source, lp.match_method,'
             . " $goalId AS goal_id, lg.name AS goal_name,"
             . " IF(lp.reverses_conv_id IS NULL AND $later, 1, 0) AS primary_part"
-            . ' FROM 202_dataengine s ' . $shown->logs('INNER', 'lp', 's')
+            . " FROM $clicks " . $shown->logs('INNER', 'lp', 's')
             . " LEFT JOIN 202_goals lg ON lg.goal_id = $goalId AND lg.user_id = lp.user_id"
-            . ' WHERE ' . $clickScope . ' AND ' . $shown->counted('lp') . ')';
+            . ' WHERE ' . $shown->counted('lp');
+
+        return "($parts)";
     }
 
     private static function goalIdSql(): string

@@ -324,13 +324,13 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_users | p.user_id = g.publisher_user_id' => self::PUBLISHER_GRANT,
         ],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [
-            'subquery with runtime text before its WHERE | 202_dataengine | $shown->logs(\'INNER\', \'lp\', \'s\')' =>
-                'the caller\'s click scope over 202_dataengine, whose conversions ShowRows::logs() ties by click and account',
             'alias built at runtime | 202_conversion_logs | $t' => self::SAME_CLICK_CONVERSIONS,
             'alias built at runtime | 202_conversion_logs | $b' => self::SAME_CLICK_CONVERSIONS,
             'no user_id tie | 202_conversion_logs | lx.click_id = lp.click_id AND lx.conv_id > lp.conv_id AND lx.reverses_conv_id IS NULL AND lx.deleted = 0 AND lx.payable = 1 AND ( lx.superseded_reason IS NULL OR lx.superseded_reason = \'\' )' => self::SAME_CLICK_CONVERSIONS,
             'subquery with runtime text before its WHERE | 202_conversion_logs | $goalId' => self::SAME_CLICK_CONVERSIONS,
             'condition built at runtime | 202_dataengine | {$clickScope}' => self::CALLER_SCOPE,
+            'condition built at runtime | 202_dataengine | {$clickScope} #2' =>
+                'the caller\'s click scope over 202_dataengine, whose conversions ShowRows::logs() ties by click and account',
         ],
         '202-config/DataEngine/ClickRollupSql.php' => [
             'table built at runtime | $table | click_id ) STRAIGHT_JOIN {$table} AS de ON ( de.click_id = `2c`.'
