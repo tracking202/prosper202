@@ -127,9 +127,20 @@ final class LtvGuardsTest extends TestCase
         $repo->customers(new LtvQuery(7), 'total_revenue', 'DESC', 50, 0, null, 'bogus');
     }
 
-    public function testBreakdownJoinsAdSpendForCacInWindow(): void
+    /** A database whose spend ledger is empty: spend is the clicks' CPC. */
+    private static function withoutSpendLedger(): FakeMysqliConnection
     {
         $read = new FakeMysqliConnection();
+        $read->whenQueryContainsReturnRows('FROM 202_spend_ledger', [
+            ['n' => 0, 'other' => 0, 'spend' => '0', 'first_hour' => null, 'last_hour' => null],
+        ]);
+
+        return $read;
+    }
+
+    public function testBreakdownJoinsAdSpendForCacInWindow(): void
+    {
+        $read = self::withoutSpendLedger();
         $repo = new MysqlLtvRepository(new Connection(new FakeMysqliConnection(), $read));
 
         $repo->breakdown(new LtvQuery(7, 1700000000, 1700086400), 'campaign', 25, 0);
@@ -154,7 +165,7 @@ final class LtvGuardsTest extends TestCase
             'product' => 'ORDER BY total_revenue DESC, pc.product_id ASC',
         ];
         foreach ($cases as $breakdown => $order) {
-            $read = new FakeMysqliConnection();
+            $read = self::withoutSpendLedger();
             $repo = new MysqlLtvRepository(new Connection(new FakeMysqliConnection(), $read));
 
             $repo->breakdown(new LtvQuery(7), $breakdown, 50, 50);

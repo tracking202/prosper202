@@ -495,6 +495,8 @@
             return;
         }
         var errors = modal.querySelector('[data-variables-error]');
+        // The server refuses a list that leaves a saved variable out for a role that may not remove one.
+        var canRemove = form.getAttribute('data-can-remove') === '1';
         var networkId = '';
 
         function say(text) {
@@ -530,6 +532,9 @@
                 ['name', 'parameter', 'placeholder'].forEach(function (field) {
                     row.querySelector('[data-var="' + field + '"]').value = variable[field] || '';
                 });
+                if (!canRemove) {
+                    row.querySelector('[data-p202-remove-row]').remove();
+                }
             });
             if (saved.length === 0) {
                 addRow(adder);
@@ -546,6 +551,10 @@
                     placeholder: row.querySelector('[data-var="placeholder"]').value
                 };
             });
+            if (!vars.length && !canRemove) {
+                say('There is nothing to save: add a variable first.');
+                return;
+            }
             var payload = vars.length
                 ? { post_vars: 1, ppc_network_id: networkId, vars: vars }
                 : { delete_vars: 1, ppc_network_id: networkId };
@@ -561,7 +570,7 @@
                     save.disabled = false;
                 })
                 .fail(function (xhr) {
-                    say('The variables were not saved: ' + ((xhr && xhr.responseText) || 'the request failed') + '.');
+                    say('The variables were not saved: ' + ((xhr && xhr.responseText) || 'the request failed').trim().replace(/\.$/, '') + '.');
                     save.disabled = false;
                 });
         });
@@ -1125,9 +1134,11 @@
             var amount = field('amount_value');
             var cid = field('aff_campaign_id');
             var subid = field('subid_value');
-            // The account's postback token (Prosper202\\Conversion\\PostbackAuth), as PostbackCode writes it.
+            // The saved postback the URLs name, if one, and its token or else the
+            // account's (Prosper202\\Conversion\\PostbackAuth), as PostbackCode writes them.
+            var named = root.getAttribute('data-postback-id') || '';
             var token = root.getAttribute('data-postback-token') || '';
-            var t = token === '' ? '' : '&p202_token=' + token;
+            var t = (named === '' ? '' : '&p202_postback=' + named) + (token === '' ? '' : '&p202_token=' + token);
             put('unsecure_pixel', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&subid=' + subid + t + '" />');
             put('unsecure_postback', base + 'gpb.php?amount=' + amount + '&subid=' + subid + t);
             put('unsecure_pixel_2', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&cid=' + cid + '&subid=' + subid + t + '" />');

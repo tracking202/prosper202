@@ -14,7 +14,8 @@ use Tests\Support\SourceScan;
  * profit unknown.
  *
  * Reads a test of the key where it stands: compared with [], under empty(),
- * !, !empty() or count(), or bare as a condition. A list copied to another
+ * !, !empty() or count(), or bare as a condition; and the same of
+ * otherRevenue(), which is the list as text. A list copied to another
  * variable first is not seen.
  */
 final class OtherCurrenciesAreAskedForMoneyTest extends TestCase
@@ -34,6 +35,12 @@ final class OtherCurrenciesAreAskedForMoneyTest extends TestCase
         $list = <<<'RE'
             \$\w+(?:->\w+)*(?:\[[^\[\]]*\])*\[['"](?:\w+_)?(?:other_currencies|otherCurrencies)['"]\]
             RE;
+        // Its text, by a call whose arguments hold up to three more pairs of parentheses.
+        $arguments = '[^()]*';
+        for ($pairs = 0; $pairs < 3; $pairs++) {
+            $arguments = "(?:[^()]++|\\($arguments\\))*";
+        }
+        $list = "(?:$list|[\\\\\\w$]+(?:::|->)otherRevenue\\($arguments\\))";
         $value = '\(*' . $list . '(?:\?\?(?:\[\]|null|array\(\))\)*)*\)*';
         $none = '(?:\[\]|array\(\)|0|null)';
         $shapes = [
@@ -98,6 +105,12 @@ final class OtherCurrenciesAreAskedForMoneyTest extends TestCase
         yield 'asked for money' => ["\$a = \$b && !ClickCurrencies::hasMoney(\$row['other_currencies'] ?? []);", false];
         yield 'given on' => ["\$a = ['other_currencies' => \$row['other_currencies'] ?? []];", false];
         yield 'walked' => ["foreach (\$row['other_currencies'] ?? [] as \$o) {}", false];
+        yield 'its text compared' => ["if (\$t !== null && \$C::otherRevenue(\$t['combined'] ?? \$t) !== []) {}", true];
+        yield 'its text, of a call of a call' => ["\$a = [] === self::otherRevenue(array_merge(f(\$t), []));", true];
+        yield 'its text counted' => ["\$a = count(\\Tracking202\\Analyze\\Page::otherRevenue(\$t));", true];
+        yield 'its text chosen by' => ["\$a = self::otherRevenue(\$t) ? 1 : 2;", true];
+        yield 'its text joined' => ["\$a = implode('; ', self::otherRevenue(\$group));", false];
+        yield 'its text walked' => ["\$a = \$b && array_map(f(...), \$C::otherRevenue(\$g));", false];
         yield 'in a comment' => ["// \$row['other_currencies'] !== []", false];
     }
 

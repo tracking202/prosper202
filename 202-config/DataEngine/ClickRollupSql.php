@@ -35,6 +35,9 @@ use RuntimeException;
  */
 final class ClickRollupSql
 {
+    /** queueRetry()'s answer when the hour was queued. */
+    public const QUEUED = 'its latest visit\'s hour is queued for the cron job to roll up again';
+
     /**
      * The campaign join, as JOINS makes it: deleteEarlierVisits() reads the
      * same conditions the insert's caller wrote, and a dirty hour names its
@@ -358,7 +361,7 @@ SQL;
                 . $e->getMessage() . '), so its report rows are out of date until it or that hour is rolled up again';
         }
 
-        return 'its latest visit\'s hour is queued for the cron job to roll up again';
+        return self::QUEUED;
     }
 
     private static function whole(mixed $value, string $column): int

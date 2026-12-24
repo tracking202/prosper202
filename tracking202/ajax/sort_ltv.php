@@ -71,6 +71,7 @@ try {
         // in force for this request, as grab_timeframe() reads it.
         $ltv->cohorts($userId, 6, null, date_default_timezone_get()),
     ]);
+    $spendLedger = $ltv->spendLedger(date_default_timezone_get());
     // Reuse the aggregates computed above — predict($query) would re-run
     // the same summary and MRR queries in the hottest LTV render.
     $predict = $ltv->predictFromComputed($summary, $mrr);
@@ -149,6 +150,7 @@ $inTwoCurrencies = array_column([$summary, ...$breakdown, ...$cohorts, ...$custo
 <?php echo p202_ltv_card_close(); ?>
 
 <!-- LTV by acquisition dimension / product / company -->
+<?php echo p202_spend_ledger_note($spendLedger); ?>
 <?php echo p202_ltv_card_open('LTV by', '', '<a href="' . $esc(p202_report_view_url(get_absolute_url() . 'tracking202/analyze/ltv_download.php', $reportView)) . '" target="_blank">'
     . '<i class="bi bi-download"></i> Export customers</a>'); ?>
     <div class="p202-toolbar p202-panel__filter" style="padding-top: 4px;">

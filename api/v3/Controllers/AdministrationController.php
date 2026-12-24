@@ -14,7 +14,7 @@ use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
 use Prosper202\Database\Connection;
-use Prosper202\Database\SchemaRepairs;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
 use Prosper202\InboundLog\InboundLog;
@@ -26,7 +26,9 @@ use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\JVZoo\RolelessTraffic;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
+use Prosper202\PaymentNotification\ProviderReceiptSchema;
 use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
+use Prosper202\Release\ReleaseNotes;
 use Prosper202\Security\IntegrationSecretStore;
 use Prosper202\User\SignInOutcome;
 
@@ -65,10 +67,9 @@ use Prosper202\User\SignInOutcome;
  * other row is one nothing acts on. ISP lookup is read by the redirects from
  * the row of the tracker's owner, so it is the caller's own, as on the page.
  *
- * Left out, because they call a remote service: AutoCron (the page registers
- * the install with Prosper202's hosted cron service before it stores the
- * switch) and "update available" (the page learns that from a feed on
- * my.tracking202.com). No route here makes a network request.
+ * No route here makes a network request: AutoCron, which asks the hosted
+ * service before it saves, is AutoCronController's, and "update available"
+ * (a feed on my.tracking202.com) is the page's alone.
  */
 final class AdministrationController
 {
@@ -161,7 +162,8 @@ final class AdministrationController
             return ['data' => [
                 'version' => $code,
                 'schema_version' => $schema,
-                'database_upgrade_needed' => $schema !== $code || SchemaRepairs::needed($this->db),
+                'database_upgrade_needed' => $schema !== $code || PrereleaseRepair::needed($this->db, (string) $schema)
+                    || ProviderReceiptSchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),
@@ -197,6 +199,48 @@ final class AdministrationController
                 ],
             ]];
         });
+    }
+
+    /**
+     * GET /system/release-notes: the installed version's notes, or with
+     * `since` those of every version after it, from the file this install
+     * ships. An installed version the file has no notes for is said
+     * (installed_version_has_notes), never answered with another version's.
+     *
+     * @param array<string, mixed> $params the query string
+     * @return array{data: array<string, mixed>}
+     */
+    public function releaseNotes(array $params, ?string $file = null, ?string $installed = null): array
+    {
+        PayloadKeys::refuseUnknown($params, ['since'], 'the release notes');
+        $since = $params['since'] ?? null;
+        if (array_key_exists('since', $params) && (!is_string($since) || !ReleaseNotes::isVersion($since))) {
+            throw new ValidationException('Invalid since', [
+                'since' => 'must be a version, three or four numbers with dots and no v, as 1.9.76',
+            ]);
+        }
+        if ($installed === null) {
+            if (!defined('PROSPER202_VERSION')) {
+                require_once dirname(__DIR__, 3) . '/202-config/version.php';
+            }
+            $installed = (string) PROSPER202_VERSION;
+        }
+        $notes = $file === null ? ReleaseNotes::read() : ReleaseNotes::read($file);
+        $own = $notes->of($installed);
+        $listed = $since === null ? ($own === null ? [] : [$installed => $own]) : $notes->since($since);
+        $releases = [];
+        foreach ($listed as $version => $changes) {
+            $version = (string) $version;
+            $releases[] = ['version' => $version, 'installed' => $version === $installed, 'notes' => $changes];
+        }
+
+        return ['data' => [
+            'installed_version' => $installed,
+            'installed_version_has_notes' => $own !== null,
+            'latest_version_with_notes' => $notes->latest(),
+            'since' => $since,
+            'releases' => $releases,
+        ]];
     }
 
     /**

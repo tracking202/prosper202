@@ -133,8 +133,13 @@ range), `attributed_conversions` (Σ credit), `attributed_revenue`, `roi`,
 `assisted_conversions` (conversions in range whose journey has a touch in the
 dimension before the converting click). Money is an exact decimal string. The
 credited range is the conversions' `conv_time`; the cost range is the clicks'
-`click_time`. `totals.attributed_revenue` is the counted value of the
-conversions in range, the same under every model.
+`click_time`. `cost` is the reports': a click's share of what the platform
+billed where the [spend ledger](11-reports.md#cost-from-the-spend-ledger) has
+its ad and hour, its CPC otherwise. The answer then carries `spend_ledger`, as
+a report does, and `cost` is read from the clicks rather than the report
+rollup. Bot clicks are left out of `clicks` and `cost`.
+`totals.attributed_revenue` is the counted value of the conversions in range,
+the same under every model.
 
 `attributed_revenue`, `cost` and `roi` are in the row's `currency`, the
 account's. What a row was credited in another currency is not added to it: it
@@ -198,7 +203,8 @@ attributed_conversions, attributed_revenue, roi, assisted_conversions` (and
 then `currency`. A row that earned in another currency is followed by a line
 for it, with its `key` and `name`, that currency (`not recorded` when the
 conversions recorded none) and the revenue in it; its other cells are empty.
-Money and credit are exact decimals. A text cell starting with `=`, `+`, `-`
+`cost` is what the breakdown answers when the export is built, billed spend
+included. Money and credit are exact decimals. A text cell starting with `=`, `+`, `-`
 or `@` gets a leading apostrophe, because keywords and c1–c4 come from click
 URLs anyone can write.
 

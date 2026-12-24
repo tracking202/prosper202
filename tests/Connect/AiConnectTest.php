@@ -174,10 +174,29 @@ final class AiConnectTest extends TestCase
             ['install' => 'track.example.com'],
             ['install' => 'https://t.example.com/ Your account is suspended'],
             ['install' => 'https://t.example.com/a?b=1'],
+            ['ask_access' => 'full'],
+            ['ask_access' => 'write '],
+            ['ask_access' => ['write']],
+            ['ask_customer_records' => '0'],
+            ['ask_customer_records' => ['1']],
             ] as $bad
         ) {
             self::assertIsString(AiConnect::readRequest(self::request($bad)), json_encode($bad));
         }
+    }
+
+    public function testALinkMayAskForAnAccess(): void
+    {
+        $plain = AiConnect::readRequest(self::request());
+        self::assertIsArray($plain);
+        self::assertSame(['', false], [$plain['ask_access'], $plain['ask_customer_records']]);
+        foreach (AiConnect::ACCESSES as $access) {
+            $read = AiConnect::readRequest(self::request(['ask_access' => $access, 'ask_customer_records' => '1']));
+            self::assertIsArray($read, $access);
+            self::assertSame([$access, true], [$read['ask_access'], $read['ask_customer_records']]);
+        }
+        // The page posts both back, empty when the link asked for nothing.
+        self::assertSame($plain, AiConnect::readRequest(self::request(['ask_access' => '', 'ask_customer_records' => ''])));
     }
 
     /**
@@ -231,7 +250,12 @@ final class AiConnectTest extends TestCase
         }
         self::assertSame('read', AiConnect::DEFAULT_ACCESS);
         $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
-        self::assertStringContainsString("\$access === AiConnect::DEFAULT_ACCESS ? ' checked'", $page);
+        self::assertStringContainsString(
+            "\$preselected = in_array(\$request['ask_access'], ['', AiConnect::DEFAULT_ACCESS], true) ? AiConnect::DEFAULT_ACCESS : '';",
+            $page,
+            'a link that asks for more than the default has nothing selected'
+        );
+        self::assertStringContainsString("\$access === \$preselected ? ' checked'", $page);
     }
 
     /**
@@ -262,7 +286,7 @@ final class AiConnectTest extends TestCase
             $source
         );
         self::assertSame(1, preg_match_all('/AiConnect::scopeFor\(/', $source));
-        // One box, inside the form, under a closed Advanced, never checked.
+        // One box, inside the form, under Advanced, never checked.
         self::assertSame(1, preg_match_all('/name="customer_records"/', $source));
         self::assertSame(1, preg_match('/<input[^>]*name="customer_records"[^>]*>/s', $source, $box));
         self::assertStringContainsString('type="checkbox"', $box[0]);
@@ -271,7 +295,12 @@ final class AiConnectTest extends TestCase
         $start = (int) strpos($source, '<form');
         $form = substr($source, $start, (int) strpos($source, '</form>') - $start);
         self::assertStringContainsString('name="customer_records"', $form);
-        self::assertSame(1, preg_match('/<details class="p202-disclosure[^"]*">\s*<summary>Advanced/', $form));
+        self::assertStringContainsString(
+            '<details class="p202-disclosure mb-3"<?php echo $request[\'ask_customer_records\'] ? \' open\' : \'\'; ?>>',
+            $form,
+            'closed, unless the link asks for the records'
+        );
+        self::assertSame(1, preg_match('/<details class="p202-disclosure[^>]*(?:\?>)?>\s*<summary>Advanced/', $form));
         self::assertStringNotContainsString('<details open', $form);
         self::assertStringContainsString('AiConnect::CUSTOMER_RECORDS_LABEL', $form);
         $markup = (string) preg_replace('/\s+/', ' ', (string) preg_replace('/<\?php.*?\?>/s', ' ', $form));
@@ -321,7 +350,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $broken = new FakeMysqliConnection();
         $broken->whenQueryContainsResultFails("SHOW COLUMNS FROM 202_api_keys LIKE 'label'");
@@ -352,7 +382,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $code);
 
@@ -386,7 +417,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $stored = (string) shell_exec('cat ' . escapeshellarg($this->stateDir) . '/tokens/connect.json');
         self::assertStringContainsString(hash('sha256', $code), $stored);

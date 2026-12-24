@@ -86,6 +86,7 @@ final class RollupWritersAreMarkedTest extends TestCase
         // The owner's word for the currency of rows that recorded none.
         '202-config/Conversion/Ledger/RowCurrency.php' => self::MARKS,
         '202-config/Conversion/MysqlConversionRepository.php' => 'ledger rows change counted state through the outbox, and the worker marks every journey and credit it rewrites; campaign_id and user_id, which the effective rows read, are written only when a row is inserted',
+        '202-config/Conversion/BotHold.php' => 'writes confirmed_by, what proved a conversion\'s report, which no sum reads',
         '202-config/functions-upgrade.php' => 'upgrade rungs below the one that creates the rollup tables, on databases with no rollup yet; and the 1.9.80 rung\'s currencies, given before the rollup sums by currency (RollupCurrencySchema, 1.9.82), which its worker then sorts out (labelOldRows())',
         '202-config/migrations/run_ltv_migration.php' => 'schema only (customer_id columns and keys)',
         '202-config/Conversion/Ledger/IngestionTime.php' => 'schema only (the ingested_at column, which no sum reads)',

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"p202/internal/api"
+	"p202/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -121,7 +122,12 @@ var reportGeoCmd = &cobra.Command{
 				return err
 			}
 		}
-		if err := render(table); err != nil {
+		kinds := map[string]output.Kind{}
+		if answer.Model != nil {
+			kinds = inMetricUnit(answer.Model.Metric, "estimate", "estimate_low", "estimate_high", "seen")
+		}
+		kinds["call_at"], kinds["stop_at"] = output.KindMoney, output.KindMoney
+		if err := renderWithKinds(table, kinds); err != nil {
 			return err
 		}
 		noteForPeople(cmd, geoSummaryNote(answer))

@@ -129,6 +129,8 @@ final class AccountScopedJoinTest extends TestCase
     private const CUSTOMER_ROWS = 'revenue events and subscriptions of one customer id, which is the account\'s (checked by the outer WHERE or the caller): both are written only for a customer resolved within their account (insertRevenueEvent(), MysqlSubscriptionRepository::upsert() checks customerBelongsToUser())';
     private const EVENT_LINES = 'a revenue event\'s own line items (or a line item\'s event): line items are written only with their event and its user (MysqlCustomerRepository::insertLineItems(), the reversal copies `SELECT user_id … FROM` the original), and the driving rows are the account\'s';
     private const LTV_SPEND = 'the spend subquery\'s WHERE is $spendWhere, built two statements up as `user_id = ?` and time bounds';
+    private const CLICK_ROW_COST = '; the runtime join is ClickRowCost::join()\'s, a LEFT JOIN of the click\'s own report'
+        . ' row by account, click and time, and of the account\'s own ledger';
     private const LTV_PRODUCT_SCOPE = 'the line items\' WHERE is $pcWhereClause, built above as `li.user_id = ?` and time bounds';
     private const LTV_PRODUCTS = 'the product of the account\'s own line items: a line item names only a product upserted for its account (MysqlCustomerRepository::upsertProduct($userId, …)); $mrrSubquery is the per-product MRR join after it, scoped `s.user_id = ?`';
     private const REVENUE_CONVERSION = 'the conversion of the account\'s own revenue event (`re.user_id = ?` or `r.user_id`): a revenue event is written for its conversion in the same account (MysqlConversionRepository::recordLocked())';
@@ -188,6 +190,10 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | {$t[\'from\']} | AS refund_unverified FROM {{$t[\'from\']}} {$join} LEFT JOIN 202_conversion_logs l ON l.click_id =' =>
                 'SplitTestVersions supplies the rollup shape and binds its owner in clicks(); report breakdown joins are shared lookup tables',
         ],
+        '202-config/Click/FacebookPixelAssistantScript.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND cl.currency IN ( {$in} ) AND {LedgerReportSql::countedPredicate(\'cl\')}' =>
+                'the conversion is tied to the rollup click and its owner; the runtime parts, placeholders and the counted predicate, only narrow its ledger rows',
+        ],
         '202-config/Alerts/ClickIdsMissingDetector.php' => [
             'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
                 . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
@@ -227,6 +233,12 @@ final class AccountScopedJoinTest extends TestCase
                 . ' AS {$alias} {$where} {($groups === [] ? \'\' : \' GROUP BY \'.implode(\', \', $groups))}'
                 . ' ) AS {$resultAlias}'
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,
+        ],
+        '202-config/Spend/ClickRowCost.php' => [
+            'condition built at runtime | 202_dataengine | slde.user_id = {$c}.user_id AND slde.click_id = {$c}.click_id'
+                . ' AND slde.click_time = {$c}.click_time {$this->ledger?->join}' =>
+                'the report row is tied to the click\'s own account; the runtime parts are the click\'s alias and'
+                . ' LedgerCost::forReport()\'s join, which ties the variable sets to the account\'s own traffic sources',
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
             'subquery table built at runtime | self::TABLE | SELECT {$select} FROM {self::TABLE} AS de {$joins}'
@@ -324,7 +336,7 @@ final class AccountScopedJoinTest extends TestCase
             'table built at runtime | $cur->customers(\'cu\') | co LEFT JOIN {$cur->customers(\'cu\')} ON cu.company_id = co.company_id AND cu' => 'LtvCurrencies::customers() answers 202_customers, whole or as a subquery of the account\'s rows, and the ON goes on to cu.user_id = co.user_id; testRuntimeBuiltSqlIsTied() scans both forms',
         ],
         '202-config/Ltv/MysqlLtvRepository.php' => [
-            'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
+            'subquery with runtime text before its WHERE | 202_clicks | {$cost->join()}' => self::LTV_SPEND . self::CLICK_ROW_COST,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
             'subquery without a WHERE | 202_revenue_line_items | 202_revenue_line_items' => self::LTV_PRODUCT_SCOPE,
             'no user_id tie | 202_revenue_events | re.event_id = li.event_id {{$customerJoin}} {{$pcWhereClause}}' => self::EVENT_LINES,
@@ -510,10 +522,9 @@ final class AccountScopedJoinTest extends TestCase
                 . 'AND `2st`.click_time <= ? AND `2st`.{$column} IN ( {$marks} )' => self::DATA_SCOPE,
         ],
         'tracking202/Report/RotatorBreakdown.php' => [
-            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? '
-                . 'AND c.click_time <= ? AND {LatestVisit::isLatest(\'c\')} {UserPrefFilters::showFilter($show, \'c.\')}' =>
-                'the bound account and window precede the Show filter, which only appends AND conditions; '
-                . 'counted.user_id is tied to the rotator\'s owner; RotatorBreakdownIntegrationTest checks foreign IDs',
+            'subquery with runtime text before its WHERE | 202_clicks | $cost->join()' =>
+                'its WHERE begins `c.user_id = ?` and the window, and the Show filter only appends AND conditions'
+                . self::CLICK_ROW_COST . '; counted.user_id is tied to the rotator\'s owner; RotatorBreakdownIntegrationTest checks foreign IDs',
         ],
         'tracking202/ajax/click_history.php' => [
             'no user_id tie | 202_conversion_logs | cvl.click_id = `2c`.click_id' => self::SAME_CLICK_CONVERSIONS,

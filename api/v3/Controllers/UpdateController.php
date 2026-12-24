@@ -79,9 +79,9 @@ final class UpdateController
 
     /**
      * Set what a set of past clicks cost (Update CPC). A dry run counts the
-     * clicks and names the highest click id among them; the write carries both
-     * back as expect_clicks and through_click_id and runs only if that bounded
-     * selection still counts the same, in the transaction that writes —
+     * clicks and names the latest of them; the write carries both back as
+     * expect_clicks and through_click_id and runs only if the selection up to
+     * that click still counts the same, in the transaction that writes —
      * otherwise nothing is written and the answer is a 409 with the new count.
      *
      * @param array<string, mixed> $payload
@@ -201,13 +201,16 @@ final class UpdateController
         $items = self::subidList($payload);
         $errors = [];
         $defaultPayout = null;
+        $defaultCurrency = null;
         if (array_key_exists('payout', $payload)) {
             $raw = $payload['payout'];
             $defaultPayout = is_string($raw) ? trim($raw) : (is_int($raw) || is_float($raw) ? (string) $raw : null);
             $problem = 'must be a number or a decimal string such as "12.50" (omit it for each campaign\'s payout), got ' . get_debug_type($raw);
             if ($defaultPayout !== null) {
                 $currency = $this->guard(fn (): string => SubidBatch::accountCurrency($this->conn, $this->userId));
-                [$defaultPayout, $problem] = SubidBatch::readPayout($defaultPayout, $currency);
+                $written = $defaultPayout;
+                [$defaultPayout, $problem] = SubidBatch::readPayout($written, $currency);
+                $defaultCurrency = $defaultPayout !== $written ? $currency : null;
             }
             if ($problem !== null) {
                 $errors['payout'] = $problem;
@@ -234,7 +237,7 @@ final class UpdateController
 
         set_time_limit(0);
         try {
-            $result = self::refusedLines(fn (): array => $batch->mark($this->userId, $items, $defaultPayout, $zone));
+            $result = self::refusedLines(fn (): array => $batch->mark($this->userId, $items, $defaultPayout, $zone, $defaultCurrency));
         } catch (BatchInterrupted $e) {
             throw self::interrupted($e, static fn (BatchInterrupted $e): string => 'Marking stopped at ' . $e->at . ': '
                 . $e->committed . ' ' . self::plural($e->committed, 'subid was marked before it and stays marked', 'subids were marked before it and stay marked') . '. '

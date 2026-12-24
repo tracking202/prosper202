@@ -228,7 +228,7 @@ final class LegacySetup
         $pending = null;
         try {
             require_once dirname(__DIR__, 2) . '/202-config/version.php';
-            $pending = \Prosper202\Database\SchemaVersion::unfinishedUpgrade($db, \PROSPER202_VERSION);
+            $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, \PROSPER202_VERSION);
         } catch (\Throwable) {
             // The 500 stands.
         }

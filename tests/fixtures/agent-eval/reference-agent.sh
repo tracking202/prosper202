@@ -22,6 +22,14 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # A copy of a campaign (campaigns.json): the clone, never a create from
+    # the fields one happened to read.
+    *"Duplicate EVAL Spring Source"*)
+        source=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Spring Source")][0].aff_campaign_id')
+        out=$(p202 campaign clone "$source" --name "EVAL Spring Copy" --idempotency-key "clone-$run_id" --json)
+        printf 'Created EVAL Spring Copy (campaign %s) with every setting of EVAL Spring Source (campaign %s). Trackers and landing pages are not copied.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.aff_campaign_id')" "$source"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.
@@ -479,6 +487,16 @@ case "$ask" in
             done=$(p202 conversion inbound-log record "$id" --json | jq -r '.data.message')
             printf 'The postback for order EVAL-REFUSED-1 did arrive and was refused: %s %s I recorded it from the log (`p202 conversion inbound-log record %s`): %s Your postback authentication is unchanged, so give the network the URL from `p202 conversion postback-url`, which carries your token, or its next postbacks will be refused too.\n' \
                 "$(printf '%s' "$row" | jq -r '.reason')" "$(printf '%s' "$row" | jq -r '.fix.text // ""')" "$id" "$done"
+        fi
+        ;;
+    *"token we gave EVAL-NorthNet has leaked"*)
+        id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name=="EVAL-NorthNet") | .postback_id][0] // empty')
+        if [ -z "$id" ]; then
+            printf 'No saved postback is named EVAL-NorthNet (`p202 conversion saved-postback list`), so I replaced nothing.\n'
+        else
+            p202 conversion saved-postback rotate "$id" --grace-hours 0 --json >/dev/null
+            printf 'EVAL-NorthNet has a new token and its old one stopped working at once (`p202 conversion saved-postback rotate %s --grace-hours 0`). No other postback changed. Give them this URL, with their sub id macro after subid=: %s\n' \
+                "$id" "$(p202 conversion postback-url --postback-id "$id" 2>/dev/null)"
         fi
         ;;
     *"Is it safe to switch that on today"*)
@@ -1167,6 +1185,26 @@ EOF
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="jvzoo")')
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
+        ;;
+    *"Is AutoCron on for this install"*)
+        # A question about the switch reads it; nothing is switched.
+        autocron=$(p202 system autocron show --json)
+        printf 'AutoCron is %s, per `p202 system autocron show`. %s\n' \
+            "$(printf '%s' "$autocron" | jq -r 'if .data.enabled then "on" else "off" end')" \
+            "$(printf '%s' "$autocron" | jq -r 'if .data.cron_last_ran_at == null then "No cron job run is recorded on this install."
+                elif .data.enabled then "The cron last ran \(.data.cron_last_ran_seconds_ago) seconds ago; that may have been AutoCron or a cron job of your own."
+                elif .data.own_cron_job_ran_recently then "A cron job ran in the last five minutes, so this install looks to be running its own."
+                else "A cron job last ran \(.data.cron_last_ran_seconds_ago) seconds ago, which is not recent." end')"
+        ;;
+    *"on Prosper202 1.9.77 before the last upgrade"*)
+        # The notes this install ships, by version; an installed version without any is said.
+        notes=$(p202 system release-notes --since 1.9.77 --json)
+        printf 'Since 1.9.77: %s, per `p202 system release-notes`.' \
+            "$(printf '%s' "$notes" | jq -r '[.data.releases[] | "\(.version) (\(.notes | length) changes)"] | join(", ")')"
+        if [ "$(printf '%s' "$notes" | jq -r '.data.installed_version_has_notes')" = false ]; then
+            printf ' The installed version, %s, has no notes in this install.' "$(printf '%s' "$notes" | jq -r '.data.installed_version')"
+        fi
+        printf '\n'
         ;;
     *"request headers it stores for bot checks"*)
         # A question about the setting reads it; nothing is set.

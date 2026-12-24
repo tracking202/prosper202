@@ -42,7 +42,7 @@ var reportBudgetCmd = &cobra.Command{
 	Use:   "budget",
 	Short: "Budget curves: where each source's next dollar earns more",
 	Long: "Fits a curve per traffic source account (or --group-by campaign or ppc_network) to its own days: what a day's\n" +
-		"spend brings back in revenue (or conversions with --goal conversions, or when nothing has revenue or it is in more than one currency), each sale\n" +
+		"spend brings back in revenue (or conversions with --goal conversions, or when nothing has revenue or its amounts cannot be added, as USD and EUR), each sale\n" +
 		"counted on the day its click was bought, late ones included. It then moves today's total budget (the last 7\n" +
 		"days' average, or --budget) to where the next dollar brings most, at most --step (default 0.2, 20%) of a\n" +
 		"source's budget per step, and says how much more a day one step is likely to bring (gain, gain_low to\n" +

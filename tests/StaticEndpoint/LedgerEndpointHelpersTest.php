@@ -128,6 +128,9 @@ final class LedgerEndpointHelpersTest extends TestCase
     public function testReversalIsMarkedByStatusAndCarriesTheNetworksRef(): void
     {
         self::assertSame(['reversal' => true, 'reversal_ref' => 'R-9'], p202ExtractReversal(['status' => ' Reversed ', 'reversal_id' => 'R-9']));
+        self::assertTrue(p202ExtractReversal(['status' => 'RFND'])['reversal'], 'JVZoo\'s {transaction_type} on a refund');
+        self::assertFalse(p202ExtractReversal(['status' => 'SALE'])['reversal'], 'and on a sale');
+        self::assertFalse(p202ExtractReversal(['status' => '{transaction_type}'])['reversal'], 'a placeholder nobody filled');
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal(['status' => 'approved']));
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal([]));
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal(['status' => ['reversed']]));
@@ -219,12 +222,15 @@ final class LedgerEndpointHelpersTest extends TestCase
     // --- revenue upload amounts ---------------------------------------------
 
     /** @dataProvider uploadAmounts */
-    public function testUploadAmounts(string $cell, ?string $amount): void
+    public function testUploadAmounts(string $cell, ?string $amount, string $currency = 'USD', ?string $reason = null): void
     {
-        self::assertSame($amount, RevenueUploadImporter::parseAmount($cell));
+        self::assertSame(
+            [$amount, $amount === null ? $reason ?? 'the commission is not a number' : null],
+            RevenueUploadImporter::parseAmount($cell, $currency)
+        );
     }
 
-    /** @return iterable<string, array{string, string|null}> */
+    /** @return iterable<string, array{0: string, 1: string|null, 2?: string, 3?: string}> */
     public static function uploadAmounts(): iterable
     {
         yield 'plain' => ['12.5', '12.50000'];
@@ -257,5 +263,22 @@ final class LedgerEndpointHelpersTest extends TestCase
         yield 'text' => ['pending', null];
         yield 'two points' => ['1.2.3', null];
         yield 'exponent' => ['1e3', null];
+        yield 'negative, before the sign' => ['-$5.00', '-5.00000'];
+        yield 'negative, after the sign' => ['$-5.00', '-5.00000'];
+        yield 'negative twice' => ['-$-5.00', null];
+        // The account's currency is written with its own signs; another
+        // currency's is not the account's money, whatever the number.
+        yield 'the code after the number' => ['12.50 USD', '12.50000'];
+        yield 'euros on a euro account' => ["\u{20AC}1,234.56", '1234.56000', 'EUR'];
+        yield 'euros after the number' => ["12.50\u{00A0}\u{20AC}", '12.50000', 'EUR'];
+        yield 'plain on a euro account' => ['12.50', '12.50000', 'EUR'];
+        $notEuros = "the commission has characters beside the number that are not read as your account's currency (EUR)";
+        yield 'dollars on a euro account' => ['$12.50', null, 'EUR', $notEuros];
+        yield 'dollars with a thousands separator on a euro account' => ['$1,234.56', null, 'EUR', $notEuros];
+        yield 'pounds on a dollar account' => ["\u{00A3}12.50", null, 'USD', "the commission has characters beside the number that are not read as your account's currency (USD)"];
+        foreach (['in brackets' => '($12.50)', 'a share' => '5%', 'rupees' => 'Rs.12'] as $name => $cell) {
+            yield $name . ' on a dollar account' => [$cell, null, 'USD', "the commission has characters beside the number that are not read as your account's currency (USD)"];
+        }
+        yield 'dollars on an Australian account' => ['A$12.50', '12.50000', 'AUD'];
     }
 }

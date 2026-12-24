@@ -24,6 +24,9 @@ use Prosper202\Click\TrackingLinkVariables;
  *   PUT    /ppc-networks/{id}/variables/{variableId} any of the three
  *   DELETE /ppc-networks/{id}/variables/{variableId} (?dry_run=1 previews)
  *
+ * Reading, adding and changing ask for access_to_setup_section; removing asks
+ * for remove_traffic_source as well (the routes' middleware), as the dialog does.
+ *
  * The dialog's rules: the traffic source must be the caller's and not
  * removed (the same check the dialog's endpoint makes), a variable is only
  * ever read or changed within its own source, every field is required and
