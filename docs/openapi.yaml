@@ -5868,15 +5868,31 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      $ref: "#/components/schemas/ReportGroup"
                   totals:
-                    type: object
-                    additionalProperties: true
+                    $ref: "#/components/schemas/ReportMetrics"
                   by:
+                    type: array
+                    description: The dimensions, outermost first.
+                    items:
+                      type: string
+                  available_breakdowns:
                     type: array
                     items:
                       type: string
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, whose amounts the money adds as
+                      recorded; empty when all of it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "422":
@@ -10694,6 +10710,19 @@ paths:
                     type: integer
                     description: The rows skipped before this page.
                     example: 0
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, whose amounts the money adds as
+                      recorded; empty when all of it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   goals:
                     type: array
                     description: With `goals` only, the steps in funnel order.
@@ -10850,6 +10879,19 @@ paths:
                     type: integer
                     description: The most buckets one response carries (2000).
                     example: 2000
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, whose amounts the money adds as
+                      recorded; empty when all of it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -11161,34 +11203,28 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        hour_of_day:
-                          type: integer
-                        total_clicks:
-                          type: integer
-                        total_click_throughs:
-                          type: integer
-                        total_leads:
-                          type: integer
-                        total_income:
-                          type: number
-                        total_cost:
-                          type: number
-                        total_net:
-                          type: number
-                        epc:
-                          type: number
-                        avg_cpc:
-                          type: number
-                        conv_rate:
-                          type: number
-                        roi:
-                          type: number
-                        cpa:
-                          type: number
+                      allOf:
+                        - type: object
+                          properties:
+                            hour_of_day:
+                              type: integer
+                              description: The hour in the account's zone, 0 to 23; every hour has a row.
+                        - $ref: "#/components/schemas/ReportMetrics"
                   timezone:
                     type: string
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, whose amounts the money adds as
+                      recorded; empty when all of it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -19220,8 +19256,31 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      allOf:
+                      - type: object
+                        properties:
+                          day_of_week:
+                            type: integer
+                            description: The weekday in the account's zone, 0 (Monday) to 6 (Sunday); every day has a row.
+                          day_name:
+                            type: string
+                            example: Monday
+                      - $ref: '#/components/schemas/ReportMetrics'
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      Conversions recorded in another currency, whose amounts the money adds as
+                      recorded; empty when all of it is in `currency`.
+                    items:
+                      $ref: '#/components/schemas/OtherCurrencyRevenue'
+                  spend_ledger:
+                    $ref: '#/components/schemas/SpendLedgerNote'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -32844,16 +32903,22 @@ components:
       properties:
         total_clicks:
           type: integer
+          description: Clicks
         total_click_throughs:
           type: integer
+          description: Clicks that went on to the offer
         total_leads:
           type: integer
+          description: "Clicks that converted, each counted once however many sales it had"
         total_income:
           type: number
+          description: Revenue, net of reversals
         total_cost:
           type: number
+          description: "What the clicks cost: their CPCs, or the spend ledger's figures where the answer carries `spend_ledger`"
         total_net:
           type: number
+          description: "Profit, total_income less total_cost"
         epc:
           type: number
           description: >-
@@ -32872,6 +32937,34 @@ components:
         cpa:
           type: number
           description: Cost per acquisition, total_cost / total_leads (0 with no leads)
+
+    ReportGroup:
+      description: One group of `/reports/groups`, the groups inside it under `children`.
+      allOf:
+        - type: object
+          properties:
+            breakdown:
+              type: string
+              description: The dimension this level groups by.
+            id:
+              type: integer
+              nullable: true
+              description: Null for the clicks with no value of the dimension, listed last.
+            name:
+              type: string
+              nullable: true
+            rotator_id:
+              type: integer
+              nullable: true
+              description: "`rotator_rule` groups only: the rule's rotator."
+        - $ref: "#/components/schemas/ReportMetrics"
+        - type: object
+          properties:
+            children:
+              type: array
+              description: The next level's groups; absent at the innermost.
+              items:
+                $ref: "#/components/schemas/ReportGroup"
 
     # ── Rotators ───────────────────────────────────────────────────────
 
@@ -33123,7 +33216,9 @@ components:
 
     AttributionModelType:
       type: string
-      description: The engine's model enum; nothing else is accepted anywhere.
+      description: >-
+        How the model splits credit: last_touch, first_touch, linear, time_decay or position_based.
+        Nothing else is accepted anywhere.
       enum:
         - last_touch
         - first_touch
@@ -33264,8 +33359,10 @@ components:
         name:
           type: string
           nullable: true
+          description: "The dimension value's name; null when it has none"
         clicks:
           type: integer
+          description: The dimension value's own clicks in the range
         cost:
           type: string
           description: Sum of the dimension's own click costs in range.
@@ -33278,15 +33375,20 @@ components:
         roi:
           type: number
           nullable: true
+          description: "Percentage, (attributed_revenue - cost) / cost × 100; null without cost"
         assisted_conversions:
           type: integer
+          description: Conversions whose journey had a touch here before the converting click
         compare_attributed_conversions:
           type: string
+          description: "With compare_model_id only: the credit under that model"
         compare_attributed_revenue:
           type: string
+          description: "With compare_model_id only: the revenue under that model"
         compare_roi:
           type: number
           nullable: true
+          description: "With compare_model_id only: the ROI under that model"
 
     AttributionBreakdownResponse:
       type: object
@@ -33448,10 +33550,13 @@ components:
       properties:
         conversions:
           type: integer
+          description: Attributed conversions in the range
         one_touch:
           type: integer
+          description: Of them, those with a single click in their journey
         one_touch_share:
           type: number
+          description: one_touch / conversions, 0 to 1
         truncated:
           type: integer
           description: Journeys the 25-touch cap cut.
@@ -33460,8 +33565,10 @@ components:
           description: Converting clicks with no visitor key (one touch by construction).
         average_touches:
           type: number
+          description: Clicks per journey, on average
         length_distribution:
           type: array
+          description: How many conversions had each journey length.
           items:
             type: object
             properties:
@@ -33471,10 +33578,12 @@ components:
                 type: integer
         time_to_convert:
           type: object
+          description: "Conversions by the time from the first click to the sale: under_1h, 1h_to_1d, 1d_to_7d, 7d_to_30d and over_30d."
           additionalProperties:
             type: integer
         one_touch_by_browser:
           type: array
+          description: The one-touch share of each browser.
           items:
             type: object
             properties:
@@ -33521,6 +33630,7 @@ components:
           type: integer
         click_id:
           type: integer
+          description: The converting click
         amount:
           type: string
           description: |
@@ -33536,6 +33646,7 @@ components:
           description: false when the conversion counts for nothing - not payable, superseded, deleted, itself a reversal, or reversed in full.
         conv_time:
           type: integer
+          description: Unix seconds
         journey:
           type: object
           nullable: true
@@ -33553,34 +33664,41 @@ components:
               type: boolean
         touches:
           type: array
+          description: The clicks in the journey, oldest first, the converting click last.
           items:
             type: object
             properties:
               position:
                 type: integer
+                description: The touch's place in the journey, from 0.
               click_id:
                 type: integer
               click_time:
                 type: integer
+                description: Unix seconds.
               campaign_id:
                 type: integer
                 nullable: true
+                description: The click's campaign.
               campaign_name:
                 type: string
                 nullable: true
               ppc_account_id:
                 type: integer
                 nullable: true
+                description: The click's traffic source account.
               ppc_account_name:
                 type: string
                 nullable: true
               signals:
                 type: array
+                description: "The identity signals the click carried: vid (the tracking domain's cookie), lpid (the landing page's visitor id) and cust (a customer id your server signed)."
                 items:
                   type: string
                   enum: [vid, lpid, cust]
         credits:
           type: array
+          description: Each model's split of the conversion over the touches.
           items:
             type: object
             properties:
@@ -33601,11 +33719,14 @@ components:
                       type: integer
                     credit:
                       type: string
+                      description: The touch's share of the conversion, 0 to 1 (8 decimal places).
                     revenue:
                       type: string
+                      description: The touch's share of `amount`.
         pending:
           type: object
           nullable: true
+          description: Why the conversion is waiting for the attribution worker; null when it is not.
           properties:
             reason:
               type: string

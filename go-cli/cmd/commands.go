@@ -40,6 +40,13 @@ type commandInfo struct {
 	// Tasks are the command lines this command runs for a task, with the
 	// web UI pages that do the same and the words people use for it.
 	Tasks []taskInfo `json:"tasks,omitempty"`
+	// What the command prints, for the commands outputFieldsGen has: the
+	// fields to choose --fields and filters from, where they are, and the
+	// answer's other keys.
+	OutputFields   []outputField `json:"output_fields,omitempty"`
+	OutputRows     string        `json:"output_rows,omitempty"`
+	OutputEnvelope []string      `json:"output_envelope,omitempty"`
+	OutputNote     string        `json:"output_note,omitempty"`
 }
 
 type flagInfo struct {
@@ -99,6 +106,13 @@ func describeCommand(c *cobra.Command) commandInfo {
 		Flags:    []flagInfo{},
 		Tasks:    tasksFor(c.CommandPath()),
 	}
+	if long, ok := longWithoutOutput[c]; ok {
+		info.Long = strings.TrimSpace(long)
+	}
+	if out, ok := outputFieldsGen[info.Path]; ok {
+		info.OutputFields, info.OutputRows = out.Fields, out.Rows
+		info.OutputEnvelope, info.OutputNote = out.Beside, out.Note
+	}
 	persistent := c.PersistentFlags()
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if keepFlag(f) {
@@ -147,6 +161,9 @@ var commandsCmd = &cobra.Command{
 	Long: "Dumps the command tree: for each command its path, aliases, description, examples\n" +
 		"and flags (name, shorthand, type, default, usage, allowed values, required). Global\n" +
 		"flags are listed once under global_flags. Name a command to list only its subtree.\n\n" +
+		"--json also lists what the report, attribution and LTV commands print: output_fields (each\n" +
+		"field's name, type and meaning, for --fields and filters), output_rows (where the fields\n" +
+		"are: data[] or data) and output_envelope (the keys beside them).\n\n" +
 		"--brief is the catalog an agent reads to choose a command: every command on one\n" +
 		"line (its path, summary and the web UI page it does, with that page's command line),\n" +
 		"and the pages no command does; about 6,000 tokens. It prints as text even where an\n" +

@@ -786,4 +786,5 @@ func init() {
 	userCmd.AddCommand(userListCmd, userGetCmd, userCreateCmd, userUpdateCmd, userDeleteCmd)
 	userCmd.AddCommand(userRoleCmd, userAPIKeyCmd, userPrefsCmd, userIdentityKeyCmd)
 	rootCmd.AddCommand(userCmd)
+	addOutputHelp(userAPIKeyCreateCmd)
 }

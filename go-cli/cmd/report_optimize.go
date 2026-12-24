@@ -1244,6 +1244,7 @@ func init() {
 		c.Flags().Float64("payout", 0, "Revenue per conversion, e.g. your average order value: each row's break-even CPC is this × its conversions per click, and its profit at this payout (payout_net; total_net stays the breakdown's) and first-touch ROI value each sale at this. Unlike --aff-campaign-id it doesn't filter the report, so the attribution check still runs")
 		reportCmd.AddCommand(c)
 	}
+	addOutputHelp(losers, winners)
 	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (default: the first active First touch model)")
 	losers.Flags().Bool("no-attribution-check", false, "List classic last-click losers only, without the first-touch starter check")
 	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")
