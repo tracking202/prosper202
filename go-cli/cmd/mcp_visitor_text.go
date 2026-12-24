@@ -91,6 +91,8 @@ var accountFields = strings.Fields(`aff_campaign_name campaign_name ppc_account_
 // the row's dimension is one of visitorDimensions, and the account's when it
 // is not. The rest have "name".
 var visitorRowFields = map[string][]string{
+	"report_breakdown":  {"name", "id"}, // text for a goal, a match method, a transaction or a custom variable
+	"report_groups":     {"name", "id"},
 	"report_waste":      {"name", "text", "phrase", "examples"},
 	"report_geo":        {"name", "location", "google_ads", "microsoft_ads", "exclusions", "budget_moves"},
 	"autopilot_suggest": {"segment", "reason"},
