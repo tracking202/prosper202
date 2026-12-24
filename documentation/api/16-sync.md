@@ -50,7 +50,11 @@ Pass an `Idempotency-Key` header to prevent duplicate job creation on
 retries. The key covers the whole request: retry it with the same source,
 target, entity and options and the recorded response replays
 (`idempotent_replay: true`). Reusing the key for a different sync is refused
-with `422` rather than queueing a second job — mint a new key instead.
+with `422` rather than queueing a second job — mint a new key instead. A retry
+sent while the first request is still running is a `409`
+(`idempotency_in_flight`): send it again for the job. If the first request died
+without answering, retries are a `409` (`idempotency_indeterminate`): look for
+the job in `GET /sync/jobs`, and use a new key if it is not there.
 
 ```bash
 curl -X POST https://your-domain.com/api/v3/sync/jobs \

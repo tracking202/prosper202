@@ -8,6 +8,7 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Report\AccountZone;
 use Prosper202\Report\LocalTime;
+use Prosper202\Spend\ClickRowCost;
 
 /**
  * The multi-touch reads (plan §6.3 "Reports"): grouped credits joined to
@@ -27,6 +28,12 @@ use Prosper202\Report\LocalTime;
  * - assisted conversions: conversions in range whose journey has a touch in
  *   the dimension that is not the converting click. Journey-wide, so the
  *   same under every model.
+ *
+ * A click's cost is the reports' (ClickRowCost): its CPC, or its share of
+ * what the platform billed for its ad that hour where the spend ledger has
+ * it. The rollup keeps the CPCs only, since a bill arrives and settles after
+ * the hour is summed, so a range the ledger has a part in has its clicks and
+ * cost computed in full beside the rollup's credits and assists.
  *
  * A click is read at its latest visit (LatestVisit::isLatest()): a
  * redirector re-click gives it another 202_clicks row, and the click counts
@@ -149,6 +156,9 @@ final class AttributionReports
     /** How many hours the last breakdown or journey metrics read from the rollup (0: computed in full). */
     private int $servedHours = 0;
 
+    /** How the last breakdown costed its clicks. */
+    private ?ClickRowCost $cost = null;
+
     /**
      * @param bool $useRollup false computes every breakdown in full: the
      *                        reference the rollup is tested against
@@ -161,6 +171,18 @@ final class AttributionReports
     public function lastServedHours(): int
     {
         return $this->servedHours;
+    }
+
+    /**
+     * What the last breakdown's reader is told beside its cost when the
+     * spend ledger has a part in its range (LedgerCost::meta()); null when
+     * it has none and every cost is the CPC.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function spendLedger(string $timezone): ?array
+    {
+        return $this->cost?->meta($timezone);
     }
 
     /** @return list<string> */
@@ -236,14 +258,18 @@ final class AttributionReports
         $zone = $groupBy === 'day' ? ($timezone ?? AccountZone::read($this->conn, $userId)) : null;
 
         $this->servedHours = 0;
-        $parts = $this->useRollup && !$byClick ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone) : null;
+        $clickCost = $this->cost = ClickRowCost::forWindow($this->conn, $userId, $from, $to);
+        $parts = $this->useRollup && !$byClick
+            ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone, !$clickCost->readsLedger())
+            : null;
         if ($parts !== null) {
             ['primary' => $primary, 'compare' => $compare, 'cost' => $cost, 'assists' => $assists,
                 'totals' => $totals, 'compareTotals' => $compareTotals] = $parts;
+            $cost ??= $this->costBy($userId, $groupBy, $from, $to, $zone, $clickCost);
         } else {
             $primary = $this->creditsBy($userId, $modelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone);
             $compare = $compareModelId !== null ? $this->creditsBy($userId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone) : null;
-            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone);
+            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone, $clickCost);
             $assists = $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone);
             $totals = $this->totals($userId, $modelId, $defaultModelId, $from, $to, $byClick);
             $compareTotals = $compareModelId !== null ? $this->totals($userId, $compareModelId, $defaultModelId, $from, $to, $byClick) : null;
@@ -374,18 +400,18 @@ final class AttributionReports
     }
 
     /** @return array<string, array{name: string|null, clicks: int, cost: string}> */
-    private function costBy(int $userId, string $groupBy, int $from, int $to, ?string $timezone): array
+    private function costBy(int $userId, string $groupBy, int $from, int $to, ?string $timezone, ClickRowCost $cost): array
     {
         [$key, $name, $joins] = self::dimensionSql($groupBy, 'c.click_time', $timezone);
         $stmt = $this->conn->prepareRead(
-            "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, COUNT(*) AS clicks, SUM(c.click_cpc) AS cost
-             FROM 202_clicks c
+            "SELECT COALESCE($key, 0) AS k, " . self::nameColumn($key, $name) . " AS n, COUNT(*) AS clicks, CAST(SUM(" . $cost->costSql() . ") AS DECIMAL(30,5)) AS cost
+             FROM 202_clicks c" . $cost->join() . "
              $joins
              WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ? AND c.click_bot = 0
                AND " . LatestVisit::isLatest('c') . "
              GROUP BY k"
         );
-        $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
+        $this->conn->bind($stmt, $cost->types() . 'iii', [...$cost->binds(), $userId, $from, $to]);
 
         $out = [];
         foreach ($this->conn->fetchAll($stmt) as $r) {
@@ -983,14 +1009,15 @@ final class AttributionReports
      * plan's guard; a guard that fails means the rollup moved between the
      * plan and the read, and the whole breakdown is planned again.
      *
+     * @param bool $withCost false leaves the cost out (null): the spend ledger has a part in it
      * @return array{primary: array<string, array{name: string|null, conversions: string, revenue: string}>,
      *               compare: array<string, array{name: string|null, conversions: string, revenue: string}>|null,
-     *               cost: array<string, array{name: string|null, clicks: int, cost: string}>,
+     *               cost: array<string, array{name: string|null, clicks: int, cost: string}>|null,
      *               assists: array<string, array{name: string|null, assists: int}>,
      *               totals: array{conversions: int, attributed_conversions: string, attributed_revenue: string},
      *               compareTotals: array{conversions: int, attributed_conversions: string, attributed_revenue: string}|null}|null
      */
-    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone): ?array
+    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone, bool $withCost): ?array
     {
         for ($attempt = 0; $attempt < self::ROLLUP_ATTEMPTS; $attempt++) {
             $models = [AttributionRollup::EFFECTIVE];
@@ -1005,11 +1032,11 @@ final class AttributionReports
             }
             $primary = $this->rolledCredits($plan, $modelId);
             $compare = $compareModelId !== null ? $this->rolledCredits($plan, $compareModelId) : null;
-            $cost = $this->rolledCost($plan);
+            $cost = $withCost ? $this->rolledCost($plan) : null;
             $assists = $this->rolledAssists($plan);
             $totals = $this->rolledTotals($plan, $modelId);
             $compareTotals = $compareModelId !== null ? $this->rolledTotals($plan, $compareModelId) : null;
-            if ($primary === null || $cost === null || $assists === null || $totals === null
+            if ($primary === null || ($withCost && $cost === null) || $assists === null || $totals === null
                 || ($compareModelId !== null && ($compare === null || $compareTotals === null))) {
                 continue;
             }

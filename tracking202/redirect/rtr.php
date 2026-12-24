@@ -231,6 +231,8 @@ if ($default == true) {
 			// another account reads as none. The click names the page, as
 			// one a rule sends there does.
 			$rotator_row['landing_page_id'] = $rotator_row['default_landing_page_id'] ?? 0;
+		} elseif (($rotator_row['auto_monetizer'] ?? null) != null) {
+			$rotator_row['type'] = 'monetizer';
 		} else {
 			// No default this account can send the visitor to (none set, or
 			// a campaign or page of another account): no click, as for a
@@ -406,9 +408,12 @@ $clickRepo = new \Prosper202\Click\MysqlClickRepository(\Prosper202\Repository\L
 // A re-click (?lpr=) rewrites the visitor's last click rather than recording
 // a new one: that click by the address the click path stored
 // (p202StoredVisitorIp), within the last 30 days as the pixels' fallback
-// looks. With none, the visit is a new click.
+// looks. With none, the visit is a new click, as a visitor's who refuses is.
 $reClick = null;
-if (ClickRequest::string($_GET, 'lpr') !== '') {
+if (
+	ClickRequest::string($_GET, 'lpr') !== ''
+	&& !\Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)
+) {
 	$reClick = \Prosper202\Click\LastClickFromAddress::find(
 		\Prosper202\Repository\LookupRepositoryFactory::connection($db),
 		p202StoredVisitorIp(),
@@ -562,8 +567,8 @@ if ($rule['aff_campaign_id'] != null) {
 		$redirect_site_url = $rule['landing_page_url'];
 		$t202ctx_lp_destination = true;
 		$rtrToOwnLandingPage = true;
-	} else if ($rule['type'] == 'auto_monetizer') {
-		$redirect_site_url = "http://prosper202.com";
+	} else if ($rule['type'] == 'monetizer') {
+		$redirect_site_url = $rule['monetizer_url'];
 	} else if ($rule['default_url'] != null) {
 		$redirect_site_url = $rule['default_url'];
 	} else if ($rule['default_lp'] != null) {
@@ -631,11 +636,17 @@ try {
     record_mysql_error($db, 'recording rotator click ' . $mysql['click_id'], $rtrWriteError->getMessage());
 }
 
-	if ($rule['aff_campaign_id'] != null) {
-		//set the cookie
-		setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
+	// A click taken by the address and refused since is another visitor's answer:
+	// this one is set no cookie of it and keeps their own.
+	if ($reClick === null || !p202VisitorRefused($mysql['click_id'], $_GET)) {
+		if ($rule['aff_campaign_id'] != null) {
+			//set the cookie
+			setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
+		} else {
+			p202ForgetClickCookiesIfRefused(0, 0, $_GET);
+		}
+		$rtrIdentity->sendCookie($_SERVER);
 	}
-	$rtrIdentity->sendCookie($_SERVER);
 
 	//set dirty hour
 	$de = new DataEngine();

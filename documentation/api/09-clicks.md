@@ -85,7 +85,10 @@ A visitor who comes back through a redirector link with `?lpr=`
 (`rtr.php?lpr=`) re-clicks their last click instead of making a new one: the
 click keeps its id and gets another row, at the time of the new visit.
 `GET /clicks` lists every visit's row; `GET /clicks/{id}` answers the latest,
-the visit its route, redirect and cloaked link are.
+the visit its route, redirect and cloaked link are. The last click is found by
+the visitor's address: a visitor who refuses, or one at an address a click was
+[refused](../features/visitor-identity.md#consent) from in the last 30 days, gets
+a new click.
 
 | On each visit's row | |
 | ------------------- | - |

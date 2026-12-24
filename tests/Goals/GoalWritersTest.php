@@ -67,6 +67,12 @@ final class GoalWritersTest extends TestCase
         // The third is the fast_goals filter's EXISTS (FAST_OUTCOME_EXISTS),
         // a constant spliced into the WHERE of the others.
         'api/v3/Apps/Android/InstallReport.php' => 3,
+        // Whether an event ever reached a goal, retired outcomes included: one
+        // that did was never left to the plain conversion a retry would write.
+        '202-config/Goals/WebEvents.php' => 1,
+        // How the goal valued one conversion, by its id, to read a refund's
+        // amount as the sale's was; the newest outcome that names the row.
+        '202-config/Conversion/MysqlConversionRepository.php' => 1,
         // Which app a queued postback belongs to: the outcome a conversion
         // is, retired or not — a correction announces a replaced outcome,
         // so the live filter would lose exactly the rows it lists. Nothing
