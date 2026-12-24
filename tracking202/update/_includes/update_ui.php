@@ -114,9 +114,9 @@ function p202_update_cpc_parse(array $in): array
  * @param array<string, mixed> $values
  * @return array{joins: string, where: string, types: string, params: list<int>}
  */
-function p202_update_cpc_scope(array $values, int $userId, ?int $throughClickId = null): array
+function p202_update_cpc_scope(array $values, int $userId, ?int $through = null): array
 {
-    return \Prosper202\Update\CpcUpdate::scope($values, $userId, $throughClickId);
+    return \Prosper202\Update\CpcUpdate::scope($values, $userId, $through);
 }
 
 /**
