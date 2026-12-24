@@ -38,6 +38,7 @@ final class ClickTables
             self::ipRetention(),
             self::clickOpenAiRefs(),
             self::clickRequestFlags(),
+            self::clickAgents(),
             self::consentRecords(),
             self::consentNotices(),
             self::reClickBackfill(),
@@ -449,6 +450,26 @@ final class ClickTables
                 `recorded_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`),
                 KEY `recorded_at` (`recorded_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The AI agent a click came from (Prosper202\Click\ClickAgent), for a
+     * click from 1.9.82 on: agent_id is AgentCatalog's, proof 1 when only the
+     * request says so and 2 when it came from an address the agent's operator
+     * publishes. One row per such click and none for any other, written by
+     * MysqlClickRepository and deleted with the click (ClickRetention).
+     */
+    public static function clickAgents(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_AGENTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_AGENTS . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `agent_id` tinyint(3) unsigned NOT NULL,
+                `proof` tinyint(3) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

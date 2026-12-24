@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace P202Cli\Commands;
 
+use P202Cli\OptionName;
+use P202Cli\ServerLists;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputOption;
@@ -24,7 +26,6 @@ class UserPreferencesUpdateCommand extends BaseCommand
             ->addArgument('user_id', InputArgument::REQUIRED, 'User ID')
             ->addOption('user-tracking-domain', null, InputOption::VALUE_REQUIRED, 'Tracking domain')
             ->addOption('user-account-currency', null, InputOption::VALUE_REQUIRED, 'Currency (3-letter code)')
-            ->addOption('user-slack-incoming-webhook', null, InputOption::VALUE_REQUIRED, 'Slack webhook URL')
             ->addOption(
                 'user-daily-email',
                 null,
@@ -32,7 +33,6 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 'No effect since 1.9.79: the hosted daily email report was switched off.'
                 . ' Still accepted: an hour 00-23 (e.g. 07), or ""'
             )
-            ->addOption('ipqs-api-key', null, InputOption::VALUE_REQUIRED, 'IPQS fraud detection API key')
             ->addOption(
                 'user-pref-privacy',
                 null,
@@ -157,11 +157,14 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 'Postback parameters your networks send an ad click id back in, comma-separated (aff_sub3):'
                 . ' read when a postback\'s SubID is empty. "" for none'
             );
+        foreach (ServerLists::integrationSecrets() as $name => $help) {
+            $this->addOption(OptionName::of($name), null, InputOption::VALUE_REQUIRED, $help);
+        }
     }
 
     protected function handle(InputInterface $input, OutputInterface $output): int
     {
-        $body = $this->collectOptions($input, ['user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email', 'ipqs_api_key', 'user_pref_same_ip_fallback', 'user_pref_fast_postbacks', 'user_pref_click_id_params',
+        $body = $this->collectOptions($input, [...array_keys(ServerLists::integrationSecrets()), 'user_tracking_domain', 'user_account_currency', 'user_daily_email', 'user_pref_same_ip_fallback', 'user_pref_fast_postbacks', 'user_pref_click_id_params',
             'user_pref_privacy', 'user_pref_privacy_masking', 'user_pref_privacy_cookies', 'user_pref_privacy_consent',
             'user_pref_consent_banner', 'user_pref_consent_tools', 'user_pref_consent_signals', 'user_pref_visitor_cookie_days', 'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days', 'user_retention_identity_days', 'user_retention_deliveries_days',
             'user_consent_title', 'user_consent_text',

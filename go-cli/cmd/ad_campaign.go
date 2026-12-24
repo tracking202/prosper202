@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -40,8 +41,12 @@ func adCampaignFailure(err error, connectionID, notFound string) error {
 // landed when the answer was lost (503) or did not show it (502): read the
 // object before sending it again. OpenAI refusing it (409) is its decision,
 // which sending it again does not change.
-func adCampaignWriteFailure(err error, connectionID, objectID string) error {
-	get := "`p202 ad-campaign get " + connectionID + " " + objectID + "` shows what stands at OpenAI now"
+func adCampaignWriteFailure(err error, connectionID, level, objectID string) error {
+	get := "`p202 ad-campaign get " + connectionID + " " + objectID
+	if level != "campaigns" {
+		get += " --level " + level
+	}
+	get += "` shows what stands at OpenAI now"
 	return withStatusHint(adCampaignFailure(err, connectionID, adCampaignListHint),
 		statusHint{http.StatusServiceUnavailable, "", "It may have been applied: " + get + "; send it again only if it was not."},
 		statusHint{http.StatusBadGateway, "", "Not confirmed, and it may have been applied: " + get + " before sending it again."},
@@ -91,7 +96,7 @@ func adCampaignWrite(cmd *cobra.Command, name, path string, body map[string]inte
 	data, err := c.PostUpdate(path, params, body)
 	if err != nil {
 		parts := strings.Split(path, "/")
-		return adCampaignWriteFailure(err, parts[1], parts[3])
+		return adCampaignWriteFailure(err, parts[1], parts[2], parts[3])
 	}
 	return render(data)
 }
@@ -135,8 +140,27 @@ var adCampaignListCmd = &cobra.Command{
 		if err != nil {
 			return adCampaignFailure(err, args[0], adCampaignListHint)
 		}
-		return render(data)
+		if err := render(data); err != nil {
+			return err
+		}
+		noteForPeople(cmd, adCampaignMoreNote(data))
+		return nil
 	},
+}
+
+// adCampaignMoreNote says that rows remain after a page and names the --after
+// that reads them; "" for the last page.
+func adCampaignMoreNote(data []byte) string {
+	var answer struct {
+		Meta struct {
+			HasMore bool   `json:"has_more"`
+			After   string `json:"after"`
+		} `json:"meta"`
+	}
+	if json.Unmarshal(data, &answer) != nil || !answer.Meta.HasMore || answer.Meta.After == "" {
+		return ""
+	}
+	return "Note: more rows remain; add `--after " + answer.Meta.After + "` for the next page."
 }
 
 var adCampaignGetCmd = &cobra.Command{

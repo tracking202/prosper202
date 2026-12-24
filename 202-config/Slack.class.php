@@ -193,16 +193,6 @@ class Slack {
       'user_added_app_api_key' => '#[user] created a Prosper202 App API Key',
       'user_removed_app_api_key' => '#[user] removed a Prosper202 App API Key',
 
-      //3rd Party Integrations
-      'cb_key_updated' => '#[user] entered a new ClickBank Secret Key',
-      'cb_key_verified' => 'Your ClickBank Notification URL has been verified',
-      'user_slack_incoming_webhook_updated' => '#[user] entered a new Slack Incoming Webhook URL',
-      'zaxaa_api_signature_updated' => '#[user] entered a new Zaxaa API Signature',
-	  'jvzoo_secret_key_updated' => '#[user] entered a new JVZoo Secret Key',
-	  'ipqs_api_key_updated' => '#[user] entered a new IPQualityScore API Key',
-	  'paykickstart_ipn_keys_updated' => '#[user] changed the PayKickstart IPN secret keys',
-	  'shopify_webhook_secret_updated' => '#[user] entered a new Shopify webhook secret',
-
       //User Management
       'user_management_user' => '#[user] [type] a Prosper202 ClickServer User: #[username] ([role])',
 
@@ -225,11 +215,11 @@ class Slack {
 
     ];
 
-	if (!isset($messages[$placeholder])) {
+	// An integration's notices are worded in its manifest.
+	$message = $messages[$placeholder] ?? \Prosper202\Integrations\Registry::slackNotice((string) $placeholder);
+	if ($message === null) {
 		return '';
 	}
-
-	$message = $messages[$placeholder];
 
 	foreach ($vars as $key => $value) {
 		$message = str_replace('[' . $key . ']', (string)($value ?? ''), $message);

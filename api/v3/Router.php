@@ -64,6 +64,7 @@ final class Router
 
         $this->routes[] = [
             'method'     => strtoupper($method),
+            'pattern'    => $full,
             'regex'      => '#^' . $regex . '$#',
             'paramNames' => $paramNames,
             'pattern'    => $full,

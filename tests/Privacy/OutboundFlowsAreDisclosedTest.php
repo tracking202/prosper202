@@ -77,6 +77,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/FraudDetectionIPQS.class.php' => ['ipqs'],
         '202-config/GeoIp/GuardedCurlTransport.php' => ['geoip'],
         '202-config/GeoIp/MaxMindDownload.php' => ['geoip'],
+        '202-config/HostSurvey/HostSurveyClient.php' => ['host_survey'],
         '202-config/Http/DnsLookup.php' => ['name_lookups'],
         '202-config/License/ClickServerKeyValidator.php' => ['licence'],
         '202-config/License/Entitlement/CurlLicencePortal.php' => ['signed_licence'],

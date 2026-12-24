@@ -33,11 +33,14 @@ var reportWindowFlags = []string{"period", "time_from", "time_to"}
 var reportFilterFlags = []string{
 	"aff_campaign_id", "aff_network_id", "ppc_account_id", "ppc_network_id", "landing_page_id", "country_id",
 	"text_ad_id", "region_id", "isp_id", "browser_id", "platform_id", "device_type",
-	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id",
+	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id", "agent_id", "agent_kind",
 }
 
 // reportShowValues are the Analyze pages' "show" menu (ReportFilter::SHOW).
 var reportShowValues = []string{"all", "real", "filtered", "filtered_bot", "leads"}
+
+// agentKinds are ReportFilter::AGENT_KINDS.
+var agentKinds = []string{"person", "crawler", "unknown"}
 
 // promotionMethods are ReportFilter::METHODS_OF_PROMOTION.
 var promotionMethods = []string{"directlink", "landingpage"}
@@ -68,7 +71,7 @@ func addReportFilterFlags(cmd *cobra.Command) {
 	cmd.Flags().String("aff_campaign_id", "", "Filter by INTERNAL campaign id (from `p202 campaign list`), not the public id in tracking URLs")
 	cmd.Flags().String("ppc_account_id", "", withIDSource("ppc_account_id", "Filter by traffic source account ID"))
 	cmd.Flags().String("aff_network_id", "", withIDSource("aff_network_id", "Filter by category ID"))
-	cmd.Flags().String("ppc_network_id", "", "Filter by traffic source ID (from `p202 ppc-network list`), or none for the clicks with no traffic source")
+	cmd.Flags().String("ppc_network_id", "", "Filter by traffic source ID (from `p202 ppc-network list`), or none (no traffic source)")
 	cmd.Flags().String("landing_page_id", "", withIDSource("landing_page_id", "Filter by landing page ID"))
 	cmd.Flags().String("country_id", "", "Filter by country ID (the id of a `--breakdown country` row)")
 	cmd.Flags().String("text_ad_id", "", withIDSource("text_ad_id", "Filter by text ad ID"))
@@ -84,7 +87,10 @@ func addReportFilterFlags(cmd *cobra.Command) {
 	cmd.Flags().String("keyword", "", "Only clicks whose keyword contains this text (case-insensitive)")
 	cmd.Flags().String("ip", "", "Only clicks from this one IP address, IPv4 or IPv6")
 	cmd.Flags().String("referer", "", "Only clicks whose referring URL contains this text (case-insensitive)")
-	cmd.Flags().String("publisher_id", "", "Only clicks credited to this publisher (a `--breakdown publisher` row's id), or none for clicks on no publisher link")
+	cmd.Flags().String("publisher_id", "", "Only clicks credited to this publisher (a `--breakdown publisher` row's id), or none")
+	cmd.Flags().String("agent_id", "", "Only clicks from this AI agent (a `--breakdown agent` row's id), or none")
+	cmd.Flags().String("agent_kind", "", "Only clicks from AI agents of this kind (person: acting for a person): {values}")
+	enumFlag(cmd, "agent_kind", newEnum(agentKinds, enumList()))
 }
 
 var reportSummaryCmd = &cobra.Command{
@@ -469,7 +475,7 @@ func init() {
 	enumFlag(reportSummaryCmd, "compare", newEnum(summaryCompare, enumFoldCase()))
 
 	addReportFilters(reportBreakdownCmd)
-	reportBreakdownCmd.Flags().StringP("breakdown", "b", "", "Dimension (rows are one per stored value; clicks without one, e.g. no referer, are in `report summary` only)")
+	reportBreakdownCmd.Flags().StringP("breakdown", "b", "", "Dimension (rows are one per stored value; clicks without one, e.g. no referer, are in `report summary` only; var:<parameter> is a traffic source's custom variable)")
 	enumFlag(reportBreakdownCmd, "breakdown", dimensionEnum(breakdownDimensions))
 	reportBreakdownCmd.Flags().String("group-by", "", "Alias for --breakdown, as `analytics` names it")
 	enumFlag(reportBreakdownCmd, "group-by", dimensionEnum(breakdownDimensions))

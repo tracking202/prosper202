@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -139,6 +140,8 @@ type searchGroup struct {
 	// section is a page's UI section ("Setup" of "Setup › Landing Pages"),
 	// which a query may name with the page.
 	section []string
+	// grouped marks a phrase that asks for a grouping ("clicks by campaign").
+	grouped bool
 }
 
 type flagValue struct{ flag, value string }
@@ -316,7 +319,7 @@ func taskFieldsOf(d *rankDoc, tasks []taskInfo, withSections bool) {
 		for _, ph := range t.Phrases {
 			toks := meaningfulTokens(ph)
 			d.add(sfPhrase, toks, fixedLabel(fmt.Sprintf("task %q", ph), true))
-			grps = append(grps, searchGroup{run: t.Run, tokens: toks})
+			grps = append(grps, searchGroup{run: t.Run, tokens: toks, grouped: asksForAGrouping(ph)})
 		}
 		d.groups = append(d.groups, grps...)
 	}
@@ -1076,8 +1079,23 @@ func matchedReasons(c *rankCorpus, d *rankDoc, terms []string) []string {
 // of the document's pages or phrases (a page with or without its UI
 // section): the query names that task, nothing more and nothing less.
 func namesAGroupExactly(d *rankDoc, terms map[string]bool) bool {
+	return len(groupsNamedExactly(d, terms)) > 0
+}
+
+// namesOnlyGroupings is whether every page or phrase the query names exactly
+// is one that asks for a grouping, in another order: "a campaign and its
+// clicks" has the words of "clicks by campaign" and not its ask. A query that
+// has the command's own words too ("chatgpt ads campaign spend") names it.
+func namesOnlyGroupings(d *rankDoc, terms []string) bool {
+	set := termSetOf(terms)
+	named := groupsNamedExactly(d, set)
+	return len(named) > 0 && !slices.ContainsFunc(named, func(g searchGroup) bool { return !g.grouped || slices.Equal(g.tokens, terms) }) &&
+		slices.ContainsFunc(meaningfulTokens(d.key), func(t string) bool { return !set[t] })
+}
+
+func groupsNamedExactly(d *rankDoc, terms map[string]bool) []searchGroup {
 	if d == nil {
-		return false
+		return nil
 	}
 	same := func(words []string) bool {
 		set := map[string]bool{}
@@ -1094,10 +1112,11 @@ func namesAGroupExactly(d *rankDoc, terms map[string]bool) bool {
 		}
 		return true
 	}
+	var named []searchGroup
 	for _, g := range d.groups {
 		if same(g.tokens) || (len(g.section) > 0 && same(append(append([]string{}, g.tokens...), g.section...))) {
-			return true
+			named = append(named, g)
 		}
 	}
-	return false
+	return named
 }

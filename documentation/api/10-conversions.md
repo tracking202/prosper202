@@ -49,7 +49,7 @@ uploading a revenue report — the UI's Update section — are in the
 | `time_from` | string | — | Start, inclusive: unix seconds, a date (`2026-10-01`, from its first second in the account's timezone) or a time with its offset (`2026-10-01T09:30:00Z`) |
 | `time_to` | string | — | End, inclusive: the same forms; a date runs through its last second |
 | `click_id` | integer | — | Only this click's conversions |
-| `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `app_install`, `goal`, `legacy_baseline`) |
+| `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline`) |
 | `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
 | `goal` | integer | — | Only this goal's outcomes, under every version of it |
 
@@ -203,8 +203,8 @@ drops a copy of it held for its currency, so it is never recorded later.
 ## Inbound log
 
 `GET /conversions/inbound-log` lists the requests the postback (`pb`,
-`gpb`), pixel (`px`, `gpx`, `upx`) and payment notification (`clickbank`,
-`jvzoo`, `paykickstart`) endpoints answered, newest first, with the status
+`gpb`), pixel (`px`, `gpx`, `upx`) and payment notification endpoints
+(`endpoint` lists the values) answered, newest first, with the status
 the sender got and why: the same list as Setup › Inbound Log. It needs the
 role's access to the Setup section. An admin also gets the requests no
 account could be found for (an unknown campaign, a signature no stored key

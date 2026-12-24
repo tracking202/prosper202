@@ -30,6 +30,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
 } elseif ($p202Nav2 === 'setup') {
     $p202StripLabel = 'Setup';
     $p202StripItems = [
+        ['Start from a Template', 'tracking202/setup/campaign_template.php', ['campaign_template.php']],
         ['Traffic Sources', 'tracking202/setup/ppc_accounts.php', ['ppc_accounts.php', '']],
         ['Categories', 'tracking202/setup/aff_networks.php', ['aff_networks.php']],
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],

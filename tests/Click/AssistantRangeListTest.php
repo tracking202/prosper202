@@ -67,6 +67,23 @@ final class AssistantRangeListTest extends TestCase
         self::assertFalse($list->contains('192.0.2.80'));
     }
 
+    /** Amazon's lists name addresses with no length; no other list may. */
+    public function testABareAddressIsOneAddressAndOnlyWhereItIsAllowed(): void
+    {
+        $json = '{"prefixes":[{"ipv4Prefix":"192.0.2.7"},{"ipv6Prefix":"2001:db8::7"},{"ipv4Prefix":"198.51.100.0/24"}]}';
+        $list = AssistantRangeList::parse($json, true);
+        self::assertSame(['192.0.2.7/32', '2001:db8::7/128', '198.51.100.0/24'], $list->prefixes());
+        self::assertFalse($list->contains('192.0.2.8'));
+        try {
+            AssistantRangeList::parse('{"prefixes":[{"ipv4Prefix":"2001:db8::7"}]}', true);
+            self::fail('an IPv6 address read as an IPv4 one');
+        } catch (\UnexpectedValueException $e) {
+            self::assertStringContainsString('prefixes.0.ipv4Prefix', $e->getMessage());
+        }
+        $this->expectException(\UnexpectedValueException::class);
+        AssistantRangeList::parse($json);
+    }
+
     public function testAStoredListReadsBackAsTheSameNetworks(): void
     {
         $list = AssistantRangeList::parse(self::PUBLISHED);

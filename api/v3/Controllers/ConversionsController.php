@@ -425,7 +425,26 @@ class ConversionsController
         return $errors;
     }
 
-    public function create(array $payload): array
+    /**
+     * What create() would store of the fields sent, written nowhere.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+
+        return isset($data['payout']) ? ['payout' => Amount::fromUnits(Amount::toUnits($data['payout']))] : [];
+    }
+
+    /**
+     * The body, read and checked, as the repository records it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function conversionData(array $payload): array
     {
         // Every key below is read; anything else was dropped with a 201 — a
         // misspelled `transaction_id` recorded the sale without the id that
@@ -558,6 +577,14 @@ class ConversionsController
         // none) the conversion was recorded without them and answered 201;
         // the repository refuses instead, before the row is written.
         $data['ltv_requires_customer'] = true;
+
+        return $data;
+    }
+
+    public function create(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+        $clickId = $data['click_id'];
 
         // Delegate to the single canonical conversion writer so the V3 API and the
         // legacy postback/pixel endpoints share one transactional, idempotent path

@@ -8,12 +8,9 @@ use Prosper202\Click\TrackingDomain;
 use Prosper202\Consent\BannerSettings;
 use Prosper202\Conversion\ClickIdParameters;
 use Prosper202\Identity\VisitorCookieLifetime;
+use Prosper202\Integrations\Registry;
 use Prosper202\Ltv\MysqlEngagementRepository;
 use Prosper202\Ltv\MysqlPersonalizationRepository;
-use Prosper202\Notifications\SlackWebhook;
-use Prosper202\PaymentNotification\JVZoo\JVZooKey;
-use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
-use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Privacy\RetentionWindows;
 
 /**
@@ -31,9 +28,8 @@ use Prosper202\Privacy\RetentionWindows;
  * Owners: Personal settings (202-account/account.php) for the profile
  * choices, the report pages (functions-report-prefs.php,
  * functions-ui-partials.php p202_report_ranges()) for the report defaults,
- * Integrations (202-account/api-integrations.php) for the network secrets
- * (PayKickstartKeys for PayKickstart's, a list; JVZooKey for JVZoo's, which
- * its endpoint signs with),
+ * Integrations (202-account/api-integrations.php) for the integrations'
+ * secrets, each held to its own rule (Prosper202\Integrations\Registry),
  * LTV › Settings (tracking202/ajax/ltv_settings.php) for the LTV values,
  * and Personal settings' consent section for the landing page banner
  * (BannerSettings).
@@ -97,24 +93,10 @@ final class PreferenceRules
         'user_retention_identity_days', 'user_retention_deliveries_days',
     ];
 
-    /**
-     * Free-text secrets and settings, column => the column's width. '' is
-     * accepted and clears the value (the pages refuse an empty box; the API
-     * is the way to remove one).
-     *
-     * @var array<string, int>
-     */
-    public const TEXT = [
-        'ipqs_api_key' => 250,
-        'cb_key' => 250,
-        'zaxaa_api_signature' => 250,
-    ];
-
     /** Everything else this class knows, handled by name in check(). */
     private const SPECIAL = [
-        'user_tracking_domain', 'user_account_currency', 'user_slack_incoming_webhook', 'user_daily_email',
+        'user_tracking_domain', 'user_account_currency', 'user_daily_email',
         'user_ltv_personalization_fields', 'user_ltv_score_weights', 'user_ltv_rec_fatigue',
-        'paykickstart_ipn_secret_keys', 'jvzoo_ipn_secret_key', 'shopify_webhook_secret',
         'user_pref_click_id_params', 'user_pref_visitor_cookie_days',
         'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
         'user_retention_identity_days', 'user_retention_deliveries_days',
@@ -129,7 +111,7 @@ final class PreferenceRules
     /** @return list<string> every column the endpoint writes */
     public static function columns(): array
     {
-        return [...array_keys(self::CHOICES), ...array_keys(self::TEXT), ...self::SPECIAL];
+        return [...array_keys(self::CHOICES), ...array_keys(Registry::secrets()), ...self::SPECIAL];
     }
 
     /**
@@ -197,12 +179,11 @@ final class PreferenceRules
         if (!is_string($value)) {
             throw new \InvalidArgumentException('Must be a string');
         }
-        if (isset(self::TEXT[$column])) {
-            $value = trim($value);
-            if (strlen($value) > self::TEXT[$column]) {
-                throw new \InvalidArgumentException('At most ' . self::TEXT[$column] . ' characters');
-            }
-            return $value;
+        $secret = Registry::secrets()[$column] ?? null;
+        if ($secret !== null) {
+            // The integration's own rule, which its card asks too. '' removes
+            // the secret here; the page keeps the saved one instead.
+            return $secret->parse($value);
         }
 
         switch ($column) {
@@ -224,9 +205,6 @@ final class PreferenceRules
                     throw new \InvalidArgumentException('Must be one of: ' . implode(', ', $currencies));
                 }
                 return $code;
-            case 'user_slack_incoming_webhook':
-                // Account › API integrations asks the same rule.
-                return SlackWebhook::accepted($value);
             case 'user_daily_email':
                 if ($value !== '' && preg_match(self::DAILY_EMAIL_PATTERN, $value) !== 1) {
                     throw new \InvalidArgumentException('Must be the hour to send it, 00-23 in your time zone, or "" for never');
@@ -236,20 +214,9 @@ final class PreferenceRules
                 return self::personalizationFields($value);
             case 'user_ltv_score_weights':
                 return self::scoreWeights($value);
-            case 'jvzoo_ipn_secret_key':
-                // The endpoint reads the key through JVZooKey too, so a key
-                // stored here is one it can sign with.
-                return JVZooKey::parse($value);
             case 'user_pref_click_id_params':
                 // Personal settings asks the same rule, and the postback reads what it stores.
                 return ClickIdParameters::accepted($value);
-            case 'shopify_webhook_secret':
-                // The endpoint verifies with what ShopifyWebhookSecret::stored() reads.
-                return ShopifyWebhookSecret::parse($value);
-            case 'paykickstart_ipn_secret_keys':
-                // The whole list: the keys cannot be read back, so a caller
-                // adding one sends every key it keeps (PayKickstartKeys).
-                return PayKickstartKeys::serialize(PayKickstartKeys::parse($value));
             case 'user_consent_title':
             case 'user_consent_text':
             case 'user_consent_accept':

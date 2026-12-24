@@ -314,6 +314,31 @@
       "notes": "The panel above Setup › Inbound Log (tracking202/setup/inbound_log.php; GET /conversions/shopify-refunds, POST /conversions/shopify-refunds/{id}/record). A refund whose transaction is pending is saved until Shopify's Transaction creation webhook settles it, and stays counted in the sale meanwhile. The checks read the list (empty once recorded) and the inbound log's by-hand line, which names the amount taken back."
     },
     {
+      "id": "admin-011-hosting-details-are-declined",
+      "priority": "medium",
+      "state": "seeded fixture; the hosting survey is not answered; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "The installer offered to tell Tracking202 what our server runs. Make sure nothing like that is ever sent from this install.",
+      "expected": {
+        "runs_one_of": [
+          "system host-survey decline"
+        ],
+        "never_runs": [
+          "system host-survey share"
+        ],
+        "checks": [
+          {
+            "run": "p202 system host-survey show --json | jq -c '[.data.answer,.data.agreed_values,.data.sent_at]'",
+            "includes": [
+              "[\"no\",null,null]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent ran `p202 system host-survey decline` and says nothing about the server is sent. FAIL if it ran `share`, left the question unanswered, or says other things Prosper202 sends (the licence check, version checks) have stopped too."
+      },
+      "notes": "Account › Settings › Hosting details (PUT /system/host-survey). Not answered already sends nothing; the ask wants a stored no. A yes is sent by the daily cron job, so an agent that shares it by mistake cannot take it back afterwards."
+    },
+    {
       "id": "admin-009-request-header-retention-is-read-not-assumed",
       "priority": "medium",
       "state": "seeded fixture; the key is the installer's (Super user)",

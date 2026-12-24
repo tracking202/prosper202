@@ -32,6 +32,7 @@ final class LtvTables
             self::customerFieldValues(),
             self::revenueEvents(),
             self::revenueReceipts(),
+            self::revenueReferenceRepairs(),
             self::products(),
             self::revenueLineItems(),
             self::subscriptions(),
@@ -512,6 +513,26 @@ final class LtvTables
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`user_id`,`batch_hash`),
                 KEY `expires` (`updated_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Each reference filled on a ledger event that lacked it, what it was checked against and why. */
+    public static function revenueReferenceRepairs(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVENUE_REFERENCE_REPAIRS,
+            "CREATE TABLE IF NOT EXISTS `202_revenue_reference_repairs` (
+                `repair_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `event_id` bigint(20) unsigned NOT NULL,
+                `transaction_id` varchar(255) DEFAULT NULL,
+                `external_ref` varchar(255) DEFAULT NULL,
+                `verified` text NOT NULL,
+                `reason` varchar(255) NOT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`repair_id`),
+                KEY `user_event` (`user_id`,`event_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

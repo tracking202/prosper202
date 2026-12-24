@@ -9,8 +9,8 @@ use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 
 /**
- * The two CLIs check `--source` before they send it. The Go CLI keeps a copy
- * of the ledger's source list; a copy that falls behind refuses a source the
+ * The two CLIs check `--source` before they send it. The Go CLI has a copy
+ * of the ledger's source list, generated; a copy that falls behind refuses a source the
  * server accepts (or sends one it refuses), so it is read here, as text, and
  * must equal the enum, in its order. The PHP CLI no longer keeps one: it
  * reads the enum (P202Cli\ServerLists::conversionSources()), and its
@@ -36,8 +36,8 @@ final class ConversionSourceListsTest extends TestCase
         $root = dirname(__DIR__, 3);
         $want = array_map(static fn (ConversionSource $s): string => $s->value, ConversionSource::cases());
 
-        $go = (string) file_get_contents($root . '/go-cli/cmd/conversion.go');
-        self::assertSame(1, preg_match('/var conversionSources = \[\]string\{(.*?)\}/s', $go, $m), 'go-cli/cmd/conversion.go declares conversionSources');
+        $go = (string) file_get_contents($root . '/go-cli/cmd/integrations_gen.go');
+        self::assertSame(1, preg_match('/var conversionSources = \[\]string\{(.*?)\}/s', $go, $m), 'go-cli/cmd/integrations_gen.go declares conversionSources');
         self::assertSame($want, self::quoted($m[1]), 'the Go CLI\'s --source list is the ledger\'s');
 
         self::assertSame($want, \P202Cli\ServerLists::conversionSources(), 'the PHP CLI\'s --source list is the ledger\'s');

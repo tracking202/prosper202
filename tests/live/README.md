@@ -6,7 +6,8 @@ exception: `upgrade-csrf.sh` and `cli-free.sh` also run in CI, in the
 Agent Evals job, against the instance that job installs, so the token guard on
 the upgrade page and the Go CLI's free-licence gate are driven over HTTP on every
 push — and `upgrade-equals-install.sh`, which needs no instance, runs in its
-own workflow, as does `image-load.sh <image>`, which starts a container image
+own workflow, as `hot-path.sh` does when the click path changes, and as
+does `image-load.sh <image>`, which starts a container image
 of its own beside MySQL and memcached and clicks on it (the Docker Image
 workflow).
 
@@ -135,6 +136,7 @@ the passes sourced it: `legacy-pixels.sh` (2 failures), `identity-graph.sh`
 | `android-sdk.sh` | The Android SDK's own engine (`sdk/android-attribution` `LiveServerTest`: file store, `HttpURLConnection`, worker thread, retry rules) against the instance: a web click carrying a signed `cust`, a phone's click through the store link whose referrer the SDK is handed; the install (attributed, install conversion), three events (level 3 paid on top), `setCustomerId` joining the phone's click to the web click's person, a relaunch that sends nothing, an organic install whose customer rode its body (`no_click`), a forged token whose events are dropped; the SDK's stored body replayed (duplicate) and changed (409), a forged customer signature (`unverified`); then Play Integrity under `require` against PR 6's fake Google (`P202_FAKE_GOOGLE_PORT`, default 8251): the SDK's token bound to its body's fingerprint, the install held `pending_integrity` with its event, the worker's valid verdict attributing and paying it and linking its customer, the relaunched SDK delivering the kept event. Needs a JDK, Gradle (`P202_GRADLE`), python3 and openssl; runs `202-cronjobs/app-installs.php` from this checkout. |
 | `app-core.sh` | The app registry over the REST API: a postback waiting unclaimed until its app is registered from a store link (iOS and Android), 409 on a second registration, package-name case, the fixed identity; `GET /apps/schema` by `X-P202-App-Token` (200 per platform, 304, 400, 404, 405, no revenue); encoding ownership; the `apps` scope area and the retired `/attribution` app routes; token rotation; `DELETE /users/{id}` purging a user's apps and keys and releasing their postbacks to the next registration; the registration delete cascade; and `202-cronjobs/app-retention.php` (dry run, a malformed window, the prune). Runs the retention job from this checkout, so the checkout's `202-config.php` must name the instance's database. |
 | `ios-sdk.sh` | The iOS SDK (PR 8): every goal vector through the running server's `/goals/validate` and `/goals/evaluate`; SKAN encodings naming full goals (a funnel, a sum, the install) and refusing a click window, directly or through `after`, also on a goal edit; the evaluation-only document and `p202 app schema`; the Swift SDK's own live suite against the instance when `P202_SWIFT` names a `swift` binary (reported as not run otherwise); encoding versions (the kept meanings, and the report before, inside and after the 48-day horizon, and after a delete; a deleted and re-registered app keeps decoding under its own encodings); and Setup › Mobile Apps' warning on a rule edit, with its Swift snippet compiled against the SDK. Needs `P202_API_KEY` and, for the Setup step, `P202_PASS`. |
+| `hot-path.sh` | Whether a change to the click path is safe to ship: the same requests to the base and the candidate, PHP killed in the middle of its writes, and the time added to each redirect and pixel. Needs no instance; see [The hot path](#the-hot-path). |
 | `upgrade-equals-install.sh` | The release gate's schema check (plan §7.6): installs the real 1.9.55 release from its own commit (`P202_ORIGIN_REF`, needs full history) with its own installer on PHP 7.4 (`P202_ORIGIN_PHP`; 1.9.55 does not parse on PHP 8), upgrades that database through this checkout's upgrade page, installs this checkout fresh into a second database, and compares every table's `SHOW CREATE TABLE` (`schema-diff.php`, normalising only index order, the table comment, partition boundaries and `AUTO_INCREMENT` — the list in `SchemaReconciler`'s docblock) and every seeded row (`CHECKSUM TABLE`, except the per-install account, key, secret and auto_cron rows). Needs no running instance: it serves both trees itself on `P202_UEI_PORT` and `+1`, and DROPS and recreates `P202_DB_UPGRADE` and `P202_DB_FRESH`, which the guard must accept. Runs in CI (`.github/workflows/upgrade-equals-install.yml`). |
 | `upgrade-csrf.sh` | `202-config/upgrade.php`, the one page that takes a POST before there is a login: no token, a wrong token and a session-less replay are each answered 200 and refused with the guard's own sentence, `202_version` untouched, and the form submitted as a browser would — the fields inside it, token included — runs the ladder. Winds `202_version` back to `P202_PRIOR_VERSION` (default `1.9.75`) and leaves it at the code version. Also run by CI's Agent Evals job. |
 | `chat-pass-reuse.sh` | The chat box's pass through `202-account/ajax/chat-pass.php` itself, against a stand-in portal the script serves on loopback (`CHAT_STUB_PORT`, 8787): the first request asks the portal once; the same request is answered from the session without asking; `refresh=1` asks again and the new pass is the one kept; a portal that gives no pass answers 502 and drops the kept one, so the next request asks again; a `refresh` that is neither 1 nor 0 is refused unasked. The instance must have been started with `CHAT_PASS_URL=http://127.0.0.1:$CHAT_STUB_PORT/api/v3/chat/pass` and hold a customer key and install hash (an `install-instance.sh` instance does). Needs `P202_PASS`; writes only the session. |
@@ -174,3 +176,72 @@ the passes sourced it: `legacy-pixels.sh` (2 failures), `identity-graph.sh`
 | `lpo-card-webhook-status.sh` | My Account › API Integrations' Landing Page Optimizer card reads the status of the webhook its pairing made: signed in through `202-login.php`'s own form, a wildcard webhook made through the API and the pairing written as Connect writes it (the pass does not call the hosted optimizer); active reads Connected and says nothing more; dead reads "Not receiving events", says why and links to LTV Settings, which opens; deleted through the API reads "Not receiving events" and says to pair again, with no link; a pairing record naming no webhook reads "Status unknown". Needs `P202_API_KEY`, `P202_USER`/`P202_PASS`, mysql and python3; puts the account's pairing back on exit. |
 
 Each prints `N passed, M failed` and exits non-zero on a failure.
+
+## The hot path
+
+`dl.php`, `rtr.php`, `off.php`, `pci.php`, `lp.php`, `record_simple.php`,
+`record_adv.php`, `gpx.php`, `upx.php`, `gpb.php` and what they share run for
+every visitor and every sale. Before a change to them ships:
+
+```sh
+P202_DB_USER=root P202_DB_PASS=... bash tests/live/hot-path.sh
+```
+
+It judges this checkout, uncommitted work included, against the commit where it
+left its version branch. It makes and drops its own databases (`P202_DB`_\*),
+serves both copies itself on loopback, and asks nothing of the network. Name a
+part to run only that (`replay`, `kill`, `latency`, `prove`); the script's header
+lists the options. On four busy cores the 10,000 requests took 6 to 7 minutes.
+
+**Replay.** Both copies are installed and seeded alike and sent the same made-up
+requests in the same order, under one clock and one stream of random numbers
+(`shim.c`): 17 endpoints, accounts under each privacy setting (`disabled`, `eu`, `all`), repeat,
+prefetching and robot visitors, refusals, cloaked links, redirectors, malformed
+and hostile values, sales with and without a transaction id. Each answer's status,
+headers, cookies and body, and each row a request wrote in any table, are compared;
+only click ids and the public ids made from them are read as the same when both name
+the same click. A difference is reported as `SCRIPT FIELD` (`dl.php location`,
+`gpb.php 202_clicks.click_payout`) with its first request, and all of them are in
+`differences.ndjson` in the work directory. A difference you mean goes in
+`hot-path/allowed-differences.txt` in the same pull request, with its reason.
+
+On MySQL an update of a table whose upsert reads its id back (products, companies,
+subscriptions, revenue events) is compared at the end only, not by request: a
+trigger there would break the upsert. MariaDB has no such gap.
+
+It does not cover requests that overlap, memcached, MySQL being down, a campaign's
+goals, signed PurLinks or a server other than `php -S`.
+
+**Kill.** Four requests at once are stopped at their first write to a table, for
+every table each kind of request writes, and two of the four processes are killed
+with SIGKILL; then again at random moments. A click's rows, an exit's and a
+conversion's must each be all there or not at all, the other two must finish, and a
+conversion sent again must be recorded once. What is written after the commit, one
+row at a time, is listed with how often it was missing: that is known, and not a
+failure. It shows what PHP's death leaves, not MySQL's or the machine's.
+
+**Latency.** The base, the base again and the candidate take turns in a random
+order. The candidate may add 5 ms to a redirect's 99th percentile and 10 ms to a
+pixel's or postback's. `within` and `OVER` are said only when the whole 95% interval
+is on one side; when it is not, or when the base differs from itself by the budget,
+the answer is `cannot tell` and the exit status 2. The numbers compare two trees on
+one machine and are no statement of how fast the product is. With `php-fpm` on the
+PATH or in `P202_PHP_FPM` the time is what a visitor waits; `php -S` counts the
+click written after the redirect too.
+
+**Proof.** `prove` plants a defect at a time in a copy of the base and requires each
+to be found by name, and the base not to differ from itself. A plant whose text is
+gone fails; give it a new one in `hot-path/plants.php`.
+
+### No canary and no switch to the old endpoint
+
+A rewrite of an endpoint ships in place of the old one, after this has passed on it.
+A share of traffic sent to the new code, or a setting that goes back to the old, was
+considered and not built. An install is one server that one operator updates: nobody
+compares a 1% share on it, and most see too few clicks for 1% to show anything. Two
+copies of an endpoint need every later fix twice, and the one nobody runs is the one
+that misses it. The replay sees more kinds of request in five minutes than the share
+would in weeks, before a visitor does.
+
+So that going back stays one step, a rewrite changes one endpoint per commit and no
+schema: `git revert` that commit, or put that one file back from the release before.

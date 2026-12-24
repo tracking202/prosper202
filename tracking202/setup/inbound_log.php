@@ -25,6 +25,8 @@ use Prosper202\Conversion\PostbackQueue\PostbackQueue;
 use Prosper202\Http\PostedId;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\InboundReplay;
+use Prosper202\Integrations\Manifest;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\Shopify\RefundAccess;
@@ -176,12 +178,10 @@ $endpointLabels = [
     'px' => 'Pixel (px.php)',
     'gpx' => 'Global pixel (gpx.php)',
     'upx' => 'Universal pixel (upx.php)',
-    'clickbank' => 'ClickBank INS',
-    'jvzoo' => 'JVZoo IPN',
-    'paykickstart' => 'PayKickstart IPN',
-    'shopify' => 'Shopify webhook',
-    'zaxaa' => 'Zaxaa IPN',
-];
+] + array_map(
+    static fn (Manifest $m): string => $m->name . ' ' . $m->inbound?->noun,
+    Registry::inbound()
+);
 $outcomeChoices = ['' => 'Everything', 'refused' => 'Refused or nothing recorded', 'accepted' => 'Accepted'];
 $endpointChoices = ['' => 'Every endpoint'] + $endpointLabels;
 $when = static fn (int $ts): string => date('Y-m-d H:i:s', $ts);

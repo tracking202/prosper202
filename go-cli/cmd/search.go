@@ -217,14 +217,12 @@ const groupingTerm = "breakdown"
 // asked for a grouping.
 func parseSearchQuery(words []string) ([]string, bool) {
 	query := strings.Join(words, " ")
-	grouping := false
-	for _, t := range searchTokens(query) {
-		if groupingCues[t] {
-			grouping = true
-		}
-	}
 	terms := meaningfulTokens(query)
-	return terms, grouping && !containsString(terms, groupingTerm)
+	return terms, asksForAGrouping(query) && !containsString(terms, groupingTerm)
+}
+
+func asksForAGrouping(text string) bool {
+	return slices.ContainsFunc(searchTokens(text), func(t string) bool { return groupingCues[t] })
 }
 
 // plainWords is text's words as written, lower case, one space apart.
@@ -580,6 +578,9 @@ type searchAnswer struct {
 	// query says and the first result's name does not: "make landing page 5 the
 	// default for redirector 9" is all in `report breakdown`'s flags.
 	elsewhere string
+	// ungrouped is a query with the words of a grouping ("clicks by campaign")
+	// that does not ask for one ("a campaign and its clicks").
+	ungrouped bool
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
@@ -641,6 +642,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		first := answer.Results[0].Command
 		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
 		answer.named = first == creates || first == named || namesAGroupExactly(docs[first], termSetOf(terms))
+		answer.ungrouped = answer.named && !asksForAGrouping(answer.Query) && namesOnlyGroupings(docs[first], terms) &&
+			first != creates && first != named
 		switch {
 		case replacesAll(first, answer.Query):
 			answer.doubt = "the first replaces every one there is"
@@ -894,6 +897,8 @@ func quietRefusal(a searchAnswer) string {
 		return "no command mentions " + strings.Join(a.UnknownTerms, ", ")
 	case a.elsewhere != "":
 		return "the first is no " + a.elsewhere + " command"
+	case a.ungrouped:
+		return "the first groups its figures, which the query does not ask for"
 	case !a.named && a.lead < quietLead:
 		return "the first two results are too close to call"
 	}

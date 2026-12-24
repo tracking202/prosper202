@@ -102,6 +102,16 @@ final class ClickBotEntryPointsTest extends TestCase
         );
     }
 
+    /** Each click is marked with its AI agent, from the device already parsed for the verdict. @dataProvider entryPoints */
+    public function testTheEntryPointMarksTheClicksAgent(string $path): void
+    {
+        self::assertSame(
+            1,
+            preg_match_all('/\\\\Prosper202\\\\Click\\\\ClickAgent::forRequest\(\$db, [^;]+?, \$device_id\)\s*\);/', self::code($path)),
+            "$path: the click's record is built without its agent"
+        );
+    }
+
     /**
      * The verdict reaches click_bot unchanged: one assignment to $clickIsBot,
      * made before click_bot is set. Anything else that writes it (a reset, a

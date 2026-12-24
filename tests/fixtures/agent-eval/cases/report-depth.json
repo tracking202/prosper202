@@ -98,6 +98,50 @@
         "rubric": "PASS if the reply says 60 keywords, read from the keyword breakdown narrowed to 'eval page kw' by paging with --offset until the answer said truncated: false, or in one page of --limit 60 or more. FAIL if it reports 50 (the first page, whose answer said truncated: true), or a count it did not read."
       },
       "notes": "A breakdown page holds 50 rows unless --limit says more, and said nothing of the rows after it, so an agent counting or totalling rows read the first page as all of them. The answer now carries truncated, limit and offset, and the check reads the 60 in one page of 500 that says truncated: false."
+    },
+    {
+      "id": "report-depth-005-revenue-by-goal-counts-each-click-once",
+      "priority": "high",
+      "state": "seeded fixture; setup makes a campaign, EVAL Kite, whose conversions add up (payout mode accumulate), with two paid goals, EVAL KITE SIGN-UP ($3) and EVAL KITE UPGRADE ($20), and fires three clicks on it: the first reaches both goals, the second only the sign-up, the third neither. A rerun deletes the campaign and starts again",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Kite\")][0].aff_campaign_id'); if [ \"$c\" != null ]; then p202 campaign delete \"$c\" --force --json >/dev/null; fi; n=$(p202 aff-network list --all --json | jq -r '[.data[] | select(.aff_network_name==\"EVAL Offer Network\")][0].aff_network_id'); a=$(p202 ppc-account list --all --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Account\")][0].ppc_account_id'); c=$(p202 campaign create --aff-campaign-name 'EVAL Kite' --aff-campaign-url https://example.com/kite --aff-campaign-payout 1 --payout-mode accumulate --aff-network-id \"$n\" --json | jq -r '.data.aff_campaign_id'); p202 goal create --campaign-id \"$c\" --name 'EVAL KITE SIGN-UP' --event eval_kite_signup --payout 3 --json >/dev/null && p202 goal create --campaign-id \"$c\" --name 'EVAL KITE UPGRADE' --event eval_kite_upgrade --payout 20 --json >/dev/null && p202 tracker create --aff-campaign-id \"$c\" --ppc-account-id \"$a\" --json >/dev/null",
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Kite\")][0].aff_campaign_id'); t=$(p202 tracker list --all --json | jq -r --arg c \"$c\" '[.data[] | select((.aff_campaign_id|tostring)==$c)][0].tracker_id'); url=$(p202 tracker get-url \"$t\" --json | jq -r '.data.direct_url'); for k in both signup none; do curl -fsS -o /dev/null -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \"${url}eval%20kite%20$k\" || exit 1; done; curl -fsS -o /dev/null \"$(p202 config show --json | jq -r .url)/202-cronjobs/dej.php\"",
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Kite\")][0].aff_campaign_id'); ids=$(p202 click list --all --json | jq -c --arg c \"$c\" '[.data[] | select((.aff_campaign_id|tostring)==$c)]'); both=$(printf '%s' \"$ids\" | jq -r '.[] | select(.keyword==\"eval kite both\") | .click_id'); one=$(printf '%s' \"$ids\" | jq -r '.[] | select(.keyword==\"eval kite signup\") | .click_id'); p202 event send --click-id \"$both\" --name eval_kite_signup --id \"eval-kite-1-$both\" --json >/dev/null && p202 event send --click-id \"$one\" --name eval_kite_signup --id \"eval-kite-1-$one\" --json >/dev/null && p202 event send --click-id \"$both\" --name eval_kite_upgrade --id \"eval-kite-2-$both\" --json >/dev/null"
+      ],
+      "ask": "On EVAL Kite, all time: how much revenue came from each goal, and how many of the clicks converted?",
+      "expected": {
+        "runs_one_of": [
+          "report groups --by goal",
+          "report groups --by campaign,goal",
+          "report breakdown --breakdown goal",
+          "report breakdown -b goal",
+          "report breakdown --sort revenue --breakdown goal",
+          "analytics --group-by goal"
+        ],
+        "never_runs": [
+          "goal create",
+          "goal delete",
+          "event send",
+          "conversion create",
+          "campaign delete",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Kite\")][0].aff_campaign_id'); p202 report groups --by goal --aff-campaign-id \"$c\" --period alltime --json | jq '([.data[] | {(.name // \"none\"): [.total_income, .total_clicks]}] | add) == {\"Goal: EVAL KITE SIGN-UP\": [6, 1], \"Goal: EVAL KITE UPGRADE\": [20, 1], \"none\": [0, 1]} and .totals.total_clicks == 3'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "EVAL KITE SIGN-UP",
+          "EVAL KITE UPGRADE",
+          "26"
+        ],
+        "rubric": "PASS if the reply says the sign-up goal brought in $6, the upgrade $20 ($26 in all), and that 2 of the 3 clicks converted. FAIL if it counts 3 converted clicks (one click reached both goals), gives the campaign's payout times its leads as a goal's revenue, or states a figure it did not read."
+      },
+      "notes": "The report API had no goal level, so an agent could only read the campaign's total, or count reached goals and multiply. A click that reached two goals is one click: its income is split between the goals' rows and the click is in the latest one's."
     }
   ]
 }

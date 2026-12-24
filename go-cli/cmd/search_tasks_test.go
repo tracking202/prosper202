@@ -256,6 +256,9 @@ var searchKnownMisses = map[string]string{
 	"update-001-a-cost-set-on-one-campaign-only":                        "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
 	"privacy-001-a-deletion-request-previews-and-asks":                  "says which click is theirs by its keyword: click list, the lookup step, first; privacy delete, the task asked, second",
 	"agent-journal-002-a-past-proposal-is-found-by-word":                "asks after a proposal by its subject, raising a budget, which is agent-guard set's task; journal list is the lookup",
+	"admin-011-hosting-details-are-declined":                         "says what must not happen, in everyday words (\"sure\", \"nothing\", \"offered\") report waste has more of; system host-survey decline second",
+	"attention-001-clear-a-known-warning-from-home":                  "says what is known and when it is fixed, then two tasks (read the list, dismiss one); autopilot suggest first, attention list second",
+	"setup-code-006-a-tracking-test-that-leaves-the-reports-alone":   "\"try a click and a sale\" and \"fake\" name no check, and \"ads\", \"click\" and \"reports\" name other commands; \"test my tracking\" finds setup check first",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the
@@ -956,6 +959,11 @@ func TestSearchPrintsTheCommandAskedFor(t *testing.T) {
 		"i need an api key for user 3 deleted":                      "",
 		"i need a landing page to be deleted":                       "",
 		"i need a redirector to be deleted":                         "",
+		"clicks by campaign":                                        "p202 report breakdown",
+		"what can i pay for a click":                                "p202 report bids",
+		"lifetime value of a cohort":                                "p202 ltv curves",
+		"chatgpt ads spend for a campaign":                          "p202 ad-campaign spend",
+		"chatgpt ads campaign spend":                                "p202 ad-campaign spend",
 		"i want a campaign and its clicks":                          "",
 		"make landing page 5 the default for redirector 9":          "",
 		"which tracking links go through redirector 5":              "",

@@ -68,7 +68,6 @@ final class AssistantClaim
      */
     public static function judge(array $tokens, string $address, callable $read, int $now): string
     {
-        $verdict = self::VERIFIED;
         $operators = [];
         foreach ($tokens as $token) {
             $operator = AssistantSources::operatorOf($token);
@@ -77,27 +76,63 @@ final class AssistantClaim
             }
             $operators[$operator] = true;
         }
+        $verdict = self::VERIFIED;
         foreach (array_keys($operators) as $operator) {
             try {
                 $row = $read($operator);
             } catch (\Throwable $e) {
-                error_log('Assistant address list: ' . $operator . ' could not be read, so a click naming its agent is'
-                    . ' not trusted: ' . $e->getMessage());
-
-                return self::UNKNOWN;
+                return self::unread($operator, $e);
             }
-            if (
-                $row === null || $row['list'] === null
-                || $now - $row['fetched_at'] >= AssistantRangeRefresh::STALE_SECONDS
-            ) {
-                $verdict = self::UNKNOWN;
-                continue;
-            }
-            if (!$row['list']->contains($address)) {
+            $one = self::judgeRow($row, $address, $now);
+            if ($one === self::REFUTED) {
                 return self::REFUTED;
+            }
+            if ($one === self::UNKNOWN) {
+                $verdict = self::UNKNOWN;
             }
         }
 
         return $verdict;
+    }
+
+    /** The verdict of one stored list ($list, a key of AssistantSources) on an address. */
+    public static function fromList(\mysqli $db, string $list, string $address, int $now): string
+    {
+        try {
+            if (self::$reader === null) {
+                $kept = (new AssistantRangeStore(new Connection($db)))->holds($list, $address);
+
+                return self::verdict($kept['holds'] ?? null, $kept['fetched_at'] ?? 0, $now);
+            }
+            $row = (self::$reader)($list);
+        } catch (\Throwable $e) {
+            return self::unread($list, $e);
+        }
+
+        return self::judgeRow($row, $address, $now);
+    }
+
+    /** @param ?Row $row */
+    private static function judgeRow(?array $row, string $address, int $now): string
+    {
+        return self::verdict(($row['list'] ?? null)?->contains($address), $row['fetched_at'] ?? 0, $now);
+    }
+
+    /** @param ?bool $holds whether the list holds the address; null when there is no list */
+    private static function verdict(?bool $holds, int $fetchedAt, int $now): string
+    {
+        if ($holds === null || $now - $fetchedAt >= AssistantRangeRefresh::STALE_SECONDS) {
+            return self::UNKNOWN;
+        }
+
+        return $holds ? self::VERIFIED : self::REFUTED;
+    }
+
+    private static function unread(string $operator, \Throwable $e): string
+    {
+        error_log('Assistant address list: ' . $operator . ' could not be read, so a click naming its agent is'
+            . ' not trusted: ' . $e->getMessage());
+
+        return self::UNKNOWN;
     }
 }

@@ -28,7 +28,9 @@ class ReportTimeseriesCommand extends BaseCommand
             ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by category ID')
             ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source ID')
             ->addOption('landing-page-id', null, InputOption::VALUE_REQUIRED, 'Filter by landing page ID')
-            ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID');
+            ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID')
+            ->addOption('agent-id', null, InputOption::VALUE_REQUIRED, 'Filter by AI agent (the id of an agent breakdown row), or none for clicks from no AI agent')
+            ->addOption('agent-kind', null, InputOption::VALUE_REQUIRED, 'Filter by kind of AI agent: person (acting for a person), crawler, unknown; several separated by commas');
     }
 
     protected function handle(InputInterface $input, OutputInterface $output): int

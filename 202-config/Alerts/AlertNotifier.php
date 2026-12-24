@@ -62,6 +62,18 @@ final class AlertNotifier
      */
     public static function settingsUrl(Connection $conn, array $server, string $installRoot): ?string
     {
+        $base = self::installUrl($conn, $server, $installRoot);
+
+        return $base === null ? null : $base . self::SETTINGS_PAGE;
+    }
+
+    /**
+     * The install's address for a message to someone else, by settingsUrl()'s rule; null when it is not known.
+     *
+     * @param array<string, mixed> $server normally $_SERVER
+     */
+    public static function installUrl(Connection $conn, array $server, string $installRoot): ?string
+    {
         $row = $conn->fetchOne(
             $conn->prepareRead('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = 1 LIMIT 1')
         );
@@ -75,9 +87,8 @@ final class AlertNotifier
                 return null;
             }
         }
-        $base = PasswordResetLink::base($stored, $server, $installRoot);
 
-        return $base === null ? null : $base . self::SETTINGS_PAGE;
+        return PasswordResetLink::base($stored, $server, $installRoot);
     }
 
     /**
@@ -325,16 +336,23 @@ final class AlertNotifier
         $body = $alert->message . "\n\n"
             . ($page === null ? '' : $alert->kind->pageLabel() . ': ' . $page . "\n\n")
             . 'Money-loss alerts are on for your Prosper202 account. ' . $this->optOutLine() . "\n";
+
+        return $this->mail($contact['email'], $subject, $body, $contact['domain']);
+    }
+
+    /** Sends one plain-text email from the account's domain (contact()): null when mail() took it, else why not. */
+    public function mail(string $to, string $subject, string $body, string $domain): ?string
+    {
         $headers = 'MIME-Version: 1.0' . "\r\n"
             . 'Content-Type: text/plain; charset=UTF-8' . "\r\n"
             . 'Content-Transfer-Encoding: 8bit';
-        if ($contact['domain'] !== '' && preg_match('/\A[A-Za-z0-9.-]+\z/', $contact['domain']) === 1) {
-            $headers .= "\r\n" . 'From: Prosper202 <prosper202@' . $contact['domain'] . '>';
+        if ($domain !== '' && preg_match('/\A[A-Za-z0-9.-]+\z/', $domain) === 1) {
+            $headers .= "\r\n" . 'From: Prosper202 <prosper202@' . $domain . '>';
         }
 
         try {
             $encoded = mb_encode_mimeheader($subject, 'UTF-8', 'Q', "\r\n");
-            $sent = ($this->mailer)($contact['email'], $encoded, $body, $headers);
+            $sent = ($this->mailer)($to, $encoded, $body, $headers);
         } catch (\Throwable $e) {
             return 'mail() failed: ' . $e->getMessage();
         }

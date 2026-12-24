@@ -105,8 +105,7 @@ $accessChoices = [
     'propose' => [
         $e(AiConnect::ACCESS_LABELS['propose']),
         'It reads the same. A change it makes to campaigns, trackers, landing pages, text ads, traffic sources, '
-            . 'categories, redirectors or goals waits as a proposal until you apply it with the p202 command line '
-            . '(<code>p202 change apply</code>).',
+            . 'categories, redirectors or goals waits as a proposal until you approve it on Account &rsaquo; Proposed changes.',
     ],
     'write' => [
         $e(AiConnect::ACCESS_LABELS['write']),

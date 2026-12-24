@@ -118,7 +118,7 @@ var conversionSimulateCmd = &cobra.Command{
 		// 2. Fire a click and capture the subid from the redirect.
 		clickRes, err := probeClient().Get(withLinkParam(link, "t202kw", "simulate"))
 		if err != nil {
-			return withHint(fmt.Errorf("click request failed: %w", err), "The tracking link itself could not be fetched; check that the configured URL is reachable from here and that the tracker is active.")
+			return withHint(fmt.Errorf("click request failed: %w", api.RedactURLs(err)), "The tracking link itself could not be fetched; check that the configured URL is reachable from here and that the tracker is active.")
 		}
 		loc := clickRes.Header.Get("Location")
 		clickRes.Body.Close()
@@ -165,7 +165,7 @@ var conversionSimulateCmd = &cobra.Command{
 		pbURL := base + "/tracking202/static/gpb.php?" + query
 		pbRes, err := (&http.Client{Timeout: 15 * time.Second}).Get(pbURL)
 		if err != nil {
-			return withHint(fmt.Errorf("postback request failed: %w", err), "The postback URL could not be fetched; check the server URL and that the postback endpoint (tracking202/static/gpb.php) is reachable.")
+			return withHint(fmt.Errorf("postback request failed: %w", api.RedactURLs(err)), "The postback URL could not be fetched; check the server URL and that the postback endpoint (tracking202/static/gpb.php) is reachable.")
 		}
 		body, _ := io.ReadAll(pbRes.Body)
 		pbRes.Body.Close()

@@ -878,7 +878,7 @@ var destinationTestCmd = &cobra.Command{
 			// The flag is the operator's word that a counted event is meant; the API refuses real without it.
 			body["confirm_counted"] = true
 		}
-		data, err := c.Post("destinations/"+args[0]+"/test", body)
+		data, err := c.PostUpdate("destinations/"+args[0]+"/test", nil, body)
 		if err != nil {
 			if _, check := body["check_sent_at"]; check {
 				return withStatusHint(err, statusHint{http.StatusNotFound, "", destinationListHint},
@@ -887,6 +887,12 @@ var destinationTestCmd = &cobra.Command{
 					statusHint{http.StatusUnprocessableEntity, "destination", "--check-sent-at needs a ChatGPT Ads destination with an ad connection to its pixel's account (`p202 ad-connection list`)."})
 			}
 			if _, real := body["real"]; real {
+				if api.MayHaveRun(err) {
+					return withHint(err, "%s", "The event may have been sent, and OpenAI counts each one, so do not send another yet. `p202 destination deliveries "+args[0]+" --kind test` lists it with its sent_at once the server has logged it; `p202 destination test "+args[0]+" --check-sent-at <sent_at>` then says whether it arrived, sending nothing. If none is listed after a minute, look in Ads Manager › Conversions.")
+				}
+				if openAINotReached(err) {
+					return withHint(err, "%s", "The event may have been sent, whatever the message says: the install had no usable answer from OpenAI, which counts each event it took. Do not send another yet; look for this one in Ads Manager › Conversions first. `p202 destination deliveries "+args[0]+" --kind test` shows the attempt and why it failed (--check-sent-at cannot read a failed one).")
+				}
 				return withStatusHint(err, statusHint{http.StatusNotFound, "", destinationListHint},
 					statusHint{http.StatusUnprocessableEntity, "real", "--real needs a ChatGPT Ads destination and an ad connection to its pixel's account (`p202 ad-connection list`)."})
 			}
@@ -894,6 +900,18 @@ var destinationTestCmd = &cobra.Command{
 		}
 		return render(data)
 	},
+}
+
+// openAINotReached reports whether the install answered that it did not reach
+// OpenAI. That covers an answer lost after the request went out as well as a
+// connection never made: the server answers both the same.
+func openAINotReached(err error) bool {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable {
+		return false
+	}
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	return details["reason"] == "unreachable"
 }
 
 var destinationDeliveriesCmd = &cobra.Command{

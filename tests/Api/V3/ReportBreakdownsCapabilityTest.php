@@ -7,11 +7,12 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\CapabilitiesController;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ReportDimension;
 use Tests\TestCase;
 
 /**
  * The report breakdown dimensions have one list, ReportsController's
- * BREAKDOWNS. /capabilities advertises it as features.report_breakdowns so
+ * BREAKDOWNS and then ReportDimension's CONVERSIONS. /capabilities advertises it as features.report_breakdowns so
  * the Go CLI can validate against the server; the CLI's offline copy
  * (breakdownDimensions in go-cli/cmd/aliases.go) is read here and compared,
  * because it once lacked `region` and refused a dimension the server has.
@@ -22,7 +23,7 @@ final class ReportBreakdownsCapabilityTest extends TestCase
     private static function breakdownKeys(): array
     {
         $const = new \ReflectionClassConstant(ReportsController::class, 'BREAKDOWNS');
-        return array_keys((array) $const->getValue());
+        return [...array_keys((array) $const->getValue()), ...array_keys(ReportDimension::CONVERSIONS)];
     }
 
     public function testCapabilitiesAdvertiseTheControllersOwnDimensions(): void

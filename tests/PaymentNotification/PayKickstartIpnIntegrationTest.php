@@ -10,6 +10,7 @@ use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\CurrencyMismatch;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\HeldReplay;
@@ -1430,10 +1431,10 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{string}> the providers whose notifications are held (HeldReplay::SOURCES) */
+    /** @return iterable<string, array{string}> the providers whose notifications are held (Registry::holding()) */
     public static function holdingProviders(): iterable
     {
-        foreach (HeldReplay::SOURCES as $source) {
+        foreach (Registry::holding() as $source) {
             yield $source => [$source];
         }
     }

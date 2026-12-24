@@ -43,7 +43,7 @@ var dailyEmailHours = func() []string {
 
 var privacySettings = []string{"disabled", "eu", "all"}
 
-var prefFlags = []prefFlag{
+var prefFlags = append([]prefFlag{
 	// Personal settings
 	{name: "user_tracking_domain", desc: "Domain tracking links are built on, e.g. track.example.com (\"\" uses this install's own)", clear: true},
 	{name: "user_daily_email", desc: "No effect since 1.9.79: Tracking202 switched the hosted daily email report off (still accepted, and stored)", values: dailyEmailHours},
@@ -81,20 +81,12 @@ var prefFlags = []prefFlag{
 	{name: "user_pref_limit", desc: "Default rows per report page", values: []string{"10", "25", "50", "75", "100", "150", "200"}},
 	{name: "user_cpc_or_cpv", desc: "Show costs per click (cpc) or per view (cpv, 5 decimals)", values: []string{"cpc", "cpv"}},
 	{name: "chart_time_range", desc: "Overview chart resolution", values: []string{"hours", "days"}},
-	// Integrations (secrets: a value here stays in shell history)
-	{name: "user_slack_incoming_webhook", desc: "Slack incoming webhook URL, https:// (\"\" stops Slack notifications)", clear: true},
-	{name: "ipqs_api_key", desc: "IPQualityScore API key (\"\" removes it)", clear: true},
-	{name: "cb_key", desc: "ClickBank secret key; changing it resets its verification (\"\" removes it)", clear: true},
-	{name: "zaxaa_api_signature", desc: "Zaxaa API signature (\"\" removes it)", clear: true},
-	{name: "jvzoo_ipn_secret_key", desc: "JVZoo JVZIPN secret key, as JVZoo shows it under Seller Settings; it verifies both JVZoo URLs (\"\" removes it)", clear: true},
-	{name: "paykickstart_ipn_secret_keys", desc: "PayKickstart IPN secret keys, one for each PayKickstart campaign, separated by commas; replaces every stored key (\"\" removes them all)", clear: true},
-	{name: "shopify_webhook_secret", desc: "Shopify webhook signing secret, as Shopify shows it under Settings > Notifications > Webhooks; it verifies the Shopify webhook URL (\"\" removes it)", clear: true},
 	// LTV › Settings
 	{name: "user_ltv_customer_cparam", desc: "Tracking variable that carries a customer id: 0 off, 1-4 for c1-c4", values: []string{"0", "1", "2", "3", "4"}},
 	{name: "user_ltv_personalization_fields", desc: "Fields a landing page may personalize with: comma list of first_name, last_name, company, city, country, cf:<field_key>, rec:next_offer (\"\" none)", clear: true},
 	{name: "user_ltv_score_weights", desc: "Engagement score weights, volume:N,time:N,scroll:N,video:N,recency:N summing to 100 (\"\" the defaults 40/20/15/15/10)", clear: true},
 	{name: "user_ltv_rec_fatigue", desc: "Next-offer fatigue: times,days such as 3,21; 0 turns it off (\"\" the defaults)", clear: true},
-}
+}, integrationPrefFlags...)
 
 func registerPrefFlags(cmd *cobra.Command) {
 	for _, f := range prefFlags {

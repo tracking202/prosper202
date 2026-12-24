@@ -19,6 +19,7 @@ use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\Redactor;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
@@ -390,7 +391,7 @@ final class Processor
         Verification $verification
     ): array|Outcome|null {
         $source = $provider->source();
-        if (!in_array($source->value, HeldReplay::SOURCES, true)) {
+        if (!in_array($source->value, Registry::holding(), true)) {
             return null;
         }
         $accounts = $verification->accounts();

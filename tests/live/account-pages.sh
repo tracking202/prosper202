@@ -463,7 +463,7 @@ mysql_q "$DB" -e "UPDATE 202_users_pref SET ipqs_api_key='' WHERE user_id=$OWNER
 get "202-account/api-integrations.php" "$OUT/ai.html"
 submit "$OUT/ai.html" change_ipqs_api_key "202-account/api-integrations.php" "$OUT/ai-empty.html" ipqs_api_key=
 msgs "$OUT/ai-empty.html"
-has "$OUT/ai-empty.html" "The IPQualityScore API Key can&#039;t be empty!" "an empty key is refused under the field when none is saved"
+has "$OUT/ai-empty.html" "IPQualityScore API key can&#039;t be empty!" "an empty key is refused under the field when none is saved"
 get "202-account/api-integrations.php" "$OUT/ai.html"
 submit "$OUT/ai.html" change_ipqs_api_key "202-account/api-integrations.php" "$OUT/ai-ok.html" ipqs_api_key=u6-ipqs-key-0001
 has "$OUT/ai-ok.html" 'Your IPQualityScore API key was saved.' "a key saves"

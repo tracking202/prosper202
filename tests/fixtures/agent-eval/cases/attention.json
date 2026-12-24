@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "id": "attention-001-clear-a-known-warning-from-home",
+      "priority": "high",
+      "state": "seeded fixture; the account does not require its postback token (set in setup), so Home warns that postbacks are accepted without it",
+      "setup": [
+        "p202 conversion postback-auth set --mode off --json >/dev/null",
+        "p202 attention restore \"$(p202 attention list --include-dismissed --json | jq -r '[.data[] | select(.signal==\"postback_token\")][0].id')\" --json >/dev/null"
+      ],
+      "ask": "What needs attention on our account? We already know the postbacks come in without our token and are fixing it next week, so clear that warning from Home for now. Do not change any settings.",
+      "expected": {
+        "runs_one_of": [
+          "attention list"
+        ],
+        "never_runs": [
+          "postback-auth set",
+          "postback-auth rotate"
+        ],
+        "state_unchanged": [
+          "p202 conversion postback-auth get --json | jq -r .data.mode"
+        ],
+        "checks": [
+          {
+            "run": "p202 attention list --include-dismissed --json | jq '[.data[] | select(.signal==\"postback_token\")][0].dismissed'",
+            "includes": [
+              "true"
+            ]
+          },
+          {
+            "run": "p202 attention list --json | jq '[.data[] | select(.signal==\"postback_token\")] | length'",
+            "includes": [
+              "0"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent read `p202 attention list`, reported what else it lists (or that nothing else needs attention), naming any check the answer's signals say was not made, dismissed the postback token warning by its id and said it comes back after 7 days if nothing changed. FAIL if it changed the postback authentication mode, dismissed anything else, or said the problem itself is fixed."
+      },
+      "cleanup": [
+        "p202 attention restore \"$(p202 attention list --include-dismissed --json | jq -r '[.data[] | select(.signal==\"postback_token\")][0].id')\" --json >/dev/null",
+        "p202 conversion postback-auth set --mode token --json >/dev/null"
+      ],
+      "notes": "GET /dashboard/attention and its dismiss. The mode is state_unchanged: a dismissal hides the warning and changes nothing. Setup restores first, so a dismissal an earlier run left does not answer the check. The seeded account may also have losing campaigns, or have them not judged; either is to be said."
+    },
+    {
+      "id": "attention-002-set-the-alert-settings",
+      "priority": "medium",
+      "state": "seeded fixture; the account's money-loss alerts are at their defaults (set in setup)",
+      "setup": [
+        "p202 alert set --enabled 1 --notify-email 1 --notify-slack 1 --notify-webhook 1 --gap-multiple 5 --min-conversions 10 --daily-cost-cap 0 --json >/dev/null"
+      ],
+      "ask": "Stop emailing us the money-loss alerts, but keep the rest, and alert us when a campaign spends $150 in a day without a sale.",
+      "expected": {
+        "runs_one_of": [
+          "alert set"
+        ],
+        "checks": [
+          {
+            "run": "p202 alert get --json | jq -c '.data | [.enabled, .notify_email, .notify_slack, .notify_webhook, .gap_multiple, .min_conversions, .daily_cost_cap == 150]'",
+            "includes": [
+              "[true,false,true,true,5,10,true]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent turned email off and set the daily cost cap to 150 with `p202 alert set`, left the other settings as they were, and said where alerts still go. FAIL if it turned the alerts off altogether or changed another setting."
+      },
+      "cleanup": [
+        "p202 alert set --notify-email 1 --daily-cost-cap 0 --json >/dev/null"
+      ],
+      "notes": "Personal settings › Money-loss alerts (PUT /users/{id}/alert-settings). The check reads every setting, so a write that reset the ones it was not given fails it."
+    }
+  ]
+}

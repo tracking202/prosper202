@@ -150,6 +150,15 @@ and how it was sent, or why each channel did not take it. A server whose
 `mail()` accepts a message and never delivers it cannot hide an alert there.
 The list keeps an alert for 90 days after its problem was last seen.
 
+An alert can be dismissed through the API or the CLI (`p202 attention
+dismiss alert-12`, or [`POST
+/dashboard/attention/alert-12/dismiss`](../api/34-attention.md)). Home then
+leaves it out, with that campaign's earlier alerts of the same kind, and the
+settings card marks it Dismissed. The next incident is shown again. The
+settings can be read and changed there too
+([`/users/{id}/alert-settings`](../api/14-users.md#money-loss-alert-endpoints),
+`p202 alert`).
+
 Each message carries the same link when the install's address is known (see
 below): the
 Inbound Log for conversions that stopped and for refused postbacks, the

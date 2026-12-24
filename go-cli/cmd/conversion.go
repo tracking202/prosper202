@@ -85,11 +85,6 @@ var conversionListCmd = &cobra.Command{
 	},
 }
 
-// conversionSources is what a ledger row's source can be
-// (ConversionSource in 202-config/Conversion/Ledger), in the server's order.
-var conversionSources = []string{"pixel", "postback", "universal_pixel", "api", "subid_upload", "revenue_upload",
-	"legacy_pixel", "clickbank", "paykickstart", "jvzoo", "shopify", "zaxaa", "app_install", "goal", "legacy_baseline"}
-
 // conversionMatchMethods is how a conversion's click can have been found
 // (MatchMethod in 202-config/Conversion/Ledger), in the server's order.
 var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "visitor_cookie", "same_ip", "unknown"}

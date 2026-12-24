@@ -106,6 +106,9 @@ final class LtvFieldErrorsTest extends TestCase
             'The Maxx conversion consent_withheld marker is not a boolean' => 'a queued delivery has invalid stored consent metadata',
             'The Maxx conversion delivery has no valid click_id and conv_id' => 'a queued bridge payload has invalid stored conversion identity',
         ],
+        '202-config/Ltv/RevenueReferenceRepair.php' => [
+            'Revenue event ' => 'the event locked to be filled took no update',
+        ],
     ];
 
     public function testEveryValidationExceptionTheControllerBuildsNamesAField(): void

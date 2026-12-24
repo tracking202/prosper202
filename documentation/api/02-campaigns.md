@@ -7,10 +7,12 @@ Manage campaigns.
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | `GET` | `/campaigns` | List campaigns (paginated) |
+| `GET` | `/campaigns/overview` | Every campaign with its figures for a date range |
 | `GET` | `/campaigns/{id}` | Get a single campaign |
 | `POST` | `/campaigns` | Create a campaign |
 | `PUT` | `/campaigns/{id}` | Update a campaign |
 | `DELETE` | `/campaigns/{id}` | Delete a campaign |
+| `POST` | `/campaigns/setup` | Create a campaign with its category, account, landing page and link |
 | `POST` | `/campaigns/{id}/clone` | Copy a campaign's settings into a new one |
 | `POST` | `/campaigns/bulk-upsert` | Bulk create/update campaigns |
 
@@ -72,6 +74,108 @@ curl -X POST https://your-domain.com/api/v3/campaigns \
   }'
 ```
 
+## Set Up a Campaign and Its Link
+
+`POST /campaigns/setup` takes the parts of a tracking link and answers the
+link. Each part is the id of one of yours, or an object with the fields its own
+`POST` takes for a new one:
+
+| Part | A new one is | Required |
+| ---- | ------------ | -------- |
+| `aff_network` | a category (`POST /aff-networks`) | With a new campaign |
+| `ppc_network` | a traffic source (`POST /ppc-networks`), with its `variables`, a list of up to 50 as `POST /ppc-networks/{id}/variables` takes one | No |
+| `ppc_account` | a traffic source account (`POST /ppc-accounts`), on `ppc_network`, or on the traffic source its own `ppc_network_id` names | With `ppc_network` |
+| `campaign` | a campaign (`POST /campaigns`) | Yes |
+| `landing_page` | a simple landing page (`POST /landing-pages`); without it the link is direct | No |
+| `tracker` | the tracker (`POST /trackers`): `click_cpc` or `click_cpa`, `click_cloaking`, `text_ad_id`. Always new, never an id | No |
+
+The setup fills in the ids that join the parts, so a part that sends one
+(`campaign.aff_network_id`, `landing_page.aff_campaign_id`, the tracker's, and
+`ppc_account.ppc_network_id` beside `ppc_network`) is a `422`. A landing page
+named by id must be one of the campaign's, and a category sent beside a
+campaign's id must be the campaign's own. A refused field is named by its part:
+`landing_page.landing_page_url`. A new traffic source of a name you have already
+is a `422` naming that one's id.
+
+Everything new is created in one transaction: a failure in any part leaves
+nothing behind. Send an `Idempotency-Key` so a retry after a lost answer
+replays it.
+
+```bash
+curl -X POST "https://your-domain.com/api/v3/campaigns/setup" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Idempotency-Key: spring-setup" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "aff_network": 3,
+    "ppc_account": {"ppc_account_name": "Spring", "ppc_network_id": 5},
+    "campaign": {"aff_campaign_name": "Offer", "aff_campaign_url": "https://offer.example/?s=[[subid]]", "aff_campaign_payout": 12},
+    "landing_page": {"landing_page_nickname": "Page A", "landing_page_url": "https://lp.example/a"},
+    "tracker": {"click_cpc": 0.25}
+  }'
+```
+
+It answers `201`. `created` names the new parts, each with its record; a part
+named by id is answered by that id. `link` is what `GET /trackers/{id}/url`
+answers:
+
+```json
+{"data": {"created": ["ppc_account", "campaign", "landing_page", "tracker"],
+          "aff_network": {"aff_network_id": 3},
+          "campaign": {"aff_campaign_id": 42, "aff_campaign_name": "Offer"},
+          "link": {"tracker_id": 9, "direct_url": "https://lp.example/a?t202id=391"}}}
+```
+
+(Shortened.) `?dry_run=1` answers `200` with `would_create` and the records as
+they would be stored, `null` for the ids and the link, which only a real run
+gives. It makes the records and rolls them back, so it finds everything the
+setup would refuse. `?staged=1` records it as a proposal with that preview.
+
+The role needs `access_to_setup_section`. The key needs write scope on
+`campaigns` and on each kind of record it creates (`aff-networks`, `ppc-networks`,
+`ppc-accounts`, `landing-pages`, `trackers`), or stage scope on each to
+propose it; the [AI agent limits](32-agent-guard.md) check each kind too. Since 1.9.82, advertised as
+`features.campaign_setup`.
+
+### From a template
+
+`template` names an ad platform, a network or both by their `key` in
+[`GET /setup/templates`](27-setup.md#setup-templates--get-setuptemplates), and fills in what you leave out:
+
+- `source`: the traffic source with that platform's tokens as its variables, and
+  an account on it.
+- `network`: the category, and `[[subid]]` in the network's parameter of each
+  offer URL that does not carry it. Affise's page does not name its parameter,
+  so put `[[subid]]` in the URL yourself; without it the setup is a `422`.
+
+```bash
+curl -X POST "https://your-domain.com/api/v3/campaigns/setup" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Idempotency-Key: spring-template" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "template": {"source": "taboola", "network": "clickbank"},
+    "campaign": {"aff_campaign_name": "Offer", "aff_campaign_url": "https://hop.clickbank.net/?affiliate=me&vendor=them", "aff_campaign_payout": 40}
+  }'
+```
+
+What you send wins: a part you name is used as it is, and a field you send is
+left alone. A traffic source, category or account that the template would make
+and you have already (by the template's name; for the account, the only one on
+the traffic source) is used unchanged and listed in `reused`. When you have more
+than one, the setup is a `422` that names their ids, so you can send the one you
+mean. The key needs the scope for each part the template fills in, whether or
+not it turns out to be there.
+
+The answer adds:
+
+- `template`: `source`, `network`, `missing_variables` (tokens a traffic source
+  that was there does not have) and `warnings`.
+- `postback`: `url` to give the network, its `notes`, and `auth_mode` and
+  `recovered` as `GET /conversions/postback-code` answers them. `incomplete`
+  says why the URL has no token: a preview, a proposal applied later, or a key
+  without `conversions:write`. `null` without a network.
+
 ## Clone a Campaign
 
 `POST /campaigns/{id}/clone` creates a campaign with every setting of this
@@ -115,6 +219,43 @@ answers `200`:
 `?staged=1` the clone is recorded as a proposal whose `preview` is the dry
 run's answer and which keeps its `source_version`: applying it after the
 campaign changed is a `409`, so stage it again. Since 1.9.82, advertised as `features.campaign_clone`.
+
+## Every Campaign with Its Figures
+
+`GET /campaigns/overview` answers one row per campaign: the record
+`GET /campaigns` answers, with `total_clicks`, `total_click_throughs`,
+`total_leads`, `total_income`, `total_cost`, `total_net`, `epc`, `avg_cpc`,
+`conv_rate`, `roi` and `cpa` for a window. The figures are the campaign
+breakdown's (`GET /reports/breakdown?breakdown=campaign`), and a campaign with
+no clicks in the window is listed with `0`s, where the breakdown leaves it out.
+A removed campaign is not listed.
+
+| Parameter | Meaning |
+| --------- | ------- |
+| `period`, `time_from`, `time_to` | The window, as in the [reports](11-reports.md) (all time without one) |
+| `show` | Which clicks count: `all` (default), `real`, `filtered`, `filtered_bot`, `leads` |
+| `q`, `filter[<field>]` | Which campaigns, as on `GET /campaigns` |
+| `sort`, `sort_dir` | A field `GET /campaigns` sorts by, or any figure above |
+| `limit`, `offset` | The page: 50 rows by default, 500 at most |
+
+Any other parameter is a `422`, the reports' other filters included.
+
+```bash
+curl -H "Authorization: Bearer YOUR_API_KEY" \
+  "https://your-domain.com/api/v3/campaigns/overview?period=last7&sort=total_net&sort_dir=desc"
+```
+
+```json
+{"data": [{"aff_campaign_id": 42, "aff_campaign_name": "Summer Promo", "total_clicks": 180, "total_net": 61.5},
+          {"aff_campaign_id": 57, "aff_campaign_name": "Not started", "total_clicks": 0, "total_net": 0}],
+ "truncated": false, "pagination": {"total": 2, "limit": 50, "offset": 0},
+ "currency": "USD", "other_currencies": []}
+```
+
+(Rows are shortened.) The key needs read scope on `campaigns` and `reports`,
+and the role `access_to_setup_section`. A role without
+`access_to_campaign_data` gets the clicks, leads and money as `null`, with
+`masked: true`. Since 1.9.82, advertised as `features.campaign_overview`.
 
 ## Bulk Upsert
 

@@ -51,6 +51,14 @@ final class OutboundFlows
             'group' => self::WHEN_ON,
             'switch' => ['Personal Settings › Data & communication', '202-account/account.php#data-consent'],
         ],
+        'host_survey' => [
+            'title' => 'Hosting details',
+            'to' => self::TRACKING202,
+            'sends' => 'What this server runs: control panel, whether it is in a container, PHP version and database version, without anything that names this install.',
+            'when' => 'Once, after an administrator says yes in the installer or in Settings.',
+            'group' => self::WHEN_ON,
+            'switch' => ['Settings › Hosting details', '202-account/administration.php#host-survey'],
+        ],
         'benchmarks' => [
             'title' => 'Shared benchmarks',
             'to' => self::TRACKING202,

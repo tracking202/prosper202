@@ -544,37 +544,18 @@ class ReportSummaryForm extends ReportBasicForm
 	}
 
 	/**
-	 * The group keys of the two ledger levels, over a part aliased lcp joined
-	 * to its report row 2c. A key is never empty and never shared by two
-	 * different things (CLAUDE.md #17): a fixed one-letter prefix names the
-	 * kind, and a transaction id is carried as HEX of its bytes, so neither
-	 * the column's case-insensitive collation nor trailing-space padding can
-	 * fold two ids into one group. ReportSummaryTransactionsForm and
-	 * ReportSummaryGoalSourceForm read them back.
-	 *
-	 *   transaction_key  n (a click with no counted row), b (a counted row
-	 *                    with no transaction id, or a pre-ledger lead whose
-	 *                    value is its cache), t:<hex of the id>
-	 *   goal_source_key  n, g:<goal id>, s:<source>; a pre-ledger lead's
-	 *                    cached value is s:legacy_baseline, the row its next
-	 *                    conversion carries it in as
-	 *   match_method_key n, m:<match method>; a pre-ledger lead's cached
-	 *                    value is m:unknown, as its legacy_baseline row will be
+	 * The group keys of the ledger levels (LedgerLevels::keys()), by the
+	 * column each is selected as.
 	 *
 	 * @return array{transaction_key: string, goal_source_key: string, match_method_key: string}
 	 */
 	static function ledgerLevelKeys(): array
 	{
+		$keys = \Prosper202\Conversion\Ledger\LedgerLevels::keys('2c');
 		return [
-			'transaction_key' => "CASE WHEN lcp.conv_id IS NULL THEN IF(2c.leads > 0, 'b', 'n')"
-				. " WHEN lcp.transaction_id IS NULL OR lcp.transaction_id = '' THEN 'b'"
-				. " ELSE CONCAT('t:', HEX(lcp.transaction_id)) END",
-			'goal_source_key' => "CASE WHEN lcp.conv_id IS NULL THEN IF(2c.leads > 0, 's:legacy_baseline', 'n')"
-				. " WHEN lcp.goal_id > 0 THEN CONCAT('g:', lcp.goal_id)"
-				. " ELSE CONCAT('s:', lcp.source) END",
-			'match_method_key' => "CASE WHEN lcp.conv_id IS NULL THEN IF(2c.leads > 0, 'm:"
-				. \Prosper202\Conversion\Ledger\MatchMethod::UNKNOWN->value . "', 'n')"
-				. " ELSE CONCAT('m:', lcp.match_method) END",
+			'transaction_key' => $keys['transaction'],
+			'goal_source_key' => $keys['goal_source'],
+			'match_method_key' => $keys['match_method'],
 		];
 	}
 
@@ -838,20 +819,14 @@ class ReportSummaryForm extends ReportBasicForm
 		}
 
 		if ($ledgerLevel) {
-			// One row per counted ledger row (a part) of each click: income is
-			// the part's own amount, and the click's clicks, click-throughs,
-			// leads and cost sit on exactly one part of it, so every group
-			// adds up to its parent and to the report without the ledger
-			// levels (LedgerReportSql). A click with no counted row is one
-			// part with none, carrying its report row whole.
-			$whole = "(lcp.conv_id IS NULL OR lcp.primary_part = 1)";
-			$info_sql .= "
-				SUM(IF($whole, 2c.clicks, 0)) AS clicks,
-				SUM(IF($whole, 2c.click_out, 0)) AS click_out,
-				SUM(IF($whole, 2c.leads, 0)) AS leads,
-				SUM(IF(lcp.conv_id IS NULL, 2c.income, lcp.amount)) AS income,
-				SUM(IF($whole, 2c.cost, 0)) AS cost
-			";
+			// One row per counted ledger row (a part) of each click; the
+			// click's own figures sit on one part of it (LedgerLevels).
+			$sums = \Prosper202\Conversion\Ledger\LedgerLevels::sums('2c', '2c.cost');
+			$info_sql .= implode(",\n", array_map(
+				static fn (string $sum, string $column): string => "$sum AS $column",
+				$sums,
+				array_keys($sums)
+			)) . "\n";
 		} else {
 			$info_sql .= "
 				SUM(2c.clicks) AS clicks,
@@ -1002,7 +977,7 @@ class ReportSummaryForm extends ReportBasicForm
 			$clickScope = "s.user_id" . $user_id_query
 				. " AND s.click_time >= " . (int) $this->getStartTime()
 				. " AND s.click_time <= " . (int) $this->getEndTime();
-			$info_sql .= "LEFT OUTER JOIN " . \Prosper202\Conversion\Ledger\LedgerReportSql::partsTable($clickScope) . " AS lcp ON (2c.click_id = lcp.click_id)";
+			$info_sql .= \Prosper202\Conversion\Ledger\LedgerLevels::join('2c', $clickScope);
 		}
 
 		if ($this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PUBLISHERS)) {
@@ -5237,15 +5212,7 @@ class ReportSummaryTotalForm
 	 */
 	function getTransactionKeyLabel(): string
 	{
-		$key = (string) $this->getTransactionKey();
-		if (str_starts_with($key, 't:')) {
-			$id = hex2bin(substr($key, 2));
-			return $id === false ? '[Unreadable transaction ID]' : $id;
-		}
-		if ($key === 'n') {
-			return '[Not converted]';
-		}
-		return '[No transaction ID]';
+		return \Prosper202\Conversion\Ledger\LedgerLevels::transactionLabel((string) $this->getTransactionKey());
 	}
 
 	/**
@@ -5254,16 +5221,7 @@ class ReportSummaryTotalForm
 	 */
 	function getGoalSourceKeyLabel(): string
 	{
-		$key = (string) $this->getGoalSourceKey();
-		if (str_starts_with($key, 'g:')) {
-			$name = (string) $this->getGoalName();
-			return 'Goal: ' . ($name !== '' ? $name : '#' . substr($key, 2) . ' (not found)');
-		}
-		if (str_starts_with($key, 's:')) {
-			$source = \Prosper202\Conversion\Ledger\ConversionSource::tryFrom(substr($key, 2));
-			return $source !== null ? $source->label() : substr($key, 2);
-		}
-		return '[Not converted]';
+		return \Prosper202\Conversion\Ledger\LedgerLevels::goalSourceLabel((string) $this->getGoalSourceKey(), $this->getGoalName());
 	}
 
 	/**
@@ -5272,12 +5230,7 @@ class ReportSummaryTotalForm
 	 */
 	function getMatchMethodKeyLabel(): string
 	{
-		$key = (string) $this->getMatchMethodKey();
-		if (str_starts_with($key, 'm:')) {
-			$method = \Prosper202\Conversion\Ledger\MatchMethod::tryFrom(substr($key, 2));
-			return $method !== null ? $method->label() : substr($key, 2);
-		}
-		return '[Not converted]';
+		return \Prosper202\Conversion\Ledger\LedgerLevels::matchMethodLabel((string) $this->getMatchMethodKey());
 	}
 
 	function setGoalName($arg0)
@@ -5623,7 +5576,9 @@ class ReportSummaryTotalForm
 					$child_tracking_form = $this->getChildForm();
 				}
 				$child_tracking_form->populate($arg0);
-				$tmp_array[$child_tracking_form->getId()] = $child_tracking_form;
+				// Under the key it was looked up by: a rotator level's getId() is ''
+				// for the none group, so each of its rows replaced the last.
+				$tmp_array[$index] = $child_tracking_form;
 				$this->setChildArray($tmp_array);
 			}
 		}

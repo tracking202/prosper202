@@ -328,8 +328,11 @@ var ltvPaybackRefitCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Post("reports/payback/learning", map[string]interface{}{})
+		data, err := c.PostUpdate("reports/payback/learning", nil, map[string]interface{}{})
 		if err != nil {
+			if api.MayHaveRun(err) {
+				return withHint(err, "The fit may have been stored, or may still be running: `p202 ltv payback` shows the figures in use. Wait a minute before running it again. If it fails again, `p202 config test` checks the connection and `p202 system health` the server.")
+			}
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
 				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.81; upgrade the server.")

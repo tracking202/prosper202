@@ -68,6 +68,7 @@
 - [Sync](api/16-sync.md)
 - [Capabilities](api/17-capabilities.md)
 - [Me: who is signed in](api/30-me.md)
+- [What needs attention: alerts, postback problems and losing campaigns in one list, with dismiss](api/34-attention.md)
 - [Privacy: export or delete one person's data](api/34-privacy.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
 - [Audit log: who changed what, with a check that it was not altered](api/35-audit.md)

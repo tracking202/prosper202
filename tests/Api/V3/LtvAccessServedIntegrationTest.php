@@ -130,7 +130,7 @@ final class LtvAccessServedIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         $ids = implode(', ', array_keys(self::USERS));
-        foreach (['202_offer_pools', '202_revenue_receipts', '202_revenue_events', '202_customers', '202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_offer_pools', '202_revenue_receipts', '202_revenue_reference_repairs', '202_revenue_events', '202_customers', '202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($ids)");
         }
         self::q("DELETE FROM 202_role_permission WHERE role_id IN ($ids)");
@@ -231,6 +231,44 @@ final class LtvAccessServedIntegrationTest extends TestCase
         $ledger = "/ltv/customers/$id/ledger?transaction_id=receipt-sample";
         self::assertSame(404, self::call('GET', $ledger, self::$keys['990583'])[0]);
         self::assertCount(1, self::call('GET', $ledger, $reader)[1]['data']['events']);
+    }
+
+    /** Reading needs ltv:read, filling ltv:write, and both the account whose event it is. */
+    public function testReferenceRepairIsScopedAndItsDryRunWritesNothing(): void
+    {
+        self::requireScratch();
+        $id = self::insert('INSERT INTO 202_customers SET user_id=' . self::ALL
+            . ", primary_ref='reference',first_seen_time=1,last_activity_time=1,created_at=1,updated_at=1");
+        $event = self::insert('INSERT INTO 202_revenue_events SET user_id=' . self::ALL . ", customer_id=$id,"
+            . " event_type='purchase', amount=49.95, currency='USD', occurred_at=1764000000, source='api',"
+            . " idempotency_key='INV-served', created_at=1");
+        $reader = self::$keys['read'];
+        $writer = self::$keys[(string) self::ALL];
+        $path = "/ltv/revenue/$event/references";
+        [$status, $body, $context] = self::call('GET', "/ltv/revenue/missing-references?customer_id=$id", $reader);
+        self::assertSame([200, [$event]], [$status, array_column($body['data']['events'] ?? [], 'event_id')], $context);
+        $fill = ['customer_id' => $id, 'idempotency_key' => 'INV-served', 'event_type' => 'purchase', 'amount' => 49.95,
+            'currency' => 'USD', 'occurred_at' => 1764000000, 'transaction_id' => 'pi_served', 'reason' => 'served'];
+        foreach (['', '?dry_run=1'] as $query) {
+            self::assertSame(403, self::call('POST', $path . $query, $reader, $fill)[0], 'a read key');
+            self::assertSame(403, self::call('POST', $path . $query, self::$keys['users only'], $fill)[0], 'another scope');
+            self::assertSame(403, self::call('POST', $path . $query, self::$keys[(string) self::NONE], $fill)[0], 'a role without LTV');
+            self::assertSame(404, self::call('POST', $path . $query, self::$keys['990583'], $fill)[0], 'another account');
+        }
+        [$status, $body, $context] = self::call('POST', "$path?dry_run=1", $writer, $fill);
+        self::assertSame([200, 'would_fill', true], [$status, $body['data']['status'] ?? null, $body['data']['dry_run'] ?? null], $context);
+        self::assertSame(422, self::call('POST', "$path?dry_run=maybe", $writer, $fill)[0]);
+        self::assertSame(422, self::call('POST', "$path?staged=1", $writer, $fill)[0], 'it cannot be staged');
+        [$status, $body, $context] = self::call('POST', $path, $writer, ['amount' => 50] + $fill);
+        self::assertSame(409, $status, $context);
+        self::assertNull(self::call('GET', $path, $reader)[1]['data']['event']['transaction_id'], 'nothing written so far');
+        foreach (['filled', 'unchanged'] as $expected) {
+            [$status, $body, $context] = self::call('POST', $path, $writer, $fill);
+            self::assertSame([200, $expected], [$status, $body['data']['status'] ?? null], $context);
+        }
+        [, $body, $context] = self::call('GET', $path, $reader);
+        self::assertSame(['pi_served', 1], [$body['data']['event']['transaction_id'], count($body['data']['repairs'])], $context);
+        self::assertSame(404, self::call('GET', $path, self::$keys['990583'])[0]);
     }
 
     public function testWhatCapabilitiesSaysIsWhatTheRoutesAnswer(): void
