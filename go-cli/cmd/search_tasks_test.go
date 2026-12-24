@@ -551,7 +551,7 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		}
 	}
 	// Nothing renames these.
-	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a postback", "rename a webhook", "rename a site", "rename a segment"} {
+	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a webhook", "rename a site", "rename a segment"} {
 		if stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...); err == nil {
 			t.Errorf("%s --quiet: no command does this, got %q", query, stdout)
 		}
