@@ -643,7 +643,7 @@ the commands lack the word, not the capability. Measurements are in
   (`https://phar.phpunit.de/phpunit-9.phar`):
   `php phpunit-9.phar --bootstrap vendor/autoload.php tests/...`.
 - **Expect ~76 environmental errors on a partial vendor/** (suites needing
-  Symfony Console, Slim, a live DB or memcache). Run the suites relevant to
+  Symfony Console, a live DB or memcache). Run the suites relevant to
   the change and say which could not run.
 - **The phar takes ONE path argument**; extra paths are silently ignored.
   One path per invocation, and compare the test count with what the path
