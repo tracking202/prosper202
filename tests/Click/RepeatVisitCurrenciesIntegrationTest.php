@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Click;
 
+use Api\V3\Controllers\CampaignsController;
 use Api\V3\Controllers\FatigueController;
 use Api\V3\Controllers\PriceTestsController;
 use Api\V3\Controllers\ReportsController;
@@ -157,9 +158,11 @@ final class RepeatVisitCurrenciesIntegrationTest extends TestCase
         self::assertSame(self::WHOLE[$show], self::figures($summary['data'] + ['other_currencies' => $summary['other_currencies']]), 'summary');
 
         $reads = [
+            'campaign overview' => static fn (array $p): array => (new CampaignsController(self::requireScratch(), self::USER))->overview($p),
             'breakdown' => static fn (array $p): array => self::reports()->breakdown($p + ['breakdown' => 'campaign']),
             'groups' => static fn (array $p): array => self::reports()->groups($p + ['by' => 'campaign']),
             'groups in two levels' => static fn (array $p): array => self::reports()->groups($p + ['by' => 'campaign,country']),
+            'groups by conversion' => static fn (array $p): array => self::reports()->groups($p + ['by' => 'campaign,transaction,match_method']),
             'timeseries' => static fn (array $p): array => self::reports()->timeseries($p + ['interval' => 'hour', 'group_by' => 'campaign']),
             'daypart' => static fn (array $p): array => self::reports()->daypart($p),
             'weekpart' => static fn (array $p): array => self::reports()->weekpart($p),

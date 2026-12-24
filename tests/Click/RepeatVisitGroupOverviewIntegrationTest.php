@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Click;
 
+use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
@@ -81,6 +82,46 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
     }
 
     /**
+     * That the REST reports by transaction, goal and match method have the
+     * page's groups, each with the page's figures.
+     *
+     * @param array<string, array<string, array<string, float|array{int, float}>>> $page groups()
+     */
+    private static function assertTheApiHasThem(array $page, string $show): void
+    {
+        $w = self::window();
+        $params = ['show' => $show, 'time_from' => (string) $w['from'], 'time_to' => (string) $w['to']];
+        $key = [
+            'TRANSACTIONS' => static fn (string $id): string => $id === 'no_transaction_id' ? 'b' : str_replace('transaction:', 't:', $id),
+            'GOAL_SOURCE' => static fn (string $id): string => str_replace(['source:', 'goal:'], ['s:', 'g:'], $id),
+            'MATCH_METHOD' => static fn (string $id): string => "m:$id",
+        ];
+        foreach (['TRANSACTIONS' => 'transaction', 'GOAL_SOURCE' => 'goal', 'MATCH_METHOD' => 'match_method'] as $level => $name) {
+            $reports = new ReportsController(self::requireScratch(), self::USER);
+            $answers = [
+                'groups' => $reports->groups($params + ['by' => $name])['data'],
+                'breakdown' => $reports->breakdown($params + ['breakdown' => $name])['data'],
+            ];
+            foreach ($answers as $report => $rows) {
+                $found = [];
+                foreach ($rows as $row) {
+                    $figures = ['clicks' => (float) $row['total_clicks'], 'leads' => (float) $row['total_leads'],
+                        'income' => (float) $row['total_income'], 'cost' => (float) $row['total_cost']];
+                    foreach ($row['other_currencies'] ?? [] as $other) {
+                        $figures[$other['currency'] ?? 'none'] = [$other['conversions'], (float) $other['amount']];
+                    }
+                    $found[$row['id'] === null ? 'n' : $key[$level]($row['id'])] = $figures;
+                }
+                // A breakdown has no row for the clicks with no value at its level.
+                $expected = $report === 'breakdown' ? array_diff_key($page[$level] ?? [], ['n' => 1]) : $page[$level] ?? [];
+                ksort($expected);
+                ksort($found);
+                self::assertEqualsWithDelta($expected, $found, 0.00001, "the API's $report by $name, show=$show");
+            }
+        }
+    }
+
+    /**
      * [the old value, [what happens after], [clicks, leads, income, cost] by
      * campaign in `all`, `real` and `filtered`]. 'own' is on the real click,
      * 'moved' on its repeat visit; a third word 'refund' takes the sale back,
@@ -131,6 +172,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
             }
             foreach ($expected as $show => $figures) {
                 $found = self::groups($show);
+                self::assertTheApiHasThem($found, $show);
                 $figures = array_combine(['clicks', 'leads', 'income', 'cost'], array_map('floatval', $figures));
                 foreach (['CAMPAIGN', ...array_keys(self::KEYS)] as $level) {
                     $sum = array_map(static fn (string $f): float => array_sum(array_column($found[$level] ?? [], $f)), array_combine(array_keys($figures), array_keys($figures)));
@@ -151,6 +193,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
         self::convert(self::click(2, 15, ['campaign' => self::ACCUMULATE_CAMPAIGN, 'reason' => ClickFilterVerdict::REPEAT_VISIT]), '6', ['transaction_id' => 'a']);
 
         $after = self::groups('real');
+        self::assertTheApiHasThem($after, 'real');
         $sale = ['TRANSACTIONS' => 't:' . strtoupper(bin2hex('a')), 'GOAL_SOURCE' => 's:postback', 'MATCH_METHOD' => 'm:click_id'];
         foreach (self::KEYS as $level => $key) {
             self::assertEquals([
@@ -159,6 +202,23 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
                 $sale[$level] => ['clicks' => 1.0, 'leads' => 1.0, 'income' => 6.0, 'cost' => 0.5],
             ], $after[$level], $level);
         }
+    }
+
+    /** A click in two groups, its older value's and its moved sale's, reached the goal once: in the group that counts it. */
+    public function testAGoalReachedIsInTheOneGroupThatCountsTheClick(): void
+    {
+        self::oldClick(self::ACCUMULATE_CAMPAIGN, '20', true);
+        $repeat = self::click(2, 15, ['campaign' => self::ACCUMULATE_CAMPAIGN, 'reason' => ClickFilterVerdict::REPEAT_VISIT]);
+        self::convert($repeat, '6', ['transaction_id' => 'a']);
+        self::reachGoal($repeat);
+        $w = self::window();
+        $answer = (new ReportsController(self::requireScratch(), self::USER))->breakdown(['breakdown' => 'transaction', 'goals' => (string) self::GOAL,
+            'show' => 'real', 'time_from' => (string) $w['from'], 'time_to' => (string) $w['to']]);
+        $found = [];
+        foreach ($answer['data'] as $row) {
+            $found[$row['id']] = [(int) $row['total_clicks'], (float) $row['total_income'], $row['goals'][0]['reached']];
+        }
+        self::assertEquals(['no_transaction_id' => [0, 20.0, 0], 'transaction:61' => [1, 6.0, 1]], $found);
     }
 
     /** @return iterable<string, array{string, string, float, array<string, array{int, float}>, array<string, array{int, float}>}> */
@@ -185,6 +245,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
         self::q("UPDATE 202_conversion_logs SET currency = '$moved' WHERE conv_id = $conv");
 
         $found = self::groups('real');
+        self::assertTheApiHasThem($found, 'real');
         $dollars = $value === [] ? 20.0 : 0.0;
         $whole = ['clicks' => 1.0, 'leads' => 1.0, 'income' => $income + $dollars, 'cost' => 0.5];
         foreach ([$sale, $value] as $others) {
