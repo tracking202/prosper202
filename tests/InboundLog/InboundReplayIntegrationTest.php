@@ -562,7 +562,8 @@ final class InboundReplayIntegrationTest extends TestCase
         return [
             // endpoint, fields, match, pixel type, source, payout, transaction id, traffic-source postbacks queued
             'the global pixel, by its cookie' => ['gpx', ['amount' => '7.25', 'txid' => 'NW-3001'], 'cookie', 1, 'pixel', 7.25, 'NW-3001', 1],
-            'the global pixel, guessed from the address' => ['gpx', [], 'same_ip', 1, 'pixel', 30.0, null, 1],
+            // A click guessed from the address is announced to no ad platform (MatchMethod::isInferred()).
+            'the global pixel, guessed from the address' => ['gpx', [], 'same_ip', 1, 'pixel', 30.0, null, 0],
             'the universal pixel, by its subid' => ['upx', ['subid' => $click, 'amount' => '9'], 'click_id', 3, 'universal_pixel', 9.0, null, 1],
             // A global postback whose SubID was unfilled, its click found by the ad click id it sent back.
             'the global postback, by its ad click id' => ['gpb', ['subid' => '', 'gclid' => 'Cj0KCQ-demo', 'amount' => '4', 'txid' => 'NW-3003'],

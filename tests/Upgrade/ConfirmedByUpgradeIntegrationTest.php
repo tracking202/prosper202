@@ -90,7 +90,7 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
 
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame('1.9.83', self::storedVersion());
             self::assertTrue(ConfirmedBy::columnPresent($conn));
             self::assertTrue(ConfirmedBy::goalEventsColumnPresent($conn));
             self::assertSame('', self::confirmedBy());

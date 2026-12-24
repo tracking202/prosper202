@@ -126,7 +126,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
                 }
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
-                self::assertSame('1.9.82', self::storedVersion());
+                self::assertSame('1.9.83', self::storedVersion());
                 self::assertSame($installed, self::prefColumns(), 'the upgraded table is the installed one');
                 self::assertSame(
                     [['37', 'kept']],
