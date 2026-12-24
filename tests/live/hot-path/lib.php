@@ -16,6 +16,11 @@ if (\PHP_SAPI !== 'cli') {
     exit;
 }
 
+// What is started here inherits this process's environment: a server that takes one request at a time, and no proxy.
+foreach (['PHP_CLI_SERVER_WORKERS', 'http_proxy', 'https_proxy'] as $unwanted) {
+    putenv($unwanted);
+}
+
 /** Every tree starts at this second (2026-01-05 08:00:00 UTC, a Monday) when its clock is the shim's. */
 const EPOCH = 1_767_600_000;
 
@@ -71,10 +76,13 @@ function claim(): \mysqli
     return $db;
 }
 
-/** @param list<string> $command */
-function run(array $command, ?string $cwd = null, ?array $env = null): string
+/**
+ * @param list<string> $command
+ * @param array<string, string> $env beside this process's own
+ */
+function run(array $command, ?string $cwd = null, array $env = []): string
 {
-    $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $env);
+    $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $env + getenv());
     if ($process === false) {
         throw new CannotRun('could not start ' . $command[0]);
     }
@@ -340,7 +348,7 @@ final class Tree
         return $written;
     }
 
-    /** @return array<string, string> */
+    /** @return array<string, string> the tree's own variables, beside this process's */
     public function environment(): array
     {
         foreach (['tmp', 'state'] as $made) {
@@ -348,11 +356,10 @@ final class Tree
                 mkdir("$this->dir.$made", 0700);
             }
         }
-        $env = array_diff_key(getenv(), ['PHP_CLI_SERVER_WORKERS' => true, 'http_proxy' => true, 'https_proxy' => true]);
         $env = [
             'TMPDIR' => "$this->dir.tmp", 'P202_SERVER_STATE_DIR' => "$this->dir.state",
             'P202_TRUSTED_PROXIES' => '127.0.0.1', 'TZ' => 'UTC',
-        ] + $env;
+        ];
         if ($this->clockFile !== null) {
             $env = ['LD_PRELOAD' => Clock::library($this->work), 'P202_SHIM' => $this->clockFile] + $env;
         }
@@ -380,7 +387,7 @@ final class Tree
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', "$this->dir.access", 'a']],
             $pipes,
             $this->dir,
-            $this->environment()
+            $this->environment() + getenv()
         );
         if ($process === false) {
             throw new CannotRun("could not serve $this->name");

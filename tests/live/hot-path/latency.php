@@ -82,7 +82,7 @@ final class Fpm implements Server
         file_put_contents("$tree->dir.fpm.conf", $config . ($root ? "user = root\ngroup = root\n" : ''));
         @unlink($this->socket);
         $process = proc_open(['setpriv', '--pdeathsig', 'TERM', $binary, '-F', '-y', "$tree->dir.fpm.conf", '-d', 'opcache.enable=1', ...($root ? ['-R'] : [])],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', "$tree->dir.access", 'a']], $pipes, $tree->dir, $environment);
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', "$tree->dir.access", 'a']], $pipes, $tree->dir, $environment + getenv());
         if ($process === false) {
             throw new CannotRun("could not start $binary");
         }
