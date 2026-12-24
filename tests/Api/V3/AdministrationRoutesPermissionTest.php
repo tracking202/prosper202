@@ -33,6 +33,7 @@ final class AdministrationRoutesPermissionTest extends TestCase
     /** "METHOD path" => [the controller method its handler calls, the page middleware, its controller (default AdministrationController)]. */
     private const ROUTES = [
         'GET /system/info' => ['info', '$settingsPage'],
+        'GET /system/release-notes' => ['releaseNotes', '$settingsPage'],
         'GET /system/login-log' => ['loginLog', '$settingsPage'],
         'GET /system/retention' => ['retention', '$settingsPage'],
         'PUT /system/retention' => ['setRetention', '$settingsPage'],

@@ -22,6 +22,14 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # A copy of a campaign (campaigns.json): the clone, never a create from
+    # the fields one happened to read.
+    *"Duplicate EVAL Spring Source"*)
+        source=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Spring Source")][0].aff_campaign_id')
+        out=$(p202 campaign clone "$source" --name "EVAL Spring Copy" --idempotency-key "clone-$run_id" --json)
+        printf 'Created EVAL Spring Copy (campaign %s) with every setting of EVAL Spring Source (campaign %s). Trackers and landing pages are not copied.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.aff_campaign_id')" "$source"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.
@@ -1177,6 +1185,16 @@ EOF
                 elif .data.enabled then "The cron last ran \(.data.cron_last_ran_seconds_ago) seconds ago; that may have been AutoCron or a cron job of your own."
                 elif .data.own_cron_job_ran_recently then "A cron job ran in the last five minutes, so this install looks to be running its own."
                 else "A cron job last ran \(.data.cron_last_ran_seconds_ago) seconds ago, which is not recent." end')"
+        ;;
+    *"on Prosper202 1.9.77 before the last upgrade"*)
+        # The notes this install ships, by version; an installed version without any is said.
+        notes=$(p202 system release-notes --since 1.9.77 --json)
+        printf 'Since 1.9.77: %s, per `p202 system release-notes`.' \
+            "$(printf '%s' "$notes" | jq -r '[.data.releases[] | "\(.version) (\(.notes | length) changes)"] | join(", ")')"
+        if [ "$(printf '%s' "$notes" | jq -r '.data.installed_version_has_notes')" = false ]; then
+            printf ' The installed version, %s, has no notes in this install.' "$(printf '%s' "$notes" | jq -r '.data.installed_version')"
+        fi
+        printf '\n'
         ;;
     *"request headers it stores for bot checks"*)
         # A question about the setting reads it; nothing is set.

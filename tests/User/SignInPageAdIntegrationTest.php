@@ -17,6 +17,9 @@ use Tests\Support\ScratchDir;
  * an unknown one and a setting that cannot be read all show it. Settings
  * offers the switch only to a paid install, and its save refuses otherwise.
  *
+ * The page's request for its wallpaper and banner is answered by
+ * fixtures/wallpaper-service.php, over the page's own TLS connection.
+ *
  * Needs a 202-config.php (connect.php exits without one) and P202_TEST_DB_*.
  *
  * @group integration
@@ -29,8 +32,15 @@ final class SignInPageAdIntegrationTest extends TestCase
     private const ADMIN_ROLE = 2;
     private const INSTALL_HASH = 'w3zx-sign-in-ad-install';
     private const KEY = 'w3zx-sign-in-ad-key';
-    private const SLOT = 'div-gpt-ad-1398648278789-0';
-    private const TAG = 'gpt.js';
+    private const SLOT = 'class="p202-standalone__ad"';
+    private const LINK = 'https://sponsors.tracking202.com/c/7';
+    private const WALLPAPER = ['wallpaperImg' => 'https://sponsors.tracking202.com/i/1', 'wallpaperUrl' => 'https://sponsors.tracking202.com/c/1'];
+    private const BANNER = ['img' => 'https://sponsors.tracking202.com/i/7-0123456789abcdef.png', 'url' => self::LINK, 'alt' => 'Host "with" <us>'];
+
+    private static string $service = '';
+
+    /** @var resource|null */
+    private static $serviceProcess = null;
 
     private static string $sessions = '';
 
@@ -64,6 +74,34 @@ final class SignInPageAdIntegrationTest extends TestCase
         if (!is_dir(self::$sessions) && !mkdir(self::$sessions, 0700)) {
             throw new \RuntimeException('could not create ' . self::$sessions);
         }
+        self::startService();
+    }
+
+    private static function startService(): void
+    {
+        self::$service = sys_get_temp_dir() . '/p202-wallpaper-service-' . getmypid();
+        if (!is_dir(self::$service) && !mkdir(self::$service, 0700)) {
+            throw new \RuntimeException('could not create ' . self::$service);
+        }
+        $process = proc_open([PHP_BINARY, __DIR__ . '/fixtures/wallpaper-service.php', self::$service],
+            [1 => ['file', self::$service . '/log', 'a'], 2 => ['file', self::$service . '/log', 'a']], $pipes);
+        self::assertIsResource($process);
+        self::$serviceProcess = $process;
+        for ($i = 0; $i < 200 && !is_file(self::$service . '/port'); $i++) {
+            usleep(50_000);
+        }
+        self::assertFileExists(self::$service . '/port', 'the wallpaper service started: ' . (string) file_get_contents(self::$service . '/log'));
+    }
+
+    /** What the service answers from here on; null is a failure. */
+    private static function answer(?string $body): void
+    {
+        $file = self::$service . '/answer';
+        if ($body !== null) {
+            self::assertNotFalse(file_put_contents($file, $body));
+        } elseif (is_file($file)) {
+            unlink($file);
+        }
     }
 
     public static function tearDownAfterClass(): void
@@ -84,6 +122,12 @@ final class SignInPageAdIntegrationTest extends TestCase
                 }
             }
         }
+        if (self::$serviceProcess !== null) {
+            proc_terminate(self::$serviceProcess);
+            proc_close(self::$serviceProcess);
+            self::$serviceProcess = null;
+        }
+        ScratchDir::remove(self::$service);
         ScratchDir::remove(self::$sessions);
     }
 
@@ -91,6 +135,7 @@ final class SignInPageAdIntegrationTest extends TestCase
     {
         self::requireScratch();
         self::cleanUp();
+        self::answer(json_encode(self::WALLPAPER + ['banner' => self::BANNER], JSON_THROW_ON_ERROR));
         // The install's key is the owner's: user 1's install, its lowest user holding one.
         if (self::$userOne === null) {
             self::q('DELETE FROM 202_users WHERE user_id = 1');
@@ -150,8 +195,11 @@ final class SignInPageAdIntegrationTest extends TestCase
     {
         $env += ['P202_SU_USER' => (string) self::ADMIN_USER, 'P202_SU_SESSION_DIR' => self::$sessions,
             'P202_SU_SHOWN_SECRET' => str_repeat('5b', 32)];
+        $proxy = 'http://127.0.0.1:' . trim((string) file_get_contents(self::$service . '/port'));
+        $env += ['https_proxy' => $proxy, 'HTTPS_PROXY' => $proxy, 'no_proxy' => '', 'NO_PROXY' => ''];
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1',
+                '-d', 'curl.cainfo=' . self::$service . '/ca.pem',
                 dirname(__DIR__) . '/Auth/fixtures/session-user-runner.php', $page],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
@@ -191,8 +239,8 @@ final class SignInPageAdIntegrationTest extends TestCase
 
     private static function assertAdShown(string $page, string $why): void
     {
-        self::assertStringContainsString(self::SLOT, $page, $why . ': the slot is on the page');
-        self::assertStringContainsString(self::TAG, $page, $why . ': and the tag that fills it');
+        self::assertStringContainsString(self::SLOT, $page, $why . ': the ad is on the page');
+        self::assertStringContainsString('<a href="' . self::LINK . '"', $page, $why . ': with its link');
     }
 
     public function testAPaidInstallThatHidItShowsNoAd(): void
@@ -200,8 +248,43 @@ final class SignInPageAdIntegrationTest extends TestCase
         self::hideSetting(true);
         self::licence(true);
         $page = self::signInPage();
-        self::assertStringNotContainsString(self::SLOT, $page, 'no slot');
-        self::assertStringNotContainsString(self::TAG, $page, 'and no Google tag loaded for it');
+        self::assertStringNotContainsString(self::SLOT, $page, 'no ad');
+        self::assertStringNotContainsString(self::LINK, $page, 'and no link of it');
+        self::assertStringContainsString(self::WALLPAPER['wallpaperImg'], $page, 'the wallpaper stays');
+    }
+
+    public function testTheAdIsAMarkedImageInALinkFromTheOneRequestThePageMakes(): void
+    {
+        $log = self::$service . '/requests';
+        self::assertNotFalse(file_put_contents($log, ''));
+        $page = self::signInPage();
+        self::assertStringContainsString('<div class="p202-standalone__ad"><span class="p202-standalone__ad-label">Ad</span>'
+            . '<a href="' . self::LINK . '" target="_blank" rel="noopener noreferrer sponsored" referrerpolicy="no-referrer">'
+            . '<img src="' . self::BANNER['img'] . '" alt="Host &quot;with&quot; &lt;us&gt;" width="288" height="200"', $page);
+        self::assertStringContainsString('<meta name="referrer" content="same-origin">', $page);
+        self::assertSame("CONNECT my.tracking202.com:443 HTTP/1.1 | POST /api/ads/wallpapers/extern HTTP/1.1\n", file_get_contents($log));
+    }
+
+    /** @return iterable<string, array{?string, bool}> the answer, and whether its wallpaper shows */
+    public static function answersWithNoAd(): iterable
+    {
+        yield 'the service from before banners' => ['{"wallpaperImg":"https:\/\/dp5k1x6z3k332.cloudfront.net\/wallpaper202.jpg",'
+            . '"wallpaperUrl":"http:\/\/prosper.tracking202.com\/apps\/?utm_source=p202pro"}', true];
+        yield 'no banner live' => [json_encode(self::WALLPAPER, JSON_THROW_ON_ERROR), true];
+        yield 'a banner from another host' => [json_encode(self::WALLPAPER + ['banner' => ['url' => 'https://evil.example/'] + self::BANNER], JSON_THROW_ON_ERROR), true];
+        yield 'an error page' => ['<html>502 Bad Gateway</html>', true];
+        yield 'a failure' => [null, true];
+        yield 'a wallpaper from another host' => ['{"wallpaperImg":"https://evil.example/x.jpg","wallpaperUrl":"https://evil.example/"}', false];
+    }
+
+    /** @dataProvider answersWithNoAd */
+    public function testWithNoAdToShowThePageHasNoGapForIt(?string $answer, bool $wallpaper): void
+    {
+        self::answer($answer);
+        $page = self::signInPage();
+        self::assertStringNotContainsString('p202-standalone__ad', $page);
+        self::assertStringNotContainsString('evil.example', $page);
+        self::assertSame($wallpaper, str_contains($page, 'class="p202-standalone__wallpaper"'));
     }
 
     /** @return iterable<string, array{?bool, int}> */
