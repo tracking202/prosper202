@@ -30,9 +30,11 @@ var adSpendSyncCmd = &cobra.Command{
 		"hour into the spend ledger every hour. It is off until enabled. The first run reads the last 30\n" +
 		"days; later runs re-read the trailing 72 hours, since spend settles after the clicks. A run reads\n" +
 		"a day at a time and the next run goes on where one stopped; a row the ledger cannot take keeps\n" +
-		"the run not complete and is named in left_out. An ad account billed in another currency than\n" +
-		"your Prosper202 account is refused by name. OpenAI's rate limit answers exit 7, its outage or\n" +
-		"an answer that cannot be used exit 4, a key it refused exit 1 (replace the key).\n" +
+		"the run not complete and is named in left_out. OpenAI's conversions are read after the spend,\n" +
+		"those of the last 30 days again once a day, and a run is complete once they are read. An ad\n" +
+		"account billed in another currency than your Prosper202 account is refused by name. OpenAI's\n" +
+		"rate limit answers exit 7, its outage or an answer that cannot be used exit 4, a key it\n" +
+		"refused exit 1 (replace the key).\n" +
 		"Needs a role with access_to_setup_section.",
 }
 
@@ -105,7 +107,7 @@ var adSpendSyncRunCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Post("spend-ledger/sync/"+args[0]+"/run", map[string]interface{}{})
+		data, err := c.PostUpdate("spend-ledger/sync/"+args[0]+"/run", nil, map[string]interface{}{})
 		if err != nil {
 			return adSpendSyncRunError(err, args[0])
 		}
@@ -157,6 +159,9 @@ func adSpendSyncRunError(err error, id string) error {
 			}
 			return withHint(err, "This run wrote %d hour row(s) before it stopped, and they stand; the ledger replaces each hour, so running it again adds nothing twice. %s, then run `p202 spend sync run %s` again, or leave it to the hourly run.", int(rows), wait, id)
 		}
+	}
+	if api.MayHaveRun(err) {
+		return withHint(err, "The run may have written rows, and may still be going: `p202 spend sync list` shows its last run and how far it read. Running it again adds nothing twice (the ledger replaces each hour). If it fails again, `p202 config test` checks the connection and `p202 system health` the server.")
 	}
 	return withStatusHint(err,
 		statusHint{http.StatusNotFound, "", adSpendSyncListHint},

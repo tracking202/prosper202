@@ -6,7 +6,6 @@ namespace Prosper202\Conversion\PostbackAuth;
 
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
-use Prosper202\InboundLog\InboundLog;
 use Prosper202\OfflineConversion\StoredRow;
 
 /**
@@ -86,6 +85,12 @@ final class PostbackAuthStore
     {
     }
 
+    /** Whose credentials a request for $userId is held to: a tracking check's test account answers for its operator. */
+    public function credentialAccount(int $userId): int
+    {
+        return \Prosper202\Setup\TestAccount::credentialOwner($this->conn, $userId);
+    }
+
     /**
      * The account's mode, read without opening any credential: what deciding
      * a request that presents none needs, so an unreadable credential never
@@ -106,6 +111,18 @@ final class PostbackAuthStore
         if ($row === null) {
             return PostbackAuthSettings::none();
         }
+
+        return PostbackAuthSettings::modeOnly(self::modeOf($userId, $row), self::switchOf($row), self::checkedOf($row));
+    }
+
+    /**
+     * requirement() under the account's row lock, held to the end of the
+     * caller's transaction (the row is made when missing): what a saved
+     * postback takes its mode from. No due switch is looked at.
+     */
+    public function lockedRequirement(int $userId, int $now): PostbackAuthSettings
+    {
+        $row = $this->lockRow($userId, $now);
 
         return PostbackAuthSettings::modeOnly(self::modeOf($userId, $row), self::switchOf($row), self::checkedOf($row));
     }
@@ -147,6 +164,44 @@ final class PostbackAuthStore
         }
 
         return $this->conn->transaction(fn (): PostbackAuthSettings => $this->ensureLocked($userId, $now, $this->lockRow($userId, $now)));
+    }
+
+    /**
+     * The settings a request for the account presents, for a caller that
+     * hands no credential out (a tracking check): with the one the mode asks
+     * for, made when the account never had any. Unlike ensureCredentials(),
+     * one that is stored and cannot be read is left as it is, and throws:
+     * the networks still hold it, and it works again once its key is back.
+     *
+     * @throws UnreadableCredential
+     */
+    public function presentable(int $userId, int $now): PostbackAuthSettings
+    {
+        $required = $this->requirement($userId, $now);
+        $needed = match ($required->mode) {
+            PostbackAuthMode::OFF => null,
+            PostbackAuthMode::TOKEN => PostbackCredential::TOKEN,
+            PostbackAuthMode::SIGNED => PostbackCredential::SIGNING_SECRET,
+        };
+        if ($needed === null) {
+            return $required;
+        }
+
+        return $this->conn->transaction(function () use ($userId, $now, $needed): PostbackAuthSettings {
+            $row = $this->lockRow($userId, $now);
+            [$current, , $previous] = self::COLUMN[$needed->value];
+            $row[$previous] = null; // only the current one is presented
+            if (($row[$current] ?? null) === null) {
+                $this->writeCredential($userId, $needed, self::generate($needed), null, null, $now, $now);
+                $row = $this->row($userId, true) ?? throw new \RuntimeException(
+                    'The postback settings of account ' . $userId . ' were written but cannot be read back'
+                );
+            } elseif (self::tryOpen($row[$current], $this->loadKey(), $userId, $needed) === null) {
+                throw new UnreadableCredential($needed);
+            }
+
+            return $this->fromRow($userId, $row, [$needed], $now);
+        });
     }
 
     /**
@@ -426,32 +481,15 @@ final class PostbackAuthStore
         return $this->row($userId, true);
     }
 
-    /**
-     * Hold when the account's Inbound Log lacks full coverage since $since
-     * or a postback or pixel in that window lacked verified credentials.
-     * The log stores an empty classification when verification could not be
-     * completed. Like missing rows, that cannot show the sender is ready.
-     */
+    /** Whether the switch must wait for the account's own URLs (PostbackSwitchEvidence). */
     private function shouldHoldSwitch(int $userId, int $since, int $now): bool
     {
         $start = $this->conn->prepareWrite('SELECT switch_evidence_from FROM `' . TableRegistry::POSTBACK_AUTH
             . '` WHERE user_id = ? LOCK IN SHARE MODE');
         $this->conn->bind($start, 'i', [$userId]);
-        $evidenceFrom = StoredRow::nullableInt($this->conn->fetchOne($start) ?? [], 'switch_evidence_from');
-        if ($evidenceFrom === null) {
-            return true;
-        }
-        $stmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND received_at <= ?"
-            . " AND auth NOT IN ('token', 'signed')"
-            . " AND endpoint IN ('" . implode("', '", InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1 LOCK IN SHARE MODE"
-        );
-        $this->conn->bind($stmt, 'iii', [$userId, $since, $now]);
-        if ($this->conn->fetchOne($stmt) !== null) {
-            return true;
-        }
 
-        return !InboundLog::completeForAuthSwitch($this->conn, $userId, $since, $now, $evidenceFrom);
+        return PostbackSwitchEvidence::mustHold($this->conn, $userId, null, $since, $now,
+            StoredRow::nullableInt($this->conn->fetchOne($start) ?? [], 'switch_evidence_from'));
     }
 
     /** @param array<string, mixed> $row */

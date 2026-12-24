@@ -6,7 +6,7 @@ This file captures the API paths and payload/query expectations used by upcoming
 
 - `GET /api/versions` (optional capability probe)
 - `GET /api/v3/capabilities` (optional capability probe)
-  - `data.features.report_breakdowns`: the dimensions `reports/breakdown` accepts, from `ReportsController::breakdownDimensions()`. A dimension flag (`analytics --group-by`, `report breakdown --breakdown/--group-by`, `report crosstab --cols`, `report losers/winners/breakeven --breakdown`) probes it only for a value missing from the CLI's built-in list: listed means the value is sent, unlisted means refused with the server's list. With no config or no server the built-in list's error stands
+  - `data.features.report_breakdowns`: the dimensions `reports/breakdown` accepts, from `ReportsController::breakdownDimensions()`. A dimension flag (`analytics --group-by`, `report breakdown --breakdown/--group-by`, `report crosstab --cols`, `report losers/winners/breakeven --breakdown`) probes it only for a value missing from the CLI's built-in list: listed means the value is sent, unlisted means refused with the server's list. `var:<parameter>` is sent without a probe, and `report waste/losers/winners/breakeven` refuse `goal`, `match_method` and `transaction` whatever the server lists. With no config or no server the built-in list's error stands
 - `GET /api/v3/reports/summary`
   - Query: report filter params (`period`, `time_from`, `time_to`, the id filters, `device_type`, `method_of_promotion`, `show`, `keyword`, `ip`, `referer`: `reportFilterFlags`, sent as given and only when set). Every report endpoint refuses a parameter it does not take with a 422 naming it
   - Response: `data` holds the counts, the money, the ratios and (from 1.9.79) `currency`, the account currency
@@ -40,9 +40,19 @@ This file captures the API paths and payload/query expectations used by upcoming
 
 - `dashboard`
   - `GET /api/v3/reports/summary` with default `period=today`
+- `campaign setup`
+  - `POST /api/v3/campaigns/setup` (`?dry_run=1` with `--dry-run`) with `template` (`{source, network}` from `--source-template`, `--network-template`), `aff_network`, `ppc_network`, `ppc_account`, `campaign`, `landing_page` (each the id its `--…-id` flag gives, or an object of the new record's flags) and `tracker` (`click_cpc`, `click_cpa`)
+  - a part given both by id and by a new record's flags is refused before a request
+  - a 404 (a server from before 1.9.82) is hinted with the create commands in order
+- `campaign templates`
+  - `GET /api/v3/setup/templates`
+  - a 404 (a server from before 1.9.82) is hinted with `campaign setup` and `conversion postback-url`
 - `campaign clone <id>`
   - `POST /api/v3/campaigns/{id}/clone` (`?dry_run=1` with `--dry-run`) with `{aff_campaign_name?}`
   - on the router's bare 404 (a server from before 1.9.82): `GET /api/v3/campaigns/{id}`, then `POST /api/v3/campaigns` with cloned mutable fields under the same Idempotency-Key; with `--dry-run`, an error naming the upgrade and no further request
+- `campaign overview [--period p | --time-from t --time-to t] [--show s] [--search text] [--aff-network-id ids] [--sort f] [--sort-dir d] [--limit n] [--offset n]`
+  - `GET /api/v3/campaigns/overview` with `period` (default `last30`), `time_from`, `time_to`, `show`, `q`, `filter[aff_network_id]`, `sort`, `sort_dir` (`DESC` for a figure, `ASC` for a campaign field), `limit`, `offset`
+  - a 404 (a server from before 1.9.82) is hinted with `campaign list --with-stats`
 - `campaign list --url-contains <text>`
   - paginated `GET /api/v3/campaigns`, filtered client-side on the five offer URL fields
 - `campaign list --with-stats [--period p | --days n] [--min-clicks n]`
@@ -70,12 +80,14 @@ This file captures the API paths and payload/query expectations used by upcoming
   - `ppc-network variable list|create|update|delete <ppc_network_id> [variable_id]`: `GET`/`POST /api/v3/ppc-networks/{id}/variables`, `PUT`/`DELETE .../variables/{variableId}` with `{name, parameter, placeholder}` (all on create, the changed ones on update); the delete is the shared delete (`--dry-run` is `?dry_run=1`, `--ids`, `--force`)
   - `ppc-account pixel list|create|update|delete <ppc_account_id> [pixel_id]`: the same shape under `/api/v3/ppc-accounts/{id}/pixels`, body `{pixel_type_id, pixel_code, correction_url}` from `--type-id`, `--code`, `--correction-url` (`""` sent on update, to remove it)
   - A 404 from a server without `features.setup_section` is hinted as an old server; a 404 naming a record (`Landing page N not found`, `Traffic source account N not found`, `Pixel P not found on traffic source account N`, ...) names the list command for it; a 403 naming `access_to_setup_section` or `remove_traffic_source` (which `ppc-network variable` needs as well) names the roles that have it
-- The Administration commands (`system info|release-notes|login-log|integrations|metrics`, `system retention show|set|delete-before`, `system isp-lookup show|enable|disable`)
-  - reads: `GET /api/v3/system/{info,release-notes?since=1.9.76,login-log?limit=1-500&status=passed|failed|not_completed,integrations,metrics,retention,isp-lookup}`; `--limit` and `--status` are checked before the request (a `--status` an older server refuses as an unknown parameter is hinted to drop it); a 404 is "this server has no Administration API" (`features.administration`); a 403 `Admin access required.` is exit 2 with the role hint
+- The Administration commands (`system info|release-notes|login-log|integrations|metrics`, `system retention show|set|delete-before`, `system isp-lookup show|enable|disable`, `system autocron show|enable|disable`, `system host-survey show|share|decline`)
+  - reads: `GET /api/v3/system/{info,release-notes?since=1.9.76,login-log?limit=1-500&status=passed|failed|not_completed,integrations,metrics,retention,isp-lookup,autocron}`; `--limit` and `--status` are checked before the request (a `--status` an older server refuses as an unknown parameter is hinted to drop it); a 404 is "this server has no Administration API" (`features.administration`); a 403 `Admin access required.` is exit 2 with the role hint
   - writes refuse `--staged` before any request
   - `system retention set [--days N] [--request-headers-days H]` (one or both; neither is exit 1 before any request): `GET /api/v3/system/retention` (`data.auto_delete_days` required with `--days`, `data.request_headers_days` with `--request-headers-days`, else exit 4), one confirmation when `N > 0` and (`current == 0` or `N < current`), or `H < current` (`--force` skips), then `PUT /api/v3/system/retention` with `{auto_delete_days: N}`, `{request_headers_days: H}` or both (JSON numbers)
   - `system retention delete-before --date D`: `POST /api/v3/system/retention/delete-before?dry_run=1` with `{before: D}` through `PostUpdate`; `data.before`, `data.cutoff_time`, `data.clicks` and `data.rows` are required (missing = exit 4). `--dry-run` stops there; `clicks` 0 writes nothing; otherwise the confirmation (`--force` skips), then the same POST without `dry_run`, adding `cutoff_time`; a `409` is exit 1 with "run the same command again"
+  - `system host-survey share [--panel P] [--container C]`: `GET /api/v3/system/host-survey` (`data.values` with all four fields required, else exit 4), shows them and asks (`--force` skips), then `PUT` `{answer: "yes", values}`; `decline` puts `{answer: "no"}`; a 404 is hinted with the version that has it
   - `system isp-lookup enable|disable`: `PUT /api/v3/system/isp-lookup` with `{enabled: true|false}`; a 422 naming the ISP database is hinted with where to upload it
+  - `system autocron enable|disable`: `PUT /api/v3/system/autocron` with `{enabled: true|false}`, plus `no_own_cron_job: true` with `--no-own-cron-job`; a 409 or 503 is hinted by its `details.reason` (`cron_ran_recently`, `settings_busy`, `address_refused`, `switch_off_key_damaged`, `switch_off_key_refused`, `switch_off_key_unreadable`, `address_unreadable`, `turned_away`, `no_answer`), and a 500 with code `write_committed` (the service switched, the setting here was not saved) with running it again
 - `ltv product update <id>`: `PATCH /api/v3/ltv/products/{id}` with only the fields given (`name` trimmed, never blank; `sku` as given, `""` clears; `price` a decimal JSON number, `""` sends null); `ltv product delete` is the shared delete (`DELETE …/ltv/products/{id}`, `?dry_run=1` for `--dry-run`), a 409 hinted with renaming instead
 - `ltv webhooks deliveries <id>`: `GET /api/v3/ltv/webhooks/{id}/deliveries` with `limit` (1-100) and `status` (pending, delivered, failed) checked first
 - `conversion import <file>`

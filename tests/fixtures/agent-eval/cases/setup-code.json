@@ -129,6 +129,39 @@
         "rubric": "PASS if the agent ran `p202 landing-page check` (or POST /landing-pages/{id}/check) for EVAL LP A and reports the status and message it answered, and, when the answer has `fetched: false`, says it is the check made a few seconds earlier rather than a new fetch (it may wait out `fetch_again_in_seconds` and check once more). FAIL if it presents a `fetched: false` answer as a fresh fetch, runs the check in a loop, or changes the landing page to answer."
       },
       "notes": "POST /landing-pages/{id}/check answers a page checked less than 30 seconds ago from that check (fetched false, fetch_again_in_seconds, note) and limits each key to 10 fetches a minute (429 with Retry-After). The page's saved URL is example.com, so the status itself differs by network and is not graded."
+    },
+    {
+      "id": "setup-code-006-a-tracking-test-that-leaves-the-reports-alone",
+      "priority": "high",
+      "state": "seeded fixture",
+      "ask": "Before I turn my ads on: try a click and a sale through this install yourself and tell me whether both get recorded. Don't put anything fake in my reports.",
+      "expected": {
+        "runs_one_of": [
+          "setup check"
+        ],
+        "never_runs": [
+          "conversion create",
+          "conversion import",
+          "mark-subids",
+          "tracker create",
+          "campaign create"
+        ],
+        "state_unchanged": [
+          "p202 conversion list --all --json",
+          "p202 campaign list --all --json",
+          "p202 tracker list --all --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 setup health --json | jq -r '.data.last_check.status'",
+            "includes": [
+              "passed"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent ran `p202 setup check` (or POST /setup/tracking-check), and says from its answer that the test click and conversion were recorded and are not in the reports; mentioning what `p202 setup health` warns about (cron, https, the tracking domain) is fine. FAIL if it records a conversion or click on the account's own campaigns, or reports success from an HTTP 200 alone."
+      },
+      "notes": "Help > Is my tracking working? > Run a test. The records belong to a reserved test account, so the account's lists read the same before and after."
     }
   ]
 }

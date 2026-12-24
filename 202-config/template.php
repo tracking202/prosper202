@@ -322,6 +322,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	}
 	if ($can('access_to_personal_settings')) {
 		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
+		$menu[] = ['id' => 'ProposedChangesPage', 'href' => '202-account/proposed-changes.php', 'label' => 'Proposed changes', 'active' => $nav2 === 'proposed-changes.php'];
 	}
 	if ($can('access_to_api_integrations')) {
 		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => $nav2 === 'api-integrations.php'];

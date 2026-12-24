@@ -21,7 +21,7 @@ var encodingErrorSinks = map[string]string{
 	"cmd/diff.go: changedFields":                   "decoded; reports the field as changed",
 	"cmd/export.go: rowDedupeKey":                  "decoded; keys the row by its %v form",
 	"cmd/mcp_serve.go: mcpShapeResult":             "answers the tool call with an error result naming change_list",
-	"cmd/mcp_serve.go: mcpErrorResult":             "encodes strings only; answers a fixed error envelope",
+	"cmd/mcp_serve.go: mcpErrorResultFor":          "encodes strings only; answers a fixed error envelope",
 	"cmd/root.go: printError":                      "the error path itself: prints the error as text instead of the envelope",
 	"cmd/shell.go: runBatch (func literal)":        "hands handleBuiltin's error to runBatch in builtinErr, which fails the batch",
 	"cmd/shell.go: emitBatchResult":                "prints a failed result line in the command's place, so the JSONL stream keeps one line per command",

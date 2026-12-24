@@ -236,6 +236,7 @@
         "campaign_name",
         "message",
         "url",
+        "incident",
         "last_conversion_at",
         "seconds_without_conversion",
         "usual_gap_seconds",
@@ -266,6 +267,11 @@
             "string",
             "null"
           ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
         },
         "last_conversion_at": {
           "description": "Unix second.",
@@ -311,6 +317,7 @@
         "campaign_name",
         "message",
         "url",
+        "incident",
         "day",
         "timezone",
         "cost_today",
@@ -339,6 +346,11 @@
             "string",
             "null"
           ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
         },
         "day": {
           "type": "string",
@@ -381,6 +393,7 @@
         "campaign_name",
         "message",
         "url",
+        "incident",
         "refused_last_hour",
         "usual_refused_per_hour",
         "baseline_hours",
@@ -408,6 +421,11 @@
             "string",
             "null"
           ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
         },
         "refused_last_hour": {
           "type": "integer",
@@ -441,6 +459,7 @@
         "campaign_name",
         "message",
         "url",
+        "incident",
         "recent_hours",
         "baseline_days",
         "sources"
@@ -467,6 +486,11 @@
             "null"
           ]
         },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
         "recent_hours": {
           "type": "integer",
           "minimum": 0
@@ -491,6 +515,7 @@
         "campaign_name",
         "message",
         "url",
+        "incident",
         "test"
       ],
       "properties": {
@@ -514,6 +539,11 @@
             "string",
             "null"
           ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
         },
         "test": {
           "const": 1

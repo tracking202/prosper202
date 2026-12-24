@@ -1,4 +1,4 @@
-# Setup API: landing-page code, pixels and postbacks, traffic-source variables and pixels
+# Setup API: templates, landing-page code, pixels and postbacks, traffic-source variables and pixels
 
 What the UI's Setup section hands out and edits beyond its CRUD records, so an
 agent can finish a landing-page tracker or a conversion-tracking setup without
@@ -6,10 +6,14 @@ the web UI:
 
 | Method | Path | The Setup page |
 | ------ | ---- | -------------- |
+| `GET` | `/setup/progress` | Home › Get started |
+| `GET` | `/setup/tracking-check` | Help › Is my tracking working? |
+| `POST` | `/setup/tracking-check` | Help › Run a test; with `url`, Postback / Pixel › Send a test conversion |
 | `GET` | `/landing-pages/{id}/code` | Get LP Code (simple and advanced) |
 | `POST` | `/landing-pages/{id}/check` | Get LP Code's "Check my page": whether the page at the saved URL carries its code |
 | `GET` | `/{resource}/{id}/uses` | Where an offer, network, traffic source or account, landing page or text ad is used |
 | `GET` | `/conversions/postback-code` | Postback / Pixel |
+| `GET` | `/setup/templates` | Start from a Template |
 | `GET` | `/ppc-networks/{id}/variables` | Traffic Sources › variables |
 | `POST` | `/ppc-networks/{id}/variables` | |
 | `PUT` | `/ppc-networks/{id}/variables/{variableId}` | |
@@ -22,7 +26,7 @@ the web UI:
 Every route asks for what the Setup pages ask for: the role permission
 `access_to_setup_section` (Super user, Admin and Campaign manager have it; a
 Campaign optimizer or viewer is answered `403` naming it), plus the path's
-scope (`landing-pages:read`, `conversions:read`, `ppc-networks:read|write`,
+scope (`setup:read`, `landing-pages:read`, `conversions:read`, `ppc-networks:read|write`,
 `ppc-accounts:read|write`). Removing a variable asks for
 `remove_traffic_source` as well, and first (Super user and Admin; a Campaign
 manager is answered `403` naming it), as the variables dialog on Setup ›
@@ -35,6 +39,112 @@ inside `offers` or `campaign_id`, a `422` naming it). The capabilities report
 The writes take an `Idempotency-Key`, can be staged with `?staged=1` (applied
 through the real route, permission included), and the deletes preview with
 `?dry_run=1`. Unknown fields and query parameters are refused by name.
+
+## Get started — `GET /setup/progress`
+
+How far the account is from its first conversion, read from its own records:
+
+| Step | Done when |
+| ---- | --------- |
+| `traffic_source` | there is a traffic source account whose source is not removed |
+| `campaign` | there is a campaign whose category is not removed |
+| `link` | there is a tracking link, and the campaign, landing page, redirector and traffic source account it names are not removed; `url` is that link, for the ad, the named campaign's first |
+| `click` | a click has been recorded |
+| `conversion` | a conversion has been recorded, not a refund or a goal that pays nothing; `from` is `real`, or `test` for one made by testing your network's URL (`p202 setup check --url`). Help's own test does not count: it never tries that URL |
+
+`next` is the first step left. `complete` is every step done, and Home then
+drops the card. `activated` is the count to use for installs in use: it needs a
+conversion of the account's own, and `activated_at` is when the first one
+happened. `settings` is what nobody was asked for: the links' base, HTTPS and
+the time zone.
+
+It needs `:read` on `setup`, `ppc-accounts`, `campaigns`, `trackers`, `clicks`
+and `conversions`.
+
+## Is my tracking working? — `/setup/tracking-check`
+
+`GET` reads, and changes nothing: the latest click, postback or pixel, and
+conversion of the last 30 days, the cron job, the conversions waiting to be
+sent to traffic sources, the tracking domain, and the last tracking check.
+`status` is `broken`, `attention`, `working` or `not_checked`, and `checks`
+holds one entry for each. It needs `setup:read`, `clicks:read` and
+`conversions:read`.
+
+`POST` with `{}` runs a tracking check. The server:
+
+1. clicks a test tracking link on your tracking domain and reads the SubID out
+   of the redirect;
+2. finds that click in the database;
+3. calls your postback URL with the SubID and your postback token or signature;
+4. finds the conversion in the ledger, with its amount, and on the click.
+
+An HTTP 200 alone never passes a step. A check that fails is a `200` with
+`status: failed` and `failed_step`.
+
+**Your reports leave the test out.** The click and conversion belong to a
+reserved test account (your user id plus 8,000,000) that nobody can sign in to.
+Reports, exports, attribution, LTV and learning read one account at a time, so
+they never see it, and it has no traffic source, destination or webhook to send
+through. The offer in the test campaign is under `.invalid`, and the check
+never opens it. Click retention deletes the test clicks with the rest.
+
+**The tracking domain.** The check uses the domain saved on Personal Settings,
+under the rules postbacks are sent by: public addresses only, no redirects.
+When there is no domain, or this server cannot reach it, it calls itself
+directly, `reached_by` says `this_server`, and `domain_problem` says why. That
+is a warning, not a failure: some hosts cannot reach their own public address.
+
+**Evidence.** `evidence` lists the install id, version, click, transaction and
+conversion ids, the postback mode and the last cron run. It is not signed: it is
+the install's own statement, for someone who can look the records up.
+
+**Your network's URL.** `POST` with `{"url": "…"}` reports the test conversion
+through the postback or pixel URL you gave a network (`gpb.php`, `gpx.php` or
+`upx.php`, or the image or iframe tag). Prosper202 fills it in as the network
+would:
+
+| In the URL | Sent |
+| ---------- | ---- |
+| `subid` or `sid` with a macro | the test click's SubID |
+| no SubID (`subid` missing, empty or `[[subid]]`), on a postback that sends back an ad click id (`gclid`, `msclkid`, … or a [parameter you list](#when-the-network-does-not-send-the-subid-back)) | the ad click id the test click carried; one of your own parameters is sent as `gclid`, and `url.notes` says so |
+| no SubID, on any other postback | nothing: the check fails at `url` |
+| no SubID, on a pixel | the click's cookie, and `url.notes` says the pixel relies on it |
+| `subid` with a fixed number, or with text around the macro (`c{aff_sub}`) | nothing: the check fails at `url` |
+| `amount` with a macro | 1.00 in the macro's place |
+| `amount` with a fixed number | as pasted |
+| `amount` that does not arrive as a plain number (`$25`, `1,50`, `25USD`, `${{payout}}`) | as pasted, around any macro; the check fails at `postback`, because a real one is refused and records no sale |
+| `amount` empty or missing | nothing: the conversion takes the test campaign's payout, which is 0 |
+| a transaction id name (`txid`, `order_id`, …) with a macro | the test's own id |
+| `[[payout]]`, `[[transactionid]]` or another of Prosper202's own tokens | as pasted: your network does not fill it. With `[[payout]]` the check fails at `conversion`, because a real one takes its campaign's payout instead |
+| `p202_token` | as pasted, so a missing or rotated token fails as it will for the network. While the account asks for no token it passes, and `url.notes` says so |
+| `p202_postback` | as pasted: the test is held to that saved postback's own mode and token, and fails at `postback` when it is deleted or not yours. One that is no saved postback's id fails at `url` |
+| `status=reversed` on a postback | nothing: that URL takes a sale back, and the check fails at `url` |
+| anything else | nothing; `url.not_sent` lists it |
+
+A value with no macro marks that starts with a letter (`xxC1xx`) is taken for a
+macro, and `url.notes` says that was a guess.
+
+The URL's own host is never requested: the call goes to this install, and
+`url.notes` says when the host is not the one in Setup's own URLs. Another path on
+that host fails the check at `url`. `url.received` is
+what the postback log holds for it. The result is not stored as the account's
+latest check, so a wrong URL does not make Help say tracking is broken.
+
+**Who may run it.** The key needs `setup:write` and `:write` on each kind of
+record the check makes: `aff-networks`, `campaigns`, `trackers`, `clicks` and
+`conversions`. The AI agent limits are asked for each one too. It cannot be
+staged or previewed, and an account may run 6 a minute (`429` after that).
+An install runs one check at a time: a check asked for while another runs
+answers `409`, and records and stores nothing.
+
+**Your postback credentials.** A check uses the token or signing secret your
+account has and never replaces it. It makes one only when the account never had
+any. When the stored one cannot be read, your networks' postbacks are refused
+too, so the check fails at `postback` and says how to recover.
+
+**How long a check counts.** A check older than 30 days, or run on another
+tracking domain than the one saved now, no longer says that tracking works: its
+entry in `checks` is `waiting`.
 
 ## Landing-page code — `GET /landing-pages/{id}/code`
 
@@ -56,6 +166,10 @@ works on an http or an https landing page.
 | `outbound_link` | Option 1: the link to the offer (`go.php?lpip=`) |
 | `outbound_php` | Option 2: a PHP redirect page to save on your site and link to (hides the offer link) |
 | `outbound_javascript` | Option 3: a JavaScript redirect page (lets other tags fire first) |
+
+Each of the three leaves for the offer of the page it was made for, whichever
+of your pages the visitor saw last. A redirect page saved before 1.9.81 follows
+the last page seen: copy it again if you run several pages on one site.
 
 Its campaign must be live, as the page only lists those (`422` on
 `aff_campaign_id` otherwise); `offers` is refused.
@@ -86,6 +200,33 @@ one first.
 Segments), e.g. `<span name="t202Country" t202Default="Your Country">Your
 Country</span>`.
 
+
+## Setup templates — `GET /setup/templates`
+
+What a new campaign needs from its two sides, so nobody has to look it up: an ad
+platform's tokens for the tracking link, and a network's click id parameter and
+postback macros. A campaign takes one of each; [`POST /campaigns/setup`](02-campaigns.md#from-a-template)
+fills in from them by `key`.
+
+- `sources[]`: `key`, `name`, `click_id` (the parameter the platform's click id
+  arrives in), and `variables`, each with the `name`, `parameter` and
+  `placeholder` a [traffic source variable](#a-traffic-sources-custom-variables--ppc-networksidvariables) has.
+- `networks[]`: `key`, `name`, `click_id_parameter` (the offer URL's parameter
+  for `[[subid]]`, `null` when the network's page does not name it), the macros
+  `subid`, `payout` and `transaction_id`, and `postback_url`, your own postback
+  URL with those macros, ready to give the network.
+- Both: `notes`, what to check on their side, and `docs` with `docs_date`, the
+  page the values were read on and its own date (`null` when it shows none).
+- `postback_auth_mode` and `postback_auth_recovered`, as
+  `GET /conversions/postback-code` answers them.
+
+The postback token in `postback_url` needs `conversions:write`, as it does
+there. Another key gets the URLs without it, and `postback_urls_incomplete`
+says why; it is `null` when the URLs are whole.
+
+No template sets a cost: Taboola's `{cpc}` arrives encrypted, and the pages read
+for the others give no cost token for a link. Since 1.9.82, advertised as
+`features.setup_templates`.
 
 ## Check a landing page's code — `POST /landing-pages/{id}/check`
 
@@ -216,6 +357,7 @@ page's own script writes the same strings; a test runs it and compares):
 | `subid` | empty (`subid=` for you to fill) | The network's sub id macro: `{aff_sub}` (HasOffers), `#s2#` (Cake), `xxC1xx` (HitPath), `[=SID=]` (LinkTrust) |
 | `campaign_id` | none | The advanced pixel's `cid`: one of your live campaigns |
 | `scheme` | the one the tracking domain is saved with, else the request's (as the page and tracker links decide it) | `http` or `https` |
+| `postback_id` | none (your account's token) | One of your [saved postbacks](#saved-postbacks): the URLs then carry its id and its own token, and the answer its `postback_id`, `postback_name` and mode. Needs `conversions:write` |
 
 `amount` and `subid` are written in as given, so what would break a URL, an
 HTML attribute or a JavaScript string is refused: whitespace, quotes, `<`, `>`,
@@ -435,6 +577,70 @@ for `grace_hours` (`previous_token_valid_until`,
 servers move to the new one. `0` stops it at once. Two of each work at most:
 one an earlier rotation kept working is dropped.
 
+### Saved postbacks
+
+From 1.9.81 you can save a postback for each network, so that one network's
+can be required, replaced or stopped on its own. Each has a name, an id its
+URLs carry (`p202_postback=<24 hex characters>`), and its own mode, token and
+signing secret:
+
+```
+https://track.example.com/tracking202/static/gpb.php?amount={payout}&subid={aff_sub}&p202_postback=<its id>&p202_token=<its token>
+```
+
+`pb.php`, `gpb.php`, `px.php`, `gpx.php` and `upx.php` check a request that
+names one against that one alone, by its own mode and with its own token and
+secret:
+
+- the account's token does not open it, nor its token anything else;
+- an id that is deleted, unknown, malformed or another account's is refused
+  with `403`, whatever your account's mode is: it is never read as naming
+  none;
+- on `gpb.php` the id goes in the URL, not in a posted form's body.
+
+A URL that names no saved postback, which every URL copied before 1.9.81 is,
+keeps following the account's mode above.
+
+| Method | Path | Body |
+| ------ | ---- | ---- |
+| `GET` | `/conversions/postbacks` | — (no credentials in the list) |
+| `POST` | `/conversions/postbacks` | `{"name": "MaxBounty", "mode": "token"}` (`mode` optional) |
+| `GET` | `/conversions/postbacks/{id}` | — (with its token and signing secret) |
+| `PUT` | `/conversions/postbacks/{id}` | `{"name": "…", "mode": "signed"}` (either or both) |
+| `DELETE` | `/conversions/postbacks/{id}` | — (`?dry_run=1` previews) |
+| `POST` | `/conversions/postbacks/{id}/rotate` | `{"credential": "token", "grace_hours": 168}`, as the account's rotation |
+| `GET` | `/conversions/postbacks/{id}/readiness` | — (the last 7 days' requests that named it) |
+| `POST` | `/conversions/postbacks/apply-mode` | `{"override_ids": [3]}` (optional; `?dry_run=1` previews) |
+
+Each asks for `access_to_api_integrations` and `conversions:write`, as
+`/conversions/postback-auth` does. An account keeps up to 200, and their names
+differ. A create and a rotation honor `Idempotency-Key`.
+
+**Its mode is the account's until you set it.** A new one takes the account's
+mode, and the date the account is due to require the token if there is one.
+Sending `mode` as `off`, `token` or `signed` sets it individually
+(`mode_set_individually`); `mode: "account"` makes it take the account's again.
+Changing the account's mode changes no saved postback by itself.
+
+**`apply-mode`** puts the account's mode on every saved postback that was not
+set individually. It never changes one that was unless `override_ids` names it:
+those are answered under `left_alone`, beside `changed` and `already`, so
+preview it with `?dry_run=1` to see which it would leave.
+
+A date a saved postback took from the account works as the account's does, for
+the requests that name it: on that date it starts requiring its token if every
+request of a full week that named it carried a valid one, and is held at `off`
+until then. Choosing a mode for it ends its switch.
+
+Its token and signing secret are stored as the account's are. Deleting it
+erases them, and every request that names it is refused from then on, so move
+the network to another URL first; the conversions it recorded stay. If a stored
+one cannot be read (`unreadable` names it), a request presenting it is answered
+`500`, and a rotation replaces it.
+
+The Inbound Log names the saved postback a request came in on
+([Inbound log](10-conversions.md#inbound-log)).
+
 ### Signed postbacks
 
 A sender that can compute an HMAC (your own server, a CRM webhook you
@@ -485,8 +691,7 @@ amount=9.99&p202_ts=1800000000&subid=123&txid=A-1
 
 A PurLink SubID's signature says which click and offer the SubID names; it
 does not authenticate the postback, and the mode applies all the same.
-Payment notifications (ClickBank, JVZoo, PayKickstart, Zaxaa) and Shopify
-order webhooks on `gpb.php` verify their
+Payment notifications, and Shopify order webhooks on `gpb.php`, verify their
 own signatures and are not affected.
 
 ## A traffic source's custom variables — `/ppc-networks/{id}/variables`
@@ -599,6 +804,10 @@ p202 conversion postback-auth get                            # mode, token, sign
 p202 conversion postback-auth readiness                      # who a stricter mode would refuse, from the last 7 days
 p202 conversion postback-auth set --mode token               # off | token | signed
 p202 conversion postback-auth rotate --credential signing_secret --grace-hours 168
+p202 conversion saved-postback create --name 'MaxBounty'      # one network's own postback
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}'
+p202 conversion saved-postback rotate 3 --grace-hours 0       # its token leaked: only its URLs change
+p202 conversion saved-postback apply-mode --dry-run           # what the account's mode would change, and leave alone
 p202 ppc-network variable create 3 --name 'Ad id' --parameter adid --placeholder '{ad_id}'
 p202 ppc-account pixel create 4 --type-id 4 --code 'https://network.example/pb?click=[[subid]]'
 ```

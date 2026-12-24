@@ -30,6 +30,10 @@ drops that column.
   and how (page, API, upgrade), when, and the id of the key it was sealed
   with. Never the value.
 
+Each [saved postback](../api/27-setup.md#saved-postbacks)'s token and signing
+secret are kept here too, as `postback_<id>_token` and
+`postback_<id>_signing_secret`, and erased when it is deleted.
+
 ## The secrets key
 
 The key that seals the data keys is read, in this order, from:
@@ -68,8 +72,8 @@ saved.
 ## What is not in the store yet
 
 The Shopify webhook secret is the first. These are still plaintext and move
-in later releases: the ClickBank, JVZoo, Zaxaa and PayKickstart keys, the
-IPQualityScore key and the Slack webhook URL in
+in later releases: the other [integrations'
+secrets](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance) in
 `202_users_pref`; the DNI network API keys (`202_dni_networks.apiKey`); the
 LTV webhook and attribution export signing secrets. The Play Integrity
 credentials, destination and ad platform credentials, postback credentials

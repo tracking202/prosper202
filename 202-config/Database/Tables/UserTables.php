@@ -35,6 +35,7 @@ final class UserTables
             self::ipqsScores(),
             self::ipqsProgress(),
             self::alertSettings(),
+            self::proposalNotices(),
             self::alertState(),
             self::alertLog(),
             self::currencyChanges(),
@@ -330,6 +331,7 @@ final class UserTables
                 `last_used_api` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `last_used_client` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `ends_at` int(10) unsigned DEFAULT NULL,
+                `connect_install` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -468,6 +470,30 @@ final class UserTables
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`user_id`),
                 KEY `enabled` (`enabled`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Whether a user is told of changes proposed for them, and the proposals
+     * waiting for their next notice (Prosper202\Proposals\ProposalNotices).
+     * No row is off. From 1.9.82, added by its rung.
+     */
+    public static function proposalNotices(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PROPOSAL_NOTICES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROPOSAL_NOTICES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `waiting` int(10) unsigned NOT NULL DEFAULT '0',
+                `waiting_since` int(10) unsigned NOT NULL DEFAULT '0',
+                `first_change_id` varchar(28) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `first_expires_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `sent_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `retry_at` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`user_id`),
+                KEY `waiting_since` (`waiting_since`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

@@ -56,6 +56,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
+        '202-config/Setup/TrackingCheck/InstallRequests.php' => [
+            1,
+            "the tracking check's requests to this install: the stored tracking domain, WebhookGuard::checkPostback()"
+            . " and PostbackSender's options (" . self::ROUTED . '), or else ' . "SelfCall's pin to this listener;"
+            . ' no redirects, body capped',
+            self::GUARDED,
+        ],
         '202-config/Setup/PreflightProbe.php' => [
             1,
             "the install's own address, asked for a file just written here (the server check):"
@@ -107,6 +114,11 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             'the operator constant MESSAGING_API_URL, https (http only to loopback)',
             self::FIXED_ROUTE,
         ],
+        '202-config/HostSurvey/HostSurveyClient.php' => [
+            1,
+            'the operator constant HOST_SURVEY_API_URL, https (http only to loopback), no redirects',
+            self::FIXED_ROUTE,
+        ],
         '202-config/Benchmarks/BenchmarksClient.php' => [
             1,
             'the operator constant BENCHMARKS_API_URL, https (http only to loopback), no redirects',
@@ -137,7 +149,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             self::FIXED_ROUTE,
         ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
-        '202-config/functions-tracking202.php' => [17, self::FIXED, self::FIXED_ROUTE],
+        '202-config/Cron/AutoCronService.php' => [1, self::FIXED, self::FIXED_ROUTE],
+        '202-config/functions-tracking202.php' => [16, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,
             'getData() and getUrl(): only https://my.tracking202.com (ReleaseSignature::allowedUrl()), each redirect'
@@ -178,7 +191,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 self::assertSame(0, $fixed, "$path is listed as $route, not as a fixed host");
             }
         }
-        self::assertSame(17, substr_count(self::code($files['202-config/functions-tracking202.php']), 'FixedHostRoute::exec('));
+        self::assertSame(16, substr_count(self::code($files['202-config/functions-tracking202.php']), 'FixedHostRoute::exec('));
     }
 
     /** Calls of a function by name, read as the scan reads curl_init(). */
@@ -253,7 +266,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(6, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+        self::assertSame(7, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests,'
             . ' PreflightProbe, GuardedCurlTransport, RemoteApiClient');
     }
 

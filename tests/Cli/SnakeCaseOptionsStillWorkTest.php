@@ -178,7 +178,7 @@ final class SnakeCaseOptionsStillWorkTest extends TestCase
         ];
         yield 'user:prefs:update' => [
             ['user:prefs:update', '5', '--user_tracking_domain=t.test', '--user_account_currency=EUR', '--user_slack_incoming_webhook=https://s.test', '--user_daily_email=on', '--ipqs_api_key=K', '--user_pref_same_ip_fallback=0'],
-            '[["PUT","users/5/preferences",{"user_tracking_domain":"t.test","user_account_currency":"EUR","user_slack_incoming_webhook":"https://s.test","user_daily_email":"on","ipqs_api_key":"K","user_pref_same_ip_fallback":"0"}]]',
+            '[["PUT","users/5/preferences",{"ipqs_api_key":"K","user_slack_incoming_webhook":"https://s.test","user_tracking_domain":"t.test","user_account_currency":"EUR","user_daily_email":"on","user_pref_same_ip_fallback":"0"}]]',
         ];
         yield 'user:role:assign' => [
             ['user:role:assign', '5', '--role_id=2'],

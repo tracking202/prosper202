@@ -732,6 +732,16 @@ a.p202-pill:focus-visible {
     background: var(--bs-success-bg-subtle);
 }
 
+/* A value somebody else wrote, whole: its own line breaks, broken anywhere,
+   and scrolled in place once it is long. */
+.p202-value {
+    min-width: 6rem;
+    max-height: 16rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 /* ---------- Status strip ---------- */
 
 .p202-strip {

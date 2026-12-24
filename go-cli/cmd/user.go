@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -449,6 +450,16 @@ var userAPIKeyRotateCmd = &cobra.Command{
 		oldAPIKey := args[1]
 		updateConfig, _ := cmd.Flags().GetBool("update-config")
 		forceConfigUpdate, _ := cmd.Flags().GetBool("force-config-update")
+		if updateConfig {
+			// Before anything is replaced: the profile the new key goes to is there.
+			cfg, err := configpkg.Load()
+			if err != nil {
+				return err
+			}
+			if _, _, err := cfg.EnsureProfile(profileName); err != nil {
+				return err
+			}
+		}
 
 		// The old key goes in the body: it works for a day more, and a path is logged.
 		replacedData, err := c.Post("users/"+userID+"/api-keys/replace", map[string]string{"api_key": oldAPIKey})
@@ -462,15 +473,19 @@ var userAPIKeyRotateCmd = &cobra.Command{
 					return withHint(err, "%s", "A key already replaced ends by itself: `p202 user apikey list "+userID+"` shows its ends_at, and `p202 user apikey delete "+userID+" <old_api_key>` ends it now. An AI app's key is replaced by connecting the app again.")
 				}
 			}
+			if api.MayHaveRun(err) {
+				return withHint(err, "%s", unseenKeyHint(userID))
+			}
 			return err
 		}
-		replacedObj, err := parseDataObject(replacedData)
-		if err != nil {
-			return fmt.Errorf("failed to parse the replace api-key response: %w", err)
-		}
-		newAPIKey, err := extractAPIKey(replacedObj)
-		if err != nil {
-			return err
+
+		// From here the old key is replaced and the new one is shown this once:
+		// whatever fails is reported after the key is printed.
+		newAPIKey, replacedObj, answerErr := readReplacedKey(replacedData, oldAPIKey)
+		if newAPIKey == "" {
+			return &CLIError{Category: "server", ExitCode: ExitServer, Cause: answerErr,
+				Message: "the server accepted the request, but no new key could be read from its answer: " + answerErr.Error(),
+				Hint:    unseenKeyHint(userID)}
 		}
 		var endsAt int64
 		if old, ok := replacedObj["replaced"].(map[string]interface{}); ok {
@@ -480,39 +495,8 @@ var userAPIKeyRotateCmd = &cobra.Command{
 				endsAt = int64(f)
 			}
 		}
-		if endsAt <= 0 {
-			return fmt.Errorf("the replace api-key response did not say when the old key ends")
-		}
-		oldKeyEnds := time.Unix(endsAt, 0).UTC().Format(time.RFC3339)
-
-		configUpdated := false
-		configUpdateSkipped := false
-		configProfile := ""
-		if updateConfig {
-			cfg, err := configpkg.Load()
-			if err != nil {
-				return err
-			}
-			// Compare and write through the resolved profile, never the
-			// legacy top-level key, which is empty for a profile-based config.
-			p, resolvedName, err := cfg.EnsureProfile(profileName)
-			if err != nil {
-				return err
-			}
-			configProfile = resolvedName
-			if p.APIKey == oldAPIKey || forceConfigUpdate {
-				p.APIKey = newAPIKey
-				if err := cfg.Save(); err != nil {
-					return err
-				}
-				configUpdated = true
-			} else {
-				configUpdateSkipped = true
-			}
-		}
-
 		newScope, _ := replacedObj["scope"].(string)
-		if newScope == "" {
+		if newScope == "" && answerErr == nil {
 			newScope = "*"
 		}
 		out := map[string]interface{}{
@@ -521,20 +505,112 @@ var userAPIKeyRotateCmd = &cobra.Command{
 			"scope":                 newScope,
 			"label":                 replacedObj["label"],
 			"old_key_deleted":       false,
-			"old_key_ends_at":       endsAt,
-			"old_key_ends":          oldKeyEnds,
-			"config_updated":        configUpdated,
-			"config_update_skipped": configUpdateSkipped,
-			"config_profile":        configProfile,
+			"old_key_ends_at":       nil,
+			"old_key_ends":          nil,
+			"config_updated":        false,
+			"config_update_skipped": false,
+			"config_profile":        "",
 		}
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			return fmt.Errorf("encoding output: %w", err)
+		if endsAt > 0 {
+			out["old_key_ends_at"] = endsAt
+			out["old_key_ends"] = time.Unix(endsAt, 0).UTC().Format(time.RFC3339)
+		} else if answerErr == nil {
+			answerErr = errors.New("the server's answer did not say when the old key ends")
+		}
+
+		var failures, hints []string
+		if updateConfig {
+			updated, profile, err := saveReplacedKey(oldAPIKey, newAPIKey, forceConfigUpdate)
+			out["config_updated"], out["config_profile"] = updated, profile
+			if err != nil {
+				failures = append(failures, "the new key was not saved to this CLI's config: "+err.Error())
+				setKey := "p202 config set-key"
+				if profileName != "" {
+					setKey = "p202 --profile " + profileName + " config set-key"
+				}
+				hints = append(hints, "Fix what the message names, then save the new key with `"+setKey+"` (it asks for the key).")
+			} else {
+				out["config_update_skipped"] = !updated
+			}
+		}
+		if answerErr != nil {
+			failures = append(failures, answerErr.Error())
+			hints = append(hints, "`p202 user apikey list "+userID+"` shows both keys, and when the old one ends.")
+		}
+		if len(failures) > 0 {
+			out["error"] = strings.Join(failures, "; ")
+		}
+
+		if quietOutput {
+			// The one value that is shown once, not the user id it was asked with.
+			fmt.Println(newAPIKey)
+		} else {
+			encoded, err := json.Marshal(out)
+			if err != nil {
+				return fmt.Errorf("encoding output: %w", err)
+			}
+			if err := render(encoded); err != nil {
+				return err
+			}
+		}
+		if len(failures) > 0 {
+			return partialFailureError("the key was replaced, and its new key is printed, but %s", strings.Join(failures, "; ")).
+				WithHint("%s", "Keep the new key: it is not shown again. "+strings.Join(hints, " "))
 		}
 		// stderr: stdout carries data only.
-		fmt.Fprintf(os.Stderr, "The old key keeps working until %s. To end it now: p202 user apikey delete %s <old_api_key>\n", oldKeyEnds, userID)
-		return render(encoded)
+		fmt.Fprintf(os.Stderr, "The old key keeps working until %s. To end it now: p202 user apikey delete %s <old_api_key>\n", out["old_key_ends"], userID)
+		return nil
 	},
+}
+
+// unseenKeyHint is the way on when a key may have been replaced and the new
+// one was not received.
+func unseenKeyHint(userID string) string {
+	return "The key may have been replaced: `p202 user apikey list " + userID + "` gives the old key an ends_at if it was. It then works until that time, and the new key is not shown again: make another with `p202 user apikey create " + userID + " --scope <scope>`, and delete the one you did not receive under My Account > Personal Settings > API keys."
+}
+
+// readReplacedKey reads the new key from the answer to a replace, with the
+// answer's object. An answer that does not parse still has its key read, when
+// the text holds one, and returns the error too: the key is shown only once.
+func readReplacedKey(data []byte, oldAPIKey string) (string, map[string]interface{}, error) {
+	obj, err := parseDataObject(data)
+	if err == nil {
+		key, err := extractAPIKey(obj)
+		return key, obj, err
+	}
+	err = fmt.Errorf("the server's answer could not be read in full: %w", err)
+	for _, m := range replacedKeyText.FindAllSubmatch(data, -1) {
+		if key := string(m[1]); key != oldAPIKey {
+			return key, map[string]interface{}{}, err
+		}
+	}
+	return "", nil, err
+}
+
+// replacedKeyText matches a whole key; the old one is masked with asterisks.
+var replacedKeyText = regexp.MustCompile(`"api_key"\s*:\s*"([A-Za-z0-9_-]+)"`)
+
+// saveReplacedKey writes the new key to the profile the CLI runs as, when it
+// holds the old one or force is set. It compares and writes through the
+// resolved profile, never the legacy top-level key, which is empty for a
+// profile-based config.
+func saveReplacedKey(oldAPIKey, newAPIKey string, force bool) (updated bool, profile string, err error) {
+	cfg, err := configpkg.Load()
+	if err != nil {
+		return false, "", err
+	}
+	p, profile, err := cfg.EnsureProfile(profileName)
+	if err != nil {
+		return false, "", err
+	}
+	if p.APIKey != oldAPIKey && !force {
+		return false, profile, nil
+	}
+	p.APIKey = newAPIKey
+	if err := cfg.Save(); err != nil {
+		return false, profile, err
+	}
+	return true, profile, nil
 }
 
 func extractAPIKey(obj map[string]interface{}) (string, error) {
@@ -710,4 +786,5 @@ func init() {
 	userCmd.AddCommand(userListCmd, userGetCmd, userCreateCmd, userUpdateCmd, userDeleteCmd)
 	userCmd.AddCommand(userRoleCmd, userAPIKeyCmd, userPrefsCmd, userIdentityKeyCmd)
 	rootCmd.AddCommand(userCmd)
+	addOutputHelp(userAPIKeyCreateCmd)
 }

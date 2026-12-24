@@ -255,6 +255,9 @@ func printError(w io.Writer, err error) {
 	if hint := hintFor(err); hint != "" {
 		fmt.Fprintf(w, "Hint: %s\n", hint)
 	}
+	if id := api.RequestID(); id != "" {
+		fmt.Fprintf(w, "Request id: %s\n", id)
+	}
 }
 
 func SetVersion(version string) {

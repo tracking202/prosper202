@@ -37,7 +37,8 @@ Every write a held key sends through the v3 API is one of the policy's tools:
 `ad_group_activate`, `ad_activate`, `ad_tracking_template`,
 `ad_event_settings`, `delete`, or `setup_change` for any other change. A tool
 for one area (`campaigns.write`, `rotators.delete`) takes the general one's
-place when the policy lists it.
+place when the policy lists it. `POST /campaigns/setup` is checked and logged
+once for each kind of record it would create, and refused when any of them is.
 
 A write that removes something without being sent as `DELETE` is checked as a
 `delete`: deleting or resetting subids, undoing an upload, merging LTV

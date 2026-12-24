@@ -107,6 +107,38 @@ func TestAttributionRetryPostsToTheQueueAndSaysWhatToDoWhenItFails(t *testing.T)
 		t.Errorf("hint = %q, want it to name p202 attribution queue", hint)
 	}
 
+	// A failure of the server can follow a run that was made.
+	if hint := hintFor(err); strings.Contains(hint, "Nothing was run") || !strings.Contains(hint, "may have been run") {
+		t.Errorf("hint = %q after a 500, want it to say the work may have been run", hint)
+	}
+	for refused, want := range map[int]string{401: "p202 config set-key", 403: "p202 config set-key", 429: "Rate limited"} {
+		status = refused
+		_, _, err = executeCommand("attribution", "retry", "--json")
+		if hint := hintFor(err); !strings.HasPrefix(hint, "Nothing was run again. ") || !strings.Contains(hint, want) {
+			t.Errorf("hint = %q after a %d, want nothing run and %q", hint, refused, want)
+		}
+	}
+	// No answer at all: the run may have been made, or, with no server to
+	// connect to, was not.
+	srv.CloseClientConnections()
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, hijackErr := w.(http.Hijacker).Hijack()
+		if hijackErr != nil {
+			t.Error(hijackErr)
+			return
+		}
+		conn.Close()
+	})
+	_, _, err = executeCommand("attribution", "retry", "--json")
+	if hint := hintFor(err); exitCodeForError(err) != ExitNetwork || !strings.Contains(hint, "may have been run") {
+		t.Errorf("err %v, hint = %q after a lost answer, want it to say the work may have been run", err, hint)
+	}
+	srv.Close()
+	_, _, err = executeCommand("attribution", "retry", "--json")
+	if hint := hintFor(err); exitCodeForError(err) != ExitNetwork || !strings.HasPrefix(hint, "Nothing was run again. ") {
+		t.Errorf("err %v, hint = %q with no server, want nothing run", err, hint)
+	}
+
 	if _, _, err = executeCommand("attribution", "retry", "now"); err == nil {
 		t.Error("an argument must be refused")
 	}

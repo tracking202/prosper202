@@ -67,9 +67,7 @@ try {
     if ($thrown instanceof HttpException && $thrown->getHttpStatus() < 500) {
         $failure = $thrown->getMessage() . '.';
     } else {
-        // A DatabaseException's own message is "Internal server error"; its cause is the reason.
-        $reason = ($thrown->getPrevious() ?? $thrown)->getMessage();
-        error_log('Analyze cohort curves: the report failed: ' . $reason);
+        error_log(p202UncaughtLogLine('Analyze cohort curves: the report failed', $thrown));
         $failure = 'The cohort curves could not be worked out. Try again in a moment; if it keeps happening,'
             . ' the server log says why.';
     }

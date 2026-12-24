@@ -105,7 +105,7 @@ final class MysqlConversionRepositoryTest extends TestCase
                 'click_lead' => 0,
             ]]
         );
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5, 'status' => 'active']]);
 
         $repo = new MysqlConversionRepository(new Connection($write, $read));
         $result = $repo->record(7, ['click_id' => 10, 'transaction_id' => $transactionId, 'conv_time' => 1700000100], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);

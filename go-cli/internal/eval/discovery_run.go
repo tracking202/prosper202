@@ -272,7 +272,7 @@ func (r *Runner) attempt(c DiscoveryCase, mode string, g *Grammar, shim string) 
 		fmt.Fprint(r.Stderr, stderr)
 	}
 
-	if runs := readCommandLog(cmdLog); runs != nil {
+	if runs := readCommandLog(cmdLog, ""); runs != nil {
 		a.Runs = runs
 	}
 	var attempted []Command

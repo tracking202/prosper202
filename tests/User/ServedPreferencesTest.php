@@ -21,7 +21,7 @@ final class ServedPreferencesTest extends TestCase
     /** The credentials the table holds today; none may move to SERVED. */
     private const KNOWN_SECRETS = [
         'cb_key', 'jvzoo_ipn_secret_key', 'zaxaa_api_signature', 'ipqs_api_key',
-        'user_slack_incoming_webhook', 'lpo_site_key', 'lpo_bridge_config',
+        'user_slack_incoming_webhook', 'lpo_site_key', 'lpo_bridge_config', 'paykickstart_ipn_secret_keys',
     ];
 
     public function testEveryColumnOfTheTableIsServedOrSecret(): void
@@ -32,19 +32,22 @@ final class ServedPreferencesTest extends TestCase
             self::assertContains($anchor, $columns, "column discovery missed $anchor");
         }
         $listed = ServedPreferences::tableColumns();
-        self::assertSame([], array_values(array_intersect(ServedPreferences::SEALED, $columns)),
+        self::assertSame([], array_values(array_intersect(ServedPreferences::sealed(), $columns)),
             'a sealed secret is a column again: its plaintext would be read beside the store');
 
         $unclassified = array_values(array_diff($columns, $listed));
         self::assertSame([], $unclassified, 'these 202_users_pref columns are on neither list, so GET answers them '
             . 'as secrets: add each to ServedPreferences::SERVED if it holds no credential, or to '
-            . 'ServedPreferences::SECRET if it does: ' . implode(', ', $unclassified));
+            . 'ServedPreferences::OTHER_SECRETS if it does: ' . implode(', ', $unclassified));
         self::assertSame([], array_values(array_diff($listed, $columns)), 'the lists name columns the table lacks');
-        $onBoth = array_intersect(ServedPreferences::SERVED, ServedPreferences::SECRET);
+        $onBoth = array_intersect(ServedPreferences::SERVED, ServedPreferences::secretColumns());
         self::assertSame([], array_values($onBoth), 'a column on both lists');
         self::assertSame(count($listed), count(array_unique($listed)), 'a column listed twice');
         $served = array_intersect(self::KNOWN_SECRETS, ServedPreferences::SERVED);
         self::assertSame([], array_values($served), 'a credential is served');
+        self::assertSame([], array_values(array_diff(self::KNOWN_SECRETS, ServedPreferences::secretColumns())),
+            'a credential is no longer answered as its stored state');
+        self::assertContains('shopify_webhook_secret', ServedPreferences::sealed());
     }
 
     public function testEveryColumnPutWritesIsOnTheLists(): void
@@ -72,7 +75,7 @@ final class ServedPreferencesTest extends TestCase
         }
         self::assertSame(['stored' => true], $served['acme_partner_key'], 'a column on neither list is a secret');
         $encoded = json_encode($served, JSON_THROW_ON_ERROR);
-        foreach ([...ServedPreferences::SECRET, 'acme_partner_key'] as $column) {
+        foreach ([...ServedPreferences::secretColumns(), 'acme_partner_key'] as $column) {
             self::assertStringNotContainsString('sentinel-' . $column . '"', $encoded);
         }
     }
@@ -87,7 +90,7 @@ final class ServedPreferencesTest extends TestCase
         $served = (new UsersController($db))->getPreferences(1)['data'];
 
         self::assertSame(ServedPreferences::serve([...self::row(), 'chart_time_range' => 'hours'])
-            + ['shopify_webhook_secret' => ['stored' => false]], $served, 'the sealed secret by whether a row is in the store');
+            + array_fill_keys(ServedPreferences::sealed(), ['stored' => false]), $served, 'a sealed secret by whether a row is in the store');
         self::assertSame(['stored' => true], $served['cb_key']);
         self::assertSame(['stored' => false], $served['jvzoo_ipn_secret_key']);
         self::assertSame('hours', $served['chart_time_range']);
@@ -111,7 +114,7 @@ final class ServedPreferencesTest extends TestCase
         [$rest, $errors] = ServedPreferences::withoutEchoes($body, $served);
 
         self::assertSame([], $errors);
-        $secrets = array_intersect(array_keys($rest), ServedPreferences::SECRET);
+        $secrets = array_intersect(array_keys($rest), ServedPreferences::secretColumns());
         self::assertSame([], array_values($secrets), 'no secret is written from its stored state');
         $readOnly = array_diff(array_keys($rest), PreferenceRules::columns());
         self::assertSame([], array_values($readOnly), 'only what the endpoint writes is left');

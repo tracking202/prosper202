@@ -11,6 +11,7 @@ final class TableRegistry
 {
     // Core tables
     public const string VERSION = '202_version';
+    public const string SCHEMA_REPAIRS = '202_schema_repairs';
     public const string SESSIONS = '202_sessions';
     public const string CRONJOBS = '202_cronjobs';
     public const string CRONJOB_LOGS = '202_cronjob_logs';
@@ -46,6 +47,7 @@ final class TableRegistry
     public const string IPQS_SCORES = '202_ipqs_scores';
     public const string IPQS_PROGRESS = '202_ipqs_progress';
     public const string ALERT_SETTINGS = '202_alert_settings';
+    public const string PROPOSAL_NOTICES = '202_proposal_notices';
     public const string ALERT_STATE = '202_alert_state';
     public const string ALERT_LOG = '202_alert_log';
     public const string CURRENCY_CHANGES = '202_currency_changes';
@@ -66,6 +68,7 @@ final class TableRegistry
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
     public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
     public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
+    public const string CLICK_AGENTS = '202_click_agents';
     public const string CONSENT_RECORDS = '202_consent_records';
     public const string CONSENT_NOTICES = '202_consent_notices';
     public const string PURLINK_EXIT_ORDER = '202_purlink_exit_order';
@@ -106,6 +109,7 @@ final class TableRegistry
     public const string LANDING_PAGE_CHECKS = '202_landing_page_checks';
     public const string LANDING_PAGE_LAST_SEEN = '202_landing_page_last_seen';
     public const string LANDING_PAGE_SPLIT_TESTS = '202_landing_page_split_tests';
+    public const string LANDING_PAGE_AI_STEPS = '202_landing_page_ai_steps';
     public const string TEXT_ADS = '202_text_ads';
     public const string CAMPAIGN_ECONOMICS = '202_campaign_economics';
 
@@ -137,6 +141,7 @@ final class TableRegistry
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';
     public const string LEGACY_GOOGLE_FEED_FETCHES = '202_legacy_google_feed_fetches';
     public const string POSTBACK_AUTH = '202_postback_auth';
+    public const string SAVED_POSTBACKS = '202_saved_postbacks';
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';
@@ -153,6 +158,7 @@ final class TableRegistry
     public const string DEPLOYMENT_SECRETS = '202_deployment_secrets';
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
+    public const string HOST_SURVEY = '202_host_survey';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
@@ -173,6 +179,7 @@ final class TableRegistry
     public const string CUSTOMER_FIELDS = '202_customer_fields';
     public const string CUSTOMER_FIELD_VALUES = '202_customer_field_values';
     public const string REVENUE_RECEIPTS = '202_revenue_receipts';
+    public const string REVENUE_REFERENCE_REPAIRS = '202_revenue_reference_repairs';
     public const string REVENUE_EVENTS = '202_revenue_events';
     public const string REVENUE_LINE_ITEMS = '202_revenue_line_items';
     public const string PRODUCTS = '202_products';
@@ -239,6 +246,9 @@ final class TableRegistry
 
     // Forecast tables
     public const string FORECAST_EVENTS = '202_forecast_events';
+
+    // Tracking checks (Prosper202\Setup\TrackingCheck): what each account's own test click and postback found
+    public const string SETUP_CHECKS = '202_setup_checks';
 
     // Review plans: saved checks of chosen reports, run on a schedule
     public const string REVIEW_PLANS = '202_review_plans';

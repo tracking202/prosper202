@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Links;
 
+use Prosper202\Setup\SetupTemplates;
+
 /**
  * The checker for a tracking link pasted into an ad platform (Google Ads,
  * Microsoft Ads, Meta, TikTok, LinkedIn): a click id copied from one click,
@@ -789,6 +791,21 @@ final class TrackingLinkLint
         $collect($path, false);
         $macrosChecked = $macrosTotal === array_sum(array_column($tokens, 'n'));
 
+        $src = $seen['utm_source'] ?? null;
+        $srcPlatform = $src !== null ? (self::SOURCE_PLATFORM[mb_strtolower(self::decode($src['v']))] ?? null) : null;
+        // A link for a source that is none of PLATFORMS: told by a macro only that source has, as
+        // {{campaign_id}} alone may be LinkedIn's in the wrong capitals.
+        if ($platform === null && $srcPlatform === null && array_filter(array_column(array_column($tokens, 'info'), 'platforms')) === []) {
+            $elsewhere = null;
+            foreach ($tokens as $token => $macro) {
+                $elsewhere ??= $macro['info']['wrong'] === [] ? SetupTemplates::sourceFilling((string) $token) : null;
+            }
+            $filled = $elsewhere === null ? [] : array_column(SetupTemplates::sources()[$elsewhere]['variables'], 'placeholder');
+            foreach (array_intersect($filled, array_keys($tokens)) as $token) {
+                $tokens[$token]['info'] = ['platforms' => [], 'wrong' => [], 'role' => null, 'elsewhere' => true];
+            }
+        }
+
         // The platform: the one asked for, else the macros', else utm_source's.
         $count = [];
         foreach ($tokens as $macro) {
@@ -799,10 +816,8 @@ final class TrackingLinkLint
                 $count[$p] = ($count[$p] ?? 0) + 2 * $macro['n'];
             }
         }
-        $src = $seen['utm_source'] ?? null;
         $med = $seen['utm_medium'] ?? null;
         $cmp = $seen['utm_campaign'] ?? null;
-        $srcPlatform = $src !== null ? (self::SOURCE_PLATFORM[mb_strtolower(self::decode($src['v']))] ?? null) : null;
         $chosen = $platform;
         $from = $platform !== null ? 'chosen' : null;
         if ($chosen === null) {
@@ -849,6 +864,9 @@ final class TrackingLinkLint
                 continue;
             }
             if ($info['platforms'] === []) {
+                if ($info['elsewhere'] ?? false) {
+                    continue;
+                }
                 $add(
                     'warn',
                     'macrounknown',

@@ -478,3 +478,34 @@ func TestParseOfferURL(t *testing.T) {
 		}
 	}
 }
+
+// The detail of a request that failed names the address without the values it
+// carries; the url column shows the campaign's own URL.
+func TestCheckURLsHTTPFailureDetailLeavesOutTheAddressesValues(t *testing.T) {
+	srv := newOfferServer(t, true, func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	})
+	res := &fakeResolver{hosts: map[string][]string{"example.com": {"127.0.0.1"}}}
+	withURLProbe(t, urlProbe{lookupHost: res.lookup, dial: loopbackDial(t), rootCAs: srv.pool})
+	f := &campaignFake{rows: []map[string]interface{}{
+		campaignRow(1, 7, "Winter sale", "https://example.com:"+srv.port+"/click?store_key=value-1234&s=[[subid]]"),
+	}}
+	setupCampaignFake(t, f)
+
+	stdout, _, err := executeCommand("campaign", "check-urls", "--http", "--force", "--json")
+	if exitCodeForError(err) != ExitPartialFailure {
+		t.Fatalf("err %v, exit %d, want %d", err, exitCodeForError(err), ExitPartialFailure)
+	}
+	got := checksByKey(decodeChecks(t, stdout))["1/aff_campaign_url"]
+	if got.Status != urlCheckHTTPFailed || !strings.Contains(got.Detail, "https://example.com:"+srv.port+"/click?…") {
+		t.Errorf("row = %+v, want http_failed with a detail that names the address", got)
+	}
+	if strings.Contains(got.Detail, "value-1234") {
+		t.Errorf("detail %q holds what the address carries", got.Detail)
+	}
+}
