@@ -28,7 +28,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
 
     /** Moved by any request or made for the record itself: no part of what is approved. */
     private const BOOKKEEPING = '/^(202_api_keys|202_api_key_activity|202_product_events|202_api_usage|202_users_log|202_attribution_audit|202_exchange_rates|202_deployment_secrets)#'
-        . '|^~\S+\.(updated_at|live_name|model_slug|current_version|recompute_requested_at|user_session_generation|split_set_at)$/';
+        . '|^~\S+\.(updated_at|live_name|model_slug|current_version|recompute_requested_at|user_session_generation)$/';
 
     /** A row's columns the record makes for itself. */
     private const MADE = '/^(user_id|.*_time|.*_at|.*_id_public|public_id|model_slug|live_name|current_version|app_token|position|version|metadata|ppc_variable_id|pixel_id)$/';
@@ -47,6 +47,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         '/^\+202_attribution_exports#/' => '/the model that is the default.*period is counted/',
         '/^~202_goals#\d+\.every_campaign_since$/' => '/counts on every campaign from the moment|counts from now on only/',
         '/^\+202_charts#/' => '/chart_time_range/',
+        '/^~202_rotator_rules#\d+\.split_set_at$/' => '/starts? (its split test )?over/',
         '/^[+~]202_destination_deliveries#/' => '/destinations that are on|destination that (has|holds) the sale/',
         '/^[+~](202_conversion|202_click|202_dataengine|202_customer|202_revenue|202_goal_|202_ltv|202_notification|202_postback|202_app_event|202_attribution_pending)/' => '/added to its click|Goals the events reach|sale named is taken back/',
     ];
@@ -278,6 +279,8 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         $td = self::made('/attribution/models', ['model_name' => 'Decay', 'model_type' => 'time_decay'], $k, 'model_id');
         $ios = self::made('/apps', ['platform' => 'ios', 'app_key' => '3961396139', 'app_name' => 'Fit'], $k, 'registration_id');
         $and = self::made('/apps', ['platform' => 'android', 'app_key' => 'com.example.fit', 'app_name' => 'FitA'], $k, 'registration_id');
+        self::made("/rotators/$rot/rules", ['rule_name' => 'To records', 'criteria' => $rule['criteria'],
+            'redirects' => [['redirect_campaign' => $c, 'weight' => 50], ['redirect_lp' => $lp, 'weight' => 50]]], $k, 'rules');
         self::q("SET SESSION sql_mode=''"); self::q("INSERT INTO 202_app_postbacks SET user_id=0, app_id=777777, registration_id=NULL, signature_state='development'") ;
         $ent = self::made("/users/$u/click-filter/entries", ['address' => '10.0.0.0/8', 'action' => 'filter', 'note' => 'office'], $k, 'entry_id');
         self::q("INSERT INTO 202_auth_keys SET user_id=$u2, auth_key='x'".", expires=".(time()+9999));
@@ -329,6 +332,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             ['PUT', "/rotators/$rotB", ['default_campaign' => $c]],
             ['POST', "/rotators/$rot/rules", ['rule_name' => 'CA', 'criteria' => [['type' => 'country', 'value' => 'ca']], 'redirects' => [['redirect_campaign' => $c]]]],
             ['PUT', "/rotators/$rot/rules/$rid", ['redirects' => [['redirect_url' => 'https://a.example/'], ['redirect_url' => 'https://b.example/', 'weight' => 50]]]],
+            ['PUT', "/rotators/$rot/rules/$rid", ['redirects' => [['redirect_url' => 'https://a.example/', 'weight' => 60], ['redirect_url' => 'https://b.example/', 'weight' => 40]]]],
             ['PUT', "/rotators/$rot/rules/$rid", ['splittest' => 1, 'status' => 0]],
             ['PUT', "/rotators/$rot/rules", ['rules' => [['id' => $rid, 'rule_name' => 'Kept']]]],
             ['PUT', "/rotators/$rot/rules", ['rules' => [$rule], 'default_lp' => $lp, 'name' => 'Renamed']],
@@ -396,11 +400,14 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         ];
         $wrong = [];
         $applied = 0;
+        $restarts = 0;
         foreach ($writes as [$method, $path, $body]) {
             $what = "$method $path " . json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             [$status, $answer, $raw] = self::api($method, $path . '?staged=1', $k, $body);
             self::assertSame(202, $status, "$what\n$raw" . self::serverLog());
             $id = (string) $answer['data']['change_id'];
+            // Long ago, so a split test that starts over is seen however soon the write follows.
+            self::q("UPDATE 202_rotator_rules SET split_set_at = 1 WHERE rotator_id IN ($rot, $rotB)");
             $before = self::everything(); // before the review is read: that writes nothing either
             [$status, $answer, $raw] = self::api('GET', "/staged-changes/$id/review", $k);
             self::assertSame(200, $status, "$what\n$raw" . self::serverLog());
@@ -411,12 +418,17 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
                 $wrong[] = "$what: answered $status, the review said: " . $review['refused'] . ' ' . $raw;
             }
             $applied += $status === 200 ? 1 : 0;
-            foreach (self::unsaid($before, self::everything(), $status === 200 ? $review : ['changes' => [], 'note' => '', 'also' => [], 'removed' => []]) as $effect) {
+            $after = self::everything();
+            $times = static fn (array $all): array => array_column($all['202_rotator_rules'], 'split_set_at', 'id');
+            $kept = array_intersect_key($times($after), $times($before));
+            $restarts += array_diff_assoc($kept, $times($before)) === [] ? 0 : 1;
+            foreach (self::unsaid($before, $after, $status === 200 ? $review : ['changes' => [], 'note' => '', 'also' => [], 'removed' => []]) as $effect) {
                 $wrong[] = "$what: $effect";
             }
         }
         self::assertSame([], $wrong, 'approving did what the review did not say');
         self::assertGreaterThan(80, $applied);
+        self::assertGreaterThanOrEqual(4, $restarts, 'writes that start a split test over');
 
         // Applied, this one asks the exchange rate service, which no test reaches.
         [$status, $answer, $raw] = self::api('PUT', "/users/$u/preferences?staged=1", $k, ['user_account_currency' => 'EUR']);

@@ -337,6 +337,18 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             self::assertSame($review['shown'], self::review($id, $all)['shown'], $what . ' reads the same twice');
         }
 
+        // A split test starts over where the write can move visitors, and is not said to where it cannot.
+        $page = self::make('/landing-pages', ['landing_page_nickname' => 'Page', 'landing_page_url' => 'https://lp.example/', 'aff_campaign_id' => $campaign], $all)['landing_page_id'];
+        foreach ([
+            ["/rotators/$rotator/rules/$rule", ['rule_name' => 'USA'], false], ["/rotators/$rotator/rules/$rule", ['status' => 0], true],
+            ["/rotators/$rotator/rules", ['rules' => [['id' => $rule] + $ruleBody]], true], ["/rotators/$rotator", ['name' => 'Geo'], false],
+            ["/campaigns/$campaign", ['aff_campaign_name' => 'Summer'], false], ["/campaigns/$campaign", ['aff_campaign_url' => 'https://moved.example/'], true],
+            ["/landing-pages/$page", ['landing_page_nickname' => 'P'], false], ["/landing-pages/$page", ['landing_page_url' => 'https://moved.example/'], true],
+        ] as [$path, $body, $over]) {
+            $note = (string) self::review(self::stage('PUT', $path, $body, $all), $all)['review']['note'];
+            self::assertSame($over ? 1 : 0, preg_match('/starts? (its split test )?over/', $note), $path . ' ' . json_encode($body) . ' ' . $note);
+        }
+
         // An untracked goal's terms are read from the goal's list of campaigns, not from the goal.
         self::api('PUT', "/goals/$goal/campaigns/$campaign", $all, ['payable' => false, 'notify_traffic_source' => false]);
         $terms = self::rows(self::review(self::stage('PUT', "/goals/$goal/campaigns/$campaign", ['payout' => '4.00'], $all), $all));
