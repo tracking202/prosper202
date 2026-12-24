@@ -21,6 +21,7 @@ final class CoreTables
     {
         return [
             self::version(),
+            self::schemaRepairs(),
             self::sessions(),
             self::cronjobs(),
             self::cronjobLogs(),
@@ -41,6 +42,20 @@ final class CoreTables
             TableRegistry::VERSION,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::VERSION . "` (
                 `version` varchar(50) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Which build's upgrade step last finished here (Prosper202\Database\PrereleaseRepair). */
+    public static function schemaRepairs(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SCHEMA_REPAIRS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SCHEMA_REPAIRS . "` (
+                `repair` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `revision` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `completed_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`repair`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

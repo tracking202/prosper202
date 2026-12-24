@@ -254,7 +254,7 @@ func TestSearchNormalisesPluralsAndSynonyms(t *testing.T) {
 	if got := searchQueryTerms([]string{"Clicks", "per", "the", "CAMPAIGNS", "entries"}); !reflect.DeepEqual(got, []string{"click", "campaign", "entry"}) {
 		t.Errorf("terms = %v", got)
 	}
-	if got := searchQueryTerms([]string{"get", "rid", "of", "Redirectors"}); !reflect.DeepEqual(got, []string{"remove", "rotator"}) {
+	if got := searchQueryTerms([]string{"get", "rid", "of", "Redirectors"}); !reflect.DeepEqual(got, []string{"delete", "rotator"}) {
 		t.Errorf("terms = %v", got)
 	}
 	if got := searchQueryTerms([]string{"addresses"}); !reflect.DeepEqual(got, []string{"address"}) {

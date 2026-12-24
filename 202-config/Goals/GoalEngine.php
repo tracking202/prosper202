@@ -472,14 +472,7 @@ final class GoalEngine
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
         $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
-            try {
-                $done = $this->conn->transaction($work);
-            } catch (Throwable $e) {
-                if (!Connection::isRetryableLockError($e)) {
-                    throw $e;
-                }
-                $done = $this->conn->transaction($work);
-            }
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work));
         } catch (Throwable $failure) {
             // A refusing event whose batch failed (a conflict, the cap) rolled
             // its refusal back with it: the click's refusal is stored on its own.
@@ -525,6 +518,8 @@ final class GoalEngine
             || !$done['subject'] instanceof GoalSubject || $done['subject']->type !== GoalSubject::PURLINK) {
             throw new \LogicException('A committed PurLink ingest result is required');
         }
+        // The event routed its click to the offer, whatever goal it reached.
+        $done['post']['clicks'][(int) $done['subject']->clickId] = true;
         $result = $done['result'];
         $result['outcomes'] = $done['post']['notices'];
         $result['notifications'] = $this->afterCommit($userId, $done['subject'], $done['post']);
@@ -1232,6 +1227,16 @@ final class GoalEngine
                 $clickId = $this->conversions->retireGoalRowInTransaction($convId, $userId, $reason);
                 if ($clickId !== null) {
                     $post['clicks'][$clickId] = true;
+                }
+            }
+        }
+
+        // A refund reported before its sale is taken off it now that every
+        // goal the sale reached has its row.
+        if ($subject->clickId !== null) {
+            foreach ($writtenAll as [, $written]) {
+                if ($written['conversion_new'] && $written['payable'] && $written['transaction_id'] !== null) {
+                    $this->conversions->settleEarlyRefundsInTransaction($userId, $subject->clickId, $written['transaction_id']);
                 }
             }
         }

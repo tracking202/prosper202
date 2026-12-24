@@ -24,6 +24,8 @@ final class PostbackAuthServedIntegrationTest extends TestCase
     use \Tests\Report\ScratchReportDatabase;
 
     private const USER = 3971;
+    /** The account whose postbacks USER may not reach. */
+    private const OTHER = 3972;
 
     /** @var resource|null */
     private static $server = null;
@@ -97,10 +99,19 @@ final class PostbackAuthServedIntegrationTest extends TestCase
     {
         self::requireScratch();
         self::q('DELETE FROM 202_postback_auth WHERE user_id = ' . self::USER);
+        self::forgetPostbacks();
+    }
+
+    private static function forgetPostbacks(): void
+    {
+        foreach (['202_saved_postbacks', '202_integration_secrets', '202_integration_secret_events', '202_inbound_log'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
+        }
     }
 
     private static function cleanUp(): void
     {
+        self::forgetPostbacks();
         self::q('DELETE FROM 202_api_keys WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_user_role WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
@@ -250,6 +261,171 @@ final class PostbackAuthServedIntegrationTest extends TestCase
             self::q("DELETE FROM 202_deployment_secrets WHERE secret_name = 'postback_token'");
             self::q("INSERT INTO 202_deployment_secrets SET secret_name = 'postback_token', secret_value = " . self::str($key)
                 . ', created_at = 0');
+        }
+    }
+
+    // ── saved postbacks ──────────────────────────────────────────────────
+
+    /** @return array<string, mixed> */
+    private function made(string $name, ?string $mode = null): array
+    {
+        [$status, $body, $raw] = self::request('POST', '/conversions/postbacks', self::$keys['write'], ['name' => $name] + ($mode === null ? [] : ['mode' => $mode]));
+        self::assertSame(201, $status, $this->context($raw));
+
+        return $body['data'];
+    }
+
+    public function testASavedPostbackIsMadeReadChangedRotatedAndDeleted(): void
+    {
+        $key = self::$keys['write'];
+        self::request('PUT', '/conversions/postback-auth', $key, ['mode' => 'signed']);
+        $one = $this->made('Network one');
+        self::assertSame(['Network one', 'signed', false], [$one['name'], $one['mode'], $one['mode_set_individually']], 'the account\'s mode');
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $one['token']);
+        $two = $this->made('Network two', 'token');
+        self::assertTrue($two['mode_set_individually']);
+
+        [, $list, $raw] = self::request('GET', '/conversions/postbacks', $key);
+        self::assertSame([$one['postback_id'], $two['postback_id']], array_column($list['data'], 'postback_id'));
+        foreach ([$one, $two] as $p) {
+            self::assertStringNotContainsString($p['token'], $raw, 'the list carries no credential');
+            self::assertStringNotContainsString($p['signing_secret'], $raw);
+        }
+
+        $path = '/conversions/postbacks/' . $one['postback_id'];
+        [$status, $body, $raw] = self::request('POST', $path . '/rotate', $key, ['credential' => 'signing_secret', 'grace_hours' => 2]);
+        self::assertSame(200, $status, $this->context($raw));
+        self::assertNotSame($one['signing_secret'], $body['data']['signing_secret']);
+        self::assertSame($one['token'], $body['data']['token'], 'the token is not touched');
+        self::assertIsInt($body['data']['previous_signing_secret_valid_until']);
+        self::assertSame($two, self::request('GET', '/conversions/postbacks/' . $two['postback_id'], $key)[1]['data'], 'nor the other postback');
+
+        [$status, $body, $raw] = self::request('PUT', $path, $key, ['name' => 'Renamed', 'mode' => 'off']);
+        self::assertSame(200, $status, $this->context($raw));
+        self::assertSame(['Renamed', 'off', true], [$body['data']['name'], $body['data']['mode'], $body['data']['mode_set_individually']]);
+
+        [$status, $body, $raw] = self::request('GET', '/conversions/postback-code?postback_id=' . $one['postback_id'], $key);
+        self::assertSame(200, $status, $this->context($raw));
+        self::assertStringEndsWith('gpb.php?amount=&subid=&p202_postback=' . $one['public_id'] . '&p202_token=' . $one['token'], $body['data']['simple']['postback_url']);
+        self::assertSame(['off', $one['postback_id']], [$body['data']['postback_auth_mode'], $body['data']['postback_id']]);
+
+        [$status, $body, $raw] = self::request('DELETE', $path . '?dry_run=1', $key);
+        self::assertSame([200, 'Renamed'], [$status, $body['data']['record']['name'] ?? null], $this->context($raw));
+        self::assertSame(200, self::request('GET', $path, $key)[0], 'a preview removes nothing');
+        self::assertContains(self::request('DELETE', $path, $key)[0], [200, 204]);
+        foreach ([['GET', $path], ['DELETE', $path], ['PUT', $path], ['POST', $path . '/rotate'], ['GET', $path . '/readiness']] as [$method, $gone]) {
+            self::assertSame(404, self::request($method, $gone, $key, $method === 'PUT' ? ['name' => 'x'] : null)[0], "$method $gone");
+        }
+    }
+
+    public function testSavedPostbacksAskForConversionsWriteAndTheAccountsOwn(): void
+    {
+        $one = $this->made('Mine');
+        $theirs = (new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection(self::$db)))
+            ->create(self::OTHER, 'Theirs', null, null, 'page', time());
+        $path = '/conversions/postbacks';
+        $routes = [['GET', '', null], ['POST', '', ['name' => 'x']], ['POST', '/apply-mode', []], ['GET', '/%d', null], ['PUT', '/%d', ['name' => 'x']],
+            ['DELETE', '/%d', null], ['DELETE', '/%d?dry_run=1', null], ['GET', '/%d/readiness', null], ['POST', '/%d/rotate', []]];
+        foreach ($routes as [$method, $route, $body]) {
+            foreach (['read', 'conversions_read'] as $name) {
+                [$status, $answer, $raw] = self::request($method, $path . sprintf($route, $one['postback_id']), self::$keys[$name], $body);
+                self::assertSame([403, 'conversions:write'], [$status, $answer['required_scope'] ?? null], "$name $method $route: $raw");
+            }
+            if (str_contains($route, '%d')) {
+                [$status, , $raw] = self::request($method, $path . sprintf($route, $theirs->id), self::$keys['write'], $body);
+                self::assertSame(404, $status, "$method $route of another account: $raw");
+                self::assertStringNotContainsString('Theirs', $raw);
+            }
+        }
+        [$status, $answer] = self::request('GET', '/conversions/postback-code?postback_id=' . $theirs->id, self::$keys['write']);
+        self::assertSame(422, $status);
+        self::assertArrayHasKey('postback_id', $answer['field_errors'] ?? $answer['errors'] ?? []);
+        self::assertSame(422, self::request('GET', '/conversions/postback-code?postback_id=' . $one['postback_id'], self::$keys['read'])[0]);
+        self::assertSame(422, self::request('POST', $path . '/apply-mode', self::$keys['write'], ['override_ids' => [$theirs->id]])[0]);
+
+        // The page's permission too: a role without it is refused with the scope.
+        $role = (int) self::$db->query("SELECT role_id FROM 202_roles WHERE role_id NOT IN (SELECT rp.role_id FROM 202_role_permission rp"
+            . " INNER JOIN 202_permissions p ON p.permission_id = rp.permission_id WHERE p.permission_description = 'access_to_api_integrations') ORDER BY role_id LIMIT 1")->fetch_row()[0];
+        self::assertGreaterThan(0, $role);
+        self::q('UPDATE 202_user_role SET role_id = ' . $role . ' WHERE user_id = ' . self::USER);
+        try {
+            foreach ($routes as [$method, $route, $body]) {
+                [$status, $answer, $raw] = self::request($method, $path . sprintf($route, $one['postback_id']), self::$keys['write'], $body);
+                self::assertSame(403, $status, "$method $route: $raw");
+                self::assertStringContainsString('access_to_api_integrations', $raw);
+            }
+        } finally {
+            self::q('UPDATE 202_user_role SET role_id = 1 WHERE user_id = ' . self::USER);
+        }
+    }
+
+    public function testMalformedBodiesAreRefusedByField(): void
+    {
+        $one = $this->made('One');
+        $path = '/conversions/postbacks';
+        $id = '/' . $one['postback_id'];
+        foreach ([
+            ['POST', '', [], 'name'], ['POST', '', ['name' => 5], 'name'], ['POST', '', ['name' => ' '], 'name'], ['POST', '', ['name' => 'ONE'], 'name'],
+            ['POST', '', ['name' => 'x', 'mode' => null], 'mode'], ['POST', '', ['name' => 'x', 'mode' => 'Token'], 'mode'], ['POST', '', ['name' => 'x', 'token' => 'y'], 'token'],
+            ['PUT', $id, [], 'name'], ['PUT', $id, ['name' => null], 'name'], ['PUT', $id, ['public_id' => 'x'], 'public_id'],
+            ['POST', $id . '/rotate', ['credential' => 'secret'], 'credential'], ['POST', $id . '/rotate', ['grace_hours' => '1'], 'grace_hours'],
+            ['POST', '/apply-mode', ['override_ids' => null], 'override_ids'], ['POST', '/apply-mode', ['override_ids' => ['1']], 'override_ids'],
+            ['POST', '/apply-mode', ['overide_ids' => [1]], 'overide_ids'],
+        ] as [$method, $route, $body, $field]) {
+            [$status, $answer, $raw] = self::request($method, $path . $route, self::$keys['write'], $body);
+            self::assertSame(422, $status, $this->context($raw));
+            self::assertArrayHasKey($field, $answer['field_errors'] ?? $answer['errors'] ?? [], $raw);
+        }
+        self::assertSame(422, self::request('POST', $path . '?dry_run=1', self::$keys['write'], ['name' => 'x'])[0], 'a create has no preview');
+        self::assertSame(422, self::request('GET', '/conversions/inbound-log?postback_id=x', self::$keys['write'])[0]);
+        self::assertSame(['One'], array_column(self::request('GET', $path, self::$keys['write'])[1]['data'], 'name'), 'nothing was made or changed');
+    }
+
+    public function testApplyToAllPreviewsThenChangesOnlyWhatFollowsTheAccount(): void
+    {
+        $key = self::$keys['write'];
+        $follows = $this->made('Follows');
+        $own = $this->made('Own', 'off');
+        self::request('PUT', '/conversions/postback-auth', $key, ['mode' => 'signed']);
+        $path = '/conversions/postbacks/apply-mode';
+        foreach ([['?dry_run=1', 'token'], ['', 'signed']] as [$query, $after]) {
+            [$status, $body, $raw] = self::request('POST', $path . $query, $key, []);
+            self::assertSame(200, $status, $this->context($raw));
+            self::assertSame([$query !== '', 'signed'], [$body['data']['dry_run'], $body['data']['mode']]);
+            self::assertSame([[$follows['postback_id']], [$own['postback_id']]],
+                [array_column($body['data']['changed'], 'postback_id'), array_column($body['data']['left_alone'], 'postback_id')]);
+            self::assertSame([$after, 'off'], array_column(self::request('GET', '/conversions/postbacks', $key)[1]['data'], 'mode'));
+        }
+        self::request('POST', $path, $key, ['override_ids' => [$own['postback_id']]]);
+        self::assertSame(['signed', 'signed'], array_column(self::request('GET', '/conversions/postbacks', $key)[1]['data'], 'mode'));
+    }
+
+    public function testModeAccountTakesTheAccountsModeAgain(): void
+    {
+        $key = self::$keys['write'];
+        $account = self::request('GET', '/conversions/postback-auth', $key)[1]['data']['mode'];
+        $other = $account === 'off' ? 'signed' : 'off';
+        foreach ([$this->made('Made so', 'account'), $this->made('Own', $other)] as $i => $one) {
+            self::assertSame($i === 0 ? [$account, false] : [$other, true], [$one['mode'], $one['mode_set_individually']]);
+            [$status, $body, $raw] = self::request('PUT', '/conversions/postbacks/' . $one['postback_id'], $key, ['mode' => 'account']);
+            self::assertSame(200, $status, $raw);
+            self::assertSame([$account, false], [$body['data']['mode'], $body['data']['mode_set_individually']]);
+        }
+        self::assertSame(422, self::request('PUT', '/conversions/postback-auth', $key, ['mode' => 'account'])[0], 'the account has no other to follow');
+    }
+
+    public function testACreateSentAgainUnderItsIdempotencyKeyMakesOneAndKeepsNoCredential(): void
+    {
+        $idempotency = ['Idempotency-Key: create-' . bin2hex(random_bytes(6))];
+        [$status, $first, $raw] = self::request('POST', '/conversions/postbacks', self::$keys['write'], ['name' => 'Once'], $idempotency);
+        self::assertSame(201, $status, $this->context($raw));
+        [$status, $again, $raw] = self::request('POST', '/conversions/postbacks', self::$keys['write'], ['name' => 'Once'], $idempotency);
+        self::assertSame([201, true], [$status, $again['idempotent_replay'] ?? null], $raw);
+        self::assertSame($first['data'], $again['data']);
+        self::assertCount(1, self::request('GET', '/conversions/postbacks', self::$keys['write'])[1]['data']);
+        foreach (['token', 'signing_secret'] as $credential) {
+            exec('grep -rl ' . escapeshellarg($first['data'][$credential]) . ' ' . escapeshellarg(self::$state) . ' 2>/dev/null', $found);
+            self::assertSame([], $found, 'the recorded answer keeps no ' . $credential);
         }
     }
 }

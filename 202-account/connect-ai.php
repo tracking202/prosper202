@@ -68,7 +68,7 @@ if (is_string($request)) {
                 $userId = (int) $_SESSION['user_own_id'];
                 $store = ServerStateStore::forInstall($db);
                 $challenge = $request['code_challenge'];
-                $code = AiConnect::approve($store, $userId, $scope, $challenge, $request['client_name']);
+                $code = AiConnect::approve($store, $userId, $scope, $challenge, $request['client_name'], $self);
                 $query = ['code' => $code] + $query;
             }
         } elseif ($decision === 'deny') {

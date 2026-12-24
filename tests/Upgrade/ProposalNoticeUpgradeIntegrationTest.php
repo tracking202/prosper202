@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\Tables\UserTables;
-use Prosper202\User\ApiKeyActivitySchema;
 use Prosper202\User\UserDataPurge;
 
 /** @group integration */
@@ -16,11 +16,11 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
 
     private const USER = 990769;
 
-    /** table => what repairs it, and a column to lose */
+    /** table => a column to lose */
     private const TABLES = [
-        'proposal_notices' => [null, 'retry_at'],
-        'api_key_activity' => [ApiKeyActivitySchema::class, 'last_at'],
-        'api_key_revocations' => [ApiKeyActivitySchema::class, 'listed'],
+        'proposal_notices' => 'retry_at',
+        'api_key_activity' => 'last_at',
+        'api_key_revocations' => 'listed',
     ];
 
     public static function setUpBeforeClass(): void
@@ -37,20 +37,19 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /**
-     * @dataProvider stamps
-     * @param class-string<ApiKeyActivitySchema>|null $schema
-     */
-    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndCanDeleteAUser(string $stamp, ?string $schema, string $table, string $damage): void
+    /** @dataProvider stamps */
+    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAndCanDeleteAUser(string $stamp, string $table, string $damage): void
     {
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         $fresh = self::shape($table);
         try {
-            self::q("$damage 202_$table" . ($damage === 'DROP TABLE' ? '' : ' DROP COLUMN ' . self::TABLES[$table][1]));
+            self::q("$damage 202_$table" . ($damage === 'DROP TABLE' ? '' : ' DROP COLUMN ' . self::TABLES[$table]));
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
-            self::assertTrue($schema === null || $schema::needsRepair($db));
+            // No earlier build with another definition recorded this one's revision.
+            self::q('DELETE FROM 202_schema_repairs');
+            self::assertTrue(PrereleaseRepair::needed($db, $stamp));
 
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
@@ -58,7 +57,7 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
 
             self::assertSame('1.9.82', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse($schema !== null && $schema::needsRepair($db));
+            self::assertFalse(PrereleaseRepair::needed($db, '1.9.82'));
             self::assertSame($fresh, self::shape($table));
 
             self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
@@ -80,19 +79,17 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
             foreach ($versions as $row) {
                 self::row('202_version', $row);
             }
+            PrereleaseRepair::record($db);
         }
     }
 
-    /** @return iterable<string, array{string, class-string<ApiKeyActivitySchema>|null, string, string}> */
+    /** @return iterable<string, array{string, string, string}> */
     public static function stamps(): iterable
     {
-        foreach (self::TABLES as $table => [$schema]) {
-            yield "$table: 1.9.81 without the table" => ['1.9.81', $schema, $table, 'DROP TABLE'];
-            if ($schema === null) {
-                continue;
-            }
-            yield "$table: 1.9.82 without the table" => ['1.9.82', $schema, $table, 'DROP TABLE'];
-            yield "$table: 1.9.82 with a column missing" => ['1.9.82', $schema, $table, 'ALTER TABLE'];
+        foreach (array_keys(self::TABLES) as $table) {
+            yield "$table: 1.9.81 without the table" => ['1.9.81', $table, 'DROP TABLE'];
+            yield "$table: 1.9.82 without the table" => ['1.9.82', $table, 'DROP TABLE'];
+            yield "$table: 1.9.82 with a column missing" => ['1.9.82', $table, 'ALTER TABLE'];
         }
     }
 

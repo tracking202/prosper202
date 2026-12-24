@@ -145,18 +145,46 @@ final class HeldNotifications
 
     /**
      * Whether the sale a refund takes back is itself still held for the
-     * account, in any currency: the refund waits for it.
+     * account, in the refund's currency: the refund waits for it. A copy of
+     * the sale held in another currency is not the one it nets with.
      */
-    public function holdsSale(int $userId, string $source, string $transactionId): bool
+    public function holdsSale(int $userId, string $source, string $transactionId, string $currency): bool
     {
         $conn = new Connection($this->db);
         $stmt = $conn->prepareWrite(
             'SELECT held_id FROM ' . self::TABLE . ' WHERE user_id = ? AND source = ? AND transaction_id = ?'
-            . " AND kind IN ('sale', 'rebill') LIMIT 1"
+            . " AND currency = ? AND kind IN ('sale', 'rebill') LIMIT 1"
         );
-        $conn->bind($stmt, 'iss', [$userId, $source, $transactionId]);
+        $conn->bind($stmt, 'isss', [$userId, $source, $transactionId, strtoupper($currency)]);
 
         return $conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * The held sales under a transaction id in the accounts named, oldest
+     * first: a refund that arrives before they are recorded is held with one.
+     *
+     * @param list<int> $accounts
+     * @return list<array{click_id: int, currency: string}>
+     */
+    public function salesUnder(array $accounts, string $source, string $transactionId): array
+    {
+        if ($accounts === []) {
+            return [];
+        }
+        $conn = new Connection($this->db);
+        // From the primary: a sale held a moment ago is the one this refund takes back.
+        $stmt = $conn->prepareWrite(
+            'SELECT click_id, currency FROM ' . self::TABLE . ' WHERE source = ? AND transaction_id = ?'
+            . " AND kind IN ('sale', 'rebill') AND user_id IN (" . implode(', ', array_fill(0, count($accounts), '?')) . ')'
+            . ' ORDER BY held_id'
+        );
+        $conn->bind($stmt, 'ss' . str_repeat('i', count($accounts)), [$source, $transactionId, ...$accounts]);
+
+        return array_map(
+            static fn (array $row): array => ['click_id' => (int) $row['click_id'], 'currency' => (string) $row['currency']],
+            $conn->fetchAll($stmt)
+        );
     }
 
     /** Drops what has been held longer than KEEP_SECONDS; answers how many rows went. */

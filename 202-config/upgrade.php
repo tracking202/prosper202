@@ -32,9 +32,8 @@ if (upgrade_needed() == false && !(
     $version === '1.9.82'
     && (\Prosper202\PaymentNotification\Shopify\SettlementSchema::needsRepair($db)
         || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
-        || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db)
-        || \Prosper202\User\ApiKeyActivitySchema::needsRepair($db)
         || \Prosper202\Notifications\NotificationSchema::needsRepair($db)
+        || \Prosper202\Conversion\PostbackAuth\SavedPostbackSchema::needsRepair($db)
         || !\Prosper202\Conversion\Ledger\IngestionTime::columnPresent(new \Prosper202\Database\Connection($db), true)
         || _upgrade_postback_coverage_needs_repair())
 )) {
@@ -201,6 +200,9 @@ if (!empty($version_error)) {
         } else {
             echo p202_standalone_card($task_202 . ' to Prosper202 ' . $version, 'This could take a while, depending on the last time you updated.'); ?>
             <p><?php echo $task_202_2; ?> from <span class="p202-pill"><?php echo htmlspecialchars((string) PROSPER202::prosper202_version(), ENT_QUOTES, 'UTF-8'); ?></span> to <span class="p202-pill p202-pill--accent"><?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?></span>. Press the button below to begin.</p>
+            <?php if ($stored_version === $version) { ?>
+                <p>An earlier build of <?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?> set up this database. This adds what the version has changed since and keeps your data.</p>
+            <?php } ?>
             <p class="small text-body-secondary">On a large install (a million conversions takes one to two minutes) this page can outlast your proxy or host's time limit and show a timeout error. The upgrade keeps running on the server regardless: wait a few minutes and reload this page. It takes you to the login page once the upgrade has finished. There is nothing to redo.</p>
             <?php echo $paid_1956 ? p202_paid_1956_notes_link() : ''; ?>
             <?php $change_logs = changelog();

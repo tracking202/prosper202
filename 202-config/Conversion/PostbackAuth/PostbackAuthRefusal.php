@@ -16,6 +16,8 @@ final class PostbackAuthRefusal
     public function __construct(
         public readonly string $reason,
         public readonly string $message,
+        /** The saved postback refused, when it is known to be the account's (a deleted one). */
+        public readonly ?int $postbackId = null,
     ) {
     }
 }

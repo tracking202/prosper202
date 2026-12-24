@@ -14,6 +14,7 @@ use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
 use Prosper202\InboundLog\InboundLog;
@@ -25,12 +26,10 @@ use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\JVZoo\RolelessTraffic;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
-use Prosper202\Destinations\GeoReceiptSchema;
 use Prosper202\PaymentNotification\ProviderReceiptSchema;
 use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Release\ReleaseNotes;
 use Prosper202\Security\IntegrationSecretStore;
-use Prosper202\User\ApiKeyActivitySchema;
 use Prosper202\User\SignInOutcome;
 
 /**
@@ -68,10 +67,9 @@ use Prosper202\User\SignInOutcome;
  * other row is one nothing acts on. ISP lookup is read by the redirects from
  * the row of the tracker's owner, so it is the caller's own, as on the page.
  *
- * Left out, because they call a remote service: AutoCron (the page registers
- * the install with Prosper202's hosted cron service before it stores the
- * switch) and "update available" (the page learns that from a feed on
- * my.tracking202.com). No route here makes a network request.
+ * No route here makes a network request: AutoCron, which asks the hosted
+ * service before it saves, is AutoCronController's, and "update available"
+ * (a feed on my.tracking202.com) is the page's alone.
  */
 final class AdministrationController
 {
@@ -164,9 +162,8 @@ final class AdministrationController
             return ['data' => [
                 'version' => $code,
                 'schema_version' => $schema,
-                'database_upgrade_needed' => $schema !== $code || ProviderReceiptSchema::needsRepair($this->db)
-                    || GeoReceiptSchema::needsRepair($this->db)
-                    || ApiKeyActivitySchema::needsRepair($this->db),
+                'database_upgrade_needed' => $schema !== $code || PrereleaseRepair::needed($this->db, (string) $schema)
+                    || ProviderReceiptSchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),
