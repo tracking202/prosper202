@@ -132,9 +132,9 @@ a command with `--help` before a script runs it.
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No
 confident match" above the list when it does not. On 143 tasks two writers phrased
-without seeing how search works, the first result was right for 103 and the first
-three held the right command for 124; 74 first results were confident, 64 of them
-right. Of 77 tasks no command does, 4 got a confident answer. `--quiet` prints the
+without seeing how search works, the first result was right for 104 and the first
+three held the right command for 123; 76 first results were confident, 68 of them
+right. Of 77 tasks no command does, 3 got a confident answer. `--quiet` prints the
 first path alone, for a script to run, and asks more than `good_match` before it
 does: no word in `unknown_terms`, and no other command as likely, unless the words
 are a page's or a task's own name. Otherwise it exits 1 with the reason and, in its
