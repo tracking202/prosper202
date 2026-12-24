@@ -58,6 +58,27 @@ The versions every change is tested against in CI. Versions between the minimum 
 | MySQL | 8.0, 8.4 LTS | 8.0 | MySQL 8.0 reached end of life in April 2026; use 8.4 LTS for new installs |
 | MariaDB | 11.4 LTS | 10.6 | |
 
+### Check a server first
+
+`bin/p202-preflight` says whether a server is ready, before or after the
+install: PHP and its extensions, the database version, writable directories,
+disk and memory, and, given an address, DNS, the HTTPS certificate and whether
+the domain is served from this directory. Run it as the web server's user:
+
+```bash
+sudo -u www-data P202_PREFLIGHT_DB_PASS=... bin/p202-preflight \
+  --db-host=127.0.0.1 --db-user=prosper202 --url=https://your-domain.com
+```
+
+`--json` prints the report for a program: a `verdict` of `ready`, `not_ready`
+or `incomplete`, and one entry per check with its `id`, `required`, `status`
+(`pass`, `warn`, `fail` or `not_run`), what was `observed`, what is `expected`
+and a `message`. A check that could not run is `not_run`, and a required one
+makes the report `incomplete`, never `ready`. Exit status: 0 ready, 1 not
+ready, 3 incomplete, 2 wrong usage. The installer's first page shows the same
+checks, and until an account exists `202-config/preflight.php` answers the same
+JSON, with HTTP 200 only when ready.
+
 ## Installation
 
 There are two tracks. Pick by what you have access to:
