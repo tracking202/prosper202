@@ -23,7 +23,7 @@ import (
 type Paths struct {
 	Trust    string // root's; the agent reads it
 	State    string // the agent's: its key, its audit log, results not delivered yet
-	Boundary string // root's: what the helper has seen, its audit log, the tenants it made
+	Boundary string // root's: what the helper has seen, its audit log, the installs it made
 	CPanel   string // cPanel's own directory
 	EasyPHP  string // the PHP versions cPanel installs
 }
@@ -42,7 +42,7 @@ func Under(root string) Paths {
 func (p Paths) trustFile() string { return filepath.Join(p.Trust, "trust.json") }
 func (p Paths) disabled() string  { return filepath.Join(p.Trust, "disabled") }
 
-// Site is one Prosper202 the operator let the agent look after.
+// Site is where one Prosper202 is, or goes.
 type Site struct {
 	Path     string `json:"path"`
 	User     string `json:"user"`     // the web server's, which owns the files
@@ -60,8 +60,8 @@ type WHM struct {
 type Trust struct {
 	Server    string          `json:"server"`
 	Host      string          `json:"host_id"`
-	Keys      []protocol.Key  `json:"signing_keys"`
-	Sites     map[string]Site `json:"sites"`
+	Key       protocol.Key    `json:"signing_key"`
+	Sites     map[string]Site `json:"sites"` // those the operator named, each for one install
 	PHP       string          `json:"php"`
 	Bootstrap string          `json:"bootstrap"`
 	DBClient  string          `json:"database_client"`
@@ -81,19 +81,19 @@ var (
 
 // Check refuses a setting the helper could not use safely.
 func (t Trust) Check() error {
-	if err := CheckServer(t.Server); err != nil {
-		return err
-	}
-	if !protocol.IsHost(t.Host) {
+	if !protocol.IsHostID(t.Host) {
 		return errors.New("host_id is not an id")
 	}
-	if len(t.Keys) == 0 {
-		return errors.New("there is no signing key")
+	if _, err := t.Key.Public(); err != nil {
+		return err
 	}
-	for _, key := range t.Keys {
-		if _, err := key.Public(); err != nil {
-			return err
-		}
+	return t.CheckOptions()
+}
+
+// CheckOptions is Check for what the operator chose.
+func (t Trust) CheckOptions() error {
+	if err := CheckServer(t.Server); err != nil {
+		return err
 	}
 	if !strings.HasPrefix(t.Releases, "https://") {
 		return errors.New("releases is not an https address")
@@ -103,33 +103,34 @@ func (t Trust) Check() error {
 			return fmt.Errorf("%s is not a plain full path: %q", name, path)
 		}
 	}
-	if len(t.Sites) == 0 && t.WHM == nil {
-		return errors.New("no site is named")
+	if (len(t.Sites) == 0) == (t.WHM == nil) {
+		return errors.New("a server is paired either for a site its operator names or for cPanel accounts")
 	}
 	if t.WHM != nil && t.WHM.Package != "" && !packagePattern.MatchString(t.WHM.Package) {
 		return fmt.Errorf("%q is not a package name", t.WHM.Package)
 	}
 	for name, site := range t.Sites {
-		if err := site.Check(name); err != nil {
-			return err
+		if !protocol.IsSite(name) {
+			return fmt.Errorf("%q is not a site name: use lowercase letters, digits and hyphens", name)
+		}
+		if err := site.Check(); err != nil {
+			return fmt.Errorf("site %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
 // Check refuses a site the helper could not use safely.
-func (s Site) Check(name string) error {
+func (s Site) Check() error {
 	switch {
-	case !protocol.IsSite(name):
-		return fmt.Errorf("%q is not a site name: use lowercase letters, digits and hyphens", name)
 	case !pathPattern.MatchString(s.Path) || filepath.Clean(s.Path) != s.Path || strings.Count(s.Path, "/") < 2:
-		return fmt.Errorf("site %s: %q is not a plain full path", name, s.Path)
+		return fmt.Errorf("%q is not a plain full path", s.Path)
 	case !userPattern.MatchString(s.User) || s.User == "root":
-		return fmt.Errorf("site %s: %q is not a user a site may run as", name, s.User)
+		return fmt.Errorf("%q is not a user a site may run as", s.User)
 	case !databasePattern.MatchString(s.Database) || s.Database == "root" || s.Database == "mysql":
-		return fmt.Errorf("site %s: %q is not a name for its database and user", name, s.Database)
+		return fmt.Errorf("%q is not a name for its database and user", s.Database)
 	case s.PHP != "" && !pathPattern.MatchString(s.PHP):
-		return fmt.Errorf("site %s: %q is not a plain full path", name, s.PHP)
+		return fmt.Errorf("%q is not a plain full path", s.PHP)
 	}
 	return nil
 }

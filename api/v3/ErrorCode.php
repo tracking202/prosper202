@@ -40,6 +40,7 @@ final class ErrorCode
     public const IDEMPOTENCY_INDETERMINATE = 'idempotency_indeterminate';
     public const WRITE_COMMITTED = 'write_committed';
     public const UPGRADE_PENDING = 'upgrade_pending';
+    public const INSTALL_PAUSED = 'install_paused';
     public const INSUFFICIENT_SCOPE = 'insufficient_scope';
     public const INVALID_REQUEST = 'invalid_request';
     public const INVALID_GRANT = 'invalid_grant';

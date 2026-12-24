@@ -61,6 +61,25 @@ final readonly class CronSchedule
         return ['added' => true, 'mark' => $mark];
     }
 
+    /** Take the install's line out again. @return bool whether there was one */
+    public function remove(): bool
+    {
+        $lines = $this->lines();
+        $kept = array_values(array_filter($lines, fn (string $line): bool => !str_ends_with($line, $this->tag())));
+        if ($kept === $lines) {
+            return false;
+        }
+        [$status, , $error] = $this->run(['-'], $kept === [] ? '' : implode("\n", $kept) . "\n");
+        if ($status !== 0) {
+            throw new InstallProblem('cron', 'crontab refused the change: ' . trim($error));
+        }
+        if ($this->markIn($this->lines()) !== null) {
+            throw new InstallProblem('cron', 'crontab took the change, but still lists the line.');
+        }
+
+        return true;
+    }
+
     /** The mark of the line that is installed, or null when there is none. */
     public function installedMark(): ?string
     {

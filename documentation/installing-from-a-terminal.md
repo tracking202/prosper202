@@ -97,6 +97,23 @@ It reports whether `202-config.php` is private, whether the database user is
 limited to its database, whether the tables and the account are there, whether
 code and database are one version, and whether the cron job runs.
 
+With `--recording` it also records a click and a sale as a visitor's would be,
+reads them back, and removes them: nothing of them is left in your reports.
+
+## If you host installs for others
+
+These are for a host's own scripts; `agent/PROTOCOL.md` has the program that uses them.
+
+| Command | What it does |
+|---------|--------------|
+| `pause` | Closes the pages and the API and says so to whoever opens them. Links, postbacks and the cron job go on |
+| `resume` | Opens them again |
+| `cron --remove` | Takes out the crontab line `cron` added, and no other |
+| `install --tenant-id=ten_… --deployment-id=dep_…` | Writes the two ids a tenant's licence is made for into `202-config.php` |
+| `licence --url=https://…` | Reads a licence on stdin and puts it in, once the install has its owner; before that the answer is `unconfirmed`. A licence is made out to the tracking domain: with `--url`, an owner who has saved none gets that one |
+
+Whoever may change the install's files can undo `pause`.
+
 ## Upgrading from a zip
 
 ```bash

@@ -358,6 +358,10 @@ try {
     // that bears none, the pages' signed-in session (SessionSignIn: the
     // user's standing and session generation read now, and every write
     // carries the session's token in X-P202-CSRF).
+    if (\Prosper202\Install\HostPause::isOn(dirname(__DIR__, 2))) {
+        Bootstrap::errorResponse(\Prosper202\Install\HostPause::MESSAGE, 403, ['code' => ErrorCode::INSTALL_PAUSED]);
+        exit;
+    }
     $signedInBySession = \Api\V3\SessionSignIn::applies($headers, $_COOKIE);
     $auth = $signedInBySession
         ? \Api\V3\SessionSignIn::authenticate($method, $headers, $db)

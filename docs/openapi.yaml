@@ -199,6 +199,7 @@ info:
     | `sync_remote_failed` | 502 | Sync: the remote install did not answer usably |
     | `service_unavailable` | 503 | The API cannot serve requests right now |
     | `upgrade_pending` | 503 | The database is behind the code: run the upgrade |
+    | `install_paused` | 403 | The company that hosts this install has paused it; tracking goes on |
   contact:
     name: Prosper202
   license:
@@ -28525,6 +28526,7 @@ components:
             - idempotency_indeterminate
             - write_committed
             - upgrade_pending
+            - install_paused
             - insufficient_scope
             - invalid_request
             - invalid_grant

@@ -79,8 +79,10 @@ a current cPanel, `ea-php83` with `mysqli`, `curl`, `mbstring` and
    ```
 
    It makes the account and its install, sends the job again and checks that
-   nothing changed, then has a job fail after its account was made and checks
-   that the account is gone. It must end with `PASS`. The output holds the claim
+   nothing changed, has the install record a click and a sale and waits for its
+   cron job, suspends and resumes it, then makes a second account and ends it,
+   and has a job fail after its account was made: both of those accounts must be
+   gone. It must end with `PASS`. The output holds the claim
    link: do not paste it anywhere before it is used.
 4. While it runs, `ps -eo args | grep -E 'uapi|whmapi1'` in another terminal shows
    no password.
@@ -100,6 +102,6 @@ a current cPanel, `ea-php83` with `mysqli`, `curl`, `mbstring` and
 
 Send back the output of steps 3 and 6 without the link, and cPanel's version
 (`/usr/local/cpanel/cpanel -V`). What it cannot show is a request from the hosted
-control plane: the test signs the job itself. That is the last step, once the
-control plane speaks the protocol: install the service with
+control plane: the test signs the job itself. That is the last step, once there
+is one: install the service with
 `agent/packaging/p202-agent-whm.conf`, pair with `--whm`, and send one request.

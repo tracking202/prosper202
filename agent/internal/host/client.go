@@ -27,6 +27,14 @@ func (r *Refusal) Error() string {
 	return fmt.Sprintf("the control plane answered %d %s: %s", r.Status, r.Code, r.Text)
 }
 
+// Passing says whether the same request may be taken later. A result whose
+// deployment was changing is; one whose lease has ended, or whose job was
+// cancelled, is not.
+func (r *Refusal) Passing() bool {
+	return r.Status < 400 || r.Status >= 500 || r.Status == http.StatusUnauthorized || r.Status == http.StatusTooManyRequests ||
+		r.Status == http.StatusConflict && r.Code == "state_changed"
+}
+
 // Client makes the agent's requests. It only ever calls out.
 type Client struct {
 	Server string
@@ -94,39 +102,29 @@ func (c Client) call(ctx context.Context, method, path string, body, into any) e
 	return nil
 }
 
-// SigningKeys reads the keys the server publishes. TLS vouches for them.
-func (c Client) SigningKeys(ctx context.Context) ([]protocol.Key, error) {
-	var answer struct {
-		Keys []protocol.Key `json:"keys"`
-	}
-	if err := c.call(ctx, http.MethodGet, "/.well-known/p202-agent-keys.json", nil, &answer); err != nil {
-		return nil, err
-	}
-	if len(answer.Keys) == 0 {
-		return nil, errors.New("the control plane publishes no signing key")
-	}
-	for _, key := range answer.Keys {
-		if _, err := key.Public(); err != nil {
-			return nil, err
-		}
-	}
-	return answer.Keys, nil
+// Enrolment is what pairing gives a host.
+type Enrolment struct {
+	Host string       `json:"host_id"`
+	Key  protocol.Key `json:"signing_key"`
+	Poll int          `json:"poll_seconds"`
 }
 
 // Enroll spends the pairing code. The request is signed with the new key, so
-// a code is good only for a key its sender holds.
-func (c Client) Enroll(ctx context.Context, code, version string) (host string, poll int, err error) {
-	var answer struct {
-		Host string `json:"host_id"`
-		Poll int    `json:"poll_seconds"`
-	}
-	err = c.call(ctx, http.MethodPost, "/agent/v1/enroll", map[string]string{
+// a code is good only for a key its sender holds; the same key asking again
+// gets the same answer.
+func (c Client) Enroll(ctx context.Context, code, version string) (Enrolment, error) {
+	var answer Enrolment
+	err := c.call(ctx, http.MethodPost, "/agent/v1/enroll", map[string]string{
 		"pairing_code": code, "public_key": PublicText(c.Key), "agent_version": version,
 	}, &answer)
-	if err == nil && !protocol.IsHost(answer.Host) {
-		err = errors.New("the control plane gave this host no id")
+	if err != nil {
+		return Enrolment{}, err
 	}
-	return answer.Host, answer.Poll, err
+	if !protocol.IsHostID(answer.Host) {
+		return Enrolment{}, errors.New("the control plane gave this host no id")
+	}
+	_, err = answer.Key.Public()
+	return answer, err
 }
 
 // Leased is a job as the queue hands it out; only the envelope says what it is.
@@ -148,6 +146,43 @@ func (c Client) Lease(ctx context.Context, version string) ([]Leased, error) {
 // Report tells what came of a job.
 func (c Client) Report(ctx context.Context, job string, result any) error {
 	return c.call(ctx, http.MethodPost, "/agent/v1/jobs/"+job+"/result", result, &struct{}{})
+}
+
+// Licences are the newest of each install this host serves, by deployment.
+func (c Client) Licences(ctx context.Context) (map[string]string, error) {
+	var answer struct {
+		Licences []struct {
+			Deployment string `json:"deployment_id"`
+			Token      string `json:"token"`
+		} `json:"entitlements"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/agent/v1/entitlements", nil, &answer); err != nil {
+		return nil, err
+	}
+	licences := map[string]string{}
+	for _, each := range answer.Licences {
+		if !protocol.IsDeploymentID(each.Deployment) {
+			return nil, errors.New("the control plane sent a licence for no deployment")
+		}
+		licences[each.Deployment] = each.Token
+	}
+	return licences, nil
+}
+
+// LicenceDocuments are what every install checks a licence against. They are
+// public, so the request says nothing of this host. ok is false while the
+// control plane publishes none.
+func (c Client) LicenceDocuments(ctx context.Context) (documents protocol.Bundle, ok bool, err error) {
+	anyone := Client{Server: c.Server, HTTP: c.HTTP}
+	err = anyone.call(ctx, http.MethodGet, "/entitlements/v1/documents", nil, &documents)
+	var refusal *Refusal
+	if errors.As(err, &refusal) && refusal.Status == http.StatusNotFound {
+		return documents, false, nil
+	}
+	if err == nil && documents.KeyDocument == "" {
+		err = errors.New("the control plane's key document is empty")
+	}
+	return documents, err == nil, err
 }
 
 // Rotate gives the control plane a new key, signed for by both.

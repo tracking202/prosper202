@@ -1,5 +1,5 @@
 // Package protocol is what the control plane and a host say to each other
-// (agent/PROTOCOL.md): signed requests, signed pairing codes and signed jobs.
+// (agent/PROTOCOL.md): signed requests, signed jobs and signed licences.
 package protocol
 
 import (
@@ -74,11 +74,6 @@ func (o *Object) take(key string, into any) error {
 	return nil
 }
 
-func (o *Object) has(key string) bool {
-	_, ok := o.fields[key]
-	return ok
-}
-
 // String takes a required string.
 func (o *Object) String(key string) (string, error) {
 	var value string
@@ -91,6 +86,20 @@ func (o *Object) Int(key string) (int64, error) {
 	var value int64
 	err := o.take(key, &value)
 	return value, err
+}
+
+// Object takes a required object.
+func (o *Object) Object(key string) (*Object, error) {
+	raw, ok := o.fields[key]
+	if !ok {
+		return nil, fmt.Errorf("%q is missing", key)
+	}
+	delete(o.fields, key)
+	inner, err := ParseObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%q is %w", key, err)
+	}
+	return inner, nil
 }
 
 // Rest names a key nothing took.

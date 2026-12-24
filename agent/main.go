@@ -1,14 +1,12 @@
-// p202-agent looks after a Prosper202 on this server for a control plane it
-// was paired with. It calls out and is never called; it does the seven things
+// p202-agent looks after Prosper202 installs on this server for a control plane
+// it was paired with. It calls out and is never called; it does the seven things
 // in internal/protocol/job.go and nothing else. See PROTOCOL.md.
 package main
 
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -38,9 +36,11 @@ var (
 	releases = "https://github.com/tracking202/prosper202/releases/download"
 )
 
-const usage = `p202-agent looks after a Prosper202 on this server for a control plane.
+const usage = `p202-agent looks after Prosper202 installs on this server for a control plane.
 
-  p202-agent pair --server=https://... --site=NAME=/full/path   pair this server; the code is read from the terminal
+  p202-agent pair --server=https://... --site=NAME=/full/path
+                              pair this server for one install, to go in that directory;
+                              the code is read from the terminal
              [--site-user=www-data] [--database=prosper202] [--agent-user=p202-agent]
              [--php=/usr/bin/php] [--key-fingerprint=SHA256]
   p202-agent pair --server=https://... --whm [--whm-package=NAME]
@@ -53,7 +53,7 @@ const usage = `p202-agent looks after a Prosper202 on this server for a control 
   p202-agent audit            check both audit logs
   p202-agent version
 
-Everything but run and status is for root. None of them stops or changes the site.
+Everything but run and status is for root. None of them stops or changes a site.
 `
 
 type app struct {
@@ -167,47 +167,34 @@ func (a *app) pair(p pairing) error {
 		return errors.New("this server is paired already; run revoke first to pair it with another")
 	}
 	name, path, named := strings.Cut(p.site, "=")
-	if !named && (p.site != "" || !p.whm) {
-		return usageError{errors.New("--site=NAME=/full/path names the site to look after")}
+	if named == p.whm || !named && p.site != "" {
+		return usageError{errors.New("--site=NAME=/full/path names the site to look after, or --whm lets it make cPanel accounts: one of the two")}
 	}
 	if p.plan != "" && !p.whm {
 		return usageError{errors.New("--whm-package goes with --whm")}
-	}
-	if err := host.CheckServer(p.server); err != nil {
-		return usageError{err}
 	}
 	machine, err := host.Machine(a.root)
 	if err != nil {
 		return err
 	}
 	trust := host.Trust{
-		Server: p.server, Host: "not-paired-yet", PHP: p.php, DBClient: p.dbClient, Releases: releases, Machine: machine,
+		Server: p.server, PHP: p.php, DBClient: p.dbClient, Releases: releases, Machine: machine,
 		Bootstrap: a.root + "/usr/local/lib/p202-agent/p202-bootstrap",
 		Sites:     map[string]host.Site{},
 	}
-	scope := []string{}
+	scope := "one install, at " + path
 	if named {
 		trust.Sites[name] = host.Site{Path: path, User: p.siteUser, Database: p.database}
-		scope = append(scope, "on the site "+name+" at "+path)
-	}
-	if p.whm {
+	} else {
 		trust.WHM = &host.WHM{Package: p.plan}
 		if _, err := os.Stat(filepath.Join(a.paths.CPanel, "bin/whmapi1")); err != nil {
 			return fmt.Errorf("--whm is for a cPanel server, and this is none: %w", err)
 		}
-		scope = append(scope, "in cPanel accounts it asks for")
-	}
-	ctx := context.Background()
-	client := host.Client{Server: p.server, Now: time.Now, HTTP: host.NewHTTP()}
-	if trust.Keys, err = client.SigningKeys(ctx); err != nil {
-		return err
+		scope = "installs in cPanel accounts, which it may also make"
 	}
 	// Everything that can be wrong here is found before the code is spent.
-	if err := trust.Check(); err != nil {
+	if err := trust.CheckOptions(); err != nil {
 		return usageError{err}
-	}
-	if err := checkFingerprint(trust.Keys, p.fingerprint); err != nil {
-		return err
 	}
 	if _, err := fmt.Fprint(os.Stderr, "Pairing code: "); err != nil {
 		return err
@@ -216,63 +203,61 @@ func (a *app) pair(p pairing) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	code = strings.TrimSpace(code)
-	if err := protocol.CheckPairing(code, p.server, trust.Keys, time.Now()); err != nil {
-		if issuer := protocol.PairingIssuer(code); issuer != "" && issuer != p.server {
-			return fmt.Errorf("the pairing code is from %q, not %s", issuer, p.server)
-		}
-		return fmt.Errorf("the pairing code is refused: %w; ask for a new one", err)
+	if code = strings.TrimSpace(code); !protocol.IsPairingCode(code) {
+		return errors.New("that is not a pairing code: one begins with p202pair_ and is shown once, where the server was added")
 	}
 	if err := errors.Join(
 		os.MkdirAll(a.paths.Trust, 0o755), os.MkdirAll(a.paths.State, 0o700), os.MkdirAll(a.paths.Boundary, 0o755),
 	); err != nil {
 		return err
 	}
+	ctx := context.Background()
+	client := host.Client{Server: p.server, Now: time.Now, HTTP: host.NewHTTP()}
 	if client.Key, err = a.paths.NewKey(host.CurrentKey); err != nil {
 		return err
 	}
-	if trust.Host, trust.Poll, err = client.Enroll(ctx, code, version); err != nil {
+	given, err := enroll(ctx, client, code)
+	if err != nil {
 		return errors.Join(err, a.paths.ForgetKeys())
+	}
+	client.Host, trust.Host, trust.Key, trust.Poll = given.Host, given.Host, given.Key, given.Poll
+	fingerprint, err := given.Key.Fingerprint()
+	if err != nil {
+		return errors.Join(err, a.paths.ForgetKeys())
+	}
+	if want := strings.ToLower(p.fingerprint); want != "" && subtle.ConstantTimeCompare([]byte(fingerprint), []byte(want)) != 1 {
+		return errors.Join(fmt.Errorf("the control plane's signing key has the fingerprint %s, not the one you gave, so the pairing was ended", fingerprint),
+			client.Revoke(ctx), a.paths.ForgetKeys())
 	}
 	if err := a.paths.SaveTrust(trust); err != nil {
 		return fmt.Errorf("paired as %s, but that could not be kept; ask for a new code and pair again: %w", trust.Host, err)
 	}
 	log := audit.Log{Path: filepath.Join(a.paths.State, "audit.log")}
-	if err := log.Append(audit.Entry{Event: "paired", Site: name, Detail: p.server}); err != nil {
+	if err := log.Append(audit.Entry{Event: "paired", Detail: p.server + " for " + scope}); err != nil {
 		return err
 	}
 	if err := a.giveState(p.agentUser); err != nil {
 		return err
 	}
-	return a.say("Paired with %s as %s. It may ask for: %s, %s.",
-		p.server, trust.Host, operations(p.whm), strings.Join(scope, " and "))
+	if err := a.say("Paired with %s as %s, for %s.", p.server, trust.Host, scope); err != nil {
+		return err
+	}
+	if p.fingerprint == "" {
+		return a.say("Its signing key is %s; compare it with the one shown where the server was added.", fingerprint)
+	}
+	return nil
 }
 
-func operations(whm bool) string {
-	var names []string
-	for _, operation := range protocol.Operations {
-		if whm || operation != protocol.Provision {
-			names = append(names, string(operation))
+// enroll asks again when the answer was lost: the same key gets the same one.
+func enroll(ctx context.Context, client host.Client, code string) (host.Enrolment, error) {
+	for try := 1; ; try++ {
+		given, err := client.Enroll(ctx, code, version)
+		var refusal *host.Refusal
+		if err == nil || try == 3 || errors.As(err, &refusal) && !refusal.Passing() {
+			return given, err
 		}
+		time.Sleep(2 * time.Second)
 	}
-	return strings.Join(names, ", ")
-}
-
-func checkFingerprint(keys []protocol.Key, want string) error {
-	if want == "" {
-		return nil
-	}
-	for _, key := range keys {
-		public, err := key.Public()
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(public)
-		if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(strings.ToLower(want))) == 1 {
-			return nil
-		}
-	}
-	return errors.New("none of the control plane's keys has the fingerprint you gave")
 }
 
 // giveState lets the unprivileged agent have its own files.
@@ -348,7 +333,7 @@ func (a *app) status() error {
 		}
 	}
 	if trust.WHM != nil {
-		return a.say("May make cPanel accounts here; root finds their sites in %s", filepath.Join(a.paths.Boundary, "tenants"))
+		return a.say("May make cPanel accounts here; root finds its installs in %s", filepath.Join(a.paths.Boundary, "installs"))
 	}
 	return nil
 }
@@ -373,7 +358,7 @@ func (a *app) setDisabled(disabled bool) error {
 		return err
 	}
 	if disabled {
-		return a.say("Disabled: no job is taken or run. The site, its cron and its tracking go on.")
+		return a.say("Disabled: no job is taken or run. Every site, its cron and its tracking go on.")
 	}
 	return a.say("Enabled.")
 }
@@ -434,7 +419,7 @@ func (a *app) revoke() error {
 	if told != nil {
 		return fmt.Errorf("the pairing is removed from this server, but the control plane did not confirm it, so revoke it there too: %w", told)
 	}
-	return a.say("Revoked, there and here. The site, its cron and its tracking go on.")
+	return a.say("Revoked, there and here. Every site, its cron and its tracking go on.")
 }
 
 func (a *app) audit() error {

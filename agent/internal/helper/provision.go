@@ -1,14 +1,13 @@
 package helper
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,89 +24,18 @@ import (
 const (
 	leastPHP = 83
 	undoTime = 10 * time.Minute
+	// cpanelFolder is where an install goes under its domain when the control plane names no folder.
+	cpanelFolder = "p202"
 )
 
-var (
-	phpPattern   = regexp.MustCompile(`\Aea-php([0-9]{2,3})\z`)
-	claimPattern = regexp.MustCompile(`\A/202-config/claim\.php#code=[A-Za-z0-9_-]{16,128}\z`)
-)
-
-// tenant is what a provision job has made so far. It is written before each
-// thing is made, so that a job cut short is finished by the next.
-type tenant struct {
-	Server   string    `json:"server"` // whose it is: a host paired anew does not hand it on
-	Domain   string    `json:"domain"`
-	Email    string    `json:"email"`
-	Folder   string    `json:"folder"`
-	Site     host.Site `json:"site"`
-	Since    int64     `json:"since,omitempty"` // when cPanel made the account, which tells it from a later one of its name
-	Password string    `json:"password,omitempty"`
-	New      bool      `json:"new,omitempty"` // the account was made for this site
-	Finished bool      `json:"finished"`
-}
-
-func (t tenant) url() string { return "https://" + t.Domain + "/" + t.Folder }
-
-func (h Helper) tenants() string { return filepath.Join(h.Paths.Boundary, "tenants") }
-
-func (h Helper) tenant(trust host.Trust, site string) (tenant, bool, error) {
-	data, err := os.ReadFile(filepath.Join(h.tenants(), site+".json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return tenant{}, false, nil
-	}
-	if err != nil {
-		return tenant{}, false, err
-	}
-	var made tenant
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&made); err != nil {
-		return tenant{}, false, fmt.Errorf("what is kept about site %s: %w", site, err)
-	}
-	if made.Server != trust.Server {
-		return tenant{}, false, fmt.Errorf("site %q was made for another control plane", site)
-	}
-	if made.Finished {
-		if err := made.Site.Check(site); err != nil {
-			return tenant{}, false, err
-		}
-	}
-	return made, true, nil
-}
-
-func (h Helper) saveTenant(site string, made tenant) error {
-	data, err := json.Marshal(made)
-	if err != nil {
-		return err
-	}
-	return host.WriteFile(filepath.Join(h.tenants(), site+".json"), data, 0o600)
-}
-
-func (h Helper) cpanel(trust host.Trust) cpanel {
-	return cpanel{runner: &runner{trust: trust}, directory: h.Paths.CPanel}
-}
-
-// accountOf is the account a tenant was made in, if it is still that one.
-func (c cpanel) accountOf(ctx context.Context, made tenant) (*account, error) {
-	found, err := c.account(ctx, made.Site.User)
-	switch {
-	case err != nil:
-		return nil, err
-	case found == nil || found.Since != made.Since:
-		return nil, errors.New("the cPanel account the site was made in is gone; use a new site name for a new install")
-	case bool(found.Suspended):
-		return nil, errors.New("the cPanel account is suspended")
-	}
-	return found, nil
-}
+var phpPattern = regexp.MustCompile(`\Aea-php([0-9]{2,3})\z`)
 
 // provisioning is one job's work, and how to take back what it has made.
 type provisioning struct {
 	Helper
 	cpanel  cpanel
 	job     protocol.Job
-	plan    string
-	made    tenant
+	made    install
 	resumed bool
 	undo    []undoing
 	began   time.Time
@@ -122,81 +50,158 @@ type undoing struct {
 	do   func(context.Context) error
 }
 
-func (h Helper) provision(ctx context.Context, trust host.Trust, job protocol.Job, zip io.Reader) Outcome {
-	if err := os.MkdirAll(h.tenants(), 0o700); err != nil {
-		return Failed(true, "%v", err)
+// provision makes an install and answers with its owner's link. The same job
+// again goes on from what is there, and makes a new link while there is no owner.
+func (h Helper) provision(ctx context.Context, trust host.Trust, job protocol.Job, made install, found bool, zip io.Reader) Outcome {
+	if job.MigrateData {
+		return Failed(false, "this agent does not move an install's data from another server; make a new install instead, or move it by hand")
 	}
-	// Two jobs at once could both find a domain free.
-	lock, err := os.OpenFile(filepath.Join(h.tenants(), ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	switch {
+	case made.Ended != 0:
+		return Failed(false, "the install was ended on this host")
+	case made.Locked != nil || made.Paused:
+		return Failed(false, "the install is suspended; resume it first")
+	}
+	mine, others, err := h.all(trust)
 	if err != nil {
 		return Failed(true, "%v", err)
 	}
-	defer func() { _ = lock.Close() }()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return Failed(true, "%v", err)
-	}
-	made, found, err := h.tenant(trust, job.Site)
-	if err != nil {
-		return Failed(false, "%v", err)
-	}
-	if found && (made.Domain != job.Domain || made.Site.User != job.Username || made.Email != job.Email || made.Folder != job.Folder) {
-		return Failed(false, "refused: site %q was asked for before with another domain, username, email or folder", job.Site)
-	}
-	p := provisioning{
-		Helper: h, cpanel: h.cpanel(trust), job: job, plan: trust.WHM.Package, made: made, resumed: found, began: h.Now(),
-	}
-	if made.Finished {
-		return p.repeat(ctx, trust)
-	}
-	if !found {
-		p.made = tenant{
-			Server: trust.Server, Domain: job.Domain, Email: job.Email, Folder: job.Folder, Site: host.Site{User: job.Username},
+	delete(mine, job.Deployment)
+	others = slices.AppendSeq(others, maps.Values(mine))
+	for _, other := range others {
+		if err := other.taken(job.Domain); err != nil {
+			return Failed(false, "refused: %v", err)
 		}
 	}
-	file, done, err := h.keepRelease(zip, job)
-	if err != nil {
-		return Failed(true, "%v", err)
+	p := provisioning{Helper: h, cpanel: h.cpanel(trust), job: job, made: made, resumed: found, began: h.Now()}
+	if trust.WHM != nil {
+		return p.inCPanel(ctx, trust, zip)
 	}
-	defer done()
-	outcome := p.build(ctx, trust, file)
-	if outcome.Status != "succeeded" {
-		outcome.Evidence = nil
-		outcome.Error = strings.TrimRight(outcome.Error, ". ") + p.takeBack(ctx)
-	}
-	return outcome
+	return p.onSite(ctx, trust, others, zip)
 }
 
-// repeat checks an install that is there. It changes nothing, unless the job
-// asks for a new claim link.
-func (p *provisioning) repeat(ctx context.Context, trust host.Trust) Outcome {
-	if _, err := p.cpanel.accountOf(ctx, p.made); err != nil {
-		return Failed(false, "%v", err)
+// differs is about a job for an install that was begun with other values.
+func (p *provisioning) differs(wanted install) bool {
+	return p.made.Tenant != wanted.Tenant || p.made.Domain != wanted.Domain || p.made.Folder != wanted.Folder ||
+		p.made.Name == "" && p.made.Site.User != wanted.Site.User
+}
+
+const otherValues = "refused: this install was asked for before with another tenant, domain, account or folder"
+
+// onSite makes the install at a site the server's operator named. Nothing is
+// taken back when it fails: the next try goes on from there.
+func (p *provisioning) onSite(ctx context.Context, trust host.Trust, others []install, zip io.Reader) Outcome {
+	if p.job.Username != "" || p.job.Folder != "" {
+		return Failed(false, "refused: this is not a cPanel server, so a cPanel account and a folder do not go with it")
 	}
-	r, err := newRunner(trust, p.made.Site)
+	wanted := install{Server: trust.Server, Tenant: p.job.Tenant, Domain: p.job.Domain}
+	if !p.resumed {
+		for _, name := range slices.Sorted(maps.Keys(trust.Sites)) {
+			site := trust.Sites[name]
+			used := slices.ContainsFunc(others, func(i install) bool { return i.Site.Path == site.Path || i.Site.Database == site.Database })
+			if wanted.Name == "" && !used {
+				wanted.Name, wanted.Site = name, site
+			}
+		}
+		if wanted.Name == "" {
+			return Failed(false, "refused: every site this server's operator named has an install, or keeps the data of one that was ended")
+		}
+		if entries, err := os.ReadDir(wanted.Site.Path); err == nil && len(entries) > 0 {
+			return Failed(false, "the directory of the site %s is not empty, so it was left alone", wanted.Name)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Failed(false, "%v", err)
+		}
+	} else if p.made.Name == "" || p.differs(wanted) {
+		return Failed(false, otherValues)
+	} else {
+		wanted = p.made
+	}
+	r, err := newRunner(trust, wanted.Site)
 	if err != nil {
 		return Failed(false, "%v", err)
 	}
-	outcome := r.installer(ctx, nil, "verify", "--cron-wait=0")
-	if outcome.Status != "succeeded" {
-		return outcome
+	file, cleanUp, err := p.keepRelease(zip, p.job)
+	if err != nil {
+		return Failed(true, "%v", err)
 	}
-	outcome.Evidence.Already, outcome.Evidence.URL = true, p.made.url()
-	if installed := outcome.Evidence.Installed; p.job.NewInvitation && installed != nil && !*installed {
-		invited, claim, _ := r.ask(ctx, nil, "invite", "--url="+p.made.url())
-		if invited.Status != "succeeded" {
-			return invited
+	defer cleanUp()
+	if p.made = wanted; !p.made.Finished && p.made.Password == "" {
+		if err := r.nameIsFree(ctx); err != nil {
+			return Failed(errors.Is(err, errNoAnswer), "%v", err)
 		}
-		if outcome.Evidence.ClaimURL, err = p.claim(claim); err != nil {
+		if p.made.Password, err = randomPassword(); err != nil {
 			return Failed(true, "%v", err)
 		}
 	}
+	if err := p.save(); err != nil {
+		return Failed(true, "%v", err)
+	}
+	if err := r.unpack(ctx, file, p.job.SHA256); err != nil {
+		return Failed(true, "%v", err)
+	}
+	outcome := p.finish(ctx, r, func(options []string) ([]string, error) {
+		database := p.made.Site.Database
+		return append(options, "--db-host=localhost", "--db-name="+database, "--db-user="+database), r.makeDatabase(ctx, p.made.Password)
+	})
+	if outcome.Status != "succeeded" {
+		outcome.Error = clip(strings.TrimRight(outcome.Error, ". ") + ". What was made is kept; the next try goes on from it")
+	}
 	return outcome
 }
 
-// takeBack undoes what this job made, the last thing first, and says what is left.
-func (p *provisioning) takeBack(ctx context.Context) string {
+// inCPanel makes the install in a cPanel account, and the account if there is
+// none. A job that fails takes back what it made.
+func (p *provisioning) inCPanel(ctx context.Context, trust host.Trust, zip io.Reader) Outcome {
+	wanted := install{
+		Server: trust.Server, Tenant: p.job.Tenant, Domain: p.job.Domain, Email: p.job.Email, Folder: p.job.Folder,
+		Site: host.Site{User: p.job.Username},
+	}
+	if wanted.Site.User == "" {
+		wanted.Site.User = "p" + strings.TrimPrefix(p.job.Deployment, "dep_")[:7]
+	}
+	if wanted.Folder == "" {
+		wanted.Folder = cpanelFolder
+	}
+	if p.resumed && (p.made.Name != "" || p.differs(wanted)) {
+		return Failed(false, otherValues)
+	}
+	if !p.resumed {
+		p.made = wanted
+	}
+	if p.made.Finished {
+		if err := p.stillThere(ctx, trust, p.made); err != nil {
+			return Failed(errors.Is(err, errNoAnswer), "%v", err)
+		}
+		r, err := newRunner(trust, p.made.Site)
+		if err != nil {
+			return Failed(false, "%v", err)
+		}
+		return p.finish(ctx, r, nil)
+	}
+	file, cleanUp, err := p.keepRelease(zip, p.job)
+	if err != nil {
+		return Failed(true, "%v", err)
+	}
+	defer cleanUp()
+	outcome := p.build(ctx, trust, file)
+	if outcome.Status != "succeeded" {
+		outcome.Error = p.takeBack(ctx, outcome.Error)
+	}
+	return outcome
+}
+
+// takeBack undoes what this job made, the last thing first, and says what is
+// left after why it failed.
+func (p *provisioning) takeBack(ctx context.Context, why string) string {
+	says := func(what string) string {
+		most := 500 - len(what)
+		if why = strings.TrimRight(why, ". "); len(why) > most {
+			why = strings.ToValidUTF8(why[:max(most, 0)], "")
+		}
+		return clip(why + what)
+	}
 	if p.unsure {
-		return ". Everything made was kept; send the job again to finish it"
+		return says(". Everything made was kept; the next try goes on from it")
 	}
 	// The job's own time may be up.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTime)
@@ -212,21 +217,21 @@ func (p *provisioning) takeBack(ctx context.Context) string {
 		}
 	}
 	if len(left) > 0 {
-		return ". Not removed again: " + strings.Join(left, ", ")
+		return says(". Not removed again: " + strings.Join(left, ", "))
 	}
 	if p.resumed && !p.hasMadeAccount {
-		return ". What an earlier job had made is still there; send the job again to finish it"
+		return says(". What an earlier try had made is still there; the next goes on from it")
 	}
-	if err := os.Remove(filepath.Join(p.tenants(), p.job.Site+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ". Nothing was left but this host's note of the job"
+	if err := p.forget(p.job.Deployment); err != nil {
+		return says(". Nothing was left but this host's note of the job")
 	}
-	return ". Nothing was left behind"
+	return says(". Nothing was left behind")
 }
 
-func (p *provisioning) save() error { return p.saveTenant(p.job.Site, p.made) }
+func (p *provisioning) save() error { return p.Helper.save(p.job.Deployment, p.made) }
 
 func (p *provisioning) build(ctx context.Context, trust host.Trust, zip string) Outcome {
-	if outcome := p.account(ctx); outcome != nil {
+	if outcome := p.account(ctx, trust.WHM.Package); outcome != nil {
 		return *outcome
 	}
 	php, err := p.php(ctx)
@@ -243,51 +248,80 @@ func (p *provisioning) build(ctx context.Context, trust host.Trust, zip string) 
 		return Failed(false, "%v", err)
 	}
 	if err := p.unpack(ctx, r, zip); err != nil {
+		return Failed(errors.Is(err, errNoAnswer), "%v", err)
+	}
+	return p.finish(ctx, r, func(options []string) ([]string, error) {
+		server, err := p.cpanel.databaseServer(ctx, p.made.Site.User)
+		if err == nil {
+			err = p.database(ctx, r)
+		}
+		database := p.made.Site.Database
+		return append(options, "--db-host="+server, "--db-name="+database, "--db-user="+database), err
+	})
+}
+
+// finish has the site's own installer do its part, once database has made one
+// and added how to reach it. All of it may be there already.
+func (p *provisioning) finish(ctx context.Context, r *runner, database func(options []string) ([]string, error)) Outcome {
+	if ready := r.ask(ctx, question{}, "preflight"); ready.problem != "" {
+		return ready.failed()
+	}
+	options := []string{"--url=" + p.made.url(), "--tenant-id=" + p.made.Tenant, "--deployment-id=" + p.job.Deployment}
+	with := question{}
+	if _, err := os.Lstat(filepath.Join(r.site.Path, "202-config.php")); errors.Is(err, os.ErrNotExist) && database != nil {
+		if options, err = database(options); err != nil {
+			return Failed(true, "%v", err)
+		}
+		with.env = []string{"P202_DB_PASS=" + p.made.Password}
+	} else if err != nil {
 		return Failed(false, "%v", err)
 	}
-	if ready := r.installer(ctx, nil, "preflight"); ready.Status != "succeeded" {
-		return ready
+	installed := r.ask(ctx, with, "install", options...)
+	if installed.problem != "" {
+		return installed.failed()
 	}
-	installed, claim, err := p.install(ctx, r)
-	if err != nil {
-		return Failed(true, "%v", err)
-	}
-	if installed.Status != "succeeded" {
-		return installed
-	}
-	scheduled, _, answered := r.ask(ctx, nil, "cron")
-	if scheduled.Status != "succeeded" {
-		if !answered { // its line may be in the crontab
-			p.unsure = true
-			return Failed(true, "cron gave no answer")
+	owned, link := installed.Installed != nil && *installed.Installed, ""
+	if !owned {
+		var err error
+		if link, err = p.made.claim(installed.Claim); err != nil {
+			return Failed(false, "%v", err)
 		}
-		return scheduled
 	}
-	// From here on the install stands, whatever is said about it.
+	if scheduled := r.ask(ctx, question{}, "cron", "--cron-wait=0"); scheduled.problem != "" {
+		p.unsure = !scheduled.answered // its line may be in the crontab
+		return scheduled.failed()
+	}
+	version, err := r.siteVersion()
+	if err != nil {
+		return Failed(false, "%v", err)
+	}
 	p.made.Finished, p.made.Password = true, ""
 	if err := p.save(); err != nil {
-		fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
+		p.unsure = true // it is all there
+		return Failed(true, "%v", err)
 	}
-	evidence := installed.Evidence
-	// The install says that it left the cron job out; the next command adds it.
-	evidence.Steps = append(slices.DeleteFunc(evidence.Steps, func(s Step) bool { return s.Step == "cron" }), scheduled.Evidence.Steps...)
-	evidence.Complete = evidence.Complete && scheduled.Evidence.Complete
-	evidence.Version, evidence.URL, evidence.ClaimURL = p.job.Version, p.made.url(), claim
-	did := "in the account " + p.made.Site.User
-	if evidence.NewAccount = p.made.New; evidence.NewAccount {
-		did = "made the account " + p.made.Site.User
+	evidence := map[string]any{"clickserver_version": version, "url": p.made.url(), "owned": owned}
+	if link != "" {
+		evidence["claim_url"] = link
 	}
-	return Outcome{Status: "succeeded", Evidence: evidence, did: did + ", at " + p.made.url()}
+	did := "at " + r.site.Path
+	if p.made.Name == "" {
+		evidence["cpanel_username"] = p.made.Site.User
+		if p.made.New {
+			did = "made the account " + p.made.Site.User + ", " + did
+		}
+	}
+	return done(evidence, "%s, for %s", did, p.made.url())
 }
 
 // account makes the account, or finds the one that has both the username and
 // the domain. A half match is somebody else's.
-func (p *provisioning) account(ctx context.Context) *Outcome {
+func (p *provisioning) account(ctx context.Context, plan string) *Outcome {
 	failed := func(retryable bool, format string, args ...any) *Outcome {
 		outcome := Failed(retryable, format, args...)
 		return &outcome
 	}
-	name, domain := p.job.Username, p.job.Domain
+	name, domain := p.made.Site.User, p.made.Domain
 	owner, err := p.cpanel.domainOwner(ctx, domain)
 	if err != nil {
 		return failed(true, "%v", err)
@@ -303,7 +337,7 @@ func (p *provisioning) account(ctx context.Context) *Outcome {
 		}
 		p.hasMadeAccount = true
 		p.undo = append(p.undo, undoing{"the cPanel account", p.removeAccount})
-		if err := p.cpanel.createAccount(ctx, name, domain, p.job.Email, p.plan); err != nil {
+		if err := p.cpanel.createAccount(ctx, name, domain, p.made.Email, plan); err != nil {
 			p.unsure = errors.Is(err, errNoAnswer)
 			return failed(true, "%v", err)
 		}
@@ -315,16 +349,14 @@ func (p *provisioning) account(ctx context.Context) *Outcome {
 		}
 	}
 	switch {
-	case found == nil && p.made.Since != 0:
-		return failed(false, "the cPanel account the site was begun in is gone; use a new site name")
+	case p.made.Since != 0 && (found == nil || p.made.Since != found.Since):
+		return failed(false, "%v; have a new install made", errGone)
 	case found == nil:
-		return failed(false, "refused: the domain belongs to another account")
+		return failed(false, "refused: the domain belongs to another account here; name its cPanel user name to use it")
 	case owner != name:
 		return failed(false, "refused: there is an account of that name, and the domain is not one of its own")
 	case bool(found.Suspended):
-		return failed(false, "the cPanel account is suspended")
-	case p.made.Since != 0 && p.made.Since != found.Since:
-		return failed(false, "the cPanel account the site was begun in is gone; use a new site name")
+		return failed(false, "%v", errSuspended)
 	}
 	p.made.Since = found.Since
 	if err := p.save(); err != nil {
@@ -336,23 +368,23 @@ func (p *provisioning) account(ctx context.Context) *Outcome {
 // removeAccount removes only the account this job made: the one with its
 // domain, and no older than the job.
 func (p *provisioning) removeAccount(ctx context.Context) error {
-	found, err := p.cpanel.account(ctx, p.job.Username)
+	found, err := p.cpanel.account(ctx, p.made.Site.User)
 	if err != nil || found == nil {
 		return err
 	}
-	if found.Domain != p.job.Domain || found.Since < p.began.Unix() {
+	if found.Domain != p.made.Domain || found.Since < p.began.Unix() {
 		return errors.New("the account is not the one this job made, so it was left alone")
 	}
-	return p.cpanel.whm(ctx, nil, "removeacct", map[string]string{"username": p.job.Username})
+	return p.cpanel.whm(ctx, nil, "removeacct", map[string]string{"username": found.User})
 }
 
 // target is the site's directory, in the document root cPanel gave the domain.
 func (p *provisioning) target(ctx context.Context, r *runner) (string, error) {
-	root, err := p.cpanel.documentRoot(ctx, p.job.Username, p.job.Domain)
+	root, err := p.cpanel.documentRoot(ctx, p.made.Site.User, p.made.Domain)
 	if err != nil {
 		return "", err
 	}
-	target := root + "/" + p.job.Folder
+	target := root + "/" + p.made.Folder
 	if info, err := os.Lstat(root); err != nil {
 		return "", fmt.Errorf("the domain's document root: %w", err)
 	} else if stat, ok := info.Sys().(*syscall.Stat_t); !ok || !info.IsDir() || stat.Uid != r.uid {
@@ -360,7 +392,7 @@ func (p *provisioning) target(ctx context.Context, r *runner) (string, error) {
 	}
 	if p.made.Site.Path != "" {
 		if p.made.Site.Path != target {
-			return "", errors.New("the domain's document root is another one than when the site was begun")
+			return "", errors.New("the domain's document root is another one than when the install was begun")
 		}
 		return target, nil
 	}
@@ -375,7 +407,7 @@ func (p *provisioning) target(ctx context.Context, r *runner) (string, error) {
 // php is the terminal PHP of the version the domain's pages run on. Only a new
 // account's version is changed: another's has pages that rely on it.
 func (p *provisioning) php(ctx context.Context) (string, error) {
-	version, err := p.cpanel.phpVersion(ctx, p.job.Username, p.job.Domain)
+	version, err := p.cpanel.phpVersion(ctx, p.made.Site.User, p.made.Domain)
 	if err != nil {
 		return "", err
 	}
@@ -396,7 +428,7 @@ func (p *provisioning) php(ctx context.Context) (string, error) {
 		if version == "" {
 			return "", fmt.Errorf("this server has no ea-php%d or newer; install one in EasyApache 4", leastPHP)
 		}
-		err = p.cpanel.whm(ctx, nil, "php_set_vhost_versions", map[string]string{"version": version, "vhost": p.job.Domain})
+		err = p.cpanel.whm(ctx, nil, "php_set_vhost_versions", map[string]string{"version": version, "vhost": p.made.Domain})
 		if err != nil {
 			return "", err
 		}
@@ -431,20 +463,12 @@ func (p *provisioning) unpack(ctx context.Context, r *runner, zip string) error 
 	if err := p.save(); err != nil {
 		return err
 	}
-	_, problem, code, err := r.run(ctx, program{
-		path:   r.trust.PHP,
-		args:   []string{r.trust.Bootstrap, "--zip=" + zip, "--sha256=" + p.job.SHA256, "--target=" + r.site.Path},
-		asSite: true,
-	})
-	if err != nil {
-		p.unsure = true
+	if err := r.bootstrap(ctx, zip, p.job.SHA256, true); err != nil {
+		p.unsure = errors.Is(err, errNoAnswer)
 		return err
 	}
-	if code != 0 {
-		return fmt.Errorf("the release was not unpacked: %s", problem)
-	}
 	p.unpacked = true
-	p.undo = append(p.undo, undoing{"the folder " + p.job.Folder, func(ctx context.Context) error {
+	p.undo = append(p.undo, undoing{"the folder " + p.made.Folder, func(ctx context.Context) error {
 		_, problem, code, err := r.run(ctx, program{path: "/bin/rm", args: []string{"-rf", "--", r.site.Path}, asSite: true})
 		if err == nil && code != 0 {
 			err = fmt.Errorf("rm: %s", problem)
@@ -454,41 +478,9 @@ func (p *provisioning) unpack(ctx context.Context, r *runner, zip string) error 
 	return nil
 }
 
-// install makes the database, in cPanel so that it is the account's own, and
-// has the site's installer do the rest.
-func (p *provisioning) install(ctx context.Context, r *runner) (outcome Outcome, claim string, err error) {
-	name := p.job.Username
-	options, env := []string{"--url=" + p.made.url()}, []string(nil)
-	if _, err := os.Lstat(filepath.Join(r.site.Path, "202-config.php")); errors.Is(err, os.ErrNotExist) {
-		server, err := p.cpanel.databaseServer(ctx, name)
-		if err != nil {
-			return Outcome{}, "", err
-		}
-		if err := p.database(ctx, r); err != nil {
-			return Outcome{}, "", err
-		}
-		database := p.made.Site.Database
-		options = append(options, "--db-host="+server, "--db-name="+database, "--db-user="+database)
-		env = []string{"P202_DB_PASS=" + p.made.Password}
-	} else if err != nil {
-		return Outcome{}, "", err
-	}
-	outcome, claim, answered := r.ask(ctx, env, "install", options...)
-	if !answered {
-		return Outcome{}, "", errors.New("the installer gave no answer")
-	}
-	if outcome.Status != "succeeded" {
-		return outcome, "", nil
-	}
-	if installed := outcome.Evidence.Installed; installed != nil && *installed {
-		return outcome, "", nil // claimed since an earlier job was cut short
-	}
-	claim, err = p.claim(claim)
-	return outcome, claim, err
-}
-
+// database is made in cPanel, so that it is the account's own.
 func (p *provisioning) database(ctx context.Context, r *runner) error {
-	account := p.job.Username
+	account := p.made.Site.User
 	if p.made.Site.Database == "" {
 		prefix, err := p.cpanel.databasePrefix(ctx, account)
 		if err != nil {
@@ -502,7 +494,7 @@ func (p *provisioning) database(ctx context.Context, r *runner) error {
 		if p.made.Password, err = randomPassword(); err != nil {
 			return err
 		}
-		if err := p.made.Site.Check(p.job.Site); err != nil {
+		if err := p.made.Site.Check(); err != nil {
 			return err
 		}
 		if err := p.save(); err != nil {
@@ -514,27 +506,21 @@ func (p *provisioning) database(ctx context.Context, r *runner) error {
 	if err != nil {
 		return err
 	}
-	remove := func(function string) func(context.Context) error {
-		return func(ctx context.Context) error {
+	if !hasDatabase || !hasUser {
+		p.undo = append(p.undo, undoing{"the database " + name, func(ctx context.Context) error {
 			// A folder that stays, with its 202-config.php, stays with its database.
 			if _, err := os.Lstat(filepath.Join(r.site.Path, "202-config.php")); err == nil && !p.unpacked {
 				return nil
 			}
-			hasDatabase, hasUser, err := p.cpanel.has(ctx, account, name)
-			if err != nil || function == "delete_database" && !hasDatabase || function == "delete_user" && !hasUser {
-				return err
-			}
-			return p.cpanel.uapi(ctx, nil, account, "Mysql", function, map[string]string{"name": name})
-		}
+			return p.cpanel.dropDatabase(ctx, account, name)
+		}})
 	}
 	if !hasDatabase {
-		p.undo = append(p.undo, undoing{"the database " + name, remove("delete_database")})
 		if err := p.cpanel.uapi(ctx, nil, account, "Mysql", "create_database", map[string]string{"name": name}); err != nil {
 			return err
 		}
 	}
 	if !hasUser {
-		p.undo = append(p.undo, undoing{"the database user " + name, remove("delete_user")})
 		err := p.cpanel.uapi(ctx, nil, account, "Mysql", "create_user", map[string]string{"name": name, "password": p.made.Password})
 		if err != nil {
 			return err
@@ -543,14 +529,4 @@ func (p *provisioning) database(ctx context.Context, r *runner) error {
 	return p.cpanel.uapi(ctx, nil, account, "Mysql", "set_privileges_on_database", map[string]string{
 		"user": name, "database": name, "privileges": strings.ReplaceAll(Privileges, ", ", ","),
 	})
-}
-
-// claim takes a link only to this install: the site's own user can have
-// changed the program that says it.
-func (p *provisioning) claim(link string) (string, error) {
-	rest, ok := strings.CutPrefix(link, p.made.url())
-	if !ok || !claimPattern.MatchString(rest) {
-		return "", errors.New("the installer gave no claim link for this site")
-	}
-	return link, nil
 }

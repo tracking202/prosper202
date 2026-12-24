@@ -13,6 +13,8 @@ RestartSec=60
 # NoNewPrivileges and ProtectSystem cannot be set here.
 ProtectHome=yes
 PrivateTmp=yes
+# Only the agent is told to stop: it lets the helper finish the job in hand.
+KillMode=mixed
 TimeoutStopSec=45min
 
 [Install]

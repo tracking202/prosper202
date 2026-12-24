@@ -20,14 +20,14 @@ import (
 
 // Entry is one line. Nothing secret is ever put in one.
 type Entry struct {
-	Time      string `json:"time"`
-	Event     string `json:"event"`
-	Job       string `json:"job,omitempty"`
-	Operation string `json:"operation,omitempty"`
-	Site      string `json:"site,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Detail    string `json:"detail,omitempty"`
-	Previous  string `json:"previous"`
+	Time       string `json:"time"`
+	Event      string `json:"event"`
+	Job        string `json:"job,omitempty"`
+	Operation  string `json:"operation,omitempty"`
+	Deployment string `json:"deployment,omitempty"`
+	Version    string `json:"version,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	Previous   string `json:"previous"`
 }
 
 // Log is a file of entries.

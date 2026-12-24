@@ -4,18 +4,18 @@
 // again from root's own files, so what the unprivileged agent says, or an
 // attacker who has become the agent, adds nothing to what was signed.
 //
-// Root itself does five things and no more: unpack a release whose SHA-256
-// was signed, give its files to the site's user, make the site's database and
-// user, ask cPanel for an account and its database, and become the site's user. Every program it starts is named here
-// with its arguments; there is no shell. The site's own PHP runs as the
-// site's user only, because that user can change it.
+// Two fixed words may come in a job's place: "due", to delete what ended jobs
+// said to keep until now, and "licence", followed by one the control plane
+// signed. Neither takes anything from its caller that is not checked here.
+//
+// Every program it starts is named here with its arguments; there is no shell.
+// The site's own PHP runs as the site's user only, because that user can
+// change it.
 package helper
 
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +23,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
 
 	"p202-agent/internal/audit"
 	"p202-agent/internal/host"
@@ -32,50 +34,31 @@ import (
 
 const (
 	maxEnvelope = 16 * 1024
-	// MaxRelease bounds the zip.
-	MaxRelease = 512 << 20
-	jobTime    = 40 * time.Minute
+	jobTime     = 40 * time.Minute
+
+	// WordDue and WordLicence stand in a job's place.
+	WordDue     = "due"
+	WordLicence = "licence"
 )
 
-// Outcome is what the control plane is told.
+// Outcome is what the control plane is told. A success has no error, and a
+// failure no evidence.
 type Outcome struct {
-	Status    string    `json:"status"` // succeeded or failed
-	Evidence  *Evidence `json:"evidence,omitempty"`
-	Error     string    `json:"error,omitempty"`
-	Retryable bool      `json:"retryable,omitempty"`
+	Status    string         `json:"status"` // succeeded or failed
+	Evidence  map[string]any `json:"evidence,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	Retryable bool           `json:"retryable,omitempty"`
 
-	did  string // for root's audit log
-	code string // the owner's, for the job that answers it
-}
-
-// Evidence is what an operation found.
-type Evidence struct {
-	Complete     bool   `json:"complete"`
-	Already      bool   `json:"already,omitempty"`
-	Steps        []Step `json:"steps,omitempty"`
-	Version      string `json:"version,omitempty"`
-	Installed    *bool  `json:"installed,omitempty"`
-	FirstClickAt string `json:"first_click_at,omitempty"`
-
-	// ClaimCode makes whoever holds it the install's owner. A database job on
-	// a site with no owner answers one; it is in no log.
-	ClaimCode string `json:"claim_code,omitempty"`
-
-	// provision's own
-	URL        string `json:"url,omitempty"`
-	ClaimURL   string `json:"claim_url,omitempty"`
-	NewAccount bool   `json:"new_account,omitempty"`
-}
-
-// Step is one step of bin/p202-install's answer.
-type Step struct {
-	Step   string `json:"step"`
-	Status string `json:"status"`
+	did string // for root's audit log
 }
 
 // Failed is an outcome nothing was gained by.
 func Failed(retryable bool, format string, args ...any) Outcome {
 	return Outcome{Status: "failed", Error: clip(fmt.Sprintf(format, args...)), Retryable: retryable}
+}
+
+func done(evidence map[string]any, format string, args ...any) Outcome {
+	return Outcome{Status: "succeeded", Evidence: evidence, did: fmt.Sprintf(format, args...)}
 }
 
 // Helper does one job.
@@ -85,13 +68,14 @@ type Helper struct {
 	Now   func() time.Time
 }
 
-// Run reads the envelope's line, and the zip after it, from in.
+func (h Helper) log() audit.Log { return audit.Log{Path: filepath.Join(h.Paths.Boundary, "audit.log")} }
+
+// Run reads the envelope's line, or a word's, and what goes with it from in.
 func (h Helper) Run(ctx context.Context, in io.Reader) Outcome {
-	log := audit.Log{Path: filepath.Join(h.Paths.Boundary, "audit.log")}
 	refuse := func(job protocol.Job, err error) Outcome {
 		entry := entryOf("refused", job)
 		entry.Detail = clip(err.Error())
-		if logErr := log.Append(entry); logErr != nil {
+		if logErr := h.log().Append(entry); logErr != nil {
 			err = errors.Join(err, logErr)
 		}
 		return Failed(false, "refused: %v", err)
@@ -99,43 +83,58 @@ func (h Helper) Run(ctx context.Context, in io.Reader) Outcome {
 	if err := os.MkdirAll(h.Paths.Boundary, 0o755); err != nil {
 		return Failed(true, "the helper's directory: %v", err)
 	}
+	// One at a time: two jobs at once could both find a site or a domain free.
+	lock, err := os.OpenFile(filepath.Join(h.Paths.Boundary, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return Failed(true, "%v", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return Failed(true, "%v", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, jobTime)
+	defer cancel()
 
 	reader := bufio.NewReaderSize(in, maxEnvelope)
-	line, err := reader.ReadSlice('\n')
+	raw, err := reader.ReadSlice('\n')
 	if err != nil {
 		return refuse(protocol.Job{}, errors.New("no job was given, or one too long"))
 	}
+	line := strings.TrimSuffix(string(raw), "\n")
 	trust, err := h.trust()
 	if err != nil {
 		return refuse(protocol.Job{}, err)
 	}
-	job, err := protocol.OpenJob(strings.TrimSuffix(string(line), "\n"), trust.Server, trust.Host, trust.Keys, h.Now())
+	switch line {
+	case WordDue:
+		return h.due(ctx, trust)
+	case WordLicence:
+		return h.licence(ctx, trust, reader)
+	}
+	job, err := protocol.OpenJob(line, trust.Server, trust.Host, trust.Key, h.Now())
 	if err != nil {
 		return refuse(protocol.Job{}, err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, jobTime)
-	defer cancel()
-	site, err := h.site(ctx, trust, job)
-	if err != nil {
-		return refuse(job, err)
 	}
 	seen := seenJobs{filepath.Join(h.Paths.Boundary, "seen")}
 	if err := seen.take(job, h.Now()); err != nil {
 		return refuse(job, err)
 	}
 	// Written before anything is done: a job that cannot be recorded does not run.
-	if err := log.Append(entryOf("started", job)); err != nil {
+	if err := h.log().Append(entryOf("started", job)); err != nil {
 		return Failed(true, "%v", err)
 	}
-
-	outcome := h.do(ctx, trust, site, job, reader)
+	outcome := h.do(ctx, trust, job, reader)
 	entry := entryOf(outcome.Status, job)
 	entry.Detail = strings.TrimSpace(outcome.did + " " + outcome.Error)
-	if err := log.Append(entry); err != nil && outcome.Status == "succeeded" {
-		// What was done stands, so it is not answered as failed.
+	h.record(entry)
+	return outcome
+}
+
+// record is for what stands, whether or not it can be written down.
+func (h Helper) record(entry audit.Entry) {
+	if err := h.log().Append(entry); err != nil {
 		fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
 	}
-	return outcome
 }
 
 func (h Helper) trust() (host.Trust, error) {
@@ -160,151 +159,88 @@ func (h Helper) trust() (host.Trust, error) {
 	return trust, nil
 }
 
-// site is what the operator named, or what a provision job made. A provision
-// job has none yet.
-func (h Helper) site(ctx context.Context, trust host.Trust, job protocol.Job) (host.Site, error) {
-	site, named := trust.Sites[job.Site]
-	if job.Operation == protocol.Provision {
-		if trust.WHM == nil {
-			return host.Site{}, errors.New("this host was not paired with --whm, so it makes no cPanel accounts")
-		}
-		if named {
-			return host.Site{}, fmt.Errorf("site %q is one this host's operator named", job.Site)
-		}
-		return host.Site{}, nil
-	}
-	if named {
-		return site, nil
-	}
-	made, found, err := h.tenant(trust, job.Site)
-	if err != nil {
-		return host.Site{}, err
-	}
-	if !found {
-		return host.Site{}, fmt.Errorf("this host has no site %q", job.Site)
-	}
-	if !made.Finished {
-		return host.Site{}, fmt.Errorf("site %q was not finished; send its provision job again", job.Site)
-	}
-	if job.Operation == protocol.Release || job.Operation == protocol.Database {
-		return host.Site{}, fmt.Errorf("site %q was made by a provision job, which does this itself", job.Site)
-	}
-	if _, err := h.cpanel(trust).accountOf(ctx, made); err != nil {
-		return host.Site{}, err
-	}
-	return made.Site, nil
-}
-
-func (h Helper) do(ctx context.Context, trust host.Trust, site host.Site, job protocol.Job, zip io.Reader) Outcome {
-	if job.Operation == protocol.Provision {
-		return h.provision(ctx, trust, job, zip)
-	}
-	runner, err := newRunner(trust, site)
+func (h Helper) do(ctx context.Context, trust host.Trust, job protocol.Job, zip io.Reader) Outcome {
+	made, found, err := h.install(trust, job.Deployment)
 	if err != nil {
 		return Failed(false, "%v", err)
 	}
-	if job.Operation != protocol.Release {
-		if _, err := os.Stat(filepath.Join(site.Path, "bin/p202-install")); err != nil {
-			return Failed(false, "there is no Prosper202 with an installer at %s; run a release job first", job.Site)
+	switch {
+	case job.Operation == protocol.Provision:
+		return h.provision(ctx, trust, job, made, found, zip)
+	case job.Operation == protocol.Terminate:
+		if !found {
+			return done(nil, "there was nothing of it here")
 		}
+		return h.terminate(ctx, trust, job, made)
+	case !found:
+		return Failed(false, "this host has no install of that deployment")
+	case made.Ended != 0:
+		return Failed(false, "the install was ended on this host")
+	case !made.Finished:
+		return Failed(false, "the install was not finished on this host; have it made again")
 	}
-	if job.NeedsRelease() {
-		file, done, err := h.keepRelease(zip, job)
-		if err != nil {
-			return Failed(true, "%v", err)
-		}
-		defer done()
-		if job.Operation == protocol.Release {
-			return runner.release(ctx, job, file)
-		}
-		return runner.installer(ctx, nil, "upgrade", "--zip="+file, "--sha256="+job.SHA256, "--backup-taken")
+	if err := h.stillThere(ctx, trust, made); err != nil && (!errors.Is(err, errSuspended) || job.Operation != protocol.Suspend) {
+		return Failed(errors.Is(err, errNoAnswer), "%v", err)
+	}
+	r, err := newRunner(trust, made.Site)
+	if err != nil {
+		return Failed(false, "%v", err)
 	}
 	switch job.Operation {
-	case protocol.Preflight:
-		return runner.installer(ctx, nil, "preflight")
-	case protocol.Database:
-		return runner.database(ctx, filepath.Join(h.Paths.Boundary, "db"), job.Site)
-	case protocol.Cron:
-		return runner.installer(ctx, nil, "cron")
+	case protocol.Suspend:
+		return h.suspend(ctx, r, job, made)
+	case protocol.Resume:
+		return h.resume(ctx, r, job.Deployment, made)
+	}
+	if made.Locked != nil || made.Paused {
+		return Failed(false, "the install is suspended; resume it first")
+	}
+	switch job.Operation {
 	case protocol.Verify:
-		return runner.installer(ctx, nil, "verify", "--cron-wait=0")
+		return verify(ctx, r, job, made)
+	case protocol.Invite:
+		return invite(ctx, r, made)
+	case protocol.Upgrade:
+		return h.upgrade(ctx, r, job, made, zip)
 	}
 	return Failed(false, "refused: no such operation")
 }
 
-// keepRelease puts the job's zip where the site's user reads it, until done.
-func (h Helper) keepRelease(zip io.Reader, job protocol.Job) (file string, done func(), err error) {
-	work, err := h.workDirectory()
-	if err != nil {
-		return "", nil, err
-	}
-	done = func() {
-		if err := os.RemoveAll(work); err != nil {
-			fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
-		}
-	}
-	file = filepath.Join(work, "release.zip")
-	if err := saveRelease(zip, file, job.SHA256); err != nil {
-		done()
-		return "", nil, err
-	}
-	return file, done, nil
-}
-
-func (h Helper) workDirectory() (string, error) {
-	base := filepath.Join(h.Paths.Boundary, "work")
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		return "", err
-	}
-	work, err := os.MkdirTemp(base, "job-")
-	if err != nil {
-		return "", err
-	}
-	// The site's user reads the zip here and cannot change it.
-	return work, os.Chmod(work, 0o755)
-}
-
-// saveRelease keeps the zip only if it is the one the job names.
-func saveRelease(from io.Reader, to, want string) (err error) {
-	f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, f.Close()) }()
-	sum := sha256.New()
-	size, err := io.Copy(io.MultiWriter(f, sum), io.LimitReader(from, MaxRelease+1))
-	if err != nil {
-		return fmt.Errorf("the release could not be kept: %w", err)
-	}
-	if size > MaxRelease {
-		return errors.New("the release is larger than a release is")
-	}
-	if hex.EncodeToString(sum.Sum(nil)) != want {
-		return errors.New("the release is not the one the job names: its SHA-256 differs; nothing was installed")
-	}
-	return nil
-}
-
-// seenJobs remembers a job's id until the job could not be accepted anyway.
+// seenJobs remembers the last attempt of a job that was taken, until none of
+// it could be accepted anyway. The control plane hands a job whose lease ran
+// out to the same host again, with the next number.
 type seenJobs struct{ directory string }
 
-func (s seenJobs) take(job protocol.Job, now time.Time) (err error) {
+func (s seenJobs) take(job protocol.Job, now time.Time) error {
 	if err := os.MkdirAll(s.directory, 0o700); err != nil {
 		return err
 	}
 	if err := s.forget(now); err != nil {
 		return err
 	}
-	// The id is [A-Za-z0-9_-] only, so it names a file here and nowhere else.
-	f, err := os.OpenFile(filepath.Join(s.directory, job.ID), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return errors.New("this job was given before")
-	}
-	if err != nil {
+	path := filepath.Join(s.directory, job.ID) // job_ and hex only
+	last, _, err := s.read(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	_, err = f.WriteString(strconv.FormatInt(job.Expires.Unix(), 10))
-	return errors.Join(err, f.Sync(), f.Close())
+	if err == nil && job.Attempt <= last {
+		return errors.New("this job was given before")
+	}
+	return host.WriteFile(path, fmt.Appendf(nil, "%d %d", job.Attempt, job.Expires.Unix()), 0o600)
+}
+
+func (s seenJobs) read(path string) (attempt, expires int64, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	first, second, _ := strings.Cut(string(data), " ")
+	attempt, err = strconv.ParseInt(first, 10, 64)
+	expires, otherErr := strconv.ParseInt(second, 10, 64)
+	if err := errors.Join(err, otherErr); err != nil {
+		return 0, 0, fmt.Errorf("%s does not hold what was seen of a job: %w", path, err)
+	}
+	return attempt, expires, nil
 }
 
 func (s seenJobs) forget(now time.Time) error {
@@ -313,14 +249,16 @@ func (s seenJobs) forget(now time.Time) error {
 		return err
 	}
 	for _, entry := range entries {
+		if !protocol.IsJobID(entry.Name()) {
+			continue // one that was being written when the machine stopped
+		}
 		path := filepath.Join(s.directory, entry.Name())
-		data, err := os.ReadFile(path)
+		_, expires, err := s.read(path)
 		if err != nil {
 			return err
 		}
-		expires, err := strconv.ParseInt(string(data), 10, 64)
-		if err != nil || now.Unix() < expires+int64(2*protocol.Skew/time.Second) {
-			continue // one cut short by a crash is kept
+		if now.Unix() < expires+int64(2*protocol.Skew/time.Second) {
+			continue
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -330,13 +268,24 @@ func (s seenJobs) forget(now time.Time) error {
 }
 
 func entryOf(event string, job protocol.Job) audit.Entry {
-	return audit.Entry{Event: event, Job: job.ID, Operation: string(job.Operation), Site: job.Site, Version: job.Version}
+	return audit.Entry{Event: event, Job: job.ID, Operation: string(job.Operation), Deployment: job.Deployment, Version: job.Version}
 }
 
+// clip makes text the control plane takes: one line, of 500 UTF-16 units.
 func clip(s string) string {
-	s = strings.ToValidUTF8(strings.TrimSpace(s), "?")
-	if r := []rune(s); len(r) > 500 {
-		return string(r[:500])
+	units := 0
+	var kept strings.Builder
+	for _, r := range strings.ToValidUTF8(s, "?") {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			r = ' '
+		}
+		if units++; r > 0xffff {
+			units++
+		}
+		if units > 500 {
+			break
+		}
+		kept.WriteRune(r)
 	}
-	return s
+	return strings.TrimFunc(kept.String(), func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
 }

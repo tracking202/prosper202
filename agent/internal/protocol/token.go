@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,16 +12,16 @@ import (
 )
 
 const (
-	// TypeJob and TypePairing keep one kind of token from being used as the other.
+	// TypeJob and TypeLicence keep one kind of token from being used as the other.
 	TypeJob     = "p202-job+jws"
-	TypePairing = "p202-pair+jws"
+	TypeLicence = "p202-entitlement+jws"
 
 	maxToken = 16 * 1024
 	// Skew is how far the two clocks may differ.
 	Skew = time.Minute
 )
 
-// Key is a control plane's signing key, as it publishes it.
+// Key is a control plane's signing key, as it answers an enrolment with it.
 type Key struct {
 	Kid string `json:"kid"`
 	Alg string `json:"alg"`
@@ -37,6 +39,16 @@ func (k Key) Public() (ed25519.PublicKey, error) {
 		return nil, fmt.Errorf("signing key %q is not 32 bytes of base64url", k.Kid)
 	}
 	return ed25519.PublicKey(x), nil
+}
+
+// Fingerprint is what a person compares: SHA-256 of the key's 32 bytes.
+func (k Key) Fingerprint() (string, error) {
+	public, err := k.Public()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(public)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // NewKey describes a public key.
@@ -59,7 +71,7 @@ func Sign(typ, kid string, private ed25519.PrivateKey, claims any) (string, erro
 }
 
 // open checks the header and the signature, and only then reads the claims.
-func open(token, typ string, keys []Key) (*Object, error) {
+func open(token, typ string, key Key) (*Object, error) {
 	if len(token) > maxToken {
 		return nil, errors.New("the token is too long")
 	}
@@ -92,20 +104,17 @@ func open(token, typ string, keys []Key) (*Object, error) {
 	if err := header.Rest(); err != nil {
 		return nil, fmt.Errorf("header: %w", err)
 	}
-	for _, key := range keys {
-		if key.Kid != kid {
-			continue
-		}
-		public, err := key.Public()
-		if err != nil {
-			return nil, err
-		}
-		if !ed25519.Verify(public, []byte(parts[0]+"."+parts[1]), raw[2]) {
-			return nil, errors.New("the signature is wrong")
-		}
-		return ParseObject(raw[1])
+	if kid != key.Kid {
+		return nil, errors.New("signed by a key this host does not trust")
 	}
-	return nil, errors.New("signed by a key this host does not trust")
+	public, err := key.Public()
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(public, []byte(parts[0]+"."+parts[1]), raw[2]) {
+		return nil, errors.New("the signature is wrong")
+	}
+	return ParseObject(raw[1])
 }
 
 // window holds a token to its own times and to a longest life, so that what

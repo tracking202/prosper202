@@ -159,11 +159,25 @@ func (c cpanel) domainOwner(ctx context.Context, domain string) (string, error) 
 
 // createAccount gives no password: cPanel makes one, and is told not to show it.
 func (c cpanel) createAccount(ctx context.Context, name, domain, email, plan string) error {
-	parameters := map[string]string{"username": name, "domain": domain, "contactemail": email, "showpass": "n"}
+	parameters := map[string]string{"username": name, "domain": domain, "showpass": "n"}
+	if email != "" {
+		parameters["contactemail"] = email
+	}
 	if plan != "" {
 		parameters["plan"] = plan
 	}
 	return c.whm(ctx, nil, "createacct", parameters)
+}
+
+// otherDomains are what an account has besides its main one.
+func (c cpanel) otherDomains(ctx context.Context, name string) ([]string, error) {
+	var data struct {
+		Addon  []string `json:"addon_domains"`
+		Parked []string `json:"parked_domains"`
+		Sub    []string `json:"sub_domains"`
+	}
+	err := c.uapi(ctx, &data, name, "DomainInfo", "list_domains", nil)
+	return slices.Concat(data.Addon, data.Parked, data.Sub), err
 }
 
 func (c cpanel) documentRoot(ctx context.Context, name, domain string) (string, error) {
@@ -247,4 +261,19 @@ func (c cpanel) has(ctx context.Context, account, name string) (database, user b
 		user = user || each.Name == name
 	}
 	return database, user, err
+}
+
+// dropDatabase deletes the database and the user of one name, where they are.
+func (c cpanel) dropDatabase(ctx context.Context, account, name string) error {
+	hasDatabase, hasUser, err := c.has(ctx, account, name)
+	if err != nil {
+		return err
+	}
+	if hasDatabase {
+		err = c.uapi(ctx, nil, account, "Mysql", "delete_database", map[string]string{"name": name})
+	}
+	if hasUser {
+		err = errors.Join(err, c.uapi(ctx, nil, account, "Mysql", "delete_user", map[string]string{"name": name}))
+	}
+	return err
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,7 +106,10 @@ func (g *agent) turn(ctx context.Context) error {
 			return err
 		}
 	}
-	return g.refused(g.deliver(ctx))
+	if err := g.deliver(ctx); err != nil {
+		return g.refused(err)
+	}
+	return g.refused(g.hourly(ctx))
 }
 
 func (g *agent) refused(err error) error {
@@ -117,10 +122,10 @@ func (g *agent) refused(err error) error {
 
 // handle does one job and keeps its result until it is delivered.
 func (g *agent) handle(ctx context.Context, leased host.Leased) error {
-	if !protocol.IsID(leased.JobID) || !protocol.IsID(leased.LeaseID) {
+	if !protocol.IsJobID(leased.JobID) || !protocol.IsLeaseID(leased.LeaseID) {
 		return errors.New("the control plane handed out a job with no usable id")
 	}
-	job, err := protocol.OpenJob(leased.Envelope, g.trust.Server, g.trust.Host, g.trust.Keys, time.Now())
+	job, err := protocol.OpenJob(leased.Envelope, g.trust.Server, g.trust.Host, g.trust.Key, time.Now())
 	if err == nil && (job.ID != leased.JobID || job.LeaseID != leased.LeaseID) {
 		err = errors.New("its envelope is another job's")
 	}
@@ -130,13 +135,18 @@ func (g *agent) handle(ctx context.Context, leased host.Leased) error {
 		}
 		return g.keep(leased, helper.Failed(false, "refused: %v", err))
 	}
-	entry := audit.Entry{Event: "started", Job: job.ID, Operation: string(job.Operation), Site: job.Site, Version: job.Version}
+	entry := audit.Entry{Event: "started", Job: job.ID, Operation: string(job.Operation), Deployment: job.Deployment, Version: job.Version}
 	if err := g.log.Append(entry); err != nil {
 		return err
 	}
 	outcome := g.do(ctx, job, leased.Envelope)
 	entry.Event, entry.Detail = outcome.Status, outcome.Error
-	return errors.Join(g.keep(leased, outcome), g.log.Append(entry))
+	err = errors.Join(g.keep(leased, outcome), g.log.Append(entry))
+	if outcome.Status == "succeeded" && (job.Operation == protocol.Verify || job.Operation == protocol.Resume) {
+		// It has a licence now, or a new one.
+		err = errors.Join(err, removeIfThere(g.mark()))
+	}
+	return err
 }
 
 func (g *agent) do(ctx context.Context, job protocol.Job, envelope string) helper.Outcome {
@@ -176,7 +186,7 @@ func (g *agent) helper(ctx context.Context, input io.Reader) helper.Outcome {
 	runErr := cmd.Run()
 	var outcome helper.Outcome
 	if err := json.Unmarshal(out.Bytes(), &outcome); err != nil || (outcome.Status != "succeeded" && outcome.Status != "failed") {
-		return helper.Failed(false, "the helper gave no answer, so what was done is not known; run a verify job (%v)", runErr)
+		return helper.Failed(true, "the helper gave no answer, so what was done is not known: %v", runErr)
 	}
 	return outcome
 }
@@ -185,6 +195,19 @@ type result struct {
 	Job     string `json:"job_id"`
 	LeaseID string `json:"lease_id"`
 	helper.Outcome
+}
+
+// body is a result as the control plane takes it: nothing that does not
+// belong to its status.
+func (r result) body() map[string]any {
+	body := map[string]any{"lease_id": r.LeaseID, "status": r.Status}
+	switch {
+	case r.Status != "succeeded":
+		body["error"], body["retryable"] = r.Error, r.Retryable
+	case r.Evidence != nil:
+		body["evidence"] = r.Evidence
+	}
+	return body
 }
 
 func (g *agent) outbox() string { return filepath.Join(g.paths.State, "outbox") }
@@ -211,16 +234,12 @@ func (g *agent) deliver(ctx context.Context) error {
 			return err
 		}
 		var kept result
-		if err := json.Unmarshal(data, &kept); err != nil || !protocol.IsID(kept.Job) {
+		if err := json.Unmarshal(data, &kept); err != nil || !protocol.IsJobID(kept.Job) {
 			return fmt.Errorf("%s is not a result", file)
 		}
-		err = g.client.Report(ctx, kept.Job, map[string]any{
-			"lease_id": kept.LeaseID, "status": kept.Status, "evidence": kept.Evidence,
-			"error": kept.Error, "retryable": kept.Retryable,
-		})
+		err = g.client.Report(ctx, kept.Job, kept.body())
 		var refusal *host.Refusal
-		if errors.As(err, &refusal) && refusal.Status >= 400 && refusal.Status < 500 &&
-			refusal.Status != http.StatusUnauthorized && refusal.Status != http.StatusTooManyRequests {
+		if errors.As(err, &refusal) && !refusal.Passing() {
 			// It will not take this result, now or later; the log has it.
 			err = g.log.Append(audit.Entry{Event: "result not accepted", Job: kept.Job, Detail: refusal.Error()})
 		}
@@ -230,6 +249,92 @@ func (g *agent) deliver(ctx context.Context) error {
 		if err := os.Remove(file); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (g *agent) mark() string { return filepath.Join(g.paths.State, "hourly") }
+
+// hourly has the data of ended installs deleted when it is due, and hands each
+// install the licence it does not have yet. One that cannot take a licence,
+// having no owner, is offered it again.
+func (g *agent) hourly(ctx context.Context) error {
+	if info, err := os.Stat(g.mark()); err == nil && time.Since(info.ModTime()).Abs() < time.Hour {
+		return nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := host.WriteFile(g.mark(), nil, 0o600); err != nil {
+		return err
+	}
+	var all error
+	if deleted := g.helper(ctx, strings.NewReader(helper.WordDue+"\n")); deleted.Status != "succeeded" {
+		all = errors.New(deleted.Error)
+	}
+	return errors.Join(all, g.licences(ctx))
+}
+
+func (g *agent) licences(ctx context.Context) error {
+	licences, err := g.client.Licences(ctx)
+	if err != nil {
+		return err
+	}
+	given := filepath.Join(g.paths.State, "licences")
+	if err := os.MkdirAll(given, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(given)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if _, ok := licences[entry.Name()]; !ok {
+			if err := os.Remove(filepath.Join(given, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	var bundle protocol.Bundle
+	var all error
+	for deployment, token := range licences {
+		file, digest := filepath.Join(given, deployment), digestOf(token)
+		last, err := os.ReadFile(file)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if string(last) == digest {
+			continue
+		}
+		if bundle.KeyDocument == "" {
+			documents, published, err := g.client.LicenceDocuments(ctx)
+			if err != nil || !published {
+				return errors.Join(all, err)
+			}
+			bundle = documents
+		}
+		bundle.Licence = token
+		data, err := json.Marshal(bundle)
+		if err != nil {
+			return err
+		}
+		outcome := g.helper(ctx, io.MultiReader(strings.NewReader(helper.WordLicence+"\n"), bytes.NewReader(data)))
+		if outcome.Status != "succeeded" {
+			all = errors.Join(all, fmt.Errorf("the licence of %s: %s", deployment, outcome.Error))
+		} else if outcome.Evidence["taken"] == true {
+			all = errors.Join(all, host.WriteFile(file, []byte(digest), 0o600))
+		}
+	}
+	return all
+}
+
+func digestOf(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

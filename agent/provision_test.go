@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -14,7 +13,7 @@ import (
 // function named in $C/refuse says no; one in $C/mute acts and says nothing.
 const cpanelStandIn = `#!/bin/sh
 C=ROOT/cp
-printf '%s %s\n' "$(basename "$0")" "$*" >> $C/calls
+printf '%s %s\n' "$(basename "$0")" "$*" >> ROOT/calls
 arg() { for a in $args; do case "$a" in "$1="*) printf '%s' "${a#*=}";; esac; done; }
 `
 
@@ -28,7 +27,7 @@ listaccts) u=$(arg search); [ -e "$C/accounts/$u" ] || ok '{"acct":[]}'
   read -r d since suspended < "$C/accounts/$u"; ok "{\"acct\":[{\"user\":\"$u\",\"domain\":\"$d\",\"suspended\":$suspended,\"unix_startdate\":$since}]}";;
 getdomainowner) for a in "$C"/accounts/*; do [ -e "$a" ] && read -r d _ < "$a" && [ "$d" = "$(arg domain)" ] && ok "{\"user\":\"$(basename "$a")\"}"; done; ok '{"user":null}';;
 createacct) u=$(arg username); echo "$(arg domain) $(date +%s) 0" > "$C/accounts/$u"; mkdir -p "ROOT/home/$u/public_html"; ok '{"ip":"192.0.2.1"}';;
-removeacct) u=$(arg username); mv "$C/accounts/$u" "$C/removed-account.$$"; mv "ROOT/home/$u" "$C/removed-home.$$"; : > $C/databases; : > $C/users; ok '{}';;
+removeacct) u=$(arg username); mv "$C/accounts/$u" "$C/removed-account.$$"; chmod 0755 "ROOT/home/$u/public_html"/*; mv "ROOT/home/$u" "$C/removed-home.$$"; : > $C/databases; : > $C/users; ok '{}';;
 php_get_installed_versions) ok '{"versions":["ea-php74","ea-php84","ea-php83"]}';;
 php_set_vhost_versions) arg version > $C/php; ok '{}';;
 esac
@@ -46,6 +45,7 @@ list() { sed "s/.*/{\"$1\":\"&\"}/" "$C/$2" | paste -sd, -; }
 drop() { grep -vx "$(arg name)" "$C/$1" > "$C/$1.new"; mv "$C/$1.new" "$C/$1"; ok null; }
 case $f in
 DomainInfo::single_domain_data) ok "{\"documentroot\":\"ROOT/home/$u/public_html\",\"user\":\"$u\"}";;
+DomainInfo::list_domains) ok "{\"main_domain\":\"x\",\"addon_domains\":[$(cat $C/addon 2> /dev/null)],\"parked_domains\":[],\"sub_domains\":[]}";;
 LangPHP::php_get_vhost_versions) ok "{\"version\":\"$(cat $C/php)\",\"vhost\":\"$(arg vhost)\"}";;
 Mysql::locate_server) ok '{"is_remote":0,"remote_host":"localhost"}';;
 Mysql::get_restrictions) ok '{"prefix":"cp_","max_database_name_length":64,"max_username_length":47}';;
@@ -58,20 +58,6 @@ Mysql::delete_database) drop databases;;
 Mysql::delete_user) drop users;;
 esac
 echo "no $f"; exit 1
-`
-
-const sitePHPStandIn = `#!/bin/sh
-C=ROOT/cp
-printf 'php uid=%s env=%s args=%s\n' "$(id -u)" "$(env | cut -d= -f1 | sort | tr '\n' ' ')" "$*" >> $C/calls
-url=; target=
-for a in "$@"; do case "$a" in --url=*) url=${a#--url=};; --target=*) target=${a#--target=};; esac; done
-case "$1" in */p202-bootstrap) mkdir "$target" || exit 1; mkdir "$target/bin"; : > "$target/bin/p202-install"; exit 0;; esac
-[ -e "$C/refuse" ] && [ "$(cat $C/refuse)" = "$2" ] && { printf '{"ok":false,"complete":false,"steps":[],"error":{"step":"%s","message":"no","hint":"h"}}' "$2"; exit 1; }
-case "$2" in install) [ -z "$P202_DB_PASS" ] || echo "$P202_DB_PASS" > "$C/pass"; : > "$(dirname "$1")/../202-config.php";; esac
-[ -e "$C/mute" ] && [ "$(cat $C/mute)" = "$2" ] && { rm $C/mute; exit 9; }
-link=
-case "$2" in install|invite) link=",\"claim_url\":\"$url/202-config/claim.php#code=p202own_$(printf '%032d' $$)\"";; esac
-printf '{"ok":true,"complete":true,"steps":[{"step":"%s","status":"done","detail":"d"}],"installed":false,"version":"1.9.84"%s}' "$2" "$link"
 `
 
 type cpanelBench struct {
@@ -88,11 +74,11 @@ func newCPanelBench(t *testing.T) cpanelBench {
 	}
 	for path, text := range map[string]string{
 		"/usr/local/cpanel/bin/whmapi1": whmStandIn, "/usr/local/cpanel/bin/uapi": uapiStandIn,
-		"/opt/cpanel/ea-php83/root/usr/bin/php": sitePHPStandIn, "/opt/cpanel/ea-php84/root/usr/bin/php": sitePHPStandIn,
+		"/opt/cpanel/ea-php83/root/usr/bin/php": phpStandIn, "/opt/cpanel/ea-php84/root/usr/bin/php": phpStandIn,
 	} {
 		b.write(path, strings.ReplaceAll(text, "ROOT", b.root), 0o755)
 	}
-	for _, path := range []string{"databases", "users", "calls", "stdin"} {
+	for _, path := range []string{"databases", "users", "stdin"} {
 		b.write("/cp/"+path, "", 0o644)
 	}
 	b.write("/cp/php", "ea-php74\n", 0o644)
@@ -100,29 +86,23 @@ func newCPanelBench(t *testing.T) cpanelBench {
 	if err := os.MkdirAll(b.root+"/cp/accounts", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	code, err := b.plane.PairingCode(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.must(code+"\n", "pair", "--server="+b.plane.Server.URL, "--whm", "--whm-package=Small plan",
+	b.site = c.home + "/public_html/p202"
+	b.must(b.plane.PairingCode()+"\n", "pair", "--server="+b.plane.Server.URL, "--whm", "--whm-package=Small plan",
 		"--php="+b.root+"/usr/bin/php", "--database-client="+b.root+"/usr/bin/mysql")
 	return c
 }
 
+const shop = "shop.example"
+
 func (c cpanelBench) wanted(extra map[string]any) map[string]any {
-	wanted := map[string]any{
-		"site": "tenant-1", "version": "1.9.84", "sha256": c.sha(), "domain": "shop.example",
-		"username": c.me, "email": "owner+x@shop.example", "folder": "p202",
-	}
-	for name, value := range extra {
-		wanted[name] = value
-	}
-	return wanted
+	return c.bench.wanted(with(map[string]any{
+		"tracking_domain": shop, "cpanel_username": c.me, "contact_email": "owner+x@shop.example", "folder": "p202",
+	}, extra))
 }
 
 func (c cpanelBench) provision(extra map[string]any) map[string]any {
 	c.t.Helper()
-	return c.job(c.plane.Claims("provision", c.wanted(extra)))
+	return c.do("provision", c.wanted(extra))
 }
 
 func (c cpanelBench) read(path string) string {
@@ -138,7 +118,7 @@ func (c cpanelBench) read(path string) string {
 func (c cpanelBench) left() string {
 	c.t.Helper()
 	var left []string
-	for _, pattern := range []string{"/cp/accounts/*", "/home/*/public_html/*", "/var/lib/p202-agent-helper/tenants/*.json", "/var/lib/p202-agent-helper/work/*"} {
+	for _, pattern := range []string{"/cp/accounts/*", "/home/*/public_html/*", "/var/lib/p202-agent-helper/installs/*.json", "/var/lib/p202-agent-helper/work/*"} {
 		found, err := filepath.Glob(c.root + pattern)
 		if err != nil {
 			c.t.Fatal(err)
@@ -148,43 +128,27 @@ func (c cpanelBench) left() string {
 	return strings.Join(left, " ") + strings.TrimSpace(c.read("/cp/databases")+c.read("/cp/users"))
 }
 
-func evidence(t *testing.T, result map[string]any) map[string]any {
-	t.Helper()
-	found, _ := result["evidence"].(map[string]any)
-	if result["status"] != "succeeded" || found == nil {
-		t.Fatalf("not done: %v", result)
-	}
-	return found
-}
-
-func failedWith(t *testing.T, result map[string]any, says string) {
-	t.Helper()
-	if said, _ := result["error"].(string); result["status"] != "failed" || !strings.Contains(said, says) {
-		t.Errorf("wanted %q: %v", says, result)
-	}
-}
-
 const claimStart = "https://shop.example/p202/202-config/claim.php#code=p202own_"
 
-func TestAProvisionJobEndsWithAClaimLinkAndARepeatChangesNothing(t *testing.T) {
+func TestAProvisionJobMakesAnAccountAndEndsWithAClaimLink(t *testing.T) {
 	c := newCPanelBench(t)
 	first := evidence(t, c.provision(nil))
 	link, _ := first["claim_url"].(string)
-	if !strings.HasPrefix(link, claimStart) || first["new_account"] != true || first["complete"] != true || first["url"] != "https://shop.example/p202" {
+	if !strings.HasPrefix(link, claimStart) || first["owned"] != false || first["cpanel_username"] != c.me || first["url"] != "https://shop.example/p202" {
 		t.Fatalf("%v", first)
 	}
-	calls := c.read("/cp/calls")
+	calls := c.since()
 	if !strings.Contains(calls, "whmapi1 --output=json createacct contactemail=owner%2Bx@shop.example domain=shop.example plan=Small%20plan showpass=n username="+c.me+"\n") {
 		t.Errorf("how the account was asked for: %s", calls)
 	}
-	password := strings.TrimSpace(c.read("/cp/pass"))
+	password := strings.TrimSpace(c.read("/pass"))
 	if len(password) < 32 || !strings.Contains(c.read("/cp/stdin"), password) || strings.Contains(calls, password) {
 		t.Errorf("the password's way: %q in %s", password, calls)
 	}
 	if strings.TrimSpace(c.read("/cp/php")) != "ea-php83" || !strings.Contains(calls, "php uid=") {
 		t.Errorf("PHP: %q", c.read("/cp/php"))
 	}
-	kept := c.read("/var/lib/p202-agent-helper/tenants/tenant-1.json")
+	kept := c.read("/var/lib/p202-agent-helper/installs/" + deployment + ".json")
 	logs := c.read("/var/lib/p202-agent-helper/audit.log") + c.read("/var/lib/p202-agent/audit.log")
 	for name, text := range map[string]string{"the note": kept, "a log": logs} {
 		if strings.Contains(text, password) || strings.Contains(text, "p202own_") || strings.Contains(text, "PassWord") {
@@ -196,30 +160,107 @@ func TestAProvisionJobEndsWithAClaimLinkAndARepeatChangesNothing(t *testing.T) {
 	}
 
 	before := c.left()
-	c.write("/cp/calls", "", 0o644)
 	again := evidence(t, c.provision(nil))
-	if again["already"] != true || again["claim_url"] != nil || c.left() != before {
+	if other, _ := again["claim_url"].(string); !strings.HasPrefix(other, claimStart) || other == link || c.left() != before {
 		t.Errorf("a repeat: %v %s", again, c.left())
 	}
-	for _, line := range strings.Split(strings.TrimSpace(c.read("/cp/calls")), "\n") {
-		if !strings.Contains(line, "listaccts") && !strings.Contains(line, "p202-install verify") {
+	for _, line := range strings.Split(strings.TrimSpace(c.since()), "\n") {
+		if !strings.Contains(line, "listaccts") && !strings.Contains(line, "p202-install preflight") &&
+			!strings.HasSuffix(line, "p202-install install --url=https://shop.example/p202 --tenant-id="+tenant+" --deployment-id="+deployment+" --json") &&
+			!strings.Contains(line, "p202-install cron --cron-wait=0") {
 			t.Errorf("a repeat ran %s", line)
 		}
 	}
-	renewed := evidence(t, c.provision(map[string]any{"new_invitation": true}))
-	if other, _ := renewed["claim_url"].(string); !strings.HasPrefix(other, claimStart) || other == link {
-		t.Errorf("a new link: %v", renewed)
-	}
-	failedWith(t, c.provision(map[string]any{"domain": "other.example"}), "asked for before with another")
+	failedWith(t, c.provision(map[string]any{"folder": "other"}), "asked for before with another")
 
-	// The site is then one the other jobs know.
-	if verified := c.job(c.plane.Claims("verify", map[string]any{"site": "tenant-1"})); verified["status"] != "succeeded" {
-		t.Errorf("verify: %v", verified)
-	}
-	failedWith(t, c.job(c.plane.Claims("database", map[string]any{"site": "tenant-1"})), "made by a provision job")
+	evidence(t, c.do("verify", map[string]any{"tracking_domain": shop, "require_data_migrated": false}))
 	c.write("/cp/accounts/"+c.me, "shop.example 1 0\n", 0o644)
-	failedWith(t, c.job(c.plane.Claims("verify", map[string]any{"site": "tenant-1"})), "is gone")
+	failedWith(t, c.do("invite", map[string]any{}), "is gone")
 	failedWith(t, c.provision(nil), "is gone")
+}
+
+// The control plane may leave the account's name, the folder and the address to the host.
+func TestAnAccountIsNamedAfterItsDeployment(t *testing.T) {
+	c := newCPanelBench(t)
+	failedWith(t, c.provision(map[string]any{"cpanel_username": nil, "folder": nil, "contact_email": nil}), "")
+	calls := c.since()
+	if !strings.Contains(calls, "createacct domain=shop.example plan=Small%20plan showpass=n username=pccccccc\n") {
+		t.Errorf("%s", calls)
+	}
+}
+
+func TestEndingAnInstallInCPanelDeletesWhatWasMade(t *testing.T) {
+	ends := func(c cpanelBench, days int) {
+		c.t.Helper()
+		succeeded(c.t, c.do("terminate", map[string]any{"reason": "partner_request", "retain_data_days": days}))
+	}
+	t.Run("the account made for it", func(t *testing.T) {
+		c := newCPanelBench(t)
+		evidence(t, c.provision(nil))
+		ends(c, 30)
+		if c.mode() != 0o700 || c.read("/cp/databases") == "" || !exists(c.root+"/cp/accounts/"+c.me) {
+			t.Fatal("it was not only stopped")
+		}
+		c.note(func(n map[string]any) { n["due"] = 1 })
+		c.hour()
+		if left := c.left(); left != "" {
+			t.Errorf("left: %s", left)
+		}
+	})
+	theirs := func(c cpanelBench) {
+		c.t.Helper()
+		if !exists(c.home+"/public_html/index.html") || exists(c.site) || strings.TrimSpace(c.read("/cp/databases")+c.read("/cp/users")) != "" ||
+			!exists(c.root+"/cp/accounts/"+c.me) || strings.Contains(c.read("/calls"), "removeacct") {
+			c.t.Errorf("left: %s", c.left())
+		}
+	}
+	t.Run("in an account that was there", func(t *testing.T) {
+		c := newCPanelBench(t)
+		c.write("/cp/accounts/"+c.me, "shop.example 1000 0\n", 0o644)
+		c.write("/home/"+c.me+"/public_html/index.html", "theirs", 0o644)
+		c.write("/cp/php", "ea-php84\n", 0o644)
+		evidence(t, c.provision(nil))
+		ends(c, 0)
+		theirs(c)
+	})
+	t.Run("in an account that has another site by now", func(t *testing.T) {
+		c := newCPanelBench(t)
+		evidence(t, c.provision(nil))
+		c.write("/home/"+c.me+"/public_html/index.html", "theirs", 0o644)
+		c.write("/cp/addon", `"blog.example"`, 0o644)
+		ends(c, 0)
+		theirs(c)
+	})
+	t.Run("an account that is gone", func(t *testing.T) {
+		c := newCPanelBench(t)
+		evidence(t, c.provision(nil))
+		c.write("/cp/accounts/"+c.me, "shop.example 1 0\n", 0o644)
+		c.since()
+		ends(c, 0)
+		if ran := c.since(); strings.Contains(ran, "remove") || strings.Contains(ran, "delete") || c.mode() != 0o755 {
+			t.Errorf("the next account of that name was touched: %s", ran)
+		}
+	})
+	t.Run("an account the host suspended", func(t *testing.T) {
+		c := newCPanelBench(t)
+		evidence(t, c.provision(nil))
+		c.write("/cp/accounts/"+c.me, strings.Replace(c.read("/cp/accounts/"+c.me), " 0\n", " 1\n", 1), 0o644)
+		failedWith(t, c.do("resume", map[string]any{}), "is suspended")
+		succeeded(t, c.do("suspend", map[string]any{"keep_redirects": false}))
+		ends(c, 0)
+		if left := c.left(); left != "" {
+			t.Errorf("left: %s", left)
+		}
+	})
+	t.Run("one that was never made", func(t *testing.T) {
+		c := newCPanelBench(t)
+		c.write("/cp/mute", "createacct\n", 0o644)
+		failedWith(t, c.provision(nil), "the next try goes on from it")
+		ends(c, 0)
+		if left := c.left(); left != "" {
+			t.Errorf("left: %s", left)
+		}
+	})
 }
 
 func TestAFailedProvisionLeavesNothing(t *testing.T) {
@@ -250,11 +291,11 @@ func TestAFailedProvisionLeavesNothing(t *testing.T) {
 			t.Errorf("%s failed and left %s, not %s", step, left, before)
 		}
 	}
-	if strings.Contains(c.read("/cp/calls"), "removeacct username="+c.me+"\n") != true {
+	if !strings.Contains(c.read("/calls"), "removeacct username="+c.me+"\n") {
 		t.Error("the stand-in never removed an account, so the first half proved nothing")
 	}
 	c.write("/cp/refuse", "none\n", 0o644)
-	if done := evidence(t, c.provision(nil)); done["new_account"] != nil || !strings.HasPrefix(done["claim_url"].(string), claimStart) {
+	if done := evidence(t, c.provision(nil)); !strings.HasPrefix(done["claim_url"].(string), claimStart) {
 		t.Errorf("in the account that was there: %v", done)
 	}
 	if c.read("/home/"+c.me+"/public_html/index.html") != "theirs" {
@@ -269,17 +310,17 @@ func TestAProvisionCutShortIsFinishedByTheNext(t *testing.T) {
 			c := newCPanelBench(t)
 			c.write("/cp/mute", step+"\n", 0o644)
 			result := c.provision(nil)
-			failedWith(t, result, "send the job again to finish it")
+			failedWith(t, result, "the next try goes on from it")
 			if result["retryable"] != true || c.left() == "" {
 				t.Errorf("%v, left: %s", result, c.left())
 			}
-			failedWith(t, c.job(c.plane.Claims("verify", map[string]any{"site": "tenant-1"})), "was not finished")
+			failedWith(t, c.do("invite", map[string]any{}), "was not finished")
 			done := evidence(t, c.provision(nil))
-			if link, _ := done["claim_url"].(string); !strings.HasPrefix(link, claimStart) || done["new_account"] != true {
+			if link, _ := done["claim_url"].(string); !strings.HasPrefix(link, claimStart) {
 				t.Errorf("%v", done)
 			}
 			for _, function := range []string{" createacct ", "Mysql create_database ", "p202-bootstrap --zip"} {
-				if n := strings.Count(c.read("/cp/calls"), function); n != 1 {
+				if n := strings.Count(c.read("/calls"), function); n != 1 {
 					t.Errorf("%s ran %d times", function, n)
 				}
 			}
@@ -301,7 +342,7 @@ func TestAProvisionCutShortIsFinishedByTheNext(t *testing.T) {
 func TestAnotherCustomersAccountIsNotUsed(t *testing.T) {
 	c := newCPanelBench(t)
 	for name, given := range map[string]struct{ account, line, says string }{
-		"the domain is another's":       {"neighbour", "shop.example 1000 0", "the domain belongs to another account"},
+		"the domain is another's":       {"neighbour", "shop.example 1000 0", "the domain belongs to another account here"},
 		"the username is another's":     {c.me, "neighbour.example 1000 0", "the domain is not one of its own"},
 		"the account is suspended":      {c.me, "shop.example 1000 1", "is suspended"},
 		"the account's PHP is too old":  {c.me, "shop.example 1000 0", "change it in MultiPHP Manager"},
@@ -349,61 +390,8 @@ func TestAnotherCustomersAccountIsNotUsed(t *testing.T) {
 		})
 	}
 	for _, function := range []string{"createacct", "removeacct", "php_set_vhost", "Mysql", "delete", "php uid="} {
-		if strings.Contains(c.read("/cp/calls"), function) {
+		if strings.Contains(c.read("/calls"), function) {
 			t.Errorf("%s was run", function)
-		}
-	}
-}
-
-func TestWhatAProvisionJobRefuses(t *testing.T) {
-	c := newCPanelBench(t)
-	for name, change := range map[string]map[string]any{
-		"is not a domain":         {"domain": "shop.example;id"},
-		"is not a domain ":        {"domain": "localhost"},
-		"is not a domain  ":       {"domain": "192.0.2.1"},
-		"is not a username":       {"username": "--root"},
-		"is not a username ":      {"username": "Root"},
-		"is not a email":          {"email": "a@b.example\nX: y"},
-		"is not a folder":         {"folder": "../p202"},
-		"is not a folder ":        {"folder": "/"},
-		"is not a known field":    {"package": "Large"},
-		"is not a known field ":   {"password": "x"},
-		"has the wrong type":      {"new_invitation": "yes"},
-		"its SHA-256 differs":     {"sha256": strings.Repeat("0", 64)},
-		"is not a version":        {"version": "latest"},
-		"the email is too long":   {"email": strings.Repeat("a", 250) + "@b.example"},
-		"has the wrong type ":     {"domain": []string{"shop.example"}},
-		"the domain or the email": {"domain": strings.Repeat("a.", 130) + "example"},
-	} {
-		failedWith(t, c.provision(change), strings.TrimSpace(name))
-	}
-	missing := c.wanted(nil)
-	delete(missing, "folder")
-	failedWith(t, c.job(c.plane.Claims("provision", missing)), `"folder" is missing`)
-	if calls := c.read("/cp/calls"); calls != "" || c.left() != "" {
-		t.Errorf("something was run: %s %s", calls, c.left())
-	}
-
-	plain := newBench(t)
-	if out, err := plain.agent("x\n", append(plain.pairArgs(), "--whm")...); err == nil || !strings.Contains(out, "is for a cPanel server") {
-		t.Errorf("--whm with no cPanel: %v %s", err, out)
-	}
-	plain.pair()
-	c.bench, c.t = plain, t
-	failedWith(t, c.provision(nil), "not paired with --whm")
-}
-
-func TestOnlyProvisionSendsAClaimLink(t *testing.T) {
-	c := newCPanelBench(t)
-	evidence(t, c.provision(nil))
-	for _, operation := range []string{"preflight", "cron", "verify"} {
-		claims := c.plane.Claims(operation, map[string]any{"site": "tenant-1"})
-		answer, err := json.Marshal(c.job(claims))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(answer), "succeeded") || strings.Contains(string(answer), "p202own_") {
-			t.Errorf("%s: %s", operation, answer)
 		}
 	}
 }

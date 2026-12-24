@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
+use Prosper202\License\Entitlement\Identity;
+
 /**
  * An install's 202-config.php. create() never replaces one: the file is put
  * in place with link(), which fails when the name is taken, so two installs
@@ -11,6 +13,9 @@ namespace Prosper202\Install;
  */
 final readonly class ConfigFile
 {
+    /** The sample's line after its settings. */
+    private const string SETTINGS_END = '/*---DONT EDIT ANYTHING BELOW THIS LINE!---*/';
+
     public string $path;
     private string $root;
 
@@ -43,8 +48,29 @@ final readonly class ConfigFile
         return $target;
     }
 
-    /** @throws InstallProblem when a file is there already, or it could not be written */
-    public function create(DatabaseTarget $target, WebUser $owner): void
+    /** @return array{string, string}|null the tenant and the deployment create() wrote */
+    public function tenant(): ?array
+    {
+        $source = @file_get_contents($this->path);
+        if ($source === false) {
+            throw new InstallProblem('config', "{$this->path} could not be read. It was left as it is.");
+        }
+        $found = [];
+        foreach ([Identity::TENANT, Identity::DEPLOYMENT] as $name) {
+            if (preg_match("/^define\\('{$name}', '([a-z]{3}_[0-9a-f]{32})'\\);$/m", $source, $m) !== 1) {
+                return null;
+            }
+            $found[] = $m[1];
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param array{string, string}|null $tenant whose licences it takes (Identity)
+     * @throws InstallProblem when a file is there already, or it could not be written
+     */
+    public function create(DatabaseTarget $target, WebUser $owner, ?array $tenant = null): void
     {
         $sample = @file($this->root . '/202-config-sample.php');
         if ($sample === false) {
@@ -57,6 +83,14 @@ final readonly class ConfigFile
                 'config',
                 '202-config-sample.php does not hold every setting; nothing was written.'
             );
+        }
+        if ($tenant !== null) {
+            $ids = "// Which tenant of a hosting company this is; its licence names both.\n"
+                . sprintf("define('%s', '%s');\ndefine('%s', '%s');\n\n", Identity::TENANT, $tenant[0], Identity::DEPLOYMENT, $tenant[1]);
+            $content = str_replace(self::SETTINGS_END, $ids . self::SETTINGS_END, $content, $placed);
+            if ($placed !== 1) {
+                throw new InstallProblem('config', '202-config-sample.php has no place for the tenant\'s ids; nothing was written.');
+            }
         }
         $temp = $this->root . '/.202-config.' . bin2hex(random_bytes(8)) . '.tmp.php';
         try {

@@ -104,7 +104,7 @@ switch ($function) {
         $run('install', '-d', '-o', $user, '-g', $user, '-m', '0755', "/home/{$user}/public_html");
         $run('chmod', '0711', "/home/{$user}");
         file_put_contents($file($user), json_encode([
-            'user' => $user, 'domain' => $given['domain'], 'email' => $given['contactemail'], 'suspended' => 0,
+            'user' => $user, 'domain' => $given['domain'], 'email' => $given['contactemail'] ?? '', 'suspended' => 0,
             'unix_startdate' => time(), 'php' => $settings['php'],
         ], JSON_THROW_ON_ERROR));
         $answer(['ip' => '127.0.0.1']);

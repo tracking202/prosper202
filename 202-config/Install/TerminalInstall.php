@@ -55,9 +55,14 @@ final class TerminalInstall
      * @param DatabaseTarget $wanted the settings asked for; an empty password means
      *        "the one in 202-config.php, or a new one"
      * @param list<string> $named which settings the caller gave (host, name, user), compared with an existing file
+     * @param array{string, string}|null $tenant a hosting partner's tenant and deployment
      */
-    public function database(DatabaseTarget $wanted, array $named, DatabaseProvisioner $provisioner): DatabaseTarget
-    {
+    public function database(
+        DatabaseTarget $wanted,
+        array $named,
+        DatabaseProvisioner $provisioner,
+        ?array $tenant = null
+    ): DatabaseTarget {
         $existed = $this->config->exists();
         if ($existed) {
             $target = $this->config->read();
@@ -76,6 +81,9 @@ final class TerminalInstall
                     '202-config.php is there already with another password; it was left as it is.'
                 );
             }
+            if ($tenant !== null && $this->config->tenant() !== $tenant) {
+                throw new InstallProblem('config', '202-config.php is there already, for another deployment; it was left as it is.');
+            }
             $this->report->add('config', InstallReport::ALREADY, '202-config.php was there, and was left as it is');
         } else {
             $target = $wanted->pass !== '' ? $wanted : new DatabaseTarget(
@@ -88,7 +96,7 @@ final class TerminalInstall
             );
             $target->checked();
             $provisioner->check($target);
-            $this->config->create($target, $this->owner);
+            $this->config->create($target, $this->owner, $tenant);
             $this->wroteConfig = true;
         }
         try {

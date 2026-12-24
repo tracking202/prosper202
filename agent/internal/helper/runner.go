@@ -124,65 +124,73 @@ func (b *bounded) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// installer runs the site's bin/p202-install as the site's user and reads its answer.
-func (r *runner) installer(ctx context.Context, env []string, command string, options ...string) Outcome {
-	outcome, _, _ := r.ask(ctx, env, command, options...)
-	return outcome
+// said is one answer of the site's bin/p202-install.
+type said struct {
+	OK    bool `json:"ok"`
+	Steps []struct {
+		Step   string `json:"step"`
+		Status string `json:"status"`
+	} `json:"steps"`
+	Installed  *bool  `json:"installed"`
+	Claim      string `json:"claim_url"`
+	Click      string `json:"synthetic_click_id"`
+	Conversion string `json:"synthetic_conversion_id"`
+	Error      *struct {
+		Step    string `json:"step"`
+		Message string `json:"message"`
+		Hint    string `json:"hint"`
+	} `json:"error"`
+
+	answered bool   // when it did not, what it did is not known
+	problem  string // "" when it did what it was asked
 }
 
-// install is a database job's installer: its answer has the owner's code, while there is no owner.
-func (r *runner) install(ctx context.Context, env []string, options ...string) Outcome {
-	outcome := r.installer(ctx, env, "install", options...)
-	if outcome.Status == "succeeded" {
-		outcome.Evidence.ClaimCode = outcome.code
+// status is a step's, or "" for a step there was none of.
+func (s said) status(step string) string {
+	for _, each := range s.Steps {
+		if each.Step == step {
+			return each.Status
+		}
 	}
-	return outcome
+	return ""
 }
 
-// ask is installer with the owner's claim link, and with whether the program
-// answered: when it did not, what it did is not known.
-func (r *runner) ask(ctx context.Context, env []string, command string, options ...string) (outcome Outcome, claim string, answered bool) {
+// failed is for a command that may be run again when it gave no answer.
+func (s said) failed() Outcome { return Failed(!s.answered, "%s", s.problem) }
+
+type question struct {
+	env   []string
+	stdin string
+}
+
+// ask runs the site's bin/p202-install as the site's user and reads its answer.
+func (r *runner) ask(ctx context.Context, with question, command string, options ...string) said {
 	args := append([]string{filepath.Join(r.site.Path, "bin/p202-install"), command}, options...)
 	stdout, _, code, err := r.run(ctx, program{
-		path: r.trust.PHP, args: append(args, "--json"), env: env, directory: r.site.Path, asSite: true,
+		path: r.trust.PHP, args: append(args, "--json"), env: with.env, stdin: with.stdin, directory: r.site.Path, asSite: true,
 	})
 	if err != nil {
-		return Failed(false, "%s did not finish, so what it did is not known; run a verify job: %v", command, err), "", false
+		return said{problem: fmt.Sprintf("%s did not finish, so what it did is not known: %v", command, err)}
 	}
-	var answer struct {
-		OK        bool   `json:"ok"`
-		Complete  bool   `json:"complete"`
-		Steps     []Step `json:"steps"`
-		Version   string `json:"version"`
-		Installed *bool  `json:"installed"`
-		First     string `json:"first_click_at"`
-		Claim     string `json:"claim_url"`
-		Code      string `json:"claim_code"`
-		Error     *struct {
-			Step    string `json:"step"`
-			Message string `json:"message"`
-			Hint    string `json:"hint"`
-		} `json:"error"`
-	}
+	var answer said
 	if err := json.Unmarshal(stdout, &answer); err != nil {
-		return Failed(false, "%s ended with status %d and no answer", command, code), "", false
+		return said{problem: fmt.Sprintf("%s ended with status %d and no answer", command, code)}
 	}
-	evidence := &Evidence{Complete: answer.Complete, Version: clip(answer.Version), Installed: answer.Installed, FirstClickAt: clip(answer.First)}
-	for i, step := range answer.Steps {
-		if i == 50 {
-			break
+	answer.answered = true
+	if (code == 0 || code == 3) && answer.OK {
+		return answer
+	}
+	answer.problem = fmt.Sprintf("%s ended with status %d", command, code)
+	if answer.Error != nil {
+		answer.problem = answer.Error.Step + ": " + answer.Error.Message + " " + answer.Error.Hint
+	} else {
+		for _, step := range answer.Steps {
+			if step.Status == "failed" {
+				answer.problem += "; failed: " + step.Step
+			}
 		}
-		evidence.Steps = append(evidence.Steps, Step{Step: clip(step.Step), Status: clip(step.Status)})
 	}
-	if (code != 0 && code != 3) || !answer.OK {
-		outcome := Failed(false, "%s ended with status %d", command, code)
-		if answer.Error != nil {
-			outcome.Error = clip(answer.Error.Step + ": " + answer.Error.Message + " " + answer.Error.Hint)
-		}
-		outcome.Evidence = evidence
-		return outcome, "", true
-	}
-	return Outcome{Status: "succeeded", Evidence: evidence, code: clip(answer.Code)}, answer.Claim, true
+	return answer
 }
 
 var versionLine = regexp.MustCompile(`(?m)^\$version_string\s*=\s*'([0-9]+\.[0-9]+\.[0-9]+)';`)
@@ -209,36 +217,40 @@ func (r *runner) siteVersion() (version string, err error) {
 	if found := versionLine.FindSubmatch(data); found != nil {
 		return string(found[1]), nil
 	}
-	return "unknown", nil
+	return "", errors.New("202-config/version.php names no version")
 }
 
-// release unpacks a checked zip where the operator said the site goes.
-func (r *runner) release(ctx context.Context, job protocol.Job, zip string) Outcome {
-	if there, err := r.siteVersion(); err == nil {
-		if there == job.Version {
-			return Outcome{Status: "succeeded", Evidence: &Evidence{Complete: true, Already: true, Version: job.Version}}
+// unpack puts a checked release where the operator said the site goes, and
+// gives it to the site's user.
+func (r *runner) unpack(ctx context.Context, zip, sha256 string) error {
+	_, err := r.siteVersion()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err != nil {
+		if err := r.parentIsSafe(); err != nil {
+			return err
 		}
-		return Failed(false, "%s has version %s already; send an upgrade job", job.Site, there)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Failed(false, "%v", err)
+		if err := r.bootstrap(ctx, zip, sha256, false); err != nil {
+			return err
+		}
 	}
-	if err := r.parentIsSafe(); err != nil {
-		return Failed(false, "%v", err)
-	}
+	return r.giveToSite()
+}
+
+func (r *runner) bootstrap(ctx context.Context, zip, sha256 string, asSite bool) error {
 	_, problem, code, err := r.run(ctx, program{
-		path: r.trust.PHP,
-		args: []string{r.trust.Bootstrap, "--zip=" + zip, "--sha256=" + job.SHA256, "--target=" + r.site.Path},
+		path:   r.trust.PHP,
+		args:   []string{r.trust.Bootstrap, "--zip=" + zip, "--sha256=" + sha256, "--target=" + r.site.Path},
+		asSite: asSite,
 	})
 	if err != nil {
-		return Failed(true, "%v", err)
+		return fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
 	if code != 0 {
-		return Failed(false, "the release was not unpacked: %s", problem)
+		return fmt.Errorf("the release was not unpacked: %s", problem)
 	}
-	if err := r.giveToSite(); err != nil {
-		return Failed(false, "the release is in place, but its files could not be given to %s: %v", r.site.User, err)
-	}
-	return Outcome{Status: "succeeded", Evidence: &Evidence{Complete: true, Version: job.Version}}
+	return nil
 }
 
 // parentIsSafe keeps root from writing in a directory another user could swap.
@@ -261,13 +273,25 @@ func (r *runner) parentIsSafe() error {
 	}
 }
 
-func (r *runner) giveToSite() error {
+func (r *runner) giveToSite() (err error) {
 	if !r.isRoot {
 		return nil
 	}
+	info, err := os.Lstat(r.site.Path)
+	if err != nil {
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 {
+		return nil // it has it, and root changes nothing in what another may swap
+	}
+	inside, err := os.OpenRoot(r.site.Path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, inside.Close()) }()
 	// The top directory last: until then the site's user can change nothing below.
 	var paths []string
-	err := filepath.WalkDir(r.site.Path, func(path string, _ fs.DirEntry, err error) error {
+	err = fs.WalkDir(inside.FS(), ".", func(path string, _ fs.DirEntry, err error) error {
 		paths = append(paths, path)
 		return err
 	})
@@ -275,7 +299,7 @@ func (r *runner) giveToSite() error {
 		return err
 	}
 	for i := len(paths) - 1; i >= 0; i-- {
-		if err := os.Lchown(paths[i], int(r.uid), int(r.gid)); err != nil {
+		if err := inside.Lchown(paths[i], int(r.uid), int(r.gid)); err != nil {
 			return err
 		}
 	}
@@ -286,74 +310,55 @@ func (r *runner) giveToSite() error {
 // for the site, on its own database.
 const Privileges = "SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES"
 
-// database makes the site's database and user, then has the site's installer
-// write its configuration and tables.
-func (r *runner) database(ctx context.Context, kept, site string) Outcome {
-	if _, err := os.Lstat(filepath.Join(r.site.Path, "202-config.php")); err == nil {
-		return r.install(ctx, nil) // finishes or confirms what is there
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Failed(false, "%v", err)
+// nameIsFree says why the database the operator named cannot be made: root
+// touches none it did not make itself.
+func (r *runner) nameIsFree(ctx context.Context) error {
+	out, err := r.sql(ctx, "SELECT COUNT(*) FROM mysql.user WHERE User = '"+r.site.Database+"';\n"+
+		"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '"+r.site.Database+"';\n")
+	if err != nil {
+		return err
 	}
-	// Kept by root until the site has it, so that a job cut short can go on.
-	password, err := os.ReadFile(filepath.Join(kept, site))
-	if errors.Is(err, os.ErrNotExist) {
-		out, problem, code, err := r.sql(ctx, "SELECT COUNT(*) FROM mysql.user WHERE User = '"+r.site.Database+"';\n"+
-			"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '"+r.site.Database+"';\n")
-		if err != nil || code != 0 {
-			return Failed(true, "the database server did not let root in: %s%v", problem, orNothing(err))
-		}
-		if strings.Join(strings.Fields(string(out)), " ") != "0 0" {
-			return Failed(false,
-				"a database or a database user named %s exists already and was left alone; run bin/p202-install on the server with its password", r.site.Database)
-		}
-		if password, err = newPassword(kept, site); err != nil {
-			return Failed(true, "%v", err)
-		}
-	} else if err != nil {
-		return Failed(true, "%v", err)
+	if strings.Join(strings.Fields(string(out)), " ") != "0 0" {
+		return fmt.Errorf("a database or a database user named %s exists already and was left alone", r.site.Database)
 	}
-	out, problem, code, err := r.sql(ctx, "SHOW GLOBAL VARIABLES LIKE 'partial_revokes';\n")
-	if err != nil || code != 0 {
-		return Failed(true, "the database server did not let root in: %s%v", problem, orNothing(err))
+	return nil
+}
+
+// makeDatabase makes the site's database and its user, or finds them.
+func (r *runner) makeDatabase(ctx context.Context, password string) error {
+	out, err := r.sql(ctx, "SHOW GLOBAL VARIABLES LIKE 'partial_revokes';\n")
+	if err != nil {
+		return err
 	}
 	scope := r.site.Database
 	if !strings.HasSuffix(strings.TrimSpace(string(out)), "ON") {
 		scope = strings.ReplaceAll(scope, "_", `\_`) // a wildcard in a GRANT
 	}
 	account := "'" + r.site.Database + "'@'localhost'"
-	_, problem, code, err = r.sql(ctx, "CREATE USER IF NOT EXISTS "+account+" IDENTIFIED BY '"+string(password)+"';\n"+
+	_, err = r.sql(ctx, "CREATE USER IF NOT EXISTS "+account+" IDENTIFIED BY '"+password+"';\n"+
 		"CREATE DATABASE IF NOT EXISTS `"+r.site.Database+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"+
 		"GRANT "+Privileges+" ON `"+scope+"`.* TO "+account+";\n")
-	if err != nil || code != 0 {
-		return Failed(true, "the database was not made: %s%v", problem, orNothing(err))
-	}
-	outcome := r.install(ctx, []string{"P202_DB_PASS=" + string(password)},
-		"--db-host=localhost", "--db-name="+r.site.Database, "--db-user="+r.site.Database)
-	if outcome.Status == "succeeded" {
-		if err := os.Remove(filepath.Join(kept, site)); err != nil {
-			fmt.Fprintln(os.Stderr, "p202-agent helper:", err)
-		}
-	}
-	return outcome
+	return err
+}
+
+func (r *runner) dropDatabase(ctx context.Context) error {
+	_, err := r.sql(ctx, "DROP DATABASE IF EXISTS `"+r.site.Database+"`;\nDROP USER IF EXISTS '"+r.site.Database+"'@'localhost';\n")
+	return err
 }
 
 // sql gives statements to the server's own client on stdin, where a password
 // is in no process list. The names in them are [a-z0-9_] (host.Site).
-func (r *runner) sql(ctx context.Context, statements string) (stdout, stderr []byte, code int, err error) {
-	return r.run(ctx, program{
+func (r *runner) sql(ctx context.Context, statements string) ([]byte, error) {
+	out, problem, code, err := r.run(ctx, program{
 		path: r.trust.DBClient, args: []string{"--batch", "--skip-column-names", "--user=root"}, stdin: statements,
 	})
-}
-
-func newPassword(directory, site string) ([]byte, error) {
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return nil, err
-	}
-	password, err := randomPassword()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
-	return []byte(password), host.WriteFile(filepath.Join(directory, site), []byte(password), 0o600)
+	if code != 0 {
+		return nil, fmt.Errorf("the database server refused root: %s", problem)
+	}
+	return out, nil
 }
 
 func randomPassword() (string, error) {

@@ -73,17 +73,18 @@ func (m *throwaway) command(stdin, name string, args ...string) string {
 
 func (m *throwaway) pair(options ...string) {
 	m.t.Helper()
-	code, err := m.plane.PairingCode(nil)
+	fingerprint, err := m.plane.SigningKey().Fingerprint()
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	m.command(code+"\n", "/usr/local/bin/p202-agent", append([]string{"pair", "--server=" + m.plane.Server.URL}, options...)...)
+	m.command(m.plane.PairingCode()+"\n", "/usr/local/bin/p202-agent",
+		append([]string{"pair", "--server=" + m.plane.Server.URL, "--key-fingerprint=" + fingerprint}, options...)...)
 }
 
 // send has the agent do one job, and says what it answered.
-func (m *throwaway) send(operation string, parameters map[string]any) map[string]any {
+func (m *throwaway) send(deployment, operation string, parameters map[string]any) map[string]any {
 	m.t.Helper()
-	claims := m.plane.Claims(operation, parameters)
+	claims := m.plane.Claims(deployment, operation, parameters)
 	if _, err := m.plane.Enqueue(claims); err != nil {
 		m.t.Fatal(err)
 	}
@@ -97,13 +98,26 @@ func (m *throwaway) send(operation string, parameters map[string]any) map[string
 	return result
 }
 
-func (m *throwaway) job(operation string, parameters map[string]any) map[string]any {
+func (m *throwaway) job(deployment, operation string, parameters map[string]any) map[string]any {
 	m.t.Helper()
-	result := m.send(operation, parameters)
+	result := m.send(deployment, operation, parameters)
 	if result["status"] != "succeeded" {
 		m.t.Fatalf("%s did not succeed", operation)
 	}
-	return result
+	shown, _ := result["evidence"].(map[string]any)
+	return shown
+}
+
+func (m *throwaway) wanted(domain string, username, folder, email any) map[string]any {
+	return map[string]any{
+		"tenant_id": tenant, "tracking_domain": domain, "plan_code": "hosted", "cpanel_username": username,
+		"previous_deployment_id": nil, "migrate_data": false, "folder": folder, "contact_email": email,
+		"release": map[string]any{"version": m.version, "sha256": m.sha()},
+	}
+}
+
+func checks(domain string) map[string]any {
+	return map[string]any{"tracking_domain": domain, "require_data_migrated": false}
 }
 
 // The whole of it as it is on a server: the agent as its own user, the helper
@@ -113,27 +127,27 @@ func (m *throwaway) job(operation string, parameters map[string]any) map[string]
 //
 //	go test -c -o real.test . && go build -ldflags "-X main.releases=https://127.0.0.1:18999" -o p202-agent .
 //
-// then, as root in a container with the packages of build/one-click/server/setup.sh, sudo,
-// the binary at /usr/local/bin, the sudoers file and p202-bootstrap in place:
+// then, as root in a container with the packages of build/one-click/server/setup.sh, sudo, a
+// running cron, the binary at /usr/local/bin, the sudoers file and p202-bootstrap in place:
 //
 //	P202_AGENT_THROWAWAY=yes P202_AGENT_RELEASE=<zip of 1.9.83 or newer> P202_AGENT_VERSION=<its version> ./real.test -test.run RealServer
 func TestOnARealServer(t *testing.T) {
 	m := newThrowaway(t)
-	command, job := m.command, m.job
+	command := m.command
 	m.pair("--site=main=/srv/prosper202", "--database=p202_main")
-	release := map[string]any{"site": "main", "version": m.version, "sha256": m.sha()}
-	job("release", release)
-	job("preflight", map[string]any{"site": "main"})
-	job("database", map[string]any{"site": "main"})
-	job("database", map[string]any{"site": "main"})
-	job("cron", map[string]any{"site": "main"})
-	job("verify", map[string]any{"site": "main"})
+	made := m.job(deployment, "provision", m.wanted(domain, nil, nil, nil))
+	if link, _ := made["claim_url"].(string); !strings.HasPrefix(link, "https://"+domain+"/202-config/claim.php#code=p202own_") {
+		t.Fatalf("no link: %v", made)
+	}
+	m.job(deployment, "provision", m.wanted(domain, nil, nil, nil))
+	m.job(deployment, "verify", checks(domain))
 
 	owner := func(path string) string { return strings.TrimSpace(command("", "stat", "-c", "%U %a", path)) }
 	for path, want := range map[string]string{
 		"/srv/prosper202": "www-data 755", "/srv/prosper202/202-config.php": "www-data 640",
 		"/var/lib/p202-agent": "p202-agent 700", "/var/lib/p202-agent/host.key": "p202-agent 600",
 		"/etc/p202-agent/trust.json": "root 644", "/var/lib/p202-agent-helper/audit.log": "root 640",
+		"/var/lib/p202-agent-helper/installs": "root 700",
 	} {
 		if got := owner(path); got != want {
 			t.Errorf("%s is %s, not %s", path, got, want)
@@ -154,10 +168,28 @@ func TestOnARealServer(t *testing.T) {
 		}
 	}
 	command("", "/usr/local/bin/p202-agent", "rotate")
-	job("verify", map[string]any{"site": "main"})
-	crontab := command("", "crontab", "-u", "www-data", "-l")
+	crontab := func() string { return command("", "sh", "-c", "crontab -u www-data -l 2> /dev/null || :") }
+	scheduled := crontab()
+	m.job(deployment, "suspend", map[string]any{"keep_redirects": false})
+	if got := owner("/srv/prosper202"); got != "root 700" || strings.Contains(crontab(), "202-cronjobs") {
+		t.Errorf("suspended, the directory is %s, and the crontab: %s", got, crontab())
+	}
+	m.job(deployment, "resume", map[string]any{})
+	if got := owner("/srv/prosper202"); got != "www-data 755" || crontab() != scheduled || !strings.Contains(scheduled, "202-cronjobs/index.php") {
+		t.Errorf("resumed, the directory is %s, and the crontab: %s", got, crontab())
+	}
+	m.job(deployment, "suspend", map[string]any{"keep_redirects": true})
+	m.job(deployment, "resume", map[string]any{})
+	m.job(deployment, "verify", checks(domain))
+	m.job(deployment, "terminate", map[string]any{"reason": "over", "retain_data_days": 0})
+	databases := command("", "mysql", "-N", "-e", "SHOW DATABASES")
+	if _, err := os.Lstat("/srv/prosper202"); !os.IsNotExist(err) || strings.Contains(databases, "p202_main") || strings.Contains(crontab(), "202-cronjobs") {
+		t.Errorf("after the end: %v %s %s", err, databases, crontab())
+	}
+	m.job(deployment[:len(deployment)-1]+"d", "provision", m.wanted(domain, nil, nil, nil))
+	scheduled = crontab()
 	command("", "/usr/local/bin/p202-agent", "revoke")
-	if after := command("", "crontab", "-u", "www-data", "-l"); after != crontab || !strings.Contains(after, "202-cronjobs/index.php") {
+	if after := crontab(); after != scheduled || !strings.Contains(after, "202-cronjobs/index.php") {
 		t.Errorf("revoking changed the crontab: %s", after)
 	}
 }
@@ -168,24 +200,17 @@ func TestOnARealServer(t *testing.T) {
 // leaves the first account there, with its claim link in the output.
 func TestOnAWHMServer(t *testing.T) {
 	m := newThrowaway(t)
-	domain, username := os.Getenv("P202_AGENT_DOMAIN"), os.Getenv("P202_AGENT_USERNAME")
+	domain, username, email := os.Getenv("P202_AGENT_DOMAIN"), os.Getenv("P202_AGENT_USERNAME"), os.Getenv("P202_AGENT_EMAIL")
 	m.pair("--whm")
-	wanted := func(site, domain, username string) map[string]any {
-		return map[string]any{
-			"site": site, "version": m.version, "sha256": m.sha(), "domain": domain, "username": username,
-			"email": os.Getenv("P202_AGENT_EMAIL"), "folder": "p202",
-		}
-	}
-	made := m.job("provision", wanted("first", domain, username))["evidence"].(map[string]any)
-	link, _ := made["claim_url"].(string)
-	if !strings.HasPrefix(link, "https://"+domain+"/p202/202-config/claim.php#code=") || made["new_account"] != true || made["complete"] != true {
+	wanted := m.wanted(domain, username, "p202", email)
+	made := m.job(deployment, "provision", wanted)
+	if link, _ := made["claim_url"].(string); !strings.HasPrefix(link, "https://"+domain+"/p202/202-config/claim.php#code=p202own_") || made["cpanel_username"] != username {
 		t.Fatalf("the answer: %v", made)
 	}
-	t.Logf("claim it at %s", link)
 
+	home := strings.TrimSpace(m.command("", "sh", "-c", "echo ~"+username))
 	state := func() string {
-		home := strings.TrimSpace(m.command("", "sh", "-c", "echo ~"+username))
-		return m.command("", "sh", "-c", `sha256sum "$1"/public_html/p202/202-config.php /var/lib/p202-agent-helper/tenants/*.json
+		return m.command("", "sh", "-c", `sha256sum "$1"/public_html/p202/202-config.php /var/lib/p202-agent-helper/installs/*.json
 stat -c "%n %U %a %Y" "$1"/public_html/p202 "$1"/public_html/p202/202-config.php
 crontab -u "$2" -l; /usr/local/cpanel/bin/uapi --user="$2" --output=json Mysql list_databases`, "sh", home, username)
 	}
@@ -193,33 +218,60 @@ crontab -u "$2" -l; /usr/local/cpanel/bin/uapi --user="$2" --output=json Mysql l
 	if !strings.Contains(before, "202-cronjobs/index.php") {
 		t.Errorf("no crontab line: %s", before)
 	}
-	again := m.job("provision", wanted("first", domain, username))["evidence"].(map[string]any)
-	if after := state(); after != before || again["already"] != true || again["claim_url"] != nil {
-		t.Errorf("a repeat changed something:\n%s\n%s\n%v", before, after, again)
+	again := m.job(deployment, "provision", wanted)
+	if after := state(); after != before || again["claim_url"] == made["claim_url"] || again["claim_url"] == nil {
+		t.Errorf("a repeat changed something, or has no new link:\n%s\n%s\n%v", before, after, again)
 	}
-	m.job("verify", map[string]any{"site": "first"})
+	m.job(deployment, "verify", checks(domain))
+	mode := func() string {
+		return strings.TrimSpace(m.command("", "stat", "-c", "%U %a", home+"/public_html/p202"))
+	}
+	was := mode()
+	m.job(deployment, "suspend", map[string]any{"keep_redirects": false})
+	if mode() != "root 700" {
+		t.Errorf("suspended, the directory is %s", mode())
+	}
+	m.job(deployment, "resume", map[string]any{})
+	if mode() != was {
+		t.Errorf("resumed, the directory is %s, not %s", mode(), was)
+	}
+	m.job(deployment, "suspend", map[string]any{"keep_redirects": true})
+	m.job(deployment, "resume", map[string]any{})
+	if after := state(); after != before {
+		t.Errorf("suspended and resumed, it changed:\n%s\n%s", before, after)
+	}
+	link, _ := m.job(deployment, "invite", map[string]any{})["claim_url"].(string)
+	t.Logf("claim it at %s", link)
 	if left := m.command("", "find", "/var/lib/p202-agent-helper/work", "-mindepth", "1"); left != "" {
 		t.Errorf("left behind: %s", left)
 	}
 
 	other := username[:min(len(username), 7)] + "x"
-	fails := func(site, prefix string) {
+	gone := func(prefix string) {
 		t.Helper()
-		failed := m.send("provision", wanted(site, prefix+domain, other))
-		if said, _ := failed["error"].(string); failed["status"] != "failed" || !strings.HasSuffix(said, "Nothing was left behind") {
-			t.Errorf("%s: %v", prefix, failed)
-		}
 		listed := m.command("", "/usr/local/cpanel/bin/whmapi1", "--output=json", "listaccts", "searchtype=user", "searchmethod=exact", "search="+other)
 		if strings.Contains(listed, prefix) {
 			t.Errorf("the account is still there: %s", listed)
 		}
 	}
+	ended := "dep_" + strings.Repeat("d", 32)
+	m.job(ended, "provision", m.wanted("p202-ended-"+domain, other, "p202", email))
+	m.job(ended, "terminate", map[string]any{"reason": "over", "retain_data_days": 0})
+	gone("p202-ended-")
+	fails := func(id, prefix string) {
+		t.Helper()
+		failed := m.send("dep_"+strings.Repeat(id, 32), "provision", m.wanted(prefix+domain, other, "p202", email))
+		if said, _ := failed["error"].(string); failed["status"] != "failed" || !strings.HasSuffix(said, "Nothing was left behind") {
+			t.Errorf("%s: %v", prefix, failed)
+		}
+		gone(prefix)
+	}
 	if os.Getenv("P202_AGENT_STANDIN") == "yes" {
-		fails("second", "p202-refused-") // the stand-in refuses its database user's rights
+		fails("e", "p202-refused-") // the stand-in refuses its database user's rights
 	}
 	// Signed, but not a release: found out after the account is made.
 	m.zip = []byte("not a zip")
-	fails("third", "p202-fails-")
+	fails("f", "p202-fails-")
 	if after := state(); after != before {
 		t.Errorf("the first customer's changed:\n%s\n%s", before, after)
 	}

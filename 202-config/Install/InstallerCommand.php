@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
+use Prosper202\Database\Connection;
+use Prosper202\License\Entitlement\Bundle;
+use Prosper202\License\Entitlement\Identity;
+use Prosper202\License\Entitlement\Taken;
+use Prosper202\License\InstallLicence;
 use Prosper202\Security\PlaceholderSecret;
 
 /**
@@ -33,7 +38,7 @@ final class InstallerCommand
     private const array COMMANDS = [
         'preflight' => [[], [], 'Say what this server lacks. Writes nothing.'],
         'install' => [
-            [...self::DATABASE, 'url', 'invite-hours', 'cron-wait', 'web-user'],
+            [...self::DATABASE, 'url', 'invite-hours', 'cron-wait', 'web-user', 'tenant-id', 'deployment-id'],
             ['cron'],
             'Database, 202-config.php, tables and the owner\'s invitation; safe to run again.',
         ],
@@ -42,8 +47,19 @@ final class InstallerCommand
             [],
             'Print a new owner invitation; the last one stops working.',
         ],
-        'cron' => [['cron-wait', 'web-user'], [], 'Add the crontab line and wait to see it run.'],
-        'verify' => [['cron-wait', 'web-user'], [], 'Check the install. Changes nothing.'],
+        'cron' => [['cron-wait', 'web-user'], ['remove'], 'Add the crontab line and wait to see it run; or take it out.'],
+        'verify' => [
+            ['cron-wait', 'web-user'],
+            ['recording'],
+            'Check the install; --recording also writes a test click and sale, and undoes them.',
+        ],
+        'pause' => [['web-user'], [], 'For a hosting company: stop the pages and the API. Tracking goes on.'],
+        'resume' => [[], [], 'End a pause.'],
+        'licence' => [
+            ['url'],
+            [],
+            'For a hosting company: take the signed licence file given on stdin; --url is the tracking domain if none is saved.',
+        ],
         'upgrade' => [['zip', 'sha256', 'signature-file'], ['backup-taken'], 'Upgrade from a release zip.'],
         'upgrade-database' => [[], [], 'Only the upgrade\'s database step.'],
     ];
@@ -57,9 +73,15 @@ final class InstallerCommand
      * @param array<string, string> $env
      * @param resource $out
      * @param resource $err
+     * @param resource $in
      */
-    public function __construct(string $root, private readonly array $env, private $out = STDOUT, private $err = STDERR)
-    {
+    public function __construct(
+        string $root,
+        private readonly array $env,
+        private $out = STDOUT,
+        private $err = STDERR,
+        private $in = STDIN
+    ) {
         $this->root = rtrim($root, '/');
         $this->report = new InstallReport();
     }
@@ -89,6 +111,9 @@ final class InstallerCommand
                 'invite' => $this->invite(),
                 'cron' => $this->cron(),
                 'verify' => $this->verify(),
+                'pause' => $this->pause(),
+                'resume' => $this->resume(),
+                'licence' => $this->licence(),
                 'upgrade' => $this->upgrade(),
                 'upgrade-database' => $this->upgradeDatabase(),
                 default => throw new \LogicException("no handler for {$command}"),
@@ -161,11 +186,12 @@ final class InstallerCommand
         $hours = $this->whole('invite-hours', OwnerInvitation::DEFAULT_HOURS, 1, 720);
         $wait = $this->whole('cron-wait', 90, 0, 900);
         $url = $this->siteUrl();
+        $tenant = $this->tenant();
         $terminal = $this->terminal($owner);
         $terminal->preflight();
         [$target, $named] = $this->wantedDatabase();
         $this->refuseSampleSecrets($target);
-        $terminal->database($target, $named, $this->provisioner($target));
+        $terminal->database($target, $named, $this->provisioner($target), $tenant);
         $db = $this->connectThroughConfig();
         if ($terminal->schema($db) !== InstallState::Installed) {
             $terminal->invite($url, $hours);
@@ -198,6 +224,16 @@ final class InstallerCommand
     {
         $this->loadVersion();
         $owner = $this->owner();
+        if (isset($this->options['remove'])) {
+            $removed = (new CronSchedule($this->root, $owner))->remove();
+            $this->report->add(
+                'cron',
+                $removed ? InstallReport::DONE : InstallReport::ALREADY,
+                $removed ? 'Its crontab line was taken out' : 'It had no crontab line'
+            );
+
+            return;
+        }
         if (!(new ConfigFile($this->root))->exists()) {
             throw new InstallProblem('cron', 'There is no 202-config.php yet.', 'Run the install first.');
         }
@@ -217,6 +253,9 @@ final class InstallerCommand
         }
         $check->version((string) \PROSPER202::prosper202_version());
         $check->firstClick($db);
+        if (isset($this->options['recording'])) {
+            (new RecordingCheck($db, $this->report))->run(time());
+        }
         $schedule = new CronSchedule($this->root, $owner);
         try {
             $mark = $schedule->installedMark();
@@ -230,6 +269,84 @@ final class InstallerCommand
         }
         // Another scheduler (a container, a panel): its runs are recorded once there is an account.
         $check->recordedCron($db, time(), $wait);
+    }
+
+    private function pause(): void
+    {
+        $begun = HostPause::begin($this->root, $this->owner());
+        $this->report->add('pause', $begun ? InstallReport::DONE : InstallReport::ALREADY, 'Its pages and API are paused');
+    }
+
+    private function resume(): void
+    {
+        $ended = HostPause::end($this->root);
+        $this->report->add('pause', $ended ? InstallReport::DONE : InstallReport::ALREADY, 'Its pages and API are open');
+    }
+
+    /** Unconfirmed while the install cannot take one yet, so its host asks again. */
+    private function licence(): void
+    {
+        $text = stream_get_contents($this->in, Bundle::MAX_FILE_BYTES + 1);
+        try {
+            $offer = Bundle::fromText($text === false ? '' : $text);
+        } catch (\InvalidArgumentException $e) {
+            throw new InstallProblem('licence', $e->getMessage());
+        }
+        $db = $this->connectThroughConfig();
+        $licence = InstallLicence::of($db);
+        if (InstallState::of($db) !== InstallState::Installed || !$licence->usable()) {
+            $this->report->add('licence', InstallReport::UNCONFIRMED, $licence->usable()
+                ? 'This install has no owner yet, so no tracking domain to be licensed for'
+                : 'This version of Prosper202 does not use signed licences yet');
+
+            return;
+        }
+        if ($this->saveTrackingDomain($db)) {
+            $licence = InstallLicence::of($db);
+        }
+        $taken = $licence->take($offer);
+        if ($taken->refused()) {
+            throw new InstallProblem('licence', $taken->message);
+        }
+        $this->report->add(
+            'licence',
+            $taken->outcome === Taken::SAME ? InstallReport::ALREADY : InstallReport::DONE,
+            $taken->message
+        );
+    }
+
+    /** The host's --url, for an owner who has saved no tracking domain; a saved one stays. */
+    private function saveTrackingDomain(\mysqli $db): bool
+    {
+        $url = $this->siteUrl();
+        if ($url === null) {
+            return false;
+        }
+        $domain = (string) preg_replace('#\A(https?://[^/]+).*\z#s', '$1', $url);
+        $conn = new Connection($db);
+        $stmt = $conn->prepareWrite("UPDATE 202_users_pref SET user_tracking_domain = ? WHERE user_id = 1 AND user_tracking_domain = ''");
+        $conn->bind($stmt, 's', [$domain]);
+        $saved = $conn->executeUpdate($stmt) > 0;
+        if ($saved) {
+            $this->report->add('tracking-domain', InstallReport::DONE, "Saved as {$domain}, for its links and its licence");
+        }
+
+        return $saved;
+    }
+
+    /** @return array{string, string}|null the ids of a hosting partner's tenant */
+    private function tenant(): ?array
+    {
+        try {
+            [$tenant, $deployment] = Identity::tenant($this->options['tenant-id'] ?? '', $this->options['deployment-id'] ?? '');
+        } catch (\UnexpectedValueException) {
+            throw new InstallProblem(
+                'usage',
+                '--tenant-id and --deployment-id go together: ten_ and dep_, each followed by 32 lower-case hex characters.'
+            );
+        }
+
+        return $tenant === null || $deployment === null ? null : [$tenant, $deployment];
     }
 
     private function upgrade(): void

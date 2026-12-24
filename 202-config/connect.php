@@ -190,6 +190,16 @@ if ($p202Audited && !defined('P202_DB_CLASS') && is_file(ROOT_PATH . 'vendor/aut
     define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
 }
 
+require_once __DIR__ . '/Install/HostPause.php';
+if (PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg' && \Prosper202\Install\HostPause::isOn(ROOT_PATH)
+    && !\Prosper202\Install\HostPause::spares($p202Script)) {
+    p202_cli_fail(\Prosper202\Install\HostPause::MESSAGE);
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    die('<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex"><title>Paused</title><h1>Paused</h1><p>'
+        . \Prosper202\Install\HostPause::MESSAGE . '</p></html>');
+}
+
 if (file_exists(ROOT_PATH  . '202-config.php')) {
     include_once(ROOT_PATH  . '202-config.php');
 } else {

@@ -38,7 +38,7 @@ func VerifyRequest(r *http.Request, body []byte, key ed25519.PublicKey, now time
 	}
 	nonce = r.Header.Get("P202-Nonce")
 	signature, err := B64.DecodeString(r.Header.Get("P202-Signature"))
-	if err != nil || !idPattern.MatchString(nonce) || len(key) != ed25519.PublicKeySize {
+	if err != nil || !noncePattern.MatchString(nonce) || len(key) != ed25519.PublicKeySize {
 		return "", false
 	}
 	text := signedText(r.Header.Get("P202-Host-Id"), stamp, nonce, r.Method, r.URL.RequestURI(), body)

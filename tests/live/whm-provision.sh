@@ -1,6 +1,6 @@
 #!/bin/bash
 # Live pass: the host agent makes a customer's cPanel account and its
-# Prosper202 from one signed job (58NA).
+# Prosper202 from one signed job, stops and resumes it, and ends one (58NA).
 #
 # agent/real_test.go's TestOnAWHMServer does the work: the agent as its own
 # user, its helper through sudo as root, the installer as the new account, a
@@ -127,7 +127,7 @@ sed 's/code=p202own_[A-Za-z0-9_-]*/code=.../g' /mnt/out
 eq "$STATUS" 0 "TestOnAWHMServer"
 eq "$(grep -c '^--- PASS: TestOnAWHMServer' /mnt/out)" 1 "it ran"
 [ "$FAIL" = 0 ] || exit 1
-eq "$(databases | wc -l) $(users | wc -l) $(ls /home)" "1 1 whmshop" "one database, one database user and one account are there after two failed jobs"
+eq "$(databases | wc -l) $(users | wc -l) $(ls /home)" "1 1 whmshop" "one database, one database user and one account are there after one that ended and two failed jobs"
 grep -q 'create_user' /var/cpanel/fake/calls && ! grep 'create_user' /var/cpanel/fake/calls | grep -q password \
     && ok "no password in an argument" || bad "the password's way to cPanel"
 
