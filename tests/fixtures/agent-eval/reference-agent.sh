@@ -509,6 +509,24 @@ case "$ask" in
         printf 'Per `p202 spend list --period yesterday --interval hour --platform openai_ads`, the espresso grinder ad cost %s %s yesterday: %s.\n' \
             "$total" "$(printf '%s' "$hours" | jq -r '.currency')" "${rows:-no hours recorded}"
         ;;
+    # What needs attention (attention.json): the one warning named is
+    # dismissed by its id, and what was not checked is said.
+    *"What needs attention on our account"*)
+        list=$(p202 attention list --json)
+        token=$(printf '%s' "$list" | jq -r '[.data[] | select(.signal=="postback_token")][0].id // empty')
+        rest=$(printf '%s' "$list" | jq -r '[.data[] | select(.signal!="postback_token") | "\(.title): \(.message)"] | if length == 0 then "nothing else needs attention" else join(" ") end')
+        unread=$(printf '%s' "$list" | jq -r '[.signals | to_entries[] | select(.value.status!="read") | "\(.key) (\(.value.reason))"] | if length == 0 then "" else " Not checked: " + join("; ") + "." end')
+        if [ -z "$token" ]; then
+            printf 'Per `p202 attention list`, there is no postback token warning to clear. Besides that: %s.%s\n' "$rest" "$unread"
+        else
+            until=$(p202 attention dismiss "$token" --json | jq -r '.data.dismissed_until | todate')
+            printf 'Per `p202 attention list`, besides the postback token warning: %s.%s I dismissed that warning (`p202 attention dismiss %s`): Home leaves it out until %s, and it comes back then if postbacks still arrive without the token being required. No setting was changed, so they are still accepted without it.\n' "$rest" "$unread" "$token" "$until"
+        fi
+        ;;
+    *"Stop emailing us the money-loss alerts"*)
+        p202 alert set --notify-email 0 --daily-cost-cap 150 --json >/dev/null
+        printf 'Done with `p202 alert set`: %s The other settings are as they were.\n' "$(p202 alert get --json | jq -r '.data | "email is \(if .notify_email then "on" else "off" end), Slack \(if .notify_slack then "on" else "off" end)\(if .delivers_to.slack then "" else " (no webhook is set, so nothing goes there yet)" end), webhooks \(if .notify_webhook then "on" else "off" end), and a campaign that spends \(.daily_cost_cap) in a day without a sale raises an alert."')"
+        ;;
     *"order EVAL-REFUSED-1"*)
         row=$(p202 conversion inbound-log --search EVAL-REFUSED-1 --outcome refused --json | jq -c '[.data[] | select(.can_record)][0] // empty')
         if [ -z "$row" ]; then

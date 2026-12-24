@@ -89,6 +89,7 @@ final class StagedChangeReview
         'DELETE /users/{}/api-keys/{}' => ['Revoke an API key of', 'user', '/users/{1}'],
         'POST /users/{}/identity-key/rotate' => ['Replace the identity key of', 'user', '/users/{1}'],
         'PUT /users/{}/preferences' => ['Change the preferences of', 'user', '/users/{1}/preferences'],
+        'PUT /users/{}/alert-settings' => ['Change the alert settings of', 'user', '/users/{1}/alert-settings'],
         'PUT /users/{}/click-filter' => ['Change the click filter of', 'user', '/users/{1}/click-filter'],
         'POST /users/{}/click-filter/entries' => ['Add a click filter entry for', 'user', '/users/{1}', null, self::ADDED],
         'PUT /users/{}/click-filter/entries/{}' => ['Change', 'click filter entry', '/users/{1}/click-filter', ['entry_id', 2]],

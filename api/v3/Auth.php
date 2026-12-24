@@ -264,6 +264,7 @@ final readonly class Auth
         'staged-changes',
         'agent-guard',
         'setup',
+        'dashboard',
     ];
 
     /**

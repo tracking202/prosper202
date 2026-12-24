@@ -45,6 +45,8 @@ final class AiConnect
         'maxx',
         // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
         'agent-guard',
+        // What needs attention (GET /dashboard/attention): the alerts, the postback problems, the losing campaigns.
+        'dashboard',
     ];
     public const WRITE_AREAS = [
         'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts', 'aff-networks', 'text-ads', 'rotators',

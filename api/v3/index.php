@@ -2174,6 +2174,54 @@ try {
                 $liveUser(PathId::of($ctx));
                 return $filter()->test(PathId::of($ctx), $queryParams);
             });
+
+            // Money-loss alerts (Personal settings' card, asked the same way).
+            $alerts = fn() => new \Api\V3\Controllers\AlertsController($db);
+            $r->get('/{id}/alert-settings', function ($ctx) use ($auth, $alerts, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $alerts()->settings(PathId::of($ctx));
+            });
+            $r->put('/{id}/alert-settings', function ($ctx) use ($auth, $alerts, $payload, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $alerts()->updateSettings(PathId::of($ctx), $payload);
+            });
+            $r->get('/{id}/alerts', function ($ctx) use ($auth, $alerts, $queryParams, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $alerts()->list(PathId::of($ctx), $queryParams);
+            });
+        });
+
+        // ── What needs attention ─────────────────────────────────────────
+        // The caller's own account, as Home shows it: the alerts and the
+        // unsent postbacks to every role, the postback token notice and the
+        // old Google feed notice to the roles Home shows them to, and the
+        // losing campaigns to who may read GET /reports/waste. A signal the
+        // caller may not see is named in the answer, not refused. A
+        // dismissal is the caller's own, of an item it may see. Not
+        // stageable, and no preview.
+        $router->group('/dashboard/attention', function (Router $r) use ($db, $auth, $actorUserId, $queryParams, $payload) {
+            $make = static function () use ($db, $auth, $actorUserId): \Api\V3\Controllers\AttentionController {
+                $refused = [];
+                if (!$auth->hasPermission($db, 'access_to_api_integrations')) {
+                    $refused['postback_token'] = 'the access_to_api_integrations permission';
+                }
+                if (!$auth->hasPermission($db, 'access_to_setup_section') || !$auth->hasPermission($db, 'access_to_campaign_data')) {
+                    $refused['google_feed'] = 'the access_to_setup_section and access_to_campaign_data permissions';
+                }
+                if (!$auth->hasPermission($db, 'access_to_campaign_data')) {
+                    $refused['losing_campaigns'] = 'the access_to_campaign_data permission';
+                } elseif (!$auth->hasScope('reports:read')) {
+                    $refused['losing_campaigns'] = 'a key with the reports:read scope';
+                }
+
+                return new \Api\V3\Controllers\AttentionController($db, $actorUserId, $refused);
+            };
+            $r->get('', fn() => $make()->list($queryParams));
+            $r->post('/{item}/dismiss', fn($ctx) => $make()->dismiss((string) $ctx['item'], $payload));
+            $r->post('/{item}/restore', fn($ctx) => $make()->restore((string) $ctx['item'], $payload));
         });
 
         // ── System (admin only; /health is handled above without auth) ─────
@@ -2281,7 +2329,8 @@ try {
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
-                'users'         => '/users',
+                'users'         => '/users[/{id}[/alert-settings|/alerts]]',
+                'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
@@ -2456,6 +2505,7 @@ try {
                 $payload,
                 static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'settings_write')
             )));
+            $r->put('/alert-settings', fn($ctx) => $plan((new \Api\V3\Controllers\AlertsController($db))->planned(PathId::of($ctx), $payload)));
             $filter = static fn() => new \Api\V3\Controllers\ClickFilterController($db);
             $r->put('/click-filter', fn($ctx) => $plan($filter()->planned(PathId::of($ctx), $payload)));
             $r->post('/click-filter/entries', fn() => $plan($filter()->plannedNewEntry($payload)));
@@ -2646,6 +2696,7 @@ try {
         $r->post('/{id}/click-filter/entries', $stageable);
         $r->put('/{id}/click-filter/entries/{entryId}', $stageable);
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
+        $r->put('/{id}/alert-settings', $stageable);
     });
 
     $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth, static function (array $change) use ($db): void {

@@ -242,6 +242,11 @@ class CapabilitiesController
                     // sends is refused with 403 guard_ask, guard_denied or
                     // guard_dry_run when they do not allow it. Not stageable.
                     'agent_guard' => true,
+                    // GET /dashboard/attention: the alerts, postback problems
+                    // and losing campaigns in one list, dismissed and
+                    // restored by item id; GET and PUT
+                    // /users/{id}/alert-settings, and GET /users/{id}/alerts.
+                    'attention' => true,
                     // GET /reports/geo: each country's, region's or city's
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).

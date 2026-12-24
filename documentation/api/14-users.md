@@ -74,6 +74,45 @@ From 1.9.80 each key in the list also carries `last_used_at` (when it last authe
 | `GET` | `/users/{id}/preferences` | Self with `access_to_personal_settings`, or a user you may manage | Get user preferences (an integration secret only as whether one is stored, never the secret) |
 | `PUT` | `/users/{id}/preferences` | Self with `access_to_personal_settings`, or a user you may manage | Update preferences |
 
+## Money-loss Alert Endpoints
+
+Personal settings › **Money-loss alerts**
+([what is alerted](../features/money-loss-alerts.md)). The page and these
+routes check every value with the same rule and read the same list. Every
+route asks what the preferences ask: your own with
+`access_to_personal_settings`, or a user you may manage. The `PUT` can be
+staged (`?staged=1`).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/users/{id}/alert-settings` | The settings, where the alerts can go (`delivers_to`) and `limits` |
+| `PUT` | `/users/{id}/alert-settings` | Change any of the settings below |
+| `GET` | `/users/{id}/alerts?days=30&limit=20` | The alerts raised, the latest seen first; `days` up to 90, `limit` up to 200 |
+
+| Field | Value | Default |
+| ----- | ----- | ------- |
+| `enabled` | raise alerts at all | on |
+| `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
+| `gap_multiple` | 2 to 20: how many times its usual gap a campaign may go without a conversion | 5 |
+| `min_conversions` | 3 to 1000: the converting hours in 7 days that make a campaign steady | 10 |
+| `daily_cost_cap` | 0 to 9999999.99: a day's cost with no conversion that is an alert; 0 is no cap | 0 |
+
+A field left out keeps its value; an unknown field or a value out of range is
+a 422 naming it. `delivers_to` has the email address and whether a Slack
+webhook is set, never the webhook's address.
+
+```bash
+curl -s -X PUT "$P202/api/v3/users/1/alert-settings" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d '{"daily_cost_cap": 150, "notify_slack": false}'
+```
+
+Each alert has its `kind`, `message`, the `page` that shows the problem,
+whether it is still going on (`active`), how it was sent (`delivery`:
+`sent`, `failed`, `nowhere` or `not_tried`, with `sent_by` and
+`delivery_note`) and whether it was `dismissed`. `truncated` says there are
+more than `limit`. To show and dismiss what needs attention, alerts and the
+rest, use [`GET /dashboard/attention`](34-attention.md).
+
 ## Click Filter Endpoints
 
 Personal settings › **Click filtering**: which clicks are marked filtered

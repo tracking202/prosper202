@@ -811,6 +811,7 @@ checked: put it where only the server's user can write.
 | Sync | Jobs, planning, change feed, audit | [Sync](16-sync.md) |
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
+| Attention | What needs attention on your account (alerts, postback problems, losing campaigns), dismissed and restored by item | [Attention](34-attention.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
 
 ## Discovery Endpoints (No Auth Required)

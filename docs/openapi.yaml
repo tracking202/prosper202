@@ -309,6 +309,11 @@ tags:
       the writes an AI agent sends with a key (read with any key; changed with
       the role permission access_to_personal_settings, never by a key the
       limits hold)
+  - name: Attention
+    description: >-
+      What needs attention on your account: the money-loss alerts, the
+      postback problems and the losing campaigns in one list, dismissed and
+      restored by item id (scopes dashboard:read and dashboard:write)
 
 paths:
   # ─── System ──────────────────────────────────────────────────────────
@@ -16960,6 +16965,234 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /users/{id}/alert-settings:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: Get the money-loss alert settings
+      description: >-
+        Personal settings' Money-loss alerts: your own with the
+        `access_to_personal_settings` permission, or a user you may manage.
+        An account that never changed them answers the defaults, which are
+        on. `delivers_to` says where the alerts can go: the email address,
+        and whether a Slack webhook is set (never its address).
+      operationId: getAlertSettings
+      responses:
+        "200":
+          description: The alert settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AlertSettingsRead"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Users]
+      summary: Change the money-loss alert settings
+      description: >-
+        Any of the seven settings; the rest keep their values. A body GET
+        answered can be sent back whole: `delivers_to` and `limits` are
+        accepted unchanged and refused changed. Applies from the next hourly
+        run. Stageable.
+      operationId: updateAlertSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertSettings"
+      responses:
+        "200":
+          description: The alert settings as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AlertSettingsRead"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /users/{id}/alerts:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: List the money-loss alerts raised
+      description: >-
+        The alerts the settings card lists, the latest seen first, dismissed
+        ones included, with how each was sent. The same permission as the
+        settings. `GET /dashboard/attention` lists the last 7 days' to every
+        role, with what else needs attention.
+      operationId: listAlerts
+      parameters:
+        - name: days
+          in: query
+          description: Alerts whose problem was last seen in this many days.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 90
+            default: 30
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 20
+      responses:
+        "200":
+          description: The alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, days, limit, truncated]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RaisedAlert"
+                  days:
+                    type: integer
+                  limit:
+                    type: integer
+                  truncated:
+                    type: boolean
+                    description: There are more alerts in these days than limit.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ─── What needs attention ────────────────────────────────────────────
+  /dashboard/attention:
+    get:
+      tags: [Attention]
+      summary: What needs attention
+      description: >-
+        Your own account's alerts and problems in one list, what is still
+        going on first: the money-loss alerts of the last 7 days and the
+        notices Home shows, in the same words, and the campaigns `GET
+        /reports/waste` is sure lose money over the last 7 days. A signal
+        your role (or key) may not see is left out and named in `signals`,
+        as is one that could not be read or judged, so an empty `data` means
+        nothing needs attention only when `complete` is true. Answers an
+        error only when no signal at all could be read. See
+        documentation/api/34-attention.md.
+      operationId: getAttention
+      parameters:
+        - name: include_dismissed
+          in: query
+          description: List what was dismissed too, each marked `dismissed` (default 0).
+          schema:
+            type: string
+            enum: ["0", "1"]
+      responses:
+        "200":
+          description: The list, and what was read for it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, signals, complete, alert_days, losing_days, dismissed_for_days]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AttentionItem"
+                  signals:
+                    type: object
+                    description: >-
+                      One entry per signal: alerts, postbacks_unsent,
+                      postback_token, google_feed, losing_campaigns.
+                    additionalProperties:
+                      $ref: "#/components/schemas/AttentionSignal"
+                  complete:
+                    type: boolean
+                    description: Every signal you may see was read and judged.
+                  alert_days:
+                    type: integer
+                  losing_days:
+                    type: integer
+                  dismissed_for_days:
+                    type: integer
+                    description: How long a dismissed problem other than an alert stays hidden.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /dashboard/attention/{item}/dismiss:
+    parameters:
+      - $ref: "#/components/parameters/attentionItem"
+    post:
+      tags: [Attention]
+      summary: Dismiss an item
+      description: >-
+        Hides the item from this list and from Home, for the whole account.
+        An alert stays hidden, with the campaign's earlier alerts of the same
+        kind; its next incident is shown. Any other item is hidden for 7 days
+        or until it is a new incident, then shown again if it is still there.
+        Nothing about the problem itself changes. Takes no body.
+      operationId: dismissAttentionItem
+      responses:
+        "200":
+          description: The item, dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AttentionItem"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /dashboard/attention/{item}/restore:
+    parameters:
+      - $ref: "#/components/parameters/attentionItem"
+    post:
+      tags: [Attention]
+      summary: Show a dismissed item again
+      description: >-
+        Undoes a dismissal, here and on Home; an alert comes back with the
+        campaign's other dismissed alerts of the same kind. An item that was
+        not dismissed is answered as it is. Takes no body.
+      operationId: restoreAttentionItem
+      responses:
+        "200":
+          description: The item, no longer dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AttentionItem"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   # ─── AI agent limits ─────────────────────────────────────────────────
   /agent-guard:
     get:
@@ -25726,6 +25959,15 @@ components:
       schema:
         type: string
         enum: ["1", "true", "yes", "0", "false", "no"]
+    attentionItem:
+      name: item
+      in: path
+      required: true
+      description: The item's id, from GET /dashboard/attention.
+      schema:
+        type: string
+        example: alert-12
+
     resourceId:
       name: id
       in: path
@@ -29806,6 +30048,178 @@ components:
         policy_version:
           type: integer
         note:
+          type: string
+          nullable: true
+
+    AlertSettings:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Raise alerts at all (default on).
+        notify_slack:
+          type: boolean
+        notify_email:
+          type: boolean
+        notify_webhook:
+          type: boolean
+        gap_multiple:
+          type: integer
+          minimum: 2
+          maximum: 20
+          description: How many times a campaign's usual gap without a conversion is an alert (default 5).
+        min_conversions:
+          type: integer
+          minimum: 3
+          maximum: 1000
+          description: Different hours with a conversion in the last 7 days that make a campaign steady (default 10).
+        daily_cost_cap:
+          type: number
+          minimum: 0
+          maximum: 9999999.99
+          description: A day's cost with no conversion that is an alert, in the account's currency; 0 is no cap (the default).
+
+    AlertSettingsRead:
+      allOf:
+        - $ref: "#/components/schemas/AlertSettings"
+        - type: object
+          properties:
+            delivers_to:
+              type: object
+              properties:
+                email:
+                  type: string
+                  nullable: true
+                  description: The account's address; null when it has none that mail can be sent to.
+                slack:
+                  type: boolean
+                  description: Whether an incoming webhook is set.
+            limits:
+              type: object
+              description: Each number's min and max, and the defaults.
+
+    RaisedAlert:
+      type: object
+      properties:
+        alert_id:
+          type: integer
+        kind:
+          type: string
+          description: conversions_stopped, spend_without_conversions, postback_refusals_spiked, click_ids_missing, or one a later version adds.
+        title:
+          type: string
+        message:
+          type: string
+        campaign_id:
+          type: integer
+          nullable: true
+          description: null for an alert about the account.
+        active:
+          type: boolean
+          description: Whether the last hourly run still found the problem.
+        first_seen_at:
+          type: integer
+        last_seen_at:
+          type: integer
+        page:
+          type: string
+          nullable: true
+          description: The page that shows the problem, from the install's root.
+        page_label:
+          type: string
+          nullable: true
+        delivery:
+          type: string
+          enum: [not_tried, sent, failed, nowhere, unknown]
+          description: Whether a channel took it, every one tried failed, or the account has nowhere to send it.
+        sent_by:
+          type: array
+          items:
+            type: string
+        attempts:
+          type: integer
+        delivery_note:
+          type: string
+          description: Why each channel that did not take it did not.
+        actions:
+          type: array
+          items:
+            type: object
+        dismissed:
+          type: boolean
+        dismissed_at:
+          type: integer
+          nullable: true
+
+    AttentionItem:
+      type: object
+      properties:
+        id:
+          type: string
+          description: What to dismiss or restore it by (alert-12, losing_campaign-7). It names this incident, so read it from the list.
+        signal:
+          type: string
+          enum: [alerts, postbacks_unsent, postback_token, google_feed, losing_campaigns]
+        kind:
+          type: string
+          description: An alert's kind (as GET /users/{id}/alerts), postbacks_unsent, postback_token_off, postback_token_switched, google_feed or losing_campaign.
+        title:
+          type: string
+        message:
+          type: string
+        active:
+          type: boolean
+          description: false for an alert whose problem has ended.
+        campaign_id:
+          type: integer
+          nullable: true
+        first_seen_at:
+          type: integer
+          nullable: true
+        last_seen_at:
+          type: integer
+          nullable: true
+        page:
+          type: string
+          description: The page that shows it, from the install's root.
+        page_label:
+          type: string
+        actions:
+          type: array
+          items:
+            type: object
+        figures:
+          type: object
+          nullable: true
+          description: "A losing campaign's: total_cost, total_income, total_leads, overspend, sure (percent), currency and days. null for the rest."
+        dismissed:
+          type: boolean
+        dismissed_at:
+          type: integer
+          nullable: true
+        dismissed_until:
+          type: integer
+          nullable: true
+          description: When it is shown again if it is still there; null for an alert, which stays dismissed.
+
+    AttentionSignal:
+      type: object
+      required: [status, items, truncated, reason]
+      properties:
+        status:
+          type: string
+          enum: [read, failed, not_judged, not_permitted]
+          description: >-
+            read; failed (the server's error log says why); not_judged (the
+            campaigns' revenue cannot say what a conversion is worth); or
+            not_permitted (your role or key may not see it).
+        items:
+          type: integer
+          description: How many of it are listed.
+        truncated:
+          type: boolean
+          description: There are more than the 10 listed.
+        reason:
           type: string
           nullable: true
 

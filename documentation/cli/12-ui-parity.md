@@ -111,6 +111,8 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | ---- | --- | --- | - |
 | Personal Settings: profile, password, time zone, currency, report and privacy preferences | `/users/{id}`, `/users/{id}/preferences` | `p202 user update`, `p202 user prefs get/update` | ✅ |
 | Personal Settings: Click filtering (the checks, the repeat window, the address list, testing an address) | `/users/{id}/click-filter` | `p202 click-filter get/set/list/test` | ✅ |
+| Personal Settings: Money-loss alerts (the settings, the alerts raised) | `/users/{id}/alert-settings`, `/users/{id}/alerts` | `p202 alert get/set/list` | ◐ Send a test alert is the page's only |
+| Home: money-loss alerts and the account's notices | `/dashboard/attention`, `/dashboard/attention/{item}/dismiss`, `…/restore` | `p202 attention list/dismiss/restore`; dismissing has no page, and hides the item from Home | ✅ |
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
 | Account › Proposed changes (each proposal in words, approve, discard) | `/staged-changes`, `/staged-changes/{id}/review`, `/staged-changes/{id}/apply`, `/staged-changes/{id}/discard` | `p202 change list/show/apply/discard` | ◐ the notice of a new proposal is set on the page |
