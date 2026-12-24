@@ -333,13 +333,14 @@ final class WebhookDispatcher
         if (!is_int($clickId) || $clickId <= 0 || !is_int($convId) || $convId <= 0) {
             throw new \RuntimeException('The Maxx conversion delivery has no valid click_id and conv_id');
         }
-        $convId = $refund['reversal'] ?? $convId; // a refund's conv_id may be an earlier row of it
+        $convId = $refund[0]['reversal'] ?? $convId; // a refund's conv_id may be an earlier row of it
+        $rechecked = $refund === null ? [$convId] : array_merge(array_column($refund, 'reversal'), array_column($refund, 'sale'));
         $delivery['payload'] = self::withoutFieldsMaxxNeverReads((string) $delivery['payload']);
 
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
             $userId,
-            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload, $refund): array|string {
+            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload, $refund, $rechecked): array|string {
                 if ($click === null) {
                     return 'Maxx conversion suppressed: its click is no longer available';
                 }
@@ -347,16 +348,21 @@ final class WebhookDispatcher
                 return ConsentRefusal::whileLocked(
                     $this->conn,
                     $clickId,
-                    function () use ($delivery, $userId, $clickId, $convId, $payload, $refund): array|string {
-                        if (
-                            ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
-                            || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
-                            || ($refund !== null && ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $refund['sale']))
-                        ) {
+                    function () use ($delivery, $userId, $clickId, $convId, $payload, $refund, $rechecked): array|string {
+                        if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                             return self::CONSENT_WITHHELD;
                         }
-                        if ($refund !== null && MaxxRefund::undone($this->conn, $userId, $convId)) {
-                            return 'refund suppressed: it was deleted, so its sale credits the money again';
+                        foreach ($rechecked as $row) {
+                            if (ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $row)) {
+                                return self::CONSENT_WITHHELD;
+                            }
+                        }
+                        if ($refund !== null) {
+                            $body = MaxxRefund::bodyLeft($this->conn, $userId, $refund, $delivery['payload']);
+                            if ($body === null) {
+                                return 'refund suppressed: it was deleted, so its sale credits the money again';
+                            }
+                            $delivery['payload'] = $body;
                         }
 
                         $confirmation = $delivery['event_name'] === PaidConfirmation::EVENT;

@@ -1043,8 +1043,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         }
 
-        if ($reverses !== null && $payable && empty($data['skip_bridge'])) {
-            $this->queueMaxxRefund($userId, (int) $reverses['conv_id'], $convId, -$amountUnits, $convTime, $reversalRef);
+        if ($reverses !== null && !isset($prepared['reverses'])) { // else a part of reverseGoalSaleLocked()'s
+            $this->queueMaxxRefund($userId, $prepared, [['reversal' => $convId, 'sale' => (int) $reverses['conv_id'], 'units' => -$amountUnits]], $reversalRef);
         }
 
         if ($clickSideUpdate !== null) {
@@ -1101,18 +1101,24 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * A failure to queue is logged and the refund stands, except a lock
      * error: that ends the transaction and the refund with it, so it is
      * passed on for the transaction's owner to retry.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord(), of the refund
+     * @param non-empty-list<array{reversal: int, sale: int, units: int}> $parts the rows it reversed
      */
-    private function queueMaxxRefund(int $userId, int $saleId, int $convId, int $units, int $at, string $reference): void
+    private function queueMaxxRefund(int $userId, array $prepared, array $parts, string $reference): void
     {
+        if (!$prepared['payable'] || !empty($prepared['data']['skip_bridge'])) {
+            return;
+        }
         try {
-            $this->conn->withSavepoint(function () use ($userId, $saleId, $convId, $units, $at, $reference): void {
-                MaxxRefund::queue($this->conn, $userId, $saleId, $convId, $units, $at, $reference);
+            $this->conn->withSavepoint(function () use ($userId, $prepared, $parts, $reference): void {
+                MaxxRefund::queue($this->conn, $userId, $parts, (int) $prepared['convTime'], $reference);
             });
         } catch (Throwable $e) {
             if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
                 throw $e;
             }
-            error_log('The refund by conversion ' . $convId . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
+            error_log('The refund by conversion ' . $parts[0]['reversal'] . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
                 . $e->getMessage());
         }
     }
@@ -1352,6 +1358,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $ref = trim((string) ($prepared['data']['reversal_ref'] ?? ''));
         $repeated = [];
         $reversed = [];
+        $parts = [];
         $refundUnits = 0;
         $statedAmount = false;
         foreach (TransactionSale::eventReversals($this->conn, $userId, (int) $prepared['clickId'], (string) $prepared['transactionId'], $rows[0]) as $reversal) {
@@ -1360,6 +1367,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $repeated[$id] = ['conv_id' => $id];
                 $units = Amount::toUnits((string) $reversal['click_payout']);
                 $refundUnits += $units;
+                if ((int) $reversal['deleted'] === 0) {
+                    $parts[] = ['reversal' => (int) $reversal['conv_id'], 'sale' => $id, 'units' => -$units];
+                }
                 $statedAmount = $statedAmount || abs($units) !== abs(Amount::toUnits((string) $reversal['sale_payout']));
             } elseif ((int) $reversal['deleted'] === 0) {
                 $reversed[$id] = true;
@@ -1398,11 +1408,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
             $result = $this->recordLocked($userId, $one, $clickSideUpdate, $click);
             $first ??= $result;
+            if (!$result['duplicate']) {
+                $parts[] = ['reversal' => $result['convId'], 'sale' => (int) $row['conv_id'], 'units' => -Amount::toUnits($result['payout'])];
+            }
         }
 
         if ($first['duplicate']) {
             return $first + ['refundUnits' => $refundUnits];
         }
+        // One refund, whatever it was split over: with what an earlier notice of it took too.
+        $this->queueMaxxRefund($userId, $prepared, $parts, $ref !== '' ? $ref : '1');
         $counting = array_values(array_filter($rows, static fn (array $row): bool => (string) $row['superseded_reason'] === ''));
         $this->deleteEarlyRefundsTaken($userId, $prepared, $counting !== [] ? $counting : $rows);
 
