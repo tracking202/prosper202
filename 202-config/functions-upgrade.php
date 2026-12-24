@@ -6211,6 +6211,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // What proved each conversion's report (confirmed_by,
+                // Ledger\ConfirmedBy); every row already there is '', not recorded.
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                \Prosper202\Database\Tables\GoalTables::goalEvents(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
             ]) && $dropped_ok;

@@ -1092,7 +1092,7 @@ p202 destination test <id> --real [--json]              # ChatGPT Ads with an ad
 p202 destination test <id> --check-sent-at <sent_at>    # reads OpenAI's recent events again for that real event (only a sent_at the delivery log holds), sends nothing; use it instead of another --real; a failed read is an error, never not_listed
 p202 destination deliveries <id> [--status pending|sent|failed|withheld|cancelled] [--kind conversion|test]
                        [--conv-id N] [--limit 50] [--offset 0] [--json]    # the log; meta.summary counts by status
-p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--json]   # sent again with all their tries; `more` true: run again
+p202 destination resend <id> (--delivery-id N [--real-sale] | --status failed|withheld) [--json]   # sent again with all their tries; `more` true: run again
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 ```
@@ -1101,6 +1101,8 @@ The API secret is read from a file or piped stdin (`-`), never a flag value. `--
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
 back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
 both consent signals stated `granted` (`last_error` says which); `destination resend` has it checked again.
+One whose `last_error` begins `withheld: bot check` is on a click with a bot or fraud verdict and nothing authenticated confirmed the sale; only
+a person who knows it is real should release it: `destination resend <id> --delivery-id N --real-sale`. Offline conversion files take it from then on too.
 `failed` with `last_error` says why (GA4's answer, an event over 72 hours old, an address never called); it stays
 failed until `destination resend` after the cause is fixed.
 A Google Ads destination with `status` `needs_authorisation` holds its conversions `pending` (no tries used)

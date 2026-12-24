@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Prosper202\Conversion\BotHold;
 use Prosper202\Destinations\Capi\PayloadCheck;
 use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
@@ -716,7 +717,8 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
 
 /**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row that can be retried.
+ * each failed or withheld row that can be retried; on one held back because
+ * its click looks like a bot the button says the sale is real (BotHold).
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -776,7 +778,12 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
+                                    <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && $row['status'] === 'withheld' && str_starts_with((string) $row['last_error'], BotHold::HELD)) { ?>
+                                    <input type="hidden" name="real_sale" value="1">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary" title="You know this sale is real, although its click looks like a bot: send it. Offline conversion files take it from now on too.">real sale, send it</button>
+                                    <?php } else { ?>
                                     <button type="submit" class="btn btn-sm btn-outline-secondary">send again</button>
+                                    <?php } ?>
                                 </form>
                                 <?php } ?>
                             </td>
