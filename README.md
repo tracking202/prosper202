@@ -58,6 +58,27 @@ The versions every change is tested against in CI. Versions between the minimum 
 | MySQL | 8.0, 8.4 LTS | 8.0 | MySQL 8.0 reached end of life in April 2026; use 8.4 LTS for new installs |
 | MariaDB | 11.4 LTS | 10.6 | |
 
+### Check a server first
+
+`bin/p202-preflight` says whether a server is ready, before or after the
+install: PHP and its extensions, the database version, writable directories,
+disk and memory, and, given an address, DNS, the HTTPS certificate and whether
+the domain is served from this directory. Run it as the web server's user:
+
+```bash
+sudo -u www-data P202_PREFLIGHT_DB_PASS=... bin/p202-preflight \
+  --db-host=127.0.0.1 --db-user=prosper202 --url=https://your-domain.com
+```
+
+`--json` prints the report for a program: a `verdict` of `ready`, `not_ready`
+or `incomplete`, and one entry per check with its `id`, `required`, `status`
+(`pass`, `warn`, `fail` or `not_run`), what was `observed`, what is `expected`
+and a `message`. A check that could not run is `not_run`, and a required one
+makes the report `incomplete`, never `ready`. Exit status: 0 ready, 1 not
+ready, 3 incomplete, 2 wrong usage. The installer's first page shows the same
+checks, and until an account exists `202-config/preflight.php` answers the same
+JSON, with HTTP 200 only when ready.
+
 ## Installation
 
 There are two tracks. Pick by what you have access to:
@@ -84,6 +105,39 @@ zip**, not a `git clone` — the release already bundles all PHP dependencies
 
 > Maintainers build this zip with `build/scripts/package-release.sh` (see
 > [Building a release](#building-a-release)).
+
+#### Verify a download
+
+Optional, and worth doing for a zip that reached you any other way than the
+Releases page. From 1.9.82 each release is signed with
+[Sigstore](https://www.sigstore.dev/) by the workflow that built it, and lists
+its contents in an SBOM (`prosper202-<version>.cdx.json`, CycloneDX).
+
+The signature says who built the file. With
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+installed, download the zip and the `.sigstore.json` file of the same name, then:
+
+```bash
+version=1.9.82
+cosign verify-blob "prosper202-${version}.zip" \
+  --bundle "prosper202-${version}.zip.sigstore.json" \
+  --certificate-identity "https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/v${version}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+It prints `Verified OK`. Anything else means the zip is not the one that
+version's release built: do not install it.
+
+Without cosign, the checksum says the download is complete and unchanged from
+the one on the Releases page. Download `SHA256SUMS` beside the zip:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS     # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+The container image is signed the same way: `cosign verify
+ghcr.io/tracking202/prosper202:<version>` with the same two `--certificate-…`
+options.
 
 > **Coming soon:** a one-click install via Softaculous/Installatron, so you can
 > install Prosper202 straight from your hosting control panel with no upload step.
@@ -610,7 +664,7 @@ bundled CLI and SDKs point at ship with them):
 
 ```bash
 build/scripts/package-release.sh
-# -> dist/prosper202-<version>.zip  (+ printed SHA256)
+# -> dist/prosper202-<version>.zip, its -upgrade.zip, the SBOM and SHA256SUMS
 ```
 
 The version comes from `202-config/version.php`, the single source of truth, and is
