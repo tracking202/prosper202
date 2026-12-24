@@ -156,6 +156,32 @@ a manual upgrade to learn a new one). The portal must serve each install the
 `-upgrade.zip` byte for byte, with its `.sig` in the feed: a rebuilt zip,
 however identical its files, does not verify.
 
+### The public signatures (Sigstore), the checksums and the SBOM
+
+The Ed25519 `.sig` files are for the 1-click upgraders. For everyone else the
+`publish` job also signs both zips, the SBOM and `SHA256SUMS` with Sigstore and
+attaches each signature as `<file>.sigstore.json`; the `docker-image` job signs
+the image by digest. There is no key to keep: Sigstore certifies the workflow's
+own GitHub identity
+(`https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/v<version>`)
+and records the signature in its public log. Renaming `release.yml` or moving
+the repository changes that identity, so change the command in the README
+("Verify a download") with it; `ReleaseWorkflowTest` compares the two. The job
+runs that same command on every file before it publishes.
+
+`package-release.sh` writes `dist/SHA256SUMS` over the two zips and the SBOM,
+and the publish job checks the files against it before signing.
+
+**The SBOM** (`prosper202-<version>.cdx.json`, CycloneDX 1.6) is written by
+`build/scripts/release-sbom.php` from what the zip carries: the packages in
+`vendor/composer/installed.json`, the modules recorded in the Go binaries, the
+assets in `202-config/assets.php`, and the fonts and geo databases listed in
+`Sbom::BUNDLED`. A third-party file that none of these name stops the build:
+add a front-end asset to `assets.php`, anything else to `Sbom::BUNDLED`. It
+recognises such files by their place (`vendor/`) and extension, so third-party
+code pasted into a file of ours is not seen. The mobile SDKs ship as source
+and their build dependencies are not listed.
+
 ## The single source of truth: `202-config/version.php`
 
 The version lives in **one** place — the `$version_string` in
@@ -263,12 +289,15 @@ This is the normal path. CI builds and publishes; you only tag.
      pinned to a commit SHA; Dependabot proposes the updates,
    - runs `build/scripts/package-release.sh` (no build logic is duplicated in
      YAML),
-   - writes a job summary with the artifact name, size, and SHA256, and
-   - publishes a GitHub Release for the tag with the zip attached and
+   - writes a job summary with the artifact name, size, and SHA256s,
+   - signs the files (see "Signed releases"), and
+   - publishes a GitHub Release for the tag with the zips, their signatures,
+     the SBOM and `SHA256SUMS` attached and
      `.github/release-notes/<version>.md` as its notes.
 
 6. **Verify on the Releases page.** Confirm `prosper202-<version>.zip` is
-   attached and the version in the filename matches the tag. The build has
+   attached and the version in the filename matches the tag, and run the
+   README's "Verify a download" on the downloaded zip and on the image. The build has
    already run `release-tree.php verify` on its contents; a spot check that
    `vendor/autoload.php` and `go-cli/dist/linux-amd64/p202` exist, and that
    `tests/` holds only `fixtures/agent-eval` and `fixtures/app-sdk-contract`
@@ -276,9 +305,9 @@ This is the normal path. CI builds and publishes; you only tag.
    release asset rather than GitHub's auto-generated "Source code" archive,
    which has no `vendor/` and the whole test suite.
 
-> No GitHub secrets are required — the workflow uses the auto-provided
-> `GITHUB_TOKEN` (with `contents: write`) to create the release and upload the
-> asset.
+> The only secret to set is `P202_RELEASE_SIGNING_KEY` ("Signed releases").
+> The workflow creates the release with the auto-provided `GITHUB_TOKEN`, and
+> Sigstore needs no secret.
 
 7. **Do a full docs pass when the release goes live.** Going live is the
    GitHub Release being published (for a security release, once the owner has
@@ -422,7 +451,8 @@ is unavailable:
 
 ```bash
 build/scripts/package-release.sh
-# -> dist/prosper202-<version>.zip and dist/prosper202-<version>-upgrade.zip   (+ printed SHA256s)
+# -> dist/prosper202-<version>.zip, dist/prosper202-<version>-upgrade.zip,
+#    dist/prosper202-<version>.cdx.json (SBOM) and dist/SHA256SUMS
 ```
 
 Prerequisites (the script preflights for these and fails loudly if any is
@@ -444,7 +474,7 @@ docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c '
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     php8.3-cli php8.3-curl php8.3-xml php8.3-mbstring composer git zip unzip golang-go make ca-certificates
   git config --global --add safe.directory /src   # the mount is owned by another uid
-  git clone -q /src /work && cd /work && bash build/scripts/package-release.sh && cp dist/*.zip /out/'
+  git clone -q /src /work && cd /work && bash build/scripts/package-release.sh && cp dist/* /out/'
 ```
 
 ## Troubleshooting
