@@ -718,7 +718,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         $ai = self::api('POST', '/connect/token', '', ['code' => $aiCode, 'code_verifier' => self::VERIFIER]);
         self::assertSame([200, $scope, 'read'], [$ai['status'], $ai['json']['data']['scope'] ?? null, $ai['json']['data']['access'] ?? null], $ai['body']);
         $row = self::$db->query("SELECT label, device_name FROM 202_api_keys WHERE scope = '$scope' AND user_id = " . self::ADMIN)->fetch_row();
-        self::assertSame(['AI: Claude via mcp.tracking202.com', null], $row);
+        self::assertSame(['AI: Claude via mcp.prosper202.com', null], $row);
     }
 
     public function testJunkIsRefusedByItsOwnBudgetAndALiveApprovalIsNot(): void
