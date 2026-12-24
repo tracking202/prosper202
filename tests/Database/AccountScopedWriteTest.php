@@ -185,6 +185,8 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_rotator_rules_criteria | rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
             'owned through its parent | 202_rotator_rules_redirects | rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
             'owned through its parent | 202_rotator_rules | id = ? AND rotator_id = ? #3' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
+            'owned through its parent | 202_rotator_rules | id = ? AND rotator_id = ? #4' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
+            'owned through its parent | 202_rotator_rules_redirects | id = ? AND rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
         ],
     ];
 
@@ -452,12 +454,9 @@ final class AccountScopedWriteTest extends TestCase
         'api/v3/Controllers/AppRegistrationsController.php' => [
             'no user_id tie | 202_app_postbacks | app_id = ? AND registration_id IS NULL AND ( user_id = 0 OR user_id = ? )' => 'a claim of the app\'s postbacks nobody owns (user_id = 0) or the account owns; another account\'s are never matched',
         ],
-        'api/v3/Support/AiConnect.php' => [
-            'no user_id tie | 202_api_keys | {$keyMatch}' => self::R_CREDENTIAL,
-        ],
     ];
 
-    private const REVIEWED_CEILING = 131;
+    private const REVIEWED_CEILING = 130;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

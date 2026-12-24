@@ -638,8 +638,8 @@ no plan. `sales=conversions` remains available.
   last week's sales (`follows_demand`), or spend that moves with sales week by
   week (`tracks_sales`), whatever the season.
 - `other_currencies` (beside `data`) lists the weeks' revenue recorded in
-  other currencies than the account's. The sales the model reads add those
-  amounts as recorded, unconverted; Overview › Channel Mix and
+  other currencies than the account's. The sales the model reads leave them
+  out, since nothing converts them; Overview › Channel Mix and
   `p202 report channel-mix` say so above and under their figures.
 - At most 12 sources are told apart: past that the largest 11 by spend are
   kept and the rest modelled as one (`kind: "other"`, `ppc_network_id: null`).
@@ -1715,7 +1715,8 @@ carries `share_arrived`, `previous_share_arrived`, `complete` and `threshold`.
   first (`trend`), and revenue recorded outside the account currency in the
   current or comparison period (`other_currencies` and `previous_other_currencies`).
   Both lists cover the clicks selected by the report filters. Revenue, return
-  on ad spend and order value are withheld for an affected period. Spend and
+  on ad spend and order value are withheld for a period whose list holds an
+  amount that is not 0. Spend and
   conversion comparisons remain available, and the report uses cost per
   conversion when current revenue cannot support a return goal.
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.
@@ -2056,10 +2057,29 @@ Every report answer also lists `other_currencies` (beside `data`; from
 recorded in a currency other than the account's, as
 `{"currency": "USD", "conversions": 3, "amount": 37.5}` rows (`currency` is
 `null` for conversions that recorded none). It is empty when all of the
-period's revenue is in the account's currency. When it is not, the report's
-money adds those amounts as recorded and nothing converts them. The list is
-the account's for the period (by click time), whatever else the report
-filters by. The other reports state the account's `currency` beside it. See
+period's revenue is in the account's currency. The other reports state the
+account's `currency` beside it.
+
+From 1.9.82 amounts in different currencies are never added together:
+
+- `total_income` is the revenue in the account's currency alone, in a row and
+  in a total. Each row states its `currency`.
+- A row whose clicks also earned in another currency has its own
+  `other_currencies`, in the same shape. A row without the key has none.
+- `total_net`, `epc` and `roi` are `null` where `other_currencies` holds an
+  amount that is not 0: nothing converts it, so the profit is not known.
+  Sorted by one of these, such rows come last.
+- Clicks, click-throughs, leads and cost are counted once, in the row itself.
+  `total_leads` includes the clicks whose sale was in another currency, so do
+  not add `conversions` to it.
+- Income from before the conversion ledger is under the currency its
+  conversion's row records, or, where no row was left, the one the account
+  counted in at the click (`null` while the account holds conversions that
+  recorded none).
+- The list covers the clicks the report's filters select. Before 1.9.82 it was
+  the account's for the period, and the totals added the amounts as recorded.
+
+See
 [Currencies](../features/conversion-currency.md).
 
 ### How the ratios are computed

@@ -56,6 +56,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="geoip_action" value="forget"' => 'removes the credentials; posts no values',
             'name="egress_action" value="forget"' => 'removes the saved proxy; posts no values',
         ],
+        '202-account/key-activity.php' => [
+            'name="api_key_ref"' => 'revokes the key it names',
+        ],
         '202-account/agent-limits.php' => [
             'id="agent-limits-kill"' => 'turns the kill switch on or off; rewrites no shown value',
             'id="agent-limits-repair-kill"' => 'turns the kill switch on while the stored limits do not read; rewrites no shown value',
@@ -113,6 +116,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         '202-account/connect-ai.php' => [
             'name="decision"' => 'answers a consent request; rewrites no setting',
         ],
+        '202-account/connect-app.php' => [
+            'name="decision"' => 'answers an app\'s sign-in; rewrites no setting',
+        ],
         '202-account/user-management.php' => [
             'name="delete_user_id"' => 'deletes the user it names',
         ],
@@ -127,6 +133,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         ],
         '202-config/functions-attribution-ui.php' => [
             'value="retry_failed"' => 'retries failed exports; rewrites nothing',
+        ],
+        '202-config/functions-backups-ui.php' => [
+            'name="backup_action" value="copied"' => 'names the key it answers for; rewrites no shown value',
+            'name="backup_action" value="now"' => 'asks for a backup; posts no values',
         ],
         '202-config/functions-click-filter-ui.php' => [
             'name="remove_click_filter_entry"' => 'removes the entry it names',
@@ -144,6 +154,11 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'Keep it where it is' => 'carries what the operator was shown (error pattern #36)',
             'Keep it as it is' => 'carries what the operator was shown (error pattern #36)',
         ],
+    ];
+
+    /** A versioned form posts to another page, whose guard answers for it. */
+    private const HANDLED_BY = [
+        '202-config/functions-backups-ui.php' => '202-account/administration.php',
     ];
 
     /**
@@ -377,8 +392,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         $guards = [];
         foreach (self::files() as $file) {
             $names = self::names($file);
+            $handler = self::HANDLED_BY[$file] ?? $file;
             foreach ($names['fields'] as $name) {
-                $fields[$file][$name] = true;
+                $fields[$handler][$name] = $file;
             }
             foreach ($names['guards'] as $name) {
                 $guards[$file][$name] = true;
@@ -388,15 +404,15 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         $names = array_sum(array_map('count', $fields));
         self::assertGreaterThanOrEqual(15, $names, 'Too few versioned form names found.');
         $problems = [];
-        foreach ($fields as $file => $names) {
-            foreach (array_keys($names) as $name) {
+        foreach ($fields as $handler => $names) {
+            foreach ($names as $name => $file) {
                 if (self::literal($name) === null && (self::DYNAMIC[$file]['field'] ?? null) !== $name) {
                     $problems[] = $file . ': field name ' . $name . ' is neither a literal nor listed in DYNAMIC';
                     continue;
                 }
                 $guard = self::literal($name) !== null ? $name : (self::DYNAMIC[$file]['guard'] ?? '');
-                if (!isset($guards[$file][$guard])) {
-                    $problems[] = $file . ': form ' . $name . ' has no guard';
+                if (!isset($guards[$handler][$guard])) {
+                    $problems[] = $file . ': form ' . $name . ' has no guard in ' . $handler;
                 }
             }
         }

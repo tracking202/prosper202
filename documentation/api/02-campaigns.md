@@ -226,8 +226,11 @@ campaign changed is a `409`, so stage it again. Since 1.9.82, advertised as `fea
 `GET /campaigns` answers, with `total_clicks`, `total_click_throughs`,
 `total_leads`, `total_income`, `total_cost`, `total_net`, `epc`, `avg_cpc`,
 `conv_rate`, `roi` and `cpa` for a window. The figures are the campaign
-breakdown's (`GET /reports/breakdown?breakdown=campaign`), and a campaign with
-no clicks in the window is listed with `0`s, where the breakdown leaves it out.
+breakdown's (`GET /reports/breakdown?breakdown=campaign`): each row states its
+`currency`, and one that also earned in another lists it in `other_currencies`
+and has no `total_net`, `epc` or `roi` (see [Reports](11-reports.md)). A
+campaign with no clicks in the window is listed with `0`s, where the breakdown
+leaves it out.
 A removed campaign is not listed.
 
 | Parameter | Meaning |

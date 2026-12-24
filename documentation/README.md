@@ -70,6 +70,7 @@
 - [Me: who is signed in](api/30-me.md)
 - [What needs attention: alerts, postback problems and losing campaigns in one list, with dismiss](api/34-attention.md)
 - [Privacy: export or delete one person's data](api/34-privacy.md)
+- [Signing an app in: from a server address to an API key, with one approval in the browser](api/35-app-sign-in.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
 - [Audit log: who changed what, with a check that it was not altered](api/35-audit.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
@@ -112,6 +113,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [The Prosper202 UI Standard](features/ui-standard.md)
 - [Extensions](features/extensions.md) — other publishers' services with a narrow API key, signed events and pages in fixed places; how to install one, and how to write one
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
+- [Database backups](features/backups.md) — daily encrypted backups to S3-compatible storage or a directory, the backup key and where to keep it, restoring, and the backup the 1-click upgrade makes first
 - [The redirect path](features/redirect-path.md) — what may run while a visitor waits for a redirect: no third-party code, no call to another server, no unbounded read; how extensions work without it
 - [Visitor identity](features/visitor-identity.md) — how clicks are linked to one person, with first-party signals only
 - [What to put in your privacy policy](features/privacy-policy.md) — every cookie and stored id, the IP address under each privacy setting, what each ad platform and Maxx receive, and sample wording

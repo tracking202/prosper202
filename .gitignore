@@ -91,6 +91,7 @@ PHPSTAN_AND_CODE_QUALITY_TOOLS.md
 /202-config/temp/unsaved-click-redirects.json*
 /202-config/temp/unlisted-proxy.json*
 /202-config/temp/trusted-proxies-logged-*
+/202-config/temp/backups/
 
 # The installer's (Prosper202\Install): the owner's invitation, the setup
 # wizard's code, the cron job's sighting and the claim page's lock.

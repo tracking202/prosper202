@@ -101,6 +101,17 @@ final class ReportDimension
         );
     }
 
+    /**
+     * The GROUP BY list of a statement that selects the id as $id. A level
+     * of conversions goes by that name: under ONLY_FULL_GROUP_BY, MariaDB
+     * does not match its CASE to the copy in the list. A column of a joined
+     * table goes before a selected name, so $id must be the name of none.
+     */
+    public function groupBy(string $id): string
+    {
+        return $this->splitsByConversion() ? $id : $this->groupSql;
+    }
+
     public function splitsByConversion(): bool
     {
         return isset(self::CONVERSIONS[$this->name]);

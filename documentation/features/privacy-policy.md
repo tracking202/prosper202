@@ -171,6 +171,11 @@ says "we keep our records for 90 days" is wrong about them:
 - **The links between visits**: a keyed hash of each browser's `p202vid` and
   `p202lpid` number and of each customer number your site signed, and which of
   them are one visitor. A refusal deletes those of the visitor's own clicks.
+- **[Backups](backups.md)**, if you made any: each is the database as it was
+  that day, with everyone deleted since. The last 7 of each kind are kept
+  unless you set another number, so a daily one lasts about a week, and one
+  made by hand or before an upgrade stays until seven newer ones exist.
+  Restoring one brings the deleted people back: delete them again.
 
 An answer to your consent banner goes with its click.
 

@@ -179,7 +179,7 @@ final class CampaignOverviewIntegrationTest extends TestCase
     {
         $list = (new CampaignsController(self::$db, self::ME))->list(['filter' => ['aff_campaign_id' => (string) self::$ids['beta']]])['data'];
         $row = self::overview(['filter' => ['aff_campaign_id' => (string) self::$ids['beta']]])['data'][0];
-        self::assertSame(self::METRICS, array_keys(array_diff_key($row, $list[0])));
+        self::assertSame([...self::METRICS, 'currency'], array_keys(array_diff_key($row, $list[0])));
         $shared = array_intersect_key($row, $list[0]);
         self::assertSame(array_intersect_key($list[0], $shared), $shared, 'the record and its etag are the list\'s');
         self::assertArrayHasKey('etag', $shared);

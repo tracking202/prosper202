@@ -146,8 +146,10 @@ can claim the install.
   `GET /api/v3/system/health` says only whether there is anything to look
   at). The count is a file in `202-config/temp/` inside the web container,
   so each container keeps its own and a redeploy starts it again.
-- **Backups** — nearly all state is MySQL (`db_data` volume). Use Coolify's
-  scheduled backup feature, or run `mysqldump` in the db container. Note the
+- **Backups** — nearly all state is MySQL (`db_data` volume). Set
+  `P202_BACKUP_KEY` and turn on Account › Settings › Backups with
+  S3-compatible storage ([Database backups](features/backups.md)), use
+  Coolify's scheduled backup feature, or run `mysqldump` in the db container. Note the
   single quotes: the password variable only exists *inside* the container, so
   it must be expanded by the container's shell, not your host shell:
 

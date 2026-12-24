@@ -51,6 +51,8 @@ final class TableRegistry
     public const string CLICK_FILTER_ENTRIES = '202_click_filter_entries';
     public const string IPQS_SCORES = '202_ipqs_scores';
     public const string IPQS_PROGRESS = '202_ipqs_progress';
+    public const string API_KEY_ACTIVITY = '202_api_key_activity';
+    public const string API_KEY_REVOCATIONS = '202_api_key_revocations';
     public const string ALERT_SETTINGS = '202_alert_settings';
     public const string PROPOSAL_NOTICES = '202_proposal_notices';
     public const string ALERT_STATE = '202_alert_state';
@@ -174,6 +176,8 @@ final class TableRegistry
     public const string LICENCE_REVOCATIONS = '202_licence_revocations';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
+    public const string BACKUP_SETTINGS = '202_backup_settings';
+    public const string BACKUP_RUNS = '202_backup_runs';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';

@@ -89,6 +89,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . self::ROUTED . '), no redirects, body capped; the override (P202_LICENCE_ORIGIN) is loopback only',
             self::GUARDED,
         ],
+        '202-config/Backup/S3Client.php' => [
+            1,
+            "the backup storage's endpoint, which an admin set: WebhookGuard::check() at every request,"
+            . " PostbackSender's"
+            . ' options (' . self::ROUTED . '), HTTPS only, no redirects',
+            self::GUARDED,
+        ],
         'api/v3/Support/RemoteApiClient.php' => [
             1,
             "a sync profile's url: WebhookGuard::checkSync() at every request, " . self::ROUTED . ', no redirects',
@@ -272,8 +279,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(8, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests,'
-            . ' PreflightProbe, GuardedCurlTransport, RemoteApiClient, CurlLicencePortal');
+        self::assertSame(9, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests,'
+            . ' PreflightProbe, GuardedCurlTransport, S3Client, RemoteApiClient, CurlLicencePortal');
     }
 
     private static function code(string $source): string

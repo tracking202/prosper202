@@ -250,7 +250,7 @@ var systemTrafficSourceOwnersCmd = &cobra.Command{
 
 var systemTrafficSourceOwnersShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "List the traffic sources other users' accounts name: who has each now, whose accounts name it, and what a repair would do",
+	Short: "List the traffic sources other users' accounts name: who has each, who names it, and what a repair would do",
 	Long: "One row per source: the user it is in now, each user whose traffic source accounts name it (with\n" +
 		"their accounts, clicks and conversions), repair_to (the user `repair` moves it to without\n" +
 		"--to-user-id; blank when ambiguous) and why it is ambiguous: owner_has_accounts (its own user has\n" +

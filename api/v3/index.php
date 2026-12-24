@@ -32,12 +32,14 @@ use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\AgentGuardGate;
+use Api\V3\Support\KeyUse;
 use Api\V3\Support\PathId;
 use Api\V3\Support\RequestLog;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StagedChangePeople;
 use Api\V3\Support\StagedChangeRecord;
+use Prosper202\User\ApiKeyActivity;
 
 // ─── Security headers ────────────────────────────────────────────────
 header('X-Content-Type-Options: nosniff');
@@ -290,7 +292,7 @@ try {
         Bootstrap::jsonResponse(['data' => ['connect' => 1]]);
         exit;
     }
-    if ($path === '/connect/token' || $path === '/connect/revoke' || $path === '/connect/licence-proof') {
+    if (in_array($path, ['/connect/token', '/connect/app/token', '/connect/revoke', '/connect/licence-proof'], true)) {
         $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
         if ($withheld !== null) {
             Bootstrap::errorResponse(
@@ -317,6 +319,34 @@ try {
             $connectStore,
             $presentedCode,
             fn (): array => (new \Api\V3\Controllers\ConnectController($db, $connectStore))->token($payload)
+        );
+        if (($connectBody['rate_limited'] ?? false) === true) {
+            header('Retry-After: ' . (int) $connectBody['retry_after_seconds']);
+            Bootstrap::errorResponse('Rate limit exceeded', 429, ['retry_after_seconds' => $connectBody['retry_after_seconds']]);
+            exit;
+        }
+        Bootstrap::jsonResponse($connectBody, $connectStatus);
+        exit;
+    }
+    // An app a person signs in from their own computer (AppSignIn,
+    // 202-account/connect-app.php): GET /connect/app tells it the install
+    // offers that and where the approval page is, and POST /connect/app/token
+    // exchanges the approval for the device's key, under a failure budget of
+    // its own, so junk sent here never counts against the MCP server's.
+    // The app signs out with POST /connect/revoke, below.
+    if ($path === '/connect/app' && $method === 'GET') {
+        Bootstrap::jsonResponse(['data' => ['app_sign_in' => 1, 'approval_path' => \Api\V3\Support\AppSignIn::APPROVAL_PATH]]);
+        exit;
+    }
+    if ($path === '/connect/app/token' && $method === 'POST') {
+        $connectStore = ServerStateStore::forInstall($db);
+        [$connectStatus, $connectBody] = \Api\V3\Support\AiConnect::tokenWithFailureBudget(
+            $connectStore,
+            is_array($payload) ? ($payload['code'] ?? null) : null,
+            fn (): array => (new \Api\V3\Controllers\ConnectController($db, $connectStore))->appToken($payload),
+            null,
+            \Api\V3\Support\AppSignIn::FAILURE_BUCKET,
+            \Api\V3\Support\AppSignIn::codeHash(...)
         );
         if (($connectBody['rate_limited'] ?? false) === true) {
             header('Retry-After: ' . (int) $connectBody['retry_after_seconds']);
@@ -1816,6 +1846,19 @@ try {
             $split = \Api\V3\Controllers\SplitTestsController::class;
             return $campaignFigures($split::asSeenBy($crud($split)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
         });
+        // Send everyone to the version that won (SplitTestWinnerController):
+        // a write of the setup, decided on report data, so it asks for both.
+        $router->group('', function (Router $r) use ($crud, $auth, $db, $payload, $queryParams) {
+            $winner = \Api\V3\Controllers\SplitTestWinnerController::class;
+            $r->post('/landing-pages/{id}/split-test/winner', function ($ctx) use ($crud, $winner, $auth, $db, $payload, $queryParams) {
+                $auth->requireScope('reports:read');
+                return $crud($winner)->landingPage(PathId::of($ctx), $payload, writeDryRunRequested($queryParams), $auth->hasPermission($db, 'access_to_campaign_data'));
+            });
+            $r->post('/rotators/{id}/rules/{ruleId}/split-test/winner', function ($ctx) use ($crud, $winner, $auth, $db, $payload, $queryParams) {
+                $auth->requireScope('reports:read');
+                return $crud($winner)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $payload, writeDryRunRequested($queryParams), $auth->hasPermission($db, 'access_to_campaign_data'));
+            });
+        }, [$setupSection]);
         // The same test read as a price test (PriceTestsController): which
         // price earns the most per visitor once refunds and the cost of a
         // sale are taken off, how sure that is, and by segment.
@@ -2225,7 +2268,7 @@ try {
             $r->delete('/{id}/api-keys/{keyId}', function ($ctx) use ($auth, $make, $db, $liveUser) {
                 $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
                 $liveUser(PathId::of($ctx));
-                $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['keyId']);
+                $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['keyId'], $auth->userId());
                 return null;
             });
             // The key to replace is in the body: it works for a day more,
@@ -2472,7 +2515,7 @@ try {
                 'extensions'    => '/extensions[/validate|/self|/{id}[/activate|/deactivate|/upgrade|/rollback|/rotate-credentials|/health-check|/settings]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|offer-tests|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
-                'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
+                'split_tests'   => '/landing-pages/{id}/{split-test[/winner]|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test[/winner]|test-plan}',
                 'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
@@ -2708,6 +2751,8 @@ try {
     $writePreviewRouter->post('/system/retention/delete-before', $writePreview);
     $writePreviewRouter->post('/destinations/{id}/google-ads/geo-bids', $writePreview);
     $writePreviewRouter->put('/rotators/{id}/rules', $writePreview);
+    $writePreviewRouter->post('/rotators/{id}/rules/{ruleId}/split-test/winner', $writePreview);
+    $writePreviewRouter->post('/landing-pages/{id}/split-test/winner', $writePreview);
     $writePreviewRouter->group('/ad-connections/{id}', function (Router $r) use ($writePreview) {
         $r->post('/campaigns/{objectId}/pause', $writePreview);
         $r->post('/campaigns/{objectId}/activate', $writePreview);
@@ -2779,7 +2824,9 @@ try {
         $r->put('/{id}/rules', $stageable);
         $r->put('/{id}/rules/{ruleId}', $stageable);
         $r->delete('/{id}/rules/{ruleId}', $stageable);
+        $r->post('/{id}/rules/{ruleId}/split-test/winner', $stageable);
     });
+    $stageableRouter->post('/landing-pages/{id}/split-test/winner', $stageable);
     $stageableRouter->group('/attribution/models', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
         $r->put('/{id}', $stageable);
@@ -2913,6 +2960,8 @@ try {
         $r->post('/check', fn() => $make()->check($payload));
     });
 
+    // What Account › Key activity shows of this key; told below what the request is.
+    $keyUse = KeyUse::of($db, $userId, $signedInBySession ? '' : Auth::bearerKey($headers));
     // The record a proposal is about, read in the PROPOSER's account by the
     // routes this API serves, whose own checks run against the reader. Only
     // a GET, a delete's preview, a route that previews or a plan is ever run here.
@@ -2942,19 +2991,19 @@ try {
         }
     );
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $auth, $db) {
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $stagedRecord, $buildRouters, $queryParams, $payload, $agentGuard, $auth, $db, $keyUse) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}/review', fn($ctx) => $stagedChanges()->review((string)$ctx['id'], $stagedRecord, new StagedChangePeople($db)));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $auth, $db) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $auth, $db, $keyUse) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $auth) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $auth, $keyUse) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2969,8 +3018,15 @@ try {
                         $auth->requireScope($area . ':write');
                     }
                     $guardLogs = checkAgentLimits($agentGuard, $proposerId, $m, $p, $body, AgentGuardGate::APPLY, true);
+                    $keyUse->movedTo(scopeAreaForPath($p));
                     try {
-                        return ($target['handler'])($target['pathParams']);
+                        $answer = ($target['handler'])($target['pathParams']);
+                        if (KeyUse::isReplay($answer)) {
+                            // Only the proposal was settled.
+                            $keyUse->movedTo('staged-changes');
+                        }
+
+                        return $answer;
                     } catch (\Throwable $e) {
                         foreach ($guardLogs as $guardLog) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
@@ -3027,6 +3083,8 @@ try {
     }
 
     $scopeArea = scopeAreaForPath($path);
+    $usedArea = $scopeArea;
+    $scopeAction = 'read';
     if ($scopeArea === null && !Auth::isScopeExemptPath($path)) {
         // Default-deny. The route matched, so it exists; it just has no
         // scope area. Letting it through would hand every key unchecked
@@ -3160,6 +3218,12 @@ try {
         }
     }
 
+    $keyUse->is($usedArea, match (true) {
+        $stagedWrite => ApiKeyActivity::PROPOSE,
+        $dryRun, $scopeAction === 'read' => ApiKeyActivity::READ,
+        default => ApiKeyActivity::WRITE,
+    });
+
     if ($stagedWrite) {
         // Record the proposal instead of executing. Fail-closed: a write
         // outside the stageable allowlist rejects the parameter — it must
@@ -3258,11 +3322,22 @@ try {
                 $answeredPayload = $sentPayload;
             }
         }
+        if ($method === 'POST' && preg_match('#^/(?:landing-pages/([^/]+)|rotators/([^/]+)/rules/([^/]+))/split-test/winner$#', $path) === 1) {
+            // Who approves it sees which version gets everyone, and each weight before and after. It is read as
+            // the write reads it, so what the write would refuse now is refused here, and no proposal is recorded.
+            $auth->requireScope('reports:read');
+            $winner = new \Api\V3\Controllers\SplitTestWinnerController($db, $userId);
+            $figures = $auth->hasPermission($db, 'access_to_campaign_data');
+            $ids = $match['pathParams'];
+            $stagePreview = (isset($ids['ruleId'])
+                ? $winner->rotatorRule(PathId::of($ids), PathId::of($ids, 'ruleId'), $payload, true, $figures)
+                : $winner->landingPage(PathId::of($ids), $payload, true, $figures))['data'];
+        }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
             checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::STAGED, true);
         }
-        $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
+        $response = ['_status' => 202] + $keyUse->run(static fn (): array => $stagedChanges()->stage($method, $path, $payload, $stagePreview));
         if ($answeredPayload !== null) {
             // The version added is a read of the campaign, which this key may not make.
             $response['data']['payload'] = $answeredPayload;
@@ -3291,7 +3366,7 @@ try {
                     'dry_run' => 'This DELETE has no preview; remove dry_run to perform the delete.',
                 ]);
             }
-            $response = ($preview['handler'])($preview['pathParams']);
+            $response = $keyUse->run(static fn (): mixed => ($preview['handler'])($preview['pathParams']));
         } elseif ($dryRun && $writePreviewRouter->match($method, $path) === null) {
             // A write whose handler has no preview: refused, never run.
             throw new ValidationException('dry_run is not supported for this endpoint', [
@@ -3306,7 +3381,7 @@ try {
             }
             try {
                 // A previewing write's handler reads dry_run itself.
-                $response = ($match['handler'])($match['pathParams']);
+                $response = $keyUse->run(static fn (): mixed => ($match['handler'])($match['pathParams']));
             } catch (\Throwable $e) {
                 foreach ($guardLogs as $guardLog) {
                     $agentGuard->notRun($userId, $guardLog, $e);

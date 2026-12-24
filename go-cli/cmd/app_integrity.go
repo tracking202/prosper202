@@ -134,7 +134,7 @@ var appIntegrityCredentialSetCmd = &cobra.Command{
 
 var appIntegrityCredentialClearCmd = &cobra.Command{
 	Use:   "clear <registration-id>",
-	Short: "Delete the service account (refused while the mode is observe or require, or installs still wait for a verdict)",
+	Short: "Delete the service account (refused while the mode is observe or require, or a verdict is pending)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := registrationArg(args[0]); err != nil {

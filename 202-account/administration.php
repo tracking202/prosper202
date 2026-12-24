@@ -9,6 +9,7 @@ require_once __DIR__ . '/../202-config/functions-account-ui.php';
 require_once __DIR__ . '/../202-config/functions-host-survey-ui.php';
 require_once __DIR__ . '/../202-config/functions-traffic-source-owners-ui.php';
 require_once __DIR__ . '/../202-config/functions-restore-notice-ui.php';
+require_once __DIR__ . '/../202-config/functions-backups-ui.php';
 
 AUTH::require_user();
 
@@ -95,6 +96,9 @@ $adminShown = static function (string $form) use ($db, $adminShownRows, $egressS
         $refresh = new \Prosper202\GeoIp\RefreshStore(new \Prosper202\Database\Connection($db));
 
         return ['credentials' => $refresh->read()->credentialsFingerprint()];
+    }
+    if ($form === 'backups') {
+        return p202_backups_shown(new \Prosper202\Backup\BackupStore(new \Prosper202\Database\Connection($db)));
     }
     [$column, $userId] = $adminShownRows[$form];
     $conn = new \Prosper202\Database\Connection($db);
@@ -372,6 +376,20 @@ if (isset($_POST['geoip_action'])) {
             . ' says why, and the panel below shows the database installed.');
         p202_account_redirect('202-account/administration.php#geoip');
     }
+}
+
+// The database backups (functions-backups-ui.php).
+$backupErrors = [];
+if (isset($_POST['backup_action'])) {
+    $backupErrors = p202_backups_posted(
+        $db,
+        (int) ($_SESSION['user_id'] ?? 0),
+        $_POST,
+        static function () use ($adminRequireShown): void {
+            $adminRequireShown('backups', 'backups');
+        }
+    );
+    $fieldErrors += $backupErrors;
 }
 
 // The egress proxy (Prosper202\Http\EgressProxy): saved here for the
@@ -969,6 +987,7 @@ if ($tsOwners['error'] !== null) {
 }
 echo p202_postback_queue_notice($db, (int) ($_SESSION['user_own_id'] ?? $_SESSION['user_id'] ?? 0), get_absolute_url());
 echo p202_restore_notice(p202_restore_notices($db), $self, (string) ($_SESSION['token'] ?? ''));
+echo p202_backups_notice($db);
 echo p202_reclick_backfill_notice($db);
 echo p202_placeholder_secret_notice($db);
 $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClicks);
@@ -1315,6 +1334,10 @@ if ($proxyWarning !== null) {
                 <?php } ?>
             </div>
         </section>
+    </div>
+
+    <div class="col-12">
+        <?php p202_backups_panel($db, $backupErrors, $_POST, $self); ?>
     </div>
 
     <div class="col-12">

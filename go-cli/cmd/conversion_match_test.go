@@ -37,6 +37,19 @@ func TestConversionMatchMethodsSendsTheFiltersAndShowsEveryMethodsTotals(t *test
 	}
 }
 
+// Sixty sales paid in dollars on a euro account are income 0 in euros: the table says where the money is.
+func TestConversionMatchMethodsSaysTheMoneyItsIncomeLeavesOut(t *testing.T) {
+	const usd = `"other_currencies":[{"currency":"USD","conversions":60,"amount":1800}]`
+	goalServer(t, 200, `{"data":[{"campaign_id":3,"campaign_name":"Offer","match_method":"click_id","conversions":60,"counted":60,"income":0,`+usd+`}],`+
+		`"totals":[{"match_method":"click_id","conversions":60,"counted":60,"income":0,`+usd+`},{"match_method":"cookie","conversions":0,"counted":0,"income":0}],`+
+		`"currency":"EUR",`+usd+`}`)
+	for _, format := range [][]string{nil, {"--csv"}} {
+		out, stderr := runMixed(t, append(format, "conversion", "match-methods")...)
+		says(t, "the note", stderr, "not all revenue in this period is in EUR", "USD 1800 (60 conversions)")
+		says(t, "the rows", out, "USD", "1800")
+	}
+}
+
 func TestConversionMatchMethodsJSONIsTheAPIsAnswer(t *testing.T) {
 	goalServer(t, 200, matchMethodsJSON)
 	out, _, err := executeCommand("--json", "conversion", "match-methods")

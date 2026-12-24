@@ -18,12 +18,14 @@ use Tests\Support\SourceScan;
 final class AuditCoversEveryTableTest extends TestCase
 {
     /** How many tables AuditTables leaves out, the log's own three included. Lower it when one is added to the log. */
-    private const NOT_AUDITED = 163;
+    private const NOT_AUDITED = 166;
 
     /** Files that open a connection of their own, and why the log need not see it. */
     private const OPENS_A_CONNECTION = [
         '202-config-sample.php' => 'the read replica; the primary is of the class the bootstrap names',
         '202-config/Audit/AuditTrail.php' => 'the audited connections',
+        '202-config/Backup/BackupCli.php' => 'the empty database a backup is put into',
+        '202-config/Backup/BackupRunner.php' => 'reads the database, and writes the record of the backup',
         '202-config/Install/DatabaseLogin.php' => 'the installer, before there is an account, and the server\'s administrator',
         '202-config/Setup/PreflightProbe.php' => 'asks the server its version and whether it partitions; writes nothing',
         '202-config/connect2.php' => 'the click path and the public endpoints',

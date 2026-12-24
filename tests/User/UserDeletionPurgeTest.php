@@ -254,6 +254,8 @@ final class UserDeletionPurgeTest extends TestCase
         '202_users_pref' => 'kept with the soft-deleted user row',
         '202_user_role' => 'kept with the soft-deleted user row',
         '202_mysql_errors' => 'the operator\'s database error log, not the user\'s data',
+        '202_backup_settings' => 'the install\'s own (user_id 0, which no user has), not any user\'s',
+        '202_backup_runs' => 'the install\'s own (user_id 0, which no user has), not any user\'s',
         'user_data_feedback' => 'the vendor feedback cache, not tracking data',
         '202_messaging_sync' => 'the vendor messaging cache, not tracking data',
         '202_messaging_events' => 'the vendor messaging cache, not tracking data',

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report;
 
+use Prosper202\DataEngine\HtmlReportFormatter;
+
 /**
  * The rows of the Analyze downloads (DisplayData::downloadReport() and
  * downloadVariables()): a first cell naming the row, its twelve figures and
@@ -33,16 +35,36 @@ final class AnalyzeDownload
     }
 
     /**
-     * @param array<array-key, string|int|float|bool|null|array<mixed>> $figures the row's values by METRICS key
+     * A report row's lines: its figures, in the account's currency, and
+     * under them one line for each other currency it earned in, with that
+     * income alone, in the currency its Currency cell names.
+     *
+     * @param array<array-key, string|int|float|bool|null|array<mixed>> $figures the row's values by METRICS key, and
+     *   HtmlReportFormatter's `other_currencies`
      * @param list<string> $money the account's currency and the period's other currencies
      */
     public static function row(string $first, array $figures, array $money): string
     {
         $cells = [$first];
         foreach (self::METRICS as $key) {
-            $cells[] = $figures[$key] ?? null;
+            $value = $figures[$key] ?? null;
+            $cells[] = $value === HtmlReportFormatter::NOT_KNOWN ? null : $value;
+        }
+        $lines = TsvCell::row([...$cells, ...$money]);
+        foreach ((array) ($figures['other_currencies'] ?? []) as $other) {
+            $cells = [$first, ...array_fill(0, count(self::METRICS), null)];
+            $cells[1 + (int) array_search('income', self::METRICS, true)] = self::amount($other);
+            $lines .= TsvCell::row([...$cells, $other['currency'] ?? 'not recorded', $money[1] ?? '']);
         }
 
-        return TsvCell::row([...$cells, ...$money]);
+        return $lines;
+    }
+
+    /** @param array{currency: ?string, conversions: int, amount: string} $other */
+    public static function amount(array $other): string
+    {
+        return $other['currency'] === null
+            ? number_format((float) $other['amount'], 2)
+            : (string) \dollar_format($other['amount'], $other['currency']);
     }
 }

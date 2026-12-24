@@ -245,6 +245,20 @@ function wpUpdateLp($db, $user): array {
             return ['error' => '1'];
         }
 
+        $save = static function (string $sql) use ($db, $user, $pageRows): void {
+            \Prosper202\Rotator\RuleSplitTime::withAddressWrite(
+                new \Prosper202\Database\Connection($db),
+                (int) $user,
+                \Prosper202\Rotator\RuleSplitTime::PAGE,
+                array_map(intval(...), array_column($pageRows, 'landing_page_id')),
+                static function () use ($db, $sql): void {
+                    if ($db->query($sql) === false) {
+                        throw new \Prosper202\Database\Exceptions\QueryException($db->error, $db->errno);
+                    }
+                }
+            );
+        };
+
         if ($_GET['page_type'] == 'alp') {
             $sql = "UPDATE `202_landing_pages` 
 					SET 
@@ -255,8 +269,10 @@ function wpUpdateLp($db, $user): array {
 					user_id = '".$mysql['user_id']."'
 					WHERE landing_page_id_public = " . $landingPageIdPublic . " AND user_id = '".$mysql['user_id']."'";
             // The plugin reads '0' as saved, so a failed UPDATE is the database error.
-            if ($db->query($sql) === false) {
-                return legacy_api_database_error($db);
+            try {
+                $save($sql);
+            } catch (\RuntimeException $e) {
+                return legacy_api_database_error($db, $e);
             }
             // Landing Page Optimizer (segments-v2 G10): WP-plugin LP renames
             // change the synced snapshot — flag dirty for the hourly push.
@@ -307,8 +323,10 @@ function wpUpdateLp($db, $user): array {
 					landing_page_type = '0',
 					user_id = '".$mysql['user_id']."'
 					WHERE landing_page_id_public = " . $landingPageIdPublic . " AND user_id = '".$mysql['user_id']."'";
-                if ($db->query($sql) === false) {
-                    return legacy_api_database_error($db);
+                try {
+                    $save($sql);
+                } catch (\RuntimeException $e) {
+                    return legacy_api_database_error($db, $e);
                 }
                 // Landing Page Optimizer (segments-v2 G10): WP-plugin LP
                 // renames/recampaigns change the synced snapshot — flag

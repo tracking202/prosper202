@@ -123,7 +123,7 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             1,
             'The 202_ips_v6 collation for the install: a failure is logged and the install goes on.',
         ],
-        '202-config/class-dataengine.php::prepareAccountOverview' => [
+        '202-config/class-dataengine.php::dropOverviewTable' => [
             1,
             'A failed cleanup of an optional temporary table is logged; closing its connection also removes it.',
         ],

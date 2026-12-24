@@ -692,6 +692,27 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertStringContainsString('aff_campaign_name', $stored['last_error']);
     }
 
+    /** A refusal that says what the applier's role may read is kept in the words the proposer's may. */
+    public function testWhatIsKeptOfARefusalIsItsTextForTheRecord(): void
+    {
+        $auth = $this->authFor(5);
+        foreach ([
+            StagedChangesController::STATUS_STAGED => new ConflictException('a.example earned 40.00 more'),
+            StagedChangesController::STATUS_APPLY_INTERRUPTED => new WriteCommittedException('rule', new \RuntimeException('a.example earned 40.00 more')),
+        ] as $status => $refusal) {
+            $id = $this->controller($auth)->stage('POST', '/campaigns', ['a' => 1], null)['data']['change_id'];
+            $refusal->recordedAs('another version earned more');
+            try {
+                $this->controller($auth)->apply($id, static fn () => throw $refusal);
+                $this->fail('the refusal must propagate');
+            } catch (ConflictException | WriteCommittedException $e) {
+                $this->assertSame($refusal, $e);
+            }
+            $stored = $this->store->getStagedChangeForUser(5, $id);
+            $this->assertSame([$status, 'another version earned more'], [$stored['status'], $stored['last_error']]);
+        }
+    }
+
     /**
      * An approval queue an approver can only ever approve is not an approval
      * queue. The granular approver key the apply path exists to support must

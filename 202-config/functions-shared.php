@@ -473,8 +473,8 @@ function foreach_memcache_mysql_fetch_assoc(mixed ...$args): array
 /**
  * How long a cached read keeps its answer when its caller names no time, as
  * each bootstrap's own copy kept it: on the click path 3 minutes for a row
- * and 1 for a list (a redirector's rules and criteria, so an edit in Setup
- * reaches its clicks within the minute), on the pages 5 for both.
+ * and 1 for a list (a redirector's rules, so one switched on in Setup
+ * is tried within the minute), on the pages 5 for both.
  */
 function p202CachedReadMinutes(bool $list): int
 {

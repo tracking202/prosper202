@@ -431,6 +431,36 @@ module.exports = {
     },
 
     {
+      name: 'Redirector: a split test is read after the page has drawn, and a failed read says so',
+      async run(ctx) {
+        const { app, ui, expect, state } = ctx;
+        const panel = '[data-p202-split-results]';
+        const url = '**/tracking202/ajax/split_test.php*';
+        const read = () => ui.until(async () => (await ui.attr(panel, 'aria-busy')) === 'false', { describe: 'the split test to be read' });
+        let answer = (route) => route.abort();
+        await ui.page.route(url, (route) => answer(route));
+        try {
+          await app.goto(SETUP + 'rotator.php?rotator_id=' + state.rotator);
+          await read();
+          expect.match(await ui.text(panel), /the server did not answer/, 'no answer is said in the panel');
+          expect.ok(await ui.visible('#post_rules'), 'and the rules can be edited all the same');
+
+          answer = (route) => route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+          await ui.click(panel + ' button');
+          await ui.until(async () => /HTTP 502/.test(await ui.text(panel)), { describe: 'the status to be named' });
+          expect.notOk(/Bad gateway/.test(await ui.text(panel)), 'a page that is no answer is not shown');
+
+          answer = (route) => route.continue();
+          await ui.click(panel + ' button');
+          await ui.until(() => ui.exists(panel + ' table'), { describe: 'the results' });
+          expect.match(await ui.text(panel), /us\.example/, 'Try again reads the results');
+        } finally {
+          await ui.page.unroute(url);
+        }
+      },
+    },
+
+    {
       name: 'Redirector: country values are suggested from the upstream list',
       async run(ctx) {
         const { app, ui, expect, state } = ctx;

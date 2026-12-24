@@ -130,11 +130,13 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Consent/ConsentProof.php::script' => [1, self::OWN],
         'calls a value 202-config/Consent/Signals/SignalPolicy.php::apply' => [1, self::OWN],
         'calls a value 202-config/Conversion/Ledger/MysqlConversionLedger.php::clickTransaction' => [1, self::OWN],
+        'calls a value 202-config/Database/Connection.php::atOneMoment' => [3, self::OWN],
         'calls a value 202-config/Database/Connection.php::bind' => [1, 'mysqli_stmt::bind_param(), with the'
             . ' values by reference.'],
         'calls a value 202-config/Database/Connection.php::number' => [1, self::OWN],
+        'calls a value 202-config/Database/Connection.php::runBeforeCommit' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::text' => [1, self::OWN],
-        'calls a value 202-config/Database/Connection.php::transaction' => [1, self::OWN],
+        'calls a value 202-config/Database/Connection.php::begun' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::withSavepoint' => [1, self::OWN],
         'calls a value 202-config/Database/ConnectionFactory.php::adoptPrimary' => [1, 'The DB class of the'
             . ' operator\'s 202-config.php.'],
@@ -147,6 +149,8 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Identity/VisitorWithdrawal.php::again' => [1, self::OWN],
         'calls a value 202-config/Referral/LinkTokens.php::fill' => [1, self::OWN],
         'calls a value 202-config/Referral/LinkTokens.php::forNewClick' => [1, self::OWN],
+        'calls a value 202-config/Integrations/Registry.php::read' => [1, 'The manifests in this tree\'s own folder.'
+            . ' Reached by name only: the label() on the path is EgressProxy\'s.'],
         'calls a value 202-config/Repository/Cache/CachedIds.php::remember' => [1, self::OWN],
         'calls a value 202-config/Repository/Cache/MemcacheIdCache.php::get' => [1, self::OWN],
         'calls a value 202-config/Repository/Cache/MemcacheIdCache.php::set' => [1, self::OWN],
@@ -188,6 +192,12 @@ final class RedirectPathTest extends TestCase
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateKeyword' => [1, self::BY_NAME],
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateVariable' => [1, self::BY_NAME],
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateVariableSet' => [1, self::BY_NAME],
+        'unbounded 202-config/Conversion/Ledger/LedgerReportSql.php::countedPredicate' => [1, 'By the primary key: the one'
+            . ' row a ledger row reverses.'],
+        'unbounded 202-config/Conversion/Ledger/RowCurrency.php::inForceDuring' => [1, 'By an index, the times the'
+            . ' account\'s currency was changed since the window began.'],
+        'unbounded 202-config/Conversion/Ledger/RowCurrency.php::recorded' => [1, 'By the index it groups by, one'
+            . ' entry of it for each currency the account has recorded.'],
         'unbounded 202-config/Click/EdgeClickIdRefused.php::__construct' => [1, 'A sentence, not a statement.'],
 
         'unread 202-config/connect2.php::include' => [2, 'The operator\'s 202-config.php, and Composer\'s autoloader.'],

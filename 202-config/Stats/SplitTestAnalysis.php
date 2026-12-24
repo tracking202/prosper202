@@ -90,6 +90,10 @@ final class SplitTestAnalysis
         'lift', 'lift_low', 'lift_high', 'lift_median', 'sequential_lift_low', 'sequential_lift_high',
     ];
 
+    /** Said by the verdict of a redirector rule with no split_set_at, whose clicks no reader has named a day for. */
+    public const SPLIT_TIME_UNKNOWN = 'Prosper202 has no record of when this rule\'s weights or destinations last changed, so'
+        . ' these results may mix visitors that were split another way.';
+
     /** Verdict kinds, in the order they are decided. */
     public const VERDICTS = ['srm', 'winner', 'control', 'flat', 'beats_control', 'running'];
 
@@ -202,12 +206,14 @@ final class SplitTestAnalysis
 
     /**
      * @param list<Version> $versions the control first
-     * @param array{confidence?: float, mde?: float, draws?: int, weights?: list<int|float>|null, weights_known?: bool, days?: float|null, visitors_per_day?: float|null, adaptive?: bool, visitors_per_day_each?: list<int|float>|null} $options
+     * @param array{confidence?: float, mde?: float, draws?: int, weights?: list<int|float>|null, weights_known?: bool, split_time_unknown?: bool, days?: float|null, visitors_per_day?: float|null, adaptive?: bool, visitors_per_day_each?: list<int|float>|null} $options
      *   confidence: how sure a verdict must be (0.95); mde: the smallest
      *   relative lift worth finding (0.10 is 10%); weights: the split the
      *   test means to send, one per version (equal when absent);
      *   weights_known: whether the counts are only of clicks made under
-     *   those weights (false: they may have changed in the window); days: how
+     *   those weights (false: they may have changed in the window);
+     *   split_time_unknown: nobody has said when the split was last set, so
+     *   the verdict's sentence says it is not certain (undated()); days: how
      *   long the numbers took; visitors_per_day: the test's traffic now,
      *   when it is known better than the average over days. Adaptive tests
      *   use Maxx's analysis and the measured visitors per day for each variant.
@@ -521,6 +527,9 @@ final class SplitTestAnalysis
         $revenue = self::revenuePerVisitor($V, $draws, $conf, $shortRun || $short);
         if ($revenue !== null) {
             $out['revenue_per_visitor'] = $revenue;
+        }
+        if (($options['split_time_unknown'] ?? false) === true) {
+            $out['warnings'][] = 'split_time_unknown';
         }
         $out['verdict']['summary'] = self::summary($out);
 
@@ -978,6 +987,7 @@ final class SplitTestAnalysis
                 : 'Too early to call: the test needs more visitors before it can say which version converts best.'
                     . ($shortRun ? ' It also calls nothing before it has run a week.' : ''),
         ];
+        $a['verdict']['summary'] = self::undated($a['verdict']['summary'], false, $a['warnings']);
 
         return $a;
     }
@@ -1098,6 +1108,32 @@ final class SplitTestAnalysis
      * @param array<string, mixed> $a
      */
     private static function summary(array $a): string
+    {
+        $called = in_array($a['verdict']['kind'], ['winner', 'control', 'flat', 'beats_control'], true);
+
+        return self::undated(self::sentence($a), $called, $a['warnings']);
+    }
+
+    /**
+     * A verdict's sentence as a test whose split has no time recorded says
+     * it (`split_time_unknown` in $warnings): its visitors may have been
+     * split several ways, and a call ($called) holds only if they were not.
+     *
+     * @param list<string> $warnings
+     */
+    public static function undated(string $sentence, bool $called, array $warnings): string
+    {
+        if (!in_array('split_time_unknown', $warnings, true)) {
+            return $sentence;
+        }
+
+        return $called
+            ? 'Not certain: ' . self::SPLIT_TIME_UNKNOWN . ' If they do not, ' . preg_replace('/\ANo version is /', 'no version is ', $sentence)
+            : $sentence . ' ' . self::SPLIT_TIME_UNKNOWN;
+    }
+
+    /** @param array<string, mixed> $a */
+    private static function sentence(array $a): string
     {
         $pct = static function (float $x): string {
             $p = $x * 100;

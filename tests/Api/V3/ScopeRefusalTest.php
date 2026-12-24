@@ -326,9 +326,29 @@ final class ScopeRefusalTest extends TestCase
         sort($labelled);
         // And ApiKeyStore::replace(), which calls self::insert() (below).
         self::assertSame(
-            ['202-account/account.php', '202-config/Extension/ExtensionLifecycle.php', 'api/v3/Controllers/UsersController.php', 'api/v3/Support/AiConnect.php'],
+            [
+                '202-account/account.php',
+                '202-config/Extension/ExtensionLifecycle.php',
+                'api/v3/Controllers/UsersController.php',
+                'api/v3/Support/AiConnect.php',
+                'api/v3/Support/AppSignIn.php',
+            ],
             $labelled
         );
+
+        // An app's sign-in is labelled with the name its link gives, which
+        // readRequest() refuses when the label would read as a connection's.
+        $link = static fn (string $app): array => [
+            'redirect_uri' => 'http://127.0.0.1:49152/callback', 'state' => str_repeat('s', 22),
+            'code_challenge' => str_repeat('c', 43), 'code_challenge_method' => 'S256',
+            'client_name' => $app, 'device_name' => 'Mac', 'install' => 'https://track.example/',
+        ];
+        self::assertIsArray(\Api\V3\Support\AppSignIn::readRequest($link('Desktop')));
+        foreach (['AI:', 'AI: Claude', ' ai:claude', 'Ai: x'] as $app) {
+            $refused = \Api\V3\Support\AppSignIn::readRequest($link($app));
+            self::assertIsString($refused, $app);
+            self::assertStringContainsString('cannot start with "AI:"', $refused);
+        }
 
         $root = dirname(__DIR__, 3);
         $page = (string) file_get_contents($root . '/202-account/account.php');

@@ -377,7 +377,8 @@ of executing it, returning `202`:
 }
 ```
 
-Staged DELETEs embed their dry-run preview when one is available. Staging
+Staged DELETEs embed their dry-run preview when one is available, and so does
+sending everyone to a split test's winner. Staging
 runs the route's role checks first, exactly as the write and a dry run do:
 a key whose role the route refuses (an attribution route without
 `view_attribution_reports`, for instance) gets that route's `403` and
@@ -425,7 +426,8 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   physically incapable of the write it proposes.
 - **One apply.** The staged→applied transition is atomic; a concurrent
   second apply gets `409`. An apply that fails *before* its write returns the
-  change to `staged` with `last_error` recorded, so it can be corrected or
+  change to `staged` with `last_error` recorded (as a role without campaign
+  data reads it, whoever applied it), so it can be corrected or
   discarded; one that fails *after* its write landed does not, because
   applying it again would perform the write twice — it is closed as
   `apply_interrupted` like the case below. An apply whose process dies
@@ -818,9 +820,15 @@ checked: put it where only the server's user can write.
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
 | Attention | What needs attention on your account (alerts, postback problems, losing campaigns), dismissed and restored by item | [Attention](34-attention.md) |
+| App sign-in | An app on a person's computer gets its own API key with one approval in the browser | [Signing an app in](35-app-sign-in.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
 
 ## Discovery Endpoints (No Auth Required)
+
+### GET /connect/app
+
+Answers `{"data": {"app_sign_in": 1, "approval_path": "202-account/connect-app.php"}}`
+on an install that signs apps in ([Signing an app in](35-app-sign-in.md)).
 
 ### GET /versions
 

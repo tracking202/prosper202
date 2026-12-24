@@ -1548,6 +1548,7 @@ func init() {
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
 			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageSendToWinnerCmd(e))
 			cmd.AddCommand(newLandingPageTestPlanCmd(e))
 			cmd.AddCommand(newLandingPagePriceTestCmd(e))
 		case "ppc-network":

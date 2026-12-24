@@ -529,6 +529,30 @@ final class ConnectionTest extends TestCase
         $this->assertFalse($conn->isRollbackOnly());
     }
 
+    public function testWhatASavepointUndoesIsNotDoneBeforeTheCommit(): void
+    {
+        foreach ([[], ['before']] as $before) {
+            $conn = new Connection($this->savepointFake());
+            $ran = [];
+            $last = static function (array $items) use (&$ran): void {
+                $ran = $items;
+            };
+            $conn->transaction(static function () use ($conn, $last, $before): void {
+                foreach ($before as $item) {
+                    $conn->beforeCommit('a', $item, $last);
+                }
+                try {
+                    $conn->withSavepoint(static function () use ($conn, $last): void {
+                        $conn->beforeCommit('a', 'undone', $last);
+                        throw new RuntimeException('boom');
+                    });
+                } catch (RuntimeException) {
+                }
+            });
+            $this->assertSame($before, $ran);
+        }
+    }
+
     public function testNestedSavepointsAreNamedApart(): void
     {
         $write = $this->savepointFake();

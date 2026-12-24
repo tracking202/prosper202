@@ -258,6 +258,26 @@ final class CheckRunnerTest extends TestCase
         self::assertSame([[1, 'cut'], [3, 'scale']], array_map(static fn (array $r): array => [$r['id'], $r['action']], $run['result']['rows']));
     }
 
+    /** A return is not judged on part of what a row earned, nor its sales read into the order value. */
+    public function testARowThatEarnedInAnotherCurrencyIsNotJudgedOnItsReturn(): void
+    {
+        $mixed = self::row(4, 3000.0, 30, 10.0) + ['other_currencies' => [['currency' => 'USD', 'conversions' => 29, 'amount' => 9000.0]]];
+        $rows = [self::row(1, 3000.0, 20, 2000.0), self::row(2, 200.0, 5, 500.0), self::row(3, 1000.0, 50, 5000.0)];
+        $check = self::check('budget_moves', ['min_cost' => 50.0]);
+        $run = static function (string $mode, float $target, array $rows) use ($check): array {
+            $reports = new FakeReports();
+            $reports->pages = [$rows];
+
+            return self::runner($reports)->run(self::plan(['target_mode' => $mode, 'target' => $target]), $check, self::NOW, new \DateTimeZone('UTC'))['result'];
+        };
+        $alone = $run('roas', 3.0, $rows);
+        self::assertEquals(['rows_read' => 4, 'rows_in_other_currencies' => 1] + $alone, $run('roas', 3.0, [$mixed, ...$rows]));
+        self::assertArrayNotHasKey('rows_in_other_currencies', $alone);
+        $refunded = ['other_currencies' => [['currency' => 'USD', 'conversions' => 1, 'amount' => 0.0]]];
+        self::assertEquals($alone, $run('roas', 3.0, [$rows[0] + $refunded, $rows[1], $rows[2]]), 'refunded in full, it is no revenue');
+        self::assertSame(4, $run('cpa', 40.0, [$mixed, ...$rows])['rows_judged'], 'a cost per sale reads no revenue');
+    }
+
     public function testAReturnWithNoOrderValueToReadIsOnlyWatched(): void
     {
         $plan = self::plan(['target_mode' => 'roas', 'target' => 3.0]);

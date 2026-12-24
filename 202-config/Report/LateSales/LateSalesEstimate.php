@@ -51,7 +51,7 @@ final class LateSalesEstimate
     /**
      * @param list<string> $dates the recent days, oldest first (Y-m-d, account time)
      * @param array<string, array{id: ?int, name: ?string,
-     *   days: array<string, array{clicks: int, cost: float, income: float, sales: int}>,
+     *   days: array<string, array{clicks: int, cost: float, income: float, sales: int, other_currency?: bool}>,
      *   hours: array<string, list<array{0: int, 1: int}>>,
      *   lags: array<int, int>, after_horizon: int, history_clicks: int, history_sales: int,
      *   history_income: float}> $sources keyed by id, `none` for no traffic source; hours are each day's
@@ -113,6 +113,7 @@ final class LateSalesEstimate
                     'to_come' => $p['to_come'], 'variance' => $p['variance'], 'income_to_come' => $p['to_come'] * $perSale,
                     'unknown' => !$projection['known'] && $day['clicks'] > 0 ? 1 : 0,
                     'arrived_cost' => $day['arrived'] * (float) $day['cost'],
+                    'other_currency' => ($day['other_currency'] ?? false) ? 1 : 0,
                 ];
                 $sourceDays[] = ['date' => $dates[$i]] + self::present($figures, [$p['low'], $p['high']]);
                 $dayTotals[$dates[$i]] = self::add($dayTotals[$dates[$i]], $figures);
@@ -321,7 +322,7 @@ final class LateSalesEstimate
     /** @return array<string, int|float> */
     private static function emptyFigures(): array
     {
-        return ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0, 'to_come' => 0.0, 'variance' => 0.0, 'income_to_come' => 0.0, 'unknown' => 0, 'arrived_cost' => 0.0];
+        return ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0, 'to_come' => 0.0, 'variance' => 0.0, 'income_to_come' => 0.0, 'unknown' => 0, 'arrived_cost' => 0.0, 'other_currency' => 0];
     }
 
     /**
@@ -351,6 +352,9 @@ final class LateSalesEstimate
     private static function present(array $f, ?array $range = null): array
     {
         $cost = (float) $f['cost'];
+        // Part of what these clicks earned is in another currency, which
+        // nothing converts: their return is not known.
+        $roi = $cost > 0 && $f['other_currency'] === 0;
         $seen = [
             'total_clicks' => (int) $f['clicks'],
             'total_cost' => round($cost, 2),
@@ -366,7 +370,7 @@ final class LateSalesEstimate
                 'sales_to_come' => null, 'sales_expected' => null, 'sales_low' => null, 'sales_high' => null,
                 'share_arrived' => null, 'income_expected' => null,
                 'cpa_seen' => $f['sales'] > 0 ? round($cost / $f['sales'], 2) : null, 'cpa_expected' => null,
-                'roi_seen' => $cost > 0 ? round(($f['income'] - $cost) / $cost * 100, 2) : null, 'roi_expected' => null,
+                'roi_seen' => $roi ? round(($f['income'] - $cost) / $cost * 100, 2) : null, 'roi_expected' => null,
             ];
         }
         $cap = max(0, (int) $f['clicks'] - (int) $f['sales']);
@@ -385,8 +389,8 @@ final class LateSalesEstimate
             'cpa_seen' => $f['sales'] > 0 ? round($cost / $f['sales'], 2) : null,
             // Under one expected sale a cost per sale is more than the spend.
             'cpa_expected' => round($expected, 2) >= 1.0 ? round($cost / $expected, 2) : null,
-            'roi_seen' => $cost > 0 ? round(($f['income'] - $cost) / $cost * 100, 2) : null,
-            'roi_expected' => $cost > 0 ? round(($incomeExpected - $cost) / $cost * 100, 2) : null,
+            'roi_seen' => $roi ? round(($f['income'] - $cost) / $cost * 100, 2) : null,
+            'roi_expected' => $roi ? round(($incomeExpected - $cost) / $cost * 100, 2) : null,
         ];
     }
 

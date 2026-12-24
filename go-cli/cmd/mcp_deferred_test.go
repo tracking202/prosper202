@@ -130,7 +130,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 144,000 for the three journal tools, bringing it to 143,973.
 	// Raised to 145,300 for report_refused_sales, bringing it to 145,245.
 	// Raised to 152,050 when 1.9.82's last tools merged on top, bringing it to 151,988.
-	const budget = 152050
+	// Raised to 154,550 when its winner tools and visitors' text merged on top, bringing it to 154,475.
+	const budget = 154550
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -480,16 +481,18 @@ var mcpDeferredAnswerSources = map[string][]string{
 // mcpDeferredAnswerSourcesByTool names the controller for a tool whose
 // command's first word has several (report_fatigue's answer is FatigueController's).
 var mcpDeferredAnswerSourcesByTool = map[string]string{
-	"report_fatigue":         "FatigueController.php",
-	"report_channel_mix":     "ChannelMixController.php",
-	"report_refused_sales":   "RefusedSalesController.php",
-	"report_bids":            "BidsController.php",
-	"campaign_economics_get": "BidsController.php",
-	"campaign_economics_set": "BidsController.php",
-	"campaign_setup":         "CampaignsController.php",
-	"campaign_templates":     "SetupTemplatesController.php",
-	"report_pacing":          "PacingController.php",
-	"campaign_overview":      "CampaignsController.php",
+	"report_fatigue":              "FatigueController.php",
+	"report_channel_mix":          "ChannelMixController.php",
+	"report_refused_sales":        "RefusedSalesController.php",
+	"report_bids":                 "BidsController.php",
+	"campaign_economics_get":      "BidsController.php",
+	"campaign_economics_set":      "BidsController.php",
+	"campaign_setup":              "CampaignsController.php",
+	"campaign_templates":          "SetupTemplatesController.php",
+	"report_pacing":               "PacingController.php",
+	"campaign_overview":           "CampaignsController.php",
+	"landing_page_send_to_winner": "SplitTestWinnerController.php",
+	"rotator_send_to_winner":      "SplitTestWinnerController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -560,7 +563,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		mcpToolsDeferred, mcpReadOnly = false, false
 		return out
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
 		"destination_deliveries,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
 		"ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,"+
 		"ppc_account_pixel_update,ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,campaign_economics_set,calc,maxx_site_list,"+
@@ -587,7 +590,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"offer_test_preview,offer_test_report" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
-	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
+	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
 		"destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
 		"ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,"+
 		"ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,"+
@@ -647,6 +650,8 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 			"maxx_experiment_set_goal", "maxx_experiment_publish", "maxx_experiment_pause", "maxx_experiment_archive", "maxx_experiment_delete"} {
 			destructive[name] = true
 		}
+		// Sending everyone to a split test's winner changes where visitors go at once.
+		destructive["landing_page_send_to_winner"], destructive["rotator_send_to_winner"] = true, true
 		// A review plan's update drops the checks it leaves out, with their runs; a delete removes the runs too.
 		destructive["review_plan_update"], destructive["review_plan_delete"] = true, true
 		// A journal entry's update replaces the fields sent.

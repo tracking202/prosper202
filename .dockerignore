@@ -21,6 +21,7 @@
 202-config/temp/cron-seen.json*
 202-config/temp/claim.lock
 202-config/terminal-install
+202-config/temp/backups
 
 # VCS / CI / editor state
 .git

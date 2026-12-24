@@ -59,6 +59,7 @@ $files_changed = false;
 // database step may have no database to ask.
 $stored_version = (string) PROSPER202::prosper202_version();
 $database_step_failed = false;
+$backup_failed = false;
 
 $installlog = '';
 $upgrade_done = false;
@@ -130,7 +131,19 @@ if (($_POST['start_upgrade'] ?? '') === '1' && AUTH::check_csrf_token() && $bloc
 					$FilesUpdated = false;
 				}
 
-				$zip = $signature_problem === null ? @zip_open($zipFile) : false;
+                // The last thing before anything is changed: a backup, or this person's word to go on without one.
+                if ($signature_problem === null) {
+                    $backup = \Prosper202\Backup\UpgradeBackup::take(
+                        $db,
+                        ($_POST[\Prosper202\Backup\UpgradeBackup::WITHOUT] ?? null) === '1'
+                    );
+                    $installlog .= $backup->log;
+                    $backup_failed = !$backup->goOn;
+                    if ($backup_failed) {
+                        $FilesUpdated = false;
+                    }
+                }
+				$zip = $signature_problem === null && !$backup_failed ? @zip_open($zipFile) : false;
 
 				if ($zip) {
 					$installlog .= "\nUpdate process started...\n";
@@ -259,11 +272,12 @@ template_top('1-Click Upgrade');
 							<textarea id="upgrade-log" rows="8" class="form-control font-monospace mb-3" readonly><?php echo $e($installlog); ?></textarea>
 						<?php } ?>
 
-						<?php if ($upgrade_done !== true && !($submitted && !$token_refused && $FilesUpdated === false)) { ?>
+						<?php if ($upgrade_done !== true && ($backup_failed || !($submitted && !$token_refused && $FilesUpdated === false))) { ?>
 							<form method="post" action="">
 								<input type="hidden" name="start_upgrade" value="1">
 								<input type="hidden" name="token" value="<?php echo htmlspecialchars((string) ($_SESSION['token'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php echo p202_came_from_paid_1956($db) ? p202_paid_1956_notes_link() : ''; ?>
+                                <?php echo p202_upgrade_backup_step($backup_failed); ?>
                                 <?php echo p202_upgrade_backup_warning($stored_version); ?>
 								<div class="p202-form-actions">
 									<button class="btn btn-primary" id="upgrade-submit" type="submit"><?php echo $e($detail('order-button-text') !== '' ? $detail('order-button-text') : 'Upgrade Prosper202'); ?></button>

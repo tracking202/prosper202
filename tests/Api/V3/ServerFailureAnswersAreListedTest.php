@@ -70,8 +70,8 @@ final class ServerFailureAnswersAreListedTest extends TestCase
         "api/v3/index.php | jsonresponse | \$androidResult['body'] | \$androidResult['status']" => [1, self::CARRIES
             . 'the intakes answer 503 only for a cause they name (the install-token key, a lock lost twice, an '
             . 'unreadable setting, a pending install\'s events), and throw every failure to the catch above'],
-        'api/v3/index.php | jsonresponse | $connectBody | $connectStatus' => [3,
-            self::CARRIES . 'AiConnect, LicenceProof and ConnectController answer no 5xx; a failure throws to the last catches'],
+        'api/v3/index.php | jsonresponse | $connectBody | $connectStatus' => [4,
+            self::CARRIES . 'AiConnect, AppSignIn, LicenceProof and ConnectController answer no 5xx; a failure throws to the last catches'],
         "api/v3/index.php | jsonresponse | \$schemaResult['body'] ?? [] | \$schemaResult['status']" => [1,
             self::CARRIES . 'AppSchemaController answers 200, 304 or a 4xx; a failure throws to the last catches'],
         'api/v3/index.php | jsonresponse | $response | $status' => [1,

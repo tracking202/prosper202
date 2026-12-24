@@ -66,9 +66,10 @@ const summaryMoneyScale = 5
 const summaryCurrencyField = "currency"
 
 // summaryOtherCurrenciesField is the summary's list of the period's revenue
-// its ledger recorded in another currency than the account's. A profile
-// with any holds amounts in more than one currency, so its money is added
-// to no other's.
+// its ledger recorded in another currency than the account's. Since 1.9.82
+// total_income leaves it out and total_net, epc and roi are null beside it;
+// an older server's total_income adds it, so that profile's money is one
+// currency's to no one and is added to nothing.
 const summaryOtherCurrenciesField = "other_currencies"
 
 var (
@@ -85,6 +86,130 @@ type summaryTotal struct {
 	// currencies is each profile's stated currency, nil where its server
 	// does not state one.
 	currencies map[string]interface{}
+	// byCurrency is the profiles' money added within each currency, when it
+	// is in more than one; nil when it is in one (the row has it) or cannot
+	// be told apart.
+	byCurrency []map[string]interface{}
+}
+
+// otherMoney is one entry of a profile's other_currencies: its code, ""
+// where none was recorded, and its amount.
+type otherMoney struct {
+	currency string
+	amount   *big.Rat
+}
+
+// hasOtherMoney is whether an other_currencies list holds an amount that is
+// not 0: what leaves a net unknown. A sale refunded in full stays in the list
+// at 0, so a list with entries is not one with money. An amount that is
+// not a number is money: it is not known to be none.
+func hasOtherMoney(list interface{}) bool {
+	entries, _ := list.([]interface{})
+	for _, item := range entries {
+		entry, _ := item.(map[string]interface{})
+		if amount, err := summaryValue(entry["amount"]); err != nil || amount.Sign() != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// profileOtherMoney reads a profile's other_currencies, leaving out the
+// entries that come to 0 (a sale refunded in full).
+func profileOtherMoney(row map[string]interface{}) ([]otherMoney, error) {
+	list, _ := row[summaryOtherCurrenciesField].([]interface{})
+	var out []otherMoney
+	for _, item := range list {
+		entry, ok := item.(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("an entry of %s is not an object: %v", summaryOtherCurrenciesField, item)
+		}
+		amount, err := summaryValue(entry["amount"])
+		if err != nil {
+			return nil, fmt.Errorf("an amount of %s is %w", summaryOtherCurrenciesField, err)
+		}
+		if amount.Sign() == 0 {
+			continue
+		}
+		currency, _ := entry[summaryCurrencyField].(string)
+		out = append(out, otherMoney{currency, amount})
+	}
+	return out, nil
+}
+
+// totalByCurrency adds the profiles' income and cost within each currency.
+// total_net is there only where every amount in the currency is a profile's
+// whose money is all in it: income that a click bought in another currency
+// earned is no profit here.
+func totalByCurrency(names []string, rows map[string]map[string]interface{}, others map[string][]otherMoney) ([]map[string]interface{}, error) {
+	income, cost := map[string]*big.Rat{}, map[string]*big.Rat{}
+	noNet := map[string]bool{}
+	add := func(to map[string]*big.Rat, currency string, amount *big.Rat) {
+		if to[currency] == nil {
+			to[currency] = new(big.Rat)
+		}
+		to[currency].Add(to[currency], amount)
+	}
+	for _, name := range names {
+		own := profileCurrency(rows[name])
+		for _, sum := range []struct {
+			field string
+			to    map[string]*big.Rat
+		}{{"total_income", income}, {"total_cost", cost}} {
+			if _, ok := rows[name][sum.field]; !ok {
+				return nil, nil // a masked figure: the row's reason says it
+			}
+			amount, err := summaryValue(rows[name][sum.field])
+			if err != nil {
+				return nil, fmt.Errorf("profile %s field %s: %w", name, sum.field, err)
+			}
+			add(sum.to, own, amount)
+		}
+		for _, o := range others[name] {
+			add(income, o.currency, o.amount)
+			noNet[own], noNet[o.currency] = true, true
+		}
+	}
+	codes := make([]string, 0, len(income))
+	for c := range income {
+		codes = append(codes, c)
+	}
+	// The amounts with no currency recorded last.
+	sort.Slice(codes, func(i, j int) bool {
+		if (codes[i] == "") != (codes[j] == "") {
+			return codes[j] == ""
+		}
+		return codes[i] < codes[j]
+	})
+	out := make([]map[string]interface{}, 0, len(codes))
+	for _, c := range codes {
+		row := map[string]interface{}{summaryCurrencyField: nil}
+		if c != "" {
+			row[summaryCurrencyField] = c
+		}
+		// The TOTAL's own field names: each is the profiles' figure added as the TOTAL adds it.
+		type figure struct {
+			field  string
+			amount *big.Rat
+		}
+		figures := []figure{{"total_income", income[c]}}
+		if cost[c] != nil {
+			figures = append(figures, figure{"total_cost", cost[c]})
+			if !noNet[c] {
+				figures = append(figures, figure{"total_net", new(big.Rat).Sub(income[c], cost[c])})
+			}
+		}
+		for _, sum := range figures {
+			f, _ := sum.amount.Float64()
+			if math.IsInf(f, 0) {
+				return nil, withHint(fmt.Errorf("field %s: the sum across profiles in %s is not a finite number", sum.field, c),
+					"Read each server separately with `p202 report summary --profile <name> --json`.")
+			}
+			row[sum.field] = f
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func pow10(n int) *big.Int {
@@ -239,10 +364,19 @@ func totalSummaries(rows map[string]map[string]interface{}) (summaryTotal, error
 	out := summaryTotal{row: map[string]interface{}{}, notTotalled: map[string]string{}, currencies: map[string]interface{}{}}
 	stated := map[string]bool{}
 	unstated := false
-	var mixed []string
+	var mixed, unsplit []string // the profiles with money in other currencies, and those whose server adds it in
+	others := map[string][]otherMoney{}
 	for _, name := range names {
-		if others, ok := rows[name][summaryOtherCurrenciesField].([]interface{}); ok && len(others) > 0 {
+		list, err := profileOtherMoney(rows[name])
+		if err != nil {
+			return summaryTotal{}, fmt.Errorf("profile %s: %w", name, err)
+		}
+		if len(list) > 0 {
+			others[name] = list
 			mixed = append(mixed, name)
+			if net, ok := rows[name]["total_net"]; ok && net != nil {
+				unsplit = append(unsplit, name)
+			}
 		}
 		c := profileCurrency(rows[name])
 		if c == "" {
@@ -253,8 +387,9 @@ func totalSummaries(rows map[string]map[string]interface{}) (summaryTotal, error
 		out.currencies[name] = c
 		stated[c] = true
 	}
-	// One profile adds nothing to anything, whatever it states.
-	oneCurrency := len(names) == 1 || (!unstated && len(stated) == 1 && len(mixed) == 0)
+	// One profile adds nothing to anything, whatever it states, unless its
+	// own summary says no net can be computed.
+	oneCurrency := (len(names) == 1 && len(mixed) == len(unsplit)) || (!unstated && len(stated) == 1 && len(mixed) == 0)
 	if oneCurrency && len(stated) == 1 {
 		for c := range stated {
 			out.row[summaryCurrencyField] = c
@@ -277,6 +412,16 @@ func totalSummaries(rows map[string]map[string]interface{}) (summaryTotal, error
 		if unstated {
 			currencyReason = fmt.Sprintf("the profiles' money is not known to be in one currency (%s), and amounts in different currencies are not added; "+
 				"a server before 1.9.79 does not state its currency, so upgrade it to total its money", strings.Join(parts, ", "))
+		} else if len(unsplit) > 0 {
+			currencyReason += fmt.Sprintf("; %s adds them together itself: upgrade it to 1.9.82 for a total in each currency", strings.Join(unsplit, ", "))
+		} else {
+			var err error
+			if out.byCurrency, err = totalByCurrency(names, rows, others); err != nil {
+				return summaryTotal{}, err
+			}
+			if out.byCurrency != nil {
+				currencyReason += "; totals_by_currency has each currency's"
+			}
 		}
 	}
 

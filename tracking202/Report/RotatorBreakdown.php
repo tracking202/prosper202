@@ -6,7 +6,9 @@ namespace Tracking202\Report;
 
 use mysqli;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\UserPrefFilters;
 use Prosper202\Rotator\RuleOrder;
 use Prosper202\Spend\ClickRowCost;
@@ -54,16 +56,25 @@ final class RotatorBreakdown
     }
 
     /**
-     * Each figures array is {clicks: int, leads: int, income: float, cost: float}.
+     * Each figures array is {clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>}:
+     * `income` in the account's currency, `others` what was earned in other
+     * currencies, by ClickCurrencies' columns.
      *
      * @param string $show the "show" preference (all, real, filtered, filtered_bot, leads)
      * @return list<array{
-     *   id: int, name: string, totals: array{clicks: int, leads: int, income: float, cost: float},
-     *   rules: list<array{id: int, name: ?string, deleted: bool, figures: array{clicks: int, leads: int, income: float, cost: float}}>,
-     *   default: array{clicks: int, leads: int, income: float, cost: float}
+     *   id: int, name: string, totals: array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>},
+     *   rules: list<array{id: int, name: ?string, deleted: bool, figures: array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>}}>,
+     *   default: array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>}
      * }>
      */
     public function rotators(int $userId, int $from, int $to, string $show): array
+    {
+        // Which other currencies the window holds and the sums they are kept apart in are read apart.
+        return $this->conn->atOneMoment(fn (): array => $this->rotatorsNow($userId, $from, $to, $show));
+    }
+
+    /** @return list<array<string, mixed>> rotators()'s answer */
+    private function rotatorsNow(int $userId, int $from, int $to, string $show): array
     {
         $this->cost = null;
         $stmt = $this->conn->prepareRead('SELECT id, name FROM 202_rotators WHERE user_id = ? ORDER BY id ASC');
@@ -85,6 +96,12 @@ final class RotatorBreakdown
             $rulesByRotator[(int) $rule['rotator_id']][(int) $rule['id']] = (string) $rule['rule_name'];
         }
 
+        // Income in other currencies than the account's is apart (ClickCurrencies).
+        $income = 'c.click_payout * c.click_lead';
+        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, 'c', $income, 'c.click_lead');
+        $income = $currencies?->incomeSql() ?? $income;
+
+        $othersJoin = $currencies === null ? '' : $currencies->join;
         $cost = $this->cost = ClickRowCost::forWindow($this->conn, $userId, $from, $to);
 
         // One pass over the window: every click of the account that went
@@ -93,18 +110,26 @@ final class RotatorBreakdown
         // click counts once, at its latest visit, under the route it holds.
         $stmt = $this->conn->prepareRead(
             'SELECT counted.rotator_id, counted.rule_id, counted.clicks, counted.leads, counted.income, counted.cost'
+            . implode('', array_map(static fn (string $c): string => ", counted.$c", $currencies?->columnNames() ?? []))
             . ' FROM (SELECT c.user_id, cr.rotator_id, cr.rule_id,'
             . ' COUNT(*) AS clicks, SUM(c.click_lead) AS leads,'
-            . ' SUM(c.click_payout * c.click_lead) AS income, SUM(' . $cost->costSql() . ') AS cost'
+            . " SUM($income) AS income, SUM(" . $cost->costSql() . ') AS cost'
+            . ($currencies?->columns() ?? '')
             . ' FROM 202_clicks AS c' . $cost->join()
             . ' INNER JOIN 202_clicks_rotator AS cr ON cr.click_id = c.click_id'
+            . " $othersJoin"
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ?'
             . ' AND ' . LatestVisit::isLatest('c')
             . UserPrefFilters::showFilter($show, 'c.')
             . ' GROUP BY c.user_id, cr.rotator_id, cr.rule_id) AS counted'
             . ' INNER JOIN 202_rotators AS ro ON ro.id = counted.rotator_id AND ro.user_id = counted.user_id'
         );
-        $this->conn->bind($stmt, $cost->types() . 'iii', [...$cost->binds(), $userId, $from, $to]);
+        // Binds in the order the joins stand in the statement: the cost's, then the currencies'.
+        $this->conn->bind(
+            $stmt,
+            $cost->types() . ($currencies->types ?? '') . 'iii',
+            [...$cost->binds(), ...($currencies->binds ?? []), $userId, $from, $to]
+        );
         $byRule = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $byRule[(int) $row['rotator_id']][(int) $row['rule_id']] = self::figures($row);
@@ -148,16 +173,16 @@ final class RotatorBreakdown
         return $this->cost?->meta($timezone);
     }
 
-    /** @return array{clicks: int, leads: int, income: float, cost: float} */
+    /** @return array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>} */
     public static function zero(): array
     {
-        return ['clicks' => 0, 'leads' => 0, 'income' => 0.0, 'cost' => 0.0];
+        return ['clicks' => 0, 'leads' => 0, 'income' => 0.0, 'cost' => 0.0, 'others' => []];
     }
 
     /**
-     * @param array{clicks: int, leads: int, income: float, cost: float} $a
-     * @param array{clicks: int, leads: int, income: float, cost: float} $b
-     * @return array{clicks: int, leads: int, income: float, cost: float}
+     * @param array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>} $a
+     * @param array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>} $b
+     * @return array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>}
      */
     public static function add(array $a, array $b): array
     {
@@ -166,12 +191,13 @@ final class RotatorBreakdown
             'leads' => $a['leads'] + $b['leads'],
             'income' => $a['income'] + $b['income'],
             'cost' => $a['cost'] + $b['cost'],
+            'others' => ClickCurrencies::add($a['others'], $b['others']),
         ];
     }
 
     /**
      * @param array<string, mixed> $row
-     * @return array{clicks: int, leads: int, income: float, cost: float}
+     * @return array{clicks: int, leads: int, income: float, cost: float, others: array<string, string|int>}
      */
     private static function figures(array $row): array
     {
@@ -180,6 +206,7 @@ final class RotatorBreakdown
             'leads' => (int) $row['leads'],
             'income' => (float) $row['income'],
             'cost' => (float) $row['cost'],
+            'others' => ClickCurrencies::add([], $row),
         ];
     }
 }

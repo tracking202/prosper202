@@ -64,6 +64,8 @@ final class RouteToolTest extends TestCase
             'post /reset' => 'resets the AI agent limits\' kill switch, which held keys cannot reach',
             'post /{id}/rules' => 'adds one rotator rule',
             'put /{id}/rules/{ruleId}' => 'changes one rotator rule',
+            'post /rotators/{id}/rules/{ruleId}/split-test/winner' => 'sets a rule\'s weights; every destination stays',
+            'post /{id}/rules/{ruleId}/split-test/winner' => 'the same route, in its group',
         ];
         $src = (string) file_get_contents(dirname(__DIR__, 2) . '/api/v3/index.php');
         preg_match_all("#->(post|put|patch)\\('([^']*(?:delete|undo|revoke|archive|merge|reset|purge|prune|retention|rules|remove|clear|wipe)[^']*)'#", $src, $m, PREG_SET_ORDER);
