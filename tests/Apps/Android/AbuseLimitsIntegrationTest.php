@@ -550,7 +550,7 @@ final class AbuseLimitsIntegrationTest extends TestCase
             usleep(1500000);
             $db->commit();
             PHP;
-        $proc = proc_open([PHP_BINARY, '-r', $child], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['PATH' => (string) getenv('PATH')]);
+        $proc = proc_open([PHP_BINARY, '-r', $child], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['PATH' => (string) getenv('PATH')] + \Tests\Support\OfflineRun::variables());
         self::assertIsResource($proc);
         try {
             // Not stream_get_contents($pipes[2]) as a failure message: it

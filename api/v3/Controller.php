@@ -974,47 +974,64 @@ abstract class Controller
         return ['data' => $row];
     }
 
-    public function create(array $payload): array
+    /**
+     * Every column a create's INSERT writes but the owner's, with its bind
+     * type and value, once the links are checked. create() writes it and
+     * createPreview() answers it.
+     *
+     * @param array<string, mixed> $clean validatePayload()'s output
+     * @return array<string, array{type: string, value: mixed}>
+     */
+    private function columnsToCreate(array $clean): array
     {
-        $clean = $this->validatePayload($payload, requireRequired: true);
         $this->assertLinksOwned($clean);
         $extras = $this->beforeCreate($clean);
 
         $columns = [];
-        $placeholders = [];
-        $binds = [];
-        $types = '';
-        $fields = $this->resolveFields();
-
-        foreach ($fields as $col => $def) {
-            if ($def['readonly'] ?? false) {
-                continue;
-            }
-            if (array_key_exists($col, $extras)) {
+        foreach ($this->resolveFields() as $col => $def) {
+            if (($def['readonly'] ?? false) || array_key_exists($col, $extras)) {
                 continue;
             }
             if (array_key_exists($col, $clean)) {
-                $columns[] = $col;
-                $placeholders[] = '?';
-                $binds[] = $clean[$col];
-                $types .= $def['type'];
+                $columns[$col] = ['type' => $def['type'], 'value' => $clean[$col]];
             } elseif (array_key_exists('default', $def)) {
                 // NOT-NULL columns the client omitted get their declared default so the
                 // INSERT does not fail under MySQL strict mode (the V3 API connection
                 // does not disable strict mode the way the connect.php UI path does).
-                $columns[] = $col;
-                $placeholders[] = '?';
-                $binds[] = $def['default'];
-                $types .= $def['type'];
+                $columns[$col] = ['type' => $def['type'], 'value' => $def['default']];
             }
         }
 
-        foreach ($extras as $col => $info) {
-            $columns[] = $col;
-            $placeholders[] = '?';
-            $binds[] = $info['value'];
-            $types .= $info['type'];
-        }
+        return $columns + $extras;
+    }
+
+    /**
+     * The record a create of $payload would write, checked as the create
+     * checks it, with nothing written. It holds the resource's own fields;
+     * the ids the write would give are not known.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    protected function createPreview(array $payload): array
+    {
+        $clean = $this->validatePayload($payload, requireRequired: true);
+        $columns = $this->columnsToCreate($clean);
+
+        return array_map(
+            static fn (array $column): mixed => $column['value'],
+            array_intersect_key($columns, $this->resolveFields())
+        );
+    }
+
+    public function create(array $payload): array
+    {
+        $clean = $this->validatePayload($payload, requireRequired: true);
+        $insert = $this->columnsToCreate($clean);
+        $columns = array_keys($insert);
+        $placeholders = array_fill(0, count($insert), '?');
+        $binds = array_column($insert, 'value');
+        $types = implode('', array_column($insert, 'type'));
 
         if ($this->userIdColumn()) {
             $columns[] = $this->userIdColumn();
@@ -1252,6 +1269,36 @@ abstract class Controller
         }
 
         return $result;
+    }
+
+    /**
+     * Run $write in one transaction of its own: all of it is stored, or none
+     * is. Change records are written after the commit. A step that failed
+     * after its row was written says "the write landed"
+     * (WriteCommittedException); here the row was rolled back with it, so
+     * the failure is answered as itself. When the rollback failed too, what
+     * is stored is not known, and that is the answer (CLAUDE.md #13, #34).
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     */
+    protected function allOrNothing(callable $write): mixed
+    {
+        $conn = new Connection($this->db);
+
+        return $this->recordingChangesAfter(function () use ($conn, $write): mixed {
+            try {
+                return $conn->transaction($write);
+            } catch (\Throwable $e) {
+                if ($conn->rollbackFailed()) {
+                    throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e, 'The database did not confirm '
+                        . 'whether this write was stored. Look the record up before sending it again: if it was stored, a retry '
+                        . 'will create a second one.');
+                }
+                throw $e instanceof WriteCommittedException ? ($e->getPrevious() ?? $e) : $e;
+            }
+        });
     }
 
     /**

@@ -5,10 +5,6 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Controller;
-use Api\V3\Exception\DatabaseException;
-use Api\V3\Support\ListQuery;
-use Api\V3\Support\PageRows;
-use Api\V3\Support\QueryInt;
 
 class CampaignsController extends Controller
 {
@@ -56,15 +52,15 @@ class CampaignsController extends Controller
     {
         // filter[...] is a list, which rejectUnknown() refuses; listConditions() reads it.
         \Api\V3\Support\ReportFilter::rejectUnknown(array_diff_key($params, ['filter' => 1]), self::OVERVIEW_PARAMS);
-        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
-        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        $limit = \Api\V3\Support\QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
+        $offset = \Api\V3\Support\QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
         [$where, $binds, $types] = $this->listConditions($params);
         $sortable = $this->listSortFields();
         foreach (ReportsController::metricFields() as $metric) {
             // A campaign with no clicks has no row of figures: it sorts as the 0 it answers.
             $sortable[$metric] = "COALESCE($metric, 0)";
         }
-        $orderBy = ListQuery::orderBy($params, $sortable, $this->primaryKey()) ?? $this->listOrderBy();
+        $orderBy = \Api\V3\Support\ListQuery::orderBy($params, $sortable, $this->primaryKey()) ?? $this->listOrderBy();
 
         $figures = (new ReportsController($this->db, $this->userId))
             ->campaignFigures(array_intersect_key($params, array_flip(['time_from', 'time_to', 'period', 'show'])));
@@ -75,7 +71,7 @@ class CampaignsController extends Controller
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Campaign count failed');
         $total = (int) ($this->resultOf($stmt, 'Campaign count failed')->fetch_assoc()['total']
-            ?? throw new DatabaseException('Campaign count returned no row'));
+            ?? throw new \Api\V3\Exception\DatabaseException('Campaign count returned no row'));
         $stmt->close();
 
         $columns = implode(', ', $this->selectColumns());
@@ -85,7 +81,7 @@ class CampaignsController extends Controller
             WHERE $whereClause
             ORDER BY $orderBy
             LIMIT ? OFFSET ?");
-        $this->bind($stmt, $figures['types'] . $types . 'ii', ...[...$figures['binds'], ...$binds, PageRows::fetchLimit($limit), $offset]);
+        $this->bind($stmt, $figures['types'] . $types . 'ii', ...[...$figures['binds'], ...$binds, \Api\V3\Support\PageRows::fetchLimit($limit), $offset]);
         $this->execute($stmt, 'Campaign overview failed');
         $result = $this->resultOf($stmt, 'Campaign overview failed');
         $rows = [];
@@ -94,7 +90,7 @@ class CampaignsController extends Controller
             $rows[] = $this->withVersionMetadata(array_diff_key($row, $metrics)) + $metrics;
         }
         $stmt->close();
-        [$rows, $truncated] = PageRows::cut($rows, $limit);
+        [$rows, $truncated] = \Api\V3\Support\PageRows::cut($rows, $limit);
 
         return [
             'data' => $rows,
@@ -178,17 +174,170 @@ class CampaignsController extends Controller
     #[\Override]
     public function create(array $payload): array
     {
+        return $this->withLinksPending($payload, parent::create(...));
+    }
+
+    #[\Override]
+    protected function createPreview(array $payload): array
+    {
+        $record = $this->withLinksPending($payload, parent::createPreview(...));
+        // A TINYINT column a body writes as '0' or '1': the record answers a number.
+        if (isset($record['identity_signals'])) {
+            $record['identity_signals'] = (int) $record['identity_signals'];
+        }
+
+        return $record;
+    }
+
+    /**
+     * The links are read here and written through beforeCreate(); $create
+     * sees only the fields the base writes, so it refuses any other key (a
+     * read-only one included) rather than this controller having to.
+     *
+     * @param array<string, mixed> $payload
+     * @param callable(array<string, mixed>): array<string, mixed> $create
+     * @return array<string, mixed>
+     */
+    private function withLinksPending(array $payload, callable $create): array
+    {
         $this->pendingLinks = $this->linksIn($payload);
         try {
-            // The links are read here and written through beforeCreate();
-            // the base sees only the fields it writes, so it refuses any other
-            // key (a read-only one included) rather than this controller
-            // having to.
-            return parent::create(array_diff_key($payload, $this->pendingLinks));
+            return $create(array_diff_key($payload, $this->pendingLinks));
         } finally {
             $this->pendingLinks = [];
         }
     }
+
+    /** What a clone's name ends with when the request gives none. */
+    private const string CLONE_SUFFIX = ' (Clone)';
+
+    private const array CLONE_KEYS = ['aff_campaign_name', 'source_version'];
+
+    /**
+     * POST /campaigns/{id}/clone: a new campaign with every setting of
+     * this one that a create can write, under the name in the body or the
+     * source's name with " (Clone)" after it, cut to fit the name's limit.
+     * The clicks, trackers, landing pages, goals and unit economics stay
+     * with the source. The source is read and the clone written in one
+     * transaction. A body with the source_version of a preview is a clone of
+     * that version, and a 409 once the source has another.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function cloneCampaign(int $id, array $payload, bool $dryRun): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::CLONE_KEYS, 'a campaign clone');
+        self::refuseUnreadableVersion($payload);
+        if ($dryRun) {
+            $source = $this->cloneSource($id);
+
+            return ['data' => [
+                'dry_run' => true,
+                'action' => 'clone',
+                'resource' => 'campaigns',
+                'source_id' => $id,
+                'source_version' => $source['version'],
+                'record' => $this->createPreview($this->clonePayload($source, $payload)),
+            ]];
+        }
+
+        // The repair is an UPDATE over every campaign of the account; in the
+        // transaction it would wait on, and deadlock with, another clone's row.
+        $this->publicIdsRepaired = true;
+        try {
+            return $this->allOrNothing(fn (): array => $this->create($this->clonePayload($this->cloneSource($id), $payload)));
+        } finally {
+            $this->publicIdsRepaired = false;
+        }
+    }
+
+    /**
+     * A clone's body as a proposal keeps it: naming the version of the
+     * source it was made from, so that applying it later copies what was
+     * proposed or nothing. A version the body already names is kept.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<array-key, mixed>
+     */
+    public function pinnedClone(int $id, array $payload): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::CLONE_KEYS, 'a campaign clone');
+        self::refuseUnreadableVersion($payload);
+
+        return $payload + ['source_version' => $this->cloneSource($id)['version']];
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private static function refuseUnreadableVersion(array $payload): void
+    {
+        if (
+            array_key_exists('source_version', $payload)
+            && (!is_string($payload['source_version']) || preg_match('/^[0-9a-f]{40}$/D', $payload['source_version']) !== 1)
+        ) {
+            throw new \Api\V3\Exception\ValidationException('Validation failed', [
+                'source_version' => "Field 'source_version' must be the campaign's version as GET /campaigns/{id} or the dry run answers it;"
+                    . ' omit it to copy the campaign as it is now',
+            ]);
+        }
+    }
+
+    /**
+     * The campaign a clone is made from, with its version. Read as GET reads
+     * it: a public id given by a later GET would change the version.
+     *
+     * @return array<string, mixed>
+     */
+    private function cloneSource(int $id): array
+    {
+        try {
+            return (array) $this->get($id)['data'];
+        } catch (\Api\V3\Exception\NotFoundException) {
+            // Named, so a client can tell it from a server without this route.
+            throw new \Api\V3\Exception\NotFoundException("Campaign $id not found");
+        }
+    }
+
+    /**
+     * The create body of $source's clone.
+     *
+     * @param array<string, mixed> $source
+     * @param array<array-key, mixed> $payload the request's body
+     * @return array<string, mixed>
+     */
+    private function clonePayload(array $source, array $payload): array
+    {
+        if (array_key_exists('source_version', $payload) && $payload['source_version'] !== $source['version']) {
+            throw (new \Api\V3\Exception\ConflictException(
+                "Campaign {$source['aff_campaign_id']} changed after this clone was previewed; nothing was created",
+                [
+                    'campaign_id' => (int) $source['aff_campaign_id'],
+                    'source_version' => $payload['source_version'],
+                    'current_version' => $source['version'],
+                    'diff_hint' => 'Preview the clone again (dry_run=1) and send that source_version, or stage it again.',
+                ]
+            ))->coded(\Api\V3\ErrorCode::VERSION_CONFLICT);
+        }
+        $copied = [...array_keys($this->fields()), ...$this->handledKeys()];
+        $body = array_intersect_key($source, array_flip(array_diff($copied, array_diff($this->readOnlyKeys(), $this->handledKeys()))));
+        if (array_key_exists('aff_campaign_name', $payload)) {
+            if ($payload['aff_campaign_name'] === '') {
+                throw new \Api\V3\Exception\ValidationException('Validation failed', [
+                    'aff_campaign_name' => "Field 'aff_campaign_name' cannot be empty: send the clone's name, or omit it for the source's name with \""
+                        . self::CLONE_SUFFIX . '" after it',
+                ]);
+            }
+            $body['aff_campaign_name'] = $payload['aff_campaign_name'];
+        } else {
+            $room = $this->fields()['aff_campaign_name']['max_length'] - mb_strlen(self::CLONE_SUFFIX);
+            $body['aff_campaign_name'] = rtrim(mb_substr((string) $source['aff_campaign_name'], 0, $room)) . self::CLONE_SUFFIX;
+        }
+
+        return $body;
+    }
+
+    /** Set while a clone's transaction is open: the reads in it leave the account's other campaigns alone. */
+    private bool $publicIdsRepaired = false;
 
     #[\Override]
     protected function beforeCreate(array $payload): array
@@ -261,6 +410,9 @@ class CampaignsController extends Controller
      */
     public function repairMissingPublicIds(): void
     {
+        if ($this->publicIdsRepaired) {
+            return;
+        }
         $stmt = $this->prepare(
             'UPDATE 202_aff_campaigns
              SET aff_campaign_id_public = CAST(CONCAT(

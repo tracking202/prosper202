@@ -56,6 +56,18 @@ final class PostbackCodeTest extends TestCase
         self::assertSame(2, substr_count($snippets['universal']['javascript'], '&p202_token=' . $token), 'the script and its fallback');
     }
 
+    /** The placeholders JVZoo's help page documents for a Purchase postback, unencoded, and the token last. */
+    public function testTheJvzooAffiliateUrlCarriesJvzoosPlaceholders(): void
+    {
+        $token = '0123456789abcdef0123456789abcdef';
+        $root = 'https://' . self::ROOT_PATH;
+        self::assertSame(
+            $root . 'gpb.php?amount={affiliate_amount}&subid={tid}&txid={transaction_id}&status={transaction_type}&p202_token=' . $token,
+            PostbackCode::jvzooAffiliate($root, $token)
+        );
+        self::assertStringEndsWith('&status={transaction_type}', PostbackCode::jvzooAffiliate($root, ''));
+    }
+
     /**
      * @return array<string, array{bool, string, string, string, string}>
      */

@@ -307,7 +307,7 @@ func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
 }
 
 func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T) {
-	for _, mode := range []string{"redirect", "target refused", "matched", "clone redirect", "clone matched"} {
+	for _, mode := range []string{"redirect", "target refused", "matched", "clone redirect", "clone matched", "clone served"} {
 		t.Run(mode, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
@@ -318,6 +318,18 @@ func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T
 				switch r.URL.Path {
 				case "/api/v3/capabilities":
 					taskBatchReply(w, 1)
+				case "/api/v3/campaigns/1/clone":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("clone request omitted the verified target")
+					}
+					if mode == "clone served" {
+						writes.Add(1)
+						fmt.Fprint(w, `{"data":{"aff_campaign_id":2}}`)
+						return
+					}
+					// A server without the route: the CLI reads the campaign and creates the copy.
+					w.WriteHeader(http.StatusNotFound)
+					fmt.Fprint(w, `{"error":true,"message":"Not found","status":404}`)
 				case "/api/v3/campaigns", "/api/v3/campaigns/1":
 					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
 						t.Error("campaign request omitted the verified target")
@@ -361,6 +373,12 @@ func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T
 				args = []string{"campaign", "clone", "1"}
 			}
 			_, _, err := executeCommand(args...)
+			if mode == "clone served" {
+				if err != nil || reads.Load() != 0 || writes.Load() != 1 {
+					t.Fatalf("reads=%d writes=%d err=%v", reads.Load(), writes.Load(), err)
+				}
+				return
+			}
 			if strings.HasSuffix(mode, "matched") {
 				wantURL := "https://example.test/summer"
 				if strings.HasPrefix(mode, "clone") {
