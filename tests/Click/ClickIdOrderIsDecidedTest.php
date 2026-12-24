@@ -130,7 +130,7 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' latest visit.'],
         '202-config/Click/ReClickBackfill.php::moveCursor' => [1, 'Whether that walk is past the click it failed on.'],
         '202-config/Click/ReClickBackfill.php::progress' => [1, 'How far that walk is.'],
-        '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [3, self::BEFORE_EDGE],
+        '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [2, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_measurement_tables' => [1, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_reclick_backfill_mark' => [1, self::BEFORE_EDGE],
     ];

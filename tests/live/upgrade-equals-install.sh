@@ -297,6 +297,7 @@ say "5. compare the rows both installs seed"
 #                            1.9.55 account keeps its privacy setting
 #                            ('disabled') where a fresh install's starts at 'eu'
 #   202_attribution_models   compared below without its timestamps
+#   202_schema_repairs       compared below without its timestamp
 #   202_attribution_backfill the upgrade's own marker for bringing the clicks
 #                            recorded before it into attribution; a fresh
 #                            install has nothing from before (checked below)
@@ -316,7 +317,7 @@ say "5. compare the rows both installs seed"
 #                            nothing earlier to mark (checked below)
 #   202_audit_log            what was done to this install: its upgrade, or
 #                            its setup (checked below)
-ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes 202_audit_log '
+ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes 202_schema_repairs 202_audit_log '
 ROWS_COMPARED=0
 ROW_DIFFS=()
 while IFS= read -r table; do
@@ -362,6 +363,11 @@ eq "$(mysql_q -N "$DB_FRESH" -e "$ANSWER")" "1/1" \
 MODELS="SELECT user_id, model_name, model_slug, model_type, weighting_config, lookback_days, status, is_default FROM 202_attribution_models ORDER BY model_id"
 eq "$(mysql_q -N "$DB_UP" -e "$MODELS")" "$(mysql_q -N "$DB_FRESH" -e "$MODELS")" \
     "the account's default attribution model is the one a fresh install gives it"
+REPAIRS="SELECT \`repair\`, revision, completed_at > UNIX_TIMESTAMP() - 3600 FROM 202_schema_repairs ORDER BY \`repair\`"
+eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_schema_repairs WHERE \`repair\` = 'schema-$CODE'")" "1" \
+    "a fresh install records the build whose schema it holds"
+eq "$(mysql_q -N "$DB_UP" -e "$REPAIRS")" "$(mysql_q -N "$DB_FRESH" -e "$REPAIRS")" \
+    "the upgrade records the same build as a fresh install, so neither takes the step again"
 PRIVACY="SELECT GROUP_CONCAT(user_pref_privacy ORDER BY user_id) FROM 202_users_pref"
 eq "$(mysql_q -N "$DB_UP" -e "$PRIVACY")" "disabled" "the $ORIGIN_VERSION account keeps its privacy setting through the upgrade"
 eq "$(mysql_q -N "$DB_FRESH" -e "$PRIVACY")" "eu" "a fresh install's account starts at privacy eu"

@@ -15,7 +15,8 @@ use Prosper202\User\PasswordResetLink;
  * Sends an alert on the account's own channels: its Slack incoming webhook
  * (SlackWebhook, guarded), its email address (PHP's mail(), as the password
  * reset sends), and its webhooks subscribed to the alert's event (queued;
- * the cron's dispatcher signs and sends them). Each channel is read from the
+ * the cron's dispatcher signs and sends them; one held for a dead webhook
+ * has reached no one, so it is no delivery). Each channel is read from the
  * alert's account, never another's.
  */
 final class AlertNotifier
@@ -255,18 +256,24 @@ final class AlertNotifier
                 $subscribedTo = $alert->kind === AlertKind::Test
                     ? array_map(static fn (AlertKind $kind): string => $kind->value, AlertKind::DETECTED)
                     : [$alert->kind->value];
-                $queued = (new MysqlWebhookRepository($this->conn))->enqueueFor(
+                $have = (new MysqlWebhookRepository($this->conn))->enqueueFor(
                     $alert->userId,
                     $alert->kind->value,
                     $subscribedTo,
-                    $alert->payload() + ['url' => $this->pageUrl($alert)]
+                    $alert->payload() + ['url' => $this->pageUrl($alert)],
+                    null,
+                    MysqlAlertStore::incidentId($alert) . ':' . $alert->incidentKey
                 );
-                if ($queued === 0) {
+                if ($have['active'] > 0) {
+                    $result['taken'][] = self::WEBHOOK;
+                } elseif ($have['dead'] > 0) {
+                    $result['failed'][self::WEBHOOK] = 'every webhook that takes '
+                        . ($alert->kind === AlertKind::Test ? 'the alerts' : $alert->kind->value)
+                        . ' is dead, so it is held and not sent; revive one (p202 ltv webhooks revive)';
+                } else {
                     $result['skipped'][self::WEBHOOK] = $alert->kind === AlertKind::Test
                         ? 'no webhook subscribes to the alerts'
                         : 'no webhook subscribes to ' . $alert->kind->value;
-                } else {
-                    $result['taken'][] = self::WEBHOOK;
                 }
             } catch (\Throwable $e) {
                 $result['failed'][self::WEBHOOK] = 'it could not be queued: ' . $e->getMessage();

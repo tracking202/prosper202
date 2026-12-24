@@ -106,7 +106,7 @@ if (!$cvar_sql_row || $notTheListingAccounts || $notThePurLinksAccount) {
 }
 
 // Postback authentication: the click's account's token or signature, before anything is written.
-p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
+p202RequirePostbackAuth($db, $cvar_sql_row['user_id'] ?? null, 'gpb', $request);
 // What the request proved is kept with what it records, whatever the account's mode.
 $confirmedBy = p202PostbackConfirmedBy($db, $cvar_sql_row['user_id'] ?? null, 'gpb');
 
@@ -129,11 +129,12 @@ $mysql['payout'] = (string) ($cvar_sql_row['click_payout'] ?? '');
 $mysql['cpc'] = (string) ($source_row['click_cpc'] ?? '');
 $mysql['ppc_account_id'] = (string) ($source_row['ppc_account_id'] ?? '');
 
-if (array_key_exists('amount', $request) && is_numeric($request['amount'])
-	&& !\Prosper202\Conversion\Ledger\ReversalStatus::takesBackAll($request['status'] ?? null, $request['amount'])) {
+$sentAmount = \Prosper202\Conversion\SentAmount::of($request['amount'] ?? null);
+if ($sentAmount->value !== null
+	&& !\Prosper202\Conversion\Ledger\ReversalStatus::takesBackAll($request['status'] ?? null, $sentAmount->value)) {
 	$mysql['use_pixel_payout'] = 1;
-	$mysql['payout'] = $db->real_escape_string((string)$request['amount']);
-	$mysql['click_payout'] = $db->real_escape_string((string)$request['amount']);
+	$mysql['payout'] = $sentAmount->value;
+	$mysql['click_payout'] = $sentAmount->value;
 }
 
 // Raw: replaceTokens() encodes them, and no statement here reads them.
@@ -179,6 +180,12 @@ if ($webEvent !== null && $webEvent['status'] !== 'no_goals') {
 }
 $eventName = $webEvent['event_name'] ?? null;
 
+if ($sentAmount->refusal !== null) {
+	// Never recorded at the campaign's payout: the sender named another amount.
+	p202RefuseAmount($db, (int) $mysql['click_id'], (int) $cvar_sql_row['user_id'], $request, $sentAmount->refusal);
+	p202RespondJsonError(422, $sentAmount->refusal);
+}
+
 $reversal = p202ExtractReversal($request);
 $pixelTypes = new \ArrayObject();
 try {
@@ -192,7 +199,7 @@ try {
 			'ip'              => p202StoredVisitorIp(),
 			'pixel_type'      => 2,
 			'user_agent'      => p202StoredUserAgent(),
-			'click_payout'    => ($mysql['use_pixel_payout'] == 1) ? (string) ($request['amount'] ?? '0') : '',
+			'click_payout'    => ($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '',
 			'source'          => \Prosper202\Conversion\Ledger\ConversionSource::POSTBACK->value,
 			'reversal'        => $reversal['reversal'],
 			'reversal_ref'    => $reversal['reversal_ref'],
@@ -212,7 +219,7 @@ try {
 		$matchedBy,
 		(string) ($cvar_sql_row['click_cpa'] ?? ''),
 		$mysql['use_pixel_payout'] == 1,
-		($mysql['use_pixel_payout'] == 1) ? (string) ($request['amount'] ?? '') : '',
+		($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '',
 		p202ExtractTransactionId($request),
 		p202ExtractCustomer($request),
 		p202ExtractItems($request),
@@ -236,7 +243,12 @@ try {
 	p202RespondJsonError(422, $valueError->getMessage());
 } catch (\Prosper202\Conversion\Ledger\ReversalException $reversalError) {
 	p202RespondJsonError(
-		$reversalError->kind === \Prosper202\Conversion\Ledger\ReversalException::CONFLICT ? 422 : 404,
+		match ($reversalError->kind) {
+			\Prosper202\Conversion\Ledger\ReversalException::CONFLICT => 422,
+			// Recorded once a rate is kept: a sender that retries failures sends it again.
+			\Prosper202\Conversion\Ledger\ReversalException::NO_RATE => 503,
+			default => 404,
+		},
 		$reversalError->getMessage()
 	);
 } catch (\Throwable $conversionError) {

@@ -312,7 +312,8 @@ class AttributionController
         $source = $this->touchSource($params);
         // The account's zone: group_by=day's days are its calendar days.
         $timezone = $this->accountTimezone();
-        $result = (new AttributionReports($this->conn))->breakdown(
+        $reports = new AttributionReports($this->conn);
+        $result = $reports->breakdown(
             $this->userId,
             $modelId,
             $compareId,
@@ -328,6 +329,7 @@ class AttributionController
             $source
         );
         [$rows, $truncated] = PageRows::cut($result['rows'], $limit);
+        $spendLedger = $reports->spendLedger($timezone);
 
         return [
             'data' => $rows,
@@ -364,7 +366,7 @@ class AttributionController
                 // install that never had any).
                 'backfill' => (new \Prosper202\Attribution\ConversionBackfill($this->conn))->progress(),
             ],
-        ];
+        ] + ($spendLedger === null ? [] : ['spend_ledger' => $spendLedger]);
     }
 
     /**

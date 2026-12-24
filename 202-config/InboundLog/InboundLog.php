@@ -73,7 +73,7 @@ final class InboundLog
     public const REPLAY_CLAIM_SECONDS = 120;
 
     private const COLUMNS = 'inbound_id, user_id, received_at, endpoint, method, http_status, outcome, reason,'
-        . ' click_id, conversion_id, transaction_id, fields, auth, replayed_at, replay_done, match_method';
+        . ' click_id, conversion_id, transaction_id, fields, auth, replayed_at, replay_done, match_method, postback_id';
 
     public const ENDPOINTS = ['pb', 'gpb', 'px', 'gpx', 'upx', 'clickbank', 'jvzoo', 'paykickstart', 'shopify', 'zaxaa'];
 
@@ -100,12 +100,15 @@ final class InboundLog
                     return null;
                 }
             }
+            // Named only when there is one: until the 1.9.81 upgrade has made the column, no request can name one.
+            $onPostback = $entry->postbackId !== null;
             $stmt = $conn->prepareWrite(
                 'INSERT INTO ' . TableRegistry::INBOUND_LOG
-                . ' (user_id, received_at, endpoint, method, http_status, outcome, accepted, reason, click_id, conversion_id, transaction_id, fields, auth, match_method)'
-                . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                . ' (user_id, received_at, endpoint, method, http_status, outcome, accepted, reason, click_id, conversion_id, transaction_id, fields, auth, match_method'
+                . ($onPostback ? ', postback_id' : '') . ')'
+                . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?' . ($onPostback ? ', ?' : '') . ')'
             );
-            $conn->bind($stmt, 'iissisisiissss', [
+            $conn->bind($stmt, 'iissisisiissss' . ($onPostback ? 'i' : ''), [
                 $userId,
                 $now,
                 substr($entry->endpoint, 0, 24),
@@ -113,13 +116,14 @@ final class InboundLog
                 $entry->httpStatus,
                 substr($entry->outcome, 0, 32),
                 $accepted ? 1 : 0,
-                mb_substr($entry->reason, 0, 500, 'UTF-8'),
+                mb_substr(Redactor::sentence($entry->reason), 0, 500, 'UTF-8'),
                 $entry->clickId,
                 $entry->conversionId,
                 $entry->transactionId === null ? null : mb_substr(Redactor::scalar($entry->transactionId), 0, 255, 'UTF-8'),
                 Redactor::encode($entry->fields),
                 in_array($entry->auth, PostbackAuthGate::PRESENTED, true) ? $entry->auth : '',
                 $entry->matchMethod === null ? null : substr($entry->matchMethod, 0, 16),
+                ...($onPostback ? [$entry->postbackId] : []),
             ]);
             return $conn->executeInsert($stmt);
         } catch (\Throwable $e) {
@@ -185,6 +189,15 @@ final class InboundLog
     public static function retainedSince(Connection $conn, int $userId, int $from): int
     {
         return self::retentionStart(self::retentionBuckets($conn, $userId), $from);
+    }
+
+    /**
+     * completeForAuthReadiness() for a saved postback, no request of which can
+     * predate $createdAt: the log is whole from the later of the two.
+     */
+    public static function completeForPostbackReadiness(Connection $conn, int $userId, int $from, int $to, int $createdAt): bool
+    {
+        return self::hasAuthenticationLogCoverage($conn, $userId, max($from, $createdAt), $to, current: false);
     }
 
     /**
@@ -444,10 +457,11 @@ final class InboundLog
      * the values those rows withhold, never runs over them: a search lists
      * only the account's own rows, or an admin's whole view.
      *
-     * @param array{outcome?: string, endpoint?: string, before?: int, search?: string, click_id?: int} $filters
+     * @param array{outcome?: string, endpoint?: string, before?: int, search?: string, click_id?: int, postback_id?: int} $filters
      *        outcome: 'refused' (anything not in ACCEPTED_OUTCOMES), 'accepted', or one outcome name;
      *        search: a subid (click id), conversion id or transaction id, matched whole;
-     *        click_id: only the requests the endpoint found that click for
+     *        click_id: only the requests the endpoint found that click for;
+     *        postback_id: only the requests whose URL named that saved postback
      * @return list<array<string, mixed>>
      */
     public function list(
@@ -491,6 +505,11 @@ final class InboundLog
             $types .= 'i';
             $values[] = $filters['click_id'];
         }
+        if (isset($filters['postback_id'])) {
+            $where .= ' AND postback_id = ?';
+            $types .= 'i';
+            $values[] = $filters['postback_id'];
+        }
         if (isset($filters['before'])) {
             $where .= ' AND inbound_id < ?';
             $types .= 'i';
@@ -506,7 +525,9 @@ final class InboundLog
         );
         $conn->bind($stmt, $types, $values);
 
-        $rows = array_map(self::row(...), $conn->fetchAll($stmt));
+        $stored = $conn->fetchAll($stmt);
+        $names = self::postbackNames($conn, $userId, $stored);
+        $rows = array_map(static fn (array $row): array => self::row($row, $names), $stored);
         if (!$withUnattributed) {
             foreach ($rows as $i => $row) {
                 if ($row['user_id'] === null) {
@@ -573,7 +594,31 @@ final class InboundLog
         $conn->bind($stmt, 'ii', [$inboundId, $userId]);
         $row = $conn->fetchOne($stmt);
 
-        return $row === null ? null : self::row($row);
+        return $row === null ? null : self::row($row, self::postbackNames($conn, $userId, [$row]));
+    }
+
+    /**
+     * The names of the saved postbacks the rows came in on, deleted ones
+     * included, by id: the account's own only.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<int, array{name: string, deleted: bool}>
+     */
+    private static function postbackNames(Connection $conn, int $userId, array $rows): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(static fn (array $row): int => (int) ($row['postback_id'] ?? 0), $rows))));
+        if ($ids === []) {
+            return [];
+        }
+        $stmt = $conn->prepareRead('SELECT postback_id, name, deleted_at FROM ' . TableRegistry::SAVED_POSTBACKS
+            . ' WHERE user_id = ? AND postback_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')');
+        $conn->bind($stmt, str_repeat('i', count($ids) + 1), [$userId, ...$ids]);
+        $names = [];
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $names[(int) $row['postback_id']] = ['name' => (string) $row['name'], 'deleted' => $row['deleted_at'] !== null];
+        }
+
+        return $names;
     }
 
     /**
@@ -715,9 +760,10 @@ final class InboundLog
 
     /**
      * @param array<string, mixed> $row
+     * @param array<int, array{name: string, deleted: bool}> $postbacks the account's saved postbacks the rows name
      * @return array<string, mixed>
      */
-    private static function row(array $row): array
+    private static function row(array $row, array $postbacks): array
     {
         $fields = null;
         if (is_string($row['fields'] ?? null) && $row['fields'] !== '') {
@@ -729,7 +775,7 @@ final class InboundLog
         $replayedAt = ($row['replayed_at'] ?? null) === null ? null : (int) $row['replayed_at'];
         $auth = (string) ($row['auth'] ?? '');
         $done = (int) ($row['replay_done'] ?? 0) === 1;
-        $shaped = self::shape($row, $fields, $userId, $conversionId, $replayedAt, $auth, $done);
+        $shaped = self::shape($row, $fields, $userId, $conversionId, $replayedAt, $auth, $done, $postbacks);
 
         return $shaped + [
             'fix' => InboundFix::of($shaped),
@@ -740,6 +786,7 @@ final class InboundLog
     /**
      * @param array<string, mixed> $row
      * @param array<array-key, mixed>|null $fields
+     * @param array<int, array{name: string, deleted: bool}> $postbacks
      * @return array<string, mixed>
      */
     private static function shape(
@@ -750,8 +797,10 @@ final class InboundLog
         ?int $replayedAt,
         string $auth,
         bool $done,
+        array $postbacks,
     ): array {
         $status = (int) $row['http_status'];
+        $postbackId = ($row['postback_id'] ?? null) === null ? null : (int) $row['postback_id'];
 
         return [
             'inbound_id' => (int) $row['inbound_id'],
@@ -774,6 +823,12 @@ final class InboundLog
             'record_started_at' => $done ? null : $replayedAt,
             // How the endpoint found the click (a MatchMethod value), where it said before answering.
             'match_method' => ($row['match_method'] ?? null) === null ? null : (string) $row['match_method'],
+            // The saved postback the URL named; null when it named none, an id of null when that is none of the account's.
+            'postback' => $postbackId === null ? null : [
+                'postback_id' => isset($postbacks[$postbackId]) ? $postbackId : null,
+                'name' => $postbacks[$postbackId]['name'] ?? null,
+                'deleted' => $postbacks[$postbackId]['deleted'] ?? false,
+            ],
         ];
     }
 }

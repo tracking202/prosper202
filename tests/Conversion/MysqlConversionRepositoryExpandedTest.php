@@ -285,7 +285,7 @@ final class MysqlConversionRepositoryExpandedTest extends TestCase
         // (The dedup lookup also returns the LTV customer link since the
         // customer_id column was added.)
         $write->whenQueryContainsReturnRows(
-            'SELECT conv_id, customer_id, deleted FROM 202_conversion_logs WHERE click_id = ? AND dedupe_key = ?',
+            'SELECT conv_id, customer_id, deleted, click_payout, superseded_reason FROM 202_conversion_logs WHERE click_id = ? AND dedupe_key = ?',
             [['conv_id' => 99, 'customer_id' => null, 'deleted' => 0]]
         );
 

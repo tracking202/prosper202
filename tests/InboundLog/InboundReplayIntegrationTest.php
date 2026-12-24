@@ -163,6 +163,33 @@ final class InboundReplayIntegrationTest extends TestCase
         return (int) self::$db->insert_id;
     }
 
+    /** A refund there is no rate for yet is refused saying so, and offered again: it is recorded once there is one. */
+    public function testARefundWithNoRateYetIsRecordedOnceThereIsOne(): void
+    {
+        $campaign = 'WHERE aff_campaign_id = ' . self::CAMPAIGN;
+        self::q("DELETE FROM 202_exchange_rates WHERE from_currency = 'JPY' OR to_currency = 'JPY'");
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_currency = 'JPY', aff_campaign_foreign_payout = 5000 $campaign");
+        try {
+            $sale = self::refused('gpb', ['subid' => (string) self::CLICK, 'txid' => 'NW-9']);
+            self::assertSame('recorded', (new InboundReplay(self::$db))->replay(self::ACCOUNT, $sale)['status']);
+            self::q("UPDATE 202_aff_campaigns SET aff_campaign_payout = 60, aff_campaign_foreign_payout = 10000 $campaign");
+            $refund = self::refused('gpb', ['subid' => (string) self::CLICK, 'txid' => 'NW-9', 'amount' => '-2500'], 'failed');
+
+            $answer = (new InboundReplay(self::$db))->replay(self::ACCOUNT, $refund);
+            self::assertSame('refused', $answer['status']);
+            self::assertStringContainsString('no exchange rate between the two is kept', $answer['message']);
+            self::assertSame(['30.00000'], array_column(self::conversions(), 'click_payout'));
+            self::assertNull(InboundReplay::refusalOf(self::logRow($refund)), 'still offered');
+
+            self::q("INSERT INTO 202_exchange_rates SET from_currency = 'JPY', to_currency = 'USD', rate = 0.006, fetched_at = " . time());
+            self::assertSame('recorded', (new InboundReplay(self::$db))->replay(self::ACCOUNT, $refund)['status']);
+            self::assertSame(['30.00000', '-15.00000'], array_column(self::conversions(), 'click_payout'));
+        } finally {
+            self::q("DELETE FROM 202_exchange_rates WHERE from_currency = 'JPY'");
+            self::q("UPDATE 202_aff_campaigns SET aff_campaign_currency = 'USD', aff_campaign_payout = 30, aff_campaign_foreign_payout = 30 $campaign");
+        }
+    }
+
     /** @return list<array<string, mixed>> the click's conversion rows, oldest first */
     private static function conversions(int $click = self::CLICK): array
     {
@@ -665,6 +692,35 @@ final class InboundReplayIntegrationTest extends TestCase
         self::assertSame('refused', $answer['status'], $answer['message']);
         self::assertNull(self::logRow($bad)['record_started_at']);
         self::assertCount(1, self::conversions());
+    }
+
+    /** The event was stored and its conversion was not written: the row, given back, is recorded. */
+    public function testAnEventStoredWithoutItsConversionIsRecordedWhenTheRowIsRecordedAgain(): void
+    {
+        $db = self::requireScratch();
+        $goals = new \Prosper202\Goals\MysqlGoalRepository(new Connection($db));
+        $goal = $goals->create(self::ACCOUNT, \Prosper202\Goals\GoalScope::ACCOUNT, 0, \Prosper202\Goals\GoalDefinition::parse(
+            ['name' => 'Third signup', 'trigger' => ['event' => 'signup'], 'threshold' => ['count' => 3], 'value' => ['type' => 'fixed', 'amount' => '10']]
+        ), self::ARRIVED - 900);
+        self::q('UPDATE 202_goals SET every_campaign_since = ' . (self::ARRIVED - 900) . " WHERE goal_id = $goal");
+        try {
+            $fields = ['subid' => (string) self::CLICK, 'event' => 'signup', 'txid' => 'NW-5002'];
+            $id = self::refused('gpb', $fields);
+            $stored = p202RecordWebEvent($db, self::CLICK, $fields, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, ['at' => self::ARRIVED]);
+            self::assertSame('no_goals', $stored['status'] ?? null);
+            self::assertSame([], self::conversions());
+
+            $answer = (new InboundReplay($db))->replay(self::ACCOUNT, $id);
+
+            self::assertSame('recorded', $answer['status'], $answer['message']);
+            self::assertSame(['NW-5002'], array_column(self::conversions(), 'transaction_id'));
+        } finally {
+            foreach (['202_goal_events', '202_goal_progress', '202_goal_subjects'] as $table) {
+                self::q("DELETE FROM $table WHERE subject_type = 'click' AND subject_id = " . self::CLICK);
+            }
+            self::q("DELETE FROM 202_goal_versions WHERE goal_id = $goal");
+            self::q("DELETE FROM 202_goals WHERE goal_id = $goal");
+        }
     }
 
     public function testTheEndpointsNotesAreKeptOnTheRow(): void

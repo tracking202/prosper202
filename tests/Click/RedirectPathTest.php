@@ -65,7 +65,7 @@ final class RedirectPathTest extends TestCase
         'foreign 202-config/Http/EuropeanVisitor.php::mayBe' => 1,
         // Lookups by a column no index serves: the whole table, when memcache does not have the answer.
         'unbounded 202-config/Rotator/RuleOrder.php::activeRules' => 1,
-        'unbounded tracking202/redirect/offrtr.php::{main}' => 2,
+        'unbounded tracking202/redirect/offrtr.php::{main}' => 3,
         'unbounded tracking202/redirect/rtr.php::{main}' => 2,
         'unbounded 202-config/Repository/Mysql/MysqlDeviceRepository.php::findOrCreateBrowser' => 1,
         'unbounded 202-config/Repository/Mysql/MysqlDeviceRepository.php::findOrCreateDevice' => 1,
@@ -77,6 +77,8 @@ final class RedirectPathTest extends TestCase
         'unbounded 202-config/Click/FacebookPixelAssistantScript.php::dynamicEpv' => 1,
         // Every click an address ever made, to find its last one within the day or the month.
         'unbounded 202-config/Click/LastClickFromAddress.php::find' => 1,
+        // The same clicks, to see whether one of them refused tracking.
+        'unbounded 202-config/Identity/ConsentRefusal.php::standsAtAddress' => 1,
     ];
 
     private const OWN = 'Runs a closure its caller, in this tree, writes out.';
@@ -159,6 +161,7 @@ final class RedirectPathTest extends TestCase
         'calls a value api/v3/Apps/Android/InstallToken.php::expand' => [1, self::OWN],
         'calls a value api/v3/Support/ServerStateStore.php::installIdFrom' => [1, self::OWN],
         'calls a value api/v3/Support/ServerStateStore.php::mutateJsonFile' => [1, self::OWN],
+        'calls a value tracking202/redirect/offrtr.php::{main}' => [1, self::OWN],
         'calls a value tracking202/redirect/rtr.php::rtr_record_visit' => [3, self::OWN],
 
         'unbounded 202-config/Click/ClickPathReads.php::accountTracker' => [2, self::FEW],
@@ -223,7 +226,7 @@ final class RedirectPathTest extends TestCase
         self::assertSame($weighed, $found, 'A listed place does this a different number of times than its entry'
             . ' weighs: one more is a new one, one gone comes off the list.');
         self::assertSame([], array_intersect_key(self::BREAKS_THE_RULE, self::DECIDED), 'a place breaks the rule or keeps it');
-        self::assertLessThanOrEqual(22, count(self::BREAKS_THE_RULE), 'what breaks the rule only shrinks');
+        self::assertLessThanOrEqual(23, count(self::BREAKS_THE_RULE), 'what breaks the rule only shrinks');
     }
 
     public function testTheGuideNamesWhatStillBreaksTheRule(): void

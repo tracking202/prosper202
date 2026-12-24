@@ -38,8 +38,9 @@ final class GoogleRowsAreNotJoinedTest extends TestCase
         '202-config/Database/Schema/TableRegistry.php' => [1, 'the name itself (TableRegistry::GOOGLE, read as the name)'],
         '202-config/Database/Tables/TrackingTables.php' => [1, 'google(): the name its definition is registered under'],
         '202-config/Click/ClickRetention.php' => [1, 'TABLES: its rows are deleted with their click'],
-        '202-config/Click/MysqlClickRepository.php' => [3, 'the error that names the columns the upgrade has not added;'
-            . ' forgetVisitorDetails() deletes every row of a click but one, by the whole key'],
+        '202-config/Click/MysqlClickRepository.php' => [4, 'the error that names the columns the upgrade has not added;'
+            . ' forgetVisitorDetails() deletes every row of a click but one, by the whole key; and fillFromTemplate()\'s'
+            . ' UPDATE, joined to 202_clicks for its account, reads nothing back'],
         '202-config/Click/AdClickIdColumns.php' => [1, 'rowJoin(): the join to the click\'s one row, on the whole'
             . ' key (testRowJoinMatchesOneRowOfTheKey)'],
         '202-config/Click/AdClickIdIndex.php' => [1, 'backfillSql(): one index row for each id of each of a click\'s'

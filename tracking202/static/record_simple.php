@@ -342,6 +342,7 @@ $rsParallelClick = \Prosper202\Click\ParallelTrackingClick::find(
 if ($rsParallelClick !== null) {
     $click_id = $rsParallelClick->clickId;
     $click_id_public = $rsParallelClick->clickIdPublic;
+    $rsTemplateCampaign = $mysql['aff_campaign_id'];
     $mysql['aff_campaign_id'] = $rsParallelClick->affCampaignId;
 } else {
     $click_id = $clickRepo->allocateClickId();
@@ -460,12 +461,17 @@ if ($rsParallelClick !== null) {
     // the marks the template's hit left.
     $clickIdentity->withdrawIfWithheld($conn, (int) $mysql['user_id'], $click_id, $rsParallelClick->clickTime);
     $clickIdentity->attach($conn, (int) $mysql['user_id'], $click_id, $rsParallelClick->clickTime);
-    // The template's hit (pt.php) that finds the page's click brings the
-    // tracker's cost, keyword and c1-c4 the page's URL did not carry.
+    // The template's hit (pt.php) that finds the page's click brings what
+    // the page's URL did not carry (fillFromTemplate()).
     if (($ptTemplateHit ?? false) === true) {
         try {
             $clickRepo->fillFromTemplate(
-                \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity)
+                \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+                    ['aff_campaign_id' => $rsTemplateCampaign] + $mysql,
+                    $click_id,
+                    $clickIdentity
+                ),
+                $bid !== null
             );
         } catch (\Throwable $rsFillError) {
             error_log('Prosper202 parallel tracking: the template\'s values for click ' . $click_id
@@ -491,6 +497,10 @@ if ($rsParallelClick !== null) {
     \Prosper202\Referral\LinkTokens::store($conn, (int) $mysql['user_id'], (int) $click_id, $rsReferral['made']);
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $rsParallelLock);
+// A refusal the click's other hit stored holds for everything answered below.
+if ($rsParallelClick !== null && p202VisitorRefused($click_id, $_GET)) {
+    $_GET['p202_consent'] = '0';
+}
 
 //update the click summary table if this is a 'real click'
 #if ($click_filtered == 0) {
@@ -517,7 +527,9 @@ $mysql['click_time'] = $db->real_escape_string((string) $click_time);
 setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
-setOutboundCookie($outbound_site_url);
+// It names its page: the visitor may see another before leaving this one.
+$outbound_cookie_url = $outbound_site_url . '&lpip=' . $rsLandingPageId;
+setOutboundCookie($outbound_cookie_url);
 
 //set dirty hour
 $de = new DataEngine();
@@ -573,7 +585,7 @@ echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $cli
 ]);
 echo p202ClickCookieJs([
     'tracking202subid' => (string) $click_id,
-    'tracking202outbound' => (string) $outbound_site_url,
+    'tracking202outbound' => $outbound_cookie_url,
 ], $_GET);
 echo p202MintPersonalizationCookieJs($db, (int) $mysql['user_id'], $_GET, (int) $click_id, p202MayRecogniseVisitor($_GET, true));
 echo p202DcsClickJs(

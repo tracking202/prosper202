@@ -451,9 +451,13 @@ if ($skip_upgrade == false) {
         // and reading a segment it does not have printed a warning ahead of
         // the reason below.
         if ((upgrade_needed() == true) and ((($navigation[1] ?? '') != '202-config') and (($navigation[2] ?? '') != 'upgrade.php'))) {
-            p202_cli_fail('the database needs an upgrade: its schema is version ' . PROSPER202::prosper202_version()
-                . ' and this code is version ' . PROSPER202::php_version()
-                . '. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
+            $stored_version = (string) PROSPER202::prosper202_version();
+            $code_version = (string) PROSPER202::php_version();
+            p202_cli_fail(($stored_version === $code_version
+                ? \Prosper202\Database\SchemaVersion::unfinished($code_version)
+                : 'the database needs an upgrade: its schema is version ' . $stored_version
+                    . ' and this code is version ' . $code_version . '.')
+                . ' Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
             header('location: ' . get_absolute_url() . '202-config/upgrade.php');
             die();
         }

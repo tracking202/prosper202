@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
-use Api\V3\ErrorCode;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\SyncException;
 use Api\V3\Exception\SyncRecordException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\IdempotentCreate;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\RemoteApiClient;
@@ -145,43 +145,73 @@ class SyncController
         $requestHash = ServerStateStore::idempotencyFingerprint('sync-job', $jobPayload);
         $idempotencyScope = ServerStateStore::idempotencyScopeForUser($this->userId);
         if ($idempotencyKey !== '') {
-            $lookup = $this->store->lookupIdempotent($idempotencyScope, $idempotencyKey, $requestHash);
-            if ($lookup['state'] === 'mismatch') {
-                throw (new ValidationException(
-                    'This Idempotency-Key was already used for a different request. Resend the original '
-                    . 'sync request to replay its recorded response, or send a new Idempotency-Key to '
-                    . 'queue a different job.',
-                    ['idempotency_key' => 'Already used for a different request']
-                ))->coded(ErrorCode::IDEMPOTENCY_KEY_REUSED);
-            }
-            if ($lookup['state'] === 'replay' && is_array($lookup['response'])) {
-                $cached = $lookup['response'];
-                $cached['idempotent_replay'] = true;
-                return ['_status' => 202] + $cached;
+            $replay = IdempotentCreate::claimOrReplay(
+                $this->store,
+                $idempotencyScope,
+                $idempotencyKey,
+                $requestHash,
+                'This Idempotency-Key was already used for a different request. Resend the original '
+                . 'sync request to replay its recorded response, or send a new Idempotency-Key to '
+                . 'queue a different job.',
+                'A previous request with this Idempotency-Key did not finish, so whether it queued the '
+                . 'sync job is unknown and this key can be neither replayed nor reused. Check GET '
+                . '/sync/jobs for the job, then retry with a new Idempotency-Key if it is not there.'
+            );
+            if ($replay !== null) {
+                return ['_status' => 202] + $replay;
             }
         }
 
+        $mayStand = false;
+        try {
+            $response = $this->queueJob($jobPayload, $requestHash, $mayStand);
+        } catch (\Throwable $e) {
+            if ($idempotencyKey !== '') {
+                if ($mayStand) {
+                    $this->store->markIdempotentIndeterminate($idempotencyScope, $idempotencyKey);
+                } else {
+                    $this->store->releaseIdempotent($idempotencyScope, $idempotencyKey);
+                }
+            }
+            throw $e;
+        }
+        if ($idempotencyKey !== '') {
+            $this->store->putIdempotent($idempotencyScope, $idempotencyKey, $response, $requestHash);
+        }
+        return ['_status' => 202] + $response;
+    }
+
+    /**
+     * createJob()'s job, stored and queued: its answer.
+     *
+     * @param array<string, mixed> $jobPayload
+     * @param bool $mayStand set once the job may be stored
+     * @return array{data: array<string, mixed>}
+     */
+    private function queueJob(array $jobPayload, string $requestHash, bool &$mayStand): array
+    {
         $jobPayload['request_hash'] = $requestHash;
         // The keys are sealed in the job file and dropped when it ends
-        // (SyncProfileKeys); the fingerprint above is of the request as sent.
-        $jobPayload['source'] = $this->keys()->seal($source, 'source');
-        $jobPayload['target'] = $this->keys()->seal($target, 'target');
+        // (SyncProfileKeys); the request hash is of the request as sent.
+        $jobPayload['source'] = $this->keys()->seal($jobPayload['source'], 'source');
+        $jobPayload['target'] = $this->keys()->seal($jobPayload['target'], 'target');
         $jobId = bin2hex(random_bytes(16));
-        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, fn (): array => $this->store->createJob($jobPayload, $this->userId, $jobId));
+        $create = function () use (&$mayStand, $jobPayload, $jobId): array {
+            $mayStand = true;
+
+            return $this->store->createJob($jobPayload, $this->userId, $jobId);
+        };
+        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, $create);
         $job['attempts'] = 0;
-        $job['max_attempts'] = $maxAttempts;
+        $job['max_attempts'] = $jobPayload['max_attempts'];
         $job['next_run_at'] = time();
         $job['status'] = 'queued';
         $this->store->saveJob($job);
         $this->store->incrementMetric('jobs_started', 1);
 
-        $this->store->appendJobEvent($jobId, 'info', 'Job queued', ['entity' => $entity]);
+        $this->store->appendJobEvent($jobId, 'info', 'Job queued', ['entity' => $jobPayload['entity']]);
 
-        $response = ['data' => $this->sanitizeJobForResponse($job)];
-        if ($idempotencyKey !== '') {
-            $this->store->putIdempotent($idempotencyScope, $idempotencyKey, $response, $requestHash);
-        }
-        return ['_status' => 202] + $response;
+        return ['data' => $this->sanitizeJobForResponse($job)];
     }
 
     public function getJob(string $jobId): array

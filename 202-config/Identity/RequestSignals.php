@@ -219,6 +219,27 @@ final class RequestSignals
         return self::browserId($get[self::LANDING_PAGE_PARAM] ?? null);
     }
 
+    /**
+     * Whether the request refuses: by Global Privacy Control, or by a
+     * p202_consent other than 1 in any of $parameters (its query, its body).
+     *
+     * @param array<string, mixed> $server
+     * @param array<string, mixed> ...$parameters
+     */
+    public static function refused(array $server, array ...$parameters): bool
+    {
+        if (self::globalPrivacyControl($server)) {
+            return true;
+        }
+        foreach ($parameters as $sent) {
+            if (!self::consentGiven($sent)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function mintVisitorId(): string
     {
         return bin2hex(random_bytes(16));

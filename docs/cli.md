@@ -916,6 +916,26 @@ default) or the signing secret; the old one keeps working for
 `--grace-hours` (0 stops it at once). `conversion simulate` sends the token
 with its postback, or signs it when the account accepts only signed ones.
 
+### Saved postbacks: one per network
+
+```bash
+p202 conversion saved-postback create --name "MaxBounty"
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}' --amount '{payout}'
+p202 conversion saved-postback rotate 3 --grace-hours 0
+p202 conversion saved-postback apply-mode --dry-run
+```
+
+A saved postback has an id its URLs carry (`p202_postback`) and its own mode,
+token and signing secret, so one network's can be required, replaced or
+stopped without touching the others. A request naming one is checked against
+that one alone, and a deleted or unknown id is refused. Without `--mode` a new
+one takes the account's mode; `--mode account` makes one take it again.
+`apply-mode` puts the account's mode on every one not set individually and
+lists the ones it leaves alone; name those with `--override-ids` to change
+them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
+`conversion inbound-log --postback-id 3` lists the requests that named it. See
+the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
+
 ### Inbound log: postbacks, pixels and payment notifications received
 
 ```bash

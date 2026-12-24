@@ -18,8 +18,9 @@ declare(strict_types=1);
  *
  * argv: <pb | gpb | px | gpx | upx>
  * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME, P202_TEST_QUERY (the raw
- *       query string), P202_TEST_COOKIES (a JSON object), P202_TEST_RELEASES
- *       (1: the server can answer first and go on, as PHP-FPM can)
+ *       query string), P202_TEST_COOKIES (a JSON object), P202_TEST_FORM (a
+ *       form body, which makes it a POST), P202_TEST_RELEASES (1: the server
+ *       can answer first and go on, as PHP-FPM can)
  */
 
 // A checkout served as the web root serves tests/ too (TestScriptsAreNotServedTest).
@@ -46,6 +47,11 @@ $_SERVER = array_merge($_SERVER, [
 parse_str($query, $get);
 $_GET = $get;
 $_COOKIE = json_decode((string) (getenv('P202_TEST_COOKIES') ?: '{}'), true, 4, JSON_THROW_ON_ERROR);
+$form = (string) getenv('P202_TEST_FORM');
+if ($form !== '') {
+    parse_str($form, $_POST);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+}
 $_REQUEST = $_GET;
 
 $host = (string) (getenv('P202_TEST_DB_HOST') ?: '127.0.0.1');

@@ -74,6 +74,7 @@ final class DryRunRoutesTest extends TestCase
             'POST /campaigns/{id}/clone',
             'POST /clicks/cpc',
             'POST /clicks/delete',
+            'POST /conversions/postbacks/apply-mode',
             'POST /conversions/subids',
             'POST /conversions/subids/delete',
             'POST /conversions/subids/reset',

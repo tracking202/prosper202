@@ -41,7 +41,7 @@ third-party cookies, and many browsers block them.
 
 | Cookie | What it is for | Kept | Not set when |
 | --- | --- | --- | --- |
-| `tracking202subid`, `tracking202subid-legacy` | The number of the visitor's click, so a sale is credited to the ad that brought them. The `-legacy` copy is for old browsers. | 30 days | Held back. A refusal stops it on a landing page's visit, not on a tracking link. |
+| `tracking202subid`, `tracking202subid-legacy` | The number of the visitor's click, so a sale is credited to the ad that brought them. The `-legacy` copy is for old browsers. | 30 days | Held back or refused; removed on a refusal, by the next link or page view |
 | `tracking202subid_a_<campaign id>`, `tracking202subid_a_<campaign id>-legacy` | The same, for one campaign. | 30 days | As above |
 | `tracking202itok`, `tracking202itok_a_<campaign id>` | Proof that this browser made that click, so an app install can be credited to it. Scripts cannot read it. | 30 days | As above |
 | `tracking202pci`, `tracking202pci-legacy` | The public number of the click, on an advanced landing page, so its links lead to the right offer. | Until the browser closes | Held back |
@@ -59,7 +59,7 @@ Set by the Prosper202 landing page script, on the page's own domain.
 | `tracking202pci` | The public number of the click, on an advanced landing page. | Until the browser closes | Held back or refused |
 | `tracking202outbound` | The offer address, on a simple landing page. | Until the browser closes | Held back or refused |
 | `tracking202ctx` | The click's number, traffic source account, campaign, landing page, keyword, `c1` to `c4` values and country, for the Landing Page Optimizer (Maxx). Signed, not encrypted: anyone who holds it can read it. Only with the optimizer connected; the keyword is left out if you turned that off beside the connection. | Until the browser closes | Held back or refused; removed on a refusal |
-| `tracking202p13n`, `tracking202p13nh` | A random token, and its fingerprint, that let the page show a known customer the details you allowed. Only when you allowed fields for [personalization](../api/20-ltv.md) and the visitor is a customer you know. | 30 days | Held back |
+| `tracking202p13n`, `tracking202p13nh` | A random token, and its fingerprint, that let the page show a known customer the details you allowed. Only when you allowed fields for [personalization](../api/20-ltv.md) and the visitor is a customer you know. | 30 days | Held back or refused; removed on a refusal |
 | `_t202SubidOrig` | The number of the visitor's first click, for pages that show it or credit a later sale to it. | 7 days, or what the page sets (`t202ExpireSubidOrig`), 365 at most | Held back or refused; removed on a refusal |
 | `_t202SubidOrig_<offer id>`, `_t202SubidOrig_p<page id>` | The same, for one offer or page. Only when the page turns on `t202UseSubidOrig`. | As above | As above |
 
@@ -73,6 +73,7 @@ site named and are never sent by the browser on its own.
 | `p202lpid` | Your landing pages | A random number that recognises a visitor who returns to your site. The script adds it to links into your tracker. | Until the visitor clears it | Held back until they say yes; refused (removed); identity capture off |
 | `p202_consent`, `p202_consent_at` | Your landing pages | The visitor's own answer and when they said yes. | A yes for 395 days, a refusal until they change it | The visitor gave no answer |
 | `p202variant_<page id>` | Your landing pages | Which version of a split test the visitor saw, so they see it again. | Until the visitor clears it | Held back until they say yes; refused (removed) |
+| `p202aistep_<page id>` | Your landing pages | That the visitor answered or closed the [question for visitors from an AI ad](ai-ad-visitors.md), so they are not asked again. | Until the tab closes | Held back until they say yes; refused (removed) |
 | `t202subid` | Your Shopify store | The number of the click, put on the order so the sale is credited. Only when you added the Shopify theme snippet. | 30 days | The snippet does not ask for consent: it keeps the number of any click whose link carries one |
 
 ## Cookies for you and your team
@@ -110,6 +111,10 @@ transaction id, and the address and browser of the request that reported it.
 Each answer a visitor gives on a page is recorded with that click: yes, no or
 withdrawn, when, through what, and the banner wording they saw.
 
+If a page [asks visitors from an AI ad a question](ai-ad-visitors.md), the answer
+they pick is recorded with the click, in the `c1` to `c4` value you chose. A
+visitor who is held back is asked only after a yes, and one who refused never.
+
 What a visitor does on your landing page is recorded in two cases:
 
 - Your page calls `p202.track()`: the event's name, the properties you pass
@@ -117,8 +122,9 @@ What a visitor does on your landing page is recorded in two cases:
 - The visitor is a customer you know and carries the `tracking202p13n` cookie:
   how far they scroll, how long the page is in view, how much of a video they
   watch, and what the page reports with `t202Track()`, on that customer's
-  record. **A refusal does not stop this**: it neither removes the cookie nor
-  is asked about.
+  record. A refusal stops this and removes the cookie. A visitor your privacy
+  setting holds back who has not answered has not refused, and keeps a cookie
+  they already had.
 
 If you record customers ([LTV](../api/20-ltv.md)), it also holds what you or
 your shop send about them, such as a name, an email address, a phone number, a

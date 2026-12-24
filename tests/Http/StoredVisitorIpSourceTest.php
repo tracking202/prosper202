@@ -80,6 +80,9 @@ final class StoredVisitorIpSourceTest extends TestCase
                 . ' compares a click\'s arrived address with it (FILTER::checkUserIP)'
                 . ' (testTheSignInRecordsTheAddressItSignedInFrom)',
         ],
+        '202-config/Click/LastClickFromAddress.php' => [
+            '$address' => 'find() handing its argument to ConsentRefusal::standsAtAddress(): checked at its callers',
+        ],
         '202-config/Repository/Cached/CachedLocationRepository.php' => [
             '$address' => 'the caching decorator handing its argument to the repository it wraps:'
                 . ' checked at its callers',
@@ -260,6 +263,10 @@ final class StoredVisitorIpSourceTest extends TestCase
             '<?php $r = \\Prosper202\\Click\\LastClickFromAddress::find($conn, $_SERVER["REMOTE_ADDR"], 1, 0);',
             1,
         ];
+        yield 'a lookup of a refusal by address' => [
+            '<?php $r = \\Prosper202\\Identity\\ConsentRefusal::standsAtAddress($conn, $_SERVER["REMOTE_ADDR"], 1, 0);',
+            1,
+        ];
         yield 'another class\'s find is not one' => ['<?php $r = Other::find($conn, $ip, 1, 0);', 0];
     }
 
@@ -297,6 +304,9 @@ final class StoredVisitorIpSourceTest extends TestCase
                 $address = CallArgs::text($call['args'][1] ?? []);
                 $sites[] = [$path, $call['line'], 'LastClickFromAddress::find()', $address];
             }
+        }
+        foreach (CallArgs::calls($source, ['standsAtAddress']) as $call) {
+            $sites[] = [$path, $call['line'], $call['name'] . '()', CallArgs::text($call['args'][1] ?? [])];
         }
         foreach (CallArgs::calls($source, ['p202RecordConversion', 'p202RecordLegacyConversion']) as $call) {
             // The row's fields are an inline array, alone or as the left

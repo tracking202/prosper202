@@ -177,14 +177,20 @@ if (is_numeric($mysql['click_id'])) {
 
 		$mysql['click_cpa'] = $db->real_escape_string((string) ($cpa_row['click_cpa'] ?? ''));
 
-			if (array_key_exists('amount', $_GET) && is_numeric($_GET['amount'])) {
+			$sentAmount = \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null);
+			if ($sentAmount->refusal !== null) {
+				// The image has already been sent; the inbound log says why nothing was recorded.
+				p202RefuseAmount($db, (int) $mysql['click_id'], (int) $cpa_row['user_id'], $_GET, $sentAmount->refusal);
+				return;
+			}
+			if ($sentAmount->value !== null) {
 				$mysql['use_pixel_payout'] = 1;
-				$mysql['click_payout'] = $db->real_escape_string((string)$_GET['amount']);
+				$mysql['click_payout'] = $sentAmount->value;
 			}
 
 		// The pixel's amount, when it names one. Without one p202RecordConversion()
 		// reads no payout from here: the writer applies the campaign's default.
-		$click_payout_for_log = ($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '0') : '0';
+		$click_payout_for_log = ($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '0';
 
 		// Atomic + idempotent: locks the click, dedupes on transaction id, and
 		// applies the click update and conversion_logs insert in one transaction.
@@ -219,7 +225,7 @@ if (is_numeric($mysql['click_id'])) {
 			$matchedBy,
 			(string) ($cpa_row['click_cpa'] ?? ''),
 			$mysql['use_pixel_payout'] == 1,
-			($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '') : '',
+			($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '',
 			p202ExtractTransactionId($_GET),
 			p202ExtractCustomer($_GET),
 			p202ExtractItems($_GET),

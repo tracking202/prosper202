@@ -525,6 +525,7 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		"rename a rotator":         "p202 rotator update",
 		"rename a rotator rule":    "p202 rotator rule-update",
 		"rename a destination":     "p202 destination update",
+		"rename a postback":        "p202 conversion saved-postback update",
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
@@ -554,7 +555,7 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		}
 	}
 	// Nothing renames these.
-	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a postback", "rename a webhook", "rename a site", "rename a segment"} {
+	for _, query := range []string{"rename a visitor", "rename a conversion", "rename a webhook", "rename a site", "rename a segment"} {
 		if stdout, _, err := executeCommand(append(append([]string{"search"}, strings.Fields(query)...), "--quiet")...); err == nil {
 			t.Errorf("%s --quiet: no command does this, got %q", query, stdout)
 		}

@@ -288,6 +288,9 @@ var attrBreakdownCmd = &cobra.Command{
 dimension of the credited clicks; clicks and cost from the dimension's own clicks; and assisted
 conversions (journeys where the dimension had a touch before the converting click).
 
+Cost is what the ad platform billed for the clicks the spend ledger has, and their CPC otherwise,
+as in the reports; spend_ledger in the JSON answer says how far the spend data reaches.
+
 Without --model the report is "effective": each conversion under its campaign's model override
 when that model is active, otherwise the account default. --model and --compare-model take a
 model's id, or a type (first_touch) for the account's first active model of that type.
