@@ -84,35 +84,15 @@ type Runner struct {
 // problems become StatusError results so one broken case cannot hide the
 // rest of the suite.
 func (r *Runner) Run(cases []Case) ([]Result, error) {
-	if runtime.GOOS == "windows" {
-		return nil, fmt.Errorf("eval run needs a POSIX shell for the agent command and the p202 capture shim; run it under WSL on Windows")
-	}
-	if strings.TrimSpace(r.AgentCmd) == "" {
-		return nil, fmt.Errorf("no agent command configured")
-	}
-	bin, err := filepath.Abs(r.P202Bin)
+	bin, err := r.prepare()
 	if err != nil {
-		return nil, fmt.Errorf("resolving p202 binary path %q: %w", r.P202Bin, err)
+		return nil, err
 	}
-	if info, err := os.Stat(bin); err != nil || info.IsDir() {
-		return nil, fmt.Errorf("p202 binary not found at %s", bin)
-	}
-	if r.Stderr == nil {
-		r.Stderr = io.Discard
-	}
-	if r.Timeout <= 0 {
-		r.Timeout = 5 * time.Minute
-	}
-
-	shimDir, err := os.MkdirTemp("", "p202-eval-shim-")
+	shimDir, cleanup, err := shimDirectory()
 	if err != nil {
-		return nil, fmt.Errorf("creating shim directory: %w", err)
+		return nil, err
 	}
-	defer func() {
-		if rmErr := os.RemoveAll(shimDir); rmErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: could not remove shim dir %s: %v\n", shimDir, rmErr)
-		}
-	}()
+	defer cleanup()
 	if err := os.WriteFile(filepath.Join(shimDir, "p202"), []byte(shimScript), 0o700); err != nil {
 		return nil, fmt.Errorf("writing p202 shim: %w", err)
 	}
@@ -127,6 +107,45 @@ func (r *Runner) Run(cases []Case) ([]Result, error) {
 		results = append(results, r.runCase(c, baseEnv, shimDir))
 	}
 	return results, nil
+}
+
+// prepare checks what every run needs, fills in the defaults, and answers the
+// absolute path of the binary under test.
+func (r *Runner) prepare() (string, error) {
+	if runtime.GOOS == "windows" {
+		return "", fmt.Errorf("eval run needs a POSIX shell for the agent command and the p202 capture shim; run it under WSL on Windows")
+	}
+	if strings.TrimSpace(r.AgentCmd) == "" {
+		return "", fmt.Errorf("no agent command configured")
+	}
+	bin, err := filepath.Abs(r.P202Bin)
+	if err != nil {
+		return "", fmt.Errorf("resolving p202 binary path %q: %w", r.P202Bin, err)
+	}
+	if info, err := os.Stat(bin); err != nil || info.IsDir() {
+		return "", fmt.Errorf("p202 binary not found at %s", bin)
+	}
+	if r.Stderr == nil {
+		r.Stderr = io.Discard
+	}
+	if r.Timeout <= 0 {
+		r.Timeout = 5 * time.Minute
+	}
+	return bin, nil
+}
+
+// shimDirectory makes the directory the p202 shim goes in, and answers what
+// removes it.
+func shimDirectory() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "p202-eval-shim-")
+	if err != nil {
+		return "", nil, fmt.Errorf("creating shim directory: %w", err)
+	}
+	return dir, func() {
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not remove shim dir %s: %v\n", dir, rmErr)
+		}
+	}, nil
 }
 
 func (r *Runner) runCase(c Case, baseEnv []string, shimDir string) Result {
@@ -304,10 +323,16 @@ func (r *Runner) judge(c Case, reply string, runs []Invocation, env []string) (s
 // shell runs one command line through `sh -c` with the given environment and
 // stdin, bounded by the runner's timeout.
 func (r *Runner) shell(command string, env []string, stdin string) (string, string, error) {
+	return r.shellIn("", command, env, stdin)
+}
+
+// shellIn is shell in a working directory ("" for the runner's own).
+func (r *Runner) shellIn(dir, command string, env []string, stdin string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
@@ -359,7 +384,9 @@ func readCommandLog(path, outDir string) []Invocation {
 			continue
 		case "exit":
 			i, started := open[pid]
-			status, convErr := strconv.Atoi(strings.TrimSpace(value))
+			// The discovery shim adds the bytes the command printed.
+			code, printed, _ := strings.Cut(strings.TrimSpace(value), " ")
+			status, convErr := strconv.Atoi(code)
 			if started && convErr == nil {
 				runs[i].ExitCode = &status
 				if outDir != "" {
@@ -367,7 +394,15 @@ func readCommandLog(path, outDir string) []Invocation {
 						runs[i].Output = string(out)
 					}
 				}
+				if n, err := strconv.ParseInt(printed, 10, 64); err == nil {
+					runs[i].StdoutBytes = n
+				}
 				delete(open, pid)
+				continue
+			}
+		case "refused":
+			if i, started := open[pid]; started {
+				runs[i].Refused = true
 				continue
 			}
 		}

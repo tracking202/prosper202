@@ -115,6 +115,10 @@ fails even when it is right. Each result's
 lines need `--judge-cmd` to grade; without one those cases report
 `needs_judge`. `p202 eval run --help` documents the contract.
 
+`discovery/` holds cases of another kind, run with `--mode`: whether an agent
+that has never used `p202` finds the command. They need no instance; see
+[its README](discovery/README.md).
+
 The triage pair needs historical clicks in a disposable local install with
 the default eval installer account. Set `P202_EVAL_TRIAGE_BASE_URL` to that
 install's loopback URL, `P202_EVAL_TRIAGE_DB_NAME` to its scratch database,

@@ -106,6 +106,10 @@ type Invocation struct {
 	// Output is its stdout, kept only for a case with ComputedOneOf. The
 	// judge is not sent it.
 	Output string `json:"-"`
+	// Set by the discovery shim only: what the command printed on stdout,
+	// and whether the mode refused to run it.
+	StdoutBytes int64 `json:"stdout_bytes,omitempty"`
+	Refused     bool  `json:"refused,omitempty"`
 }
 
 // Succeeded says whether the command finished with exit status 0.
