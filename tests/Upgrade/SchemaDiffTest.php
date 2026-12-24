@@ -125,6 +125,17 @@ final class SchemaDiffTest extends TestCase
         }
     }
 
+    /** Every install cuts these at the same ids, so an upgrade that leaves one out left something out. */
+    public function testTheRangesOfATableCutByIdAreCompared(): void
+    {
+        foreach ([false, true] as $mysql) {
+            $a = self::partitioned('PARTITION BY RANGE (`click_id`)', 500000, 101, $mysql);
+            $b = self::partitioned('PARTITION BY RANGE (`click_id`)', 500000, 100, $mysql);
+            self::assertSame([], SchemaDiff::compare(['c' => $a], ['c' => $a]));
+            self::assertNotSame([], SchemaDiff::compare(['c' => $a], ['c' => $b]), $mysql ? 'MySQL' : 'MariaDB');
+        }
+    }
+
     public function testThePartitionSchemeIsStillCompared(): void
     {
         $a = self::partitioned('PARTITION BY RANGE (`click_time`)', 1790365863, 3, false);

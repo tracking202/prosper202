@@ -182,6 +182,71 @@ if (!function_exists('_upgrade_query')) {
     }
 }
 
+if (!function_exists('_upgrade_edge_partitions')) {
+    /**
+     * The tables partitioned by click_id get the partitions a new install
+     * gives the edge's click ids (PartitionStrategy::splitAtEdge()), cut
+     * from their last one. A table that is not partitioned, or has them, is
+     * left as it is.
+     *
+     * The split copies the rows of the last partition, and no click can be
+     * written to the table while it does: 22 s for 3 million rows of
+     * 202_clicks_advance, 18 s for 202_clicks_record, 0.05 s for an empty
+     * one (MariaDB 10.11, a loaded 4-core machine). That partition is empty until the
+     * install has given out 50 million ids; one estimated to hold more than
+     * $mostRows is left for the operator to split when
+     * clicks can wait, with the statement in the log: only an install that
+     * sets up an edge gains from it, and its edge clicks are stored in the
+     * last partition until then.
+     *
+     * @return bool false when a table could not be read or split
+     */
+    function _upgrade_edge_partitions(int $mostRows = 1000000): bool
+    {
+        $ok = true;
+        foreach (\Prosper202\Database\Schema\PartitionStrategy::getRangePartitionTables() as $config) {
+            if ($config['column'] !== 'click_id') {
+                continue;
+            }
+            $table = $config['table'];
+            // How it is partitioned is compared here: MySQL 8 refuses to compare PARTITION_METHOD with a
+            // string on a server set to utf8_unicode_ci (errno 1267).
+            $read = _upgrade_query('SELECT PARTITION_NAME AS name, PARTITION_DESCRIPTION AS below, TABLE_ROWS AS held,'
+                . ' PARTITION_METHOD AS method, PARTITION_EXPRESSION AS cut_by'
+                . ' FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'' . $table . '\''
+                . ' ORDER BY PARTITION_ORDINAL_POSITION');
+            if (!$read instanceof \mysqli_result) {
+                _upgrade_note('could not read the partitions of ' . $table . '; the 1.9.82 upgrade will retry.');
+                $ok = false;
+                continue;
+            }
+            $partitions = array_filter(
+                $read->fetch_all(MYSQLI_ASSOC),
+                static fn (array $row): bool => $row['method'] === 'RANGE' && trim((string) $row['cut_by'], '`') === 'click_id'
+            );
+            $last = array_pop($partitions);
+            $below = $partitions === [] ? '0' : (string) $partitions[count($partitions) - 1]['below'];
+            // The boundary before the last is past the edge's first id once the table is split.
+            if ($last === null || $last['below'] !== 'MAXVALUE' || \Prosper202\Click\ClickId::isEdge((int) $below)) {
+                continue;
+            }
+            $split = \Prosper202\Database\Schema\PartitionStrategy::splitAtEdge($table, (string) $last['name']);
+            if ((int) $last['held'] > $mostRows) {
+                error_log('Prosper202 upgrade: ' . $table . ' keeps one partition for the click ids past '
+                    . $below . ', about ' . (int) $last['held'] . ' rows. Splitting it copies them and holds clicks back'
+                    . ' meanwhile, so it was not done. If you set up an edge, run this when clicks can wait: ' . $split);
+                continue;
+            }
+            if (_upgrade_query($split) === false) {
+                _upgrade_note('could not give ' . $table . ' its partitions for edge clicks; the 1.9.82 upgrade will retry.');
+                $ok = false;
+            }
+        }
+
+        return $ok;
+    }
+}
+
 if (!function_exists('_upgrade_openai_pixel_type')) {
     /**
      * The ChatGPT Ads Pixel traffic source pixel type at its id, 7
@@ -6289,6 +6354,7 @@ class UPGRADE
 
         if ($prosper202_version == '1.9.81') {
             $dropped_ok = _upgrade_drop_revcontent_credentials();
+            $partitions_ok = _upgrade_edge_partitions();
             // Reconcile all 1.9.82 tables before advancing the stored version.
             // Everything here is safe to repeat, as in the 1.9.81 step.
             $step_ok = _upgrade_measurement_tables([
@@ -6332,7 +6398,7 @@ class UPGRADE
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // device_name, on the keys apps sign in for (AppSignIn).
                 \Prosper202\Database\Tables\UserTables::apiKeys(),
-            ]) && $dropped_ok;
+            ]) && $dropped_ok && $partitions_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
                     $prosper202_version = '1.9.82';
@@ -6340,8 +6406,8 @@ class UPGRADE
                     _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
                 }
             } else {
-                _upgrade_note('a table of the 1.9.82 step could not be reconciled, or a dropped column is still there (the list above);'
-                    . ' leaving version at 1.9.81 so the next run retries.');
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled or split for edge clicks, or a dropped column is still there'
+                    . ' (the list above); leaving version at 1.9.81 so the next run retries.');
             }
         }
 

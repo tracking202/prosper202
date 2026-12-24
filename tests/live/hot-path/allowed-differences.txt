@@ -39,3 +39,4 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_backup_runs -- a new table: every backup made or tried
 (at the end) 202_backup_settings -- a new table: where and when the database is backed up
 (at the end) 202_schema_repairs -- the revision changes again with the two backup tables
+(at the end) 202_schema_repairs -- the upgrade step gained a data step, the split of the click tables at the edge's click ids, which the revision names

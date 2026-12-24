@@ -10,7 +10,8 @@
  * With --fill-click-ad-ids it runs only that part of the 1.9.80 step and
  * returns what it answered and how many rows the server read for it.
  *
- * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME
+ * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME, and P202_TEST_COLLATION for the connection's, which is
+ *       otherwise the server's, as on an install
  * Prints "RETURNED <json>" when the ladder returns and "THREW <class>:
  * <message>" when it throws; what the ladder logs goes to stderr.
  */
@@ -44,6 +45,11 @@ $db = mysqli_connect(
 if (!$db instanceof mysqli) {
     fwrite(STDERR, "could not connect to the scratch database\n");
     exit(2);
+}
+
+$collation = (string) getenv('P202_TEST_COLLATION');
+if ($collation !== '') {
+    $db->query("SET collation_connection = '" . $db->real_escape_string($collation) . "'");
 }
 
 $stand_in = new class {

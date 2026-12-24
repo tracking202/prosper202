@@ -67,7 +67,7 @@ final readonly class PartitionInstaller
      */
     private function createRangePartitions(string $tableName, string $column, int $increment): void
     {
-        $sql = PartitionStrategy::byRange($tableName, $column, 100, $increment);
+        $sql = PartitionStrategy::byRange($tableName, $column, 100, $increment, $column === 'click_id');
         $this->executePartitionSql($tableName, $sql);
     }
 

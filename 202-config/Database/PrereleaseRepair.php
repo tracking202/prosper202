@@ -59,6 +59,7 @@ final class PrereleaseRepair
         '_upgrade_schedule_postback_token' => 1,
         '_upgrade_trim_rotator_criteria' => 1,
         '_upgrade_drop_revcontent_credentials' => 1,
+        '_upgrade_edge_partitions' => 1,
         'SettlementSchema::repair' => 1,
         'NotificationSchema::repair' => 1,
         'IngestionTime::repair' => 1,
