@@ -116,6 +116,12 @@ final class ShowRows
         return $this->mode === self::PLAIN;
     }
 
+    /** Whether a row has other clicks' outcomes beside its own. */
+    public function combinesClicks(): bool
+    {
+        return $this->mode === self::REAL;
+    }
+
     /** What stands for 202_dataengine in a FROM, before its alias. */
     public function table(): string
     {

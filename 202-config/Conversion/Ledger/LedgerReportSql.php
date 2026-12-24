@@ -66,12 +66,16 @@ final class LedgerReportSql
      * selects (an SQL predicate over `202_dataengine` aliased `s`), one row
      * per part: conv_id, click_id, amount, transaction_id, source,
      * match_method, goal_id (0 unless a goal row), goal_name, primary_part.
+     * A click with no counted row has no part.
      *
      * `$clickScope` is inlined: callers pass SQL they built from integers
      * and fixed text only.
      *
      * With $shown narrowed to real or filtered clicks, click_id is the click
-     * the row counts on there.
+     * the row counts on there, and a click's value from before the ledger is
+     * a part with no conv_id where other clicks' rows count beside it: the
+     * click's own next conversion would write its row (ensureManaged()), one
+     * counted there from a repeat visit does not.
      */
     public static function partsTable(string $clickScope, ?ShowRows $shown = null): string
     {
@@ -107,6 +111,13 @@ final class LedgerReportSql
             . " FROM $clicks " . $shown->logs('INNER', 'lp', 's')
             . " LEFT JOIN 202_goals lg ON lg.goal_id = $goalId AND lg.user_id = lp.user_id"
             . ' WHERE ' . $shown->counted('lp');
+        if ($shown->combinesClicks()) {
+            // What a click's combined income has beyond its counted rows.
+            $parts .= ' UNION ALL SELECT NULL, rv.click_id, rv.income - SUM(lp.click_payout), NULL, NULL, NULL, 0, NULL, 0'
+                . " FROM $clicks " . $shown->logs('INNER', 'lp', 's')
+                . ' INNER JOIN 202_repeat_visit_outcomes rv ON rv.click_id = s.click_id AND rv.user_id = s.user_id WHERE ' . $shown->counted('lp')
+                . ' GROUP BY rv.click_id, rv.income HAVING rv.income <> SUM(lp.click_payout)';
+        }
 
         return "($parts)";
     }

@@ -844,14 +844,14 @@ class ReportSummaryForm extends ReportBasicForm
 			// the part's own amount, and the click's clicks, click-throughs,
 			// leads and cost sit on exactly one part of it, so every group
 			// adds up to its parent and to the report without the ledger
-			// levels (LedgerReportSql). A click with no counted row is one
-			// part with none, carrying its report row whole.
-			$whole = "(lcp.conv_id IS NULL OR lcp.primary_part = 1)";
+			// levels (LedgerReportSql). A click with no part is one row,
+			// carrying its report row whole.
+			$whole = "(lcp.click_id IS NULL OR lcp.primary_part = 1)";
 			$info_sql .= "
 				SUM(IF($whole, 2c.clicks, 0)) AS clicks,
 				SUM(IF($whole, 2c.click_out, 0)) AS click_out,
 				SUM(IF($whole, 2c.leads, 0)) AS leads,
-				SUM(IF(lcp.conv_id IS NULL, 2c.income, lcp.amount)) AS income,
+				SUM(IF(lcp.click_id IS NULL, 2c.income, lcp.amount)) AS income,
 				SUM(IF($whole, 2c.cost, 0)) AS cost
 			";
 		} else {
