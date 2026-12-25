@@ -46,6 +46,10 @@ class ClicksController
                 su_out.site_url_address AS outbound,
                 cfr.filter_reason, cfr.entry_id AS filter_entry_id';
 
+    /** What DETAIL_COLUMNS and DETAIL_JOINS read of the click itself. */
+    private const CLICK_COLUMNS = 'c.click_id, c.user_id, c.aff_campaign_id, c.ppc_account_id, c.landing_page_id,
+                c.click_cpc, c.click_payout, c.click_lead, c.click_filtered, c.click_bot, c.click_alp, c.click_time';
+
     private const DETAIL_JOINS = '
             LEFT JOIN 202_clicks_record cr ON c.click_id = cr.click_id
             LEFT JOIN 202_clicks_rotator crot ON c.click_id = crot.click_id
@@ -208,6 +212,7 @@ class ClicksController
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
         $countJoins = self::FILTER_JOINS . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '');
+        $countJoins = self::joinsRead($countJoins, $whereClause);
         $countSql = 'SELECT COUNT(*) as total FROM 202_clicks c ' . $countJoins . " $whereClause";
         $stmt = $this->prepare($countSql);
         $this->bind($stmt, $types, ...$binds);
@@ -215,11 +220,17 @@ class ClicksController
         $total = (int)$this->resultOf($stmt, 'Count query failed')->fetch_assoc()['total'];
         $stmt->close();
 
+        // The page is cut before its names are read: joined first, every
+        // matching click was looked up in all of DETAIL_JOINS, then sorted
+        // and dropped. Each join is on a unique key, so none adds a row.
         $sql = 'SELECT ' . self::detailColumns() . '
-            FROM 202_clicks c ' . self::DETAIL_JOINS . "
-            $whereClause
-            ORDER BY c.click_time DESC, c.click_id DESC
-            LIMIT ? OFFSET ?";
+            FROM (
+                SELECT ' . self::CLICK_COLUMNS . " FROM 202_clicks c $countJoins
+                $whereClause
+                ORDER BY c.click_time DESC, c.click_id DESC
+                LIMIT ? OFFSET ?
+            ) c " . self::DETAIL_JOINS . '
+            ORDER BY c.click_time DESC, c.click_id DESC';
 
         $binds[] = $limit;
         $types .= 'i';
@@ -245,6 +256,20 @@ class ClicksController
             'data' => $rows,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
         ];
+    }
+
+    /**
+     * The joins, one to a line, whose alias $where names. Each is on a unique
+     * key, so the rest change nothing but the time taken: without MariaDB's
+     * table elimination, a lookup in each for every click.
+     */
+    private static function joinsRead(string $joins, string $where): string
+    {
+        return implode("\n", array_filter(
+            explode("\n", $joins),
+            static fn (string $join): bool => preg_match('/ (\w+) ON /', $join, $alias) === 1
+                && str_contains($where, "$alias[1].")
+        ));
     }
 
     /**

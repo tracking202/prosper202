@@ -89,6 +89,8 @@ final class AccountScopedJoinTest extends TestCase
     private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table: its WHERE is'
         . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its joins are dimensionJoin()\'s,'
         . ' which testRuntimeBuiltSqlIsTied() runs';
+    private const CLICK_PAGE = 'the list\'s page of clicks, a derived table the names are joined to: its WHERE is'
+        . ' the count\'s ($whereClause), which begins `c.user_id = ?` with the account';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
         . ' with the user PublisherCredit::forClick() answered for the click\'s account, a Publisher of its install'
@@ -362,6 +364,9 @@ final class AccountScopedJoinTest extends TestCase
         ],
         'api/v3/Controllers/AppPostbacksController.php' => [
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
+        ],
+        'api/v3/Controllers/ClicksController.php' => [
+            'subquery without a WHERE | 202_clicks | 202_clicks' => self::CLICK_PAGE,
         ],
         'api/v3/Controllers/ReportsController.php' => [
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
