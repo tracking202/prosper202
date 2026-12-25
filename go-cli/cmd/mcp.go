@@ -180,7 +180,7 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 		}
 		return refusal
 	}
-	if spec.removes() && api.RefusedAsUnstageable(err) {
+	if (spec.removes() || spec.MayRemove && !proposesAll) && api.RefusedAsUnstageable(err) {
 		// An install older than the route's proposals: the usual hint, drop
 		// --staged, is not the assistant's to take.
 		return withHint(err, "Nothing was removed: this install cannot record it as a proposal, and an AI app's removal is never sent any other way. "+

@@ -1351,7 +1351,7 @@ p202 --json ltv next-offer get 42 --pool studio
 p202 --json ltv next-offer impression 42 --pool studio --campaign-id 8
 ```
 
-Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. These writes cannot be staged.
+Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. `apply` takes `--staged`. From `p202 mcp`, a policy that leaves out a saved pool or offer rule is only proposed.
 
 Local and hosted MCP can request `offer_pools_get` and `offer_pools_compare` through `get_more_tools`. Hosted users must opt into customer records and have campaign data and Setup access. Check `whoami` for `ltv.offer_pools_read`. Publishing and logging deliveries stay local. For a single customer the local tools include `offer_pools_preview` and `next_offer_get`.
 
@@ -1420,7 +1420,7 @@ p202 ltv integrations list | create --provider P [--name S] [--config JSON | --c
                        | delete <id> [--dry-run] [--force]
 ```
 
-- **Every LTV write but the two merges refuses `--staged`** before sending
+- **Every LTV write but the two merges and `ltv offer-pools apply` refuses `--staged`** before sending
   anything: the server stages no other `/ltv` write. A delete's `--dry-run` still runs under `--staged`
   (it is a read).
 - `ltv customer erase` anonymizes: CRM fields, aliases (and their identity
@@ -1673,8 +1673,9 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes; deletes
   tool call runs one `p202 mcp call <tool>` with the server's `--profile`,
   `--staged` and `--read-only`, which the model's arguments cannot change.
 - A write tool runs once the app's approval of the tool call is given. One that
-  removes (every delete, `maxx_site_revoke`, `maxx_experiment_archive`, and
-  `rotator_set_rules` when the set leaves out a rule) answers a change id and
+  removes (every delete, `maxx_site_revoke`, `maxx_experiment_archive`,
+  `rotator_set_rules` when the set leaves out a rule, and `offer_pools_apply`
+  when the policy leaves out a pool or an offer rule) answers a change id and
   removes nothing, whatever the key may write: the person applies it with
   `p202 change apply <id>`, and `change_apply` refuses it. Its description
   tells the model to preview with `dry_run: true` first.

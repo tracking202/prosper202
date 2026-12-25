@@ -30,6 +30,8 @@ final class MysqlOfferPoolRepository
     private const COMPARISON_CAMPAIGN_BYTES = 16 * 1024 * 1024;
     private const LIVE_CAMPAIGNS = ' FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_deleted = 0';
 
+    public const CHANGED = 'Offer pools changed in another session. Reload before saving.';
+
     public function __construct(private readonly Connection $conn)
     {
     }
@@ -49,12 +51,23 @@ final class MysqlOfferPoolRepository
         return ['revision' => (int) $row['revision'], 'policy' => $policy];
     }
 
-    /** Publish a validated graph, preventing lost updates including two concurrent first saves. */
-    public function save(int $userId, int $revision, array $draft): array
+    /**
+     * Publish a validated graph, preventing lost updates including two concurrent first saves.
+     *
+     * @param (callable(list<string>): void)|null $mayLeaveOut told what the save removes, before the write. The
+     *        revision the write asks for is the one compared, so nothing changes in between.
+     */
+    public function save(int $userId, int $revision, array $draft, ?callable $mayLeaveOut = null): array
     {
         $policy = OfferPoolPolicy::validate($draft, $this->catalog($userId));
         $encoded = json_encode($policy, JSON_THROW_ON_ERROR);
-        $conflict = 'Offer pools changed in another session. Reload before saving.';
+        $conflict = self::CHANGED;
+        if ($mayLeaveOut !== null && $revision > 0) {
+            $current = $this->current($userId);
+            if ($current !== null && $current['revision'] === $revision) {
+                $mayLeaveOut(OfferPoolPolicy::leftOut($current['policy'], $policy));
+            }
+        }
         if ($revision === 0) {
             $stmt = $this->conn->prepareWrite(
                 'INSERT INTO 202_offer_pools (user_id, revision, policy, updated_at) VALUES (?, 1, ?, ?)'

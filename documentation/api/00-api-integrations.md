@@ -356,8 +356,8 @@ changed the setting it was meant to preview.
 The model proposes; a person applies. `?staged=1` on an operator-surface
 write (the CRUD entities, conversions, rotators and rules, attribution
 models and exports, users, roles, preferences, review plan deletes, an
-upload's undo, and LTV customer and company merges — no other LTV write, not
-bulk-upsert)
+upload's undo, LTV customer and company merges, and the LTV offer pools — no
+other LTV write, not bulk-upsert)
 records the operation as a **staged change** with a server-issued id instead
 of executing it, returning `202`:
 
@@ -427,8 +427,8 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   `user_slack_incoming_webhook`, and `webhook_url` are refused too, even
   though none of them matches a bare name. Paths that *are* the credential
   are refused on the same grounds: `DELETE /users/{id}/api-keys/{key}`
-  addresses the key by its own value, so it cannot be staged. Perform those
-  writes directly.
+  addresses the key by its own value, so it cannot be staged. A person
+  performs those writes directly.
 - **Expiry.** Changes expire (24h by default;
   `P202_STAGED_CHANGE_TTL_SECONDS` overrides) so a stale proposal cannot
   fire against a world that moved on. Applied and discarded changes remain
@@ -454,10 +454,14 @@ The contract, in the terms of Anthropic's commerce-agents reference:
     counts as one. A person signed in on the pages does not.
   - *A removal* is every `DELETE`, and the writes [AI agent
     limits](32-agent-guard.md) check as a delete. A redirector's rule set
-    waits only when it leaves out a rule the redirector has.
+    waits only when it leaves out a rule the redirector has, and
+    `PUT /ltv/offer-pools` only when it leaves out a pool or an offer rule the
+    account has. The change's `preview.removes` lists what goes, and applying
+    it removes nothing else: a rule or a pool added since is a `409`. A rule
+    that stays but gets fewer destinations is an edit, and runs.
   - A removal that cannot be staged (deleting clicks or subids, erasing an LTV
-    customer, automatic deletion, a sync that prunes, a destination, an ad
-    connection) is refused with `details.stageable` `false`: a person does it.
+    customer, an API key, automatic deletion, a sync that prunes, a
+    destination, an ad connection) is refused with `details.stageable` `false`: a person does it.
   - Each record is its own proposal; `p202 change apply <id> <id> …` approves
     several with one answer.
   - *A script is not held.* A key you made yourself deletes as before, and so

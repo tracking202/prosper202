@@ -150,6 +150,12 @@ final class StagedChangesController
         return self::DEFAULT_TTL_SECONDS;
     }
 
+    /** Whether a write to a stageable route can be recorded: neither its body nor its path carries a secret. */
+    public static function canRecord(string $path, array $body): bool
+    {
+        return self::secretKeysIn($body) === [] && self::secretPathReason($path) === null;
+    }
+
     /**
      * Record a proposed write. $preview is the delete dry-run preview when
      * the operation is a DELETE with one available, else null; for creates

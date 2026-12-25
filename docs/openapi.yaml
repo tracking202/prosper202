@@ -19769,7 +19769,10 @@ paths:
     put:
       tags: [LTV]
       summary: Replace the complete offer policy
-      description: Requires ltv:write, campaign data and Setup. Empty pools disable recommendations.
+      description: >-
+        Requires ltv:write, campaign data and Setup. Empty pools disable recommendations. With staged=1 it is
+        recorded as a proposal whose preview.removes names the saved pools and offer rules it leaves out. An AI
+        agent's policy that leaves one out is refused with 403 person_approval_required unless it is staged.
       operationId: ltvSaveOfferPools
       requestBody:
         required: true
@@ -19785,6 +19788,8 @@ paths:
       responses:
         '200':
           description: Published policy and incremented revision
+        '202':
+          description: Recorded as a staged change (`staged=1`); nothing was written
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':

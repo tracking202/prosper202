@@ -247,8 +247,19 @@ final class RolePermissionTest extends TestCase
                 $kind = 'crm_write';
             }
             $seen[$kind]++;
-            self::assertSame($asks($kind), $route['middleware'], "$key (line {$route['line']}) asks the $kind permission");
+            // Where a write can be staged, a propose-only key passes for that alone.
+            $expected = $asks($kind);
+            if (in_array($kind, ['crm_write', 'offer_pools_write'], true)) {
+                self::assertSame($scope('ltv:write'), $expected[0]);
+                $expected[0] = '$requireLtvWrite';
+            }
+            self::assertSame($expected, $route['middleware'], "$key (line {$route['line']}) asks the $kind permission");
         }
+        self::assertStringContainsString(
+            "\$auth->requireScope(stagedWriteRequested('POST', \$queryParams) ? 'ltv:stage' : 'ltv:write');",
+            (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/index.php'),
+            '$requireLtvWrite asks for ltv:write unless the write is only proposed'
+        );
         self::assertGreaterThan(0, min($seen), 'every LtvAccess part has its routes: ' . json_encode($seen));
     }
 

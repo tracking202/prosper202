@@ -19,7 +19,7 @@ import (
 
 // The LTV writes: customer and company records, and what other systems push
 // in (revenue, engagement events, subscriptions, products). Every one but
-// the two merges, which the server stages, goes through ltvWrite, which
+// the two merges and the offer pools, which the server stages, goes through ltvWrite, which
 // refuses --staged before anything is read or sent: a staged one would be
 // answered 422 at best, and --staged promises the write is withheld
 // (CLAUDE.md #14). A delete's --dry-run preview is a read, so it still runs
@@ -46,7 +46,7 @@ func refuseLtvStaged(cmd *cobra.Command) error {
 		}
 		hint = "Drop --staged to perform it directly; --dry-run shows what it would remove first."
 	}
-	return validationError("--staged cannot apply to `%s`: this LTV write cannot be staged (only a customer or company merge can), so nothing was sent", cmd.CommandPath()).
+	return validationError("--staged cannot apply to `%s`: this LTV write cannot be staged (only a customer or company merge and `ltv offer-pools apply` can), so nothing was sent", cmd.CommandPath()).
 		WithHint("%s", hint)
 }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\ErrorCode;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\GuardRefusedException;
 use Prosper202\AgentGuard\RouteTool;
 
@@ -30,6 +31,8 @@ final class AgentRemovals
     public const HEADER = 'x-p202-agent';
 
     private ?bool $agent = null;
+    /** @var array<string, mixed>|null the staged change being applied */
+    private ?array $applying = null;
 
     /** @param \Closure(): string $keySource ScopeRefusal::keySource() of the request's key, asked once and only for a write that removes */
     public function __construct(
@@ -59,9 +62,9 @@ final class AgentRemovals
     }
 
     /**
-     * Refuses an agent's write that removes. A redirector's rule set removes
-     * only when it leaves a rule out, which its handler knows
-     * (refuseRuleRemoval()), so it passes here.
+     * Refuses an agent's write that removes. A redirector's rule set and the
+     * offer pools remove only what they leave out, which their handlers know
+     * (refuseLeftOut()), so they pass here.
      *
      * @param array<array-key, mixed> $body
      * @throws GuardRefusedException
@@ -79,18 +82,36 @@ final class AgentRemovals
     }
 
     /**
-     * Refuses an agent's rule set that leaves out a rule the redirector has,
-     * asked where the set is compared with the stored rules, under their lock.
+     * Asked by a write that replaces a whole set, once it knows what the set
+     * leaves out and no other writer can change that. An agent's is refused.
+     * A person applying one removes what its preview named and nothing else:
+     * what was added since the proposal was never shown to them.
      *
+     * @param string $what what is left out, as "a rule the redirector has"
+     * @param list<int|string> $leftOut
      * @throws GuardRefusedException
+     * @throws ConflictException
      */
-    public function refuseRuleRemoval(): void
+    public function refuseLeftOut(string $what, array $leftOut): void
     {
+        if ($leftOut === []) {
+            return;
+        }
         if ($this->byAgent()) {
-            throw $this->refusal(
-                'This rule set leaves out a rule the redirector has, which removes it, and an AI agent\'s removal waits for a person. Nothing was written.',
-                true,
-                'write'
+            throw $this->applying !== null
+                ? $this->applyRefusal($this->applying)
+                : $this->refusal(
+                    "This write leaves out $what, which removes it, and an AI agent's removal waits for a person. "
+                        . 'Nothing was written.',
+                    true,
+                    'write'
+                );
+        }
+        $reviewed = $this->applying['preview']['removes'] ?? null;
+        if (is_array($reviewed) && array_diff($leftOut, $reviewed) !== []) {
+            throw new ConflictException(
+                "This change was proposed before $what was added, and applying it would remove that too. "
+                . 'Nothing was written: discard it and propose it again.'
             );
         }
     }
@@ -103,15 +124,27 @@ final class AgentRemovals
      */
     public function refuseApply(array $change): void
     {
+        $this->applying = $change;
+        $method = (string) ($change['method'] ?? '');
+        $path = (string) ($change['path'] ?? '');
         $body = is_array($change['payload'] ?? null) ? $change['payload'] : [];
-        if (!RouteTool::removesAnything((string) ($change['method'] ?? ''), (string) ($change['path'] ?? ''), $body) || !$this->byAgent()) {
-            return;
+        if (
+            !RouteTool::isRuleSet($method, $path) && RouteTool::removesAnything($method, $path, $body)
+            && $this->byAgent()
+        ) {
+            throw $this->applyRefusal($change);
         }
-        throw new GuardRefusedException(
-            'This change removes something, so a person applies it, not an AI agent. It is still staged: ask the user to run `p202 change apply '
-                . (string) ($change['change_id'] ?? '') . '`, or discard it.',
+    }
+
+    /** @param array<string, mixed> $change */
+    private function applyRefusal(array $change): GuardRefusedException
+    {
+        $id = (string) ($change['change_id'] ?? '');
+        return new GuardRefusedException(
+            'This change removes something, so a person applies it, not an AI agent. It is still staged: ask the user '
+                . "to run `p202 change apply $id`, or discard it.",
             ErrorCode::PERSON_APPROVAL_REQUIRED,
-            ['source' => 'apply', 'stageable' => true, 'change_id' => (string) ($change['change_id'] ?? '')]
+            ['source' => 'apply', 'stageable' => true, 'change_id' => $id]
         );
     }
 

@@ -87,7 +87,11 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         ],
         '$agentRemovals->refuseWrite' => [
             'Reads only whether the body asks a sync to prune, before the route\'s handler, which refuses its unknown keys.',
-            '$agentRemovals->refuseWrite($method, $path, $payload,',
+            '$agentRemovals->refuseWrite(',
+        ],
+        '\\Api\\V3\\Controllers\\StagedChangesController::canRecord' => [
+            'Reads only whether the body carries a secret, before the route\'s handler, which refuses its unknown keys.',
+            '\\Api\\V3\\Controllers\\StagedChangesController::canRecord($path, $payload)',
         ],
     ];
 

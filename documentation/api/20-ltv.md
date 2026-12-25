@@ -27,8 +27,9 @@ fields, companies), or sends it on (webhooks).
 - **Flags** (`is_required`) are a JSON `true`/`false`, or `1`/`0` and the
   strings `"true"`/`"false"`/`"1"`/`"0"`; anything else (`"no"`) is a `422`.
   They used to make every non-empty string true.
-- **Only a merge is stageable.** `?staged=1` records a customer or company
-  merge as a proposal; on any other LTV write it is a `422` ("This write
+- **Only a merge and the offer pools are stageable.** `?staged=1` records a
+  customer or company merge, or `PUT /ltv/offer-pools`, as a proposal; on any
+  other LTV write it is a `422` ("This write
   cannot be staged"), and `p202 ltv …` refuses `--staged` before it sends
   anything.
 - **No `Idempotency-Key`.** LTV writes do not honor the header. Their own

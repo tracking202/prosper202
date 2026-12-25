@@ -1225,6 +1225,21 @@ class RotatorsController
     }
 
     /**
+     * What a proposed rule set carries for the person approving it: what it
+     * changes, rule by rule, and the ids of the rules it removes.
+     *
+     * @param array<string, mixed> $dryRun setRules()'s answer to a dry run
+     * @return array{changes: array<string, mixed>, removes: list<int>}
+     */
+    public static function ruleSetPreview(array $dryRun): array
+    {
+        $changes = $dryRun['data']['changes'];
+        $removed = array_filter($changes['rules'], static fn (array $rule): bool => $rule['action'] === 'remove');
+
+        return ['changes' => $changes, 'removes' => array_values(array_column($removed, 'id'))];
+    }
+
+    /**
      * Hold the redirector's row until the transaction ends, so the writes of
      * its rules (a set, Setup › Redirectors' save, one rule, the
      * redirector's removal) run one after another.
@@ -1305,7 +1320,7 @@ class RotatorsController
             }
         }
         if ($removed !== []) {
-            $mayRemoveRules();
+            $mayRemoveRules(array_map(static fn (array $rule): int => (int) $rule['id'], $removed));
         }
 
         return ['rules' => $planned, 'removed' => $removed, 'changes' => self::ruleSetChanges($planned, $removed)];

@@ -895,18 +895,23 @@ var ltvReads = map[string]bool{
 var ltvStaged = map[string]string{
 	"p202 ltv customer merge": "/ltv/customers/42/merge",
 	"p202 ltv company merge":  "/ltv/companies/42/merge",
+
+	"p202 ltv offer-pools apply": "/ltv/offer-pools",
 }
 
-func TestAStagedMergeAsksNothingAndSendsAProposal(t *testing.T) {
+func TestAStagedLtvWriteAsksNothingAndSendsAProposal(t *testing.T) {
 	for command, path := range ltvStaged {
 		srv := newLtvServer(t, nil)
-		args := append(strings.Fields(command)[1:], "42", "--from", "57", "--staged")
+		method, args := "POST", append(strings.Fields(command)[1:], "42", "--from", "57", "--staged")
+		if strings.HasSuffix(command, "apply") {
+			method, args = "PUT", append(strings.Fields(command)[1:], "--revision", "3", "--policy", `{"pools":[],"offers":[]}`, "--staged")
+		}
 		if _, _, err := executeCommand(args...); err != nil {
 			t.Fatalf("%s --staged: %v", command, err)
 		}
 		reqs := srv.seen()
-		if len(reqs) != 1 || reqs[0].Method != "POST" || reqs[0].Path != path || reqs[0].RawQuery != "staged=1" {
-			t.Errorf("%s --staged sent %+v, want one POST %s?staged=1", command, reqs, path)
+		if len(reqs) != 1 || reqs[0].Method != method || reqs[0].Path != path || reqs[0].RawQuery != "staged=1" {
+			t.Errorf("%s --staged sent %+v, want one %s %s?staged=1", command, reqs, method, path)
 		}
 	}
 }

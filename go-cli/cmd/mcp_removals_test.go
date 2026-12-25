@@ -20,6 +20,7 @@ import (
 // change that removes for a GET of one.
 type removalInstall struct {
 	mu      sync.Mutex
+	pools   string // the stored offer policy
 	writes  []removalWrite
 	removed int
 	change  string
@@ -60,6 +61,12 @@ func (f *removalInstall) start(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true,"write_dry_run":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 		case strings.HasPrefix(path, "/staged-changes/") && r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(f.change))
+		case path == "/ltv/offer-pools" && r.Method == http.MethodGet:
+			pools := f.pools
+			if pools == "" {
+				pools = `{"revision":1,"policy":{"pools":[{"id":"shop"}],"offers":[{"campaign":8}]}}`
+			}
+			_, _ = w.Write([]byte(`{"data":` + pools + `}`))
 		case r.URL.Query().Get("staged") == "1":
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"data":{"change_id":"chg_0a1b2c3d4e5f60718293a4b5","status":"staged"}}`))
@@ -111,7 +118,8 @@ func TestNoMCPToolRemovesWithoutAPerson(t *testing.T) {
 			if w.Agent != "mcp" {
 				t.Errorf("%s sent %s %s without %s", s.Name, w.Method, w.Path, api.AgentHeader)
 			}
-			if w.Query == "dry_run=1" || !api.Removes(w.Method, w.Path, w.Body) {
+			// The policy sent here is empty, so it drops what is stored.
+			if w.Query == "dry_run=1" || (!api.Removes(w.Method, w.Path, w.Body) && w.Path != "/ltv/offer-pools") {
 				continue
 			}
 			if w.Query != "staged=1" {
@@ -127,6 +135,7 @@ func TestNoMCPToolRemovesWithoutAPerson(t *testing.T) {
 		}
 	}
 	want["rotator_set_rules"] = true // it drops a rule here
+	want["offer_pools_apply"] = true // and it a pool
 	for name := range want {
 		if !proposed[name] {
 			t.Errorf("%s proposed nothing", name)
@@ -216,22 +225,86 @@ func TestATerminalDeleteIsNotAnAgents(t *testing.T) {
 	}
 }
 
+func TestAnOfferPolicyIsProposedOnlyWhenItDropsSomething(t *testing.T) {
+	const stored = `{"revision":2,"policy":{"pools":[{"id":"shop","name":"Shop"},{"id":"club"}],"offers":[{"campaign":8},{"campaign":9}]}}`
+	const both = `{"id":"shop","name":"Renamed"},{"id":"club"}`
+	for name, tc := range map[string]struct{ stored, policy, query string }{
+		"keeps all":        {stored, `{"pools":[` + both + `,{"id":"new"}],"offers":[{"campaign":9},{"campaign":8,"priority":5}]}`, ""},
+		"drops a pool":     {stored, `{"pools":[{"id":"shop"}],"offers":[{"campaign":8},{"campaign":9}]}`, "staged=1"},
+		"drops a rule":     {stored, `{"pools":[` + both + `],"offers":[{"campaign":8}]}`, "staged=1"},
+		"empties it":       {stored, `{"pools":[],"offers":[]}`, "staged=1"},
+		"nothing saved":    {`{"revision":0,"policy":null}`, `{"pools":[],"offers":[]}`, ""},
+		"an unread answer": {`null`, `{"pools":[],"offers":[]}`, "refused"},
+	} {
+		f := &removalInstall{pools: tc.stored}
+		f.start(t)
+		_, _, err := mcpExecute(t, "mcp", "call", "offer_pools_apply", "--input", `{"revision":2,"policy":`+tc.policy+`}`)
+		if tc.query == "refused" {
+			if err == nil || len(f.writes) != 0 {
+				t.Errorf("%s: err %v, sent %+v; want nothing sent", name, err, f.writes)
+			}
+			continue
+		}
+		if err != nil || len(f.writes) != 1 || f.writes[0].Query != tc.query {
+			t.Errorf("%s: err %v, sent %+v, want query %q", name, err, f.writes, tc.query)
+		}
+		if api.StagedMode() {
+			t.Fatalf("%s left staged mode on", name)
+		}
+	}
+	// In a terminal the policy is written as before, with nothing asked first.
+	f := &removalInstall{pools: stored}
+	f.start(t)
+	if _, _, err := executeCommand("ltv", "offer-pools", "apply", "--revision", "2", "--policy", `{"pools":[],"offers":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.writes) != 1 || f.writes[0].Query != "" || f.writes[0].Agent != "" {
+		t.Errorf("the command sent %+v, want one plain write", f.writes)
+	}
+}
+
+// The question a person answers says what goes, not only the write.
+func TestTheApprovalNamesWhatARemovalTakes(t *testing.T) {
+	for change, want := range map[string]string{
+		`{"summary":"PUT /rotators/7/rules","payload":{"rules":[]},"preview":{"removes":[41,1234567],"changes":{"rules":[{"action":"remove","id":41,"rule_name":"US \"phones\""},{"action":"keep","id":9,"rule_name":"Kept"}]}}}`: `PUT /rotators/7/rules, which removes rule "US \"phones\"", 1234567`,
+		`{"summary":"PUT /rotators/7/rules","preview":{"removes":[],"changes":{"rules":[]}}}`:                           `PUT /rotators/7/rules, which removes nothing`,
+		`{"summary":"PUT /ltv/offer-pools","preview":{"removes":["pool shop","offer rule for campaign 8"]}}`:            `PUT /ltv/offer-pools, which removes pool shop, offer rule for campaign 8`,
+		`{"summary":"POST /ltv/customers/7/merge","payload":{"source_customer_id":1234567}}`:                            `POST /ltv/customers/7/merge, which removes customer 1234567 once its data is moved`,
+		`{"summary":"POST /conversions/uploads/3/undo","payload":[],"preview":{"would_remove":12,"dry_run":true}}`:      `POST /conversions/uploads/3/undo, which deletes this many conversions: 12`,
+		`{"summary":"PUT /rotators/7/rules","preview":{"removes":[1,2,3,4,5,6,7,8,9,10,11,12],"changes":{"rules":[]}}}`: `PUT /rotators/7/rules, which removes 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more`,
+		`{"summary":"PUT /campaigns/7","payload":{"aff_campaign_payout":2},"preview":null}`:                             `PUT /campaigns/7`,
+	} {
+		obj, err := parseDataObjectNumbers([]byte(`{"data":` + change + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := changeSummary(obj); got != want {
+			t.Errorf("said %q, want %q", got, want)
+		}
+	}
+}
+
 func TestAnAgentCannotApplyARemoval(t *testing.T) {
 	const id = "chg_0a1b2c3d4e5f60718293a4b5"
 	for name, tc := range map[string]struct {
 		change  string
 		applied bool
+		removed int
 	}{
-		"a delete":              {`{"data":{"change_id":"` + id + `","method":"DELETE","path":"/campaigns/7","summary":"DELETE /campaigns/7","payload":[],"preview":{"record":{"aff_campaign_name":"Spring"}}}}`, false},
-		"a merge":               {`{"data":{"change_id":"` + id + `","method":"POST","path":"/ltv/customers/7/merge","summary":"POST /ltv/customers/7/merge","payload":{"source_customer_id":4}}}`, false},
-		"a rule set":            {`{"data":{"change_id":"` + id + `","method":"PUT","path":"/rotators/7/rules","payload":{"rules":[]}}}`, false},
-		"a change with no path": {`{"data":{"change_id":"` + id + `"}}`, false},
-		"an update":             {`{"data":{"change_id":"` + id + `","method":"PUT","path":"/campaigns/7","payload":{"aff_campaign_payout":9}}}`, true},
+		"a delete":                 {`{"data":{"change_id":"` + id + `","method":"DELETE","path":"/campaigns/7","summary":"DELETE /campaigns/7","payload":[],"preview":{"record":{"aff_campaign_name":"Spring"}}}}`, false, 0},
+		"a merge":                  {`{"data":{"change_id":"` + id + `","method":"POST","path":"/ltv/customers/7/merge","summary":"POST /ltv/customers/7/merge","payload":{"source_customer_id":4}}}`, false, 0},
+		"a rule set":               {`{"data":{"change_id":"` + id + `","method":"PUT","path":"/rotators/7/rules","payload":{"rules":[]}}}`, false, 2},
+		"a set that drops nothing": {`{"data":{"change_id":"` + id + `","method":"PUT","path":"/rotators/7/rules","payload":{"rules":[]}}}`, true, 0},
+		"a change with no path":    {`{"data":{"change_id":"` + id + `"}}`, false, 0},
+		"an update":                {`{"data":{"change_id":"` + id + `","method":"PUT","path":"/campaigns/7","payload":{"aff_campaign_payout":9}}}`, true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &removalInstall{change: tc.change}
+			f := &removalInstall{change: tc.change, removed: tc.removed}
 			f.start(t)
 			_, _, err := mcpExecute(t, "mcp", "call", "change_apply", "--input", `{"change_id":"`+id+`"}`)
+			for len(f.writes) > 0 && f.writes[0].Query == "dry_run=1" {
+				f.writes = f.writes[1:]
+			}
 			if tc.applied {
 				if err != nil || len(f.writes) != 1 {
 					t.Fatalf("err %v, sent %+v", err, f.writes)

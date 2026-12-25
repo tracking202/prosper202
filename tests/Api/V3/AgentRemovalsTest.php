@@ -38,7 +38,7 @@ final class AgentRemovalsTest extends TestCase
         $removals = new AgentRemovals(static fn (): string => $source, $signedIn, $header);
         self::assertSame($held, $removals->byAgent());
         self::assertSame($held, self::refused(static fn () => $removals->refuseWrite('DELETE', '/campaigns/3', [], true)) !== null);
-        self::assertSame($held, self::refused(static fn () => $removals->refuseRuleRemoval()) !== null);
+        self::assertSame($held, self::refused(static fn () => $removals->refuseLeftOut('a rule', [1])) !== null);
     }
 
     public function testEveryRemovingWriteIsHeldAndNoOther(): void
@@ -51,7 +51,8 @@ final class AgentRemovalsTest extends TestCase
                 $e = self::refused(static fn () => $agent->refuseWrite(strtolower($method), $path, [], false));
                 // A rule set is asked where it is compared with the stored rules.
                 self::assertSame(RouteTool::isRuleSet($method, $path), $e === null, "$method $path");
-                self::assertNotNull(self::refused(static fn () => $agent->refuseApply(['method' => $method, 'path' => $path, 'payload' => []])), "apply $method $path");
+                $apply = self::refused(static fn () => $agent->refuseApply(['method' => $method, 'path' => $path, 'payload' => []]));
+                self::assertSame(RouteTool::isRuleSet($method, $path), $apply === null, "apply $method $path");
                 $checked++;
             }
         }
@@ -92,6 +93,29 @@ final class AgentRemovalsTest extends TestCase
         self::assertStringNotContainsString('staged=1', $cannot->getMessage());
         // An older CLI reads a 403 naming a scope as a key that needs more access.
         self::assertStringNotContainsStringIgnoringCase('scope', $canPropose->getMessage() . $cannot->getMessage());
+    }
+
+    public function testAnApplyRemovesOnlyWhatItsPreviewNamed(): void
+    {
+        $change = ['change_id' => 'chg_1', 'method' => 'PUT', 'path' => '/rotators/7/rules', 'payload' => ['rules' => []]];
+        $agent = new AgentRemovals(static fn (): string => ScopeRefusal::AI_CONNECTION, false, null);
+        $agent->refuseApply($change);
+        self::assertNull(self::refused(static fn () => $agent->refuseLeftOut('a rule', [])), 'it leaves nothing out');
+        $refused = self::refused(static fn () => $agent->refuseLeftOut('a rule', [4]));
+        self::assertNotNull($refused);
+        self::assertSame(['source' => 'apply', 'stageable' => true, 'change_id' => 'chg_1'], $refused->getDetails());
+        self::assertStringContainsString('p202 change apply chg_1', $refused->getMessage());
+
+        $person = static function (?array $preview, array $leftOut) use ($change): void {
+            $removals = new AgentRemovals(static fn (): string => ScopeRefusal::API_KEY, false, null);
+            $removals->refuseApply($change + ['preview' => $preview]);
+            $removals->refuseLeftOut('a rule', $leftOut);
+        };
+        $person(['removes' => [4, 5]], [5]);
+        $person(['removes' => [4, 5]], []);
+        $person(null, [4]); // recorded without a preview: nothing to compare with
+        $this->expectException(\Api\V3\Exception\ConflictException::class);
+        $person(['removes' => [4]], [4, 6]);
     }
 
     /** @param callable(): mixed $call */

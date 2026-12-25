@@ -1100,13 +1100,23 @@ try {
                 $auth->requirePermission($db, 'access_to_setup_section');
             },
         ]);
-        $router->group('/ltv', function (Router $r) use ($crud, $payload) {
+        // A key that may only propose reaches these routes to stage them.
+        $requireLtvWrite = static function () use ($auth, $queryParams): void {
+            $auth->requireScope(stagedWriteRequested('POST', $queryParams) ? 'ltv:stage' : 'ltv:write');
+        };
+        $router->group('/ltv', function (Router $r) use ($crud, $payload, $agentRemovals) {
             $cls = \Api\V3\Controllers\LtvController::class;
-            $r->put('/offer-pools', fn() => $crud($cls)->saveOfferPools($payload));
+            // A save that leaves out a pool or an offer rule removes it. The
+            // revision it names already holds a person's apply to what was
+            // proposed, so only an agent's is compared.
+            $r->put('/offer-pools', fn() => $crud($cls)->saveOfferPools(
+                $payload,
+                $agentRemovals->byAgent()
+                    ? static fn (array $leftOut) => $agentRemovals->refuseLeftOut('an offer pool or rule the account has', $leftOut)
+                    : null
+            ));
         }, [
-            static function () use ($auth): void {
-                $auth->requireScope('ltv:write');
-            },
+            $requireLtvWrite,
             static function () use ($auth, $db): void {
                 $auth->requirePermission($db, 'access_to_campaign_data');
             },
@@ -1179,9 +1189,7 @@ try {
             $r->patch('/products/{id}',           fn($ctx) => $crud($cls)->updateProduct(PathId::of($ctx), $payload));
             $r->delete('/products/{id}',          fn($ctx) => tap($crud($cls), fn($c) => $c->deleteProduct(PathId::of($ctx))));
         }, [
-            static function () use ($auth): void {
-                $auth->requireScope('ltv:write');
-            },
+            $requireLtvWrite,
             static function () use ($auth, $db): void {
                 $auth->requirePermission($db, 'access_to_setup_section');
             },
@@ -1507,10 +1515,10 @@ try {
         // A rule set that leaves out a rule removes it: the page's save asks
         // for remove_rotator_rule then (ajax/rotator.php), and so does this.
         // An AI agent's set that does so waits for a person; its preview runs.
-        $mayRemoveRules = static function () use ($auth, $db, $agentRemovals, $queryParams): void {
+        $mayRemoveRules = static function (array $ids = []) use ($auth, $db, $agentRemovals, $queryParams): void {
             $auth->requirePermission($db, 'remove_rotator_rule');
             if (!writeDryRunRequested($queryParams)) {
-                $agentRemovals->refuseRuleRemoval();
+                $agentRemovals->refuseLeftOut('a rule the redirector has', $ids);
             }
         };
         $router->group('/rotators', function (Router $r) use ($crud, $idempotent, $payload, $queryParams, $rotators, $mayRemoveRules) {
@@ -2397,6 +2405,7 @@ try {
     // the erase removes.
     $stageableRouter->delete('/reports/review-plans/{id}', $stageable);
     $stageableRouter->post('/ltv/customers/{id}/merge', $stageable);
+    $stageableRouter->put('/ltv/offer-pools', $stageable);
     $stageableRouter->post('/ltv/companies/{id}/merge', $stageable);
     $stageableRouter->post('/conversions/uploads/{id}/undo', $stageable);
     // An event is a write like a conversion: stageable, and applied through
@@ -2748,6 +2757,26 @@ try {
                 $stagePreview = null;
             }
         }
+        $isRuleSet = \Prosper202\AgentGuard\RouteTool::isRuleSet($method, $path);
+        if ($isRuleSet || ($method === 'PUT' && $path === '/ltv/offer-pools')) {
+            // Each replaces a whole set. The proposal names what it leaves out,
+            // and applying it removes nothing else (AgentRemovals::refuseLeftOut()).
+            try {
+                $auth->requireScope($scopeArea . ':read');
+                $stagePreview = $isRuleSet
+                    ? \Api\V3\Controllers\RotatorsController::ruleSetPreview(
+                        (new \Api\V3\Controllers\RotatorsController($db, $userId))->setRules(
+                            PathId::of($match['pathParams']),
+                            $payload,
+                            true,
+                            static fn () => $auth->requirePermission($db, 'remove_rotator_rule')
+                        )
+                    )
+                    : (new \Api\V3\Controllers\LtvController($db, $userId))->previewSaveOfferPools($payload);
+            } catch (AuthException) {
+                $stagePreview = null;
+            }
+        }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
@@ -2780,7 +2809,13 @@ try {
             if (!$dryRun) {
                 // An AI agent's removal waits for a person, before the limits
                 // are asked: they log a write they let through as run.
-                $agentRemovals->refuseWrite($method, $path, $payload, $stageableRouter->match($method, $path) !== null);
+                $agentRemovals->refuseWrite(
+                    $method,
+                    $path,
+                    $payload,
+                    $stageableRouter->match($method, $path) !== null
+                        && \Api\V3\Controllers\StagedChangesController::canRecord($path, $payload)
+                );
             }
             if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
                 $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null, $payload);

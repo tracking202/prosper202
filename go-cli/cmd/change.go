@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"p202/internal/api"
@@ -160,7 +161,8 @@ func stagedChange(c *api.Client, id string) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	obj, err := parseDataObject(data)
+	// Numbers as written: a payload is sent again, and an id is shown.
+	obj, err := parseDataObjectNumbers(data)
 	if err != nil {
 		return nil, fmt.Errorf("parsing staged change: %w", err)
 	}
@@ -171,19 +173,63 @@ func stagedChange(c *api.Client, id string) (map[string]interface{}, error) {
 // delete's preview carries it.
 var changeNameFields = []string{"aff_campaign_name", "aff_network_name", "ppc_network_name", "ppc_account_name", "landing_page_nickname", "text_ad_name", "name"}
 
-// changeSummary is the write a change records, with the name of the record a
-// delete would remove when its preview has one: an id alone does not tell
-// the person approving it what goes.
+// changeSummary is the write a change records and what it removes, as its
+// preview and payload tell: an id alone does not tell the person approving
+// it what goes.
 func changeSummary(change map[string]interface{}) string {
 	summary, _ := change["summary"].(string)
 	preview, _ := change["preview"].(map[string]interface{})
+	payload, _ := change["payload"].(map[string]interface{})
 	record, _ := preview["record"].(map[string]interface{})
 	for _, field := range changeNameFields {
 		if name, _ := record[field].(string); strings.TrimSpace(name) != "" {
 			return fmt.Sprintf("%s, %q", summary, mcpClip(name))
 		}
 	}
+	for _, kind := range []string{"customer", "company"} {
+		if id, given := payload["source_"+kind+"_id"]; given {
+			return fmt.Sprintf("%s, which removes %s %s once its data is moved", summary, kind, mcpClip(fmt.Sprint(id)))
+		}
+	}
+	if count, given := preview["would_remove"]; given {
+		return fmt.Sprintf("%s, which deletes this many conversions: %v", summary, count)
+	}
+	if removes, ok := preview["removes"].([]interface{}); ok {
+		return summary + ", which removes " + removedNames(preview, removes)
+	}
 	return summary
+}
+
+// removedNames lists what a proposed set leaves out: a redirector's rules by
+// name, an offer policy's pools and rules as the server words them.
+func removedNames(preview map[string]interface{}, removes []interface{}) string {
+	if len(removes) == 0 {
+		return "nothing"
+	}
+	names := map[string]string{}
+	changes, _ := preview["changes"].(map[string]interface{})
+	rules, _ := changes["rules"].([]interface{})
+	for _, r := range rules {
+		rule, _ := r.(map[string]interface{})
+		if name, _ := rule["rule_name"].(string); name != "" {
+			names[fmt.Sprint(rule["id"])] = name
+		}
+	}
+	const most = 10
+	var said []string
+	for i, id := range removes {
+		if i == most {
+			said = append(said, fmt.Sprintf("and %d more", len(removes)-most))
+			break
+		}
+		name, isRule := names[fmt.Sprint(id)]
+		if isRule {
+			said = append(said, fmt.Sprintf("rule %q", mcpClip(name)))
+			continue
+		}
+		said = append(said, mcpClip(fmt.Sprint(id)))
+	}
+	return strings.Join(said, ", ")
 }
 
 // refuseAgentApply refuses an AI agent applying a change that removes: that
@@ -197,6 +243,16 @@ func refuseAgentApply(c *api.Client, id string) error {
 	path, _ := change["path"].(string)
 	if method != "" && path != "" && !api.Removes(method, path, change["payload"]) {
 		return nil
+	}
+	if m := changedRuleSet.FindStringSubmatch(path); m != nil && method == "PUT" {
+		// A rule set removes only what it leaves out.
+		removes, err := ruleSetRemoves(c, m[1], change["payload"])
+		if err != nil {
+			return err
+		}
+		if !removes {
+			return nil
+		}
 	}
 	return validationError("change %s removes something (%s), so the user applies it, not an AI agent; it is still staged", id, changeSummary(change)).
 		WithHint("Ask the user to run `p202 change apply %s` in their own terminal, or to do it on the install's pages.", id)
@@ -253,6 +309,8 @@ func resolveChanges(c *api.Client, ids []string, act, past string) (result error
 	}
 	return nil
 }
+
+var changedRuleSet = regexp.MustCompile(`^/rotators/([0-9]+)/rules$`)
 
 func init() {
 	changeListCmd.Flags().String("status", "", "Filter by status")

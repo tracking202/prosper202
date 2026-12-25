@@ -113,7 +113,7 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         self::q('DELETE u FROM 202_rotator_rules u JOIN 202_rotators t ON t.id = u.rotator_id WHERE t.user_id = ' . self::USER);
         foreach (
             ['202_agent_guard', '202_agent_guard_log', '202_rotators', '202_review_plans', '202_customer_aliases', '202_customers',
-            '202_companies', '202_conversion_logs', '202_conversion_uploads', '202_clicks', '202_clicks_spy', '202_dataengine',
+            '202_companies', '202_offer_pools', '202_aff_campaigns', '202_aff_networks', '202_conversion_logs', '202_conversion_uploads', '202_clicks', '202_clicks_spy', '202_dataengine',
             '202_api_keys', '202_user_role', '202_users_pref', '202_ppc_networks', '202_users'] as $table
         ) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
@@ -214,7 +214,7 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         }
         self::assertTrue($stillThere(), 'an agent applied ' . $path);
         [, $kept] = self::request('GET', '/staged-changes/' . $change, 'plain');
-        self::assertSame(['staged', null], [$kept['data']['status'] ?? null, $kept['data']['last_error'] ?? null]);
+        self::assertSame('staged', $kept['data']['status'] ?? null);
 
         [$status, , $raw] = self::request('POST', '/staged-changes/' . $change . '/apply', 'plain', []);
         self::assertSame(200, $status, $raw);
@@ -307,6 +307,72 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         self::assertSame(1, $rules());
         self::assertWaits(self::request('PUT', $path, 'ai', ['rules' => []]), true, 'an empty set');
         self::assertSame(1, $rules());
+
+        // The proposal says what goes, and applying it takes nothing else.
+        [$status, $body, $raw] = self::request('PUT', $path . '?staged=1', 'ai', ['rules' => []]);
+        self::assertSame([202, [$first]], [$status, $body['data']['preview']['removes'] ?? null], $raw);
+        self::assertSame(200, self::request('PUT', $path, 'plain', ['rules' => [$rule('one', $first), $rule('later')]])[0]);
+        $apply = '/staged-changes/' . $body['data']['change_id'] . '/apply';
+        [$status, $body, $raw] = self::request('POST', $apply, 'plain', []);
+        self::assertSame(409, $status, $raw);
+        self::assertStringContainsString('proposed before', (string) $body['message']);
+        self::assertSame(2, $rules());
+        // Without the rule that came later it is what was approved.
+        self::assertSame(200, self::request('PUT', $path, 'plain', ['rules' => [$rule('one', $first)]])[0]);
+        self::assertSame(200, self::request('POST', $apply, 'plain', [])[0]);
+        self::assertSame(0, $rules());
+
+        // A set that leaves nothing out is an agent's to apply; a bad one is
+        // refused when it is proposed.
+        [$status, $body, $raw] = self::request('PUT', $path . '?staged=1', 'ai', ['rules' => [$rule('three')]]);
+        self::assertSame([202, []], [$status, $body['data']['preview']['removes'] ?? null], $raw);
+        [$status, , $raw] = self::request('POST', '/staged-changes/' . $body['data']['change_id'] . '/apply', 'ai', []);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(1, $rules());
+        self::assertSame(422, self::request('PUT', $path . '?staged=1', 'ai', ['rules' => [['rule_name' => '']]])[0]);
+    }
+
+    public function testAnOfferPolicyWaitsOnlyWhenItLeavesSomethingOut(): void
+    {
+        $category = self::made('/aff-networks', ['aff_network_name' => 'Agent pools'], 'aff_network_id');
+        $campaign = self::made('/campaigns', ['aff_campaign_name' => 'Agent offer', 'aff_network_id' => $category,
+            'aff_campaign_url' => 'https://offer.example/', 'aff_campaign_payout' => 5], 'aff_campaign_id');
+        $path = '/ltv/offer-pools';
+        $send = static fn (string $key, int $revision, array $pools, array $offers, string $query = '', array $headers = []): array
+            => self::request('PUT', $path . $query, $key, ['revision' => $revision, 'policy' => ['pools' => $pools, 'offers' => $offers]], $headers);
+        $stored = static function () use ($path): array {
+            $policy = self::request('GET', $path, 'plain')[1]['data']['policy'] ?? ['pools' => [], 'offers' => []];
+
+            return [count($policy['pools']), count($policy['offers'])];
+        };
+        [$shop, $club, $offer] = [['id' => 'shop', 'name' => 'Shop'], ['id' => 'club', 'name' => 'Club'], ['campaign' => $campaign]];
+
+        [$status, , $raw] = $send('every', 0, [$shop], []);
+        self::assertSame(200, $status, 'the first save leaves nothing out: ' . $raw);
+        [$status, , $raw] = $send('every', 1, [$shop, $club], [$offer]);
+        self::assertSame(200, $status, 'so does one that adds: ' . $raw);
+        foreach ([[[], []], [[$shop], [$offer]], [[$shop, $club], []]] as [$pools, $offers]) {
+            self::assertWaits($send('every', 2, $pools, $offers), true, 'a policy that leaves something out');
+            self::assertWaits($send('plain', 2, $pools, $offers, '', ['X-P202-Agent: mcp']), true, 'the same from p202 mcp');
+        }
+        self::assertSame([2, 1], $stored());
+
+        [$status, $body, $raw] = $send('every', 2, [$shop], [], '?staged=1');
+        self::assertSame(202, $status, $raw);
+        self::assertSame(['pool club', 'offer rule for campaign ' . $campaign], $body['data']['preview']['removes'] ?? null, $raw);
+        $apply = '/staged-changes/' . $body['data']['change_id'] . '/apply';
+        self::assertWaits(self::request('POST', $apply, 'every', []), true, 'an agent applies it');
+        self::assertSame([2, 1], $stored());
+        self::assertSame(409, $send('every', 1, [], [], '?staged=1')[0], 'a proposal from an older revision');
+        self::assertSame(200, self::request('POST', $apply, 'plain', [])[0]);
+        self::assertSame([1, 0], $stored());
+
+        [, $body] = $send('every', 3, [], [], '?staged=1');
+        self::assertSame(200, $send('plain', 3, [$shop, $club], [])[0], 'a script saves as before');
+        self::assertSame(409, self::request('POST', '/staged-changes/' . $body['data']['change_id'] . '/apply', 'plain', [])[0], 'the policy changed since');
+        self::assertSame([2, 0], $stored());
+        self::assertSame(200, $send('plain', 4, [], [])[0]);
+        self::assertSame([0, 0], $stored());
     }
 
     public function testMergesUndosAndReviewPlansCanBeProposed(): void
@@ -395,6 +461,8 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
             ['POST', '/system/retention/delete-before', ['before' => '2020-01-01']],
             ['POST', '/sync/jobs', ['prune' => true]],
             ['DELETE', '/ltv/customers/1', null],
+            // Its path is the key, which a proposal would keep.
+            ['DELETE', '/users/1/api-keys/' . str_repeat('a', 64), null],
             ['DELETE', '/users/1', null],
             ] as [$method, $path, $body]
         ) {
@@ -414,5 +482,14 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         self::assertSame(202, $status, $raw);
         self::assertSame(403, self::request('POST', '/staged-changes/' . $body['data']['change_id'] . '/apply', 'stager', [])[0]);
         self::assertTrue(self::sourceLives($id));
+
+        $made = static fn (string $name): int => self::made('/ltv/companies', ['name' => $name], 'company_id');
+        [$to, $from] = [$made('Shell keep'), $made('Shell merged')];
+        $merge = ['source_company_id' => $from];
+        self::assertSame(403, self::request('POST', "/ltv/companies/$to/merge", 'stager', $merge)[0]);
+        [$status, , $raw] = self::request('POST', "/ltv/companies/$to/merge?staged=1", 'stager', $merge);
+        self::assertSame(202, $status, $raw);
+        self::assertSame(403, self::request('DELETE', "/ltv/companies/$from?staged=0", 'stager')[0]);
+        self::assertSame(2, self::tally("SELECT COUNT(*) FROM 202_companies WHERE company_id IN ($to, $from)"));
     }
 }

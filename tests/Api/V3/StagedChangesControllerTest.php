@@ -74,7 +74,6 @@ final class StagedChangesControllerTest extends TestCase
             'a delete' => ['DELETE', '/campaigns/42', []],
             'a merge' => ['POST', '/ltv/customers/9/merge', ['source_customer_id' => 4]],
             'an undo' => ['POST', '/conversions/uploads/3/undo', []],
-            'a rule set' => ['PUT', '/rotators/3/rules', ['rules' => []]],
         ];
     }
 
