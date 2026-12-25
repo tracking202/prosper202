@@ -590,7 +590,7 @@ final class ClickCurrencies
      * The clicks of [$from, $to] on which rows in $currencies may count, by
      * ledgerOf()'s reading of them; more is no harm. In a report that counts
      * outcomes on another click than their own, the clicks they were moved
-     * to as well, by those clicks' own time; for any currency when $anyMoved.
+     * to as well, by those clicks' own visits; for any currency when $anyMoved.
      *
      * @param list<string> $currencies
      * @return array{0: string, 1: list<int|string>, 2: string}
@@ -604,10 +604,15 @@ final class ClickCurrencies
             return [$sql, $binds, $types];
         }
 
+        $bounds = array_values(array_filter([$from, $to], is_int(...)));
+        if ($from !== null) {
+            $bounds = [...$bounds, ...$bounds];
+        }
+
         return [
             ($sql === '' ? '' : $sql . ' UNION ') . $moved,
-            [...$binds, $userId, ...$held, ...($from === null ? [] : [$from]), ...($to === null ? [] : [$to])],
-            $types . 'i' . str_repeat('s', count($held)) . ($from === null ? '' : 'i') . ($to === null ? '' : 'i'),
+            [...$binds, $userId, ...$held, ...$bounds],
+            $types . 'i' . str_repeat('s', count($held)) . str_repeat('i', count($bounds)),
         ];
     }
 

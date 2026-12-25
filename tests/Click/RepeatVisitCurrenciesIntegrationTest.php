@@ -239,6 +239,41 @@ final class RepeatVisitCurrenciesIntegrationTest extends TestCase
         self::assertSame([0 => ['conversions' => 1, 'refund_amount' => 0.0]], self::reports()->salesBySource(self::params('real', $before)));
     }
 
+    /**
+     * The real click was clicked again since the sale was moved to it: the
+     * report has it at that visit, and 202_repeat_visit_outcomes at the one
+     * before until the next run of the cron.
+     */
+    public function testAndByItsLatestVisit(): void
+    {
+        self::seedSales();
+        $real = self::FIRST_CLICK + 1;
+        $again = self::$base + 5 * 3600;
+        self::q("UPDATE 202_click_latest_visits SET click_time = $again WHERE click_id = $real");
+        self::q("UPDATE 202_dataengine SET click_time = $again WHERE click_id = $real");
+
+        $params = self::params('real', $again - 60, $again + 60);
+        $summary = self::reports()->summary($params);
+        self::assertSame(self::ITS_ROW['real'], self::figures($summary['data'] + ['other_currencies' => $summary['other_currencies']]));
+        $rows = [
+            'campaign' => self::reports()->breakdown($params + ['breakdown' => 'campaign'])['data'],
+            'transaction' => self::reports()->breakdown($params + ['breakdown' => 'transaction'])['data'],
+            'hour' => self::reports()->timeseries($params + ['interval' => 'hour'])['data'],
+        ];
+        foreach ($rows as $by => $of) {
+            [, , $income, , $others] = self::sum($of);
+            self::assertSame([4.0, ['EUR' => [1, 25.0]]], [$income, $others], $by);
+        }
+
+        // It is in neither the hours before that visit nor the ones after.
+        $columns = static fn (int $from, int $to): array => array_filter(
+            LedgerClicks::otherColumns(LedgerClicks::forPage(self::requireScratch(), self::USER, $from, $to, ShowRows::of(self::conn(), self::USER, ['real'])))
+        );
+        self::assertSame(['other_amount_EUR', 'other_conversions_EUR'], $columns($again - 60, $again + 60));
+        self::assertSame([], $columns($again - 7200, $again - 3600));
+        self::assertSame([], $columns($again + 60, $again + 3600));
+    }
+
     public function testNoCurrencyIsNamedThatTheReportHoldsNoneOf(): void
     {
         self::seedSales();
@@ -253,6 +288,7 @@ final class RepeatVisitCurrenciesIntegrationTest extends TestCase
         // Moved to a click outside the window.
         self::q('UPDATE 202_dataengine SET click_time = click_time - 864000 WHERE click_id = ' . (self::FIRST_CLICK + 1));
         self::q('UPDATE 202_repeat_visit_outcomes SET click_time = click_time - 864000 WHERE click_id = ' . (self::FIRST_CLICK + 1));
+        self::q('UPDATE 202_click_latest_visits SET click_time = click_time - 864000 WHERE click_id = ' . (self::FIRST_CLICK + 1));
         self::assertSame([], $columns('real'));
     }
 
