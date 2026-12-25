@@ -3053,6 +3053,7 @@ try {
                     try {
                         $answer = ($target['handler'])($target['pathParams']);
                         $agentGuard->answered($proposerId, [...$guardLogs, ...$approvedLogs], $answer);
+                        $agentGuard->ran($proposerId, $p, $body);
                         if (KeyUse::isReplay($answer)) {
                             // Only the proposal was settled.
                             $keyUse->movedTo('staged-changes');
@@ -3063,6 +3064,7 @@ try {
                         foreach ([...$guardLogs, ...$approvedLogs] as $guardLog) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
                         }
+                        $agentGuard->ran($proposerId, $p, $body, $e);
                         throw $e;
                     } finally {
                         foreach ($guardLogs as $guardLog) {
@@ -3424,9 +3426,15 @@ try {
                 // A previewing write's handler reads dry_run itself.
                 $response = $keyUse->run(static fn (): mixed => ($match['handler'])($match['pathParams']));
                 $agentGuard->answered($userId, $guardLogs, $response);
+                if (!$dryRun) {
+                    $agentGuard->ran($userId, $path, $payload);
+                }
             } catch (\Throwable $e) {
                 foreach ($guardLogs as $guardLog) {
                     $agentGuard->notRun($userId, $guardLog, $e);
+                }
+                if (!$dryRun) {
+                    $agentGuard->ran($userId, $path, $payload, $e);
                 }
                 throw $e;
             } finally {

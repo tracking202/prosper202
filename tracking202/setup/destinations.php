@@ -17,6 +17,7 @@ require_once __DIR__ . '/_includes/destination_panels.php';
 require_once __DIR__ . '/_includes/ad_connection_panel.php';
 require_once __DIR__ . '/_includes/ad_campaigns_panel.php';
 
+use Api\V3\Support\AgentGuardGate;
 use Prosper202\AdPlatforms\AdConnectionInputException;
 use Prosper202\AdPlatforms\AdConnectionStore;
 use Prosper202\AdPlatforms\AdPlatformUnavailable;
@@ -138,9 +139,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $level = is_string($_POST['level'] ?? null) ? $_POST['level'] : '';
                 $objectId = is_string($_POST['object_id'] ?? null) ? $_POST['object_id'] : '';
                 OpenAiAdsCampaigns::path($level);
+                // What a person turns on, the agents' kill switch does not pause later.
+                $turnOn = static function () use ($adCampaigns, $db, $userId, $connectionId, $level, $objectId): ?array {
+                    $ran = static fn (?AdPlatformUnavailable $why) => AgentGuardGate::forRequest($db, '', $userId, true)
+                        ->ran($userId, "/ad-connections/$connectionId/$level/" . rawurlencode($objectId) . '/activate', [], $why);
+                    try {
+                        $done = $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'activate', false);
+                    } catch (AdPlatformUnavailable $e) {
+                        $ran($e);
+                        throw $e;
+                    }
+                    if ($done !== null) {
+                        $ran(null);
+                    }
+
+                    return $done;
+                };
                 $done = match ($action) {
                     'ad_campaign_pause' => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'pause', false),
-                    'ad_campaign_activate' => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'activate', false),
+                    'ad_campaign_activate' => $turnOn(),
                     'ad_campaign_template' => $adCampaigns()->setTemplate($userId, $connectionId, $level, $objectId, null, false),
                     default => $adCampaigns()->attachEventSettings($userId, $connectionId, $objectId, [], false),
                 };

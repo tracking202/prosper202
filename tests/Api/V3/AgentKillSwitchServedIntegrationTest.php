@@ -92,7 +92,7 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
-            self::$env
+            self::$env + getenv()
         );
         self::assertIsResource($server);
         self::$server = $server;
@@ -245,7 +245,7 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
             $pipes,
             $root,
-            self::$env
+            self::$env + getenv()
         );
         self::assertIsResource($process);
         $out = (string) stream_get_contents($pipes[1]);
@@ -395,6 +395,107 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
         self::assertSame([403, 'guard_denied'], [$status, $body['code'] ?? null], $raw);
         [$status, , $raw] = self::call('ai', 'POST', '/agent-guard/reset', []);
         self::assertSame(403, $status, 'it cannot let itself go: ' . $raw);
+    }
+
+    /** The switch went on a while ago, so an apply that starts now knew it. */
+    private static function switchedOnEarlier(): void
+    {
+        foreach (['202_agent_guard', '202_agent_guard_pauses'] as $table) {
+            self::q("UPDATE $table SET killed_at = killed_at - 5 WHERE user_id = " . self::USER);
+        }
+    }
+
+    /** Turned on by a person with the switch on, by hand or by applying a proposal: the cron job does not pause it a minute later. */
+    public function testWhatAPersonTurnsOnWhileItIsOnStaysOn(): void
+    {
+        $campaigns = '/ad-connections/' . self::$connection . '/campaigns/';
+        [, $body] = self::call('plain', 'GET', '/agent-guard');
+        [$status, , $raw] = self::call('plain', 'PUT', '/agent-guard', ['enabled' => false, 'applies_to' => 'ai_connections', 'policy' => $body['data']['policy']]);
+        self::assertSame(200, $status, $raw);
+        [$status, , $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate', []);
+        self::assertSame(200, $status, $raw);
+        [$status, , $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_101/template', ['template' => 'a={ad_id}']);
+        self::assertSame(200, $status, $raw);
+        [$status, $proposed, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate?staged=1', []);
+        self::assertSame(202, $status, $raw);
+        $apply = '/staged-changes/' . rawurlencode((string) $proposed['data']['change_id']) . '/apply';
+
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{"error":{"message":"down"}}']);
+        $states = static function (): array {
+            [, $body, $raw] = self::call('plain', 'GET', '/agent-guard');
+            self::assertIsArray($body['data']['pauses'], $raw);
+            $by = array_column($body['data']['pauses']['items'], 'status', 'object_id');
+            ksort($by);
+
+            return $by;
+        };
+        [$status, , $raw] = self::call('plain', 'POST', '/agent-guard/kill', []);
+        self::assertSame([200, ['cmpn_101' => 'pending', 'cmpn_102' => 'pending']], [$status, $states()], $raw);
+        self::switchedOnEarlier();
+        // A preview turns nothing on, and neither does a write the platform was never sent.
+        [$status, , $raw] = self::call('plain', 'POST', $campaigns . 'cmpn_101/activate', []);
+        self::assertSame(503, $status, $raw);
+        self::control('answer', 'POST', ['status' => 200, 'body' => '', 'path' => '/none']);
+        [$status, , $raw] = self::call('plain', 'POST', $campaigns . 'cmpn_101/activate?dry_run=1', []);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(['cmpn_101' => 'pending', 'cmpn_102' => 'pending'], $states());
+
+        [$status, , $raw] = self::call('plain', 'POST', $apply, []);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(['cmpn_101' => 'pending', 'cmpn_102' => 'cancelled'], $states());
+        self::assertSame(['approved', false, 'proposed by the agent, applied by a person while the kill switch was on; changed nothing: it was already so'], self::logged()[0]);
+        // The answer is lost, so it may be on; then the same with an answer.
+        [$status, , $raw] = self::call('plain', 'POST', $campaigns . 'cmpn_101/pause', []);
+        self::assertSame(200, $status, $raw);
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{"error":{"message":"lost"}}', 'path' => '/v1/campaigns/cmpn_101/activate']);
+        [$status, , $raw] = self::call('plain', 'POST', $campaigns . 'cmpn_101/activate', []);
+        self::assertGreaterThanOrEqual(500, $status, $raw);
+        self::assertSame(['cmpn_101' => 'cancelled', 'cmpn_102' => 'cancelled'], $states());
+        self::control('answer', 'POST', ['status' => 200, 'body' => '', 'path' => '/none']);
+        self::q("UPDATE 202_agent_guard_pauses SET status = 'pending' WHERE object_id = 'cmpn_101' AND user_id = " . self::USER);
+        [$status, , $raw] = self::call('plain', 'POST', $campaigns . 'cmpn_101/activate', []);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(['cmpn_101' => 'cancelled', 'cmpn_102' => 'cancelled'], $states());
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = 1 WHERE status = \'pending\' AND user_id = ' . self::USER);
+        $said = self::theCronJobsMinute();
+        self::assertSame(['cmpn_101' => 'active', 'cmpn_102' => 'active'], self::atThePlatform(), $said);
+    }
+
+    /** An assistant's proposal a person applies with the switch on, whose answer from the platform is lost: still the person's. */
+    public function testAnApplyWhoseAnswerWasLostStaysThePersons(): void
+    {
+        $campaigns = '/ad-connections/' . self::$connection . '/campaigns/';
+        $changes = [];
+        foreach (['cmpn_101', 'cmpn_102'] as $id) {
+            [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . $id . '/activate?staged=1', []);
+            self::assertSame(202, $status, $raw);
+            $changes[$id] = '/staged-changes/' . rawurlencode((string) $body['data']['change_id']) . '/apply';
+        }
+        [$status, , $raw] = self::call('plain', 'POST', $changes['cmpn_102'], []);
+        self::assertSame(200, $status, $raw);
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{"error":{"message":"down"}}']);
+        [$status, $body, $raw] = self::call('plain', 'POST', '/agent-guard/kill', []);
+        self::assertSame([200, 1], [$status, $body['data']['pauses']['counts']['pending']], $raw);
+        self::switchedOnEarlier();
+        self::control('answer', 'POST', ['status' => 200, 'body' => '', 'path' => '/none']);
+        // Paused at the platform meanwhile; the proposal turns it on again and the answer is lost.
+        [$status, , $raw] = self::call('plain', 'POST', $campaigns . 'cmpn_102/pause', []);
+        self::assertSame(200, $status, $raw);
+        [$status, $body, $raw] = self::call('ai', 'GET', '/agent-guard');
+        self::assertSame(200, $status, $raw);
+        self::q('UPDATE 202_agent_guard SET killed = 0 WHERE user_id = ' . self::USER);
+        [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate?staged=1', []);
+        self::q('UPDATE 202_agent_guard SET killed = 1 WHERE user_id = ' . self::USER);
+        self::assertSame(202, $status, $raw);
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{"error":{"message":"lost"}}', 'path' => '/v1/campaigns/cmpn_102/activate']);
+        [$status, , $raw] = self::call('plain', 'POST', '/staged-changes/' . rawurlencode((string) $body['data']['change_id']) . '/apply', []);
+        self::assertGreaterThanOrEqual(500, $status, $raw);
+        self::control('answer', 'POST', ['status' => 200, 'body' => '', 'path' => '/none']);
+        $logged = self::logged()[0];
+        self::assertSame(['approved', true], [$logged[0], $logged[1]]);
+        self::assertStringStartsWith('proposed by the agent, applied by a person while the kill switch was on; not confirmed: ', (string) $logged[2]);
+        [, $body, $raw] = self::call('plain', 'GET', '/agent-guard');
+        self::assertSame([0, 1], [$body['data']['pauses']['counts']['pending'], $body['data']['pauses']['counts']['cancelled']], $raw);
     }
 
     /** The figures trip the switch on an agent's own write, which is refused, and the same request pauses what it changed before. */

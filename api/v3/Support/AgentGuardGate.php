@@ -11,6 +11,7 @@ use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\HttpException;
+use Prosper202\AdPlatforms\AdPlatformUnavailable;
 use Prosper202\AgentGuard\GuardEngine;
 use Prosper202\AgentGuard\GuardState;
 use Prosper202\AgentGuard\GuardStore;
@@ -388,7 +389,7 @@ final class AgentGuardGate
     {
         $policy = $guard['policy'];
         $nowMs = ($this->clock)();
-        $res = $this->decide($accountId, $guard, $call, $nowMs);
+        $res = $this->decide($accountId, $guard, $call, $nowMs, onlyPauses: RouteTool::pauses($method, $path));
         if ($call['tool'] === RouteTool::GOOGLE_ADS_GEO_BIDS && $res['decision'] !== 'deny') {
             // The generic route check sees no recomputed location changes, and
             // this route cannot stage the batch for approval.
@@ -438,7 +439,7 @@ final class AgentGuardGate
      */
     public function notRun(int $accountId, int $logId, \Throwable $why): void
     {
-        $unsure = $why instanceof WriteCommittedException || ($why instanceof UpstreamUnavailableException && !$why->nothingDone);
+        $unsure = self::mayHaveRun($why);
         try {
             $store = new GuardStore(new Connection($this->db));
             if ($unsure) {
@@ -448,6 +449,48 @@ final class AgentGuardGate
             }
         } catch (\Throwable $e) {
             error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as ' . ($unsure ? 'not confirmed' : 'not run') . ': ' . $e->getMessage());
+        }
+    }
+
+    private static function mayHaveRun(\Throwable $why): bool
+    {
+        return $why instanceof WriteCommittedException
+            || (($why instanceof UpstreamUnavailableException || $why instanceof AdPlatformUnavailable) && !$why->nothingDone);
+    }
+
+    /**
+     * After a write that ran, or that failed with $why and may have: one
+     * that turns something on, made by a person or a key the limits do not
+     * cover, is theirs to decide, so the kill switch does not pause it later.
+     *
+     * @param array<string, mixed> $body
+     */
+    public function ran(int $accountId, string $path, array $body, ?\Throwable $why = null): void
+    {
+        if (!TouchedStore::turnsOn($path) || ($why !== null && !self::mayHaveRun($why))) {
+            return;
+        }
+        try {
+            if ($this->covers($accountId)) {
+                return;
+            }
+            $conn = new Connection($this->db);
+            $switch = (new GuardStore($conn))->killSwitch($accountId);
+            if ($switch === null) {
+                return;
+            }
+            $touched = new TouchedStore($conn);
+            $now = intdiv(($this->clock)(), 1000);
+            $this->lock($accountId);
+            try {
+                // Listed first when it is not yet: this write is in no log the list is made from.
+                $touched->begin($accountId, $switch, $now);
+                $touched->letRun($accountId, $path, is_string($body['approval'] ?? null) ? $body['approval'] : null, $now);
+            } finally {
+                $this->release($accountId);
+            }
+        } catch (\Throwable $e) {
+            error_log('p202: the agents\' kill switch of account ' . $accountId . ' may still pause what ' . $path . ' turned on: ' . $e->getMessage());
         }
     }
 
@@ -466,7 +509,7 @@ final class AgentGuardGate
         }
         foreach ($logIds as $logId) {
             try {
-                (new GuardStore(new Connection($this->db)))->markNotRun($accountId, $logId, 'changed nothing: it was already so');
+                (new GuardStore(new Connection($this->db)))->markUnchanged($accountId, $logId);
             } catch (\Throwable $e) {
                 error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as having changed nothing: ' . $e->getMessage());
             }
@@ -482,14 +525,22 @@ final class AgentGuardGate
      * @param array<string, mixed> $guard
      * @param array{tool: string, args: array<string, mixed>} $call
      * @param array<string, float>|null $bids current bids, for a bid tool checked from elsewhere
+     * @param bool $onlyPauses whether the write itself, whatever the policy calls its tool, only pauses something (RouteTool::pauses())
      * @return array<string, mixed>
      */
-    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null): array
+    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null, bool $onlyPauses = false): array
     {
         $policy = $guard['policy'];
+        if ($guard['killed'] && !$guard['enabled']) {
+            // A dry run is the limits', and they are off: the switch refuses what it refuses, and lets a pause run.
+            $policy['mode'] = 'enforce';
+        }
         $conn = new Connection($this->db);
         $rule = $policy['tools'][$call['tool']] ?? null;
-        $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
+        $named = $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
+        if ($onlyPauses && is_array($rule)) {
+            $policy['tools'][$call['tool']]['kind'] = $kind = 'pause';
+        }
         $caps = $policy['caps']['daily_spend'] > 0 || $policy['caps']['monthly_spend'] > 0 || $policy['caps']['campaign_daily_budget'] > 0;
         if ($budgets === null && $budgetsUnknown === null && RouteTool::isAdActivate($call['tool']) && $kind === 'enable' && $caps) {
             [$budgets, $budgetsUnknown] = ($this->budgets)($accountId, (string) $policy['currency'], $call['args']);
@@ -502,7 +553,7 @@ final class AgentGuardGate
             $read['state']['bids'] = $bids;
         }
         $judged = GuardState::killPolicy($policy, $read['unknown']);
-        $res = GuardEngine::evaluate($judged, $call, $read['state']);
+        $res = ['kind' => $named] + GuardEngine::evaluate($judged, $call, $read['state']);
         // The engine adds a turned-on or new campaign's budget to the caps
         // only when it has one; under a cap, a budget it does not have is
         // unknown, never nothing (CLAUDE.md #11).

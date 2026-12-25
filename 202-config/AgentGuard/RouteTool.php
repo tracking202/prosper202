@@ -48,6 +48,9 @@ final class RouteTool
     /** Writes that remove only when their body asks to: a sync that prunes the target. */
     private const PRUNING = ['#^/sync/jobs$#D', '#^/sync/re-sync$#D'];
 
+    /** Writes that only pause something, whose area's tool says no such thing. */
+    private const PAUSING = '#^(?:/maxx/experiments/[^/]+/pause|/ltv/offer-tests/pause)$#D';
+
     private function __construct()
     {
     }
@@ -117,6 +120,12 @@ final class RouteTool
         $object = $call['args'][$rule['campaign_arg'] ?? ''] ?? self::objectOf($call);
 
         return [is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other', $object === null ? null : (string) $object];
+    }
+
+    /** Whether the write only pauses something, by its route: for the kill switch, which allows that. */
+    public static function pauses(string $method, string $path): bool
+    {
+        return strtoupper($method) === 'POST' && preg_match(self::PAUSING, $path) === 1;
     }
 
     /**

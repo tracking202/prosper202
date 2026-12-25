@@ -19733,7 +19733,8 @@ paths:
         experiments and offer tests such keys changed in the policy's
         `kill_switch.pause_hours` hours before, and lists what they changed
         on other ad platforms for a person to pause there; nothing is
-        deleted. What does not fit in 15 seconds is done by the cron job, and
+        deleted. What a person turns on while it is on, or turns on by
+        applying a proposal, keeps running. What does not fit in 15 seconds is done by the cron job, and
         `data.pauses` says how it stands. The limits also turn it on themselves, in enforce mode,
         when the sales (or their value) over the hours of clicks the kill
         switch reads are so far under what the policy's line would bring
@@ -23650,7 +23651,10 @@ paths:
                 approval: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses:
         '200':
-          description: Published snapshot and active state. The page experiment is managed separately
+          description: >-
+            Published snapshot and active state. The page experiment is managed separately.
+            `unchanged` is true, and present, when this approval was published before and
+            nothing was changed.
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -33554,7 +33558,7 @@ components:
             paused: {type: integer}
             not_paused: {type: integer, description: The platform refused; `detail` says why.}
             by_hand: {type: integer, description: On a platform Prosper202 cannot pause on. A person does.}
-            cancelled: {type: integer, description: Still waiting when the switch was reset.}
+            cancelled: {type: integer, description: Still waiting when the switch was reset or a person turned it on.}
         items:
           type: array
           description: The ones that need a person first, 200 at most.
@@ -33572,7 +33576,7 @@ components:
                 description: The ad connection, for ChatGPT Ads.
               level:
                 type: string
-                enum: [campaigns, ad-groups, ads, experiment, offer-test, campaign, call]
+                enum: [campaigns, ad-groups, ads, experiment, offer-test, campaign, call, location-bids]
                 description: >-
                   `campaign` and `call` are on another platform; `call` is a
                   checked call whose campaign cannot be told, and `object_id`

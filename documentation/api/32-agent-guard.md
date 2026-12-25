@@ -193,8 +193,9 @@ back on: you decide what runs again.
 
 Agents are the keys the limits cover (`applies_to`), whether the limits are
 on or off. Under `ai_connections` an ordinary API key, such as a script's or
-the one `p202` and `p202 mcp` use, is neither stopped nor listed; choose
-`api_keys` to cover it.
+the one `p202` and `p202 mcp` use, is not stopped and what it changes is not
+listed, apart from what it asked the limits about first (`POST
+/agent-guard/check`); choose `api_keys` to cover it.
 
 What was changed is read from the log below:
 
@@ -207,11 +208,15 @@ What was changed is read from the log below:
   person, is listed for you to pause there: Prosper202 has no connection that
   could. Only calls the policy lists as reading, pausing or deleting are left
   out. A tool whose campaign cannot be told from its arguments is listed by
-  them, with the level `call`.
+  them, with the level `call`. Google Ads location bids, the one change
+  Prosper202 makes there, are listed by their destination
+  (`location-bids`).
 - A change you applied from Staged changes counts as the agent's, since the
-  agent proposed it. One you apply while the switch is already on is your
-  decision and keeps running. One still being applied when the switch goes on
-  is not made (409 `conflict`): apply it again if you still want it.
+  agent proposed it. One still being applied when the switch goes on is not
+  made (409 `conflict`): apply it again if you still want it.
+- What you turn on in Prosper202 while the switch is on, yourself or by
+  applying an agent's proposal, is your decision and keeps running, also when
+  it was still waiting to be paused.
 - Campaigns, trackers, rotators, links and landing pages in Prosper202 itself
   spend nothing and have no paused state, so they are left as they are.
 
@@ -240,7 +245,7 @@ stands in `pauses`:
 `listed` is false for the moment before the cron job has made the list.
 `pending` is still to be paused, `not_paused` was refused by the platform with
 its reason in `detail`, `by_hand` is yours to pause, and `cancelled` was still
-waiting when the switch was reset. The items that need you come first, 200 at
+waiting when the switch was reset or you turned it on yourself. The items that need you come first, 200 at
 most. After a reset `pauses` keeps the last list; it is null when there never
 was one, or while a switch turned on before 1.9.83 is still on.
 
@@ -267,12 +272,12 @@ budget and `paused_budgets` the paused ones', since the caps add them all up;
 a call that raises or turns on spend without them asks, since what they add up
 to is not known. A logged check keeps the tool's arguments with any whose name
 says it holds a credential (a token, secret, password or key) replaced by
-`[redacted]`. `may_run` is true when the limits are off and the kill switch
-is too, or when they allow the call in enforce mode. With `will_run`, an
-allowed call is logged as run and counts toward the change limit and the
-cooldown, and its new budget is laid over the budgets the next check is given. Every check to one account is made one at a
-time, so two cannot both be let through on the same count or the same cap (409
-`conflict` after 15 seconds' wait).
+`[redacted]`. `may_run` is true when the limits are off and the kill switch is
+too, or when they allow the call in enforce mode. With `will_run`, an allowed
+call is logged as run and counts toward the change limit and the cooldown, and
+its new budget is laid over the budgets the next check is given. Every check
+to one account is made one at a time, so two cannot both be let through on the
+same count or the same cap (409 `conflict` after 15 seconds' wait).
 
 ## The log
 
@@ -282,8 +287,8 @@ version, keeping only the fields the policy's `audit` lists (all of them when
 it is empty). While the limits are off, a covered key's write is listed only
 when the kill switch could pause what it changed. `note` says when a write did
 not run, changed nothing, or is `not confirmed`: the platform's answer was
-lost, so it counts as a change and may have been made. The fields the limits count changes by (the time, tool, kind,
-campaign, the amounts from and to, the decision and whether it ran) are kept
-whatever `audit` lists, and shown only when it lists them. Entries are kept 90
-days. `meta.before` names the id to pass as
-`before` for the next page.
+lost, so it counts as a change and may have been made. The fields the limits
+count changes by (the time, tool, kind, campaign, the amounts from and to, the
+decision and whether it ran) are kept whatever `audit` lists, and shown only
+when it lists them. Entries are kept 90 days. `meta.before` names the id to
+pass as `before` for the next page.

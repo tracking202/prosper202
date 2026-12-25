@@ -148,8 +148,8 @@ var agentGuardKillCmd = &cobra.Command{
 		"Nothing is deleted. What agents changed on other ad platforms is listed for you to pause there, in the answer\n" +
 		"and in `p202 agent-guard show`. The cron job goes on with what a platform did not answer for.\n\n" +
 		"It works with the limits off too. Agents are the keys the limits cover: those made by connecting an AI\n" +
-		"assistant, unless --applies-to is api_keys. Another key, this command's own included, is neither stopped nor\n" +
-		"listed.",
+		"assistant, unless --applies-to is api_keys. Another key, this command's own included, is not stopped, and only\n" +
+		"what it asked `p202 agent-guard check` about is listed. What you turn on or approve yourself keeps running.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -168,7 +168,10 @@ var agentGuardKillCmd = &cobra.Command{
 var agentGuardResetCmd = &cobra.Command{
 	Use:   "reset",
 	Short: "Kill switch off; what it paused stays paused",
-	Args:  cobra.NoArgs,
+	Long: "Turns the kill switch off. What it paused stays paused until you turn it back on.\n\n" +
+		"A key the limits cover is refused, which with --applies-to api_keys is every key: reset it on Account › AI agent\n" +
+		"limits then.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -523,7 +526,7 @@ func agentGuardPaused(out io.Writer, p *agentGuardPauses) error {
 		return err
 	}
 	if len(p.Items) == 0 {
-		_, err := fmt.Fprintf(out, "\nWhen it went on (%s) there was nothing to pause: no key the limits cover changed an ad, an experiment or an offer test in those hours.\n", p.KilledAt)
+		_, err := fmt.Fprintf(out, "\nWhen it went on (%s) there was nothing to pause in the hours it looks back: no agent changed an ad, an experiment or an offer test, or none did since an earlier time it was on.\n", p.KilledAt)
 		return err
 	}
 	said := map[string]string{"paused": "paused", "pending": "still to pause", "not_paused": "NOT paused", "by_hand": "pause it yourself", "cancelled": "left running"}

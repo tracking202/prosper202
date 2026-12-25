@@ -76,10 +76,10 @@ $pausedText = static function (?array $pauses): string {
         $n[TouchedStore::PENDING] > 0 ? $n[TouchedStore::PENDING] . ' still to pause, which the cron job tries again' : '',
         $n[TouchedStore::NOT_PAUSED] > 0 ? $n[TouchedStore::NOT_PAUSED] . ' that could not be paused' : '',
         $n[TouchedStore::BY_HAND] > 0 ? $n[TouchedStore::BY_HAND] . ' for you to pause on the platform' : '',
-        $n[TouchedStore::CANCELLED] > 0 ? $n[TouchedStore::CANCELLED] . ' left running when it was reset' : '',
+        $n[TouchedStore::CANCELLED] > 0 ? $n[TouchedStore::CANCELLED] . ' left running' : '',
     ]);
 
-    return $said === [] ? ' There was nothing to pause: no key the limits cover changed an ad, an experiment or an offer test in those hours.'
+    return $said === [] ? ' There was nothing to pause in the hours it looks back: no agent changed an ad, an experiment or an offer test, or none did since an earlier time it was on.'
         : ' Of what agents changed: ' . implode(', ', $said) . '.';
 };
 // What the form shows and a save rewrites: a save over a newer version is refused.
@@ -356,8 +356,8 @@ template_top('AI agent limits');
                     : 'It is set to pause nothing itself: what agents changed keeps running.'; ?></p>
                 <p class="text-secondary"><?php echo $view['applies_to'] === 'api_keys'
                     ? 'It covers every API key, even while the limits are off.'
-                    : 'It covers the keys made by connecting an AI assistant, even while the limits are off. Any other API key, such as one a script or the p202 command line uses, is neither stopped nor listed unless you choose every API key under Advanced.'; ?></p>
-                <p class="text-secondary">While it is on, those keys may only pause. It turns on by itself when the figures trip it, while the limits are enforcing, and stays on until you reset it. After a reset, the figures pause only what agents changed since. The figures are judged once 20 sales on clicks a month old or more show how long sales take to come.</p>
+                    : 'It covers the keys made by connecting an AI assistant, even while the limits are off. Any other API key, such as one a script or the p202 command line uses, is not stopped, and what it changes is not listed, unless you choose every API key under Advanced; only what it asked the limits about on another ad platform is.'; ?></p>
+                <p class="text-secondary">While it is on, those keys may only pause. What you turn on or approve yourself keeps running. It turns on by itself when the figures trip it, while the limits are enforcing, and stays on until you reset it. After a reset, the figures pause only what agents changed since. The figures are judged once 20 sales on clicks a month old or more show how long sales take to come.</p>
                 <form method="post" id="agent-limits-kill" action="<?php echo $e(get_absolute_url() . $self); ?>">
                     <?php echo p202_account_token_field(); ?>
                     <?php if ($view['killed']) { ?>
@@ -375,7 +375,7 @@ template_top('AI agent limits');
 
     <?php if ($view['pauses'] !== null) {
         $pauses = $view['pauses'];
-        $levels = ['campaigns' => 'Campaign', 'campaign' => 'Campaign', 'ad-groups' => 'Ad group', 'ads' => 'Ad', 'experiment' => 'Experiment', 'offer-test' => 'Offer test', 'call' => 'Call'];
+        $levels = ['campaigns' => 'Campaign', 'campaign' => 'Campaign', 'ad-groups' => 'Ad group', 'ads' => 'Ad', 'experiment' => 'Experiment', 'offer-test' => 'Offer test', 'call' => 'Call', 'location-bids' => 'Location bids of destination'];
         $platforms = [TouchedStore::CHATGPT_ADS => 'ChatGPT Ads', TouchedStore::MAXX => 'Maxx', TouchedStore::PROSPER202 => 'Prosper202', 'another' => 'another platform'];
         $states = [
             TouchedStore::PAUSED => ['good', 'paused'],

@@ -41,7 +41,7 @@ final class GuardStore
     public const PAUSES_WAITING = '(' . self::PAUSES_ASKED . ', ' . self::PAUSES_ASKED_BY_FIGURES . ')';
     /** How a log entry's note starts when its write may or may not have been made. */
     public const UNSURE = 'not confirmed: ';
-    /** The note of a proposal a person applied knowing the kill switch was on, so that time's list leaves it running. */
+    /** How the note of a proposal starts that a person applied with the kill switch on: their decision, whatever came of the write. */
     public const APPLIED_WHILE_KILLED = 'proposed by the agent, applied by a person while the kill switch was on';
 
     public function __construct(private readonly Connection $conn)
@@ -386,8 +386,22 @@ final class GuardStore
     /** A write the guard let through may or may not have been made: it still counts as a change, and as no proof of a delete. */
     public function markUnsure(int $userId, int $logId, string $why): void
     {
-        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG . ' SET note = ? WHERE log_id = ? AND user_id = ?');
-        $this->conn->bind($stmt, 'sii', [mb_substr(self::UNSURE . $why, 0, 255), $logId, $userId]);
+        $this->cameTo($userId, $logId, self::UNSURE . $why, true);
+    }
+
+    /** A write the guard let through left everything as it was, so it is no change of an agent's. */
+    public function markUnchanged(int $userId, int $logId): void
+    {
+        $this->cameTo($userId, $logId, 'changed nothing: it was already so', false);
+    }
+
+    /** What came of a write that was sent; that a person applied it with the kill switch on stays in front. */
+    private function cameTo(int $userId, int $logId, string $note, bool $counts): void
+    {
+        $person = self::APPLIED_WHILE_KILLED;
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG
+            . ' SET executed = ?, note = IF(note = ?, ?, ?) WHERE log_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'isssii', [$counts ? 1 : 0, $person, mb_substr($person . '; ' . $note, 0, 255), mb_substr($note, 0, 255), $logId, $userId]);
         $this->conn->executeUpdate($stmt);
     }
 

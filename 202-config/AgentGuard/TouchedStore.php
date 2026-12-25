@@ -32,13 +32,16 @@ final class TouchedStore
     public const NOT_PAUSED = 'not_paused';
     /** Changed on a platform Prosper202 does not write to. */
     public const BY_HAND = 'by_hand';
-    /** The switch was reset before its turn came. */
+    /** The switch was reset, or a person turned it on, before its turn came. */
     public const CANCELLED = 'cancelled';
     /** In the order a person acts on them. */
     public const STATUSES = [self::NOT_PAUSED, self::BY_HAND, self::PENDING, self::PAUSED, self::CANCELLED];
 
     private const AD = '#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(?:activate|template|event-settings)$#D';
     private const EXPERIMENT = '#^/maxx/experiments/([^/]+)(?:/(?:sections|goal|publish))?$#D';
+    private const LOCATION_BIDS = '#^/destinations/([^/]+)/google-ads/geo-bids$#D';
+    /** Of the writes objectOf() reads, those that set something running. */
+    private const TURNS_ON = '#^(?:/ad-connections/[^/]+/(?:campaigns|ad-groups|ads)/[^/]+/activate|/maxx/experiments/[^/]+/publish|/ltv/offer-tests/publish)$#D';
     /** A checked call of these kinds leaves nothing running that was not. */
     private const HARMLESS = ['read', 'pause', 'delete'];
     /** The arguments that name a campaign, for a tool whose rule names none. */
@@ -82,8 +85,43 @@ final class TouchedStore
         if ($path === RouteTool::OFFER_TEST_PUBLISH && $campaign !== null) {
             return ['platform' => self::PROSPER202, 'connection_id' => 0, 'level' => 'offer-test', 'object_id' => $campaign];
         }
+        if (preg_match(self::LOCATION_BIDS, $path, $m) === 1) {
+            return ['platform' => 'google_ads', 'connection_id' => 0, 'level' => 'location-bids', 'object_id' => rawurldecode($m[1])];
+        }
 
         return null;
+    }
+
+    /** Whether the write at $path turns on an ad, an experiment or an offer test. */
+    public static function turnsOn(string $path): bool
+    {
+        return preg_match(self::TURNS_ON, $path) === 1;
+    }
+
+    /**
+     * A person turned on what the write at $path names, with the kill switch
+     * on: it is not paused any more by a list made before.
+     *
+     * @param ?string $campaign what it is, where the path does not say (RouteTool::objectOf())
+     */
+    public function letRun(int $userId, string $path, ?string $campaign, int $now): void
+    {
+        $object = self::objectOf('direct', $path, '', '', $campaign);
+        if ($object === null) {
+            return;
+        }
+        try {
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
+                . ' SET status = ?, next_try_at = NULL, detail = ?, updated_at = ?'
+                . ' WHERE user_id = ? AND status = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ?');
+            $this->conn->bind($stmt, 'ssiississ', [self::CANCELLED, 'A person turned it on after the kill switch went on, so it is left running.', $now,
+                $userId, self::PENDING, $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id'])]);
+            $this->conn->executeUpdate($stmt);
+        } catch (\Throwable $e) {
+            if (!$this->store->beforePauses($e)) {
+                throw $e;
+            }
+        }
     }
 
     /**
@@ -158,6 +196,9 @@ final class TouchedStore
      * through just before the switch may carry a later time, and what a key
      * sends once the switch is on is logged as not run.
      *
+     * What a person applied with the switch on is no agent's change: with
+     * this one on, or, when the figures turned this one on, an earlier one.
+     *
      * @param array{killed_at: int, pause_hours: float, automatic: bool, tools: array<string, mixed>} $switch
      * @return array<string, array{platform: string, connection_id: int, level: string, object_id: string, agent: string, tool: string, changed_ms: int, detail: ?string}>
      */
@@ -168,15 +209,15 @@ final class TouchedStore
         $before = $switch['automatic'] ? $this->listedBefore($userId) : [];
         $stmt = $this->conn->prepareWrite('SELECT created_ms, agent, source, method, path, tool, kind, campaign, executed, note, '
             . "IF(source = 'check' AND COALESCE(campaign, '') = '', args, NULL) AS args FROM " . TableRegistry::AGENT_GUARD_LOG
-            . " WHERE user_id = ? AND created_ms >= ? AND (executed = 1 OR (source = 'check' AND decision = 'ask'))"
-            . " AND (source = 'check' OR path LIKE '/ad-connections/%' OR path LIKE '/maxx/experiments/%' OR path = ?)"
+            . " WHERE user_id = ? AND created_ms >= ? AND (executed = 1 OR (source = 'check' AND decision = 'ask') OR note LIKE ?)"
+            . " AND (source = 'check' OR path LIKE '/ad-connections/%' OR path LIKE '/maxx/experiments/%' OR path LIKE '/destinations/%' OR path = ?)"
             . ' ORDER BY created_ms DESC, log_id DESC');
-        $this->conn->bind($stmt, 'iis', [$userId, $since, RouteTool::OFFER_TEST_PUBLISH]);
+        $this->conn->bind($stmt, 'iiss', [$userId, $since, GuardStore::APPLIED_WHILE_KILLED . '%', RouteTool::OFFER_TEST_PUBLISH]);
         $found = [];
         $done = [];
         $tools = $switch['tools'];
-        $killedMs = $switch['killed_at'] * 1000;
-        $this->conn->eachRow($stmt, static function (array $r) use (&$found, &$done, $before, $tools, $killedMs): void {
+        $personsSince = $switch['automatic'] ? 0 : $switch['killed_at'] * 1000;
+        $this->conn->eachRow($stmt, static function (array $r) use (&$found, &$done, $before, $tools, $personsSince): void {
             $object = self::objectOf(
                 (string) $r['source'],
                 (string) $r['path'],
@@ -192,12 +233,22 @@ final class TouchedStore
             $object['object_id'] = self::fitted($object['object_id']);
             $key = self::keyOf($object);
             $made = (int) $r['executed'] === 1;
-            // Newest first: what an agent deleted last is not there to pause, and what a person applied with this switch on is to run.
-            if (
-                ((string) $r['method'] === 'DELETE' && !str_starts_with((string) $r['note'], GuardStore::UNSURE))
-                || ((string) $r['note'] === GuardStore::APPLIED_WHILE_KILLED && (int) $r['created_ms'] >= $killedMs)
-            ) {
+            $note = (string) $r['note'];
+            // Newest first: what was deleted last is not there to pause, and what a person turned on last is to run.
+            if ((string) $r['method'] === 'DELETE' && !str_contains($note, GuardStore::UNSURE)) {
                 $done[$key] = true;
+            }
+            if (str_starts_with($note, GuardStore::APPLIED_WHILE_KILLED)) {
+                if ((int) $r['created_ms'] >= $personsSince) {
+                    if (self::turnsOn((string) $r['path'])) {
+                        $done[$key] = true;
+                    }
+
+                    return;
+                }
+                if (!$made) {
+                    return;
+                }
             }
             if (isset($done[$key]) || (int) $r['created_ms'] <= ($before[$key] ?? 0) || (isset($found[$key]) && ($found[$key]['detail'] === null || !$made))) {
                 return;

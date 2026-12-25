@@ -60,6 +60,8 @@ final class AgentPausesIntegrationTest extends TestCase
     private ?int $down = null;
     /** How many times more Maxx answers a write that its experiment was changed meanwhile. */
     private int $conflicts = 0;
+    /** The address the ad platform's answer to a write came from. */
+    private string $answeredFrom = '203.0.113.20';
     /** @var (\Closure(string): void)|null called with each request before it is answered */
     private ?\Closure $before = null;
 
@@ -122,7 +124,7 @@ final class AgentPausesIntegrationTest extends TestCase
             }
             [$status, $body] = $this->adAnswer($method, $path);
 
-            return ['status' => $status, 'body' => $body, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null];
+            return ['status' => $status, 'body' => $body, 'error' => null, 'primary_ip' => $method === 'GET' ? '203.0.113.20' : $this->answeredFrom, 'location' => null];
         }));
     }
 
@@ -780,6 +782,13 @@ final class AgentPausesIntegrationTest extends TestCase
         $lost = $turnOn();
         self::assertSame([false, true], [$lost->nothingDone, str_contains($lost->getMessage(), 'may have been applied')]);
         self::assertFalse(UpstreamUnavailableException::forAdPlatform($lost, 'openai')->nothingDone);
+        // Taken by an address that was not checked: seen only once the request had gone out.
+        $this->before = null;
+        $this->down = null;
+        $this->answeredFrom = '203.0.113.99';
+        $strayed = $turnOn();
+        self::assertStringContainsString('the connection went to 203.0.113.99 instead of the checked address 203.0.113.20', $strayed->getMessage());
+        self::assertSame([false, true], [$strayed->nothingDone, str_contains($strayed->getMessage(), 'may have been applied')]);
     }
 
     public function testAWriteThatChangedNothingIsNotAnAgentsChange(): void
@@ -874,6 +883,259 @@ final class AgentPausesIntegrationTest extends TestCase
         $this->api()->kill([], false);
         self::q('UPDATE 202_agent_guard_log SET created_ms = created_ms - 5000 WHERE user_id = ' . self::USER);
         self::assertSame(['chatgpt_ads campaigns cmpn_1', 'chatgpt_ads campaigns cmpn_2'], array_keys(self::statusesSorted($this->api()->kill([], true)['data']['pauses'])));
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: bool}> what came of it, the note it leaves, whether it is the person's decision */
+    public static function outcomesOfAnApply(): array
+    {
+        return [
+            'it ran' => ['ran', '', true],
+            'it was on already' => ['unchanged', '; changed nothing: it was already so', true],
+            'the answer was lost' => ['lost', '; ' . GuardStore::UNSURE . 'no answer', true],
+            'the platform refused it' => ['refused', 'did not run: no payment method', false],
+        ];
+    }
+
+    /** The switch went on a while ago, so an apply that starts now knew it. */
+    private static function switchedOnEarlier(): void
+    {
+        foreach (['202_agent_guard', '202_agent_guard_pauses'] as $table) {
+            self::q("UPDATE $table SET killed_at = killed_at - 5 WHERE user_id = " . self::USER);
+        }
+    }
+
+    /** A person applies an agent's proposal, with the switch on. */
+    private function personApplies(string $came, string $path, array $areas = ['ad-connections']): void
+    {
+        $gate = self::gate('');
+        $ids = $gate->approved(self::USER, 'AI: Claude', 'POST', $path, $areas, []);
+        self::assertCount(1, $ids);
+        $why = ['lost' => new UpstreamUnavailableException('no answer', 60), 'refused' => new ValidationException('no payment method')][$came] ?? null;
+        if ($why !== null) {
+            $gate->notRun(self::USER, $ids[0], $why);
+        } else {
+            $gate->answered(self::USER, $ids, ['data' => $came === 'unchanged' ? ['unchanged' => true] : []]);
+        }
+        $gate->ran(self::USER, $path, [], $why);
+        $gate->release(self::USER);
+    }
+
+    /**
+     * What a person turns on with the switch on stays on, whether the list
+     * was made before or is made after, unless the platform did not take it.
+     *
+     * @dataProvider outcomesOfAnApply
+     */
+    public function testWhatAPersonAppliesWithTheSwitchOnIsLeftRunning(string $came, string $note, bool $theirs): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate';
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->turnedOn('campaigns/cmpn_2');
+        $this->down = 503;
+        self::assertSame(2, $this->api()->kill([], true)['data']['pauses']['counts']['pending']);
+        self::switchedOnEarlier();
+        $this->down = null;
+        $this->personApplies($came, $path);
+        self::assertSame($theirs ? GuardStore::APPLIED_WHILE_KILLED . $note : $note, self::lastLogged()['note']);
+        $left = $theirs ? 'cancelled' : 'pending';
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => $left, 'chatgpt_ads campaigns cmpn_2' => 'pending'], self::statusesSorted($this->api()->get()['data']['pauses']));
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = 1 WHERE next_try_at IS NOT NULL AND user_id = ' . self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([$theirs ? 'active' : 'paused', 'paused'], [$this->ads['campaigns/cmpn_1'], $this->ads['campaigns/cmpn_2']]);
+
+        // The list was not made yet when the person applied it.
+        self::q('DELETE FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER);
+        self::q("DELETE FROM 202_agent_guard_log WHERE source = 'approved' AND user_id = " . self::USER);
+        $this->ads['campaigns/cmpn_1'] = $this->ads['campaigns/cmpn_2'] = 'active';
+        self::q('UPDATE 202_agent_guard SET pauses_due = 1 WHERE user_id = ' . self::USER);
+        $gate = self::gate('');
+        $ids = $gate->approved(self::USER, 'AI: Claude', 'POST', $path, ['ad-connections'], []);
+        match ($came) {
+            'lost' => $gate->notRun(self::USER, $ids[0], new UpstreamUnavailableException('no answer', 60)),
+            'refused' => $gate->notRun(self::USER, $ids[0], new ValidationException('no payment method')),
+            default => $gate->answered(self::USER, $ids, ['data' => ['unchanged' => $came === 'unchanged']]),
+        };
+        $gate->release(self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([$theirs ? 'active' : 'paused', 'paused'], [$this->ads['campaigns/cmpn_1'], $this->ads['campaigns/cmpn_2']]);
+    }
+
+    /** With no proposal: on the page or with a key the limits do not cover. It is in no log, so the list is made first when it is not yet. */
+    public function testWhatAPersonTurnsOnThemselvesIsLeftRunning(): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/';
+        foreach (['cmpn_1', 'cmpn_2', 'cmpn_3'] as $id) {
+            $this->turnedOn('campaigns/' . $id);
+        }
+        $approval = str_repeat('e', 64);
+        self::offerTest(self::USER, $approval);
+        $this->agentDid('POST', '/ltv/offer-tests/publish', 'ltv', 1, ['approval' => $approval]);
+        self::gate('')->ran(self::USER, $path . 'cmpn_1/activate', []);
+        self::assertNull($this->api()->get()['data']['pauses'], 'the switch is off');
+
+        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', time());
+        $ran = static fn (string $key, string $path, array $body = [], ?\Throwable $why = null) => self::gate($key)->ran(self::USER, $path, $body, $why);
+        $ran(self::AI_KEY, $path . 'cmpn_1/activate');
+        self::assertFalse($this->api()->get()['data']['pauses']['listed'], 'an agent\'s own write lets nothing run');
+        $ran('', $path . 'cmpn_1/activate');
+        self::assertSame(['listed' => true, 'pending' => 3, 'cancelled' => 1], array_intersect_key(
+            $this->api()->get()['data']['pauses'] + $this->api()->get()['data']['pauses']['counts'],
+            ['listed' => 1, 'pending' => 1, 'cancelled' => 1]
+        ));
+        $ran(self::PLAIN_KEY, '/ltv/offer-tests/publish', ['approval' => $approval]);
+        $ran('', $path . 'cmpn_2/template');
+        $ran('', $path . 'cmpn_2/pause');
+        $ran('', $path . 'cmpn_2/activate', [], new UpstreamUnavailableException('not reached', 60, nothingDone: true));
+        $ran('', '/ad-connections/' . (self::$connection + 1) . '/campaigns/cmpn_2/activate');
+        $ran('', $path . 'cmpn_3/activate', [], new \Prosper202\AdPlatforms\AdPlatformUnavailable(\Prosper202\AdPlatforms\AdPlatformUnavailable::UNREACHABLE, 'no answer'));
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        $pauses = $this->api()->get()['data']['pauses'];
+        self::assertSame([
+            'chatgpt_ads campaigns cmpn_1' => 'cancelled', 'chatgpt_ads campaigns cmpn_2' => 'paused', 'chatgpt_ads campaigns cmpn_3' => 'cancelled',
+            'prosper202 offer-test ' . $approval => 'cancelled',
+        ], self::statusesSorted($pauses));
+        self::assertStringContainsString('A person turned it on', (string) $pauses['items'][array_search('cmpn_1', array_column($pauses['items'], 'object_id'), true)]['detail']);
+        self::assertSame('1', (string) self::$db->query('SELECT IS_FREE_LOCK(' . self::str(self::lockName('p202_guard_')) . ')')->fetch_row()[0]);
+    }
+
+    /** Applying anything else with the switch on neither gives a reason to pause it nor takes away the agent's. */
+    public function testAnotherChangeAPersonAppliesWithTheSwitchOnDecidesNothing(): void
+    {
+        $this->letEverythingRun();
+        $ad = '/ad-connections/' . self::$connection . '/campaigns/';
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->agentDid('POST', '/maxx/experiments/exp_runningabcd1/publish', 'maxx');
+        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', time() - 5);
+        $this->personApplies('ran', $ad . 'cmpn_1/template');
+        $this->personApplies('ran', $ad . 'cmpn_2/template');
+        $delete = self::gate('');
+        $ids = $delete->approved(self::USER, 'AI: Claude', 'DELETE', '/maxx/experiments/exp_runningabcd1', ['maxx'], []);
+        $delete->notRun(self::USER, $ids[0], new WriteCommittedException('Maxx experiment exp_runningabcd1', null, 'its answer did not arrive'));
+        $delete->release(self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused', 'maxx experiment exp_runningabcd1' => 'paused'], self::statusesSorted($this->api()->get()['data']['pauses']));
+        self::assertSame('active', $this->ads['campaigns/cmpn_2']);
+    }
+
+    /** What a person turned on during one switch, the figures do not pause at the next; what an agent changed after that, they do. */
+    public function testTheFiguresLeaveWhatAPersonAppliedDuringAnEarlierSwitch(): void
+    {
+        $this->letEverythingRun();
+        $ad = '/ad-connections/' . self::$connection . '/campaigns/';
+        $this->api()->kill([], true);
+        self::switchedOnEarlier();
+        $this->personApplies('ran', $ad . 'cmpn_1/activate');
+        $this->personApplies('ran', $ad . 'cmpn_2/activate');
+        $this->personApplies('ran', $ad . 'cmpn_3/template');
+        $this->api()->kill([], false);
+        self::q('UPDATE 202_agent_guard_log SET created_ms = created_ms - 60000 WHERE user_id = ' . self::USER);
+        $this->turnedOn('campaigns/cmpn_2', 0);
+        self::assertTrue((new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'guard: kill_cpa', time(), automatic: true));
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame(['chatgpt_ads campaigns cmpn_2' => 'paused'], self::statuses($this->api()->get()['data']['pauses']));
+        self::assertSame('active', $this->ads['campaigns/cmpn_1']);
+
+        // A person who turns it on wants it all; what was on already when they applied it, no agent changed.
+        self::switchedOnEarlier();
+        $this->personApplies('unchanged', $ad . 'cmpn_4/activate');
+        $this->api()->kill([], false);
+        self::q('UPDATE 202_agent_guard_log SET created_ms = created_ms - 60000 WHERE user_id = ' . self::USER);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1', 'chatgpt_ads campaigns cmpn_2', 'chatgpt_ads campaigns cmpn_3'], array_keys(self::statusesSorted($this->api()->kill([], true)['data']['pauses'])));
+    }
+
+    /** One thing at a time, so what a person applies comes wholly before or after it. */
+    public function testEachPauseHoldsTheLockAnApplyTakes(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $other = self::otherConnection();
+        $held = [];
+        $this->before = static function (string $request) use (&$held, $other): void {
+            $held[] = $request . ' ' . (string) $other->query('SELECT IS_FREE_LOCK(' . self::str(self::lockName('p202_guard_')) . ')')->fetch_row()[0];
+        };
+        try {
+            $this->api()->kill([], true);
+            self::assertSame(['GET campaigns/cmpn_1 0', 'POST campaigns/cmpn_1/pause 0'], $held);
+            self::assertSame('1', (string) $other->query('SELECT IS_FREE_LOCK(' . self::str(self::lockName('p202_guard_')) . ')')->fetch_row()[0]);
+        } finally {
+            $other->close();
+        }
+    }
+
+    /** Limits saved as a dry run and then switched off: the switch still refuses, and still lets a pause run. */
+    public function testASwitchedOffDryRunDoesNotStopThePauses(): void
+    {
+        $this->letEverythingRun();
+        $policy = ['mode' => 'dry_run'] + $this->api()->get()['data']['policy'];
+        $this->api()->put(['enabled' => false, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+        $this->api()->kill([], true);
+        $agent = self::gate();
+        $ad = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/';
+        self::assertIsInt($agent->check(self::USER, 'POST', $ad . 'pause', 'ad-connections', AgentGuardGate::DIRECT, true));
+        $agent->release(self::USER);
+        try {
+            self::gate()->check(self::USER, 'POST', $ad . 'activate', 'ad-connections', AgentGuardGate::DIRECT, true);
+            self::fail('turned on with the kill switch on');
+        } catch (GuardRefusedException $e) {
+            self::assertStringContainsString('The kill switch is on.', $e->getMessage());
+        }
+        $check = fn (string $tool): array => array_intersect_key(
+            $this->api()->check(['tool' => $tool, 'args' => ['object_id' => 'cmpn_1']])['data'],
+            ['decision' => 1, 'may_run' => 1, 'mode' => 1]
+        );
+        self::assertSame(['decision' => 'allow', 'may_run' => true, 'mode' => 'enforce'], $check('ad_campaign_pause'));
+        self::assertSame(['decision' => 'deny', 'may_run' => false, 'mode' => 'enforce'], $check('ad_campaign_activate'));
+        // On, a dry run stays one: nothing runs, a pause included.
+        $this->api()->put(['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+        self::assertSame(['decision' => 'allow', 'may_run' => false, 'mode' => 'dry_run'], $check('ad_campaign_pause'));
+    }
+
+    /** @return array<string, array{0: array<string, array<string, string>>}> */
+    public static function maxxRules(): array
+    {
+        return ['as saved first' => [[]], 'a rule of its own' => [['maxx.write' => ['kind' => 'other', 'action' => 'check'], 'ltv.write' => ['kind' => 'other', 'action' => 'check']]]];
+    }
+
+    /**
+     * An experiment and an offer test are paused under their area's tool,
+     * whose kind says nothing of pausing: the switch lets those run too.
+     *
+     * @dataProvider maxxRules
+     */
+    public function testAnAgentMayPauseAnExperimentAndAnOfferTestWithTheSwitchOn(array $rules): void
+    {
+        $this->letEverythingRun();
+        $policy = $this->api()->get()['data']['policy'];
+        $this->api()->put(['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => ['tools' => $policy['tools'] + $rules] + $policy]);
+        $this->api()->kill([], true);
+        foreach ([['/maxx/experiments/exp_runningabcd1/pause', 'maxx'], ['/ltv/offer-tests/pause', 'ltv']] as [$path, $area]) {
+            $gate = self::gate();
+            self::assertIsInt($gate->check(self::USER, 'POST', $path, $area, AgentGuardGate::DIRECT, true), $path);
+            $gate->release(self::USER);
+            self::assertSame(['other', 'allow', '1'], array_map('strval', array_values(array_intersect_key(self::lastLogged(), ['kind' => 1, 'decision' => 1, 'executed' => 1]))));
+        }
+        foreach ([['/maxx/experiments/exp_draftabcd123/publish', 'maxx'], ['/ltv/offer-tests/publish', 'ltv'], ['/maxx/experiments/exp_draftabcd123/pause/x', 'maxx']] as [$path, $area]) {
+            try {
+                self::gate()->check(self::USER, 'POST', $path, $area, AgentGuardGate::DIRECT, true);
+                self::fail($path . ' ran with the kill switch on');
+            } catch (GuardRefusedException $e) {
+                self::assertStringContainsString('The kill switch is on.', $e->getMessage());
+            }
+        }
+    }
+
+    /** The one Google Ads change Prosper202 makes, which it cannot take back: listed for a person. */
+    public function testGoogleAdsLocationBidsAreListedForAPerson(): void
+    {
+        $this->letEverythingRun();
+        $this->api()->put(['enabled' => false, 'applies_to' => 'ai_connections', 'policy' => Policy::starting('USD')]);
+        $this->agentDid('POST', '/destinations/77/google-ads/geo-bids', 'destinations');
+        $gate = self::gate();
+        self::assertNull($gate->check(self::USER, 'POST', '/destinations/77/test', 'destinations', AgentGuardGate::DIRECT, true), 'nothing else of a destination is');
+        self::assertSame(['google_ads location-bids 77' => 'by_hand'], self::statuses($this->api()->kill([], true)['data']['pauses']));
+        self::assertSame([], $this->sent);
     }
 
     /** A write of the agent's from before the switch, which is on now. */

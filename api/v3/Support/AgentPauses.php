@@ -86,21 +86,41 @@ final class AgentPauses
             return;
         }
         try {
-            while (microtime(true) < $until && ($row = $this->touched->nextDue($userId, time())) !== null) {
-                [$status, $detail] = $this->pause($userId, $row);
-                $tries = (int) $row['attempts'] + 1;
-                $next = null;
-                if ($status === TouchedStore::PENDING && $tries >= self::MAX_TRIES) {
-                    $status = TouchedStore::NOT_PAUSED;
-                    $detail = 'Not paused in ' . $tries . ' tries, the last one now, so pause it yourself: ' . $detail;
-                } elseif ($status === TouchedStore::PENDING) {
-                    $next = time() + min(3600, 60 * 2 ** min($tries - 1, 6));
-                    $detail = 'Not paused yet, and tried again by the cron job: ' . $detail;
-                }
-                $this->touched->settle($userId, (int) $row['pause_id'], $status, $next, $detail, time());
+            while (microtime(true) < $until && $this->pauseNext($userId)) {
             }
         } finally {
             $this->locked('SELECT RELEASE_LOCK(?) AS answer', $lock);
+        }
+    }
+
+    /**
+     * One try of the next thing that is due; false when none is. Under the
+     * guard's lock, which a proposal a person applies holds while it runs:
+     * what they turn on is taken off the list before this reads it.
+     */
+    private function pauseNext(int $userId): bool
+    {
+        $this->gate->lock($userId);
+        try {
+            $row = $this->touched->nextDue($userId, time());
+            if ($row === null) {
+                return false;
+            }
+            [$status, $detail] = $this->pause($userId, $row);
+            $tries = (int) $row['attempts'] + 1;
+            $next = null;
+            if ($status === TouchedStore::PENDING && $tries >= self::MAX_TRIES) {
+                $status = TouchedStore::NOT_PAUSED;
+                $detail = 'Not paused in ' . $tries . ' tries, the last one now, so pause it yourself: ' . $detail;
+            } elseif ($status === TouchedStore::PENDING) {
+                $next = time() + min(3600, 60 * 2 ** min($tries - 1, 6));
+                $detail = 'Not paused yet, and tried again by the cron job: ' . $detail;
+            }
+            $this->touched->settle($userId, (int) $row['pause_id'], $status, $next, $detail, time());
+
+            return true;
+        } finally {
+            $this->gate->release($userId);
         }
     }
 
