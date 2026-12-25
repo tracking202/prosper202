@@ -1,0 +1,2 @@
+-- Changed: A visitor who leaves a landing page for an offer (off.php, a redirector link on the page, or a purchase link) is sent on about 1 ms sooner on an install with a million clicks in 158 weekly partitions. The click's campaign, payout and redirector are written in the weeks the click was visited in, rather than looked for in every week of the clicks table. The stored rows are the same.
+app: Changed: Clicks through to an offer do less database work.

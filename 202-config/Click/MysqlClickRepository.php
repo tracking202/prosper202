@@ -291,10 +291,12 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         if ($locked === null) {
             return false;
         }
-        $firstClickTime = $this->accountsClickFirstTime($exit->userId, $exit->clickId);
-        if ($firstClickTime === null || !$this->namesTheAccountsRecords($exit)) {
+        $times = $this->accountsClickTimes($exit->userId, $exit->clickId);
+        if ($times === null || !$this->namesTheAccountsRecords($exit)) {
             return false;
         }
+        // Every visit the click has: a re-click waits for its lock.
+        $span = [min($times), max($times)];
         $route = $exit->rotator;
         if ($route !== null) {
             $this->write(
@@ -306,25 +308,25 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             );
             // rule_id holds the rule's redirect, as rtr.php writes it. No sum reads either column.
             $this->write(
-                'UPDATE 202_clicks SET rotator_id = ?, rule_id = ? WHERE click_id = ?',
-                'iii',
-                [$route->rotatorId, $route->ruleRedirectId, $exit->clickId]
+                'UPDATE 202_clicks SET rotator_id = ?, rule_id = ? WHERE click_id = ? AND click_time BETWEEN ? AND ?',
+                'iiiii',
+                [$route->rotatorId, $route->ruleRedirectId, $exit->clickId, ...$span]
             );
         }
         $offer = $exit->offer;
         if ($offer !== null) {
             // A click old enough to be summed is marked in the rewrite's
             // transaction (AttributionRollup rule 2).
-            if (RollupDirty::hotPathRewriteNeedsMark($firstClickTime)) {
+            if (RollupDirty::hotPathRewriteNeedsMark($span[0])) {
                 RollupDirty::click($this->conn, $exit->userId, $exit->clickId);
             }
             $this->write(
                 'UPDATE 202_clicks AS c'
                     . ' LEFT JOIN 202_clicks_spy AS s ON (s.click_id = c.click_id AND s.user_id = c.user_id)'
                     . ' SET c.aff_campaign_id = ?, s.aff_campaign_id = ?, c.click_payout = ?, s.click_payout = ?'
-                    . ' WHERE c.click_id = ? AND c.click_lead = 0',
-                'iissi',
-                [$offer->campaignId, $offer->campaignId, $offer->payout, $offer->payout, $exit->clickId]
+                    . ' WHERE c.click_id = ? AND c.click_time BETWEEN ? AND ? AND c.click_lead = 0',
+                'iissiii',
+                [$offer->campaignId, $offer->campaignId, $offer->payout, $offer->payout, $exit->clickId, ...$span]
             );
         }
         if ($exit->clickedOut) {

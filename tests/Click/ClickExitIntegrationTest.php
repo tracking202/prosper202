@@ -1075,6 +1075,34 @@ final class ClickExitIntegrationTest extends TestCase
         self::assertSame('0', self::state($clickId)['click_out']);
     }
 
+    /** A click re-clicked weeks later leaves with every visit it has, the first and the last included. */
+    public function testAnExitRewritesEveryVisitOfTheClick(): void
+    {
+        $clickId = self::FIRST_CLICK + 24;
+        self::click($clickId, age: 60 * 86400);
+        self::click($clickId + 1, age: 30 * 86400);
+        foreach ([30 * 86400, 0] as $age) {
+            self::q('INSERT INTO 202_clicks SET click_id = ' . $clickId . ', user_id = ' . self::OWNER
+                . ', aff_campaign_id = 4, ppc_account_id = 0, click_cpc = 0, click_time = ' . (time() - $age));
+        }
+
+        self::assertTrue(self::repo()->recordExit(new ClickExit(
+            self::OWNER,
+            $clickId,
+            offer: new OfferRoute(self::$campaign, '7.25'),
+            rotator: new RotatorRoute(self::$rotator, self::$rule, self::$redirect),
+            cloaking: 0,
+        )));
+
+        self::assertSame(
+            ['visits' => '3'],
+            self::one('SELECT COUNT(*) AS visits FROM 202_clicks WHERE click_id = ' . $clickId
+                . ' AND aff_campaign_id = ' . self::$campaign . ' AND click_payout = 7.25'
+                . ' AND rotator_id = ' . self::$rotator . ' AND rule_id = ' . self::$redirect)
+        );
+        self::assertSame(self::UNTOUCHED, self::state($clickId + 1));
+    }
+
     /** The rotator's default: rule and redirect 0, which name no row and are not looked for. */
     public function testTheRotatorsDefaultRouteIsWritten(): void
     {
