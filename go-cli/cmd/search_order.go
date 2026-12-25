@@ -10,7 +10,7 @@ import (
 // A command that takes something away, or replaces it, is a confident answer
 // only to an order search understands to the last word:
 //
-//	[opening] verb [the] [old] thing [ids] [called X] [closing]
+//	[opening] verb [the] [old] thing [ids, or called X] [closing]
 //
 // "Please delete tracker 9" is one. "Delete all but tracker 9", "can I delete
 // tracker 9" and "delete tracker 9 on monday" each hold a word with no place
@@ -26,7 +26,8 @@ import (
 //     it in the form, "the customer's company" is not the company;
 //   - a word with + is said in the plural: "the rules of rotator 3" are all of
 //     them, "rule 4 of rotator 3" is one;
-//   - # stands for ids.
+//   - # stands for ids, and @, which ends a thing, for a day in the past
+//     ("march 5", "90 days ago").
 //
 // Extras may stand anywhere after the verb, numbers among them ("30 days").
 type orderForm struct{ verbs, things, extras string }
@@ -45,9 +46,7 @@ const (
 	mergeOrder  = "merge|combine|join|unify|consolidate"
 
 	agentThing = "agent|ai agent|ai|ai assistant|assistant|all agent|all ai agent|agent change+|ai agent change+|ai change+|agent write+|all agent write+"
-	dates      = "a|ago|old|from|before|older|than|last|day|week|month|year|today|yesterday|january|february|march|april|may|june|july|" +
-		"august|september|october|november|december"
-	aiApps = "claude|claude desktop|claude code|cursor|codex|vs code|ai app"
+	aiApps     = "claude|claude desktop|claude code|cursor|codex|vs code|ai app"
 )
 
 // orderForms are the orders each command that takes away or replaces answers.
@@ -116,10 +115,13 @@ var orderForms = map[string][]orderForm{
 	"maxx experiment archive":          {{"archive", experiment, ""}},
 	"maxx experiment delete":           {{deleteOrder, experiment + "|draft experiment|archived experiment", ""}},
 	"maxx experiment pause":            {{pauseOrder, experiment, ""}},
-	"maxx experiment publish":          {{"publish|launch|start", experiment, ""}},
-	"maxx experiment set-sections":     {{"set|replace|rewrite", "experiment's section+|maxx experiment's section+|section+ of experiment|section+ on experiment", ""}},
-	"maxx site revoke":                 {{deleteOrder, "maxx site", ""}},
-	"maxx site rotate-ingest":          {{rotateOrder, "ingest key|ingest token|maxx ingest key|maxx ingest token|maxx site ingest key|maxx site postback token", ""}},
+	"maxx experiment publish": {{"publish", experiment, ""},
+		// "Start an experiment" asks for a new one.
+		{"launch|start", "the experiment|this experiment|my experiment|our experiment|that experiment|experiment #|the maxx experiment|this maxx experiment|my maxx experiment|maxx experiment #|" +
+			"the maxx test|this maxx test|my maxx test|maxx test #", ""}},
+	"maxx experiment set-sections": {{"set|replace|rewrite", "experiment's section+|maxx experiment's section+|section+ of experiment|section+ on experiment", ""}},
+	"maxx site revoke":             {{deleteOrder, "maxx site", ""}},
+	"maxx site rotate-ingest":      {{rotateOrder, "ingest key|ingest token|maxx ingest key|maxx ingest token|maxx site ingest key|maxx site postback token", ""}},
 	"mcp uninstall": {{"uninstall|remove|delete|disconnect|take out", "mcp|mcp server|mcp connector|" +
 		"prosper202 from|prosper202 mcp server from|mcp server from|prosper202 connector from", aiApps}},
 	"ppc-account delete":          {{deleteOrder, "traffic source account|ppc account", ""}},
@@ -132,8 +134,11 @@ var orderForms = map[string][]orderForm{
 	"rotator set-rules":           {{"set|replace|reorder|rewrite", "rotator's rule+|redirector's rule+|rule+ of rotator|rule+ of redirector|rule+ on rotator|rule+ on redirector|rule+ for rotator|rule+ for redirector", "all"}},
 	"spend sync disable":          {{offOrder, "spend sync|hourly spend sync|hourly spend pull|spend pull|cost sync", ""}},
 	"system isp-lookup disable":   {{offOrder, "isp lookup|system isp lookup|carrier lookup|isp and carrier lookup", ""}},
-	"system retention delete-before": {{deleteOrder, "click data|old click data|old click+|click+ older than|data older than|click+ from before|click+ before|all old click+|all click+ older than|all click+ before|all click+ from before|" +
-		"all click data before|all click data older than", dates}},
+	// It deletes what is from before a day and keeps the day, so "the click data
+	// from today" is what it leaves.
+	"system retention delete-before": {{deleteOrder, "old click data|old click+|all old click+|all old click data|click data before @|click data from before @|click data older than @|" +
+		"old click data before @|old click data from before @|old click data older than @|click+ before @|click+ from before @|click+ older than @|old click+ before @|old click+ from before @|old click+ older than @|" +
+		"all click data before @|all click data from before @|all click data older than @|all click+ before @|all click+ from before @|all click+ older than @|data older than @", ""}},
 	"system retention set":                {{"set|change|edit|update", "retention|data retention|click retention|click data retention|retention setting|retention period", "to|day|month|year"}},
 	"system traffic-source-owners repair": {{"repair|fix", "traffic source owner|owner of traffic source", ""}},
 	"system traffic-source-owners split":  {{"split", "traffic source owner|shared traffic source", ""}},
@@ -211,7 +216,7 @@ func tokenLists(spec string) [][]string {
 		var words []string
 		for _, f := range strings.Fields(phrase) {
 			switch {
-			case f == "#" || f == clauseBreak:
+			case f == "#" || f == "@" || f == clauseBreak:
 				words = append(words, f)
 			case strings.HasSuffix(f, "+"):
 				words = append(words, searchTokens(f)[0]+"+")
@@ -291,9 +296,41 @@ type order struct {
 	closings [][]string
 }
 
+// calledName is a name a thing is known by: in quotes, or one word as written.
+var calledName = regexp.MustCompile(`(?i)\b(?:called|named)\s+(?:"[^"]*[\pL\pN][^"]*"|\x{201c}[^\x{201d}]*[\pL\pN][^\x{201d}]*\x{201d}|'[^']*[\pL\pN][^']*'|([\pL\pN]+(?:[-._@/:][\pL\pN]+)*))`)
+
+// numberAfterName may be part of the name: "called summer 4".
+var numberAfterName = regexp.MustCompile(`\bid 0\s+#?\d`)
+
+// namesAsIDs puts an id for each name, since both say which one. A name
+// without quotes is one word: nothing tells where it ends in "called summer
+// sale" and "called summer tonight". It reports false when there is no name,
+// or when what stands for one is none ("named anything but summer").
+func namesAsIDs(query string) (string, bool) {
+	names := calledName.FindAllStringSubmatch(query, -1)
+	for _, m := range names {
+		words := searchTokens(m[1])
+		for i, t := range words {
+			if searchStopwordSet[t] || beforeAnOrder[t] || negates(words, i) || notInANameWords[t] {
+				return "", false
+			}
+		}
+	}
+	text := calledName.ReplaceAllString(query, "id 0")
+	return text, len(names) > 0 && !numberAfterName.MatchString(text)
+}
+
 // ordersIt reports whether the request is one order for the command, every
 // word of it understood.
 func ordersIt(query string, c *commandInfo) bool {
+	if isOrderFor(query, c) {
+		return true
+	}
+	text, named := namesAsIDs(query)
+	return named && isOrderFor(text, c)
+}
+
+func isOrderFor(query string, c *commandInfo) bool {
 	text := strings.TrimSpace(idWord.ReplaceAllStringFunc(query, idOf))
 	if strings.ContainsFunc(text, func(r rune) bool {
 		return !strings.ContainsRune(understoodSigns, r) && !unicode.IsLetter(r) && !unicode.IsDigit(r)
@@ -339,8 +376,8 @@ func ordersIt(query string, c *commandInfo) bool {
 	return false
 }
 
-// endsAfterItsQuote reports whether a name in quotes is the last thing said:
-// `the campaign called "summer" clicks` is about its clicks.
+// endsAfterItsQuote reports whether what stands in quotes is the last thing
+// said: `the campaign "summer" clicks` is about its clicks.
 func endsAfterItsQuote(text string) bool {
 	last := strings.LastIndexAny(text, "\"\u201d\u201c")
 	return last < 0 || len(searchTokens(text[last:])) == 0
@@ -406,6 +443,9 @@ func (o order) readsThing(i int, things [][]string, extras map[string]bool, part
 // mayHaveIDs reports whether ids may follow a thing: those of a command that
 // acts on all there is can only say of what ("the rules of rotator 3").
 func (o order) mayHaveIDs(thing []string) bool {
+	if endsInADay(thing) {
+		return false
+	}
 	if !actsOnAll[o.path] {
 		return true
 	}
@@ -415,6 +455,65 @@ func (o order) mayHaveIDs(thing []string) bool {
 		}
 	}
 	return false
+}
+
+func endsInADay(thing []string) bool { return thing[len(thing)-1] == "@" }
+
+var (
+	daySpans = wordSet("day week month year")
+	months   = wordSet("january february march april may june july august september october november december")
+)
+
+// afterDay is where a day in the past ends, -1 when none stands at i: "today",
+// "last week", "90 days ago", "march 5, 2026", "the start of this month". No
+// weekday and no end of a month is one: "before Friday" may be when to do it.
+func afterDay(tokens []string, i int) int {
+	word := func(j int) string {
+		if j < len(tokens) {
+			return tokens[j]
+		}
+		return ""
+	}
+	numberAt := func(j int) bool { return word(j) != "" && isNumber(word(j)) }
+	articlesFrom := func(j int) int {
+		for articles[word(j)] {
+			j++
+		}
+		return j
+	}
+	i = articlesFrom(i)
+	if (word(i) == "start" || word(i) == "beginning") && word(i+1) == "of" {
+		i = articlesFrom(i + 2)
+	}
+	if word(i) == "last" {
+		i++
+		if !daySpans[word(i)] && !months[word(i)] && (!numberAt(i) || !daySpans[word(i+1)]) {
+			return -1
+		}
+	}
+	if numberAt(i) && months[word(i+1)] { // "5 march"
+		i++
+	}
+	switch {
+	case word(i) == "today", word(i) == "yesterday":
+		return i + 1
+	case months[word(i)]:
+		for i++; numberAt(i) || word(i) == clauseBreak && numberAt(i+1); i++ { // "5, 2026"
+		}
+		return i
+	case numberAt(i) && daySpans[word(i+1)]:
+		i += 2
+	case daySpans[word(i)]:
+		i++
+	case numberAt(i) && (len(word(i)) == 4 || word(i) == "0"): // a year, or a date, which reads as one id
+		return i + 1
+	default:
+		return -1
+	}
+	if word(i) == "ago" {
+		i++
+	}
+	return i
 }
 
 // afterThing is where a thing read from i ends, -1 when it does not stand
@@ -429,12 +528,15 @@ func (o order) afterThing(i int, thing []string) int {
 			}
 			i = ids
 			continue
+		case w == "@":
+			return afterDay(o.words, i)
 		case w == "s":
 			if ids < len(o.words) && o.words[ids] == "s" {
 				i = ids + 1
 			}
 			continue
-		case prepositions[w] && !strings.HasSuffix(thing[n-1], "+"): // no thing starts with one
+		// No thing starts with one. "The click data 2024 before march" is of one year.
+		case prepositions[w] && !strings.HasSuffix(thing[n-1], "+") && !endsInADay(thing):
 			i = ids
 		}
 		for n > 0 && prepositions[thing[n-1]] && i < len(o.words) && articles[o.words[i]] {
@@ -485,30 +587,10 @@ func (o order) readsRest(i int, ids bool, extras map[string]bool, particles []st
 		}
 		i, extra = i+1, true
 	}
-	if len(particles) > 0 {
-		return false
-	}
-	if ids && i < len(o.words) && (o.words[i] == "called" || o.words[i] == "named") && isName(o.words[i+1:]) {
-		return true
-	}
-	return o.closes(i)
+	return len(particles) == 0 && o.closes(i)
 }
 
-// longestName is the most words a name may have in an order.
-const longestName = 5
-
-// isName reports whether the words can only be a name: "called Summer Sale".
-func isName(tokens []string) bool {
-	if len(tokens) == 0 || len(tokens) > longestName {
-		return false
-	}
-	for i, t := range tokens {
-		if t == clauseBreak || t == "s" || searchStopwordSet[t] || beforeAnOrder[t] || negates(tokens, i) || notInANameWords[t] {
-			return false
-		}
-	}
-	return true
-}
-
-// notInANameWords after "called X" start something else.
-var notInANameWords = wordSet("when once after before until unless while because except only later soon tomorrow today every failed was maybe")
+// notInANameWords are no name after "called", nor part of an id: "9.until".
+var notInANameWords = wordSet("when whenever once after before until unless while whether because except besides beside other than only later soon next last " +
+	"tonight tomorrow today yesterday pending failed was maybe every each any all both either none nothing anything everything something whatever whichever " +
+	"anyone everyone another else rest some")

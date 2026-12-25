@@ -48,7 +48,7 @@ func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
 			for _, verb := range strings.Split(form.verbs, "|") {
 				for _, thing := range strings.Split(form.things, "|") {
 					n++
-					thing = strings.ReplaceAll(strings.ReplaceAll(thing, "#", "4"), "+", "s")
+					thing = strings.NewReplacer("#", "4", "+", "s", "@", "90 days").Replace(thing)
 					if strings.HasSuffix(thing, " from") {
 						thing += " " + map[bool]string{true: "claude", false: "192.0.2.17"}[short == "mcp uninstall"]
 					}
@@ -129,15 +129,29 @@ func TestOrdersIt(t *testing.T) {
 		{"delete campaign id 4", "campaign delete", true},
 		{"delete campaign 4 and", "campaign delete", false},
 		{"delete campaign 4 and the user", "campaign delete", false},
-		{"delete the campaign called Summer Sale", "campaign delete", true},
+		{"delete the campaign called Summer", "campaign delete", true},
+		{"delete the campaign called \"Summer Sale\"", "campaign delete", true},
+		{"delete the campaign called \"Summer Sale\" please", "campaign delete", true},
+		{"delete the campaign called 'Summer Sale'", "campaign delete", true},
+		{"delete the campaign called \u201cSummer Sale\u201d", "campaign delete", true},
+		{"delete the campaign called \"50% off, today only!\"", "campaign delete", true},
+		{"delete the campaigns called spring, summer and \"early autumn\"", "campaign delete", false},
+		{"delete the campaigns called spring and called summer", "campaign delete", true},
+		{"delete the campaign called summer-sale", "campaign delete", true},
+		{"delete the campaign called summer thanks", "campaign delete", true},
+		{"delete the campaign called Summer Sale", "campaign delete", false}, // or "called summer tonight"
+		{"delete the campaign called \"Summer Sale\" next week", "campaign delete", false},
+		{"delete the campaign called \"Summer Sale", "campaign delete", false},
+		{"delete the campaign called summer 4", "campaign delete", false},
+		{"delete the campaign called mom's shop", "campaign delete", false},
+		{"delete the named profile", "config remove-profile", true},
+		{"delete the goal called signup from campaign 3", "goal campaign remove", true},
 		{"delete the campaign called summer until friday", "campaign delete", false},
 		{"delete the campaign named blue", "campaign delete", true},
 		{"delete the campaign called blue, red", "campaign delete", false},
 		{"delete the campaign called blue for red", "campaign delete", false},
 		{"delete the campaign called blue but red", "campaign delete", false},
 		{"delete the campaign called blue not red", "campaign delete", false},
-		{"delete the campaign called alpha bravo charlie delta echo", "campaign delete", true},
-		{"delete the campaign called alpha bravo charlie delta echo foxtrot", "campaign delete", false},
 		{"stop the agent called bob", "agent-guard kill", false},
 		{"get rid of the old test campaign please", "campaign delete", true},
 		{"delete the campaigns", "campaign delete", true},
@@ -165,6 +179,18 @@ func TestOrdersIt(t *testing.T) {
 		{"delete clicks before may 2026", "system retention delete-before", true},
 		{"delete all clicks before may 2026", "system retention delete-before", true},
 		{"delete click data older than 90 days", "system retention delete-before", true},
+		{"delete click data older than a year", "system retention delete-before", true},
+		{"delete the click data from before march 5, 2026", "system retention delete-before", true},
+		{"delete all clicks before 2026-03-05", "system retention delete-before", true},
+		{"delete the click data before the start of this month", "system retention delete-before", true},
+		{"delete the click data", "system retention delete-before", false},
+		{"delete the click data before", "system retention delete-before", false},
+		{"delete the click data 2025 before march", "system retention delete-before", false},
+		{"delete the click data from 2025 before march", "system retention delete-before", false},
+		{"delete the click data before friday", "system retention delete-before", false}, // or by then
+		{"delete the click data before the end of the month", "system retention delete-before", false},
+		{"delete the click data before next month", "system retention delete-before", false},
+		{"delete the click data before march for campaign 3", "system retention delete-before", false},
 		{"delete all click data", "system retention delete-before", false},
 		{"delete clicks from 192.0.2.17", "click delete", true},
 		// One of them is not all of them.
@@ -268,6 +294,76 @@ func TestOrdersIt(t *testing.T) {
 	} {
 		if got := ordered(t, c.query, "p202 "+c.command); got != c.want {
 			t.Errorf("%q is an order for %s: %v, want %v", c.query, c.command, got, c.want)
+		}
+	}
+}
+
+// sureOf is the command search is sure of for a request, "" for none.
+func sureOf(tree commandTree, query string) string {
+	if a := runSearch(tree, []string{query}, 1); a.GoodMatch {
+		return strings.TrimPrefix(a.Results[0].Command, "p202 ")
+	}
+	return ""
+}
+
+// "Delete the click data before a day" keeps the day and all after it, so it
+// is no answer to a delete of one period, which is the part it would keep.
+func TestSearchTellsAPeriodFromAllBeforeIt(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, period := range []string{"from today", "from yesterday", "from last week", "of last month", "for march", "from march", "from 2025", "since march", "after march", "since yesterday",
+		"in the last 30 days", "from the last 7 days", "from this month", "between march and may", "from march to may", "from the week before", "from 30 days ago", "newer than 30 days", "not older than 30 days", "on march 5", "today"} {
+		for _, form := range []string{"delete the click data %", "wipe my click data %", "please remove all click data %", "delete old click data %", "delete all clicks %"} {
+			if q := strings.ReplaceAll(form, "%", period); sureOf(tree, q) == "system retention delete-before" {
+				t.Errorf("%q is sure of a delete of all before it", q)
+			}
+		}
+	}
+	for _, day := range []string{"before march", "from before march 5", "older than 60 days", "older than a year", "from before last month", "before 2026-03-05", "from before yesterday"} {
+		for _, form := range []string{"delete the click data %", "please delete all clicks %", "how do i purge old click data %"} {
+			if q := strings.ReplaceAll(form, "%", day); sureOf(tree, q) != "system retention delete-before" {
+				t.Errorf("%q is sure of %q", q, sureOf(tree, q))
+			}
+		}
+	}
+}
+
+// What follows a name is part of the request: a time, an exception, a
+// condition or another thing.
+func TestSearchKnowsWhereANameEnds(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	orders := map[string]string{"delete the campaign": "campaign delete", "resume the chatgpt campaign": "ad-campaign activate", "publish the experiment": "maxx experiment publish",
+		"erase the customer": "ltv customer erase", "delete the user": "user delete", "pause the chatgpt ad": "ad-campaign pause", "archive the experiment": "maxx experiment archive"}
+	for order, command := range orders {
+		for _, name := range []string{"called summer", "named summer", "called \"summer sale\"", "called \"black friday\" please", "called summer now"} {
+			if q := order + " " + name; sureOf(tree, q) != command {
+				t.Errorf("%q is sure of %q, want %s", q, sureOf(tree, q), command)
+			}
+		}
+		for _, more := range []string{"called summer tonight", "called summer next week", "called summer this evening", "called summer friday", "called summer in march", "called summer in two weeks", "called summer whenever it stops selling",
+			"called summer pending approval", "called summer assuming it lost money", "called summer provided it is unused", "called anything besides summer", "named anything other than summer", "called whatever but summer",
+			"called summer apart from the clicks", "called summer excluding march", "called summer clicks", "called summer or winter", "called \"summer\" next month", "called \"summer sale\" unless it sells", "called summer rather than winter", "called"} {
+			if q := order + " " + more; sureOf(tree, q) != "" {
+				t.Errorf("%q is sure of %s", q, sureOf(tree, q))
+			}
+		}
+	}
+}
+
+// To start "an" experiment is to make one. Publish puts one that is there
+// live.
+func TestSearchStartsANewExperimentWithoutPublishingOne(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"start an experiment", "launch an experiment", "start a maxx test", "how do i start a maxx experiment", "please launch a maxx experiment", "let's start an experiment now", "start experiments", "launch a new experiment", "start another experiment"} {
+		if sureOf(tree, q) == "maxx experiment publish" {
+			t.Errorf("%q is sure of publish", q)
+		}
+	}
+	if q := "start an experiment"; sureOf(tree, q) != "maxx experiment create" {
+		t.Errorf("%q is sure of %q", q, sureOf(tree, q))
+	}
+	for _, q := range []string{"start the experiment", "start experiment 6", "launch my maxx experiment", "publish an experiment", "how do i publish the maxx test", "start the experiment called hero"} {
+		if sureOf(tree, q) != "maxx experiment publish" {
+			t.Errorf("%q is sure of %q", q, sureOf(tree, q))
 		}
 	}
 }

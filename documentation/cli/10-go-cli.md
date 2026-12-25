@@ -131,7 +131,11 @@ answer is candidates with `good_match` false: "delete all but tracker 9", "can I
 delete tracker 9", "remove tracker cost", "delete tracker 9 on Monday", "stop
 disabling the ISP lookup". That holds back some plain orders too, mostly those with a
 name before the thing ("delete the summer campaign"): give the id, or say "delete the
-campaign called summer". A command that changes something in another way is no
+campaign called summer". A name of more than one word goes in quotes, inside those of
+the request (`p202 search 'delete the campaign called "summer sale"'`), because
+without them "called summer sale" reads no differently from "called summer tonight".
+Old click data goes by "before" or "older than" a day; "delete the click data from
+today" is another request. A command that changes something in another way is no
 confident answer to a request to stop something, nor to a question about it ("who
 rotated the key").
 
