@@ -42,6 +42,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
     private static string $log = '';
     private static string $tree = '';
     private static string $limitedUser = '';
+    private static string $limitedPassword = '';
     private static ?string $notServed = null;
 
     public static function setUpBeforeClass(): void
@@ -68,7 +69,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
 
         $dbname = (string) $db->query('SELECT DATABASE()')->fetch_row()[0];
         self::$limitedUser = 'p202one' . bin2hex(random_bytes(4));
-        $password = bin2hex(random_bytes(12));
+        $password = self::$limitedPassword = bin2hex(random_bytes(12));
         try {
             self::q('CREATE USER ' . self::str(self::$limitedUser) . "@'%' IDENTIFIED BY " . self::str($password)
                 . ' WITH MAX_USER_CONNECTIONS 1');
@@ -197,7 +198,12 @@ final class RetainedConfigClickIntegrationTest extends TestCase
     /** Connection attempts the server has had, refused ones included. */
     private static function connections(): int
     {
-        $result = self::requireScratch()->query("SHOW GLOBAL STATUS LIKE 'Connections'");
+        return self::status('Connections');
+    }
+
+    private static function status(string $name): int
+    {
+        $result = self::requireScratch()->query("SHOW GLOBAL STATUS LIKE '$name'");
         self::assertInstanceOf(\mysqli_result::class, $result);
 
         return (int) $result->fetch_row()[1];
@@ -259,5 +265,71 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         // refused, with the click's report row left to the cron job.
         self::assertSame(3, $fewest, 'connections one click asked for, the least of ' . self::CLICKS);
         self::assertStringNotContainsString('Uncaught', $log);
+    }
+
+    /**
+     * MySQL gives a closed connection's place back a moment after the close.
+     * Here another connection holds the only place until the request was
+     * refused twice, by the config and by the first try at the primary alone,
+     * and lets go then: the click is saved by a later try. The request goes on
+     * asking for a tenth of a second, which a busy machine can miss, so it is
+     * done until one click makes it; without a later try none does.
+     */
+    public function testAClickIsSavedWhenAConnectionComesFreeAMomentLater(): void
+    {
+        self::requireScratch();
+        if (self::$notServed !== null || self::$base === '') {
+            self::fail('the click script could not be served: ' . (self::$notServed ?? 'php -S did not answer'));
+        }
+        $saved = 0;
+        for ($try = 0; $try < 40 && $saved === 0; $try++) {
+            $holder = $this->onlyPlace();
+            $clicks = self::clicks();
+            // Counted once refused; Connections counts one still being looked at.
+            $before = self::status('Aborted_connects');
+            $ch = curl_init(
+                self::$base . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET)
+            );
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+                CURLOPT_HTTPHEADER => ['X-Forwarded-For: 198.51.100.' . (100 + $try)],
+                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
+            $multi = curl_multi_init();
+            curl_multi_add_handle($multi, $ch);
+            do {
+                curl_multi_exec($multi, $running);
+                if ($holder !== null && self::status('Aborted_connects') - $before >= 2) {
+                    $holder->close();
+                    $holder = null;
+                }
+            } while ($running > 0);
+            $holder?->close();
+            curl_multi_remove_handle($multi, $ch);
+            curl_multi_close($multi);
+            curl_close($ch);
+            $saved = self::clicks() - $clicks;
+        }
+
+        self::assertSame(1, $saved, "clicks saved in $try tries\n" . (string) file_get_contents(self::$log));
+    }
+
+    /** The limited user's one connection, once the last request's is gone. */
+    private function onlyPlace(): \mysqli
+    {
+        for ($try = 0; ; $try++) {
+            try {
+                return new \mysqli(
+                    (string) getenv('P202_TEST_DB_HOST'),
+                    self::$limitedUser,
+                    self::$limitedPassword,
+                    null,
+                    (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+                );
+            } catch (\mysqli_sql_exception $e) {
+                if ($try >= 200) {
+                    throw $e;
+                }
+                usleep(10_000);
+            }
+        }
     }
 }

@@ -12,6 +12,10 @@ namespace Prosper202\Database;
  */
 final class ConnectionFactory
 {
+    /** MySQL's "no connection to spare": max_connections, max_user_connections, a user's own limit. */
+    private const FULL_ERRNOS = [1040, 1203, 1226];
+    private const RELEASE_WAITS_US = [2_000, 8_000, 30_000, 60_000];
+
     private static ?Connection $instance = null;
 
     /**
@@ -93,6 +97,36 @@ final class ConnectionFactory
         }
 
         return true;
+    }
+
+    /**
+     * Opens a connection right after this request closed one. MySQL gives a
+     * closed connection's place back a moment later (about a millisecond), and
+     * until then refuses the next one at its limit: such a refusal is asked
+     * again, for a tenth of a second in all. Any other is thrown at once.
+     *
+     * @param callable(): \mysqli $open
+     * @param (callable(int): void)|null $wait takes microseconds
+     * @throws \mysqli_sql_exception
+     */
+    public static function openOnceReleased(callable $open, ?callable $wait = null): \mysqli
+    {
+        $wait ??= usleep(...);
+        $waits = self::RELEASE_WAITS_US;
+        while (true) {
+            try {
+                $connection = $open();
+                if ($connection->connect_errno === 0) {
+                    return $connection;
+                }
+                throw new \mysqli_sql_exception((string) $connection->connect_error, $connection->connect_errno);
+            } catch (\mysqli_sql_exception $refused) {
+                if ($waits === [] || !in_array($refused->getCode(), self::FULL_ERRNOS, true)) {
+                    throw $refused;
+                }
+                $wait(array_shift($waits));
+            }
+        }
     }
 
     /**

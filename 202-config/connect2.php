@@ -95,18 +95,17 @@ if ($p202ConnectError !== null) {
 function p202ClickPathPrimaryOnly(string $why): ?\mysqli
 {
     global $dbhost, $dbuser, $dbpass, $dbname;
+    require_once __DIR__ . '/Database/ConnectionFactory.php';
     try {
-        $primary = new \mysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname);
-        if ($primary->connect_errno !== 0) {
-            throw new \RuntimeException((string) $primary->connect_error);
-        }
+        $primary = \Prosper202\Database\ConnectionFactory::openOnceReleased(
+            static fn(): \mysqli => new \mysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname)
+        );
     } catch (\Throwable $e) {
         error_log('The click path could not connect to the database: ' . $why
             . '; the primary alone: ' . $e->getMessage());
 
         return null;
     }
-    require_once __DIR__ . '/Database/ConnectionFactory.php';
     if (!class_exists('DB', false) || !\Prosper202\Database\ConnectionFactory::adoptPrimary('DB', $primary)) {
         error_log('The click path could not connect to the database: ' . $why
             . '; the primary alone connected, and 202-config.php\'s DB class cannot hold it.');
