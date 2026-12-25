@@ -1306,96 +1306,41 @@ ORDER BY 2st.ppc_network_id, name,
             }
         }
 
-        foreach (array_keys($chart) as $campaign) {
-            $types = [];
-            $data = [];
-            $selectParts = [];
-
-            foreach ($chart[$campaign] as $type) {
+        // A statement reads the whole window, so the campaigns' lines share one.
+        $all = $each = $campaigns = [];
+        foreach ($chart as $campaign => $figures) {
+            foreach ($figures as $type) {
                 // Unknown/stale metric types in a saved config are excluded
                 // from the SELECT (they would break the SQL) but still get a
                 // series entry, which renders as zeros.
-                [$metricSql, $typeName] = self::CHART_METRICS[$type] ?? [null, ucfirst((string) $type)];
-                if ($metricSql !== null) {
-                    $selectParts[] = $metricSql;
+                $metricSql = self::CHART_METRICS[$type][0] ?? null;
+                if ($metricSql === null) {
+                    continue;
                 }
-
-                $types[] = [
-                    'type_name' => $typeName,
-                    'sql_name' => $type,
-                ];
-            }
-            $sqlSelectObj = implode(',', $selectParts);
-
-            // The account's hours or days, named as the series below name
-            // returnRanges()' points, which step through the same zone.
-            $rangeLabel = $time_range == 'hours' ? '%b %d %Y %l:00%p' : '%b %d %Y';
-            $rangeFormat = ", DATE_FORMAT(" . self::localClickTime() . ", '" . $rangeLabel . "') AS date_range";
-
-            if ($campaign != '0') {
-                $rangeFormat .= ", aff_campaign_name";
-            }
-
-            // The account's clicks, as every other reader here scopes them
-            // (user_id_query): the chart had no account condition at all, so
-            // "Clicks (all)" summed every account's clicks in the window, and
-            // a campaign line drew whichever account owned that id.
-            // click_time is an integer timestamp and aff_campaign_id an int id;
-            // cast both so neither can break out of the clause regardless of
-            // how the caller sourced them (from/to come from the request,
-            // campaign from the stored chart config).
-            $where = $this->mysql['user_id_query']
-                . "AND 2st.click_time >= '" . (int) $from . "' AND 2st.click_time <= '" . (int) $to . "' ";
-
-            if ($campaign != '0') {
-                $where .= "AND 2st.aff_campaign_id = '" . (int) $campaign . "' ";
-            }
-            $where .= $click_filtered . ' ';
-            $source = ReportAggregation::byHour(
-                $where,
-                date_default_timezone_get(),
-                $campaign != '0' ? ['user_id', 'aff_campaign_id'] : [],
-                $this->clickTable($from, $to)
-            );
-            $sqlObj = 'SELECT' . $sqlSelectObj . $rangeFormat . $source;
-            if ($campaign != '0') {
-                $sqlObj .= ' LEFT JOIN 202_aff_campaigns AS 2ac'
-                    . ' ON 2ac.aff_campaign_id = 2st.aff_campaign_id AND 2ac.user_id = 2st.user_id ';
-            }
-            $sqlObj .= "GROUP BY date_range;";
-
-            // No recognized metrics selected: skip the query and let every
-            // series fall through to its zero-filled default.
-            $result = false;
-            if ($selectParts !== []) {
-                $db = self::$db;
-                $result = $db->query($sqlObj);
-                if (!$result instanceof mysqli_result) {
-                    // Not a chart of zeroes, which is what the series below
-                    // fill an absent day with: the chart said "no traffic".
-                    error_log('DataEngine getChart query failed: '
-                        . p202FailedQueryMessage($db->errno, $db->error) . ' [errno ' . $db->errno . ']');
-                    throw new RuntimeException('DataEngine chart query failed');
+                if ($campaign == '0') {
+                    $all[$type] = $metricSql;
+                } else {
+                    $each[$type] = $metricSql;
+                    $campaigns[(int) $campaign] = (int) $campaign;
                 }
             }
+        }
+        // The account's hours or days, named as the series below name
+        // returnRanges()' points, which step through the same zone.
+        $rangeLabel = $time_range == 'hours' ? '%b %d %Y %l:00%p' : '%b %d %Y';
+        $total = $all === [] ? [] : $this->chartPoints($all, [], $from, $to, $click_filtered, $rangeLabel);
+        $byCampaign = $each === [] ? []
+            : $this->chartPoints($each, $campaigns, $from, $to, $click_filtered, $rangeLabel);
 
-            $campaign_name = '';
+        foreach ($chart as $campaign => $figures) {
+            $points = $campaign == '0' ? $total[0] ?? [] : $byCampaign[(int) $campaign] ?? [];
+            $last = end($points);
+            $campaign_name = $last === false ? '' : (string) ($last['aff_campaign_name'] ?? '');
 
-            if ($result) {
-                while ($row = $result->fetch_assoc()) {
-                    $campaign_name = $row['aff_campaign_name'] ?? '';
-                    $data['categories'][$row['date_range']] = $row['date_range'];
-                    foreach (array_keys(self::CHART_METRICS) as $sqlName) {
-                        if (array_key_exists($sqlName, $row)) {
-                            $data['data'][$row['date_range']][$sqlName] = $row[$sqlName];
-                        }
-                    }
-                }
-            }
-
-            foreach ($types as $type) {
+            foreach ($figures as $type) {
+                $typeName = self::CHART_METRICS[$type][1] ?? ucfirst((string) $type);
                 $seriesData = [];
-                $series_name = $type['type_name'] . ($campaign_name != '' ? " (" . $campaign_name . ")" : " (all)");
+                $series_name = $typeName . ($campaign_name != '' ? " (" . $campaign_name . ")" : " (all)");
 
                 foreach ($rangePeriod as $range) {
                     $key = '';
@@ -1404,13 +1349,11 @@ ORDER BY 2st.ppc_network_id, name,
                     } elseif ($time_range == 'hours') {
                         $key = $range->format('M d Y g:iA');
                     }
-                    if (isset($data['categories'][$key]) && array_key_exists($type['sql_name'], $data['data'][$key])) {
-                        // SQL NULL (e.g. payout with zero leads) stays null
-                        // in the series; only truly absent metrics become '0'.
-                        $seriesData[] = $data['data'][$key][$type['sql_name']];
-                    } else {
-                        $seriesData[] = '0';
-                    }
+                    // SQL NULL (e.g. payout with zero leads) stays null
+                    // in the series; only truly absent metrics become '0'.
+                    $seriesData[] = isset($points[$key], self::CHART_METRICS[$type])
+                        ? $points[$key][$type]
+                        : '0';
                 }
 
                 $series[] = [
@@ -1421,6 +1364,59 @@ ORDER BY 2st.ppc_network_id, name,
         }
 
         return ['series' => $series];
+    }
+
+    /**
+     * The chart's figures at each of its points, by campaign and date label.
+     *
+     * @param array<string, string> $metrics   the figures' SQL (CHART_METRICS)
+     * @param array<int, int>       $campaigns the campaigns to read, or none for all clicks together, under 0
+     * @return array<int, array<string, array<string, string|null>>>
+     */
+    private function chartPoints(
+        array $metrics,
+        array $campaigns,
+        mixed $from,
+        mixed $to,
+        string $clickFilter,
+        string $rangeLabel,
+    ): array {
+        // The account's clicks, as every other reader here scopes them
+        // (user_id_query). The times come from the request and the campaigns
+        // from the stored chart: each is cast, so none can leave the clause.
+        $where = $this->mysql['user_id_query']
+            . "AND 2st.click_time >= '" . (int) $from . "' AND 2st.click_time <= '" . (int) $to . "' ";
+        $select = 'SELECT ' . implode(',', $metrics)
+            . ", DATE_FORMAT(" . self::localClickTime() . ", '" . $rangeLabel . "') AS date_range";
+        $join = $group = '';
+        if ($campaigns !== []) {
+            $where .= 'AND 2st.aff_campaign_id IN (' . implode(', ', $campaigns) . ') ';
+            $select .= ', 2st.aff_campaign_id, aff_campaign_name';
+            $join = ' LEFT JOIN 202_aff_campaigns AS 2ac'
+                . ' ON 2ac.aff_campaign_id = 2st.aff_campaign_id AND 2ac.user_id = 2st.user_id ';
+            $group = '2st.aff_campaign_id, ';
+        }
+        $source = ReportAggregation::byHour(
+            $where . $clickFilter . ' ',
+            date_default_timezone_get(),
+            $campaigns === [] ? [] : ['user_id', 'aff_campaign_id'],
+            $this->clickTable($from, $to)
+        );
+        $db = self::$db;
+        $result = $db->query($select . $source . $join . 'GROUP BY ' . $group . 'date_range');
+        if (!$result instanceof mysqli_result) {
+            // Not a chart of zeroes, which is what the series fill an absent
+            // day with: the chart said "no traffic".
+            error_log('DataEngine getChart query failed: '
+                . p202FailedQueryMessage($db->errno, $db->error) . ' [errno ' . $db->errno . ']');
+            throw new RuntimeException('DataEngine chart query failed');
+        }
+        $points = [];
+        while ($row = $result->fetch_assoc()) {
+            $points[(int) ($row['aff_campaign_id'] ?? 0)][$row['date_range']] = $row;
+        }
+
+        return $points;
     }
 }
 

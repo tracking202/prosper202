@@ -43,6 +43,9 @@ final class ReportIntegrationTest extends TestCase
     /** The named clicks' traffic source. */
     private static int $source = 0;
 
+    /** @var list<int> and their campaigns: two of the account's, and another account's */
+    private static array $campaigns = [];
+
     public static function setUpBeforeClass(): void
     {
         $root = dirname(__DIR__, 2);
@@ -238,6 +241,12 @@ final class ReportIntegrationTest extends TestCase
 
         self::removeClicks($user);
         self::insert('202_users_pref', "user_id = $user, user_pref_show = 'all', user_pref_limit = 2");
+        self::$campaigns = array_map(static fn (int $of, string $label): int => $name(
+            '202_aff_campaigns',
+            'aff_campaign_id',
+            "user_id = $of, aff_network_id = 0, aff_campaign_name = '$label', aff_campaign_url = '',"
+                . " aff_campaign_payout = 0, aff_campaign_time = 0"
+        ), [$user, $user, $other], ['ri one', 'ri two', 'ri theirs']);
         $sources = [self::$source, self::$source, $source($other), 'NULL'];
         for ($n = 0; $n < self::NAMED_CLICKS; $n++) {
             // The second id of a name is first clicked after every other.
@@ -249,6 +258,7 @@ final class ReportIntegrationTest extends TestCase
             }
             $set[] = 'variable_set_id = ' . $sets[intdiv($n, 7) % 7];
             $set[] = 'ppc_network_id = ' . $sources[$n % 4];
+            $set[] = 'aff_campaign_id = ' . (self::$campaigns[$n % 4] ?? 0);
             $lead = (int) ($n % 5 === 0);
             $set[] = "ppc_account_id = 0, clicks = 1, click_lead = $lead, leads = $lead, payout = 0";
             // The clicks of one name hold no click-through or cost at all.
@@ -538,6 +548,42 @@ final class ReportIntegrationTest extends TestCase
             self::$db->query("DELETE FROM 202_variable_sets2 WHERE variable_set_id $ours");
             self::$db->query("DELETE FROM 202_custom_variables WHERE custom_variable_id $ours");
         }
+    }
+
+    /** Each statement of the chart reads the whole window, so its campaigns' lines share one. */
+    public function testAChartReadsItsCampaignsTogetherAndDrawsEachAsAlone(): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $chart = static fn (array $lines): array => (new \DataEngine())->getChart(
+            self::NAMED_AT,
+            self::NAMED_AT + 3600,
+            $lines,
+            'hours',
+            'M d h:iA',
+            [new \DateTime('@' . self::NAMED_AT), new \DateTime('@' . (self::NAMED_AT + 3600))]
+        )['series'];
+        $lines = $alone = [];
+        foreach ([0, ...self::$campaigns, 16000001] as $campaign) {
+            foreach (['clicks', 'payout', 'net', 'nosuch'] as $figure) {
+                $lines[] = ['campaign_id' => (string) $campaign, 'value_type' => $figure];
+            }
+        }
+        foreach (array_chunk($lines, 4) as $campaign) {
+            array_push($alone, ...$chart($campaign));
+        }
+        $selects = static fn (): int => (int) self::$db->query("SHOW SESSION STATUS LIKE 'Com_select'")
+            ->fetch_row()[1];
+        $start = $selects();
+        $chart([$lines[0], $lines[4]]);
+        $one = $selects() - $start;
+        $drawn = $chart($lines);
+        self::assertSame($start + 2 * $one, $selects(), 'four campaigns take the statements one does');
+        self::assertSame($alone, $drawn);
+        self::assertSame(['Clicks (all)', ['84', '0']], array_values($drawn[0]));
+        self::assertSame(['Clicks (ri two)', ['21', '0']], array_values($drawn[8]));
+        self::assertSame(['Nosuch (ri two)', ['0', '0']], array_values($drawn[11]));
+        self::assertSame(['Clicks (all)', ['0', '0']], array_values($drawn[16]), 'a campaign with no clicks');
     }
 
     /** @return array<int, array<int|string, mixed>> the custom variables report's variables, by id */
